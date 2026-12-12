@@ -84,6 +84,9 @@ const err = ref('')
 
 const sections = ref<{ title: string; items: VideoItem[] }[]>([])
 const sites = ref<SiteStatus[]>([])
+// 二十几个源全铺开会占三四行，默认只列前 8 个
+const showAllSites = ref(false)
+const shownSites = computed(() => (showAllSites.value ? sites.value : sites.value.slice(0, 8)))
 /** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
 const siteList = ref<{ id: number; name: string }[]>([])
 const results = ref<GroupedVideo[]>([])
@@ -379,7 +382,7 @@ function toggleFull() {
 }
 
 /** 站名匹配时去掉 emoji 和分隔符：采集站名常带前缀，旧记录里可能没带 */
-const bareName = (s: string) => String(s || '').replace(/[^\p{L}\p{N}]/gu, '')
+const bareName = (s: string) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 /** 继续观看：按记录里的站点和片名重新拉详情，找到那一集，从上次的位置接着播 */
 async function resume(it: ProgressItem) {
@@ -429,9 +432,29 @@ async function loadAnime() {
   }
 }
 
-/** 番剧不在采集站里，卡片直接跳 Bangumi 条目页 */
-function openAnime(url: string | null) {
-  if (url) window.open(url, '_blank', 'noopener')
+/**
+ * 新番不在采集站的列表里，但采集站大概率有同一部：拿片名去聚合搜索，
+ * 命中就进站内播放页。确实一部都没有才退回 Bangumi 条目页。
+ */
+async function openAnime(it: AnimeItem) {
+  toast('在采集站里找这部…', 'info')
+  try {
+    const r = await api<{ results: GroupedVideo[] }>('/api/video/search?q=' + encodeURIComponent(it.title))
+    const want = bareName(it.title)
+    const hit =
+      r.results.find((x) => bareName(x.name) === want) ||
+      r.results.find((x) => bareName(x.name).startsWith(want) || want.startsWith(bareName(x.name))) ||
+      r.results[0]
+
+    if (!hit?.sources?.length) {
+      toast('采集站里没有这部，打开 Bangumi 条目', 'err')
+      if (it.url) window.open(it.url, '_blank', 'noopener')
+      return
+    }
+    await openDetail(hit.sources)
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '找播放源失败', 'err')
+  }
 }
 
 onMounted(() => {
@@ -471,9 +494,12 @@ onBeforeUnmount(destroyPlayer)
       <div class="mt-3.5 flex flex-wrap items-center gap-1.5">
         <template v-if="sites.length">
           <span class="text-[12.5px] text-faint">来源：</span>
-          <span v-for="s in sites" :key="s.site" class="chip" :class="s.ok ? 'text-ok' : 'text-warn'" :title="s.error || ''">
-            {{ s.site }} · {{ s.ok ? `${s.count} 条` : '不可用' }}
+          <span v-for="s in shownSites" :key="s.site" class="chip" :class="s.ok ? 'text-ok' : 'text-warn'" :title="s.error || ''">
+            {{ bareName(s.site) || s.site }} · {{ s.ok ? `${s.count} 条` : '不可用' }}
           </span>
+          <button v-if="sites.length > 8" class="chip cursor-pointer" @click="showAllSites = !showAllSites">
+            {{ showAllSites ? '收起' : `还有 ${sites.length - 8} 个` }}
+          </button>
         </template>
         <span v-else class="text-[12.5px] text-faint">还没有启用任何采集站</span>
       </div>
@@ -508,7 +534,7 @@ onBeforeUnmount(destroyPlayer)
         :title="it.title"
         :cover="it.cover"
         :score="it.score"
-        @click="openAnime(it.url)"
+        @click="openAnime(it)"
       />
     </MediaRow>
 
@@ -598,8 +624,38 @@ onBeforeUnmount(destroyPlayer)
       </div>
 
       <aside class="lg:col-span-4">
+        <section class="card mb-4 p-5">
+          <div class="mb-3 flex items-center justify-between">
+            <h2 class="h-sec">选集</h2>
+            <span class="text-[12.5px] text-faint">{{ detail?.episodes.length || 0 }} 集</span>
+          </div>
+
+          <div v-if="!detail" class="skel h-40"></div>
+          <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
+          <div v-else class="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
+            <button
+              v-for="(e, i) in detail.episodes"
+              :key="i"
+              class="h-10 truncate rounded-[var(--r-s)] border text-[13.5px] font-semibold transition-all"
+              :class="
+                i === epIndex
+                  ? 'border-primary bg-primary text-on-primary shadow-1'
+                  : 'border-line text-dim hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep'
+              "
+              :title="e.name"
+              @click="play(i)"
+            >
+              {{ String(i + 1).padStart(2, '0') }}
+            </button>
+          </div>
+
+          <p class="mt-4 text-[12px] leading-relaxed text-faint">
+            直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。
+          </p>
+        </section>
+
         <!-- 播放源：进来时并发测速挑最快的，其余留在这里备选 -->
-        <section v-if="picking || detail" class="card mb-4 p-5">
+        <section v-if="picking || detail" class="card p-5">
           <div class="mb-3 flex items-center justify-between">
             <h2 class="h-sec">播放源</h2>
             <span v-if="detail" class="text-[12.5px] text-faint">{{ alternatives.length + 1 }} 个可用</span>
@@ -630,36 +686,6 @@ onBeforeUnmount(destroyPlayer)
             </div>
             <p v-else class="text-[12px] text-faint">只有这一个源能用</p>
           </template>
-        </section>
-
-        <section class="card p-5">
-          <div class="mb-3 flex items-center justify-between">
-            <h2 class="h-sec">选集</h2>
-            <span class="text-[12.5px] text-faint">{{ detail?.episodes.length || 0 }} 集</span>
-          </div>
-
-          <div v-if="!detail" class="skel h-40"></div>
-          <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
-          <div v-else class="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
-            <button
-              v-for="(e, i) in detail.episodes"
-              :key="i"
-              class="h-10 truncate rounded-[var(--r-s)] border text-[13.5px] font-semibold transition-all"
-              :class="
-                i === epIndex
-                  ? 'border-primary bg-primary text-on-primary shadow-1'
-                  : 'border-line text-dim hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep'
-              "
-              :title="e.name"
-              @click="play(i)"
-            >
-              {{ String(i + 1).padStart(2, '0') }}
-            </button>
-          </div>
-
-          <p class="mt-4 text-[12px] leading-relaxed text-faint">
-            直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。
-          </p>
         </section>
       </aside>
     </div>
