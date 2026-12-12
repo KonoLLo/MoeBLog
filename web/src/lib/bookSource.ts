@@ -436,10 +436,10 @@ export function parseExploreUrl(src: BookSource): ExploreCategory[] {
     .filter((x): x is ExploreCategory => x !== null)
 }
 
-/** 分类浏览：地址用分类里给的，解析规则走 ruleExplore */
-export async function explore(src: BookSource, categoryUrl: string): Promise<BookItem[]> {
+/** 分类浏览：地址用分类里给的，解析规则走 ruleExplore。翻页靠分类地址里的 {{page}} */
+export async function explore(src: BookSource, categoryUrl: string, page = 1): Promise<BookItem[]> {
   const re = src.ruleExplore || {}
-  const url = abs(fillUrl(categoryUrl, '', 1), src.bookSourceUrl)
+  const url = abs(fillUrl(categoryUrl, '', page), src.bookSourceUrl)
   const text = await getText(url, src.bookSourceUrl)
 
   if (looksLikeJson(text)) {

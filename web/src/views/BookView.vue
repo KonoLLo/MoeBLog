@@ -16,6 +16,7 @@ import {
 } from '@/lib/bookSource'
 import MediaCard from '@/components/MediaCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
+import PageNav from '@/components/PageNav.vue'
 
 interface SourceRow {
   id: number
@@ -60,6 +61,14 @@ const searched = ref(false)
 const CAT_LIMIT = 40
 const showAllCats = ref(false)
 const shownCats = computed(() => (showAllCats.value ? categories.value : categories.value.slice(0, CAT_LIMIT)))
+
+/** 「阅读」书源不告诉我们总页数，翻页只能靠探：翻到空页就是到底了 */
+const catPage = ref(1)
+const catHasNext = ref(false)
+const catSection = ref<HTMLElement | null>(null)
+const searchPage = ref(1)
+const searchHasNext = ref(false)
+const searchSection = ref<HTMLElement | null>(null)
 
 const book = ref<{ url: string; name: string } | null>(null)
 const chapters = ref<Chapter[]>([])
@@ -128,6 +137,8 @@ function pickCatSource() {
   catItems.value = []
   curCat.value = ''
   showAllCats.value = false
+  catPage.value = 1
+  catHasNext.value = false
 
   for (const s of list) {
     // 没配列表规则的书源，分类页拉回来也解析不出东西，直接跳过
@@ -167,13 +178,15 @@ async function boot() {
  * 搜索。默认所有书源一起搜——不少书源压根没实现 search，或者搜索规则是 JS，
  * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
  */
-async function search() {
+async function search(page = 1) {
   const kw = q.value.trim()
   if (!kw || searching.value || !sources.value.length) return
   searching.value = true
-  searched.value = true
-  err.value = ''
-  results.value = []
+  if (page === 1) {
+    searched.value = true
+    err.value = ''
+    results.value = []
+  }
 
   const targets =
     srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
@@ -181,7 +194,7 @@ async function search() {
   const settled: PromiseSettledResult<BookItem[]>[] = []
   for (let i = 0; i < targets.length; i += 6) {
     const batch = targets.slice(i, i + 6)
-    settled.push(...(await Promise.allSettled(batch.map((s) => searchBooks(s, kw)))))
+    settled.push(...(await Promise.allSettled(batch.map((s) => searchBooks(s, kw, page)))))
   }
 
   const list: (BookItem & { srcIndex: number })[] = []
@@ -191,33 +204,51 @@ async function search() {
     for (const b of r.value) if (b.name) list.push({ ...b, srcIndex: idx })
   })
 
+  // 翻过头了：结果留着，只是不再给下一页
+  if (!list.length && page > 1) {
+    searchHasNext.value = false
+    searching.value = false
+    return
+  }
+
   results.value = list
-  if (!list.length) err.value = '这些书源都没搜到相关内容'
+  searchPage.value = page
+  searchHasNext.value = list.length > 0
+  err.value = list.length ? '' : '这些书源都没搜到相关内容'
   searching.value = false
+}
+
+function gotoSearchPage(page: number) {
+  search(page)
+  searchSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 /**
  * 分类浏览：地址用分类里给的，解析规则走那个书源的 ruleExplore。
  * 当前源被源站拦了、或者规则解析不出东西时，顺着备选源往下试——
  * 不少书站对服务器 IP 有挑战页，只试一个源的话整块分类就永远是空的。
+ * 翻页时认准当前这个源，不再换。
  */
-async function loadCategory(cat: ExploreCategory) {
+async function loadCategory(cat: ExploreCategory, page = 1) {
   if (loadingCat.value || !catSources.value.length) return
   curCat.value = cat.name
   loadingCat.value = true
-  catItems.value = []
+  if (page === 1) catItems.value = []
 
   const primary = catSource.value
-  const order = [
-    ...catSources.value.filter((c) => c.src === primary),
-    ...catSources.value.filter((c) => c.src !== primary),
-  ]
+  const order =
+    page === 1
+      ? [
+          ...catSources.value.filter((c) => c.src === primary),
+          ...catSources.value.filter((c) => c.src !== primary),
+        ]
+      : catSources.value.filter((c) => c.src === primary)
 
   try {
     for (const { src, cats } of order) {
       const target = src === primary ? cat : cats[0]
       try {
-        const list = await exploreCategory(src, target.url)
+        const list = await exploreCategory(src, target.url, page)
         const items = list.filter((b) => b.name)
         if (!items.length) continue
 
@@ -225,15 +256,31 @@ async function loadCategory(cat: ExploreCategory) {
         categories.value = cats
         curCat.value = target.name
         catItems.value = items.map((b) => ({ ...b, srcIndex: sources.value.indexOf(src) }))
+        catPage.value = page
+        catHasNext.value = true
         return
       } catch {
         /* 这个源不行，换下一个 */
       }
     }
+
+    // 翻过头了：内容留着，只是不再给下一页
+    if (page > 1) {
+      catHasNext.value = false
+      return
+    }
     toast('这些书源的分类都没内容，可能被源站拦了', 'err')
   } finally {
     loadingCat.value = false
   }
+}
+
+/** 翻页后把这一块滚回视野顶部，不然人还停在上一页的位置 */
+function gotoCatPage(page: number) {
+  if (!curCat.value) return
+  const cat = categories.value.find((c) => c.name === curCat.value)
+  if (cat) loadCategory(cat, page)
+  catSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 async function openBook(idx: number, bookUrl: string, title: string) {
@@ -304,7 +351,7 @@ onMounted(() => {
         {{ err || '还没有添加书源。在后台「书源」里导入「阅读」App 格式的书源 JSON。' }}
       </div>
 
-      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search">
+      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search(1)">
         <input v-model="q" class="inp min-w-[200px] flex-1" placeholder="搜索小说…" maxlength="40" />
         <SelectMenu v-model="srcIndex" :options="sourceOptions" />
         <button class="btn" type="submit" :disabled="searching || !q.trim()">
@@ -341,7 +388,7 @@ onMounted(() => {
     </section>
 
     <!-- 分类浏览：用第一个配了 exploreUrl 的书源 -->
-    <section v-if="categories.length" class="card p-6">
+    <section v-if="categories.length" ref="catSection" class="card scroll-mt-24 p-6">
       <div class="mb-4 flex flex-wrap items-center gap-2">
         <h2 class="h-sec">分类</h2>
         <span v-if="catSource" class="chip">{{ catSource.bookSourceName || catSource.name }}</span>
@@ -382,9 +429,17 @@ onMounted(() => {
         />
       </div>
       <div v-else-if="curCat" class="empty !py-8">这个分类没有内容</div>
+
+      <PageNav
+        v-if="!loadingCat && catItems.length"
+        :page="catPage"
+        :pages="0"
+        :has-next="catHasNext"
+        @change="gotoCatPage"
+      />
     </section>
 
-    <section v-if="searched" class="card p-6">
+    <section v-if="searched" ref="searchSection" class="card scroll-mt-24 p-6">
       <h2 class="h-sec mb-4">搜索结果</h2>
       <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
         <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
@@ -401,6 +456,14 @@ onMounted(() => {
           @click="openBook(b.srcIndex, b.url, b.name)"
         />
       </div>
+
+      <PageNav
+        v-if="!searching && results.length"
+        :page="searchPage"
+        :pages="0"
+        :has-next="searchHasNext"
+        @change="gotoSearchPage"
+      />
     </section>
   </div>
 

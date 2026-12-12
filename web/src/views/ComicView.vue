@@ -80,6 +80,11 @@ function loadRecent() {
 const explore = ref<(Comic & { sourceKey: string })[]>([])
 const ranking = ref<(Comic & { sourceKey: string })[]>([])
 const loadingHome = ref(false)
+const homePage = ref(1)
+const homeHasNext = ref(false)
+/** 两排各自上一页的首本 id，用来识别翻页后还是同一批内容 */
+const prevHomeFirst = ref<[string, string]>(['', ''])
+const homeSection = ref<HTMLElement | null>(null)
 
 /** 书源自己定义的分类。explore 只有两三排，category 才是完整的分类树 */
 interface CategoryItem {
@@ -103,6 +108,10 @@ const catMaxPage = ref(0)
 const catHasNext = ref(false)
 /** 上一页的首本 id，用来识别源站翻页后还是同一批内容 */
 const prevCatFirst = ref('')
+const searchPage = ref(1)
+const searchMaxPage = ref(0)
+const searchHasNext = ref(false)
+const searchSection = ref<HTMLElement | null>(null)
 
 /**
  * 首页的「最近更新」和「热门榜单」。
@@ -111,7 +120,7 @@ const prevCatFirst = ref('')
  * 所以先列出分类，再加载每个源的前两个分类——第一个通常是最近更新或推荐，
  * 第二个常见是榜单。没配 explore 的书源直接跳过。
  */
-async function loadHome() {
+async function loadHome(page = 1) {
   if (!sources.value.length || loadingHome.value) return
   loadingHome.value = true
   try {
@@ -135,7 +144,7 @@ async function loadHome() {
       jobs.map((j) =>
         callSource<{ comics?: Comic[]; parts?: { comics?: Comic[] }[] }>(j.src.key, '__loadExplore', [
           j.index,
-          1,
+          page,
         ]),
       ),
     )
@@ -150,11 +159,29 @@ async function loadHome() {
       }
     })
 
+    // 两排各拿首本跟上一页比，翻页后还是同一批就说明到底了
+    const first: [string, string] = [String(buckets[0][0]?.id ?? ''), String(buckets[1][0]?.id ?? '')]
+    const fresh0 = buckets[0].length > 0 && (page === 1 || first[0] !== prevHomeFirst.value[0])
+    const fresh1 = buckets[1].length > 0 && (page === 1 || first[1] !== prevHomeFirst.value[1])
+
+    if (page > 1 && !fresh0 && !fresh1) {
+      homeHasNext.value = false
+      return
+    }
+
     explore.value = buckets[0].slice(0, 24)
     ranking.value = buckets[1].slice(0, 24)
+    homePage.value = page
+    homeHasNext.value = page < 50 && (fresh0 || fresh1)
+    prevHomeFirst.value = first
   } finally {
     loadingHome.value = false
   }
+}
+
+function gotoHomePage(page: number) {
+  loadHome(page)
+  homeSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 /** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
@@ -246,36 +273,59 @@ async function boot() {
 /**
  * 搜索。默认所有书源一起搜——不少书源压根没实现 search，
  * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
+ * 翻页时每个源各取自己的第 N 页。
  */
-async function search() {
+async function search(page = 1) {
   const kw = q.value.trim()
   if (!kw || searching.value || !sources.value.length) return
   searching.value = true
-  searched.value = true
-  err.value = ''
-  results.value = []
+  if (page === 1) {
+    searched.value = true
+    err.value = ''
+    results.value = []
+  }
 
   const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
 
-  const settled: PromiseSettledResult<{ comics: Comic[] }>[] = []
+  type SearchOut = { comics?: Comic[]; maxPage?: number | null }
+  const settled: PromiseSettledResult<SearchOut>[] = []
   for (let i = 0; i < targets.length; i += 6) {
     const batch = targets.slice(i, i + 6)
-    settled.push(
-      ...(await Promise.allSettled(
-        batch.map((s) => callSource<{ comics: Comic[] }>(s.key, 'search', [kw, [], 1])),
-      )),
-    )
+    settled.push(...(await Promise.allSettled(batch.map((s) => callSource<SearchOut>(s.key, 'search', [kw, [], page])))))
   }
 
   const list: (Comic & { sourceKey: string })[] = []
+  let maxPage = 0
+  let anyMore = false
   settled.forEach((r, i) => {
     if (r.status !== 'fulfilled') return
-    for (const c of r.value?.comics ?? []) if (c.id) list.push({ ...c, sourceKey: targets[i].key })
+    const got = (r.value?.comics ?? []).filter((c) => c.id)
+    for (const c of got) list.push({ ...c, sourceKey: targets[i].key })
+
+    // 每个源的总页数不一样，取最大的那个给页码导航
+    const mp = r.value?.maxPage
+    if (typeof mp === 'number' && mp > maxPage) maxPage = mp
+    if (got.length && (mp == null || page < mp)) anyMore = true
   })
 
+  // 翻过头了：结果留着，只是不再给下一页
+  if (!list.length && page > 1) {
+    searchHasNext.value = false
+    searching.value = false
+    return
+  }
+
   results.value = list
-  if (!list.length) err.value = '这些书源都没搜到相关内容'
+  searchPage.value = page
+  searchMaxPage.value = maxPage
+  searchHasNext.value = page < 50 && anyMore
+  err.value = list.length ? '' : '这些书源都没搜到相关内容'
   searching.value = false
+}
+
+function gotoSearchPage(page: number) {
+  search(page)
+  searchSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 async function openComic(sourceKey: string, comicId: string) {
@@ -335,10 +385,13 @@ function backDetail() {
   images.value = []
 }
 
-// 换源后首页两排和分类都跟着换
+// 换源后首页两排和分类都跟着换，页码也回到第一页
 watch(srcKey, () => {
   explore.value = []
   ranking.value = []
+  homePage.value = 1
+  homeHasNext.value = false
+  prevHomeFirst.value = ['', '']
   loadHome()
   loadCategories()
 })
@@ -368,7 +421,7 @@ onMounted(async () => {
 
       <div v-else-if="!sources.length" class="empty">{{ err || '还没有可用的漫画源' }}</div>
 
-      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search">
+      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search(1)">
         <input v-model="q" class="inp min-w-[200px] flex-1" placeholder="搜索漫画…" maxlength="40" />
         <SelectMenu v-model="srcKey" :options="sourceOptions" />
         <button class="btn" type="submit" :disabled="searching || !q.trim()">
@@ -455,37 +508,47 @@ onMounted(async () => {
     </section>
 
     <!-- 最近更新 / 榜单：各书源的 explore 和 loadRanking -->
-    <div v-if="loadingHome" class="space-y-4">
-      <div class="skel h-8 w-40"></div>
-      <div class="grid grid-cols-3 gap-4 sm:grid-cols-6">
-        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+    <div ref="homeSection" class="scroll-mt-24">
+      <div v-if="loadingHome" class="space-y-4">
+        <div class="skel h-8 w-40"></div>
+        <div class="grid grid-cols-3 gap-4 sm:grid-cols-6">
+          <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+        </div>
       </div>
+
+      <MediaRow v-if="explore.length" title="最近更新">
+        <MediaCard
+          v-for="c in explore"
+          :key="c.sourceKey + '-' + c.id"
+          :title="c.title || c.id"
+          :cover="c.cover"
+          :sub="c.subTitle"
+          @click="openComic(c.sourceKey, c.id)"
+        />
+      </MediaRow>
+
+      <MediaRow v-if="ranking.length" title="热门榜单">
+        <MediaCard
+          v-for="c in ranking"
+          :key="c.sourceKey + '-' + c.id"
+          :title="c.title || c.id"
+          :cover="c.cover"
+          :sub="c.subTitle"
+          @click="openComic(c.sourceKey, c.id)"
+        />
+      </MediaRow>
+
+      <PageNav
+        v-if="!loadingHome && (explore.length || ranking.length)"
+        :page="homePage"
+        :pages="0"
+        :has-next="homeHasNext"
+        @change="gotoHomePage"
+      />
     </div>
 
-    <MediaRow v-if="explore.length" title="最近更新">
-      <MediaCard
-        v-for="c in explore"
-        :key="c.sourceKey + '-' + c.id"
-        :title="c.title || c.id"
-        :cover="c.cover"
-        :sub="c.subTitle"
-        @click="openComic(c.sourceKey, c.id)"
-      />
-    </MediaRow>
-
-    <MediaRow v-if="ranking.length" title="热门榜单">
-      <MediaCard
-        v-for="c in ranking"
-        :key="c.sourceKey + '-' + c.id"
-        :title="c.title || c.id"
-        :cover="c.cover"
-        :sub="c.subTitle"
-        @click="openComic(c.sourceKey, c.id)"
-      />
-    </MediaRow>
-
     <!-- 搜索结果 -->
-    <section v-if="searched" class="card p-6">
+    <section v-if="searched" ref="searchSection" class="card scroll-mt-24 p-6">
       <h2 class="h-sec mb-4">搜索结果</h2>
       <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
         <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
@@ -502,6 +565,14 @@ onMounted(async () => {
           @click="openComic(c.sourceKey, c.id)"
         />
       </div>
+
+      <PageNav
+        v-if="!searching && results.length"
+        :page="searchPage"
+        :pages="searchMaxPage"
+        :has-next="searchHasNext"
+        @change="gotoSearchPage"
+      />
     </section>
   </div>
 
