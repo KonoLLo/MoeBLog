@@ -18,48 +18,86 @@ const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
 
 const open = ref(false)
 const wrap = ref<HTMLElement>()
+const btn = ref<HTMLElement>()
+const list = ref<HTMLElement>()
 
 const current = computed(() => props.options.find((o) => o.value === props.modelValue))
+
+/**
+ * 面板 Teleport 到 body：卡片入场动画带 transform，会让祖先自成一层层叠上下文，
+ * 面板的 z-index 就被关在里面，展开后被下一张卡片盖住。挂到 body 上不受影响。
+ */
+const pos = ref({ top: 0, left: 0, width: 160 })
+
+function place() {
+  const r = btn.value?.getBoundingClientRect()
+  if (!r) return
+  pos.value = { top: r.bottom + 6, left: r.left, width: Math.max(r.width, 160) }
+}
+
+function toggle() {
+  open.value = !open.value
+  if (open.value) place()
+}
 
 function pick(value: string | number) {
   emit('update:modelValue', value)
   open.value = false
 }
 
-// 点组件外面收起
+function close() {
+  open.value = false
+}
+
+// 点组件和面板外面收起
 function onDocClick(e: MouseEvent) {
-  if (open.value && !wrap.value?.contains(e.target as Node)) open.value = false
+  const t = e.target as Node
+  if (wrap.value?.contains(t) || list.value?.contains(t)) return
+  close()
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') open.value = false
+  if (e.key === 'Escape') close()
 }
 
 onMounted(() => {
   document.addEventListener('click', onDocClick)
   document.addEventListener('keydown', onKeydown)
+  // 面板坐标是打开那一刻算的，一滚动就该失效
+  window.addEventListener('scroll', close, true)
+  window.addEventListener('resize', close)
 })
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('scroll', close, true)
+  window.removeEventListener('resize', close)
 })
 </script>
 
 <template>
   <div ref="wrap" class="relative" :class="props.block ? 'w-full' : 'inline-block'">
     <button
+      ref="btn"
       type="button"
       class="inp sel-btn"
       :class="{ open }"
       :aria-expanded="open"
-      @click="open = !open"
+      @click="toggle"
     >
       <span class="truncate">{{ current?.label ?? '请选择' }}</span>
       <ChevronDown class="size-4 shrink-0 text-faint transition-transform duration-200" :class="{ 'rotate-180': open }" />
     </button>
+  </div>
 
+  <Teleport to="body">
     <Transition name="pop">
-      <ul v-if="open" class="sel-list">
+      <ul
+        v-if="open"
+        ref="list"
+        class="sel-list"
+        :style="{ top: pos.top + 'px', left: pos.left + 'px', minWidth: pos.width + 'px' }"
+      >
         <li v-for="o in props.options" :key="o.value">
           <button
             type="button"
@@ -73,7 +111,7 @@ onBeforeUnmount(() => {
         </li>
       </ul>
     </Transition>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -91,12 +129,8 @@ onBeforeUnmount(() => {
 }
 
 .sel-list {
-  position: absolute;
-  z-index: 40;
-  top: calc(100% + 6px);
-  left: 0;
-  right: 0;
-  min-width: 160px;
+  position: fixed;
+  z-index: 900;
   max-height: 260px;
   overflow-y: auto;
   padding: 6px;
