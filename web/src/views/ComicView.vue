@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, BookOpen, Loader2, Search } from 'lucide-vue-next'
 import { api } from '@/lib/api'
+import { toast } from '@/lib/toast'
 import { callSource, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
@@ -79,6 +80,23 @@ const explore = ref<(Comic & { sourceKey: string })[]>([])
 const ranking = ref<(Comic & { sourceKey: string })[]>([])
 const loadingHome = ref(false)
 
+/** 书源自己定义的分类。explore 只有两三排，category 才是完整的分类树 */
+interface CategoryItem {
+  label: string
+  category: string
+  param: string | null
+}
+interface CategoryPart {
+  name: string
+  items: CategoryItem[]
+}
+
+const catParts = ref<CategoryPart[]>([])
+const catSource = ref<LoadedSource | null>(null)
+const curCat = ref<CategoryItem | null>(null)
+const catItems = ref<(Comic & { sourceKey: string })[]>([])
+const loadingCat = ref(false)
+
 /**
  * 首页的「最近更新」和「热门榜单」。
  *
@@ -129,6 +147,44 @@ async function loadHome() {
     ranking.value = buckets[1].slice(0, 24)
   } finally {
     loadingHome.value = false
+  }
+}
+
+/** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
+async function loadCategories() {
+  catParts.value = []
+  catItems.value = []
+  curCat.value = null
+  catSource.value = null
+  if (!sources.value.length) return
+
+  const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
+  const settled = await Promise.allSettled(
+    targets.map((s) => callSource<{ parts?: CategoryPart[] }>(s.key, '__categoryParts', [])),
+  )
+  for (let i = 0; i < settled.length; i++) {
+    const r = settled[i]
+    if (r.status === 'fulfilled' && r.value?.parts?.length) {
+      catSource.value = targets[i]
+      catParts.value = r.value.parts
+      return
+    }
+  }
+}
+
+async function loadCategory(item: CategoryItem) {
+  const src = catSource.value
+  if (!src || loadingCat.value) return
+  curCat.value = item
+  loadingCat.value = true
+  catItems.value = []
+  try {
+    const r = await callSource<{ comics?: Comic[] }>(src.key, '__categoryComics', [item.category, item.param, 1])
+    catItems.value = (r?.comics ?? []).filter((c) => c.id).map((c) => ({ ...c, sourceKey: src.key }))
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
+  } finally {
+    loadingCat.value = false
   }
 }
 
@@ -245,17 +301,19 @@ function backDetail() {
   images.value = []
 }
 
-// 换源后首页两排跟着换
+// 换源后首页两排和分类都跟着换
 watch(srcKey, () => {
   explore.value = []
   ranking.value = []
   loadHome()
+  loadCategories()
 })
 
 onMounted(async () => {
   loadRecent()
   await boot()
   loadHome()
+  loadCategories()
 })
 </script>
 
@@ -311,6 +369,47 @@ onMounted(async () => {
           </div>
         </button>
       </div>
+    </section>
+
+    <!-- 分类：书源自己定义的完整分类树 -->
+    <section v-if="catParts.length" class="card p-6">
+      <div class="mb-4 flex flex-wrap items-center gap-2">
+        <h2 class="h-sec">分类</h2>
+        <span v-if="catSource" class="chip">{{ catSource.name }}</span>
+      </div>
+
+      <div v-for="p in catParts" :key="p.name" class="mb-3 last:mb-0">
+        <div v-if="p.name" class="mb-1.5 text-[13px] text-faint">{{ p.name }}</div>
+        <div class="flex flex-wrap gap-1.5">
+          <button
+            v-for="it in p.items"
+            :key="it.label + '-' + it.param"
+            class="chip"
+            :class="{ on: curCat?.label === it.label && curCat?.param === it.param }"
+            @click="loadCategory(it)"
+          >
+            {{ it.label }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="loadingCat" class="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+      <div
+        v-else-if="catItems.length"
+        class="stagger mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6"
+      >
+        <MediaCard
+          v-for="(c, i) in catItems"
+          :key="i"
+          :title="c.title || c.id"
+          :cover="c.cover"
+          :sub="c.subTitle"
+          @click="openComic(c.sourceKey, c.id)"
+        />
+      </div>
+      <div v-else-if="curCat" class="empty !py-8">这个分类没有内容</div>
     </section>
 
     <!-- 最近更新 / 榜单：各书源的 explore 和 loadRanking -->

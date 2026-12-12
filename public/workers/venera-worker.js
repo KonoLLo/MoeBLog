@@ -287,6 +287,17 @@ async function netFetch(method, url, headers = {}, data) {
   return { status: res.status, headers: outHeaders, res }
 }
 
+/** fetch 的 text() 永远按 UTF-8 解，不看响应头的 charset，源站是 GBK 就整页乱码 */
+async function decodeText(res) {
+  const buf = await res.arrayBuffer()
+  const m = (res.headers.get('Content-Type') || '').match(/charset\s*=\s*["']?\s*([\w-]+)/i)
+  try {
+    return new TextDecoder(m ? m[1].toLowerCase() : 'utf-8').decode(buf)
+  } catch {
+    return new TextDecoder('utf-8').decode(buf)
+  }
+}
+
 const Network = {
   async fetchBytes(method, url, headers, data) {
     const r = await netFetch(method, url, headers, data)
@@ -294,7 +305,7 @@ const Network = {
   },
   async sendRequest(method, url, headers, data) {
     const r = await netFetch(method, url, headers, data)
-    return { status: r.status, headers: r.headers, body: await r.res.text() }
+    return { status: r.status, headers: r.headers, body: await decodeText(r.res) }
   },
   async get(url, headers) {
     return Network.sendRequest('GET', url, headers)
@@ -578,6 +589,48 @@ self.onmessage = async (e) => {
         if (typeof fn !== 'function') throw new Error('书源没有实现图片加载')
         if (msg.referer !== undefined) currentReferer = msg.referer
         const out = await fn.apply(src, msg.args ?? [])
+        self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+        return
+      }
+
+      if (msg.method === '__categoryParts') {
+        // 书源的 category 有两种写法：
+        //   新版 categories 是 [{ label, target: { attributes: { category, param } } }]
+        //   老版 categories 是字符串数组，参数在平行的 categoryParams 里
+        // 这里统一成 [{ label, category, param }]
+        const cat = src.category
+        const parts = Array.isArray(cat?.parts) ? cat.parts : []
+        const out = []
+        for (const p of parts) {
+          const cats = typeof p.categories === 'function' ? p.categories() : p.categories
+          if (!Array.isArray(cats)) continue
+          const items = []
+          cats.forEach((c, i) => {
+            if (typeof c === 'string') {
+              const params = typeof p.categoryParams === 'function' ? p.categoryParams(c) : p.categoryParams
+              items.push({ label: c, category: c, param: Array.isArray(params) ? (params[i] ?? null) : (params ?? null) })
+            } else if (c?.target?.attributes) {
+              const a = c.target.attributes
+              items.push({
+                label: String(c.label ?? a.category ?? ''),
+                category: String(a.category ?? ''),
+                param: a.param ?? null,
+              })
+            }
+          })
+          if (items.length) out.push({ name: String(p.name ?? ''), items })
+        }
+        self.postMessage({ id: msg.id, ok: true, result: { title: String(cat?.title ?? ''), parts: out } })
+        return
+      }
+
+      if (msg.method === '__categoryComics') {
+        const [category, param, page] = msg.args ?? []
+        const raw = src.categoryComics
+        const fn = typeof raw === 'function' ? raw : raw?.load
+        if (typeof fn !== 'function') throw new Error('书源没有实现分类加载')
+        if (msg.referer !== undefined) currentReferer = msg.referer
+        const out = await fn.call(src, category, param, [], page ?? 1)
         self.postMessage({ id: msg.id, ok: true, result: out ?? null })
         return
       }

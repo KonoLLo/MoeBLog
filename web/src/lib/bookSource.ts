@@ -62,11 +62,22 @@ async function fetchKey(url: string, referer: string): Promise<string> {
   return d.key
 }
 
+/** fetch 的 text() 永远按 UTF-8 解，不看响应头的 charset，源站是 GBK 就整页乱码 */
+async function decodeBody(r: Response): Promise<string> {
+  const buf = await r.arrayBuffer()
+  const m = (r.headers.get('Content-Type') || '').match(/charset\s*=\s*["']?\s*([\w-]+)/i)
+  try {
+    return new TextDecoder(m ? m[1].toLowerCase() : 'utf-8').decode(buf)
+  } catch {
+    return new TextDecoder('utf-8').decode(buf)
+  }
+}
+
 async function getText(url: string, referer: string): Promise<string> {
   const key = await fetchKey(url, referer)
   const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`)
   if (!r.ok) throw new Error('源站返回 ' + r.status)
-  return r.text()
+  return decodeBody(r)
 }
 
 /* ---------- 规则解析 ---------- */

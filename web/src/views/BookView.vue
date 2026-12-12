@@ -56,6 +56,11 @@ const curCat = ref('')
 const loadingCat = ref(false)
 const searched = ref(false)
 
+/** 有的书源分类上千个，默认只铺开前 40 个 */
+const CAT_LIMIT = 40
+const showAllCats = ref(false)
+const shownCats = computed(() => (showAllCats.value ? categories.value : categories.value.slice(0, CAT_LIMIT)))
+
 const book = ref<{ url: string; name: string } | null>(null)
 const chapters = ref<Chapter[]>([])
 const curChapter = ref<Chapter | null>(null)
@@ -122,6 +127,7 @@ function pickCatSource() {
   catSources.value = []
   catItems.value = []
   curCat.value = ''
+  showAllCats.value = false
 
   for (const s of list) {
     // 没配列表规则的书源，分类页拉回来也解析不出东西，直接跳过
@@ -342,13 +348,20 @@ onMounted(() => {
       </div>
       <div class="flex flex-wrap gap-1.5">
         <button
-          v-for="c in categories.slice(0, 40)"
+          v-for="c in shownCats"
           :key="c.name"
           class="chip"
           :class="{ on: curCat === c.name }"
           @click="loadCategory(c)"
         >
           {{ c.name }}
+        </button>
+        <button
+          v-if="!showAllCats && categories.length > CAT_LIMIT"
+          class="chip"
+          @click="showAllCats = true"
+        >
+          展开全部 {{ categories.length }} 个
         </button>
       </div>
 
