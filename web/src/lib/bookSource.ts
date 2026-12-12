@@ -292,7 +292,21 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
   let urlTpl = rs.url || src.searchUrl || ''
   if (!urlTpl && re.url && HAS_KEY_SLOT.test(re.url)) urlTpl = re.url
   if (!urlTpl) throw new Error('这个书源没有配置搜索地址')
-  if (isJsRule(urlTpl)) throw new Error('这个书源的搜索地址用了 JS 规则，暂不支持')
+
+  // 「阅读」的 JS 规则里最常见的一种是拿 baseUrl 拼路径：
+  //   @js:url=baseUrl+"/so/{{key}}.html,{'method':'GET',...}
+  // 后面那串请求选项我们只用默认的 GET，所以只取路径部分。
+  // 真正的 JS 函数（function getUrl(key){...}）没法在浏览器里安全执行，那种仍然不支持。
+  const simple = urlTpl.match(/^@js:\s*url\s*=\s*baseUrl\s*\+\s*["']([^"']+)["']/i)
+
+  let url: string
+  if (simple) {
+    url = src.bookSourceUrl.replace(/\/+$/, '') + fillUrl(simple[1], key, page)
+  } else if (isJsRule(urlTpl)) {
+    throw new Error('这个书源的搜索地址用了 JS 规则，暂不支持')
+  } else {
+    url = abs(fillUrl(urlTpl, key, page), src.bookSourceUrl)
+  }
 
   // 规则同理：搜索规则优先，缺的字段用发现规则补
   const bookList = rs.bookList || re.bookList
@@ -301,7 +315,6 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
   const bookUrlRule = rs.bookUrl || re.bookUrl
   const coverRule = rs.coverUrl || re.coverUrl
 
-  const url = abs(fillUrl(urlTpl, key, page), src.bookSourceUrl)
   const text = await getText(url, src.bookSourceUrl)
 
   if (looksLikeJson(text)) {
