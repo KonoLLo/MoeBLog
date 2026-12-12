@@ -290,11 +290,28 @@ async function play(i: number, startAt = 0) {
     import('hls.js'),
   ])
 
+  /**
+   * 苹果 CMS 给的不止 m3u8，还有 mp4 和浏览器根本放不了的 flv/rmvb。
+   * 原来 type 写死 m3u8，mp4 会被 hls.js 当播放列表解析，必然失败。
+   * 格式按直链地址判断——代理地址是没有后缀的签名路径，不能拿它猜。
+   */
+  const fmt = (() => {
+    const p = String(ep.direct || '').split('?')[0].toLowerCase()
+    if (p.endsWith('.m3u8')) return 'm3u8'
+    if (/\.(mp4|webm|mov|m4v|ogg)$/.test(p)) return 'video'
+    return 'unknown'
+  })()
+
+  if (fmt === 'unknown') {
+    toast('这个源的视频格式浏览器放不了，换一个播放源', 'err')
+    return
+  }
+
   const build = (src: string, kind: 'direct' | 'proxy') => {
     const player = new Artplayer({
       container: playerBox.value!,
       url: src,
-      type: 'm3u8',
+      type: fmt,
       autoplay: false,
       theme: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#7c6cf0',
       setting: true,
@@ -332,6 +349,14 @@ async function play(i: number, startAt = 0) {
     })
 
     player.on('ready', () => (mode.value = kind))
+
+    // mp4 直连被源站按 Referer 拦掉时不会触发 hls 事件，只能听 video 的 error
+    if (fmt === 'video' && kind === 'direct') {
+      player.on('video:error', () => {
+        player.destroy()
+        build(ep.proxy, 'proxy')
+      })
+    }
     art = player
     return player
   }
