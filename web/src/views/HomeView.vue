@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { BookOpen, Calendar, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
+import { BookOpen, Calendar, ChevronRight, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtCount, fmtDate } from '@/lib/format'
 import Pager from '@/components/Pager.vue'
@@ -97,11 +97,11 @@ onMounted(load)
             </p>
 
             <div class="meta">
-              <span class="inline-flex items-center gap-1.5"><Calendar class="size-3.5" />{{ fmtDate(p.createdAt) }}</span>
+              <span><i class="mchip"><Calendar class="size-4" /></i>{{ fmtDate(p.createdAt) }}</span>
               <i></i>
-              <span class="inline-flex items-center gap-1.5"><Eye class="size-3.5" />{{ fmtCount(p.views) }}</span>
+              <span><i class="mchip"><Eye class="size-4" /></i>{{ fmtCount(p.views) }}</span>
               <i></i>
-              <span class="inline-flex items-center gap-1.5"><MessageSquare class="size-3.5" />{{ fmtCount(p.comments) }}</span>
+              <span><i class="mchip"><MessageSquare class="size-4" /></i>{{ fmtCount(p.comments) }}</span>
             </div>
           </div>
 
@@ -111,6 +111,18 @@ onMounted(load)
             class="post-cover"
           >
             <img :src="p.cover" :alt="p.title" loading="lazy" referrerpolicy="no-referrer" />
+            <span class="cover-mask"></span>
+            <ChevronRight class="cover-arrow" />
+          </RouterLink>
+
+          <!-- 没封面时右侧留一个主题色入口块，卡片高度才和有封面的对齐 -->
+          <RouterLink
+            v-else
+            :to="{ path: '/blog/post', query: { slug: p.slug } }"
+            class="post-enter"
+            aria-label="阅读全文"
+          >
+            <ChevronRight class="size-8" />
           </RouterLink>
         </article>
       </div>
@@ -272,9 +284,78 @@ onMounted(load)
   font-size: 12.5px;
   color: var(--faint);
 }
-.meta i {
+.meta i:not(.mchip) {
   width: 1px;
   height: 12px;
   background: var(--line-2);
+}
+/* 统计项的图标垫一层圆角浅底，和 Ethereal 的 post-card-stats 一致 */
+.mchip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-xs);
+  background: color-mix(in oklch, var(--text) 6%, transparent);
+}
+.meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.post-enter {
+  flex: none;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 108px;
+  border-radius: 12px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  transition: background 0.2s ease, transform 0.15s ease;
+}
+.post-enter:hover {
+  background: color-mix(in oklch, var(--primary) 18%, transparent);
+}
+.post-enter:active {
+  transform: scale(0.95);
+}
+
+.post-cover {
+  position: relative;
+}
+.cover-mask {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0);
+  transition: background 0.25s ease;
+}
+.post:hover .cover-mask {
+  background: rgba(0, 0, 0, 0.3);
+}
+.cover-arrow {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 2rem;
+  height: 2rem;
+  color: #fff;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.5);
+  transition: opacity 0.25s ease, transform 0.25s var(--ease-out);
+}
+.post:hover .cover-arrow {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+@media (max-width: 640px) {
+  .post-enter {
+    display: none;
+  }
 }
 </style>
