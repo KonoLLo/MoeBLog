@@ -1,0 +1,210 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { Loader2, Sparkles } from 'lucide-vue-next'
+import { api, post, put } from '@/lib/api'
+import { render } from '@/lib/markdown'
+import { toast } from '@/lib/toast'
+
+const props = defineProps<{ editing: any }>()
+const emit = defineEmits<{ saved: []; unauthorized: [] }>()
+
+const AI_TASKS = [
+  { name: '续写', desc: '接着往下写 200–400 字' },
+  { name: '润色', desc: '改得更通顺' },
+  { name: '缩写', desc: '压缩到一半' },
+  { name: '扩写', desc: '展开一倍' },
+  { name: '改语气', desc: '二次元口吻' },
+  { name: '标题建议', desc: '给 5 个候选' },
+  { name: '错别字与病句', desc: '列出问题' },
+]
+
+const id = ref<number | null>(null)
+const title = ref('')
+const category = ref('')
+const tagsText = ref('')
+const slug = ref('')
+const pinned = ref(false)
+const cover = ref('')
+const content = ref('')
+const contentEl = ref<HTMLTextAreaElement>()
+
+const saving = ref(false)
+const aiBusy = ref('')
+const aiOut = ref('')
+const aiLeft = ref('每次消耗 1 次额度')
+
+const preview = computed(() => render(content.value))
+
+async function save(status: 'draft' | 'published') {
+  if (saving.value) return
+  if (!title.value.trim()) return toast('先填标题', 'err')
+  saving.value = true
+  const body = {
+    title: title.value.trim(),
+    content: content.value,
+    category: category.value.trim(),
+    tags: tagsText.value.split(',').map((t) => t.trim()).filter(Boolean),
+    slug: slug.value.trim(),
+    pinned: pinned.value,
+    cover: cover.value.trim(),
+    status,
+  }
+  try {
+    if (id.value) await put('/api/blog/admin/posts/' + id.value, body)
+    else await post('/api/blog/admin/posts', body)
+    toast(status === 'published' ? '已发布' : '已存为草稿', 'ok')
+    emit('saved')
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    toast(e instanceof Error ? e.message : '保存失败', 'err')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function runTask(task: string) {
+  if (aiBusy.value) return
+  const ta = contentEl.value
+  const sel = ta ? content.value.substring(ta.selectionStart, ta.selectionEnd).trim() : ''
+  const text = sel || content.value.trim()
+  if (!text) return toast('正文是空的', 'err')
+
+  aiBusy.value = task
+  aiOut.value = ''
+  try {
+    const r = await post<{ result: string; used: number; limit: number }>('/api/ai/write', { task, text })
+    aiOut.value = r.result
+    aiLeft.value = `今日剩余 ${r.limit - r.used} 次`
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    aiOut.value = e instanceof Error ? e.message : '生成失败'
+  } finally {
+    aiBusy.value = ''
+  }
+}
+
+onMounted(() => {
+  const p = props.editing
+  if (p?.id) {
+    id.value = p.id
+    title.value = p.title || ''
+    category.value = p.category || ''
+    tagsText.value = (p.tags || []).join(', ')
+    slug.value = p.slug || ''
+    pinned.value = !!p.pinned
+    cover.value = p.cover || ''
+    content.value = p.content || ''
+  }
+})
+</script>
+
+<template>
+  <div>
+    <div class="adm-head">
+      <div>
+        <h2>{{ id ? '编辑文章' : '写文章' }}</h2>
+        <p>左边写 Markdown 并实时预览，右边是 AI 写作助手</p>
+      </div>
+      <div class="adm-tools">
+        <button class="btn btn-ghost btn-sm" @click="emit('saved')">取消</button>
+        <button class="btn btn-soft btn-sm" :disabled="saving" @click="save('draft')">存为草稿</button>
+        <button class="btn btn-sm" :disabled="saving" @click="save('published')">
+          <Loader2 v-if="saving" class="size-4 animate-spin" />
+          发布
+        </button>
+      </div>
+    </div>
+
+    <section class="card mb-4 p-5">
+      <div class="field">
+        <label>标题</label>
+        <input v-model="title" class="inp" maxlength="160" placeholder="输入标题…" />
+      </div>
+
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_1fr_auto]">
+        <div class="field !mb-0">
+          <label>分类</label>
+          <input v-model="category" class="inp" maxlength="24" placeholder="如：架构" />
+        </div>
+        <div class="field !mb-0">
+          <label>标签（逗号分隔）</label>
+          <input v-model="tagsText" class="inp" placeholder="如：架构, 边缘计算" />
+        </div>
+        <div class="field !mb-0">
+          <label>自定义链接（可空）</label>
+          <input v-model="slug" class="inp" placeholder="留空自动生成" />
+        </div>
+        <div class="field !mb-0">
+          <label>置顶</label>
+          <button type="button" class="sw mt-2" :class="{ on: pinned }" @click="pinned = !pinned"><i></i></button>
+        </div>
+      </div>
+
+      <div class="field mt-3 !mb-0">
+        <label>封面图（可空，留空时列表页自动用正文第一张图）</label>
+        <div class="flex items-center gap-3">
+          <input v-model="cover" class="inp flex-1" maxlength="500" placeholder="图片地址，如 https://… 或 /assets/…" />
+          <img
+            v-if="cover"
+            :src="cover"
+            alt=""
+            referrerpolicy="no-referrer"
+            class="h-10 w-16 shrink-0 rounded-xs border border-line object-cover"
+          />
+        </div>
+      </div>
+    </section>
+
+    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_300px]">
+      <div class="space-y-4">
+        <section class="card overflow-hidden">
+          <div class="border-b border-line px-4 py-2.5 text-[12.5px] font-bold text-faint">Markdown</div>
+          <textarea
+            ref="contentEl"
+            v-model="content"
+            class="ta !min-h-[320px] !rounded-none !border-0"
+            placeholder="# 标题&#10;&#10;正文…"
+          ></textarea>
+        </section>
+
+        <section class="card overflow-hidden">
+          <div class="border-b border-line px-4 py-2.5 text-[12.5px] font-bold text-faint">预览</div>
+          <!-- 预览内容来自自己的输入，渲染前已整体转义 -->
+          <div class="prose !mt-0 max-h-[420px] overflow-y-auto p-5" v-html="preview"></div>
+        </section>
+      </div>
+
+      <!-- AI 助手 -->
+      <aside class="card self-start p-4 xl:sticky xl:top-20">
+        <div class="mb-3 flex items-center gap-2">
+          <span class="grid size-7 place-items-center rounded-[9px] bg-gradient-to-br from-primary to-accent text-on-primary">
+            <Sparkles class="size-3.5" />
+          </span>
+          <b class="text-[14.5px] font-extrabold">写作助手</b>
+          <span class="ml-auto text-[11.5px] text-faint">{{ aiLeft }}</span>
+        </div>
+
+        <p class="mb-3 text-[12px] leading-relaxed text-faint">
+          先在正文里选中一段再点功能，只处理选中的部分；不选就处理全文。
+        </p>
+
+        <div class="space-y-1.5">
+          <button
+            v-for="t in AI_TASKS"
+            :key="t.name"
+            class="flex w-full items-center justify-between gap-2 rounded-[var(--r-s)] border border-line px-3 py-2 text-left transition-all hover:border-primary-line hover:bg-primary-soft disabled:opacity-50"
+            :disabled="!!aiBusy"
+            @click="runTask(t.name)"
+          >
+            <span class="text-[13.5px] font-bold">{{ t.name }}</span>
+            <span class="text-[11.5px] text-faint">{{ aiBusy === t.name ? '生成中…' : t.desc }}</span>
+          </button>
+        </div>
+
+        <div v-if="aiOut" class="mt-3 rounded-md bg-surface-2 p-3 text-[13px] leading-relaxed whitespace-pre-wrap">
+          {{ aiOut }}
+        </div>
+      </aside>
+    </div>
+  </div>
+</template>

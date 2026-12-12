@@ -1,0 +1,172 @@
+import { Hono } from 'hono'
+import type { Bindings } from '../../lib/types'
+import { detailSite, latestSite, searchSite, type SiteRow, type VideoItem } from './sites'
+import { makeStreamKey } from './proxy'
+import { adminRoutes } from './admin'
+
+const video = new Hono<{ Bindings: Bindings }>()
+
+const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms'
+const MAX_EPISODES = 60
+
+/**
+ * 首页分区：拉一次采集站的最新列表，按类型分组。
+ * 一次请求就能分出几个区，不占用并发额度。
+ */
+video.get('/home', async (c) => {
+  const { results: sites } = await c.env.DB.prepare(
+    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT 3`,
+  ).all<SiteRow>()
+
+  if (!sites?.length) return c.json({ sections: [], sites: [] })
+
+  const settled = await Promise.allSettled((sites ?? []).map((s) => latestSite(s)))
+  const items: VideoItem[] = []
+  const status = settled.map((r, i) => {
+    const name = sites[i].name
+    if (r.status === 'fulfilled') {
+      items.push(...r.value)
+      return { site: name, ok: true, count: r.value.length }
+    }
+    return { site: name, ok: false, count: 0 }
+  })
+
+  // 按类型分组，取数量最多的几个
+  const groups = new Map<string, VideoItem[]>()
+  for (const it of items) {
+    const key = it.category || '其他'
+    const arr = groups.get(key)
+    if (arr) arr.push(it)
+    else groups.set(key, [it])
+  }
+
+  const sections = [{ title: '最近更新', items: items.slice(0, 20) }]
+  for (const [title, list] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 5)) {
+    if (list.length >= 3) sections.push({ title, items: list.slice(0, 20) })
+  }
+
+  return c.json({ sections, sites: status })
+})
+
+/** 聚合搜索：并发上限 5（免费档同时打开连接上限是 6），单源失败不影响其他源 */
+video.get('/search', async (c) => {
+  const q = (c.req.query('q') ?? '').trim().slice(0, 40)
+  if (!q) return c.json({ results: [], sites: [], query: '' })
+
+  const { results: sites } = await c.env.DB.prepare(
+    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT 5`,
+  ).all<SiteRow>()
+
+  const settled = await Promise.allSettled((sites ?? []).map((s) => searchSite(s, q)))
+
+  const results: unknown[] = []
+  const status = settled.map((r, i) => {
+    const name = sites[i].name
+    if (r.status === 'fulfilled') {
+      results.push(...r.value)
+      return { site: name, ok: true, count: r.value.length }
+    }
+    const reason = r.reason instanceof Error ? r.reason.message : String(r.reason)
+    return { site: name, ok: false, count: 0, error: reason.slice(0, 60) }
+  })
+
+  return c.json({ results, sites: status, query: q })
+})
+
+/** 详情：解析播放地址，并为每个剧集生成签名代理地址 */
+video.get('/detail', async (c) => {
+  const siteId = Number(c.req.query('site'))
+  const vodId = (c.req.query('id') ?? '').trim().slice(0, 40)
+  if (!Number.isInteger(siteId) || !vodId) return c.json({ error: '参数不完整' }, 400)
+
+  const site = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites WHERE id = ? AND enabled = 1`)
+    .bind(siteId)
+    .first<SiteRow>()
+  if (!site) return c.json({ error: '采集站不可用' }, 404)
+
+  let detail
+  try {
+    detail = await detailSite(site, vodId)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '采集站报错'
+    return c.json({ error: msg.slice(0, 80) }, 502)
+  }
+  if (!detail) return c.json({ error: '没找到这个影片' }, 404)
+
+  let referer = ''
+  try {
+    referer = new URL(site.api_url).origin
+  } catch {}
+
+  const eps = detail.episodes.slice(0, MAX_EPISODES)
+  const episodes = await Promise.all(
+    eps.map(async (e) => ({
+      name: e.name,
+      // 直连地址：源站允许跨域时前端先用它，不消耗本站请求额度
+      direct: e.url,
+      // 代理地址：被拦时用
+      proxy: `/proxy/stream/${await makeStreamKey(c.env, e.url, referer)}`,
+    })),
+  )
+
+  return c.json({ detail: { ...detail, episodes, truncated: detail.episodes.length > eps.length } })
+})
+
+/** 启用的采集站（公开，只给名称，前端用来显示来源） */
+video.get('/sites', async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT id, name FROM video_sites WHERE enabled = 1 ORDER BY id').all()
+  return c.json({ sites: results ?? [] })
+})
+
+/** 播放记录列表 */
+video.get('/progress', async (c) => {
+  const key = (c.req.query('key') ?? '').trim().slice(0, 64)
+  if (!key) return c.json({ items: [] })
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT site_name, video_id, title, episode, position_sec, duration_sec, updated_at
+     FROM watch_progress WHERE user_key = ? ORDER BY updated_at DESC LIMIT 20`,
+  )
+    .bind(key)
+    .all()
+
+  return c.json({ items: results ?? [] })
+})
+
+/** 上报播放进度。前端每 10 秒一次，不要每秒都发。 */
+video.post('/progress', async (c) => {
+  let body: Record<string, unknown>
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const userKey = String(body.key ?? '').trim().slice(0, 64)
+  const siteName = String(body.siteName ?? '').trim().slice(0, 40)
+  const videoId = String(body.videoId ?? '').trim().slice(0, 40)
+  const episode = String(body.episode ?? '').trim().slice(0, 60)
+  const position = Math.max(0, Math.trunc(Number(body.position) || 0))
+  const duration = Math.max(0, Math.trunc(Number(body.duration) || 0))
+  const title = String(body.title ?? '').trim().slice(0, 120) || null
+
+  if (!userKey || !siteName || !videoId) return c.json({ error: '参数不完整' }, 400)
+
+  await c.env.DB.prepare(
+    `INSERT INTO watch_progress (user_key, site_name, video_id, title, episode, position_sec, duration_sec, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_key, site_name, video_id, episode)
+     DO UPDATE SET position_sec = excluded.position_sec,
+                   duration_sec = excluded.duration_sec,
+                   title = excluded.title,
+                   updated_at = excluded.updated_at`,
+  )
+    .bind(userKey, siteName, videoId, title, episode, position, duration, Math.floor(Date.now() / 1000))
+    .run()
+
+  return c.json({ ok: true })
+})
+
+video.route('/admin', adminRoutes())
+
+export default video

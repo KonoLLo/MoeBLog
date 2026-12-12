@@ -1,0 +1,93 @@
+import { Hono } from 'hono'
+import type { Bindings } from '../../lib/types'
+import { requireAdmin } from '../../lib/auth'
+import { cached } from '../../lib/cache'
+import { fetchAniList, fetchBangumi, SCHEDULE_SOURCES } from './schedule'
+
+const extra = new Hono<{ Bindings: Bindings }>()
+
+/* ---------- 番剧时刻表 ---------- */
+// 番剧数据变化慢，KV 缓存 6 小时，一个数据源一天只回源几次
+extra.get('/schedule', async (c) => {
+  const source = c.req.query('source') === 'anilist' ? 'anilist' : 'bangumi'
+
+  // 封面和数据都可以走自建代理。Bangumi 在部分网络下直连不通，
+  // 代理地址可在后台改（site_config 的 image_proxy / bangumi_api）。
+  const cfgRows = await c.env.DB.prepare(
+    "SELECT key, value FROM site_config WHERE key IN ('image_proxy', 'bangumi_api')",
+  ).all<{ key: string; value: string }>()
+  const cfg = new Map((cfgRows.results ?? []).map((r) => [r.key, r.value]))
+
+  const proxy = (cfg.get('image_proxy') ?? 'https://livechart.hidekk.cn').trim().replace(/\/+$/, '')
+  const apiBase = (cfg.get('bangumi_api') ?? 'https://api.bgm.tv').trim()
+
+  try {
+    const days = await cached(c.env, `anime-schedule-${source}-${apiBase}`, 6 * 3600, () =>
+      source === 'anilist' ? fetchAniList() : fetchBangumi(apiBase),
+    )
+
+    // 缓存里存的是原始地址，代理地址每次按当前配置拼
+    const out = days.map((d) => ({
+      ...d,
+      items: d.items.map((it) => ({
+        ...it,
+        cover: it.cover && proxy ? `${proxy}/${it.cover}` : it.cover,
+      })),
+    }))
+
+    return c.json({ source, days: out, sources: SCHEDULE_SOURCES })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '拉取失败'
+    return c.json({ error: msg.slice(0, 120), sources: SCHEDULE_SOURCES }, 502)
+  }
+})
+
+/* ---------- 相册 ---------- */
+extra.get('/albums', async (c) => {
+  const name = c.req.query('name')
+  const where = name ? 'WHERE a.name = ?' : ''
+  const binds = name ? [name] : []
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
+     FROM albums a JOIN images i ON i.id = a.image_id
+     ${where} ORDER BY a.created_at DESC LIMIT 120`,
+  )
+    .bind(...binds)
+    .all()
+
+  const names = await c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC').all()
+
+  return c.json({ images: results ?? [], folders: names.results ?? [] })
+})
+
+const admin = new Hono<{ Bindings: Bindings }>()
+admin.use('*', requireAdmin())
+
+/** 把图床里的图片加进相册 */
+admin.post('/albums', async (c) => {
+  let body: { name?: unknown; imageId?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const name = String(body.name ?? '').trim().slice(0, 24)
+  const imageId = Number(body.imageId)
+  if (!name || !Number.isInteger(imageId)) return c.json({ error: '参数不完整' }, 400)
+
+  await c.env.DB.prepare('INSERT INTO albums (name, image_id, created_at) VALUES (?, ?, ?)').bind(name, imageId, Math.floor(Date.now() / 1000)).run()
+  return c.json({ ok: true }, 201)
+})
+
+admin.delete('/albums/:id', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+  await c.env.DB.prepare('DELETE FROM albums WHERE id = ?').bind(id).run()
+  return c.json({ ok: true })
+})
+
+extra.route('/admin', admin)
+
+export default extra

@@ -1,0 +1,515 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  ArrowLeft,
+  History,
+  Link2,
+  Loader2,
+  Maximize2,
+  PictureInPicture2,
+  Search,
+  Tv,
+} from 'lucide-vue-next'
+import { api, post } from '@/lib/api'
+import { toast } from '@/lib/toast'
+import MediaCard from '@/components/MediaCard.vue'
+import MediaRow from '@/components/MediaRow.vue'
+
+interface VideoItem {
+  siteId: number
+  siteName: string
+  vodId: string
+  name: string
+  pic: string
+  remarks?: string
+  year?: string
+  category?: string
+}
+interface SiteStatus {
+  site: string
+  ok: boolean
+  count: number
+}
+interface Episode {
+  name: string
+  direct: string
+  proxy: string
+}
+interface Detail {
+  name: string
+  vodId: string
+  siteName: string
+  srcName: string
+  category: string
+  year: string
+  content: string
+  episodes: Episode[]
+}
+interface ProgressItem {
+  title: string
+  episode: string
+  position_sec: number
+  duration_sec: number
+  video_id: string
+  site_name: string
+}
+interface AnimeItem {
+  id: string
+  title: string
+  cover: string | null
+  score: number | null
+  url: string | null
+}
+
+const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+
+type Stage = 'home' | 'search' | 'play'
+
+const stage = ref<Stage>('home')
+const q = ref('')
+const loading = ref(true)
+const searching = ref(false)
+const err = ref('')
+
+const sections = ref<{ title: string; items: VideoItem[] }[]>([])
+const sites = ref<SiteStatus[]>([])
+const results = ref<VideoItem[]>([])
+const history = ref<ProgressItem[]>([])
+const anime = ref<AnimeItem[]>([])
+const animeLabel = ref('')
+
+const detail = ref<Detail | null>(null)
+const epIndex = ref(-1)
+const mode = ref('')
+const playerBox = ref<HTMLElement>()
+
+let art: any = null
+let hls: any = null
+let reportTimer: number | undefined
+
+const curEp = computed(() => detail.value?.episodes[epIndex.value] || null)
+
+function userKey() {
+  let k = localStorage.getItem('moehub_uk')
+  if (!k) {
+    k = crypto.randomUUID()
+    localStorage.setItem('moehub_uk', k)
+  }
+  return k
+}
+
+async function loadHome() {
+  loading.value = true
+  err.value = ''
+  try {
+    const r = await api<{ sections: { title: string; items: VideoItem[] }[]; sites: SiteStatus[] }>('/api/video/home')
+    sections.value = r.sections || []
+    sites.value = r.sites || []
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadHistory() {
+  try {
+    const r = await api<{ items: ProgressItem[] }>('/api/video/progress?key=' + encodeURIComponent(userKey()))
+    history.value = r.items || []
+  } catch {
+    history.value = []
+  }
+}
+
+async function search() {
+  const kw = q.value.trim()
+  if (!kw || searching.value) return
+  searching.value = true
+  stage.value = 'search'
+  err.value = ''
+  try {
+    const r = await api<{ results: VideoItem[]; sites: SiteStatus[] }>('/api/video/search?q=' + encodeURIComponent(kw))
+    results.value = r.results || []
+    sites.value = r.sites || []
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '搜索失败'
+    results.value = []
+  } finally {
+    searching.value = false
+  }
+}
+
+async function openDetail(siteId: number, vodId: string) {
+  stage.value = 'play'
+  detail.value = null
+  epIndex.value = -1
+  err.value = ''
+  destroyPlayer()
+  try {
+    const r = await api<{ detail: Detail }>(
+      `/api/video/detail?site=${siteId}&id=${encodeURIComponent(vodId)}`,
+    )
+    detail.value = r.detail
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '加载失败'
+  }
+}
+
+function destroyPlayer() {
+  clearInterval(reportTimer)
+  reportTimer = undefined
+  try {
+    hls?.destroy()
+  } catch {
+    /* 已销毁 */
+  }
+  hls = null
+  try {
+    art?.destroy()
+  } catch {
+    /* 已销毁 */
+  }
+  art = null
+}
+
+async function play(i: number) {
+  const ep = detail.value?.episodes[i]
+  if (!ep || !playerBox.value) return
+  epIndex.value = i
+  mode.value = ''
+  destroyPlayer()
+
+  // 播放器体积大，只在真正播放时加载
+  const [{ default: Artplayer }, { default: Hls }] = await Promise.all([
+    import('artplayer'),
+    import('hls.js'),
+  ])
+
+  const build = (src: string, kind: 'direct' | 'proxy') => {
+    const player = new Artplayer({
+      container: playerBox.value!,
+      url: src,
+      type: 'm3u8',
+      autoplay: false,
+      theme: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#7c6cf0',
+      setting: true,
+      playbackRate: true,
+      pip: true,
+      screenshot: true,
+      fullscreen: true,
+      fullscreenWeb: true,
+      miniProgressBar: true,
+      playsInline: true,
+      airplay: true,
+      customType: {
+        m3u8: (video: HTMLVideoElement, url: string) => {
+          if (!Hls.isSupported()) {
+            video.src = url
+            return
+          }
+          const instance = new Hls({ enableWorker: true })
+          instance.loadSource(url)
+          instance.attachMedia(video)
+          hls = instance
+          instance.on(Hls.Events.ERROR, (_: unknown, data: any) => {
+            if (!data.fatal) return
+            if (kind === 'direct') {
+              // 直连被拦，自动切到代理
+              instance.destroy()
+              player.destroy()
+              build(ep.proxy, 'proxy')
+            } else {
+              toast('播放失败：' + (data.details || '未知错误'), 'err')
+            }
+          })
+        },
+      },
+    })
+
+    player.on('ready', () => (mode.value = kind))
+    art = player
+    return player
+  }
+
+  // 直连优先：源站允许跨域时浏览器直接请求，不经过本站服务器
+  const player = build(ep.direct, 'direct')
+  const video = player.video as HTMLVideoElement
+
+  const report = () => {
+    if (!video.duration || !detail.value) return
+    post('/api/video/progress', {
+      key: userKey(),
+      siteName: detail.value.siteName,
+      videoId: detail.value.vodId,
+      title: detail.value.name,
+      episode: ep.name,
+      position: Math.floor(video.currentTime),
+      duration: Math.floor(video.duration),
+    }).catch(() => {})
+  }
+
+  reportTimer = window.setInterval(report, 10_000)
+  player.on('pause', report)
+}
+
+function copyLink(kind: 'direct' | 'proxy') {
+  const ep = curEp.value
+  if (!ep) return toast('先选一集')
+  const text = kind === 'direct' ? ep.direct : location.origin + ep.proxy
+  navigator.clipboard?.writeText(text)
+  toast(kind === 'direct' ? '直链已复制' : '代理链接已复制', 'ok')
+}
+
+function togglePip() {
+  if (document.pictureInPictureElement) document.exitPictureInPicture()
+  else (art?.video as HTMLVideoElement | undefined)?.requestPictureInPicture?.().catch(() => toast('这个浏览器不支持画中画'))
+}
+
+function toggleFull() {
+  const el = playerBox.value?.parentElement
+  if (document.fullscreenElement) document.exitFullscreen()
+  else el?.requestFullscreen?.()
+}
+
+function backHome() {
+  destroyPlayer()
+  detail.value = null
+  stage.value = 'home'
+}
+
+/** 今日番剧时刻表。和视频分区各拉各的，不互相等 */
+async function loadAnime() {
+  try {
+    const src = localStorage.getItem('moehub_anime_src') || 'bangumi'
+    const d = await api<{ days: { weekday: number; items: AnimeItem[] }[] }>(
+      '/api/extra/schedule?source=' + src,
+    )
+    const wd = ((new Date().getDay() + 6) % 7) + 1
+    const today = (d.days || []).find((x) => x.weekday === wd)
+    anime.value = today?.items ?? []
+    animeLabel.value = WEEK[wd - 1]
+  } catch {
+    anime.value = []
+  }
+}
+
+/** 番剧不在采集站里，卡片直接跳 Bangumi 条目页 */
+function openAnime(url: string | null) {
+  if (url) window.open(url, '_blank', 'noopener')
+}
+
+onMounted(() => {
+  loadHome()
+  loadHistory()
+  loadAnime()
+})
+
+onBeforeUnmount(destroyPlayer)
+</script>
+
+<template>
+  <!-- ===== 首页 ===== -->
+  <div v-if="stage === 'home'" class="space-y-6">
+    <section class="card p-4 sm:p-6">
+      <h1 class="text-[19px] font-extrabold sm:text-[21px]">视频</h1>
+      <p class="mt-1 hidden text-[13.5px] text-dim sm:block">多个采集站聚合。播放优先直连，被拦才走代理。</p>
+
+      <form class="mt-3 flex gap-2 sm:mt-4" @submit.prevent="search">
+        <input v-model="q" class="inp" placeholder="搜索片名…" maxlength="40" />
+        <button class="btn" type="submit" :disabled="searching || !q.trim()">
+          <Loader2 v-if="searching" class="size-4 animate-spin" />
+          <Search v-else class="size-4" />
+          搜索
+        </button>
+      </form>
+
+      <div class="mt-3.5 flex flex-wrap items-center gap-1.5">
+        <template v-if="sites.length">
+          <span class="text-[12.5px] text-faint">来源：</span>
+          <span v-for="s in sites" :key="s.site" class="chip" :class="s.ok ? 'text-ok' : 'text-warn'">
+            {{ s.site }} · {{ s.ok ? `${s.count} 条` : '不可用' }}
+          </span>
+        </template>
+        <span v-else class="text-[12.5px] text-faint">还没有启用任何采集站</span>
+      </div>
+    </section>
+
+    <!-- 今日番剧 -->
+    <MediaRow v-if="anime.length" :title="`今日番剧 · ${animeLabel}`">
+      <MediaCard
+        v-for="it in anime"
+        :key="it.id"
+        :title="it.title"
+        :cover="it.cover"
+        :score="it.score"
+        @click="openAnime(it.url)"
+      />
+    </MediaRow>
+
+    <!-- 播放记录 -->
+    <section v-if="history.length" class="card p-6">
+      <h2 class="h-sec mb-4"><History class="size-4" />继续观看</h2>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div v-for="(it, i) in history.slice(0, 6)" :key="i" class="hist">
+          <div class="min-w-0 flex-1">
+            <b class="block truncate text-[14px]">{{ it.title || it.video_id }}</b>
+            <span class="block truncate text-[12.5px] text-faint">
+              {{ it.episode }} · {{ it.duration_sec ? Math.round((it.position_sec / it.duration_sec) * 100) : 0 }}%
+            </span>
+            <div class="meter"><i :style="{ width: (it.duration_sec ? Math.round((it.position_sec / it.duration_sec) * 100) : 0) + '%' }"></i></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div v-if="loading" class="space-y-4">
+      <div class="skel h-8 w-40"></div>
+      <div class="grid grid-cols-3 gap-4 sm:grid-cols-6">
+        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+    </div>
+    <div v-else-if="err" class="card empty">{{ err }}</div>
+    <div v-else-if="!sections.length" class="card empty">还没有内容，去搜索框里搜一个试试</div>
+
+    <MediaRow v-for="sec in sections" :key="sec.title" :title="sec.title">
+      <MediaCard
+        v-for="it in sec.items"
+        :key="`${it.siteId}-${it.vodId}`"
+        :title="it.name"
+        :cover="it.pic"
+        :sub="it.remarks"
+        @click="openDetail(it.siteId, it.vodId)"
+      />
+    </MediaRow>
+  </div>
+
+  <!-- ===== 搜索结果 ===== -->
+  <div v-else-if="stage === 'search'" class="space-y-5">
+    <div class="flex items-center gap-3">
+      <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+      <form class="flex flex-1 gap-2" @submit.prevent="search">
+        <input v-model="q" class="inp" placeholder="搜索片名…" maxlength="40" />
+        <button class="btn" type="submit" :disabled="searching">搜索</button>
+      </form>
+    </div>
+
+    <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+      <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
+    </div>
+    <div v-else-if="err" class="card empty">{{ err }}</div>
+    <div v-else-if="!results.length" class="card empty">没有找到相关内容</div>
+    <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+      <MediaCard
+        v-for="v in results"
+        :key="`${v.siteId}-${v.vodId}`"
+        :title="v.name"
+        :cover="v.pic"
+        :sub="v.remarks"
+        @click="openDetail(v.siteId, v.vodId)"
+      />
+    </div>
+  </div>
+
+  <!-- ===== 播放 ===== -->
+  <div v-else class="space-y-5">
+    <div class="flex items-center gap-3">
+      <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+      <h1 class="truncate text-[18px] font-extrabold">{{ detail?.name || '加载中…' }}</h1>
+      <span v-if="curEp" class="chip">{{ curEp.name }}</span>
+      <span v-if="mode" class="chip" :class="mode === 'direct' ? 'text-ok' : 'text-warn'">
+        <Tv class="size-3" />{{ mode === 'direct' ? '直连播放（不消耗本站额度）' : '经代理播放' }}
+      </span>
+    </div>
+
+    <div v-if="err" class="card empty">{{ err }}</div>
+
+    <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div class="space-y-4 lg:col-span-8">
+        <div class="player">
+          <div ref="playerBox" class="aspect-video w-full"></div>
+          <div v-if="!curEp" class="absolute inset-0 grid place-items-center text-[14px] text-faint">
+            选一集开始播放
+          </div>
+        </div>
+
+        <div class="card flex flex-wrap items-center gap-2 p-4">
+          <button class="btn btn-soft btn-sm" @click="copyLink('direct')"><Link2 class="size-4" />直链</button>
+          <button class="btn btn-soft btn-sm" @click="copyLink('proxy')"><Link2 class="size-4" />代理链接</button>
+          <button class="btn btn-ghost btn-sm" @click="togglePip"><PictureInPicture2 class="size-4" />小窗</button>
+          <button class="btn btn-ghost btn-sm" @click="toggleFull"><Maximize2 class="size-4" />全屏</button>
+        </div>
+
+        <section v-if="detail?.content" class="card p-6">
+          <h2 class="h-sec mb-3">简介</h2>
+          <p class="text-[14px] leading-relaxed text-dim">{{ detail.content }}</p>
+        </section>
+      </div>
+
+      <aside class="lg:col-span-4">
+        <section class="card p-5">
+          <div class="mb-3 flex items-center justify-between">
+            <h2 class="h-sec">选集</h2>
+            <span class="text-[12.5px] text-faint">{{ detail?.episodes.length || 0 }} 集</span>
+          </div>
+
+          <div v-if="!detail" class="skel h-40"></div>
+          <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
+          <div v-else class="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
+            <button
+              v-for="(e, i) in detail.episodes"
+              :key="i"
+              class="h-10 truncate rounded-[var(--r-s)] border text-[13.5px] font-semibold transition-all"
+              :class="
+                i === epIndex
+                  ? 'border-primary bg-primary text-on-primary shadow-1'
+                  : 'border-line text-dim hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep'
+              "
+              :title="e.name"
+              @click="play(i)"
+            >
+              {{ String(i + 1).padStart(2, '0') }}
+            </button>
+          </div>
+
+          <p class="mt-4 text-[12px] leading-relaxed text-faint">
+            直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。
+          </p>
+        </section>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.player {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--r-l);
+  background: #0b0d12;
+  box-shadow: var(--sh-2);
+}
+
+.hist {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+.meter {
+  margin-top: 7px;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--line);
+}
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--primary), var(--accent));
+}
+</style>

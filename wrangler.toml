@@ -1,0 +1,40 @@
+name = "moehub"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# 前端是 Vite 工程，部署前要先把 web/ 构建到 dist/
+[build]
+command = "npm run build"
+
+# 静态资源直出：请求不进入 Worker 脚本，不消耗每日请求额度。
+# 不要开 run_worker_first，否则每个静态请求都会吃掉脚本额度。
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+# 不用 single-page-application，避免不存在的 /api/* 路径返回 index.html
+not_found_handling = "none"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "moehub"
+# 占位值。部署时换成 wrangler d1 create moehub 给出的 ID
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# 热点数据缓存：站点配置、分类标签。写额度只有 1000/天，只缓存低频变化的数据。
+[[kv_namespaces]]
+binding = "CACHE"
+# 占位值。部署时换成 wrangler kv namespace create CACHE 给出的 ID
+id = "00000000000000000000000000000000"
+
+# 图床可选后端
+[[r2_buckets]]
+binding = "IMG_BUCKET"
+bucket_name = "moehub-img"
+
+[vars]
+# 会话与播放地址的签名密钥。这里只是占位，部署后必须换成随机串：
+#   wrangler secret put STREAM_SECRET
+#   wrangler secret put SESSION_SECRET
+STREAM_SECRET = "change-me"
+SESSION_SECRET = "change-me"

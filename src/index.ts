@@ -1,0 +1,134 @@
+import { Hono } from 'hono'
+import type { Bindings } from './lib/types'
+import { rateLimit } from './lib/ratelimit'
+import { clearSessionCookie, isAdmin, issueSession, setPassword, setSessionCookie, verifyPassword } from './lib/auth'
+import blog from './modules/blog'
+import meta from './modules/meta'
+import video from './modules/video'
+import drive from './modules/drive'
+import ai from './modules/ai'
+import img from './modules/img'
+import comic from './modules/comic'
+import read from './modules/read'
+import { handleStream } from './modules/video/proxy'
+import { handleFetch } from './modules/proxy/fetch'
+import extra from './modules/extra'
+import monitor from './modules/monitor'
+
+const app = new Hono<{ Bindings: Bindings }>()
+
+app.onError((err, c) => {
+  console.error('[moehub]', err)
+  return c.json({ error: '服务器内部错误' }, 500)
+})
+
+app.use('/api/*', rateLimit())
+app.use('/proxy/*', rateLimit())
+
+app.get('/api/health', (c) => c.json({ ok: true }))
+
+/* ---------- 登录 ---------- */
+// 登录失败计数：只统计失败，成功的登录不受影响。
+// 否则输错几次之后，连正确密码也会被限流挡住。
+const loginFails = new Map<string, { count: number; reset: number }>()
+const LOGIN_WINDOW = 60_000
+const LOGIN_MAX_FAILS = 5
+
+app.post('/api/auth/login', async (c) => {
+  const ip = c.req.header('CF-Connecting-IP') ?? 'local'
+  const now = Date.now()
+  const bucket = loginFails.get(ip)
+
+  if (bucket && now < bucket.reset && bucket.count >= LOGIN_MAX_FAILS) {
+    c.header('Retry-After', String(Math.ceil((bucket.reset - now) / 1000)))
+    return c.json({ error: '失败次数过多，请一分钟后再试' }, 429)
+  }
+
+  let body: { password?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const password = String(body.password ?? '')
+  if (!(await verifyPassword(c.env, c.env.DB, password))) {
+    const b = bucket && now < bucket.reset ? bucket : { count: 0, reset: now + LOGIN_WINDOW }
+    b.count++
+    loginFails.set(ip, b)
+    return c.json({ error: '密码不对' }, 401)
+  }
+
+  loginFails.delete(ip)
+  setSessionCookie(c, await issueSession(c.env))
+  return c.json({ ok: true })
+})
+
+app.post('/api/auth/logout', (c) => {
+  clearSessionCookie(c)
+  return c.json({ ok: true })
+})
+
+app.get('/api/auth/me', async (c) => c.json({ admin: await isAdmin(c) }))
+
+/** 改密码。要登录态，并且再验一次当前密码 */
+app.post('/api/auth/password', async (c) => {
+  if (!(await isAdmin(c))) return c.json({ error: '需要登录' }, 401)
+
+  let body: { current?: unknown; next?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const next = String(body.next ?? '')
+  if (next.length < 4) return c.json({ error: '新密码至少 4 位' }, 400)
+
+  if (!(await verifyPassword(c.env, c.env.DB, String(body.current ?? '')))) {
+    return c.json({ error: '当前密码不对' }, 401)
+  }
+
+  await setPassword(c.env.DB, next)
+  return c.json({ ok: true })
+})
+
+/* ---------- 模块 ---------- */
+// 新增模块 = src/modules/xxx/ + 这里加一行 app.route() + 部署
+app.route('/api/blog', blog)
+app.route('/api', meta)
+app.route('/api/video', video)
+app.route('/api/drive', drive)
+app.route('/api/ai', ai)
+app.route('/api/img', img)
+app.route('/api/comic', comic)
+app.route('/api/read', read)
+app.route('/api/extra', extra)
+app.route('/api/monitor', monitor)
+app.get('/proxy/stream/:key', handleStream)
+app.get('/proxy/fetch', handleFetch)
+
+// 兜底必须放在具体路由之后，否则会抢走已注册接口的匹配
+app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404))
+app.all('/proxy/*', (c) => c.json({ error: '代理路径不存在' }, 404))
+
+// 单页应用：非接口路径一律返回 index.html，由前端路由接管。
+// 注意 assets 的 not_found_handling 必须保持 none，
+// 否则 /api/* 找不到静态文件时会直接返回 404.html，走不到 Worker 路由。
+app.notFound(async (c) => {
+  const path = c.req.path
+
+  if (path.startsWith('/api/') || path.startsWith('/proxy/')) {
+    return c.json({ error: '接口不存在' }, 404)
+  }
+
+  // 带扩展名的是静态资源，找不到就老实 404，别返回 HTML 冒充
+  if (/\.[a-z0-9]+$/i.test(path) && !path.endsWith('.html')) {
+    return c.json({ error: '资源不存在' }, 404)
+  }
+
+  const res = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)))
+  return new Response(res.body, { status: 200, headers: res.headers })
+})
+
+export default app

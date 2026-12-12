@@ -1,0 +1,443 @@
+// Venera 书源兼容层。书源脚本在这里执行，拿不到浏览器 DOM，只能用下面注入的 API。
+// 网络请求走本站的 /proxy/fetch 转发；HTML 解析用 linkedom（Worker 里没有 DOMParser）；
+// 加密用 SubtleCrypto。
+import { DOMParser } from '/vendor/linkedom-worker.js'
+
+/* ---------------- 工具 ---------------- */
+const enc = new TextEncoder()
+const dec = new TextDecoder()
+
+function toBuf(v) {
+  if (v instanceof ArrayBuffer) return v
+  if (ArrayBuffer.isView(v)) return v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)
+  return enc.encode(String(v)).buffer
+}
+
+function bufToB64(buf) {
+  const b = new Uint8Array(buf)
+  let s = ''
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i])
+  return btoa(s)
+}
+
+function b64ToBuf(s) {
+  const bin = atob(s)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out.buffer
+}
+
+/* ---------------- MD5（SubtleCrypto 不支持，自己实现） ---------------- */
+function md5(buf) {
+  const s = new Uint8Array(toBuf(buf))
+  const K = new Int32Array(64)
+  for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296)
+  const S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+
+  const ml = s.length * 8
+  const withPad = new Uint8Array(((s.length + 8) >> 6) * 64 + 64)
+  withPad.set(s)
+  withPad[s.length] = 0x80
+  const dv = new DataView(withPad.buffer)
+  dv.setUint32(withPad.length - 8, ml >>> 0, true)
+  dv.setUint32(withPad.length - 4, Math.floor(ml / 4294967296), true)
+
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476
+  const M = new Int32Array(16)
+
+  for (let off = 0; off < withPad.length; off += 64) {
+    for (let i = 0; i < 16; i++) M[i] = dv.getInt32(off + i * 4, true)
+    let A = a0, B = b0, C = c0, D = d0
+    for (let i = 0; i < 64; i++) {
+      let F, g
+      if (i < 16) { F = (B & C) | (~B & D); g = i }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16 }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16 }
+      else { F = C ^ (B | ~D); g = (7 * i) % 16 }
+      F = (F + A + K[i] + M[g]) | 0
+      const r = S[(i >> 4) * 4 + (i % 4)]
+      A = D; D = C; C = B
+      B = (B + ((F << r) | (F >>> (32 - r)))) | 0
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0
+  }
+
+  const out = new Uint8Array(16)
+  const odv = new DataView(out.buffer)
+  odv.setInt32(0, a0, true); odv.setInt32(4, b0, true); odv.setInt32(8, c0, true); odv.setInt32(12, d0, true)
+  return out.buffer
+}
+
+/* ---------------- Convert ---------------- */
+const HASH = { 'sha-1': 'SHA-1', sha1: 'SHA-1', 'sha-256': 'SHA-256', sha256: 'SHA-256', 'sha-512': 'SHA-512', sha512: 'SHA-512' }
+
+const Convert = {
+  encodeUtf8: (s) => enc.encode(String(s)).buffer,
+  decodeUtf8: (v) => dec.decode(toBuf(v)),
+  encodeBase64: (v) => bufToB64(toBuf(v)),
+  decodeBase64: (s) => b64ToBuf(String(s)),
+  md5: (v) => md5(v),
+  sha1: (v) => crypto.subtle.digest('SHA-1', toBuf(v)),
+  sha256: (v) => crypto.subtle.digest('SHA-256', toBuf(v)),
+  sha512: (v) => crypto.subtle.digest('SHA-512', toBuf(v)),
+  async hmac(key, value, hash) {
+    const name = HASH[String(hash).toLowerCase()] ?? 'SHA-256'
+    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'HMAC', hash: name }, false, ['sign'])
+    return crypto.subtle.sign('HMAC', k, toBuf(value))
+  },
+  async hmacString(key, value, hash) {
+    return bufToB64(await Convert.hmac(key, value, hash))
+  },
+  async decryptAesCbc(value, key, iv) {
+    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-CBC' }, false, ['decrypt'])
+    return crypto.subtle.decrypt({ name: 'AES-CBC', iv: toBuf(iv) }, k, toBuf(value))
+  },
+  async decryptAesEcb(value, key) {
+    // SubtleCrypto 没有 ECB，用 CBC + 零向量模拟单块
+    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-CBC' }, false, ['decrypt'])
+    const data = new Uint8Array(toBuf(value))
+    const out = new Uint8Array(data.length)
+    const zero = new Uint8Array(16)
+    for (let off = 0; off + 16 <= data.length; off += 16) {
+      const block = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: zero }, k, data.subarray(off, off + 16))
+      out.set(new Uint8Array(block), off)
+    }
+    return out.buffer
+  },
+  async decryptAesCfb(value, key, iv) {
+    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-CFB' }, false, ['decrypt'])
+    return crypto.subtle.decrypt({ name: 'AES-CFB', iv: toBuf(iv) }, k, toBuf(value))
+  },
+  async decryptAesOfb(value, key, iv) {
+    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-OFB' }, false, ['decrypt'])
+    return crypto.subtle.decrypt({ name: 'AES-OFB', iv: toBuf(iv) }, k, toBuf(value))
+  },
+  async decryptRsa(value, key) {
+    const k = await crypto.subtle.importKey('spki', toBuf(key), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['decrypt'])
+    return crypto.subtle.decrypt({ name: 'RSA-OAEP' }, k, toBuf(value))
+  },
+  hexEncode: (v) => [...new Uint8Array(toBuf(v))].map((b) => b.toString(16).padStart(2, '0')).join(''),
+}
+
+/* ---------------- Html ---------------- */
+class HtmlElement {
+  constructor(el) {
+    this.el = el
+  }
+  querySelector(sel) {
+    const e = this.el.querySelector(sel)
+    return e ? new HtmlElement(e) : null
+  }
+  querySelectorAll(sel) {
+    return [...this.el.querySelectorAll(sel)].map((e) => new HtmlElement(e))
+  }
+  getElementById(id) {
+    const e = this.el.querySelector('#' + id)
+    return e ? new HtmlElement(e) : null
+  }
+  get text() {
+    return this.el.textContent ?? ''
+  }
+  get attributes() {
+    const o = {}
+    for (const a of this.el.attributes) o[a.name] = a.value
+    return o
+  }
+  get children() {
+    return [...this.el.children].map((e) => new HtmlElement(e))
+  }
+  get nodes() {
+    return [...this.el.childNodes].map((n) => new HtmlNode(n))
+  }
+  get parent() {
+    return this.el.parentElement ? new HtmlElement(this.el.parentElement) : null
+  }
+  get innerHtml() {
+    return this.el.innerHTML
+  }
+  get classNames() {
+    return [...this.el.classList]
+  }
+  get id() {
+    return this.el.id || null
+  }
+  get localName() {
+    return this.el.localName
+  }
+  get previousSibling() {
+    const e = this.el.previousElementSibling
+    return e ? new HtmlElement(e) : null
+  }
+  get nextSibling() {
+    const e = this.el.nextElementSibling
+    return e ? new HtmlElement(e) : null
+  }
+}
+
+class HtmlNode {
+  constructor(n) {
+    this.n = n
+  }
+  get type() {
+    const t = this.n.nodeType
+    return t === 3 ? 'text' : t === 1 ? 'element' : t === 8 ? 'comment' : t === 9 ? 'document' : 'unknown'
+  }
+  toElement() {
+    return this.n.nodeType === 1 ? new HtmlElement(this.n) : null
+  }
+  get text() {
+    return this.n.textContent ?? ''
+  }
+}
+
+class HtmlDocument {
+  constructor(html) {
+    this.doc = new DOMParser().parseFromString(String(html), 'text/html')
+  }
+  querySelector(sel) {
+    const e = this.doc.querySelector(sel)
+    return e ? new HtmlElement(e) : null
+  }
+  querySelectorAll(sel) {
+    return [...this.doc.querySelectorAll(sel)].map((e) => new HtmlElement(e))
+  }
+  getElementById(id) {
+    const e = this.doc.getElementById(id)
+    return e ? new HtmlElement(e) : null
+  }
+  dispose() {
+    this.doc = null
+  }
+}
+
+/* ---------------- Network：走本站转发 ---------------- */
+const keyCache = new Map()
+
+async function fetchKey(url, referer) {
+  let host
+  try {
+    host = new URL(url).host
+  } catch {
+    throw new Error('地址无效')
+  }
+  const c = keyCache.get(host)
+  if (c && c.exp > Date.now()) return c.key
+
+  const r = await fetch('/api/comic/sign', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base: url, referer: referer || '' }),
+  })
+  if (!r.ok) throw new Error('申请转发密钥失败')
+  const d = await r.json()
+  keyCache.set(host, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
+  return d.key
+}
+
+let currentReferer = ''
+
+async function netFetch(method, url, headers = {}, data) {
+  const key = await fetchKey(url, headers?.Referer || headers?.referer || currentReferer)
+  const init = { method: 'GET' }
+  const res = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
+
+  const outHeaders = {}
+  res.headers.forEach((v, k) => (outHeaders[k] = v))
+
+  if (method !== 'GET') {
+    // 转发端点只实现 GET；需要 POST 的书源会拿到页面而不是提交结果
+    // 这是已知限制：绝大多数漫画站用 GET 就够
+  }
+
+  return { status: res.status, headers: outHeaders, res }
+}
+
+const Network = {
+  async fetchBytes(method, url, headers, data) {
+    const r = await netFetch(method, url, headers, data)
+    return { status: r.status, headers: r.headers, body: await r.res.arrayBuffer() }
+  },
+  async sendRequest(method, url, headers, data) {
+    const r = await netFetch(method, url, headers, data)
+    return { status: r.status, headers: r.headers, body: await r.res.text() }
+  },
+  async get(url, headers) {
+    return Network.sendRequest('GET', url, headers)
+  },
+  async post(url, headers, data) {
+    return Network.sendRequest('POST', url, headers, data)
+  },
+  async put(url, headers, data) {
+    return Network.sendRequest('PUT', url, headers, data)
+  },
+  async delete(url, headers) {
+    return Network.sendRequest('DELETE', url, headers)
+  },
+  async patch(url, headers, data) {
+    return Network.sendRequest('PATCH', url, headers, data)
+  },
+  setCookies() {},
+  getCookies() {
+    return []
+  },
+  deleteCookies() {},
+}
+
+/* ---------------- UI：降级 ---------------- */
+const uiMessages = []
+const UI = {
+  showMessage: (m) => uiMessages.push(String(m)),
+  showDialog: () => {},
+  launchUrl: () => {},
+  showLoading: () => 0,
+  cancelLoading: () => {},
+  showInputDialog: () => null,
+  showSelectDialog: () => null,
+}
+
+/* ---------------- 数据类型 ---------------- */
+class Comic {
+  constructor(o = {}) {
+    Object.assign(this, { id: '', title: '', subtitle: '', cover: '', tags: [], description: '' }, o)
+    this.subTitle = this.subtitle
+  }
+}
+
+class ComicDetails extends Comic {}
+
+class Chapter {
+  constructor(o = {}) {
+    Object.assign(this, { title: '', url: '', id: '' }, o)
+  }
+}
+
+class Cookie {
+  constructor(o = {}) {
+    Object.assign(this, { name: '', value: '', domain: '' }, o)
+  }
+}
+
+/* ---------------- ComicSource 基类 ---------------- */
+class ComicSource {
+  name = ''
+  key = ''
+  version = ''
+  url = ''
+  async init() {}
+  async search() {
+    return { comics: [], maxPage: 0 }
+  }
+  async loadComicDetails() {
+    return null
+  }
+  async loadEpisodes() {
+    return { episodes: [] }
+  }
+  async loadImages() {
+    return { images: [] }
+  }
+  async explore() {
+    return { comics: [], maxPage: 0 }
+  }
+  async loadCategory() {
+    return { comics: [], maxPage: 0 }
+  }
+  async loadNext() {
+    return { comics: [], next: null }
+  }
+  async loadRanking() {
+    return { comics: [], maxPage: 0 }
+  }
+  async loadComments() {
+    return { comments: [], maxPage: 0 }
+  }
+  async login() {}
+  async getFavorites() {
+    return { folders: {}, favorited: [] }
+  }
+  async addFavorite() {}
+  async removeFavorite() {}
+  async loadFavorites() {
+    return { comics: [], maxPage: 0 }
+  }
+  get imageHeaders() {
+    return {}
+  }
+}
+
+/* ---------------- 书源加载与调用 ---------------- */
+const sources = new Map()
+
+function loadSource(key, script) {
+  const m = script.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource/)
+  if (!m) throw new Error('脚本里没找到继承 ComicSource 的类')
+
+  const factory = new Function(
+    'ComicSource', 'Comic', 'ComicDetails', 'Chapter', 'Cookie',
+    'Network', 'HtmlDocument', 'HtmlElement', 'Convert', 'UI',
+    'createUuid', 'randomInt', 'randomDouble', 'console', 'fetch',
+    `${script}\n;return ${m[1]}`,
+  )
+
+  const Ctor = factory(
+    ComicSource, Comic, ComicDetails, Chapter, Cookie,
+    Network, HtmlDocument, HtmlElement, Convert, UI,
+    createUuid, randomInt, randomDouble, console, (u, i) => Network.fetchBytes('GET', u, i?.headers),
+  )
+
+  const inst = new Ctor()
+  if (!inst.key) inst.key = key
+  sources.set(inst.key, inst)
+  return inst
+}
+
+function createUuid() {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16)
+  })
+}
+const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min
+const randomDouble = (min, max) => Math.random() * (max - min) + min
+
+self.onmessage = async (e) => {
+  const msg = e.data
+  try {
+    if (msg.cmd === 'load') {
+      const loaded = []
+      const failed = []
+      for (const s of msg.sources) {
+        try {
+          const inst = loadSource(s.key, s.script)
+          if (inst.init) await inst.init()
+          loaded.push({ key: inst.key, name: inst.name || s.name, version: inst.version || '' })
+        } catch (err) {
+          failed.push({ key: s.key, error: String(err?.message ?? err) })
+        }
+      }
+      self.postMessage({ id: msg.id, ok: true, loaded, failed })
+      return
+    }
+
+    if (msg.cmd === 'call') {
+      const src = sources.get(msg.sourceKey)
+      if (!src) throw new Error('书源未加载：' + msg.sourceKey)
+      const fn = src[msg.method]
+      if (typeof fn !== 'function') throw new Error('书源没有实现 ' + msg.method)
+      if (msg.referer !== undefined) currentReferer = msg.referer
+
+      const out = await fn.apply(src, msg.args ?? [])
+      self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+      return
+    }
+
+    if (msg.cmd === 'ui') {
+      self.postMessage({ id: msg.id, ok: true, messages: uiMessages.splice(0) })
+      return
+    }
+
+    throw new Error('未知指令')
+  } catch (err) {
+    self.postMessage({ id: msg.id, ok: false, error: String(err?.message ?? err) })
+  }
+}

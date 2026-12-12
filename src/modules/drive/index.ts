@@ -1,0 +1,64 @@
+import { Hono } from 'hono'
+import type { Bindings } from '../../lib/types'
+import { getLink, listDir, normalizePath, resolveConfig } from './openlist'
+import { adminRoutes } from './admin'
+
+const drive = new Hono<{ Bindings: Bindings }>()
+
+/** fetch 失败时运行时给的原文案是英文，转成能直接看懂的提示 */
+function reason(e: unknown, fallback: string): string {
+  const msg = e instanceof Error ? e.message : fallback
+  if (/network|fetch failed|connection|econnrefused/i.test(msg)) {
+    return '连不上 OpenList 服务，检查地址和它是否在运行'
+  }
+  return msg.slice(0, 120)
+}
+
+/** 列目录：只读元数据，文件内容不经过本站 */
+drive.get('/list', async (c) => {
+  const cfg = await resolveConfig(c.env, c.env.DB)
+  if (!cfg) return c.json({ error: '还没有配置 OpenList' }, 503)
+
+  const path = normalizePath(c.req.query('path') ?? '/')
+  if (!path) return c.json({ error: '路径不合法' }, 400)
+
+  try {
+    const r = await listDir(cfg, path)
+    return c.json({ path, ...r })
+  } catch (e) {
+    return c.json({ error: reason(e, '读取失败') }, 502)
+  }
+})
+
+/** 取下载直链：302 跳转，文件字节走浏览器到网盘直连 */
+drive.get('/link', async (c) => {
+  const cfg = await resolveConfig(c.env, c.env.DB)
+  if (!cfg) return c.json({ error: '还没有配置 OpenList' }, 503)
+
+  const path = normalizePath(c.req.query('path') ?? '')
+  if (!path || path === '/') return c.json({ error: '路径不合法' }, 400)
+
+  try {
+    const url = await getLink(cfg, path)
+    return c.redirect(url, 302)
+  } catch (e) {
+    return c.json({ error: reason(e, '取直链失败') }, 502)
+  }
+})
+
+/** 连接状态（不暴露令牌） */
+drive.get('/status', async (c) => {
+  const cfg = await resolveConfig(c.env, c.env.DB)
+  if (!cfg) return c.json({ configured: false })
+
+  try {
+    const r = await listDir(cfg, '/')
+    return c.json({ configured: true, ok: true, rootCount: r.files.length, provider: r.provider })
+  } catch (e) {
+    return c.json({ configured: true, ok: false, error: reason(e, '连不上') })
+  }
+})
+
+drive.route('/admin', adminRoutes())
+
+export default drive

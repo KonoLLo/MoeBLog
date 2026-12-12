@@ -1,0 +1,120 @@
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    /** 头图形态：full 首页大图，slim 其他页面矮条，none 不显示 */
+    hero?: 'full' | 'slim' | 'none'
+    title?: string
+    /** 是否显示页脚等外壳 */
+    chrome?: boolean
+  }
+}
+
+const routes: RouteRecordRaw[] = [
+  {
+    path: '/',
+    name: 'home',
+    component: () => import('@/views/HomeView.vue'),
+    meta: { hero: 'full', title: '首页' },
+  },
+  {
+    path: '/blog/',
+    name: 'blog',
+    component: () => import('@/views/BlogView.vue'),
+    meta: { hero: 'slim', title: '文章' },
+  },
+  {
+    path: '/blog/post',
+    name: 'post',
+    component: () => import('@/views/PostView.vue'),
+    meta: { hero: 'none', title: '文章' },
+  },
+  {
+    path: '/video/',
+    name: 'video',
+    component: () => import('@/views/VideoView.vue'),
+    meta: { hero: 'slim', title: '视频' },
+  },
+  {
+    path: '/drive/',
+    name: 'drive',
+    component: () => import('@/views/DriveView.vue'),
+    meta: { hero: 'slim', title: '网盘' },
+  },
+  {
+    path: '/comic/',
+    name: 'comic',
+    component: () => import('@/views/ComicView.vue'),
+    meta: { hero: 'slim', title: '漫画' },
+  },
+  {
+    path: '/read/',
+    name: 'read',
+    component: () => import('@/views/BookView.vue'),
+    meta: { hero: 'slim', title: '小说' },
+  },
+  {
+    path: '/gallery/',
+    name: 'gallery',
+    component: () => import('@/views/GalleryView.vue'),
+    meta: { hero: 'slim', title: '相册' },
+  },
+  {
+    path: '/monitor/',
+    name: 'monitor',
+    component: () => import('@/views/MonitorView.vue'),
+    meta: { hero: 'slim', title: '服务器' },
+  },
+  {
+    path: '/play/',
+    name: 'play',
+    component: () => import('@/views/GamesView.vue'),
+    meta: { hero: 'slim', title: '小游戏' },
+  },
+  {
+    path: '/gba/',
+    name: 'gba',
+    component: () => import('@/views/GbaView.vue'),
+    meta: { hero: 'none', title: '模拟器' },
+  },
+  {
+    path: '/links/',
+    name: 'links',
+    component: () => import('@/views/LinksView.vue'),
+    meta: { hero: 'slim', title: '友链' },
+  },
+  {
+    path: '/about/',
+    name: 'about',
+    component: () => import('@/views/AboutView.vue'),
+    meta: { hero: 'none', title: '关于' },
+  },
+  {
+    path: '/admin/',
+    name: 'admin',
+    component: () => import('@/views/AdminView.vue'),
+    meta: { hero: 'none', title: '后台', chrome: false },
+  },
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'notfound',
+    component: () => import('@/views/NotFoundView.vue'),
+    meta: { hero: 'none', title: '走丢了' },
+  },
+]
+
+export const router = createRouter({
+  history: createWebHistory(),
+  routes,
+  scrollBehavior(to, from, saved) {
+    if (saved) return saved
+    // 只改查询参数（翻页、搜索）时保持位置，避免列表跳一下
+    if (to.path === from.path) return false
+    return { top: 0 }
+  },
+})
+
+router.afterEach((to) => {
+  const title = to.meta.title
+  document.title = title && title !== '首页' ? `${title} · MoeHub` : 'MoeHub'
+})

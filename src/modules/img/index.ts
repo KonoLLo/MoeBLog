@@ -1,0 +1,187 @@
+import { Hono } from 'hono'
+import type { Bindings } from '../../lib/types'
+import { requireAdmin } from '../../lib/auth'
+import { activeBackend, BACKEND_NAMES, isAllowedMime, makeKey, MAX_UPLOAD } from './backends'
+
+const img = new Hono<{ Bindings: Bindings }>()
+
+/** 按文件头判断真实类型，不信任上传方给的 Content-Type */
+function sniffMime(buf: ArrayBuffer): string | null {
+  const b = new Uint8Array(buf.slice(0, 12))
+  if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg'
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png'
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif'
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) {
+    return 'image/webp'
+  }
+  return null
+}
+
+img.get('/config', requireAdmin(), (c) => {
+  const b = activeBackend(c.env)
+  return c.json({ configured: !!b, backend: b?.name ?? null, available: BACKEND_NAMES })
+})
+
+img.post('/upload', requireAdmin(), async (c) => {
+  const backend = activeBackend(c.env)
+  if (!backend) return c.json({ error: '还没有配置图床后端' }, 503)
+
+  let form: FormData
+  try {
+    form = await c.req.formData()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const file = form.get('file') as File | null
+  if (!file || typeof file === 'string') return c.json({ error: '没有收到文件' }, 400)
+  if (file.size === 0) return c.json({ error: '文件是空的' }, 400)
+  if (file.size > MAX_UPLOAD) return c.json({ error: `文件超过 ${MAX_UPLOAD / 1024 / 1024} MB 上限` }, 413)
+
+  const body = await file.arrayBuffer()
+  const mime = sniffMime(body)
+  if (!mime || !isAllowedMime(mime)) {
+    return c.json({ error: '只支持 JPG / PNG / WebP / GIF 图片' }, 400)
+  }
+
+  const key = makeKey(mime)
+
+  try {
+    const { url } = await backend.upload(key, body, mime)
+    const now = Math.floor(Date.now() / 1000)
+    const res = await c.env.DB.prepare(
+      'INSERT INTO images (name, backend, remote_key, url, size, mime, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    )
+      .bind(file.name.slice(0, 120), backend.name, key, url, file.size, mime, now)
+      .run()
+
+    return c.json({ ok: true, id: res.meta.last_row_id, url, name: file.name, size: file.size, mime }, 201)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '上传失败'
+    return c.json({ error: msg.slice(0, 140) }, 502)
+  }
+})
+
+img.get('/list', requireAdmin(), async (c) => {
+  const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 60)))
+  const { results } = await c.env.DB.prepare(
+    'SELECT id, name, backend, url, size, mime, created_at FROM images ORDER BY created_at DESC LIMIT ?',
+  )
+    .bind(limit)
+    .all()
+  return c.json({ images: results ?? [] })
+})
+
+img.delete('/:id', requireAdmin(), async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+  const row = await c.env.DB.prepare('SELECT backend, remote_key FROM images WHERE id = ?')
+    .bind(id)
+    .first<{ backend: string; remote_key: string }>()
+  if (!row) return c.json({ error: '图片不存在' }, 404)
+
+  const backend = activeBackend(c.env)
+  if (backend && backend.name === row.backend) {
+    try {
+      await backend.remove(row.remote_key)
+    } catch {
+      // 后端删失败也继续清索引，否则会留下永远删不掉的记录
+    }
+  }
+
+  await c.env.DB.prepare('DELETE FROM images WHERE id = ?').bind(id).run()
+  return c.json({ ok: true })
+})
+
+/** R2 后端的图片读取。公开访问，带长期缓存头。 */
+img.get('/r2/*', async (c) => {
+  const bucket = c.env.IMG_BUCKET
+  if (!bucket) return c.json({ error: '没有配置 R2' }, 503)
+
+  const key = c.req.path.replace(/^\/api\/img\/r2\//, '')
+  if (!key || key.includes('..')) return c.json({ error: '路径不合法' }, 400)
+
+  const obj = await bucket.get(key)
+  if (!obj) return c.json({ error: '图片不存在' }, 404)
+
+  return new Response(obj.body, {
+    headers: {
+      'Content-Type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      ETag: obj.httpEtag,
+    },
+  })
+})
+
+/** Telegram 后端的图片读取：302 跳到 Telegram 文件地址 */
+img.get('/tg/:fileId', async (c) => {
+  const token = (c.env.IMG_TG_TOKEN ?? '').trim()
+  if (!token) return c.json({ error: '没有配置 Telegram' }, 503)
+
+  const fileId = c.req.param('fileId')
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`)
+    const d = (await r.json()) as { ok?: boolean; result?: { file_path?: string } }
+    const path = d.result?.file_path
+    if (!d.ok || !path) return c.json({ error: '文件不存在或已过期' }, 404)
+    return c.redirect(`https://api.telegram.org/file/bot${token}/${path}`, 302)
+  } catch {
+    return c.json({ error: 'Telegram 连不上' }, 502)
+  }
+})
+
+/** 从 GitHub 仓库拉随机图清单，存进 site_config。比在后台手写 URL 数组好维护。 */
+img.post('/cover-sync', requireAdmin(), async (c) => {
+  let body: { url?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const url = String(body.url ?? '').trim()
+  let target: URL
+  try {
+    target = new URL(url)
+    if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error('协议不对')
+  } catch {
+    return c.json({ error: '地址不合法' }, 400)
+  }
+
+  let data: unknown
+  try {
+    const res = await fetch(target.toString(), { headers: { Accept: 'application/json' } })
+    if (!res.ok) return c.json({ error: `清单地址返回 ${res.status}` }, 502)
+    data = await res.json()
+  } catch {
+    return c.json({ error: '清单拉不下来' }, 502)
+  }
+
+  // 兼容三种常见清单格式：纯数组、{images:[...]}、{分类名:[...]}
+  const urls: string[] = []
+  const push = (v: unknown) => {
+    if (typeof v === 'string' && /^https?:\/\//.test(v)) urls.push(v)
+  }
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 3) return
+    if (Array.isArray(v)) v.forEach((x) => walk(x, depth + 1))
+    else if (v && typeof v === 'object') Object.values(v).forEach((x) => walk(x, depth + 1))
+    else push(v)
+  }
+  walk(data, 0)
+
+  const unique = [...new Set(urls)].slice(0, 2000)
+  if (!unique.length) return c.json({ error: '清单里没有找到图片地址' }, 400)
+
+  await c.env.DB.prepare(
+    `INSERT INTO site_config (key, value, updated_at) VALUES ('cover_urls', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  )
+    .bind(JSON.stringify(unique), Math.floor(Date.now() / 1000))
+    .run()
+
+  return c.json({ ok: true, count: unique.length })
+})
+
+export default img

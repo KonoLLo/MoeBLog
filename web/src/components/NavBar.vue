@@ -1,0 +1,236 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  Search,
+  Palette,
+  Moon,
+  Sun,
+  Settings,
+  ChevronDown,
+  Menu,
+  X,
+  Sparkles,
+  LayoutGrid,
+} from 'lucide-vue-next'
+import { NAV, MORE } from '@/lib/nav'
+import { prefs } from '@/lib/prefs'
+import { ui } from '@/lib/ui'
+import PrefPanel from '@/components/PrefPanel.vue'
+
+const route = useRoute()
+const router = useRouter()
+
+const q = ref('')
+const moreOpen = ref(false)
+const mobileOpen = ref(false)
+let closeTimer: number | undefined
+
+const inMore = computed(() => MORE.some((m) => m.to === route.path))
+
+function openMore() {
+  clearTimeout(closeTimer)
+  moreOpen.value = true
+}
+function closeMore() {
+  // 留一点延迟：鼠标从按钮滑到菜单中间有间隙，立刻关掉就点不到了
+  closeTimer = window.setTimeout(() => (moreOpen.value = false), 160)
+}
+
+function submitSearch() {
+  const text = q.value.trim()
+  ui.search = false
+  mobileOpen.value = false
+  router.push(text ? { path: '/blog/', query: { q: text } } : { path: '/blog/' })
+}
+
+function go(to: string) {
+  mobileOpen.value = false
+  moreOpen.value = false
+  router.push(to)
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    ui.search = !ui.search
+  }
+}
+
+watch(
+  () => route.fullPath,
+  () => {
+    moreOpen.value = false
+    mobileOpen.value = false
+  },
+)
+
+onMounted(() => addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  removeEventListener('keydown', onKeydown)
+  clearTimeout(closeTimer)
+})
+</script>
+
+<template>
+  <header class="fixed inset-x-0 top-0 z-50 px-3 pt-3 pointer-events-none">
+    <nav
+      class="mx-auto flex h-13 max-w-[1280px] items-center gap-1 rounded-[var(--r-xl)] border border-line bg-surface/75 px-2.5 shadow-1 backdrop-blur-xl pointer-events-auto"
+    >
+      <!-- 品牌 -->
+      <RouterLink to="/" class="flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1 group">
+        <span
+          class="grid size-8 place-items-center rounded-[11px] bg-gradient-to-br from-primary to-accent text-on-primary shadow-1 transition-transform duration-300 ease-spring group-hover:rotate-[-8deg] group-hover:scale-110"
+        >
+          <Sparkles class="size-4" />
+        </span>
+        <span class="text-[16px] font-extrabold tracking-tight">MoeHub</span>
+      </RouterLink>
+
+      <!-- 菜单（桌面） -->
+      <div class="mx-auto hidden lg:flex items-center gap-0.5">
+        <RouterLink
+          v-for="n in NAV"
+          :key="n.to"
+          :to="n.to"
+          class="navitem"
+          :class="{ on: route.path === n.to }"
+        >
+          <component :is="n.icon" class="size-4" />
+          {{ n.label }}
+        </RouterLink>
+
+        <div class="relative" @mouseenter="openMore" @mouseleave="closeMore">
+          <button class="navitem" :class="{ on: inMore || moreOpen }" @click="moreOpen = !moreOpen">
+            <LayoutGrid class="size-4" />
+            更多
+            <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': moreOpen }" />
+          </button>
+
+          <Transition name="pop">
+            <div
+              v-if="moreOpen"
+              class="absolute left-1/2 top-[calc(100%+10px)] w-[300px] -translate-x-1/2 rounded-lg border border-line bg-surface/92 p-2 shadow-3 backdrop-blur-xl"
+            >
+              <div class="grid grid-cols-2 gap-1">
+                <RouterLink
+                  v-for="m in MORE"
+                  :key="m.to"
+                  :to="m.to"
+                  class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-[14px] font-medium text-dim transition-colors hover:bg-primary-soft hover:text-primary-deep"
+                  :class="{ 'bg-primary-soft text-primary-deep': route.path === m.to }"
+                >
+                  <component :is="m.icon" class="size-4 shrink-0" />
+                  {{ m.label }}
+                </RouterLink>
+              </div>
+            </div>
+          </Transition>
+        </div>
+      </div>
+
+      <!-- 工具 -->
+      <div class="ml-auto flex items-center gap-0.5 lg:ml-0">
+        <form
+          class="hidden sm:flex items-center gap-2 h-9 w-44 md:w-52 rounded-[var(--r-s)] border border-line bg-surface-2/70 px-3 transition-all focus-within:w-60 focus-within:border-primary focus-within:bg-surface"
+          @submit.prevent="submitSearch"
+        >
+          <Search class="size-4 shrink-0 text-faint" />
+          <input
+            v-model="q"
+            placeholder="搜索文章…"
+            maxlength="60"
+            autocomplete="off"
+            aria-label="搜索文章"
+            class="w-full bg-transparent text-[13.5px] outline-none placeholder:text-faint"
+          />
+          <kbd class="hidden md:block rounded border border-line px-1 text-[10px] text-faint">⌘K</kbd>
+        </form>
+
+        <button class="ico sm:hidden" title="搜索" @click="ui.search = true">
+          <Search class="size-[18px]" />
+        </button>
+        <button class="ico" title="AI 帮我找" @click="ui.ai = true">
+          <Sparkles class="size-[18px]" />
+        </button>
+        <div class="relative" data-pref-wrap>
+          <button
+            class="ico"
+            :class="{ 'text-primary bg-primary-soft': ui.pref }"
+            title="外观"
+            @click="ui.pref = !ui.pref"
+          >
+            <Palette class="size-[18px]" />
+          </button>
+          <PrefPanel />
+        </div>
+        <button class="ico" :title="prefs.dark ? '切到亮色' : '切到暗色'" @click="prefs.dark = !prefs.dark">
+          <Sun v-if="prefs.dark" class="size-[18px]" />
+          <Moon v-else class="size-[18px]" />
+        </button>
+        <RouterLink to="/admin/" class="ico hidden sm:grid" title="后台">
+          <Settings class="size-[18px]" />
+        </RouterLink>
+        <button class="ico lg:hidden" title="菜单" @click="mobileOpen = !mobileOpen">
+          <X v-if="mobileOpen" class="size-[18px]" />
+          <Menu v-else class="size-[18px]" />
+        </button>
+      </div>
+    </nav>
+
+    <!-- 移动端抽屉 -->
+    <Transition name="pop">
+      <div
+        v-if="mobileOpen"
+        class="mt-2 rounded-lg border border-line bg-surface/94 p-3 shadow-3 backdrop-blur-xl pointer-events-auto lg:hidden"
+      >
+        <form class="flex items-center gap-2 h-10 rounded-[var(--r-s)] border border-line bg-surface-2 px-3.5" @submit.prevent="submitSearch">
+          <Search class="size-4 shrink-0 text-faint" />
+          <input
+            v-model="q"
+            placeholder="搜索文章…"
+            class="w-full bg-transparent text-[14px] outline-none placeholder:text-faint"
+          />
+        </form>
+
+        <div class="mt-3 grid grid-cols-2 gap-1.5">
+          <button
+            v-for="n in [...NAV, ...MORE]"
+            :key="n.to"
+            class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-left text-[14px] font-medium transition-colors"
+            :class="route.path === n.to ? 'bg-primary text-on-primary' : 'text-dim hover:bg-surface-3'"
+            @click="go(n.to)"
+          >
+            <component :is="n.icon" class="size-4 shrink-0" />
+            {{ n.label }}
+          </button>
+        </div>
+      </div>
+    </Transition>
+  </header>
+</template>
+
+<style scoped>
+.navitem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding-inline: 13px;
+  border-radius: var(--r-s);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--dim);
+  white-space: nowrap;
+  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+}
+.navitem:hover {
+  color: var(--text);
+  background: color-mix(in oklch, var(--primary) 10%, transparent);
+}
+.navitem.on {
+  color: var(--on-primary);
+  background: var(--primary);
+  box-shadow: var(--sh-1);
+}
+</style>

@@ -1,0 +1,65 @@
+import { Hono } from 'hono'
+import type { Bindings } from '../../lib/types'
+import { cached } from '../../lib/cache'
+
+const meta = new Hono<{ Bindings: Bindings }>()
+
+/**
+ * 随机图：从 site_config 的 cover_urls 里随机挑一个，302 跳过去。
+ * 本站不存图片，只做一次跳转。
+ */
+meta.get('/random-cover', async (c) => {
+  const row = await c.env.DB.prepare("SELECT value FROM site_config WHERE key = 'cover_urls'")
+    .first<{ value: string }>()
+
+  let urls: string[] = []
+  if (row) {
+    try {
+      const v = JSON.parse(row.value)
+      if (Array.isArray(v)) urls = v.filter((u) => typeof u === 'string' && /^https?:\/\//.test(u))
+    } catch {
+      urls = []
+    }
+  }
+
+  if (!urls.length) return c.json({ error: '还没有配置图源' }, 404)
+
+  const pick = urls[Math.floor(Math.random() * urls.length)]
+  return c.redirect(pick, 302)
+})
+
+/** 轮播用的图片清单。前端自己控制淡入切换，不占用请求额度。 */
+meta.get('/cover-list', async (c) => {
+  const row = await c.env.DB.prepare("SELECT value FROM site_config WHERE key = 'cover_urls'")
+    .first<{ value: string }>()
+
+  let urls: string[] = []
+  if (row) {
+    try {
+      const v = JSON.parse(row.value)
+      if (Array.isArray(v)) urls = v.filter((u) => typeof u === 'string' && /^https?:\/\//.test(u))
+    } catch {
+      urls = []
+    }
+  }
+
+  return c.json({ urls: urls.slice(0, 24) })
+})
+
+/** 前台要用的公开配置：音乐、看板娘。不含任何密钥。走 KV 缓存 10 分钟。 */
+meta.get('/site-config', async (c) => {
+  const cfg = await cached<Record<string, string>>(c.env, 'site-config', 600, async () => {
+    const { results } = await c.env.DB.prepare(
+      `SELECT key, value FROM site_config
+       WHERE key IN ('site_name','site_slogan','music_server','music_type','music_id','music_fixed','music_autoplay','live2d_enabled','live2d_model')`,
+    ).all<{ key: string; value: string }>()
+
+    const o: Record<string, string> = {}
+    for (const r of results ?? []) o[r.key] = r.value
+    return o
+  })
+
+  return c.json(cfg)
+})
+
+export default meta

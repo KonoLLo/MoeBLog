@@ -1,0 +1,147 @@
+export interface SiteRow {
+  id: number
+  name: string
+  api_url: string
+  protocol: string
+  enabled: number
+  timeout_ms: number
+}
+
+export interface VideoItem {
+  siteId: number
+  siteName: string
+  vodId: string
+  name: string
+  pic: string | null
+  remarks: string | null
+  year: string | null
+  category: string | null
+}
+
+export interface Episode {
+  name: string
+  url: string
+}
+
+export interface VideoDetail extends VideoItem {
+  content: string | null
+  episodes: Episode[]
+}
+
+/** 拼采集站接口地址。苹果 CMS 约定：ac=list 搜索，ac=videolist 详情 */
+function buildUrl(apiUrl: string, params: Record<string, string>): string {
+  const u = new URL(apiUrl)
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
+  return u.toString()
+}
+
+async function fetchJson(site: SiteRow, params: Record<string, string>, signal: AbortSignal): Promise<any> {
+  const res = await fetch(buildUrl(site.api_url, params), {
+    signal,
+    headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MoeHub/1.0)' },
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return res.json()
+}
+
+function str(v: unknown): string | null {
+  const s = v == null ? '' : String(v).trim()
+  return s || null
+}
+
+/**
+ * 搜索单个采集站。每源结果截断到 20 条，
+ * 控制 JSON 解析的计算时间（免费档每次请求只有 10ms 计算时间）。
+ */
+export async function searchSite(site: SiteRow, query: string): Promise<VideoItem[]> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 3000)
+
+  try {
+    const data = await fetchJson(site, { ac: 'list', wd: query, pg: '1', format: 'json' }, ctrl.signal)
+    const list = Array.isArray(data?.list) ? data.list : []
+
+    return list.slice(0, 20).map((v: any) => ({
+      siteId: site.id,
+      siteName: site.name,
+      vodId: String(v?.vod_id ?? ''),
+      name: str(v?.vod_name) ?? '未命名',
+      pic: str(v?.vod_pic),
+      remarks: str(v?.vod_remarks),
+      year: str(v?.vod_year),
+      category: str(v?.vod_class),
+    }))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * 解析 vod_play_url。
+ * 格式：第01集$http://a.m3u8#第02集$http://b.m3u8
+ * 用 # 分集，$ 分「集名」和「地址」。
+ */
+export function parsePlayUrl(raw: string | null): Episode[] {
+  if (!raw) return []
+  const out: Episode[] = []
+
+  for (const seg of raw.split('#')) {
+    const s = seg.trim()
+    if (!s) continue
+    const i = s.indexOf('$')
+    const name = i === -1 ? '' : s.slice(0, i).trim()
+    const url = (i === -1 ? s : s.slice(i + 1)).trim()
+    if (/^https?:\/\//i.test(url)) out.push({ name: name || `第 ${out.length + 1} 集`, url })
+  }
+  return out
+}
+
+/** 拉采集站最新列表（不带关键词）。用于首页分区。 */
+export async function latestSite(site: SiteRow): Promise<VideoItem[]> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 3000)
+
+  try {
+    const data = await fetchJson(site, { ac: 'videolist', pg: '1', format: 'json' }, ctrl.signal)
+    const list = Array.isArray(data?.list) ? data.list : []
+
+    return list.slice(0, 40).map((v: any) => ({
+      siteId: site.id,
+      siteName: site.name,
+      vodId: String(v?.vod_id ?? ''),
+      name: str(v?.vod_name) ?? '未命名',
+      pic: str(v?.vod_pic),
+      remarks: str(v?.vod_remarks),
+      year: str(v?.vod_year),
+      category: str(v?.vod_class),
+    }))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDetail | null> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 3000)
+
+  try {
+    const data = await fetchJson(site, { ac: 'videolist', ids: vodId, format: 'json' }, ctrl.signal)
+    const v = Array.isArray(data?.list) ? data.list[0] : null
+    if (!v) return null
+
+    return {
+      siteId: site.id,
+      siteName: site.name,
+      vodId: String(v.vod_id ?? vodId),
+      name: str(v.vod_name) ?? '未命名',
+      pic: str(v.vod_pic),
+      remarks: str(v.vod_remarks),
+      year: str(v.vod_year),
+      category: str(v.vod_class),
+      content: str(v.vod_content),
+      episodes: parsePlayUrl(str(v.vod_play_url)),
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+}

@@ -1,0 +1,132 @@
+import type { Bindings } from '../../lib/types'
+
+/**
+ * 图床后端驱动。
+ * 驱动列表里故意没有 R2 —— 它是 Cloudflare 免费档里唯一超额会真扣钱的产品。
+ * 要加新后端就在这里加一个实现，并在 BACKENDS 里登记。
+ */
+export interface ImageBackend {
+  name: string
+  upload(key: string, body: ArrayBuffer, mime: string): Promise<{ url: string }>
+  remove(key: string): Promise<void>
+}
+
+const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'])
+export const MAX_UPLOAD = 10 * 1024 * 1024
+
+export function isAllowedMime(mime: string): boolean {
+  return ALLOWED_MIME.has(mime)
+}
+
+function extOf(mime: string): string {
+  return { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' }[mime] ?? 'bin'
+}
+
+/** 文件名由服务端生成，不信任上传方给的原始文件名 */
+export function makeKey(mime: string): string {
+  const now = new Date()
+  const ym = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}`
+  const bytes = crypto.getRandomValues(new Uint8Array(6))
+  const rand = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${ym}/${rand}.${extOf(mime)}`
+}
+
+function basicAuth(user: string, pass: string): string {
+  const raw = `${user}:${pass}`
+  const bytes = new TextEncoder().encode(raw)
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return 'Basic ' + btoa(bin)
+}
+
+/** WebDAV：标准协议，自建服务器最可控 */
+function webdav(env: Bindings): ImageBackend | null {
+  const base = (env.IMG_WEBDAV_URL ?? '').trim().replace(/\/+$/, '')
+  if (!base) return null
+  const user = env.IMG_WEBDAV_USER ?? ''
+  const pass = env.IMG_WEBDAV_PASS ?? ''
+  const publicBase = (env.IMG_PUBLIC_BASE ?? base).trim().replace(/\/+$/, '')
+
+  const headers = (extra: Record<string, string> = {}) => ({
+    Authorization: basicAuth(user, pass),
+    ...extra,
+  })
+
+  return {
+    name: 'webdav',
+    async upload(key, body, mime) {
+      const res = await fetch(`${base}/${key}`, {
+        method: 'PUT',
+        headers: headers({ 'Content-Type': mime }),
+        body,
+      })
+      if (!res.ok && res.status !== 201 && res.status !== 204) {
+        throw new Error(`WebDAV 上传失败：${res.status}`)
+      }
+      return { url: `${publicBase}/${key}` }
+    },
+    async remove(key) {
+      await fetch(`${base}/${key}`, { method: 'DELETE', headers: headers() })
+    },
+  }
+}
+
+/** Telegram：用 Bot 把图片发到频道，拿 file_id。零流量费，稳定性好。 */
+function telegram(env: Bindings): ImageBackend | null {
+  const token = (env.IMG_TG_TOKEN ?? '').trim()
+  const chatId = (env.IMG_TG_CHAT ?? '').trim()
+  if (!token || !chatId) return null
+
+  return {
+    name: 'telegram',
+    async upload(key, body, mime) {
+      const form = new FormData()
+      form.append('chat_id', chatId)
+      form.append('document', new Blob([body], { type: mime }), key.split('/').pop() ?? 'image')
+
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: 'POST', body: form })
+      if (!res.ok) throw new Error(`Telegram 上传失败：${res.status}`)
+
+      const data = (await res.json()) as { ok?: boolean; result?: { document?: { file_id?: string } } }
+      const fileId = data.result?.document?.file_id
+      if (!data.ok || !fileId) throw new Error('Telegram 没有返回文件标识')
+
+      return { url: `/api/img/tg/${fileId}` }
+    },
+    async remove() {
+      // Telegram 不支持删除已发送文件，只删本站索引
+    },
+  }
+}
+
+/** R2：Cloudflare 自带对象存储，零出口流量费。注意它在大陆访问同样慢。 */
+function r2(env: Bindings): ImageBackend | null {
+  const bucket = env.IMG_BUCKET
+  if (!bucket) return null
+
+  return {
+    name: 'r2',
+    async upload(key, body, mime) {
+      await bucket.put(key, body, { httpMetadata: { contentType: mime } })
+      return { url: `/api/img/r2/${key}` }
+    },
+    async remove(key) {
+      await bucket.delete(key)
+    },
+  }
+}
+
+const BACKENDS: Record<string, (env: Bindings) => ImageBackend | null> = {
+  webdav,
+  telegram,
+  r2,
+}
+
+export function activeBackend(env: Bindings): ImageBackend | null {
+  const name = (env.IMG_BACKEND ?? '').trim().toLowerCase()
+  const build = BACKENDS[name]
+  return build ? build(env) : null
+}
+
+/** 驱动清单给后台展示用。R2 不在里面，是刻意的。 */
+export const BACKEND_NAMES = Object.keys(BACKENDS)

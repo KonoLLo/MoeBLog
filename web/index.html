@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MoeHub</title>
+<meta name="description" content="一个人的二次元小站">
+<meta name="theme-color" content="#7c6cf0">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="/src/main.ts"></script>
+
+<!-- Live2D 看板娘（pio）。脚本有依赖顺序，不能乱。路由切换不会重新加载它们 -->
+<script src="https://dom.hidekk.cn/live2d/TweenLite.js"></script>
+<script src="https://dom.hidekk.cn/live2d/live2dcubismcore.min.js"></script>
+<script src="https://dom.hidekk.cn/live2d/pixi.min.js"></script>
+<script src="https://dom.hidekk.cn/live2d/cubism4.min.js"></script>
+<link href="https://dom.hidekk.cn/live2d/pio.css" rel="stylesheet">
+<script src="https://dom.hidekk.cn/live2d/pio.js"></script>
+<script src="https://dom.hidekk.cn/live2d/pio_sdk4.js"></script>
+<script src="https://dom.hidekk.cn/live2d/load.js"></script>
+<script>
+  // load.js 里写死了 pio_alignment = "left"，用 load 事件在它之后改成右下角
+  addEventListener('load', () => {
+    if (typeof pio_alignment === 'undefined' || typeof pio_refresh_style !== 'function') return
+    pio_alignment = 'right'
+    pio_refresh_style()
+  })
+</script>
+</body>
+</html>

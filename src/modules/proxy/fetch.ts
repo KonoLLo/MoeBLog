@@ -1,0 +1,116 @@
+import type { Context } from 'hono'
+import type { Bindings } from '../../lib/types'
+
+type Env = { Bindings: Bindings }
+
+const enc = new TextEncoder()
+
+function bytesToB64url(bytes: Uint8Array): string {
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+function b64urlEncode(str: string): string {
+  return bytesToB64url(enc.encode(str))
+}
+
+function b64urlDecode(s: string): string {
+  const b = s.replace(/-/g, '+').replace(/_/g, '/')
+  const pad = b + '='.repeat((4 - (b.length % 4)) % 4)
+  const bin = atob(pad)
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))
+}
+
+async function hmac(secret: string, payload: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  return bytesToB64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payload))))
+}
+
+function secretOf(env: Bindings): string {
+  return env.STREAM_SECRET ?? 'dev-insecure-secret'
+}
+
+/**
+ * 给一批地址签一个共用密钥。
+ * 书源要抓的页面和图片可能几百个，逐个签名会把计算时间撑爆，
+ * 所以签名只覆盖「主地址 + Referer + 过期时间」，具体地址走查询参数，
+ * 转发时再校验它是否落在主地址的范围内。
+ */
+export async function makeFetchKey(env: Bindings, base: string, referer: string, ttlSec = 3600): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + ttlSec
+  const sig = await hmac(secretOf(env), `${base}|${referer}|${exp}`)
+  return b64urlEncode(JSON.stringify({ b: base, r: referer, e: exp, s: sig }))
+}
+
+interface FetchKey {
+  base: string
+  referer: string
+}
+
+export async function parseFetchKey(env: Bindings, key: string): Promise<FetchKey | null> {
+  try {
+    const o = JSON.parse(b64urlDecode(key))
+    if (typeof o.b !== 'string' || typeof o.e !== 'number' || typeof o.s !== 'string') return null
+    if (o.e < Math.floor(Date.now() / 1000)) return null
+
+    const referer = typeof o.r === 'string' ? o.r : ''
+    const expect = await hmac(secretOf(env), `${o.b}|${referer}|${o.e}`)
+    if (expect !== o.s) return null
+
+    const u = new URL(o.b)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    return { base: o.b, referer }
+  } catch {
+    return null
+  }
+}
+
+/** 目标必须和签名时的主地址同域 */
+function sameHost(target: URL, base: URL): boolean {
+  return target.host === base.host
+}
+
+export async function handleFetch(c: Context<Env>) {
+  const key = c.req.query('k') ?? ''
+  const raw = c.req.query('u') ?? ''
+  if (!key || !raw) return c.json({ error: '缺少参数' }, 400)
+
+  const parsed = await parseFetchKey(c.env, key)
+  if (!parsed) return c.json({ error: '密钥无效或已过期' }, 403)
+
+  let target: URL
+  try {
+    target = new URL(raw)
+  } catch {
+    return c.json({ error: '地址无效' }, 400)
+  }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+    return c.json({ error: '只支持 http/https' }, 400)
+  }
+
+  const base = new URL(parsed.base)
+  if (!sameHost(target, base)) {
+    return c.json({ error: '地址超出授权范围' }, 403)
+  }
+
+  const headers = new Headers()
+  headers.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36')
+  headers.set('Accept', '*/*')
+  if (parsed.referer) headers.set('Referer', parsed.referer)
+
+  let upstream: Response
+  try {
+    upstream = await fetch(target.toString(), { headers, redirect: 'follow' })
+  } catch {
+    return c.json({ error: '源站连不上' }, 502)
+  }
+
+  const out = new Headers()
+  const ct = upstream.headers.get('Content-Type')
+  if (ct) out.set('Content-Type', ct)
+  out.set('Access-Control-Allow-Origin', '*')
+  out.set('Cache-Control', 'public, max-age=600')
+
+  return new Response(upstream.body, { status: upstream.status, headers: out })
+}

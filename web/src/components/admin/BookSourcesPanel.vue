@@ -1,0 +1,170 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
+import { api, del, post, put } from '@/lib/api'
+import { toast } from '@/lib/toast'
+
+interface BookSourceRow {
+  id: number
+  name: string
+  source_url: string
+  rule_size: number
+  enabled: number
+}
+
+const emit = defineEmits<{ unauthorized: [] }>()
+
+const BAPI = '/api/read/admin'
+
+const sources = ref<BookSourceRow[]>([])
+const loading = ref(true)
+const err = ref('')
+
+const json = ref('')
+const fileName = ref('')
+
+async function load() {
+  loading.value = true
+  err.value = ''
+  try {
+    const r = await api<{ sources: BookSourceRow[] }>(BAPI + '/sources')
+    sources.value = r.sources
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    err.value = e instanceof Error ? e.message : '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function readFile(e: Event) {
+  const f = (e.target as HTMLInputElement).files?.[0]
+  if (!f) return
+  json.value = await f.text()
+  fileName.value = '已读入：' + f.name
+}
+
+async function add() {
+  const raw = json.value.trim()
+  if (!raw) return toast('先填 JSON 内容', 'err')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return toast('JSON 格式不对', 'err')
+  }
+  try {
+    const r = await post<{ added: number; skipped: number }>(BAPI + '/sources', {
+      sources: Array.isArray(parsed) ? parsed : [parsed],
+    })
+    toast(`导入 ${r.added} 个，跳过 ${r.skipped} 个`, 'ok')
+    json.value = ''
+    fileName.value = ''
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '导入失败', 'err')
+  }
+}
+
+async function toggle(s: BookSourceRow) {
+  try {
+    await put(BAPI + '/sources/' + s.id, { enabled: !s.enabled })
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '操作失败', 'err')
+  }
+}
+
+async function remove(id: number) {
+  if (!confirm('确定删除这个书源？')) return
+  try {
+    await del(BAPI + '/sources/' + id)
+    toast('已删除', 'ok')
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '删除失败', 'err')
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="adm-head">
+      <div>
+        <h2>书源</h2>
+        <p>「阅读」App 格式的书源 JSON，规则驱动，现成的可以直接导入</p>
+      </div>
+    </div>
+
+    <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
+      <Loader2 class="size-5 animate-spin" />加载中…
+    </div>
+    <div v-else-if="err" class="card empty">{{ err }}</div>
+
+    <template v-else>
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">导入书源</h3>
+
+        <div class="mb-3 flex flex-wrap items-center gap-3">
+          <label class="btn btn-sm cursor-pointer">
+            <Upload class="size-4" />选择 JSON 文件
+            <input type="file" accept=".json,.txt" class="hidden" @change="readFile" />
+          </label>
+          <span class="text-[12.5px] text-faint">{{ fileName || '支持单个书源对象或书源数组' }}</span>
+        </div>
+
+        <div class="field">
+          <label>JSON 内容</label>
+          <textarea
+            v-model="json"
+            class="ta"
+            placeholder='{"bookSourceName":"…","bookSourceUrl":"…","ruleSearch":{…}}'
+          ></textarea>
+        </div>
+
+        <button class="btn" @click="add"><Plus class="size-4" />导入</button>
+
+        <p class="mt-3 text-[12px] text-faint">
+          支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。
+        </p>
+      </section>
+
+      <section class="card overflow-x-auto">
+        <div class="flex items-center justify-between px-5 pt-5">
+          <h3 class="h-sec">书源列表</h3>
+          <span class="text-[12.5px] text-faint">{{ sources.length }} 个</span>
+        </div>
+        <table class="tbl mt-3">
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th class="hidden md:table-cell">大小</th>
+              <th>启用</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in sources" :key="s.id">
+              <td>
+                <b class="font-bold">{{ s.name }}</b>
+                <div class="text-[12px] text-faint">{{ s.source_url }}</div>
+              </td>
+              <td class="hidden text-[13px] text-dim md:table-cell">{{ (s.rule_size / 1024).toFixed(1) }} KB</td>
+              <td><button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button></td>
+              <td>
+                <button class="btn btn-ghost btn-sm text-err" @click="remove(s.id)">
+                  <Trash2 class="size-3.5" />删除
+                </button>
+              </td>
+            </tr>
+            <tr v-if="!sources.length">
+              <td colspan="4" class="empty">还没有书源</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </template>
+  </div>
+</template>

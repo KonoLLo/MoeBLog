@@ -1,0 +1,257 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { Loader2, Plus, Trash2 } from 'lucide-vue-next'
+import { api, del, post, put } from '@/lib/api'
+import { toast } from '@/lib/toast'
+import SelectMenu from '@/components/SelectMenu.vue'
+
+const PROTOCOLS = [
+  { value: 'json', label: 'JSON' },
+  { value: 'xml', label: 'XML' },
+]
+
+interface VideoSite {
+  id: number
+  name: string
+  api_url: string
+  protocol: string
+  enabled: number
+  last_latency_ms: number | null
+  timeout_ms: number
+}
+interface ProxyRule {
+  id: number
+  domain: string
+  referer: string | null
+}
+
+const emit = defineEmits<{ unauthorized: [] }>()
+
+const VAPI = '/api/video/admin'
+
+const sites = ref<VideoSite[]>([])
+const rules = ref<ProxyRule[]>([])
+const loading = ref(true)
+const err = ref('')
+const checking = ref(0)
+
+const name = ref('')
+const apiUrl = ref('')
+const protocol = ref('json')
+
+const domain = ref('')
+const referer = ref('')
+
+async function load() {
+  loading.value = true
+  err.value = ''
+  try {
+    const [s, r] = await Promise.all([
+      api<{ sites: VideoSite[] }>(VAPI + '/sites'),
+      api<{ rules: ProxyRule[] }>(VAPI + '/rules'),
+    ])
+    sites.value = s.sites
+    rules.value = r.rules
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    err.value = e instanceof Error ? e.message : '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function addSite() {
+  if (!name.value.trim() || !apiUrl.value.trim()) return toast('名称和接口地址都要填', 'err')
+  try {
+    await post(VAPI + '/sites', { name: name.value, apiUrl: apiUrl.value, protocol: protocol.value })
+    name.value = ''
+    apiUrl.value = ''
+    toast('已添加', 'ok')
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '添加失败', 'err')
+  }
+}
+
+async function toggle(s: VideoSite) {
+  try {
+    await put(VAPI + '/sites/' + s.id, {
+      name: s.name,
+      apiUrl: s.api_url,
+      protocol: s.protocol,
+      enabled: !s.enabled,
+      timeoutMs: s.timeout_ms,
+    })
+    toast(s.enabled ? '已停用' : '已启用', 'ok')
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '操作失败', 'err')
+  }
+}
+
+async function check(s: VideoSite) {
+  checking.value = s.id
+  try {
+    const r = await api<{ ok: boolean; count?: number; latency?: number; error?: string }>(
+      VAPI + '/sites/' + s.id + '/check',
+      { method: 'POST' },
+    )
+    toast(r.ok ? `可用，${r.count} 条结果，${r.latency}ms` : `不可用：${r.error}`, r.ok ? 'ok' : 'err')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '检测失败', 'err')
+  } finally {
+    checking.value = 0
+    await load()
+  }
+}
+
+async function removeSite(id: number) {
+  if (!confirm('确定删除这个采集站？')) return
+  try {
+    await del(VAPI + '/sites/' + id)
+    toast('已删除', 'ok')
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '删除失败', 'err')
+  }
+}
+
+async function addRule() {
+  if (!domain.value.trim()) return toast('先填域名', 'err')
+  try {
+    await post(VAPI + '/rules', { domain: domain.value, referer: referer.value })
+    domain.value = ''
+    referer.value = ''
+    toast('已添加', 'ok')
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '添加失败', 'err')
+  }
+}
+
+async function removeRule(id: number) {
+  try {
+    await del(VAPI + '/rules/' + id)
+    toast('已删除', 'ok')
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '删除失败', 'err')
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="adm-head">
+      <div>
+        <h2>视频采集站</h2>
+        <p>苹果 CMS 协议，填接口地址即可，不用写适配器</p>
+      </div>
+    </div>
+
+    <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
+      <Loader2 class="size-5 animate-spin" />加载中…
+    </div>
+    <div v-else-if="err" class="card empty">{{ err }}</div>
+
+    <template v-else>
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">添加采集站</h3>
+        <div class="flex flex-wrap gap-2">
+          <input v-model="name" class="inp !w-auto min-w-[140px]" placeholder="名称" maxlength="40" />
+          <input v-model="apiUrl" class="inp min-w-[220px] flex-1" placeholder="接口地址，如 https://xxx/api.php/provide/vod/" />
+          <SelectMenu v-model="protocol" :options="PROTOCOLS" />
+          <button class="btn" @click="addSite"><Plus class="size-4" />添加</button>
+        </div>
+        <p class="mt-3 text-[12.5px] leading-relaxed text-faint">
+          搜索走 <code>?ac=list&amp;wd=关键词</code>，详情走 <code>?ac=videolist&amp;ids=ID</code>。播放地址取
+          <code>vod_play_url</code>，用 # 分集、$ 分集名和地址。
+        </p>
+      </section>
+
+      <section class="card mb-4 overflow-x-auto">
+        <h3 class="h-sec mb-3 px-5 pt-5">采集站列表</h3>
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>名称</th>
+              <th class="hidden md:table-cell">接口地址</th>
+              <th>协议</th>
+              <th class="hidden md:table-cell">响应</th>
+              <th>启用</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="s in sites" :key="s.id">
+              <td><b class="font-bold">{{ s.name }}</b></td>
+              <td class="hidden max-w-[260px] truncate text-[13px] text-dim md:table-cell">{{ s.api_url }}</td>
+              <td><span class="chip">{{ s.protocol === 'xml' ? 'XML' : 'JSON' }}</span></td>
+              <td class="hidden md:table-cell">
+                <span class="chip" :class="s.last_latency_ms != null ? 'text-ok' : ''">
+                  {{ s.last_latency_ms != null ? `${s.last_latency_ms} ms` : '未检测' }}
+                </span>
+              </td>
+              <td>
+                <button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button>
+              </td>
+              <td>
+                <div class="flex gap-1">
+                  <button class="btn btn-ghost btn-sm" :disabled="checking === s.id" @click="check(s)">
+                    {{ checking === s.id ? '检测中…' : '检测' }}
+                  </button>
+                  <button class="btn btn-ghost btn-sm text-err" @click="removeSite(s.id)">
+                    <Trash2 class="size-3.5" />删除
+                  </button>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!sites.length">
+              <td colspan="6" class="empty">还没有采集站</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="px-5 pb-4 pt-2 text-[12.5px] text-faint">
+          搜索时并发上限 5，单源超时 3 秒，单源失败不影响其他采集站。
+        </p>
+      </section>
+
+      <section class="card overflow-x-auto">
+        <h3 class="h-sec mb-3 px-5 pt-5">代理域名白名单</h3>
+        <div class="flex flex-wrap gap-2 px-5 pb-4">
+          <input v-model="domain" class="inp !w-auto min-w-[200px]" placeholder="域名，如 cdn.example.com" />
+          <input v-model="referer" class="inp !w-auto min-w-[200px]" placeholder="Referer（可空）" />
+          <button class="btn btn-sm" @click="addRule"><Plus class="size-4" />添加规则</button>
+        </div>
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>域名</th>
+              <th>Referer</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in rules" :key="r.id">
+              <td><b class="font-bold">{{ r.domain }}</b></td>
+              <td class="text-[13px] text-dim">{{ r.referer || '—' }}</td>
+              <td>
+                <button class="btn btn-ghost btn-sm text-err" @click="removeRule(r.id)">
+                  <Trash2 class="size-3.5" />删除
+                </button>
+              </td>
+            </tr>
+            <tr v-if="!rules.length">
+              <td colspan="3" class="empty">没有规则时只靠签名保护</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="px-5 pb-5 pt-2 text-[12.5px] text-faint">
+          播放地址由本站签名，签名无效的请求一律拒绝。配了域名规则后，代理还会再校验域名。
+        </p>
+      </section>
+    </template>
+  </div>
+</template>

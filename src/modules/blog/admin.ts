@@ -1,0 +1,231 @@
+import { Hono } from 'hono'
+import type { Bindings } from '../../lib/types'
+import { requireAdmin } from '../../lib/auth'
+import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, removeFts, shapePost, syncFts, type PostRow } from './post'
+import { autoGenerate } from '../ai/content'
+import { invalidate } from '../../lib/cache'
+
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
+
+interface PostInput {
+  title?: unknown
+  content?: unknown
+  category?: unknown
+  tags?: unknown
+  status?: unknown
+  pinned?: unknown
+  slug?: unknown
+  excerpt?: unknown
+  cover?: unknown
+}
+
+/** 封面只接受站内路径或 http(s) 地址，其他一律当没填 */
+function readCover(raw: unknown): string | null {
+  const s = String(raw ?? '').trim().slice(0, 500)
+  return /^(https?:\/\/|\/)/i.test(s) ? s : null
+}
+
+function readInput(body: PostInput) {
+  const title = String(body.title ?? '').trim().slice(0, 160)
+  const content = String(body.content ?? '').slice(0, 200_000)
+  const category = String(body.category ?? '').trim().slice(0, 24) || null
+  const tags = normalizeTags(body.tags)
+  const status = body.status === 'published' ? 'published' : 'draft'
+  const pinned = body.pinned === true || body.pinned === 1 ? 1 : 0
+  const excerpt = String(body.excerpt ?? '').trim().slice(0, 300) || makeExcerpt(content)
+  const slug = String(body.slug ?? '').trim().toLowerCase()
+  const cover = readCover(body.cover)
+  return { title, content, category, tags, status, pinned, excerpt, slug, cover }
+}
+
+export function adminRoutes() {
+  const admin = new Hono<{ Bindings: Bindings }>()
+  admin.use('*', requireAdmin())
+
+  admin.get('/posts', async (c) => {
+    const status = c.req.query('status')
+    const where = status === 'draft' || status === 'published' ? 'WHERE status = ?' : ''
+    const binds = where ? [status] : []
+
+    const { results } = await c.env.DB.prepare(
+      `SELECT id, slug, title, excerpt, category, tags, status, pinned, views, cover, created_at, updated_at
+       FROM posts ${where} ORDER BY created_at DESC LIMIT 100`,
+    )
+      .bind(...binds)
+      .all<PostRow>()
+
+    return c.json({
+      posts: (results ?? []).map((r) => ({ ...shapePost(r), status: r.status, updatedAt: r.updated_at })),
+    })
+  })
+
+  admin.get('/posts/:id', async (c) => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+    const row = await c.env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first<PostRow>()
+    if (!row) return c.json({ error: '文章不存在' }, 404)
+
+    return c.json({ post: { ...shapePost(row), content: row.content, status: row.status, updatedAt: row.updated_at } })
+  })
+
+  admin.post('/posts', async (c) => {
+    let body: PostInput
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: '请求格式错误' }, 400)
+    }
+
+    const v = readInput(body)
+    if (!v.title) return c.json({ error: '标题不能为空' }, 400)
+    if (!v.content.trim()) return c.json({ error: '正文不能为空' }, 400)
+    if (v.slug && !SLUG_RE.test(v.slug)) {
+      return c.json({ error: '自定义链接只能用小写字母、数字和连字符，3–64 位' }, 400)
+    }
+
+    const now = Math.floor(Date.now() / 1000)
+    const slug = v.slug || makeSlug(new Date(), randomSlugSuffix())
+
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO posts (slug, title, content, excerpt, category, tags, status, pinned, cover, views, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      )
+        .bind(slug, v.title, v.content, v.excerpt, v.category, JSON.stringify(v.tags), v.status, v.pinned, v.cover, now, now)
+        .run()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : ''
+      if (msg.includes('UNIQUE')) return c.json({ error: '这个链接已被占用' }, 409)
+      throw e
+    }
+
+    const created = await c.env.DB.prepare('SELECT id FROM posts WHERE slug = ?').bind(slug).first<{ id: number }>()
+    if (created) {
+      await syncFts(c.env.DB, created.id, v.title, v.content)
+    await invalidate(c.env, 'blog-meta')
+      // 发布时自动生成摘要，不阻塞响应；只在该文章还没有摘要时写
+      if (v.status === 'published') {
+        c.executionCtx.waitUntil(autoGenerate(c.env, created.id, v.title, v.content))
+      }
+    }
+
+    return c.json({ ok: true, id: created?.id, slug }, 201)
+  })
+
+  admin.put('/posts/:id', async (c) => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+    let body: PostInput
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: '请求格式错误' }, 400)
+    }
+
+    const v = readInput(body)
+    if (!v.title) return c.json({ error: '标题不能为空' }, 400)
+    if (!v.content.trim()) return c.json({ error: '正文不能为空' }, 400)
+    if (v.slug && !SLUG_RE.test(v.slug)) {
+      return c.json({ error: '自定义链接只能用小写字母、数字和连字符，3–64 位' }, 400)
+    }
+
+    const now = Math.floor(Date.now() / 1000)
+    const sql = v.slug
+      ? `UPDATE posts SET slug = ?, title = ?, content = ?, excerpt = ?, category = ?, tags = ?, status = ?, pinned = ?, cover = ?, updated_at = ? WHERE id = ?`
+      : `UPDATE posts SET title = ?, content = ?, excerpt = ?, category = ?, tags = ?, status = ?, pinned = ?, cover = ?, updated_at = ? WHERE id = ?`
+    const binds = v.slug
+      ? [v.slug, v.title, v.content, v.excerpt, v.category, JSON.stringify(v.tags), v.status, v.pinned, v.cover, now, id]
+      : [v.title, v.content, v.excerpt, v.category, JSON.stringify(v.tags), v.status, v.pinned, v.cover, now, id]
+
+    try {
+      const res = await c.env.DB.prepare(sql).bind(...binds).run()
+      if (!res.meta.changes) return c.json({ error: '文章不存在' }, 404)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : ''
+      if (msg.includes('UNIQUE')) return c.json({ error: '这个链接已被占用' }, 409)
+      throw e
+    }
+
+    await syncFts(c.env.DB, id, v.title, v.content)
+    await invalidate(c.env, 'blog-meta')
+    if (v.status === 'published') {
+      c.executionCtx.waitUntil(autoGenerate(c.env, id, v.title, v.content))
+    }
+    return c.json({ ok: true })
+  })
+
+  admin.delete('/posts/:id', async (c) => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+    // 评论表和全文索引都没有外键级联，手动清一次
+    await c.env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(id).run()
+    await removeFts(c.env.DB, id)
+    const res = await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run()
+    await invalidate(c.env, 'blog-meta')
+    if (!res.meta.changes) return c.json({ error: '文章不存在' }, 404)
+    return c.json({ ok: true })
+  })
+
+  admin.get('/comments', async (c) => {
+    const onlyPending = c.req.query('pending') === '1'
+    const where = onlyPending ? 'WHERE c.approved = 0' : ''
+    const { results } = await c.env.DB.prepare(
+      `SELECT c.id, c.author, c.content, c.ai_verdict, c.approved, c.created_at, p.title AS post_title, p.slug AS post_slug
+       FROM comments c JOIN posts p ON p.id = c.post_id
+       ${where} ORDER BY c.created_at DESC LIMIT 100`,
+    ).all()
+    return c.json({ comments: results ?? [] })
+  })
+
+  admin.put('/comments/:id', async (c) => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+    const res = await c.env.DB.prepare('UPDATE comments SET approved = 1 WHERE id = ?').bind(id).run()
+    if (!res.meta.changes) return c.json({ error: '评论不存在' }, 404)
+    return c.json({ ok: true })
+  })
+
+  admin.delete('/comments/:id', async (c) => {
+    const id = Number(c.req.param('id'))
+    if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+    const res = await c.env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(id).run()
+    if (!res.meta.changes) return c.json({ error: '评论不存在' }, 404)
+    return c.json({ ok: true })
+  })
+
+  /** 站点配置读写：音乐、看板娘、随机图源、AI 上限都走这里 */
+  admin.get('/config', async (c) => {
+    const { results } = await c.env.DB.prepare('SELECT key, value FROM site_config ORDER BY key').all()
+    return c.json({ config: results ?? [] })
+  })
+
+  admin.put('/config/:key', async (c) => {
+    const key = c.req.param('key')
+    if (!/^[a-z0-9_]{2,40}$/.test(key)) return c.json({ error: '键名不合法' }, 400)
+
+    let body: { value?: unknown }
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: '请求格式错误' }, 400)
+    }
+
+    const value =
+      typeof body.value === 'string' ? body.value.slice(0, 20_000) : JSON.stringify(body.value ?? '')
+
+    await c.env.DB.prepare(
+      `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    )
+      .bind(key, value, Math.floor(Date.now() / 1000))
+      .run()
+
+    await invalidate(c.env, 'site-config')
+    return c.json({ ok: true })
+  })
+
+  return admin
+}

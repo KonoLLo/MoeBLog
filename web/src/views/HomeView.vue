@@ -1,0 +1,261 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { BookOpen, Calendar, Eye, Hash, Pin } from 'lucide-vue-next'
+import { api } from '@/lib/api'
+import { fmtCount, fmtDate } from '@/lib/format'
+import Pager from '@/components/Pager.vue'
+import SideProfile from '@/components/SideProfile.vue'
+import SideStats from '@/components/SideStats.vue'
+
+interface Post {
+  slug: string
+  title: string
+  excerpt: string
+  category: string | null
+  tags: string[]
+  pinned: boolean
+  views: number
+  cover: string | null
+  createdAt: number
+}
+
+const route = useRoute()
+
+const posts = ref<Post[]>([])
+const total = ref(0)
+const size = ref(10)
+const loading = ref(true)
+const err = ref('')
+
+const page = () => Math.max(1, Number(route.query.page || 1))
+const pages = () => Math.ceil(total.value / size.value)
+const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } : {} })
+
+async function load() {
+  loading.value = true
+  err.value = ''
+  try {
+    const r = await api<{ posts: Post[]; total: number; size: number }>('/api/blog/posts?page=' + page())
+    posts.value = r.posts
+    total.value = r.total
+    size.value = r.size
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '加载失败'
+    posts.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(() => route.query.page, load)
+onMounted(load)
+</script>
+
+<template>
+  <div class="home-grid">
+    <!-- 左栏：个人卡 + 一言 + 音乐 -->
+    <aside class="side side-left">
+      <SideProfile />
+    </aside>
+
+    <!-- 中栏：文章流 -->
+    <main class="min-w-0">
+      <div v-if="loading" class="space-y-4">
+        <div v-for="i in 4" :key="i" class="skel h-36 !rounded-lg"></div>
+      </div>
+      <div v-else-if="err" class="card empty">{{ err }}</div>
+      <div v-else-if="!posts.length" class="card empty">还没有文章</div>
+
+      <div v-else class="stagger space-y-4">
+        <article v-for="p in posts" :key="p.slug" class="card post">
+          <div class="min-w-0 flex-1">
+            <RouterLink :to="{ path: '/blog/post', query: { slug: p.slug } }" class="block">
+              <h2 class="post-title">
+                <span v-if="p.pinned" class="pin"><Pin class="size-3" />置顶</span>
+                {{ p.title }}
+              </h2>
+            </RouterLink>
+
+            <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+              <RouterLink
+                v-if="p.category"
+                :to="{ path: '/blog/', query: { category: p.category } }"
+                class="inline-flex items-center gap-1.5 font-semibold text-primary transition-opacity hover:opacity-75"
+              >
+                <BookOpen class="size-3.5" />{{ p.category }}
+              </RouterLink>
+
+              <span v-if="p.tags.length" class="inline-flex flex-wrap items-center gap-1.5 text-dim">
+                <Hash class="size-3.5 text-primary" />
+                <template v-for="(t, i) in p.tags" :key="t">
+                  <span v-if="i" class="text-faint">/</span>
+                  <RouterLink
+                    :to="{ path: '/blog/', query: { tag: t } }"
+                    class="transition-colors hover:text-primary"
+                  >
+                    {{ t }}
+                  </RouterLink>
+                </template>
+              </span>
+            </div>
+
+            <p v-if="p.excerpt" class="mt-2.5 line-clamp-2 text-[14.5px] leading-relaxed text-dim">
+              {{ p.excerpt }}
+            </p>
+
+            <div class="meta">
+              <span class="inline-flex items-center gap-1.5"><Calendar class="size-3.5" />{{ fmtDate(p.createdAt) }}</span>
+              <i></i>
+              <span class="inline-flex items-center gap-1.5"><Eye class="size-3.5" />{{ fmtCount(p.views) }}</span>
+            </div>
+          </div>
+
+          <RouterLink
+            v-if="p.cover"
+            :to="{ path: '/blog/post', query: { slug: p.slug } }"
+            class="post-cover"
+          >
+            <img :src="p.cover" :alt="p.title" loading="lazy" referrerpolicy="no-referrer" />
+          </RouterLink>
+        </article>
+      </div>
+
+      <Pager :page="page()" :pages="pages()" :to="pageTo" />
+    </main>
+
+    <!-- 右栏：热门文章 + 站点统计 -->
+    <aside class="side side-right">
+      <SideStats />
+    </aside>
+  </div>
+</template>
+
+<style scoped>
+/* 三栏。左右两栏顶部对齐，卡片按内容自然高度 */
+.home-grid {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr) 280px;
+  column-gap: 24px;
+  align-items: start;
+}
+.side {
+  position: sticky;
+  top: 84px;
+}
+
+@media (max-width: 1180px) {
+  .home-grid {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+  .side-right {
+    display: none;
+  }
+}
+@media (max-width: 820px) {
+  .home-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .side-left {
+    display: none;
+  }
+}
+
+/* 文章卡片：左文右图，封面高度跟着文字区走 */
+.post {
+  display: flex;
+  gap: 26px;
+  padding: 22px 26px;
+  transition: transform 0.28s var(--ease-out), box-shadow 0.28s var(--ease-out), border-color 0.2s ease;
+}
+.post:hover {
+  transform: translateY(-3px);
+  border-color: var(--primary);
+}
+
+.post-cover {
+  flex: none;
+  width: 260px;
+  align-self: stretch;
+  overflow: hidden;
+  border-radius: var(--r);
+  background: var(--surface-3);
+}
+.post-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.5s var(--ease-out);
+}
+.post:hover .post-cover img {
+  transform: scale(1.05);
+}
+
+@media (max-width: 640px) {
+  .post {
+    flex-direction: column;
+  }
+  /* 手机上封面放到最上面，文字在下面 */
+  .post-cover {
+    order: -1;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+  }
+}
+
+.post-title {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 14px;
+  font-size: clamp(18px, 2vw, 22px);
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  transition: color 0.2s ease;
+}
+.post-title::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 4px;
+  height: 1em;
+  transform: translateY(-50%);
+  border-radius: 99px;
+  background: linear-gradient(var(--primary), var(--accent));
+}
+.post:hover .post-title {
+  color: var(--primary);
+}
+
+.pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding-inline: 9px;
+  border-radius: var(--r-xs);
+  background: linear-gradient(120deg, var(--primary), var(--accent));
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+/* 元信息：图标 + 数字，竖线分隔 */
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+.meta i {
+  width: 1px;
+  height: 12px;
+  background: var(--line-2);
+}
+</style>

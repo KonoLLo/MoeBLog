@@ -1,0 +1,322 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ArrowLeft, BookOpen, Loader2, Search } from 'lucide-vue-next'
+import { api } from '@/lib/api'
+import { callSource, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
+import MediaCard from '@/components/MediaCard.vue'
+import ComicImage from '@/components/ComicImage.vue'
+import SelectMenu from '@/components/SelectMenu.vue'
+
+interface SourceRow {
+  source_key: string
+  script: string
+}
+interface ProgressItem {
+  title: string
+  sourceKey: string
+  comicId: string
+  ep: string
+  at: number
+}
+
+const PROG_KEY = 'moehub_comic_progress'
+
+type Stage = 'home' | 'detail' | 'reader'
+const stage = ref<Stage>('home')
+
+const sources = ref<LoadedSource[]>([])
+const srcKey = ref('')
+const q = ref('')
+
+const booting = ref(true)
+const searching = ref(false)
+const err = ref('')
+
+const results = ref<Comic[]>([])
+const searched = ref(false)
+
+const detail = ref<Comic | null>(null)
+const episodes = ref<Chapter[]>([])
+const curComic = ref<{ sourceKey: string; comicId: string } | null>(null)
+
+const images = ref<string[]>([])
+const curEp = ref<Chapter | null>(null)
+const loadingEp = ref(false)
+
+const recent = ref<ProgressItem[]>([])
+
+const curSourceName = computed(() => sources.value.find((s) => s.key === srcKey.value)?.name || '')
+
+const sourceOptions = computed(() =>
+  sources.value.map((s) => ({ value: s.key, label: s.name || s.key })),
+)
+
+function readProgress(): Record<string, ProgressItem> {
+  try {
+    return JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+
+function saveProgress(comicId: string, data: Partial<ProgressItem>) {
+  const all = readProgress()
+  all[comicId] = { ...(all[comicId] || {}), ...data, at: Date.now() } as ProgressItem
+  localStorage.setItem(PROG_KEY, JSON.stringify(all))
+  loadRecent()
+}
+
+function loadRecent() {
+  recent.value = Object.values(readProgress())
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 8)
+}
+
+async function boot() {
+  booting.value = true
+  err.value = ''
+  try {
+    const d = await api<{ sources: SourceRow[] }>('/api/comic/sources')
+    const rows = d.sources || []
+    if (!rows.length) {
+      err.value = '还没有添加漫画源。在后台「漫画源」里导入 Venera 的 .js 书源文件。'
+      return
+    }
+    const res = await loadSources(rows.map((s) => ({ key: s.source_key, script: s.script })))
+    sources.value = res.loaded || []
+    if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
+    srcKey.value = sources.value[0]?.key || ''
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '书源加载失败'
+  } finally {
+    booting.value = false
+  }
+}
+
+async function search() {
+  const kw = q.value.trim()
+  if (!kw || !srcKey.value || searching.value) return
+  searching.value = true
+  searched.value = true
+  err.value = ''
+  try {
+    const r = await callSource<{ comics: Comic[] }>(srcKey.value, 'search', [kw, [], 1])
+    results.value = r?.comics ?? []
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '搜索失败'
+    results.value = []
+  } finally {
+    searching.value = false
+  }
+}
+
+async function openComic(sourceKey: string, comicId: string) {
+  stage.value = 'detail'
+  detail.value = null
+  episodes.value = []
+  err.value = ''
+  curComic.value = { sourceKey, comicId }
+  try {
+    const [d, eps] = await Promise.all([
+      callSource<Comic>(sourceKey, 'loadComicDetails', [comicId]),
+      callSource<{ episodes: Chapter[] }>(sourceKey, 'loadEpisodes', [comicId]),
+    ])
+    detail.value = d
+    episodes.value = eps?.episodes ?? []
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '加载详情失败'
+  }
+}
+
+async function openReader(ep: Chapter) {
+  const ctx = curComic.value
+  if (!ctx || loadingEp.value) return
+  loadingEp.value = true
+  stage.value = 'reader'
+  images.value = []
+  curEp.value = ep
+  try {
+    const r = await callSource<{ images: string[] }>(ctx.sourceKey, 'loadImages', [
+      ctx.comicId,
+      ep.id ?? ep.url ?? ep.title,
+    ])
+    images.value = r?.images ?? []
+    saveProgress(ctx.comicId, {
+      title: detail.value?.title || ctx.comicId,
+      sourceKey: ctx.sourceKey,
+      comicId: ctx.comicId,
+      ep: ep.title || '',
+    })
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '加载图片失败'
+  } finally {
+    loadingEp.value = false
+  }
+}
+
+function backHome() {
+  stage.value = 'home'
+  detail.value = null
+  episodes.value = []
+  images.value = []
+  err.value = ''
+}
+
+function backDetail() {
+  stage.value = 'detail'
+  images.value = []
+}
+
+onMounted(() => {
+  loadRecent()
+  boot()
+})
+</script>
+
+<template>
+  <!-- ===== 首页 ===== -->
+  <div v-if="stage === 'home'" class="space-y-5">
+    <section class="card p-4 sm:p-6">
+      <div class="mb-3 sm:mb-4">
+        <h1 class="text-[19px] font-extrabold sm:text-[21px]">漫画</h1>
+        <p class="mt-1 hidden text-[13.5px] text-dim sm:block">
+          书源脚本在浏览器里执行，服务器只做网络转发。图片优先直连，被拦才走代理。
+        </p>
+      </div>
+
+      <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
+        <Loader2 class="size-4 animate-spin" />加载书源…
+      </div>
+
+      <div v-else-if="!sources.length" class="empty">{{ err || '还没有可用的漫画源' }}</div>
+
+      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search">
+        <input v-model="q" class="inp min-w-[200px] flex-1" placeholder="搜索漫画…" maxlength="40" />
+        <SelectMenu v-model="srcKey" :options="sourceOptions" />
+        <button class="btn" type="submit" :disabled="searching || !q.trim()">
+          <Loader2 v-if="searching" class="size-4 animate-spin" />
+          <Search v-else class="size-4" />
+          搜索
+        </button>
+      </form>
+
+      <div v-if="sources.length" class="mt-3.5 flex flex-wrap items-center gap-1.5">
+        <span class="text-[12.5px] text-faint">已加载书源：</span>
+        <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
+      </div>
+    </section>
+
+    <!-- 继续阅读 -->
+    <section v-if="recent.length" class="card p-6">
+      <h2 class="h-sec mb-4">继续阅读</h2>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <button
+          v-for="r in recent"
+          :key="r.comicId"
+          class="flex items-center gap-3 rounded-md border border-line p-3 text-left transition-all hover:border-primary-line hover:bg-primary-soft"
+          @click="openComic(r.sourceKey, r.comicId)"
+        >
+          <span class="grid size-10 shrink-0 place-items-center rounded-[var(--r-s)] bg-primary-soft text-primary-deep">
+            <BookOpen class="size-4" />
+          </span>
+          <div class="min-w-0">
+            <div class="truncate text-[14px] font-bold">{{ r.title }}</div>
+            <div class="truncate text-[12.5px] text-faint">{{ r.ep || '继续' }}</div>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <!-- 搜索结果 -->
+    <section v-if="searched" class="card p-6">
+      <h2 class="h-sec mb-4">搜索结果</h2>
+      <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+      <div v-else-if="err" class="empty">{{ err }}</div>
+      <div v-else-if="!results.length" class="empty">这个书源没有找到相关内容</div>
+      <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+        <MediaCard
+          v-for="c in results"
+          :key="c.id"
+          :title="c.title || c.id"
+          :cover="c.cover"
+          :sub="c.subTitle"
+          @click="openComic(srcKey, c.id)"
+        />
+      </div>
+    </section>
+  </div>
+
+  <!-- ===== 详情 ===== -->
+  <div v-else-if="stage === 'detail'" class="space-y-5">
+    <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+
+    <div v-if="err" class="card empty">{{ err }}</div>
+
+    <section v-else-if="detail" class="card p-6 sm:p-8">
+      <div class="flex flex-col gap-6 sm:flex-row">
+        <img
+          v-if="detail.cover"
+          :src="detail.cover"
+          :alt="detail.title"
+          referrerpolicy="no-referrer"
+          class="w-36 shrink-0 self-start rounded-md object-cover shadow-2"
+        />
+        <div class="min-w-0 flex-1">
+          <h1 class="text-[22px] font-extrabold leading-snug">{{ detail.title }}</h1>
+          <p v-if="detail.subTitle" class="mt-1 text-[13.5px] text-faint">{{ detail.subTitle }}</p>
+          <div v-if="detail.tags?.length" class="mt-3 flex flex-wrap gap-1.5">
+            <span v-for="t in detail.tags" :key="t" class="chip">{{ t }}</span>
+          </div>
+          <p v-if="detail.description" class="mt-4 line-clamp-5 text-[14px] leading-relaxed text-dim">
+            {{ detail.description }}
+          </p>
+        </div>
+      </div>
+    </section>
+    <div v-else class="skel h-56"></div>
+
+    <section v-if="detail" class="card p-6">
+      <h2 class="h-sec mb-4">章节<span class="ml-2 text-[13px] font-semibold text-faint">{{ episodes.length }} 话</span></h2>
+      <div v-if="episodes.length" class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        <button
+          v-for="(e, i) in episodes"
+          :key="i"
+          class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
+          :title="e.title"
+          @click="openReader(e)"
+        >
+          {{ e.title || `第 ${i + 1} 话` }}
+        </button>
+      </div>
+      <div v-else class="empty !py-8">这个书源没有返回章节</div>
+    </section>
+  </div>
+
+  <!-- ===== 阅读器 ===== -->
+  <div v-else class="space-y-4">
+    <div class="card sticky top-20 z-20 flex items-center gap-3 px-4 py-3">
+      <button class="btn btn-ghost btn-sm" @click="backDetail"><ArrowLeft class="size-4" />章节</button>
+      <div class="min-w-0 flex-1">
+        <div class="truncate text-[14.5px] font-bold">{{ detail?.title }}</div>
+        <div class="truncate text-[12px] text-faint">
+          {{ curEp?.title }}<span v-if="images.length"> · {{ images.length }} 张</span>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="loadingEp" class="flex items-center justify-center gap-2 py-16 text-faint">
+      <Loader2 class="size-5 animate-spin" />加载图片…
+    </div>
+    <div v-else-if="err" class="card empty">{{ err }}</div>
+    <div v-else-if="!images.length" class="card empty">这一话没有图片</div>
+
+    <div v-else class="space-y-1">
+      <ComicImage v-for="(u, i) in images" :key="i" :src="u" />
+      <div class="pt-6 text-center">
+        <button class="btn btn-ghost" @click="backDetail">读完，返回章节</button>
+      </div>
+    </div>
+  </div>
+</template>

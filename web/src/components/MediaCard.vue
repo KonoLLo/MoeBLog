@@ -1,0 +1,154 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { Star } from 'lucide-vue-next'
+
+const props = withDefaults(
+  defineProps<{
+    title: string
+    cover?: string | null
+    score?: number | string | null
+    tag?: string
+    /** 方形封面（小游戏、图集） */
+    square?: boolean
+    /** 副标题：集数、更新日期等 */
+    sub?: string
+  }>(),
+  { cover: null, score: null, tag: '', square: false, sub: '' },
+)
+
+defineEmits<{ click: [] }>()
+
+// 采集站给的封面地址经常失效，挂了就退回渐变占位，不留破图
+const broken = ref(false)
+watch(
+  () => props.cover,
+  () => (broken.value = false),
+)
+</script>
+
+<template>
+  <button class="mcard group text-left" :class="{ square }" @click="$emit('click')">
+    <div class="mcover">
+      <img
+        v-if="cover && !broken"
+        :src="cover"
+        :alt="title"
+        loading="lazy"
+        referrerpolicy="no-referrer"
+        class="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-108"
+        @error="broken = true"
+      />
+      <div v-else class="nopic">{{ title || '无封面' }}</div>
+
+      <span v-if="score" class="score">
+        <Star class="size-3 fill-current" />{{ score }}
+      </span>
+      <span v-if="tag" class="tag">{{ tag }}</span>
+
+      <!-- 悬浮时浮现的渐变，让角标在亮图上也能读清 -->
+      <div class="overlay"></div>
+    </div>
+
+    <div class="mt-2.5 px-0.5">
+      <div class="mname line-clamp-2">{{ title }}</div>
+      <div v-if="sub" class="mt-0.5 truncate text-[12px] text-faint">{{ sub }}</div>
+    </div>
+  </button>
+</template>
+
+<style scoped>
+.mcard {
+  display: block;
+  width: 100%;
+  cursor: pointer;
+  transition: transform 0.3s var(--ease-out);
+}
+.mcard:hover {
+  transform: translateY(-4px);
+}
+
+.mcover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--r);
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  box-shadow: var(--sh-1);
+  transition: box-shadow 0.3s var(--ease-out), border-color 0.3s var(--ease-out);
+}
+.mcard.square .mcover {
+  aspect-ratio: 1;
+}
+.mcard:hover .mcover {
+  border-color: var(--primary-line);
+  box-shadow: var(--sh-2);
+}
+
+.nopic {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 12px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--faint);
+  background: linear-gradient(140deg, var(--surface-2), var(--surface-3));
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.5), transparent 45%);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.mcard:hover .overlay {
+  opacity: 1;
+}
+
+.score {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding-inline: 7px;
+  border-radius: var(--r-xs);
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(6px);
+  color: #ffd66b;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tag {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  height: 22px;
+  padding-inline: 8px;
+  border-radius: var(--r-xs);
+  background: color-mix(in oklch, var(--primary) 88%, transparent);
+  color: var(--on-primary);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 22px;
+}
+
+.mname {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  /* 标题区固定两行高：一行标题的卡片也占两行，同一排卡片底部才对得齐 */
+  min-height: 2.9em;
+  color: var(--text);
+  transition: color 0.2s ease;
+}
+.mcard:hover .mname {
+  color: var(--primary-deep);
+}
+</style>

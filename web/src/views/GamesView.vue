@@ -1,0 +1,93 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { Search, X } from 'lucide-vue-next'
+import MediaCard from '@/components/MediaCard.vue'
+
+interface Game {
+  name: string
+  cover?: string
+  tag?: string
+  file: string
+}
+
+const games = ref<Game[]>([])
+const q = ref('')
+const loading = ref(true)
+const active = ref<Game | null>(null)
+
+const filtered = computed(() => {
+  const kw = q.value.trim().toLowerCase()
+  return kw ? games.value.filter((g) => g.name.toLowerCase().includes(kw)) : games.value
+})
+
+onMounted(async () => {
+  try {
+    const res = await fetch('/play/games.json')
+    const d = await res.json()
+    games.value = Array.isArray(d) ? d : d.games || []
+  } catch {
+    games.value = []
+  } finally {
+    loading.value = false
+  }
+})
+</script>
+
+<template>
+  <div class="space-y-5">
+    <section class="card p-6">
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="min-w-0 flex-1">
+          <h1 class="text-[21px] font-extrabold">小游戏</h1>
+          <p class="mt-1 text-[13.5px] text-dim">
+            单文件网页游戏，点开就能玩，不需要后端，不消耗任何请求额度。
+          </p>
+        </div>
+        <span class="chip">{{ filtered.length }} 款</span>
+      </div>
+
+      <div class="relative mt-4">
+        <Search class="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-faint" />
+        <input v-model="q" class="inp !pl-10" placeholder="搜索游戏…" />
+      </div>
+    </section>
+
+    <div v-if="loading" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+      <div v-for="i in 6" :key="i" class="skel aspect-square"></div>
+    </div>
+
+    <div v-else-if="!filtered.length" class="card empty">
+      {{ games.length ? '没有匹配的游戏' : '还没有游戏' }}
+      <span v-if="!games.length" class="text-[12.5px]">
+        把单文件 HTML 游戏放进 <code>public/play/games/</code>，并在 <code>public/play/games.json</code> 里登记。
+      </span>
+    </div>
+
+    <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+      <MediaCard
+        v-for="g in filtered"
+        :key="g.file"
+        :title="g.name"
+        :cover="g.cover"
+        :tag="g.tag"
+        square
+        @click="active = g"
+      />
+    </div>
+
+    <!-- 游戏浮层 -->
+    <Transition name="pop">
+      <div v-if="active" class="fixed inset-0 z-[90] flex flex-col bg-black/85 backdrop-blur-sm">
+        <div class="flex items-center gap-3 border-b border-white/10 px-5 py-3">
+          <b class="flex-1 truncate text-[15px] text-white">{{ active.name }}</b>
+          <button class="btn btn-sm" @click="active = null"><X class="size-4" />关闭</button>
+        </div>
+        <iframe
+          :src="'/play/games/' + encodeURIComponent(active.file)"
+          class="flex-1 border-0 bg-black"
+          allowfullscreen
+        ></iframe>
+      </div>
+    </Transition>
+  </div>
+</template>

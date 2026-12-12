@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模拟器</title>
+<style>
+html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
+#game{width:100%;height:100%}
+#msg{position:absolute;inset:0;display:grid;place-items:center;color:#8b93a7;font:14px/1.6 system-ui,sans-serif;text-align:center;padding:20px}
+</style>
+</head>
+<body>
+<div id="game"><div id="msg">尚未载入游戏</div></div>
+<script>
+  // 这个页面单独开启了跨源隔离（见 _headers），主站不受影响。
+  // 模拟核心从 EmulatorJS 的 CDN 加载，需要联网。
+  const CORE = { gba: 'gba', gb: 'gb', gbc: 'gbc', nes: 'nes', sfc: 'snes', smc: 'snes', zip: 'gba', bin: 'gba' }
+
+  window.addEventListener('message', (e) => {
+    const d = e.data
+    if (!d || d.type !== 'rom') return
+    const ext = (d.name.split('.').pop() || '').toLowerCase()
+    start(d.url, d.name, CORE[ext] || 'gba')
+  })
+
+  function start(url, name, core) {
+    document.getElementById('game').innerHTML = '加载中…'
+
+    window.EJS_player = '#game'
+    window.EJS_core = core
+    window.EJS_gameUrl = url
+    window.EJS_gameName = name
+    window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/'
+    window.EJS_startOnLoaded = true
+    window.EJS_color = '#3b82f6'
+
+    const s = document.createElement('script')
+    s.src = 'https://cdn.emulatorjs.org/stable/data/loader.js'
+    s.onerror = () => {
+      document.getElementById('game').innerHTML = '<div id="msg">模拟器核心加载失败，检查网络后刷新重试</div>'
+    }
+    document.body.appendChild(s)
+  }
+
+  // 告诉父页面已经就绪
+  parent.postMessage({ type: 'gba-ready' }, '*')
+</script>
+</body>
+</html>

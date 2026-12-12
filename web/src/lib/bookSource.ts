@@ -1,0 +1,237 @@
+// 小说书源规则解析。只支持 CSS 选择器、JSON 路径和正则，
+// 不支持 XPath 和 JS 规则（前者边缘运行时没有原生实现，后者要跑沙箱风险太高）。
+
+export interface BookSource {
+  bookSourceUrl: string
+  bookSourceName?: string
+  name?: string
+  ruleSearch?: {
+    url?: string
+    bookList?: string
+    name?: string
+    author?: string
+    bookUrl?: string
+    coverUrl?: string
+  }
+  ruleToc?: { chapterList?: string; chapterName?: string; chapterUrl?: string }
+  ruleContent?: { content?: string; replaceRegex?: string }
+}
+
+export interface BookItem {
+  name: string
+  author: string
+  url: string
+  cover: string
+}
+
+export interface Chapter {
+  name: string
+  url: string
+}
+
+/* ---------- 网络：走本站转发 ---------- */
+
+const keyCache = new Map<string, { key: string; exp: number }>()
+
+async function fetchKey(url: string, referer: string): Promise<string> {
+  const host = new URL(url).host
+  const cached = keyCache.get(host)
+  if (cached && cached.exp > Date.now()) return cached.key
+
+  const r = await fetch('/api/read/sign', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ base: url, referer: referer || '' }),
+  })
+  const d = await r.json()
+  if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
+  keyCache.set(host, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
+  return d.key
+}
+
+async function getText(url: string, referer: string): Promise<string> {
+  const key = await fetchKey(url, referer)
+  const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`)
+  if (!r.ok) throw new Error('源站返回 ' + r.status)
+  return r.text()
+}
+
+/* ---------- 规则解析 ---------- */
+
+function abs(u: string, base: string): string {
+  if (!u) return ''
+  try {
+    return new URL(u, base).toString()
+  } catch {
+    return u
+  }
+}
+
+/** JSON 路径：$.data.list[0].name */
+function jsonPath(obj: any, path: string): any {
+  const parts = path.replace(/^\$\.?/, '').split(/\.|\[|\]/).filter(Boolean)
+  let cur = obj
+  for (const p of parts) {
+    if (cur == null) return ''
+    cur = cur[p]
+  }
+  return cur ?? ''
+}
+
+/** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等 */
+function pick(root: any, rule: string | undefined, baseUrl: string): string {
+  if (!rule) return ''
+  const r = String(rule).trim()
+
+  if (r.startsWith('$.') || r.startsWith('$[')) {
+    const v = jsonPath(root, r)
+    return typeof v === 'string' ? v : v == null ? '' : String(v)
+  }
+
+  // 「@text」表示取当前元素自身，没有选择器
+  const at = r.lastIndexOf('@')
+  const sel = at > 0 ? r.slice(0, at).trim() : ''
+  const attr = at >= 0 ? r.slice(at + 1).trim() || 'text' : 'text'
+
+  const el = sel ? root.querySelector(sel) : root
+  if (!el) return ''
+
+  let v = ''
+  if (attr === 'text') v = el.textContent
+  else if (attr === 'html') v = el.innerHTML
+  else if (attr === 'ownText')
+    v = [...el.childNodes]
+      .filter((n: Node) => n.nodeType === 3)
+      .map((n: Node) => n.textContent)
+      .join('')
+  else v = el.getAttribute(attr) ?? ''
+
+  v = String(v).trim()
+  if ((attr === 'href' || attr === 'src') && v) v = abs(v, baseUrl)
+  return v
+}
+
+function pickList(root: any, rule: string | undefined, _baseUrl: string): any[] {
+  if (!rule) return []
+  const r = String(rule).trim()
+  if (r.startsWith('$.') || r.startsWith('$[')) {
+    const v = jsonPath(root, r)
+    return Array.isArray(v) ? v : []
+  }
+  return [...root.querySelectorAll(r)]
+}
+
+/** ##正则##替换 形式的净化规则 */
+function purify(text: string, rule: string | undefined): string {
+  if (!rule || !text) return text
+  const m = String(rule).match(/^##(.+)##(.*)$/)
+  if (!m) return text
+  try {
+    return text.replace(new RegExp(m[1], 'g'), m[2])
+  } catch {
+    return text
+  }
+}
+
+/** 只保留白名单标签和属性，绝不直接渲染源站原始 HTML */
+const ALLOWED_TAGS = new Set([
+  'P', 'DIV', 'SPAN', 'BR', 'IMG', 'H1', 'H2', 'H3', 'H4',
+  'STRONG', 'EM', 'BLOCKQUOTE', 'UL', 'OL', 'LI', 'A',
+])
+const ALLOWED_ATTRS = new Set(['src', 'alt', 'href', 'class'])
+
+export function sanitize(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll('script,style,iframe,object,embed,link,meta').forEach((e) => e.remove())
+
+  // 只处理 body 内部。html / head / body 本身不能被替换掉。
+  for (const el of [...doc.body.querySelectorAll('*')]) {
+    if (!el.isConnected) continue
+    if (!ALLOWED_TAGS.has(el.tagName)) {
+      el.replaceWith(...el.childNodes)
+      continue
+    }
+    for (const a of [...el.attributes]) {
+      if (!ALLOWED_ATTRS.has(a.name)) el.removeAttribute(a.name)
+      else if ((a.name === 'src' || a.name === 'href') && /^\s*javascript:/i.test(a.value))
+        el.removeAttribute(a.name)
+    }
+  }
+  return doc.body.innerHTML
+}
+
+function fillUrl(tpl: string | undefined, key: string, page: number): string {
+  return String(tpl || '')
+    .replace(/\{\{\s*key\s*\}\}/g, encodeURIComponent(key))
+    .replace(/\{\{\s*page\s*\}\}/g, String(page))
+}
+
+const looksLikeJson = (t: string) => /^[\s]*[[{]/.test(t)
+
+/* ---------- 书源操作 ---------- */
+
+export async function search(src: BookSource, key: string, page = 1): Promise<BookItem[]> {
+  const rs = src.ruleSearch || {}
+  if (!rs.url) throw new Error('这个书源没有配置搜索地址')
+
+  const url = abs(fillUrl(rs.url, key, page), src.bookSourceUrl)
+  const text = await getText(url, src.bookSourceUrl)
+
+  if (looksLikeJson(text)) {
+    let data: any
+    try {
+      data = JSON.parse(text)
+    } catch {
+      throw new Error('源站返回的 JSON 解析不了')
+    }
+    return pickList(data, rs.bookList, src.bookSourceUrl).map((item) => ({
+      name: String(pick(item, rs.name, src.bookSourceUrl) || ''),
+      author: String(pick(item, rs.author, src.bookSourceUrl) || ''),
+      url: String(pick(item, rs.bookUrl, src.bookSourceUrl) || ''),
+      cover: String(pick(item, rs.coverUrl, src.bookSourceUrl) || ''),
+    }))
+  }
+
+  const doc = new DOMParser().parseFromString(text, 'text/html')
+  return pickList(doc, rs.bookList, src.bookSourceUrl).map((el) => ({
+    name: pick(el, rs.name, src.bookSourceUrl),
+    author: pick(el, rs.author, src.bookSourceUrl),
+    url: pick(el, rs.bookUrl, src.bookSourceUrl),
+    cover: pick(el, rs.coverUrl, src.bookSourceUrl),
+  }))
+}
+
+export async function toc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
+  const rt = src.ruleToc || {}
+  const text = await getText(bookUrl, src.bookSourceUrl)
+
+  if (looksLikeJson(text)) {
+    const data = JSON.parse(text)
+    return pickList(data, rt.chapterList, src.bookSourceUrl).map((item) => ({
+      name: String(pick(item, rt.chapterName, src.bookSourceUrl) || ''),
+      url: String(pick(item, rt.chapterUrl, src.bookSourceUrl) || ''),
+    }))
+  }
+
+  const doc = new DOMParser().parseFromString(text, 'text/html')
+  return pickList(doc, rt.chapterList, src.bookSourceUrl).map((el) => ({
+    name: pick(el, rt.chapterName, src.bookSourceUrl),
+    url: pick(el, rt.chapterUrl, src.bookSourceUrl),
+  }))
+}
+
+export async function content(src: BookSource, chapterUrl: string): Promise<string> {
+  const rc = src.ruleContent || {}
+  const text = await getText(chapterUrl, src.bookSourceUrl)
+
+  let html: string
+  if (looksLikeJson(text)) {
+    const data = JSON.parse(text)
+    html = String(pick(data, rc.content, src.bookSourceUrl) || '')
+  } else {
+    const doc = new DOMParser().parseFromString(text, 'text/html')
+    html = pick(doc, rc.content, src.bookSourceUrl)
+  }
+
+  return sanitize(purify(html, rc.replaceRegex))
+}

@@ -1,0 +1,123 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { Loader2, PenLine } from 'lucide-vue-next'
+import { api, del } from '@/lib/api'
+import { fmtDate } from '@/lib/format'
+import { toast } from '@/lib/toast'
+
+interface AdminPost {
+  id: number
+  title: string
+  category: string | null
+  createdAt: number
+  views: number
+  status: string
+  pinned: boolean
+}
+
+const emit = defineEmits<{ edit: [post: AdminPost]; unauthorized: [] }>()
+
+const posts = ref<AdminPost[]>([])
+const filter = ref('')
+const loading = ref(true)
+const err = ref('')
+
+async function load() {
+  loading.value = true
+  err.value = ''
+  try {
+    const r = await api<{ posts: AdminPost[] }>('/api/blog/admin/posts' + (filter.value ? '?status=' + filter.value : ''))
+    posts.value = r.posts
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    err.value = e instanceof Error ? e.message : '加载失败'
+  } finally {
+    loading.value = false
+  }
+}
+
+async function remove(id: number) {
+  if (!confirm('确定删除这篇文章？评论也会一起删掉。')) return
+  try {
+    await del('/api/blog/admin/posts/' + id)
+    toast('已删除', 'ok')
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '删除失败', 'err')
+  }
+}
+
+async function edit(id: number) {
+  try {
+    const r = await api<{ post: AdminPost }>('/api/blog/admin/posts/' + id)
+    emit('edit', r.post)
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '读取失败', 'err')
+  }
+}
+
+watch(filter, load)
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="adm-head">
+      <div>
+        <h2>文章</h2>
+        <p>共 {{ posts.length }} 篇</p>
+      </div>
+      <div class="adm-tools">
+        <button class="chip" :class="{ on: filter === '' }" @click="filter = ''">全部</button>
+        <button class="chip" :class="{ on: filter === 'published' }" @click="filter = 'published'">已发布</button>
+        <button class="chip" :class="{ on: filter === 'draft' }" @click="filter = 'draft'">草稿</button>
+        <button class="btn btn-sm" @click="emit('edit', null as any)"><PenLine class="size-4" />写文章</button>
+      </div>
+    </div>
+
+    <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
+      <Loader2 class="size-5 animate-spin" />加载中…
+    </div>
+    <div v-else-if="err" class="card empty">{{ err }}</div>
+
+    <div v-else class="card overflow-x-auto">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>标题</th>
+            <th class="hidden md:table-cell">分类</th>
+            <th class="hidden md:table-cell">日期</th>
+            <th class="hidden md:table-cell">浏览</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="p in posts" :key="p.id">
+            <td>
+              <b class="font-bold">{{ p.title }}</b>
+              <span v-if="p.pinned" class="ml-2 chip on !h-5 !px-2 !text-[11px]">置顶</span>
+            </td>
+            <td class="hidden md:table-cell"><span class="chip">{{ p.category || '未分类' }}</span></td>
+            <td class="hidden md:table-cell text-[13px] text-dim">{{ fmtDate(p.createdAt) }}</td>
+            <td class="hidden md:table-cell text-[13px] text-dim">{{ p.views }}</td>
+            <td>
+              <span class="chip" :class="p.status === 'published' ? 'text-ok' : 'text-warn'">
+                {{ p.status === 'published' ? '已发布' : '草稿' }}
+              </span>
+            </td>
+            <td>
+              <div class="flex gap-1">
+                <button class="btn btn-ghost btn-sm" @click="edit(p.id)">编辑</button>
+                <button class="btn btn-ghost btn-sm text-err" @click="remove(p.id)">删除</button>
+              </div>
+            </td>
+          </tr>
+          <tr v-if="!posts.length">
+            <td colspan="6" class="empty">还没有文章</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</template>

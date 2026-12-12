@@ -1,0 +1,174 @@
+import { Hono } from 'hono'
+import type { Bindings } from '../../lib/types'
+import { POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow } from './post'
+import { moderateComment } from '../ai/moderate'
+import { adminRoutes } from './admin'
+import { cached } from '../../lib/cache'
+
+const blog = new Hono<{ Bindings: Bindings }>()
+
+function clampInt(raw: string | undefined, def: number, min: number, max: number): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return def
+  return Math.min(max, Math.max(min, Math.trunc(n)))
+}
+
+/** 文章列表：只返回已发布，置顶优先 */
+blog.get('/posts', async (c) => {
+  const page = clampInt(c.req.query('page'), 1, 1, 1000)
+  const size = clampInt(c.req.query('size'), 10, 1, 20)
+  const category = c.req.query('category')?.trim()
+  const offset = (page - 1) * size
+
+  let where = "status = 'published'"
+  const binds: unknown[] = []
+  if (category) {
+    where += ' AND category = ?'
+    binds.push(category)
+  }
+
+  const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
+  // content_head 只截正文开头：列表页要拿它找封面图，整篇正文没必要传
+  const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC LIMIT ? OFFSET ?`
+
+  const [countRow, list] = await Promise.all([
+    c.env.DB.prepare(countSql).bind(...binds).first<{ n: number }>(),
+    c.env.DB.prepare(listSql).bind(...binds, size, offset).all<PostRow>(),
+  ])
+
+  return c.json({
+    posts: (list.results ?? []).map(shapePost),
+    total: countRow?.n ?? 0,
+    page,
+    size,
+  })
+})
+
+/** 文章详情：按 slug 取，同时给浏览数 +1 */
+blog.get('/posts/:slug', async (c) => {
+  const slug = c.req.param('slug')
+  const row = await c.env.DB.prepare(
+    `SELECT ${POST_PUBLIC_COLUMNS}, content, updated_at FROM posts WHERE slug = ? AND status = 'published'`,
+  )
+    .bind(slug)
+    .first<PostRow>()
+
+  if (!row) return c.json({ error: '文章不存在' }, 404)
+
+  // 浏览计数不阻塞响应
+  c.executionCtx.waitUntil(
+    c.env.DB.prepare('UPDATE posts SET views = views + 1 WHERE id = ?').bind(row.id).run(),
+  )
+
+  return c.json({ post: { ...shapePost(row), content: row.content, updatedAt: row.updated_at } })
+})
+
+/** 全文搜索（FTS5）。查询串逐字分词后 AND 匹配 */
+blog.get('/search', async (c) => {
+  const q = (c.req.query('q') ?? '').trim().slice(0, 60)
+  if (!q) return c.json({ posts: [], query: '' })
+
+  const match = toMatchQuery(q)
+  if (!match) return c.json({ posts: [], query: q })
+
+  const { results } = await c.env.DB.prepare(
+    `SELECT p.${POST_PUBLIC_COLUMNS.split(', ').join(', p.')}, substr(p.content, 1, 4000) AS content_head
+     FROM posts_fts f
+     JOIN posts p ON p.id = f.post_id
+     WHERE posts_fts MATCH ? AND p.status = 'published'
+     ORDER BY rank
+     LIMIT 20`,
+  )
+    .bind(match)
+    .all<PostRow>()
+
+  return c.json({ posts: (results ?? []).map(shapePost), query: q })
+})
+
+/** 分类、标签和站点统计。走 KV 缓存 5 分钟，文章变更时由后台清掉 */
+blog.get('/meta', async (c) => {
+  const data = await cached(c.env, 'blog-meta', 300, async () => {
+  const [cats, tagRows, stats] = await Promise.all([
+    c.env.DB.prepare(
+      "SELECT category, COUNT(*) AS n FROM posts WHERE status = 'published' AND category IS NOT NULL GROUP BY category ORDER BY n DESC",
+    ).all<{ category: string; n: number }>(),
+    c.env.DB.prepare("SELECT tags FROM posts WHERE status = 'published' AND tags IS NOT NULL").all<{ tags: string }>(),
+    c.env.DB.prepare(
+      `SELECT COUNT(*) AS posts, COALESCE(SUM(length(content)), 0) AS chars,
+              MAX(created_at) AS last, MIN(created_at) AS first
+       FROM posts WHERE status = 'published'`,
+    ).first<{ posts: number; chars: number; last: number | null; first: number | null }>(),
+  ])
+
+  const counts = new Map<string, number>()
+  for (const r of tagRows.results ?? []) {
+    for (const t of parseTags(r.tags)) counts.set(t, (counts.get(t) ?? 0) + 1)
+  }
+
+  return {
+    categories: cats.results ?? [],
+    tags: [...counts.entries()].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n),
+    stats: {
+      posts: stats?.posts ?? 0,
+      chars: stats?.chars ?? 0,
+      lastActive: stats?.last ?? null,
+      since: stats?.first ?? null,
+    },
+  }
+  })
+  return c.json(data)
+})
+
+/** 评论列表：只返回已通过审核的 */
+blog.get('/posts/:slug/comments', async (c) => {
+  const slug = c.req.param('slug')
+  const post = await c.env.DB.prepare('SELECT id FROM posts WHERE slug = ? AND status = ?')
+    .bind(slug, 'published')
+    .first<{ id: number }>()
+  if (!post) return c.json({ error: '文章不存在' }, 404)
+
+  const { results } = await c.env.DB.prepare(
+    'SELECT id, author, content, created_at FROM comments WHERE post_id = ? AND approved = 1 ORDER BY created_at DESC LIMIT 50',
+  )
+    .bind(post.id)
+    .all<{ id: number; author: string; content: string; created_at: number }>()
+
+  return c.json({ comments: results ?? [] })
+})
+
+/** 发表评论：由 AI 预判，疑似垃圾进待审队列 */
+blog.post('/posts/:slug/comments', async (c) => {
+  const slug = c.req.param('slug')
+  const post = await c.env.DB.prepare('SELECT id FROM posts WHERE slug = ? AND status = ?')
+    .bind(slug, 'published')
+    .first<{ id: number }>()
+  if (!post) return c.json({ error: '文章不存在' }, 404)
+
+  let body: { author?: unknown; content?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const author = String(body.author ?? '').trim().slice(0, 24) || '匿名'
+  const content = String(body.content ?? '').trim().slice(0, 600)
+  if (!content) return c.json({ error: '评论内容不能为空' }, 400)
+
+  const mod = await moderateComment(c.env, author, content)
+
+  await c.env.DB.prepare(
+    'INSERT INTO comments (post_id, author, content, ai_verdict, approved, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(post.id, author, content, mod.verdict, mod.suspicious ? 0 : 1, Math.floor(Date.now() / 1000))
+    .run()
+
+  return c.json(
+    { ok: true, pending: mod.suspicious, message: mod.suspicious ? '已提交，等待审核' : '评论已发布' },
+    201,
+  )
+})
+
+blog.route('/admin', adminRoutes())
+
+export default blog

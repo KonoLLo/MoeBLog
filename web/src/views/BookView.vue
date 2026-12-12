@@ -1,0 +1,415 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ArrowLeft, BookOpen, Loader2, Search, Settings2, X } from 'lucide-vue-next'
+import { api } from '@/lib/api'
+import { content, search as searchBooks, toc as loadToc, type BookItem, type BookSource, type Chapter } from '@/lib/bookSource'
+import MediaCard from '@/components/MediaCard.vue'
+import SelectMenu from '@/components/SelectMenu.vue'
+
+interface SourceRow {
+  id: number
+  name: string
+  rule_json: string
+}
+interface ProgressItem {
+  srcIndex: number
+  bookUrl: string
+  title: string
+  chapter: string
+  at: number
+}
+
+const PROG_KEY = 'moehub_book_progress'
+const RSET_KEY = 'moehub_read_prefs'
+
+type Stage = 'home' | 'detail' | 'reader'
+const stage = ref<Stage>('home')
+
+const sources = ref<BookSource[]>([])
+const srcIndex = ref(0)
+const q = ref('')
+
+const booting = ref(true)
+const searching = ref(false)
+const err = ref('')
+
+const results = ref<BookItem[]>([])
+const searched = ref(false)
+
+const book = ref<{ url: string; name: string } | null>(null)
+const chapters = ref<Chapter[]>([])
+const curChapter = ref<Chapter | null>(null)
+const html = ref('')
+const loadingChapter = ref(false)
+const showSet = ref(false)
+
+const recent = ref<ProgressItem[]>([])
+
+const R_SIZES = [14, 16, 17, 19, 22]
+const R_LHS = [1.6, 1.8, 1.9, 2.1, 2.4]
+const R_BGS: { id: string; color: string; name: string }[] = [
+  { id: 'paper', color: '#f6f1e4', name: '纸色' },
+  { id: 'green', color: '#dfeadb', name: '护眼' },
+  { id: 'gray', color: '#d9dde2', name: '灰调' },
+  { id: 'night', color: '#1a1c20', name: '夜间' },
+]
+
+const rprefs = reactive({ size: 17, lh: 1.9, bg: 'paper' })
+
+function loadPrefs() {
+  try {
+    Object.assign(rprefs, JSON.parse(localStorage.getItem(RSET_KEY) || '{}'))
+  } catch {
+    /* 用默认值 */
+  }
+}
+function savePrefs() {
+  localStorage.setItem(RSET_KEY, JSON.stringify(rprefs))
+}
+
+function readProgress(): Record<string, ProgressItem> {
+  try {
+    return JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+function saveProgress(bookUrl: string, data: Partial<ProgressItem>) {
+  const all = readProgress()
+  all[bookUrl] = { ...(all[bookUrl] || {}), ...data, at: Date.now() } as ProgressItem
+  localStorage.setItem(PROG_KEY, JSON.stringify(all))
+  loadRecent()
+}
+function loadRecent() {
+  recent.value = Object.values(readProgress())
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 8)
+}
+
+const curSource = computed(() => sources.value[srcIndex.value])
+
+const sourceOptions = computed(() =>
+  sources.value.map((s, i) => ({
+    value: i,
+    label: s.bookSourceName || s.name || `书源 ${i + 1}`,
+  })),
+)
+
+async function boot() {
+  booting.value = true
+  err.value = ''
+  try {
+    const d = await api<{ sources: SourceRow[] }>('/api/read/sources')
+    sources.value = (d.sources || []).map((s) => {
+      let rule = {}
+      try {
+        rule = JSON.parse(s.rule_json)
+      } catch {
+        /* 规则损坏就当空规则 */
+      }
+      return { ...rule, bookSourceName: (rule as any).bookSourceName || s.name } as BookSource
+    })
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '书源加载失败'
+  } finally {
+    booting.value = false
+  }
+}
+
+async function search() {
+  const kw = q.value.trim()
+  const src = curSource.value
+  if (!kw || !src || searching.value) return
+  searching.value = true
+  searched.value = true
+  err.value = ''
+  try {
+    const list = await searchBooks(src, kw)
+    results.value = list.filter((b) => b.name)
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '搜索失败'
+    results.value = []
+  } finally {
+    searching.value = false
+  }
+}
+
+async function openBook(idx: number, bookUrl: string, title: string) {
+  stage.value = 'detail'
+  book.value = { url: bookUrl, name: title }
+  chapters.value = []
+  err.value = ''
+  srcIndex.value = idx
+  const src = sources.value[idx]
+  if (!src) return
+  try {
+    chapters.value = await loadToc(src, bookUrl)
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '目录加载失败'
+  }
+}
+
+async function read(chapter: Chapter) {
+  const src = curSource.value
+  const b = book.value
+  if (!src || !b || loadingChapter.value) return
+  loadingChapter.value = true
+  stage.value = 'reader'
+  html.value = ''
+  curChapter.value = chapter
+  try {
+    html.value = await content(src, chapter.url)
+    saveProgress(b.url, { srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name })
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '正文加载失败'
+  } finally {
+    loadingChapter.value = false
+  }
+}
+
+function backHome() {
+  stage.value = 'home'
+  book.value = null
+  chapters.value = []
+  html.value = ''
+  err.value = ''
+}
+
+onMounted(() => {
+  loadPrefs()
+  loadRecent()
+  boot()
+})
+</script>
+
+<template>
+  <!-- ===== 首页 ===== -->
+  <div v-if="stage === 'home'" class="space-y-5">
+    <section class="card p-4 sm:p-6">
+      <div class="mb-3 sm:mb-4">
+        <h1 class="text-[19px] font-extrabold sm:text-[21px]">小说</h1>
+        <p class="mt-1 hidden text-[13.5px] text-dim sm:block">
+          书源规则在浏览器里解析，服务器只做网络转发。正文提取后只保留白名单标签。
+        </p>
+      </div>
+
+      <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
+        <Loader2 class="size-4 animate-spin" />加载书源…
+      </div>
+      <div v-else-if="!sources.length" class="empty">
+        {{ err || '还没有添加书源。在后台「书源」里导入「阅读」App 格式的书源 JSON。' }}
+      </div>
+
+      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search">
+        <input v-model="q" class="inp min-w-[200px] flex-1" placeholder="搜索小说…" maxlength="40" />
+        <SelectMenu v-model="srcIndex" :options="sourceOptions" />
+        <button class="btn" type="submit" :disabled="searching || !q.trim()">
+          <Loader2 v-if="searching" class="size-4 animate-spin" />
+          <Search v-else class="size-4" />
+          搜索
+        </button>
+      </form>
+
+      <div v-if="sources.length" class="mt-3.5 flex flex-wrap items-center gap-1.5">
+        <span class="text-[12.5px] text-faint">已加载书源：</span>
+        <span v-for="(s, i) in sources" :key="i" class="chip">{{ s.bookSourceName || s.name || `书源 ${i + 1}` }}</span>
+      </div>
+    </section>
+
+    <section v-if="recent.length" class="card p-6">
+      <h2 class="h-sec mb-4">继续阅读</h2>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <button
+          v-for="r in recent"
+          :key="r.bookUrl"
+          class="flex items-center gap-3 rounded-md border border-line p-3 text-left transition-all hover:border-primary-line hover:bg-primary-soft"
+          @click="openBook(r.srcIndex, r.bookUrl, r.title)"
+        >
+          <span class="grid size-10 shrink-0 place-items-center rounded-[var(--r-s)] bg-primary-soft text-primary-deep">
+            <BookOpen class="size-4" />
+          </span>
+          <div class="min-w-0">
+            <div class="truncate text-[14px] font-bold">{{ r.title }}</div>
+            <div class="truncate text-[12.5px] text-faint">{{ r.chapter || '继续' }}</div>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <section v-if="searched" class="card p-6">
+      <h2 class="h-sec mb-4">搜索结果</h2>
+      <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+      <div v-else-if="err" class="empty">{{ err }}</div>
+      <div v-else-if="!results.length" class="empty">这个书源没有找到相关内容</div>
+      <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+        <MediaCard
+          v-for="(b, i) in results"
+          :key="i"
+          :title="b.name"
+          :cover="b.cover"
+          :sub="b.author"
+          @click="openBook(srcIndex, b.url, b.name)"
+        />
+      </div>
+    </section>
+  </div>
+
+  <!-- ===== 目录 ===== -->
+  <div v-else-if="stage === 'detail'" class="space-y-5">
+    <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+
+    <section class="card p-6">
+      <h1 class="text-[20px] font-extrabold">{{ book?.name }}</h1>
+      <p class="mt-1 text-[13px] text-faint">
+        {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} 章
+      </p>
+    </section>
+
+    <section class="card p-6">
+      <h2 class="h-sec mb-4">目录</h2>
+      <div v-if="err" class="empty">{{ err }}</div>
+      <div v-else-if="!chapters.length" class="skel h-40"></div>
+      <div v-else class="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+        <button
+          v-for="(c, i) in chapters"
+          :key="i"
+          class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
+          :title="c.name"
+          @click="read(c)"
+        >
+          {{ c.name }}
+        </button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===== 阅读器 ===== -->
+  <div v-else class="space-y-4">
+    <div class="card sticky top-20 z-20 flex items-center gap-3 px-4 py-3">
+      <button class="btn btn-ghost btn-sm" @click="stage = 'detail'"><ArrowLeft class="size-4" />目录</button>
+      <div class="min-w-0 flex-1">
+        <div class="truncate text-[14.5px] font-bold">{{ book?.name }}</div>
+        <div class="truncate text-[12px] text-faint">{{ curChapter?.name }}</div>
+      </div>
+      <button class="ico" title="阅读设置" :class="{ 'text-primary bg-primary-soft': showSet }" @click="showSet = !showSet">
+        <Settings2 class="size-[18px]" />
+      </button>
+    </div>
+
+    <!-- 阅读设置 -->
+    <Transition name="pop">
+      <div v-if="showSet" class="card p-5">
+        <div class="mb-3 flex items-center justify-between">
+          <h3 class="text-[14.5px] font-extrabold">阅读设置</h3>
+          <button class="ico !size-8" @click="showSet = false"><X class="size-4" /></button>
+        </div>
+
+        <div class="space-y-3">
+          <div class="flex items-center gap-3">
+            <span class="w-12 text-[13px] text-dim">字号</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="s in R_SIZES"
+                :key="s"
+                class="h-8 min-w-11 rounded-[var(--r-s)] border px-2 text-[13px] font-semibold transition-all"
+                :class="rprefs.size === s ? 'border-primary bg-primary text-on-primary' : 'border-line text-dim hover:border-line-2'"
+                @click="rprefs.size = s; savePrefs()"
+              >
+                {{ s }}
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <span class="w-12 text-[13px] text-dim">行距</span>
+            <div class="flex flex-wrap gap-1.5">
+              <button
+                v-for="l in R_LHS"
+                :key="l"
+                class="h-8 min-w-11 rounded-[var(--r-s)] border px-2 text-[13px] font-semibold transition-all"
+                :class="rprefs.lh === l ? 'border-primary bg-primary text-on-primary' : 'border-line text-dim hover:border-line-2'"
+                @click="rprefs.lh = l; savePrefs()"
+              >
+                {{ l }}
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3">
+            <span class="w-12 text-[13px] text-dim">背景</span>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="b in R_BGS"
+                :key="b.id"
+                class="h-8 rounded-[var(--r-s)] border px-3 text-[12.5px] font-semibold transition-all"
+                :class="rprefs.bg === b.id ? 'border-primary ring-2 ring-primary/30' : 'border-line'"
+                :style="{ background: b.color, color: b.id === 'night' ? '#b9bec7' : '#3a3328' }"
+                @click="rprefs.bg = b.id; savePrefs()"
+              >
+                {{ b.name }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Transition>
+
+    <div v-if="loadingChapter" class="flex items-center justify-center gap-2 py-16 text-faint">
+      <Loader2 class="size-5 animate-spin" />加载正文…
+    </div>
+    <div v-else-if="err" class="card empty">{{ err }}</div>
+
+    <!-- 正文来自源站，已经过白名单过滤 -->
+    <div v-else class="breader card" :data-bg="rprefs.bg">
+      <div
+        class="prose"
+        :style="{ fontSize: rprefs.size + 'px', lineHeight: String(rprefs.lh) }"
+        v-html="html"
+      ></div>
+    </div>
+
+    <div v-if="html" class="text-center">
+      <button class="btn btn-ghost" @click="stage = 'detail'">读完，返回目录</button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.breader {
+  padding: 28px 26px;
+  transition: background 0.25s ease, color 0.25s ease;
+}
+.breader :deep(.prose) {
+  margin-top: 0;
+  max-width: 46em;
+  margin-inline: auto;
+}
+.breader :deep(.prose p) {
+  text-indent: 2em;
+}
+.breader :deep(.prose img) {
+  margin-inline: auto;
+}
+
+.breader[data-bg='paper'] {
+  background: #f6f1e4;
+  color: #3a3328;
+}
+.breader[data-bg='green'] {
+  background: #dfeadb;
+  color: #2c3a2a;
+}
+.breader[data-bg='gray'] {
+  background: #d9dde2;
+  color: #2b3038;
+}
+.breader[data-bg='night'] {
+  background: #1a1c20;
+  color: #b9bec7;
+}
+.breader[data-bg='night'] :deep(.prose a) {
+  color: #8ea2ff;
+}
+</style>
