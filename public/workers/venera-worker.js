@@ -318,11 +318,35 @@ class Cookie {
 }
 
 /* ---------------- ComicSource 基类 ---------------- */
+
+/**
+ * 书源的设置和数据存储。Venera 里是同步读写，书源直接当同步值用，
+ * 所以这里也做成同步；存储放在内存里，Worker 重启就回到默认值。
+ */
+const store = { setting: new Map(), data: new Map() }
+
 class ComicSource {
   name = ''
   key = ''
   version = ''
   url = ''
+
+  loadSetting(key, defaultValue) {
+    return store.setting.has(key) ? store.setting.get(key) : (defaultValue ?? null)
+  }
+  saveSetting(key, value) {
+    store.setting.set(key, value)
+  }
+  loadData(key) {
+    return store.data.get(key) ?? null
+  }
+  saveData(key, value) {
+    store.data.set(key, value)
+  }
+  deleteData(key) {
+    store.data.delete(key)
+  }
+
   async init() {}
   async search() {
     return { comics: [], maxPage: 0 }
@@ -446,7 +470,8 @@ self.onmessage = async (e) => {
         if (msg.referer !== undefined) currentReferer = msg.referer
         // multiPartPage 的 load 不吃页码，普通 page 的是 load(page)
         const out = item.type === 'multiPartPage' ? await item.load() : await item.load(page ?? 1)
-        self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+        // 有些书源的 multiPartPage 直接返回 parts 数组，而不是 { parts }，这里归一化
+        self.postMessage({ id: msg.id, ok: true, result: Array.isArray(out) ? { parts: out } : (out ?? null) })
         return
       }
 
