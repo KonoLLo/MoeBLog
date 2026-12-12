@@ -77,8 +77,10 @@ class Bika extends ComicSource {
   }
 
   static imageUrl(m) {
-    if (!m || !m.fileServer || !m.path) return ""
-    return `${m.fileServer}/static/${m.path}`
+    if (!m) return ""
+    // 多数接口给 { fileServer, path }，个别给现成地址
+    if (m.fileServer && m.path) return `${m.fileServer}/static/${m.path}`
+    return m.url || ""
   }
 
   static parseComic(c) {
@@ -161,14 +163,16 @@ class Bika extends ComicSource {
     loadInfo: async (id) => {
       const c = await this.request(`/comics/${id}`)
 
-      // 章节可能分页，全部取回来；id 用 order，loadEp 靠它定位
+      // 章节可能分页，全部取回来。id 用 order，loadEp 靠它定位；
+      // 个别接口只给 _id，退一步用它也能跳到章节页
       const chapters = new Map()
       let page = 1
       let pages = 1
       do {
         const eps = await this.request(`/comics/${id}/eps?page=${page}`)
-        for (const e of eps.eps.docs) chapters.set(String(e.order), e.title)
-        pages = eps.eps.pages || 1
+        const docs = eps.eps?.docs ?? eps.docs ?? []
+        for (const e of docs) chapters.set(String(e.order ?? e._id ?? ""), e.title ?? "")
+        pages = eps.eps?.pages ?? eps.pages ?? 1
         page++
       } while (page <= pages)
 
@@ -191,8 +195,9 @@ class Bika extends ComicSource {
       let pages = 1
       do {
         const data = await this.request(`/comics/${comicId}/order/${epId}/pages?page=${page}`)
-        for (const p of data.pages.docs) images.push(Bika.imageUrl(p.media))
-        pages = data.pages.pages || 1
+        const docs = data.pages?.docs ?? data.docs ?? []
+        for (const p of docs) images.push(Bika.imageUrl(p.media ?? p))
+        pages = data.pages?.pages ?? data.pages ?? 1
         page++
       } while (page <= pages)
       return { images: images }
