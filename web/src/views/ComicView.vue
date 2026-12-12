@@ -8,6 +8,7 @@ import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
+import PageNav from '@/components/PageNav.vue'
 
 interface SourceRow {
   source_key: string
@@ -96,6 +97,10 @@ const catSource = ref<LoadedSource | null>(null)
 const curCat = ref<CategoryItem | null>(null)
 const catItems = ref<(Comic & { sourceKey: string })[]>([])
 const loadingCat = ref(false)
+const catSection = ref<HTMLElement | null>(null)
+const catPage = ref(1)
+const catMaxPage = ref(0)
+const catHasNext = ref(false)
 
 /**
  * 首页的「最近更新」和「热门榜单」。
@@ -156,6 +161,9 @@ async function loadCategories() {
   catItems.value = []
   curCat.value = null
   catSource.value = null
+  catPage.value = 1
+  catMaxPage.value = 0
+  catHasNext.value = false
   if (!sources.value.length) return
 
   const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
@@ -172,20 +180,38 @@ async function loadCategories() {
   }
 }
 
-async function loadCategory(item: CategoryItem) {
+async function loadCategory(item: CategoryItem, page = 1) {
   const src = catSource.value
   if (!src || loadingCat.value) return
   curCat.value = item
   loadingCat.value = true
   catItems.value = []
   try {
-    const r = await callSource<{ comics?: Comic[] }>(src.key, '__categoryComics', [item.category, item.param, 1])
-    catItems.value = (r?.comics ?? []).filter((c) => c.id).map((c) => ({ ...c, sourceKey: src.key }))
+    const r = await callSource<{ comics?: Comic[]; maxPage?: number | null }>(src.key, '__categoryComics', [
+      item.category,
+      item.param,
+      page,
+    ])
+    const list = (r?.comics ?? []).filter((c) => c.id)
+    catItems.value = list.map((c) => ({ ...c, sourceKey: src.key }))
+    catPage.value = page
+
+    // 源站给的总页数不统一：给数字就是最后一页，给 null 表示后面还有
+    const mp = r?.maxPage
+    catMaxPage.value = typeof mp === 'number' && mp > 0 ? mp : 0
+    catHasNext.value = list.length > 0 && page < 50 && (mp == null || page < mp)
   } catch (e) {
     toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
   } finally {
     loadingCat.value = false
   }
+}
+
+/** 翻页后把分类区滚回视野，不然人还停在上一页的位置 */
+function gotoCatPage(page: number) {
+  if (!curCat.value) return
+  loadCategory(curCat.value, page)
+  catSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 async function boot() {
@@ -372,7 +398,7 @@ onMounted(async () => {
     </section>
 
     <!-- 分类：书源自己定义的完整分类树 -->
-    <section v-if="catParts.length" class="card p-6">
+    <section v-if="catParts.length" ref="catSection" class="card scroll-mt-24 p-6">
       <div class="mb-4 flex flex-wrap items-center gap-2">
         <h2 class="h-sec">分类</h2>
         <span v-if="catSource" class="chip">{{ catSource.name }}</span>
@@ -410,6 +436,14 @@ onMounted(async () => {
         />
       </div>
       <div v-else-if="curCat" class="empty !py-8">这个分类没有内容</div>
+
+      <PageNav
+        v-if="!loadingCat && catItems.length"
+        :page="catPage"
+        :pages="catMaxPage"
+        :has-next="catHasNext"
+        @change="gotoCatPage"
+      />
     </section>
 
     <!-- 最近更新 / 榜单：各书源的 explore 和 loadRanking -->
