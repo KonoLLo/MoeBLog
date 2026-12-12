@@ -80,30 +80,52 @@ const ranking = ref<(Comic & { sourceKey: string })[]>([])
 const loadingHome = ref(false)
 
 /**
- * 首页的「最近更新」和「热门榜单」。并发调各书源的 explore / loadRanking，
- * 没实现这两个方法的书源直接跳过。
+ * 首页的「最近更新」和「热门榜单」。
+ *
+ * Venera 书源的 explore 是数组属性（每项有 title、type 和 load），不是方法，
+ * 所以先列出分类，再加载每个源的前两个分类——第一个通常是最近更新或推荐，
+ * 第二个常见是榜单。没配 explore 的书源直接跳过。
  */
 async function loadHome() {
   if (!sources.value.length || loadingHome.value) return
   loadingHome.value = true
   try {
     const targets = sources.value.slice(0, 8)
-    const [exp, rank] = await Promise.all([
-      Promise.allSettled(targets.map((s) => callSource<{ comics: Comic[] }>(s.key, 'explore', []))),
-      Promise.allSettled(targets.map((s) => callSource<{ comics: Comic[] }>(s.key, 'loadRanking', []))),
-    ])
+    const pages = await Promise.allSettled(
+      targets.map((s) =>
+        callSource<{ index: number; title: string; type: string }[]>(s.key, '__explorePages', []),
+      ),
+    )
 
-    const collect = (settled: PromiseSettledResult<{ comics: Comic[] }>[]) => {
-      const out: (Comic & { sourceKey: string })[] = []
-      settled.forEach((r, i) => {
-        if (r.status !== 'fulfilled') return
-        for (const c of r.value?.comics ?? []) if (c.id) out.push({ ...c, sourceKey: targets[i].key })
-      })
-      return out.slice(0, 24)
-    }
+    const jobs: { src: LoadedSource; index: number; slot: 0 | 1 }[] = []
+    pages.forEach((p, i) => {
+      if (p.status !== 'fulfilled' || !p.value?.length) return
+      const src = targets[i]
+      jobs.push({ src, index: p.value[0].index, slot: 0 })
+      if (p.value[1]) jobs.push({ src, index: p.value[1].index, slot: 1 })
+    })
 
-    explore.value = collect(exp)
-    ranking.value = collect(rank)
+    const settled = await Promise.allSettled(
+      jobs.map((j) =>
+        callSource<{ comics?: Comic[]; parts?: { comics?: Comic[] }[] }>(j.src.key, '__loadExplore', [
+          j.index,
+          1,
+        ]),
+      ),
+    )
+
+    const buckets: (Comic & { sourceKey: string })[][] = [[], []]
+    settled.forEach((r, i) => {
+      if (r.status !== 'fulfilled') return
+      // page 类型直接给 comics；multiPartPage 类型是 parts，每部分各有标题和一批漫画
+      const list = r.value?.comics ?? (r.value?.parts ?? []).flatMap((x) => x.comics ?? [])
+      for (const c of list) {
+        if (c.id) buckets[jobs[i].slot].push({ ...c, sourceKey: jobs[i].src.key })
+      }
+    })
+
+    explore.value = buckets[0].slice(0, 24)
+    ranking.value = buckets[1].slice(0, 24)
   } finally {
     loadingHome.value = false
   }

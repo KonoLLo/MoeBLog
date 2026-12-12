@@ -422,6 +422,34 @@ self.onmessage = async (e) => {
     if (msg.cmd === 'call') {
       const src = sources.get(msg.sourceKey)
       if (!src) throw new Error('书源未加载：' + msg.sourceKey)
+
+      // Venera 的书源里 explore 是数组属性（每项有 title、type 和 load），不是方法。
+      // 这两个内部方法把它拆开调：先列分类，再按索引加载其中一页。
+      if (msg.method === '__explorePages') {
+        const list = Array.isArray(src.explore) ? src.explore : []
+        self.postMessage({
+          id: msg.id,
+          ok: true,
+          result: list.map((x, i) => ({
+            index: i,
+            title: String(x?.title ?? `分类 ${i + 1}`),
+            type: String(x?.type ?? 'page'),
+          })),
+        })
+        return
+      }
+
+      if (msg.method === '__loadExplore') {
+        const [index, page] = msg.args ?? []
+        const item = Array.isArray(src.explore) ? src.explore[index] : null
+        if (!item || typeof item.load !== 'function') throw new Error('这个分类没有 load 方法')
+        if (msg.referer !== undefined) currentReferer = msg.referer
+        // multiPartPage 的 load 不吃页码，普通 page 的是 load(page)
+        const out = item.type === 'multiPartPage' ? await item.load() : await item.load(page ?? 1)
+        self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+        return
+      }
+
       const fn = src[msg.method]
       if (typeof fn !== 'function') throw new Error('书源没有实现 ' + msg.method)
       if (msg.referer !== undefined) currentReferer = msg.referer
