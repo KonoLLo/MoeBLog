@@ -412,7 +412,7 @@ onMounted(async () => {
 
   <!-- ===== 阅读器 ===== -->
   <div v-else class="space-y-4">
-    <div class="card sticky top-20 z-20 flex items-center gap-3 px-4 py-3">
+    <div class="card sticky top-[72px] z-20 flex items-center gap-3 px-4 py-3">
       <button class="btn btn-ghost btn-sm" @click="backDetail"><ArrowLeft class="size-4" />章节</button>
       <div class="min-w-0 flex-1">
         <div class="truncate text-[14.5px] font-bold">{{ detail?.title }}</div>

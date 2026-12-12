@@ -104,10 +104,24 @@ export async function handleFetch(c: Context<Env>) {
   }
 
   const out = new Headers()
-  const ct = upstream.headers.get('Content-Type')
-  if (ct) out.set('Content-Type', ct)
   out.set('Access-Control-Allow-Origin', '*')
   out.set('Cache-Control', 'public, max-age=600')
 
-  return new Response(upstream.body, { status: upstream.status, headers: out })
+  let ct = upstream.headers.get('Content-Type') ?? ''
+  let body: BodyInit | null = upstream.body
+
+  // 不少老书站是 GBK 编码但响应头不带 charset，浏览器只能按 UTF-8 解，结果整页乱码。
+  // 这里从 HTML 头部把 charset 找出来补进响应头，解码仍然交给浏览器。
+  // 只对 HTML 做，图片之类照旧走流，不占内存。
+  if (/text\/html/i.test(ct) && !/charset\s*=/i.test(ct)) {
+    const buf = await upstream.arrayBuffer()
+    const head = new TextDecoder('latin1').decode(buf.slice(0, 2048))
+    const m = head.match(/<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i)
+    if (m) ct = `${ct}; charset=${m[1]}`
+    body = buf
+  }
+
+  out.set('Content-Type', ct || 'text/html; charset=utf-8')
+
+  return new Response(body, { status: upstream.status, headers: out })
 }
