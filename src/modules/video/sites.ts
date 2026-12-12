@@ -37,9 +37,23 @@ export interface VideoDetail extends VideoItem {
   sources: PlaySource[]
 }
 
-/** 拼采集站接口地址。苹果 CMS 约定：ac=list 搜索，ac=videolist 详情 */
+/**
+ * 拼采集站接口地址。苹果 CMS 约定：ac=list 搜索，ac=videolist 详情。
+ *
+ * 有些订阅把 api 写成「中转地址?url=真实采集站」，中转只认 url 这一个参数，
+ * 所以 ac/wd/pg 得先拼到真实采集站上，再整体塞回 url 里。
+ */
 function buildUrl(apiUrl: string, params: Record<string, string>): string {
   const u = new URL(apiUrl)
+
+  const inner = u.searchParams.get('url')
+  if (inner && /^https?:\/\//i.test(inner)) {
+    const target = new URL(inner)
+    for (const [k, v] of Object.entries(params)) target.searchParams.set(k, v)
+    u.searchParams.set('url', target.toString())
+    return u.toString()
+  }
+
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v)
   return u.toString()
 }

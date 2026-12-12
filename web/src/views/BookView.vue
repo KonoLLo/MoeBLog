@@ -48,6 +48,8 @@ const err = ref('')
 const results = ref<(BookItem & { srcIndex: number })[]>([])
 
 const categories = ref<ExploreCategory[]>([])
+/** 配了分类的书源，按顺序备选：当前源没内容时往下换 */
+const catSources = ref<{ src: BookSource; cats: ExploreCategory[] }[]>([])
 const catSource = ref<BookSource | null>(null)
 const catItems = ref<(BookItem & { srcIndex: number })[]>([])
 const curCat = ref('')
@@ -117,18 +119,19 @@ const sourceOptions = computed(() => [
 /** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
 function pickCatSource() {
   const list = srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
-  catSource.value = null
-  categories.value = []
+  catSources.value = []
   catItems.value = []
   curCat.value = ''
+
   for (const s of list) {
+    // 没配列表规则的书源，分类页拉回来也解析不出东西，直接跳过
+    if (!s.ruleExplore?.bookList) continue
     const cats = parseExploreUrl(s)
-    if (cats.length) {
-      catSource.value = s
-      categories.value = cats
-      break
-    }
+    if (cats.length) catSources.value.push({ src: s, cats })
   }
+
+  catSource.value = catSources.value[0]?.src ?? null
+  categories.value = catSources.value[0]?.cats ?? []
 }
 
 async function boot() {
@@ -187,19 +190,41 @@ async function search() {
   searching.value = false
 }
 
-/** 分类浏览：地址用分类里给的，解析规则走那个书源的 ruleExplore */
+/**
+ * 分类浏览：地址用分类里给的，解析规则走那个书源的 ruleExplore。
+ * 当前源被源站拦了、或者规则解析不出东西时，顺着备选源往下试——
+ * 不少书站对服务器 IP 有挑战页，只试一个源的话整块分类就永远是空的。
+ */
 async function loadCategory(cat: ExploreCategory) {
-  const src = catSource.value
-  if (!src || loadingCat.value) return
+  if (loadingCat.value || !catSources.value.length) return
   curCat.value = cat.name
   loadingCat.value = true
   catItems.value = []
+
+  const primary = catSource.value
+  const order = [
+    ...catSources.value.filter((c) => c.src === primary),
+    ...catSources.value.filter((c) => c.src !== primary),
+  ]
+
   try {
-    const list = await exploreCategory(src, cat.url)
-    const idx = sources.value.indexOf(src)
-    catItems.value = list.filter((b) => b.name).map((b) => ({ ...b, srcIndex: idx }))
-  } catch (e) {
-    toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
+    for (const { src, cats } of order) {
+      const target = src === primary ? cat : cats[0]
+      try {
+        const list = await exploreCategory(src, target.url)
+        const items = list.filter((b) => b.name)
+        if (!items.length) continue
+
+        catSource.value = src
+        categories.value = cats
+        curCat.value = target.name
+        catItems.value = items.map((b) => ({ ...b, srcIndex: sources.value.indexOf(src) }))
+        return
+      } catch {
+        /* 这个源不行，换下一个 */
+      }
+    }
+    toast('这些书源的分类都没内容，可能被源站拦了', 'err')
   } finally {
     loadingCat.value = false
   }
@@ -311,7 +336,10 @@ onMounted(() => {
 
     <!-- 分类浏览：用第一个配了 exploreUrl 的书源 -->
     <section v-if="categories.length" class="card p-6">
-      <h2 class="h-sec mb-4">分类</h2>
+      <div class="mb-4 flex flex-wrap items-center gap-2">
+        <h2 class="h-sec">分类</h2>
+        <span v-if="catSource" class="chip">{{ catSource.bookSourceName || catSource.name }}</span>
+      </div>
       <div class="flex flex-wrap gap-1.5">
         <button
           v-for="c in categories.slice(0, 40)"
