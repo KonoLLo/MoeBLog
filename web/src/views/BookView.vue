@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { confirmDialog } from '@/lib/confirm'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ArrowLeft, BookOpen, Loader2, Search, Settings2, Trash2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { immersive } from '@/lib/immersive'
 import {
   content,
   explore as exploreCategory,
@@ -36,6 +38,10 @@ const RSET_KEY = 'moehub_read_prefs'
 
 type Stage = 'home' | 'detail' | 'reader'
 const stage = ref<Stage>('home')
+
+// 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
+watch(stage, (s) => (immersive.value = s === 'reader'))
+onBeforeUnmount(() => (immersive.value = false))
 
 const sources = ref<BookSource[]>([])
 /** -1 表示不限定书源，全部一起搜 */
@@ -120,8 +126,8 @@ function loadRecent() {
     .slice(0, 8)
 }
 
-function clearRecent() {
-  if (!confirm('清除全部阅读记录？')) return
+async function clearRecent() {
+  if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
   localStorage.removeItem(PROG_KEY)
   recent.value = []
   toast('已清除', 'ok')
@@ -510,14 +516,13 @@ onMounted(() => {
 
   <!-- ===== 阅读器 ===== -->
   <div v-else class="space-y-4">
-    <div class="card sticky top-[72px] z-20 flex items-center gap-3 px-4 py-3">
-      <button class="btn btn-ghost btn-sm" @click="stage = 'detail'"><ArrowLeft class="size-4" />目录</button>
-      <div class="min-w-0 flex-1">
-        <div class="truncate text-[14.5px] font-bold">{{ book?.name }}</div>
-        <div class="truncate text-[12px] text-faint">{{ curChapter?.name }}</div>
-      </div>
-      <button class="ico" title="阅读设置" :class="{ 'text-primary bg-primary-soft': showSet }" @click="showSet = !showSet">
-        <Settings2 class="size-[18px]" />
+    <div class="fixed left-1/2 top-3 z-[95] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full bg-surface/85 px-3.5 py-1.5 shadow-2 backdrop-blur-md">
+      <button class="flex shrink-0 items-center gap-1 text-[13px] font-bold text-dim transition-colors hover:text-primary" @click="stage = 'detail'">
+        <ArrowLeft class="size-4" />目录
+      </button>
+      <span class="truncate text-[12.5px] text-faint">{{ book?.name }}<template v-if="curChapter?.name"> · {{ curChapter.name }}</template></span>
+      <button class="ico shrink-0" title="阅读设置" :class="{ 'text-primary bg-primary-soft': showSet }" @click="showSet = !showSet">
+        <Settings2 class="size-[17px]" />
       </button>
     </div>
 

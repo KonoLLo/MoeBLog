@@ -69,7 +69,7 @@ onMounted(() => load(''))
     <div v-else-if="err" class="card empty">{{ err }}</div>
     <div v-else-if="!images.length" class="card empty">
       这个文件夹还没有图片
-      <span class="text-[12.5px]">在后台「图床」上传图片后，用 <code>/api/extra/admin/albums</code> 归类。</span>
+      <span class="text-[12.5px]">在后台「图床」页把图片归进相册后，这里就会有内容。</span>
     </div>
 
     <!-- 瀑布流：列数随宽度变，图片保持原始比例 -->

@@ -81,6 +81,26 @@ admin.post('/albums', async (c) => {
   return c.json({ ok: true }, 201)
 })
 
+/** 后台列相册：要带条目 id，否则没法单独移除某张 */
+admin.get('/albums', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT a.id, a.name, a.image_id, i.url, i.mime, a.created_at
+     FROM albums a LEFT JOIN images i ON i.id = a.image_id
+     ORDER BY a.name, a.id DESC`,
+  ).all<{ id: number; name: string; image_id: number; url: string | null; mime: string | null; created_at: number }>()
+
+  return c.json({ items: results ?? [] })
+})
+
+/** 整个相册删掉。删单条走 DELETE /albums/:id */
+admin.delete('/albums', async (c) => {
+  const name = (c.req.query('name') ?? '').trim().slice(0, 24)
+  if (!name) return c.json({ error: '相册名不能为空' }, 400)
+
+  const res = await c.env.DB.prepare('DELETE FROM albums WHERE name = ?').bind(name).run()
+  return c.json({ ok: true, removed: res.meta?.changes ?? 0 })
+})
+
 admin.delete('/albums/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)

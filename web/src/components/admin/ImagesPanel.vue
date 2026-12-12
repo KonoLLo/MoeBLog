@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { Copy, Loader2, Save, Trash2, Upload } from 'lucide-vue-next'
-import { api, del, put } from '@/lib/api'
+import { confirmDialog } from '@/lib/confirm'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { Copy, Images, Loader2, Save, Trash2, Upload, X } from 'lucide-vue-next'
+import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import SelectMenu from '@/components/SelectMenu.vue'
 
@@ -118,13 +119,79 @@ function onDrop(e: DragEvent) {
 }
 
 async function remove(id: number) {
-  if (!confirm('确定删除这张图片？')) return
+  if (!(await confirmDialog({ title: '删除图片', text: '确定删除这张图片？外链会随之失效。', okText: '删除', danger: true }))) return
   try {
     await del('/api/img/' + id)
     toast('已删除', 'ok')
     await load()
   } catch (e) {
     toast(e instanceof Error ? e.message : '删除失败', 'err')
+  }
+}
+
+/* ---------- 相册：前台「相册」页读的就是这张映射表 ---------- */
+
+interface AlbumRow {
+  id: number
+  name: string
+  image_id: number
+  url: string | null
+}
+
+const albums = ref<AlbumRow[]>([])
+/** 点了哪张图的「加入相册」，非空时在列表上方展开一条归类输入栏 */
+const picking = ref(0)
+const albumName = ref('')
+const albumBusy = ref(false)
+
+const albumNames = computed(() => [...new Set(albums.value.map((a) => a.name))])
+const albumCount = (name: string) => albums.value.filter((a) => a.name === name).length
+
+async function loadAlbums() {
+  try {
+    const d = await api<{ items: AlbumRow[] }>('/api/extra/admin/albums')
+    albums.value = d.items || []
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    /* 相册读不到不影响图床本身，前台顶多是空列表 */
+  }
+}
+
+async function addToAlbum() {
+  const name = albumName.value.trim().slice(0, 24)
+  if (!name || !picking.value) return
+  albumBusy.value = true
+  try {
+    await post('/api/extra/admin/albums', { name, imageId: picking.value })
+    toast('已加入「' + name + '」', 'ok')
+    picking.value = 0
+    albumName.value = ''
+    await loadAlbums()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '归类失败', 'err')
+  } finally {
+    albumBusy.value = false
+  }
+}
+
+async function dropAlbum(name: string) {
+  const n = albumCount(name)
+  if (!(await confirmDialog({ title: '删除相册', text: `「${name}」里的 ${n} 条归类会一起删掉，图片本身还在图床里。`, okText: '删除相册', danger: true }))) return
+  try {
+    await del('/api/extra/admin/albums?name=' + encodeURIComponent(name))
+    toast('相册已删除', 'ok')
+    await loadAlbums()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '删除失败', 'err')
+  }
+}
+
+async function removeFromAlbum(row: AlbumRow) {
+  try {
+    await del('/api/extra/admin/albums/' + row.id)
+    await loadAlbums()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '移除失败', 'err')
   }
 }
 
@@ -135,7 +202,7 @@ function copy(url: string) {
   toast('外链已复制', 'ok')
 }
 
-onMounted(load)
+onMounted(() => { load(); loadAlbums() })
 </script>
 
 <template>
@@ -251,6 +318,25 @@ onMounted(load)
           <span class="text-[12.5px] text-faint">{{ images.length }} 张</span>
         </div>
 
+        <div
+          v-if="picking"
+          class="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--r-s)] bg-primary-soft px-3 py-2.5"
+        >
+          <span class="text-[12.5px] font-semibold text-primary-deep">把这张图加入相册：</span>
+          <input
+            v-model="albumName"
+            class="inp w-44"
+            list="album-names"
+            placeholder="已有相册名，或新名字"
+            @keyup.enter="addToAlbum"
+          />
+          <datalist id="album-names">
+            <option v-for="n in albumNames" :key="n" :value="n"></option>
+          </datalist>
+          <button class="btn btn-sm" :disabled="albumBusy || !albumName.trim()" @click="addToAlbum">加入</button>
+          <button class="btn btn-ghost btn-sm" @click="picking = 0"><X class="size-3.5" />取消</button>
+        </div>
+
         <div v-if="!images.length" class="empty">还没有图片</div>
         <div v-else class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
           <div
@@ -262,12 +348,62 @@ onMounted(load)
             <div
               class="absolute inset-x-0 bottom-0 flex gap-1 bg-gradient-to-t from-black/70 to-transparent p-2 opacity-0 transition-opacity group-hover:opacity-100"
             >
-              <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" @click="copy(im.url)">
+              <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="复制外链" @click="copy(im.url)">
                 <Copy class="mx-auto size-3.5" />
+              </button>
+              <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="加入相册" @click="picking = picking === im.id ? 0 : im.id">
+                <Images class="mx-auto size-3.5" />
               </button>
               <button class="flex-1 rounded-[var(--r-s)] bg-err/80 py-1 text-[11.5px] font-semibold text-white hover:bg-err" @click="remove(im.id)">
                 <Trash2 class="mx-auto size-3.5" />
               </button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="card mt-4 p-5">
+        <div class="mb-4 flex items-center justify-between">
+          <h3 class="h-sec">相册</h3>
+          <span class="text-[12.5px] text-faint">{{ albumNames.length }} 个 · {{ albums.length }} 张</span>
+        </div>
+
+        <div v-if="!albums.length" class="empty !py-8">
+          还没有相册。在上面的图片库里点某张图的
+          <Images class="mx-0.5 inline size-3.5 align-[-2px]" />
+          就能把它归进相册，前台「相册」页按相册名分组显示。
+        </div>
+
+        <div v-else class="space-y-4">
+          <div v-for="n in albumNames" :key="n">
+            <div class="mb-2 flex items-center gap-2">
+              <span class="text-[13.5px] font-bold">{{ n }}</span>
+              <span class="text-[12px] text-faint">{{ albumCount(n) }} 张</span>
+              <button class="btn btn-ghost btn-sm ml-auto text-err" @click="dropAlbum(n)">
+                <Trash2 class="size-3.5" />删除相册
+              </button>
+            </div>
+            <div class="grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-8">
+              <div
+                v-for="a in albums.filter((x) => x.name === n)"
+                :key="a.id"
+                class="group relative aspect-square overflow-hidden rounded-md border border-line bg-surface-2"
+              >
+                <img
+                  v-if="a.url"
+                  :src="a.url"
+                  :alt="n"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  class="h-full w-full object-cover"
+                />
+                <div v-else class="grid h-full place-items-center text-[11px] text-faint">图已删</div>
+                <button
+                  class="absolute inset-x-0 bottom-0 bg-err/80 py-1 text-[11.5px] font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100"
+                  @click="removeFromAlbum(a)"
+                >
+                  移出
+                </button>
+              </div>
             </div>
           </div>
         </div>

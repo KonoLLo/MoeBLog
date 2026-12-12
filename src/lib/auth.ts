@@ -76,8 +76,11 @@ export async function setPassword(db: D1Database, next: string): Promise<void> {
   const salt = crypto.randomUUID()
   const hash = await sha256(salt + next)
   await db
-    .prepare("INSERT OR REPLACE INTO site_config (key, value) VALUES ('admin_password_hash', ?)")
-    .bind(`${salt}:${hash}`)
+    .prepare(
+      `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    )
+    .bind('admin_password_hash', `${salt}:${hash}`, Math.floor(Date.now() / 1000))
     .run()
 }
 

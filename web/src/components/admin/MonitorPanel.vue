@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDialog } from '@/lib/confirm'
 import { computed, onMounted, ref } from 'vue'
 import { Copy, Loader2, Plus, Trash2 } from 'lucide-vue-next'
 import { api, del, post } from '@/lib/api'
@@ -61,7 +62,7 @@ async function add() {
 }
 
 async function remove(id: number) {
-  if (!confirm('确定删除这台？它的历史记录也会一起删掉。')) return
+  if (!(await confirmDialog({ title: '删除服务器', text: '确定删除这台？它的历史记录也会一起删掉。', okText: '删除', danger: true }))) return
   try {
     await del(MAPI + '/nodes/' + id)
     toast('已删除', 'ok')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   ArrowLeft,
@@ -34,12 +35,6 @@ interface VideoItem {
   remarks?: string
   year?: string
   category?: string
-}
-interface SiteStatus {
-  site: string
-  ok: boolean
-  count: number
-  error?: string
 }
 interface Episode {
   name: string
@@ -84,10 +79,6 @@ const searching = ref(false)
 const err = ref('')
 
 const sections = ref<{ title: string; items: VideoItem[] }[]>([])
-const sites = ref<SiteStatus[]>([])
-// 二十几个源全铺开会占三四行，默认只列前 8 个
-const showAllSites = ref(false)
-const shownSites = computed(() => (showAllSites.value ? sites.value : sites.value.slice(0, 8)))
 /** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
 const siteList = ref<{ id: number; name: string }[]>([])
 const results = ref<GroupedVideo[]>([])
@@ -162,9 +153,8 @@ async function loadHome() {
   loading.value = true
   err.value = ''
   try {
-    const r = await api<{ sections: { title: string; items: VideoItem[] }[]; sites: SiteStatus[] }>('/api/video/home')
+    const r = await api<{ sections: { title: string; items: VideoItem[] }[] }>('/api/video/home')
     sections.value = r.sections || []
-    sites.value = r.sites || []
   } catch (e) {
     err.value = e instanceof Error ? e.message : '加载失败'
   } finally {
@@ -197,11 +187,10 @@ async function search() {
   stage.value = 'search'
   err.value = ''
   try {
-    const r = await api<{ results: GroupedVideo[]; sites: SiteStatus[] }>(
+    const r = await api<{ results: GroupedVideo[] }>(
       '/api/video/search?q=' + encodeURIComponent(kw),
     )
     results.value = r.results || []
-    sites.value = r.sites || []
   } catch (e) {
     err.value = e instanceof Error ? e.message : '搜索失败'
     results.value = []
@@ -278,11 +267,35 @@ function destroyPlayer() {
   art = null
 }
 
-async function play(i: number, startAt = 0) {
+/**
+ * 直连和代理都被源站拒掉时，按顺序退到下一个还没试过的采集站，
+ * 而不是把播放器留在黑屏上只弹一句错误。
+ */
+let triedSites = new Set<number>()
+
+function giveUp(reason: string) {
+  const cur = detail.value?.siteId
+  if (cur) triedSites.add(cur)
+  const next = alternatives.value.findIndex((a) => !triedSites.has(a.detail.siteId))
+  const epNo = epIndex.value
+
+  if (next === -1) {
+    destroyPlayer()
+    toast('这些源都放不了这一集（' + reason + '），换一集或回列表挑别的片子', 'err')
+    return
+  }
+
+  toast('这个源放不了，正在换源…', 'info')
+  switchSource(next)
+  if (epNo >= 0) play(epNo, 0, true)
+}
+
+async function play(i: number, startAt = 0, keepTried = false) {
   const raw = detail.value?.episodes[i]
   if (!raw || !playerBox.value) return
   epIndex.value = i
   mode.value = ''
+  if (!keepTried) triedSites = new Set()
   destroyPlayer()
 
   /**
@@ -358,7 +371,7 @@ async function play(i: number, startAt = 0) {
               player.destroy()
               build(ep.proxy, 'proxy')
             } else {
-              toast('播放失败：' + (data.details || '未知错误'), 'err')
+              giveUp(data.details || '未知错误')
             }
           })
         },
@@ -368,10 +381,11 @@ async function play(i: number, startAt = 0) {
     player.on('ready', () => (mode.value = kind))
 
     // mp4 直连被源站按 Referer 拦掉时不会触发 hls 事件，只能听 video 的 error
-    if (fmt === 'video' && kind === 'direct') {
+    if (fmt === 'video') {
       player.on('video:error', () => {
         player.destroy()
-        build(ep.proxy, 'proxy')
+        if (kind === 'direct') build(ep.proxy, 'proxy')
+        else giveUp('源站拒绝播放')
       })
     }
     art = player
@@ -442,7 +456,7 @@ async function resume(it: ProgressItem) {
 }
 
 async function clearHistory() {
-  if (!confirm('清除全部播放记录？')) return
+  if (!(await confirmDialog({ title: '清除播放记录', text: '清除全部播放记录？', okText: '清除', danger: true }))) return
   try {
     await del('/api/video/progress?key=' + encodeURIComponent(userKey()))
     history.value = []
@@ -537,18 +551,7 @@ onBeforeUnmount(destroyPlayer)
         </button>
       </form>
 
-      <div class="mt-3.5 flex flex-wrap items-center gap-1.5">
-        <template v-if="sites.length">
-          <span class="text-[12.5px] text-faint">来源：</span>
-          <span v-for="s in shownSites" :key="s.site" class="chip" :class="s.ok ? 'text-ok' : 'text-warn'" :title="s.error || ''">
-            {{ bareName(s.site) || s.site }} · {{ s.ok ? `${s.count} 条` : '不可用' }}
-          </span>
-          <button v-if="sites.length > 8" class="chip cursor-pointer" @click="showAllSites = !showAllSites">
-            {{ showAllSites ? '收起' : `还有 ${sites.length - 8} 个` }}
-          </button>
-        </template>
-        <span v-else class="text-[12.5px] text-faint">还没有启用任何采集站</span>
-      </div>
+      <div v-if="!siteList.length" class="mt-3.5 text-[12.5px] text-faint">还没有启用任何采集站</div>
     </section>
 
     <!-- 继续观看：放最上面，点一下从上次的位置接着播 -->

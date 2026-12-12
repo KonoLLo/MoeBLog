@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDialog } from '@/lib/confirm'
 import { onMounted, ref, watch } from 'vue'
 import { Loader2, PenLine } from 'lucide-vue-next'
 import { api, del } from '@/lib/api'
@@ -37,7 +38,7 @@ async function load() {
 }
 
 async function remove(id: number) {
-  if (!confirm('确定删除这篇文章？评论也会一起删掉。')) return
+  if (!(await confirmDialog({ title: '删除文章', text: '确定删除这篇文章？评论也会一起删掉。', okText: '删除', danger: true }))) return
   try {
     await del('/api/blog/admin/posts/' + id)
     toast('已删除', 'ok')

@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { confirmDialog } from '@/lib/confirm'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, BookOpen, Loader2, Search, Trash2 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { immersive } from '@/lib/immersive'
 import { callSource, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
@@ -79,8 +81,8 @@ function loadRecent() {
     .slice(0, 8)
 }
 
-function clearRecent() {
-  if (!confirm('清除全部阅读记录？')) return
+async function clearRecent() {
+  if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
   localStorage.removeItem(PROG_KEY)
   recent.value = []
   toast('已清除', 'ok')
@@ -395,6 +397,10 @@ function backHome() {
   err.value = ''
 }
 
+// 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
+watch(stage, (s) => (immersive.value = s === 'reader'))
+onBeforeUnmount(() => (immersive.value = false))
+
 function backDetail() {
   stage.value = 'detail'
   images.value = []
@@ -644,14 +650,11 @@ onMounted(async () => {
 
   <!-- ===== 阅读器 ===== -->
   <div v-else class="space-y-4">
-    <div class="card sticky top-[72px] z-20 flex items-center gap-3 px-4 py-3">
-      <button class="btn btn-ghost btn-sm" @click="backDetail"><ArrowLeft class="size-4" />章节</button>
-      <div class="min-w-0 flex-1">
-        <div class="truncate text-[14.5px] font-bold">{{ detail?.title }}</div>
-        <div class="truncate text-[12px] text-faint">
-          {{ curEp?.title }}<span v-if="images.length"> · {{ images.length }} 张</span>
-        </div>
-      </div>
+    <div class="fixed left-1/2 top-3 z-[95] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full bg-surface/85 px-3.5 py-1.5 shadow-2 backdrop-blur-md">
+      <button class="flex shrink-0 items-center gap-1 text-[13px] font-bold text-dim transition-colors hover:text-primary" @click="backDetail">
+        <ArrowLeft class="size-4" />章节
+      </button>
+      <span class="truncate text-[12.5px] text-faint">{{ detail?.title }}<template v-if="curEp?.title"> · {{ curEp.title }}</template></span>
     </div>
 
     <div v-if="loadingEp" class="flex items-center justify-center gap-2 py-16 text-faint">

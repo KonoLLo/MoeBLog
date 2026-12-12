@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDialog } from '@/lib/confirm'
 import { onMounted, ref } from 'vue'
 import { Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
@@ -76,7 +77,7 @@ async function toggle(s: BookSourceRow) {
 }
 
 async function remove(id: number) {
-  if (!confirm('确定删除这个书源？')) return
+  if (!(await confirmDialog({ title: '删除书源', text: '确定删除这个书源？', okText: '删除', danger: true }))) return
   try {
     await del(BAPI + '/sources/' + id)
     toast('已删除', 'ok')

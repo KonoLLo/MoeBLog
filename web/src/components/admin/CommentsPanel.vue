@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { confirmDialog } from '@/lib/confirm'
 import { onMounted, ref, watch } from 'vue'
 import { Check, Loader2, Trash2 } from 'lucide-vue-next'
 import { api, del, put } from '@/lib/api'
@@ -50,7 +51,7 @@ async function approve(id: number) {
 }
 
 async function remove(id: number) {
-  if (!confirm('确定删除这条评论？')) return
+  if (!(await confirmDialog({ title: '删除评论', text: '确定删除这条评论？', okText: '删除', danger: true }))) return
   try {
     await del('/api/blog/admin/comments/' + id)
     toast('已删除', 'ok')
