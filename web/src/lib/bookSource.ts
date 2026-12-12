@@ -26,7 +26,7 @@ export interface BookSource {
     bookUrl?: string
     coverUrl?: string
   }
-  ruleToc?: { chapterList?: string; chapterName?: string; chapterUrl?: string }
+  ruleToc?: { chapterList?: string; chapterName?: string; chapterUrl?: string; reverse?: boolean }
   ruleContent?: { content?: string; replaceRegex?: string }
 }
 
@@ -480,6 +480,12 @@ function readChapters(src: BookSource, doc: Document): Chapter[] {
 }
 
 export async function toc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
+  const list = await readToc(src, bookUrl)
+  // 有些站目录是「最新章在前」（kkbiquge 就是这样），不翻过来的话第一章排在几千章之后，没法顺序读
+  return src.ruleToc?.reverse ? list.slice().reverse() : list
+}
+
+async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
   const rt = src.ruleToc || {}
   const text = await getText(bookUrl, src.bookSourceUrl)
 
