@@ -114,7 +114,8 @@ app.route('/api/read', read)
 app.route('/api/extra', extra)
 app.route('/api/monitor', monitor)
 app.get('/proxy/stream/:key', handleStream)
-app.get('/proxy/fetch', handleFetch)
+// 书源登录要 POST，只注册 GET 的话登录请求会掉进下面的兜底 404
+app.all('/proxy/fetch', handleFetch)
 
 // 兜底必须放在具体路由之后，否则会抢走已注册接口的匹配
 app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404))
