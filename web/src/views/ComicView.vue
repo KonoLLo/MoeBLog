@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, BookOpen, Loader2, Search } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { callSource, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
@@ -90,7 +90,8 @@ async function loadHome() {
   if (!sources.value.length || loadingHome.value) return
   loadingHome.value = true
   try {
-    const targets = sources.value.slice(0, 8)
+    // 选了具体源就只看那个源，选「全部书源」才并发拉前 8 个
+    const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value.slice(0, 8)
     const pages = await Promise.allSettled(
       targets.map((s) =>
         callSource<{ index: number; title: string; type: string }[]>(s.key, '__explorePages', []),
@@ -243,6 +244,13 @@ function backDetail() {
   stage.value = 'detail'
   images.value = []
 }
+
+// 换源后首页两排跟着换
+watch(srcKey, () => {
+  explore.value = []
+  ranking.value = []
+  loadHome()
+})
 
 onMounted(async () => {
   loadRecent()

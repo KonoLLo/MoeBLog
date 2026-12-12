@@ -112,6 +112,45 @@ function userKey() {
   return k
 }
 
+/** 豆瓣榜单：首页的热门分区。采集站只有片名没有热度，榜单告诉人现在什么火 */
+interface DoubanItem {
+  id: string
+  title: string
+  poster: string
+  rate: string
+  year: string
+}
+
+const DOUBAN_SECTIONS = [
+  { title: '热门电影', type: 'movie', tag: '热门' },
+  { title: '热门剧集', type: 'tv', tag: '热门' },
+  { title: '豆瓣高分', type: 'movie', tag: '豆瓣高分' },
+  { title: '最新电影', type: 'movie', tag: '最新' },
+]
+
+const douban = ref<{ title: string; items: DoubanItem[] }[]>([])
+
+async function loadDouban() {
+  const settled = await Promise.allSettled(
+    DOUBAN_SECTIONS.map((s) =>
+      api<{ list: DoubanItem[] }>(
+        `/api/video/douban?type=${s.type}&tag=${encodeURIComponent(s.tag)}&limit=18`,
+      ),
+    ),
+  )
+
+  douban.value = DOUBAN_SECTIONS.map((s, i) => ({
+    title: s.title,
+    items: settled[i].status === 'fulfilled' ? settled[i].value.list : [],
+  })).filter((s) => s.items.length)
+}
+
+/** 豆瓣条目没有采集站的 vodId，只能拿片名去搜 */
+function searchByName(name: string) {
+  q.value = name
+  search()
+}
+
 async function loadHome() {
   loading.value = true
   err.value = ''
@@ -352,6 +391,7 @@ function openAnime(url: string | null) {
 onMounted(() => {
   loadHistory()
   loadAnime()
+  loadDouban()
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
   const kw = new URLSearchParams(location.search).get('q')
   if (kw) {
@@ -428,6 +468,18 @@ onBeforeUnmount(destroyPlayer)
     </div>
     <div v-else-if="err" class="card empty">{{ err }}</div>
     <div v-else-if="!sections.length" class="card empty">还没有内容，去搜索框里搜一个试试</div>
+
+    <!-- 豆瓣榜单：点击拿片名去采集站搜 -->
+    <MediaRow v-for="sec in douban" :key="sec.title" :title="sec.title">
+      <MediaCard
+        v-for="it in sec.items"
+        :key="it.id"
+        :title="it.title"
+        :cover="it.poster"
+        :score="it.rate"
+        @click="searchByName(it.title)"
+      />
+    </MediaRow>
 
     <MediaRow v-for="sec in sections" :key="sec.title" :title="sec.title">
       <MediaCard

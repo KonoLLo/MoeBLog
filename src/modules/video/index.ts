@@ -4,6 +4,7 @@ import { detailSite, latestSite, searchSite, type SiteRow, type VideoItem } from
 import { makeStreamKey } from './proxy'
 import { adminRoutes } from './admin'
 import { cached } from '../../lib/cache'
+import { doubanTags } from './douban'
 
 const video = new Hono<{ Bindings: Bindings }>()
 
@@ -101,6 +102,24 @@ video.get('/home', async (c) => {
   }
 
   return c.json({ sections, sites: status })
+})
+
+/** 豆瓣榜单。首页的热门分区用，结果缓存 1 小时 */
+video.get('/douban', async (c) => {
+  const type = c.req.query('type') === 'tv' ? 'tv' : 'movie'
+  const tag = c.req.query('tag') ?? '热门'
+  const limit = Math.min(40, Math.max(1, Number(c.req.query('limit') || 20)))
+  const start = Math.max(0, Number(c.req.query('start') || 0))
+
+  try {
+    const list = await cached(c.env, `douban:${type}:${tag}:${start}`, 3600, () =>
+      doubanTags(type, tag, limit, start),
+    )
+    return c.json({ list })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '获取失败'
+    return c.json({ error: msg.slice(0, 120) }, 502)
+  }
 })
 
 /**

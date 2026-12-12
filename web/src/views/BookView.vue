@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ArrowLeft, BookOpen, Loader2, Search, Settings2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -114,6 +114,23 @@ const sourceOptions = computed(() => [
   })),
 ])
 
+/** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
+function pickCatSource() {
+  const list = srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
+  catSource.value = null
+  categories.value = []
+  catItems.value = []
+  curCat.value = ''
+  for (const s of list) {
+    const cats = parseExploreUrl(s)
+    if (cats.length) {
+      catSource.value = s
+      categories.value = cats
+      break
+    }
+  }
+}
+
 async function boot() {
   booting.value = true
   err.value = ''
@@ -129,15 +146,7 @@ async function boot() {
       return { ...rule, bookSourceName: (rule as any).bookSourceName || s.name } as BookSource
     })
 
-    // 分类用第一个配了 exploreUrl 的书源。不同书源的分类体系不一样，混着列没意义
-    for (const s of sources.value) {
-      const cats = parseExploreUrl(s)
-      if (cats.length) {
-        catSource.value = s
-        categories.value = cats
-        break
-      }
-    }
+    pickCatSource()
   } catch (e) {
     err.value = e instanceof Error ? e.message : '书源加载失败'
   } finally {
@@ -236,6 +245,8 @@ function backHome() {
   html.value = ''
   err.value = ''
 }
+
+watch(srcIndex, pickCatSource)
 
 onMounted(() => {
   loadPrefs()
