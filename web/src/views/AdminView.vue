@@ -17,6 +17,7 @@ import {
   PanelTop,
   PenLine,
   Server,
+  Settings,
 } from 'lucide-vue-next'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -33,6 +34,7 @@ import AiPanel from '@/components/admin/AiPanel.vue'
 import HeadBannerPanel from '@/components/admin/HeadBannerPanel.vue'
 import MonitorPanel from '@/components/admin/MonitorPanel.vue'
 import SecurityPanel from '@/components/admin/SecurityPanel.vue'
+import SiteSettingsPanel from '@/components/admin/SiteSettingsPanel.vue'
 
 interface MenuItem {
   id: string
@@ -68,6 +70,7 @@ const MENU: MenuGroup[] = [
   {
     group: '系统',
     items: [
+      { id: 'site', label: '站点设置', icon: Settings },
       { id: 'monitor', label: '监控', icon: Activity },
       { id: 'security', label: '修改密码', icon: KeyRound },
       { id: 'ai', label: 'AI 设置', icon: Bot },
@@ -88,6 +91,7 @@ const PANELS: Record<string, any> = {
   music: MusicPanel,
   monitor: MonitorPanel,
   security: SecurityPanel,
+  site: SiteSettingsPanel,
   ai: AiPanel,
 }
 

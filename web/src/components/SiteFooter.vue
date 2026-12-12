@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { Sparkles } from 'lucide-vue-next'
+import { useSiteConfig } from '@/lib/siteConfig'
+
+const cfg = useSiteConfig()
 </script>
 
 <template>
@@ -9,9 +12,11 @@ import { Sparkles } from 'lucide-vue-next'
         <span class="grid size-6 place-items-center rounded-[8px] bg-gradient-to-br from-primary to-accent text-on-primary">
           <Sparkles class="size-3.5" />
         </span>
-        <span class="font-bold text-dim">MoeBLog</span>
-        <span>·</span>
-        <span>一个人的二次元小站</span>
+        <span class="font-bold text-dim">{{ cfg.site_name || 'MoeBLog' }}</span>
+        <template v-if="cfg.site_slogan">
+          <span>·</span>
+          <span>{{ cfg.site_slogan }}</span>
+        </template>
       </div>
 
       <nav class="flex items-center gap-5">

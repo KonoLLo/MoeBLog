@@ -13,6 +13,9 @@ import {
 } from 'lucide-vue-next'
 import Avatar from '@/components/Avatar.vue'
 import { toast } from '@/lib/toast'
+import { useSiteConfig } from '@/lib/siteConfig'
+
+const cfg = useSiteConfig()
 
 const MODS = [
   { icon: FileText, name: '博客', desc: '文章、标签、全文搜索、评论、AI 摘要' },
@@ -37,18 +40,22 @@ const TIMELINE = [
     <!-- 个人卡 -->
     <section class="profile">
       <div class="relative z-10 flex flex-col items-center text-center">
-        <Avatar class="size-24 ring-4 ring-white/40" />
-        <h1 class="mt-4 text-[26px] font-black text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.3)]">KLein</h1>
-        <p class="mt-1 text-[14px] text-white/85">沉默是金</p>
+        <Avatar class="size-24 ring-4 ring-white/40" :src="cfg.avatar_url" />
+        <h1 class="mt-4 text-[26px] font-black text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.3)]">
+          {{ cfg.profile_name || 'KLein' }}
+        </h1>
+        <p v-if="cfg.profile_bio" class="mt-1 text-[14px] text-white/85">{{ cfg.profile_bio }}</p>
 
         <p class="mt-4 max-w-md text-[14px] leading-relaxed text-white/80">
           写代码、追番、折腾服务器。喜欢把复杂的东西讲明白，也喜欢把喜欢的东西放在一起。
         </p>
 
         <div class="mt-6 flex flex-wrap justify-center gap-2">
-          <button class="pill" @click="toast('演示：GitHub')"><Github class="size-4" />GitHub</button>
-          <button class="pill" @click="toast('演示：邮箱')"><Mail class="size-4" />邮箱</button>
-          <button class="pill" @click="toast('演示：订阅')"><Rss class="size-4" />订阅</button>
+          <a v-if="cfg.social_github" :href="cfg.social_github" target="_blank" rel="noopener noreferrer" class="pill">
+            <Github class="size-4" />GitHub
+          </a>
+          <a v-if="cfg.social_email" :href="cfg.social_email" class="pill"><Mail class="size-4" />邮箱</a>
+          <a href="/rss.xml" class="pill"><Rss class="size-4" />订阅</a>
         </div>
       </div>
     </section>
