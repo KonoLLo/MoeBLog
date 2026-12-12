@@ -164,7 +164,8 @@ img.get('/r2/*', async (c) => {
 
 /** Telegram 后端的图片读取：302 跳到 Telegram 文件地址 */
 img.get('/tg/:fileId', async (c) => {
-  const token = (c.env.IMG_TG_TOKEN ?? '').trim()
+  // token 必须和上传时同源：后台表单把它写进 site_config，只读环境变量会拿不到
+  const token = (await loadImgConfig(c.env, c.env.DB)).tgToken
   if (!token) return c.json({ error: '没有配置 Telegram' }, 503)
 
   const fileId = c.req.param('fileId')
@@ -173,11 +174,27 @@ img.get('/tg/:fileId', async (c) => {
     const d = (await r.json()) as { ok?: boolean; result?: { file_path?: string } }
     const path = d.result?.file_path
     if (!d.ok || !path) return c.json({ error: '文件不存在或已过期' }, 404)
-    return c.redirect(`https://api.telegram.org/file/bot${token}/${path}`, 302)
+
+    // 不能 302 到 api.telegram.org/file/bot<token>/... ：那等于把 Bot Token 发给每个看图的人
+    const file = await fetch(`https://api.telegram.org/file/bot${token}/${path}`)
+    if (!file.ok) return c.json({ error: `Telegram 返回 ${file.status}` }, 502)
+
+    return new Response(file.body, {
+      headers: {
+        'Content-Type': file.headers.get('Content-Type') ?? mimeOf(path),
+        // getFile 给的地址一小时就换，缓存只开一小时，别拿过期地址喂用户
+        'Cache-Control': 'public, max-age=3600',
+      },
+    })
   } catch {
     return c.json({ error: 'Telegram 连不上' }, 502)
   }
 })
+
+function mimeOf(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase()
+  return { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' }[ext ?? ''] ?? 'application/octet-stream'
+}
 
 /** 从 GitHub 仓库拉随机图清单，存进 site_config。比在后台手写 URL 数组好维护。 */
 img.post('/cover-sync', requireAdmin(), async (c) => {

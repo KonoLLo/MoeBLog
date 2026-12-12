@@ -39,6 +39,7 @@ interface SiteStatus {
   site: string
   ok: boolean
   count: number
+  error?: string
 }
 interface Episode {
   name: string
@@ -98,7 +99,7 @@ const alternatives = ref<{ detail: Detail; latency: number }[]>([])
 /** 当前这个源的响应耗时，毫秒 */
 const latency = ref(0)
 const picking = ref(false)
-const playerBox = ref<HTMLElement>()
+const playerBox = ref<HTMLDivElement>()
 
 let art: any = null
 let hls: any = null
@@ -552,8 +553,8 @@ onBeforeUnmount(destroyPlayer)
         v-for="v in results"
         :key="v.name"
         :title="v.name"
-        :cover="v.pic"
-        :sub="v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks"
+        :cover="v.pic ?? ''"
+        :sub="v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? ''"
         :tag="v.sources.length > 1 ? `${v.sources.length} 源` : ''"
         @click="openDetail(v.sources)"
       />

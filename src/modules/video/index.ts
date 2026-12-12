@@ -10,6 +10,8 @@ const video = new Hono<{ Bindings: Bindings }>()
 
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms'
 const MAX_EPISODES = 60
+// 采集站全给前台用，不再截到 6 个：分批并发，慢的源超时跳过
+const SITE_LIMIT = 30
 
 /** 聚合后的一条：同一个片子在多个采集站上的入口 */
 export interface GroupedVideo {
@@ -67,42 +69,52 @@ function groupResults(items: VideoItem[]): GroupedVideo[] {
 
 /**
  * 首页分区：拉一次采集站的最新列表，按类型分组。
- * 一次请求就能分出几个区，不占用并发额度。
+ * 采集站普遍慢，所以和搜索一样分批并发（免费档同时外部连接上限 6），
+ * 结果缓存 10 分钟，避免每次开首页都把全部源打一遍。
  */
 video.get('/home', async (c) => {
-  const { results: sites } = await c.env.DB.prepare(
-    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT 6`,
-  ).all<SiteRow>()
+  const payload = await cached(c.env, 'video-home', 600, async () => {
+    const { results: rows } = await c.env.DB.prepare(
+      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT ${SITE_LIMIT}`,
+    ).all<SiteRow>()
 
-  if (!sites?.length) return c.json({ sections: [], sites: [] })
+    const sites = rows ?? []
+    if (!sites.length) return { sections: [], sites: [] }
 
-  const settled = await Promise.allSettled((sites ?? []).map((s) => latestSite(s)))
-  const items: VideoItem[] = []
-  const status = settled.map((r, i) => {
-    const name = sites[i].name
-    if (r.status === 'fulfilled') {
-      items.push(...r.value)
-      return { site: name, ok: true, count: r.value.length }
+    const settled: PromiseSettledResult<VideoItem[]>[] = []
+    for (let i = 0; i < sites.length; i += 6) {
+      settled.push(...(await Promise.allSettled(sites.slice(i, i + 6).map((s) => latestSite(s)))))
     }
-    const reason = r.reason instanceof Error ? r.reason.message : String(r.reason)
-    return { site: name, ok: false, count: 0, error: reason.slice(0, 80) }
+
+    const items: VideoItem[] = []
+    const status = settled.map((r, i) => {
+      const name = sites[i].name
+      if (r.status === 'fulfilled') {
+        items.push(...r.value)
+        return { site: name, ok: true, count: r.value.length }
+      }
+      const reason = r.reason instanceof Error ? r.reason.message : String(r.reason)
+      return { site: name, ok: false, count: 0, error: reason.slice(0, 80) }
+    })
+
+    // 按类型分组，取数量最多的几个
+    const groups = new Map<string, VideoItem[]>()
+    for (const it of items) {
+      const key = it.category || '其他'
+      const arr = groups.get(key)
+      if (arr) arr.push(it)
+      else groups.set(key, [it])
+    }
+
+    const sections = [{ title: '最近更新', items: items.slice(0, 20) }]
+    for (const [title, list] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 5)) {
+      if (list.length >= 3) sections.push({ title, items: list.slice(0, 20) })
+    }
+
+    return { sections, sites: status }
   })
 
-  // 按类型分组，取数量最多的几个
-  const groups = new Map<string, VideoItem[]>()
-  for (const it of items) {
-    const key = it.category || '其他'
-    const arr = groups.get(key)
-    if (arr) arr.push(it)
-    else groups.set(key, [it])
-  }
-
-  const sections = [{ title: '最近更新', items: items.slice(0, 20) }]
-  for (const [title, list] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length).slice(0, 5)) {
-    if (list.length >= 3) sections.push({ title, items: list.slice(0, 20) })
-  }
-
-  return c.json({ sections, sites: status })
+  return c.json(payload)
 })
 
 /** 豆瓣榜单。首页的热门分区用，结果缓存 1 小时 */
@@ -167,7 +179,7 @@ video.get('/search', async (c) => {
   // 采集站普遍要几秒才响应，结果缓存 5 分钟，重复搜同一个词不用再等一遍
   const payload = await cached(c.env, `video-search:${q}`, 300, async () => {
     const { results: rows } = await c.env.DB.prepare(
-      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT 18`,
+      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT ${SITE_LIMIT}`,
     ).all<SiteRow>()
 
     const sites = rows ?? []
