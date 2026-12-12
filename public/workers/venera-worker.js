@@ -579,7 +579,9 @@ self.onmessage = async (e) => {
         return
       }
 
-      const fn = src[msg.method]
+      // 新版书源把 search 写成 { load } 对象，老版是方法，两种都认
+      const raw = src[msg.method]
+      const fn = typeof raw === 'function' ? raw : raw?.load
       if (typeof fn !== 'function') throw new Error('书源没有实现 ' + msg.method)
       if (msg.referer !== undefined) currentReferer = msg.referer
 
