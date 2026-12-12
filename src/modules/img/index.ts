@@ -182,9 +182,17 @@ img.get('/tg/:fileId', async (c) => {
     const file = await fetch(`https://api.telegram.org/file/bot${token}/${path}`)
     if (!file.ok) return c.json({ error: `Telegram 返回 ${file.status}` }, 502)
 
+    // Telegram 的下载地址恒给 application/octet-stream，照抄过去，站外引用和
+    // 直接打开链接会被当成文件下载而不是显示图片
+    const upstream = file.headers.get('Content-Type') || ''
+    // 上传时按文件头嗅探过真实类型，存在库里；file_path 不一定带扩展名，别只靠它
+    const stored = (
+      await c.env.DB.prepare('SELECT mime FROM images WHERE url = ?').bind('/api/img/tg/' + fileId).first<{ mime: string }>()
+    )?.mime
+
     return new Response(file.body, {
       headers: {
-        'Content-Type': file.headers.get('Content-Type') ?? mimeOf(path),
+        'Content-Type': stored || (upstream.startsWith('image/') ? upstream : mimeOf(path)),
         // getFile 给的地址一小时就换，缓存只开一小时，别拿过期地址喂用户
         'Cache-Control': 'public, max-age=3600',
       },
