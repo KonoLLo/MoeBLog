@@ -441,10 +441,14 @@ async function openAnime(it: AnimeItem) {
   try {
     const r = await api<{ results: GroupedVideo[] }>('/api/video/search?q=' + encodeURIComponent(it.title))
     const want = bareName(it.title)
+    // 采集站是模糊匹配，搜「一觉醒来…」能返回「美少女战士」。只认对得上的，
+    // 宁可退回 Bangumi 也别把不相干的片子当这部播。
     const hit =
       r.results.find((x) => bareName(x.name) === want) ||
-      r.results.find((x) => bareName(x.name).startsWith(want) || want.startsWith(bareName(x.name))) ||
-      r.results[0]
+      r.results.find((x) => {
+        const g = bareName(x.name)
+        return g.length > 3 && (g.startsWith(want) || want.startsWith(g))
+      })
 
     if (!hit?.sources?.length) {
       toast('采集站里没有这部，打开 Bangumi 条目', 'err')
