@@ -56,7 +56,7 @@ async function loadPost() {
   try {
     const r = await api<{ post: Post }>('/api/blog/posts/' + encodeURIComponent(slug.value))
     article.value = r.post
-    document.title = r.post.title + ' · MoeHub'
+    document.title = r.post.title + ' · MoeBLog'
   } catch (e) {
     err.value = e instanceof Error ? e.message : '加载失败'
     article.value = null

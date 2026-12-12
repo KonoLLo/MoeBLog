@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
         class="font-black leading-tight tracking-[-.02em] text-white drop-shadow-[0_2px_16px_rgba(0,0,0,.28)]"
         :class="props.mode === 'full' ? 'text-[clamp(32px,5vw,52px)]' : 'text-[clamp(22px,3vw,32px)]'"
       >
-        {{ props.mode === 'full' ? 'MoeHub' : route.meta.title || 'MoeHub' }}
+        {{ props.mode === 'full' ? 'MoeBLog' : route.meta.title || 'MoeBLog' }}
       </h1>
       <p v-if="props.mode === 'full'" class="mt-2.5 text-[clamp(13.5px,1.4vw,16px)] font-medium text-white/90 drop-shadow-[0_1px_8px_rgba(0,0,0,.3)]">
         一个人的二次元小站

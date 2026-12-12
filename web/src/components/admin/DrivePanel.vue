@@ -124,11 +124,11 @@ onMounted(load)
 cd OpenList-Worker && npm i
 npx wrangler dev --port 8788
 
-# 然后在 MoeHub 的 .dev.vars 里写：
+# 然后在 MoeBLog 的 .dev.vars 里写：
 OPENLIST_URL=http://127.0.0.1:8788
 OPENLIST_TOKEN=你的令牌</div>
         <p class="mt-3 text-[12px] text-faint">
-          网盘账号（夸克、百度、S3、WebDAV）在 OpenList 自己的后台里挂载，MoeHub 不碰凭证。
+          网盘账号（夸克、百度、S3、WebDAV）在 OpenList 自己的后台里挂载，MoeBLog 不碰凭证。
         </p>
       </section>
     </template>

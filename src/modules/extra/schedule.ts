@@ -35,7 +35,7 @@ function https(u: unknown): string | null {
 export async function fetchBangumi(apiBase = 'https://api.bgm.tv'): Promise<ScheduleDay[]> {
   const base = apiBase.trim().replace(/\/+$/, '')
   const res = await fetch(`${base}/calendar`, {
-    headers: { Accept: 'application/json', 'User-Agent': 'MoeHub/1.0' },
+    headers: { Accept: 'application/json', 'User-Agent': 'MoeBLog/1.0' },
   })
   if (!res.ok) throw new Error(`Bangumi 返回 ${res.status}`)
 

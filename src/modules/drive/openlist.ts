@@ -48,7 +48,7 @@ async function call<T>(cfg: OpenListConfig, endpoint: string, body: unknown): Pr
     headers: {
       'Content-Type': 'application/json',
       Authorization: cfg.token,
-      'User-Agent': 'Mozilla/5.0 (compatible; MoeHub/1.0)',
+      'User-Agent': 'Mozilla/5.0 (compatible; MoeBLog/1.0)',
     },
     body: JSON.stringify(body),
   })

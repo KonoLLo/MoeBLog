@@ -84,7 +84,7 @@ onBeforeUnmount(() => {
         >
           <Sparkles class="size-4" />
         </span>
-        <span class="text-[16px] font-extrabold tracking-tight">MoeHub</span>
+        <span class="text-[16px] font-extrabold tracking-tight">MoeBLog</span>
       </RouterLink>
 
       <!-- 菜单（桌面） -->

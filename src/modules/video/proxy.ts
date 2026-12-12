@@ -149,7 +149,7 @@ export async function handleStream(c: Context<Env>) {
   }
 
   const headers = new Headers()
-  headers.set('User-Agent', 'Mozilla/5.0 (compatible; MoeHub/1.0)')
+  headers.set('User-Agent', 'Mozilla/5.0 (compatible; MoeBLog/1.0)')
   headers.set('Accept', '*/*')
   if (parsed.referer) headers.set('Referer', parsed.referer)
   if (range) headers.set('Range', range)

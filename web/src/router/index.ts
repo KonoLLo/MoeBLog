@@ -116,5 +116,5 @@ export const router = createRouter({
 
 router.afterEach((to) => {
   const title = to.meta.title
-  document.title = title && title !== '首页' ? `${title} · MoeHub` : 'MoeHub'
+  document.title = title && title !== '首页' ? `${title} · MoeBLog` : 'MoeBLog'
 })

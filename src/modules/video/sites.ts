@@ -38,7 +38,7 @@ function buildUrl(apiUrl: string, params: Record<string, string>): string {
 async function fetchJson(site: SiteRow, params: Record<string, string>, signal: AbortSignal): Promise<any> {
   const res = await fetch(buildUrl(site.api_url, params), {
     signal,
-    headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MoeHub/1.0)' },
+    headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MoeBLog/1.0)' },
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()

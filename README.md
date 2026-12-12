@@ -1,10 +1,10 @@
-# MoeHub
+# MoeBLog
 
 <div align="center">
-  <img src="./public/favicon.svg" alt="MoeHub" width="120">
+  <img src="./public/favicon.svg" alt="MoeBLog" width="120">
 </div>
 
-> 🌸 **MoeHub** 是一个人的二次元小站。博客、视频、漫画、小说、网盘、相册、服务器监控都有，全部跑在单个 Cloudflare Worker 上，不用买服务器，也没有月租。
+> 🌸 **MoeBLog** 是一个人的二次元小站。博客、视频、漫画、小说、网盘、相册、服务器监控都有，全部跑在单个 Cloudflare Worker 上，不用买服务器，也没有月租。
 
 <div align="center">
 

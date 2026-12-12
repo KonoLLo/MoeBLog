@@ -9,7 +9,7 @@ import { Sparkles } from 'lucide-vue-next'
         <span class="grid size-6 place-items-center rounded-[8px] bg-gradient-to-br from-primary to-accent text-on-primary">
           <Sparkles class="size-3.5" />
         </span>
-        <span class="font-bold text-dim">MoeHub</span>
+        <span class="font-bold text-dim">MoeBLog</span>
         <span>·</span>
         <span>一个人的二次元小站</span>
       </div>
