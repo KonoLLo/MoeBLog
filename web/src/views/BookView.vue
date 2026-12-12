@@ -26,14 +26,15 @@ type Stage = 'home' | 'detail' | 'reader'
 const stage = ref<Stage>('home')
 
 const sources = ref<BookSource[]>([])
-const srcIndex = ref(0)
+/** -1 表示不限定书源，全部一起搜 */
+const srcIndex = ref(-1)
 const q = ref('')
 
 const booting = ref(true)
 const searching = ref(false)
 const err = ref('')
 
-const results = ref<BookItem[]>([])
+const results = ref<(BookItem & { srcIndex: number })[]>([])
 const searched = ref(false)
 
 const book = ref<{ url: string; name: string } | null>(null)
@@ -88,12 +89,13 @@ function loadRecent() {
 
 const curSource = computed(() => sources.value[srcIndex.value])
 
-const sourceOptions = computed(() =>
-  sources.value.map((s, i) => ({
+const sourceOptions = computed(() => [
+  { value: -1, label: '全部书源' },
+  ...sources.value.map((s, i) => ({
     value: i,
     label: s.bookSourceName || s.name || `书源 ${i + 1}`,
   })),
-)
+])
 
 async function boot() {
   booting.value = true
@@ -116,22 +118,37 @@ async function boot() {
   }
 }
 
+/**
+ * 搜索。默认所有书源一起搜——不少书源压根没实现 search，或者搜索规则是 JS，
+ * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
+ */
 async function search() {
   const kw = q.value.trim()
-  const src = curSource.value
-  if (!kw || !src || searching.value) return
+  if (!kw || searching.value || !sources.value.length) return
   searching.value = true
   searched.value = true
   err.value = ''
-  try {
-    const list = await searchBooks(src, kw)
-    results.value = list.filter((b) => b.name)
-  } catch (e) {
-    err.value = e instanceof Error ? e.message : '搜索失败'
-    results.value = []
-  } finally {
-    searching.value = false
+  results.value = []
+
+  const targets =
+    srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
+
+  const settled: PromiseSettledResult<BookItem[]>[] = []
+  for (let i = 0; i < targets.length; i += 6) {
+    const batch = targets.slice(i, i + 6)
+    settled.push(...(await Promise.allSettled(batch.map((s) => searchBooks(s, kw)))))
   }
+
+  const list: (BookItem & { srcIndex: number })[] = []
+  settled.forEach((r, i) => {
+    if (r.status !== 'fulfilled') return
+    const idx = sources.value.indexOf(targets[i])
+    for (const b of r.value) if (b.name) list.push({ ...b, srcIndex: idx })
+  })
+
+  results.value = list
+  if (!list.length) err.value = '这些书源都没搜到相关内容'
+  searching.value = false
 }
 
 async function openBook(idx: number, bookUrl: string, title: string) {
@@ -250,7 +267,7 @@ onMounted(() => {
           :title="b.name"
           :cover="b.cover"
           :sub="b.author"
-          @click="openBook(srcIndex, b.url, b.name)"
+          @click="openBook(b.srcIndex, b.url, b.name)"
         />
       </div>
     </section>

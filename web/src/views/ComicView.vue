@@ -25,6 +25,7 @@ type Stage = 'home' | 'detail' | 'reader'
 const stage = ref<Stage>('home')
 
 const sources = ref<LoadedSource[]>([])
+/** 空字符串表示不限定书源，全部一起搜 */
 const srcKey = ref('')
 const q = ref('')
 
@@ -32,7 +33,7 @@ const booting = ref(true)
 const searching = ref(false)
 const err = ref('')
 
-const results = ref<Comic[]>([])
+const results = ref<(Comic & { sourceKey: string })[]>([])
 const searched = ref(false)
 
 const detail = ref<Comic | null>(null)
@@ -47,9 +48,10 @@ const recent = ref<ProgressItem[]>([])
 
 const curSourceName = computed(() => sources.value.find((s) => s.key === srcKey.value)?.name || '')
 
-const sourceOptions = computed(() =>
-  sources.value.map((s) => ({ value: s.key, label: s.name || s.key })),
-)
+const sourceOptions = computed(() => [
+  { value: '', label: '全部书源' },
+  ...sources.value.map((s) => ({ value: s.key, label: s.name || s.key })),
+])
 
 function readProgress(): Record<string, ProgressItem> {
   try {
@@ -85,7 +87,7 @@ async function boot() {
     const res = await loadSources(rows.map((s) => ({ key: s.source_key, script: s.script })))
     sources.value = res.loaded || []
     if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
-    srcKey.value = sources.value[0]?.key || ''
+
   } catch (e) {
     err.value = e instanceof Error ? e.message : '书源加载失败'
   } finally {
@@ -93,21 +95,39 @@ async function boot() {
   }
 }
 
+/**
+ * 搜索。默认所有书源一起搜——不少书源压根没实现 search，
+ * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
+ */
 async function search() {
   const kw = q.value.trim()
-  if (!kw || !srcKey.value || searching.value) return
+  if (!kw || searching.value || !sources.value.length) return
   searching.value = true
   searched.value = true
   err.value = ''
-  try {
-    const r = await callSource<{ comics: Comic[] }>(srcKey.value, 'search', [kw, [], 1])
-    results.value = r?.comics ?? []
-  } catch (e) {
-    err.value = e instanceof Error ? e.message : '搜索失败'
-    results.value = []
-  } finally {
-    searching.value = false
+  results.value = []
+
+  const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
+
+  const settled: PromiseSettledResult<{ comics: Comic[] }>[] = []
+  for (let i = 0; i < targets.length; i += 6) {
+    const batch = targets.slice(i, i + 6)
+    settled.push(
+      ...(await Promise.allSettled(
+        batch.map((s) => callSource<{ comics: Comic[] }>(s.key, 'search', [kw, [], 1])),
+      )),
+    )
   }
+
+  const list: (Comic & { sourceKey: string })[] = []
+  settled.forEach((r, i) => {
+    if (r.status !== 'fulfilled') return
+    for (const c of r.value?.comics ?? []) if (c.id) list.push({ ...c, sourceKey: targets[i].key })
+  })
+
+  results.value = list
+  if (!list.length) err.value = '这些书源都没搜到相关内容'
+  searching.value = false
 }
 
 async function openComic(sourceKey: string, comicId: string) {
@@ -242,7 +262,7 @@ onMounted(() => {
           :title="c.title || c.id"
           :cover="c.cover"
           :sub="c.subTitle"
-          @click="openComic(srcKey, c.id)"
+          @click="openComic(c.sourceKey, c.id)"
         />
       </div>
     </section>
