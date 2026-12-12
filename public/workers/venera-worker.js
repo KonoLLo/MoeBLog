@@ -471,6 +471,38 @@ function normalizeExplore(out) {
   return out
 }
 
+/**
+ * 新版书源把详情和章节都放在 comic.loadInfo 里，章节是 { 章节id: 标题 }，
+ * 有分组的会再套一层 { 分组名: { 章节id: 标题 } }。
+ */
+function chaptersToEpisodes(chapters) {
+  if (!chapters || typeof chapters !== 'object') return []
+  const out = []
+  for (const [k, v] of Object.entries(chapters)) {
+    if (typeof v === 'string') out.push({ id: k, title: v })
+    else if (v && typeof v === 'object') {
+      for (const [id, title] of Object.entries(v)) out.push({ id, title: String(title), group: k })
+    }
+  }
+  return out
+}
+
+/** 详情要请求一次网页，详情和章节又是分开调的，缓存一下免得请求两遍 */
+const infoCache = new Map()
+
+async function loadInfo(src, sourceKey, comicId) {
+  const ck = `${sourceKey}|${comicId}`
+  const hit = infoCache.get(ck)
+  if (hit && Date.now() - hit.at < 60_000) return hit.data
+
+  // 新版书源是 comic.loadInfo，老版是 loadComicDetails
+  const fn = src.comic?.loadInfo ?? src.loadComicDetails
+  if (typeof fn !== 'function') throw new Error('书源没有实现详情')
+  const data = await fn.call(src, comicId)
+  infoCache.set(ck, { at: Date.now(), data })
+  return data
+}
+
 self.onmessage = async (e) => {
   const msg = e.data
   try {
@@ -518,6 +550,32 @@ self.onmessage = async (e) => {
         // multiPartPage 的 load 不吃页码，普通 page 的是 load(page)
         const out = item.type === 'multiPartPage' ? await item.load() : await item.load(page ?? 1)
         self.postMessage({ id: msg.id, ok: true, result: normalizeExplore(out) })
+        return
+      }
+
+      if (msg.method === 'loadComicDetails') {
+        const [comicId] = msg.args ?? []
+        if (msg.referer !== undefined) currentReferer = msg.referer
+        const out = await loadInfo(src, msg.sourceKey, comicId)
+        self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+        return
+      }
+
+      if (msg.method === 'loadEpisodes') {
+        const [comicId] = msg.args ?? []
+        if (msg.referer !== undefined) currentReferer = msg.referer
+        const info = await loadInfo(src, msg.sourceKey, comicId)
+        self.postMessage({ id: msg.id, ok: true, result: { episodes: chaptersToEpisodes(info?.chapters) } })
+        return
+      }
+
+      if (msg.method === 'loadImages') {
+        // 新版书源是 comic.loadEp(comicId, epId)，老版是 loadImages
+        const fn = src.comic?.loadEp ?? src.loadImages
+        if (typeof fn !== 'function') throw new Error('书源没有实现图片加载')
+        if (msg.referer !== undefined) currentReferer = msg.referer
+        const out = await fn.apply(src, msg.args ?? [])
+        self.postMessage({ id: msg.id, ok: true, result: out ?? null })
         return
       }
 
