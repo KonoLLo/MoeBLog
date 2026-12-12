@@ -194,3 +194,33 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
     clearTimeout(timer)
   }
 }
+
+/**
+ * 苹果 CMS 经常给 /play/xxx、/share/xxx 这类「播放页」而不是文件地址：
+ * 页面里内联了真实的 m3u8。实测速播/光速/红牛三个源就是这个形态。
+ * 抓不到就按最常见的模板补 /index.m3u8 兜一下。
+ */
+export async function resolvePlayUrl(url: string, referer: string): Promise<string> {
+  const base = String(url || '').split('?')[0].replace(/\/+$/, '')
+  if (/\.(m3u8|mp4|webm|flv|ts|m4v)$/i.test(base)) return url
+
+  let html = ''
+  try {
+    const res = await fetch(url, {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+        ...(referer ? { Referer: referer } : {}),
+      },
+      signal: AbortSignal.timeout(9000),
+    })
+    html = (await res.text()).slice(0, 200_000)
+  } catch {
+    /* 拿不到页面就走拼接 */
+  }
+
+  const hit =
+    html.match(/["'](https?:\/\/[^"'\s]+\.m3u8(?:\?[^"'\s]+)?)["']/) ||
+    html.match(/["'](https?:\/\/[^"'\s]+\.(?:mp4|webm|flv)(?:\?[^"'\s]+)?)["']/)
+  return hit?.[1] || base + '/index.m3u8'
+}

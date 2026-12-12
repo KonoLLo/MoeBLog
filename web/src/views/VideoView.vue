@@ -49,6 +49,7 @@ interface Episode {
 interface Detail {
   name: string
   vodId: string
+  siteId: number
   siteName: string
   srcName: string
   category: string
@@ -278,11 +279,27 @@ function destroyPlayer() {
 }
 
 async function play(i: number, startAt = 0) {
-  const ep = detail.value?.episodes[i]
-  if (!ep || !playerBox.value) return
+  const raw = detail.value?.episodes[i]
+  if (!raw || !playerBox.value) return
   epIndex.value = i
   mode.value = ''
   destroyPlayer()
+
+  /**
+   * 有些采集站给的是 /play/xxx、/share/xxx 这种播放页，真实 m3u8 写在页面里。
+   * 放在这里解而不是 detail 里解：一部剧几十集，只有点到的那集需要多一次请求。
+   */
+  let ep = raw
+  if (!/\.(m3u8|mp4|webm|flv|ts|m4v)(\?|$)/i.test(String(raw.direct).split('#')[0])) {
+    try {
+      const r = await api<{ direct: string; proxy: string }>(
+        '/api/video/resolve?site=' + detail.value!.siteId + '&url=' + encodeURIComponent(raw.direct),
+      )
+      ep = { ...raw, direct: r.direct, proxy: r.proxy }
+    } catch {
+      /* 解不出来就拿原地址试，后面的直连→代理兜底会接手 */
+    }
+  }
 
   // 播放器体积大，只在真正播放时加载
   const [{ default: Artplayer }, { default: Hls }] = await Promise.all([

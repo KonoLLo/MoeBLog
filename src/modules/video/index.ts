@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
-import { detailSite, latestSite, searchSite, type SiteRow, type VideoItem } from './sites'
+import { detailSite, latestSite, resolvePlayUrl, searchSite, type SiteRow, type VideoItem } from './sites'
 import { makeStreamKey } from './proxy'
 import { adminRoutes } from './admin'
 import { cached } from '../../lib/cache'
@@ -242,6 +242,32 @@ video.get('/detail', async (c) => {
   )
 
   return c.json({ detail: { ...detail, episodes, truncated: detail.episodes.length > eps.length } })
+})
+
+/**
+ * 播放页解析。detail 给出的地址有时是 /play/xxx、/share/xxx 这种网页，
+ * 真实 m3u8 藏在页面里。播放时按需解一次，不在 detail 阶段给 60 集各发一个请求。
+ */
+video.get('/resolve', async (c) => {
+  const siteId = Number(c.req.query('site'))
+  const url = (c.req.query('url') ?? '').trim().slice(0, 600)
+  if (!Number.isInteger(siteId) || !/^https?:\/\//i.test(url)) return c.json({ error: '参数不完整' }, 400)
+
+  const site = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites WHERE id = ? AND enabled = 1`)
+    .bind(siteId)
+    .first<SiteRow>()
+  if (!site) return c.json({ error: '采集站不可用' }, 404)
+
+  let referer = ''
+  try {
+    referer = new URL(site.api_url).origin
+  } catch {}
+
+  const real = await resolvePlayUrl(url, referer)
+  return c.json({
+    direct: real,
+    proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, real, referer)}`,
+  })
 })
 
 /** 启用的采集站（公开，只给名称，前端用来显示来源） */
