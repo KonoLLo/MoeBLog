@@ -101,6 +101,8 @@ const catSection = ref<HTMLElement | null>(null)
 const catPage = ref(1)
 const catMaxPage = ref(0)
 const catHasNext = ref(false)
+/** 上一页的首本 id，用来识别源站翻页后还是同一批内容 */
+const prevCatFirst = ref('')
 
 /**
  * 首页的「最近更新」和「热门榜单」。
@@ -186,6 +188,7 @@ async function loadCategory(item: CategoryItem, page = 1) {
   curCat.value = item
   loadingCat.value = true
   catItems.value = []
+  if (page === 1) prevCatFirst.value = ''
   try {
     const r = await callSource<{ comics?: Comic[]; maxPage?: number | null }>(src.key, '__categoryComics', [
       item.category,
@@ -196,10 +199,15 @@ async function loadCategory(item: CategoryItem, page = 1) {
     catItems.value = list.map((c) => ({ ...c, sourceKey: src.key }))
     catPage.value = page
 
-    // 源站给的总页数不统一：给数字就是最后一页，给 null 表示后面还有
+    // 源站给的总页数不统一：给数字就是最后一页，给 null 表示后面还有。
+    // 有的榜单只有一页内容，翻页后给的还是同一批，这种情况别让人一直翻。
     const mp = r?.maxPage
+    const firstId = String(list[0]?.id ?? '')
+    const repeated = page > 1 && firstId !== '' && firstId === prevCatFirst.value
+    prevCatFirst.value = firstId
+
     catMaxPage.value = typeof mp === 'number' && mp > 0 ? mp : 0
-    catHasNext.value = list.length > 0 && page < 50 && (mp == null || page < mp)
+    catHasNext.value = list.length > 0 && page < 50 && !repeated && (mp == null || page < mp)
   } catch (e) {
     toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
   } finally {
