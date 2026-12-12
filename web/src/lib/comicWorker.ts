@@ -63,12 +63,27 @@ export async function loadSources(sources: WorkerSource[]) {
   return res
 }
 
+/** 书源脚本可能卡住（源站不响应之类），不加上限的话界面会一直转 */
+const CALL_TIMEOUT = 25_000
+
 export async function callSource<T>(
   sourceKey: string,
   method: string,
   args: unknown[] = [],
   referer?: string,
 ): Promise<T> {
-  const res = await send<{ result: T }>({ cmd: 'call', sourceKey, method, args, referer })
-  return res.result
+  let timer: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error('书源响应超时')), CALL_TIMEOUT)
+  })
+
+  try {
+    const res = await Promise.race([
+      send<{ result: T }>({ cmd: 'call', sourceKey, method, args, referer }),
+      timeout,
+    ])
+    return res.result
+  } finally {
+    clearTimeout(timer)
+  }
 }

@@ -314,7 +314,7 @@ onMounted(() => {
       <h2 class="h-sec mb-4">分类</h2>
       <div class="flex flex-wrap gap-1.5">
         <button
-          v-for="c in categories"
+          v-for="c in categories.slice(0, 40)"
           :key="c.name"
           class="chip"
           :class="{ on: curCat === c.name }"

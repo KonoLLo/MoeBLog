@@ -84,7 +84,8 @@ video.get('/home', async (c) => {
       items.push(...r.value)
       return { site: name, ok: true, count: r.value.length }
     }
-    return { site: name, ok: false, count: 0 }
+    const reason = r.reason instanceof Error ? r.reason.message : String(r.reason)
+    return { site: name, ok: false, count: 0, error: reason.slice(0, 80) }
   })
 
   // 按类型分组，取数量最多的几个
@@ -118,6 +119,39 @@ video.get('/douban', async (c) => {
     return c.json({ list })
   } catch (e) {
     const msg = e instanceof Error ? e.message : '获取失败'
+    return c.json({ error: msg.slice(0, 120) }, 502)
+  }
+})
+
+/**
+ * 豆瓣图片代理。豆瓣图床会校验 Referer：不带返回 418，带别的站点返回 403，
+ * 只有带 https://movie.douban.com/ 才是 200。浏览器里没法伪造 Referer，只能服务端转发。
+ * 返回头带长期缓存，同一张图只有第一次消耗请求额度。
+ */
+video.get('/douban/img', async (c) => {
+  const url = c.req.query('url') ?? ''
+  // 只转发豆瓣图床，防止变成开放代理
+  if (!/^https:\/\/img\d*\.doubanio\.com\//.test(url)) return c.json({ error: '地址不合法' }, 400)
+
+  try {
+    const res = await fetch(url, {
+      headers: {
+        Referer: 'https://movie.douban.com/',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+      },
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!res.ok) return c.json({ error: `豆瓣图床返回 ${res.status}` }, 502)
+
+    return new Response(res.body, {
+      headers: {
+        'Content-Type': res.headers.get('Content-Type') ?? 'image/jpeg',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+      },
+    })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '取图失败'
     return c.json({ error: msg.slice(0, 120) }, 502)
   }
 })

@@ -424,7 +424,7 @@ onBeforeUnmount(destroyPlayer)
       <div class="mt-3.5 flex flex-wrap items-center gap-1.5">
         <template v-if="sites.length">
           <span class="text-[12.5px] text-faint">来源：</span>
-          <span v-for="s in sites" :key="s.site" class="chip" :class="s.ok ? 'text-ok' : 'text-warn'">
+          <span v-for="s in sites" :key="s.site" class="chip" :class="s.ok ? 'text-ok' : 'text-warn'" :title="s.error || ''">
             {{ s.site }} · {{ s.ok ? `${s.count} 条` : '不可用' }}
           </span>
         </template>
@@ -475,7 +475,7 @@ onBeforeUnmount(destroyPlayer)
         v-for="it in sec.items"
         :key="it.id"
         :title="it.title"
-        :cover="it.poster"
+        :cover="it.poster ? '/api/video/douban/img?url=' + encodeURIComponent(it.poster) : ''"
         :score="it.rate"
         @click="searchByName(it.title)"
       />

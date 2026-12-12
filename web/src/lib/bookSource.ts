@@ -348,9 +348,34 @@ export interface ExploreCategory {
   url: string
 }
 
-/** 解析 exploreUrl：「分类名::地址」一行一个 */
+/**
+ * 解析 exploreUrl。书源里有两种写法：
+ *   文本：「分类名::地址」一行一个
+ *   JSON：[{"title":"玄幻","url":"/xuanhuan/{{page}}.html"}]
+ * 只有地址的分类会被留下——地址为空的那些要配合 ruleExplore.url 再拼，这里不处理。
+ */
 export function parseExploreUrl(src: BookSource): ExploreCategory[] {
-  return String(src.exploreUrl ?? '')
+  const raw = String(src.exploreUrl ?? '').trim()
+  if (!raw) return []
+
+  if (raw.startsWith('[')) {
+    try {
+      const arr = JSON.parse(raw)
+      if (Array.isArray(arr)) {
+        return arr
+          .map((x: any) => {
+            const name = String(x?.title ?? x?.name ?? '').trim()
+            const url = String(x?.url ?? '').trim()
+            return name && url ? { name, url } : null
+          })
+          .filter((x): x is ExploreCategory => x !== null)
+      }
+    } catch {
+      // 不是合法 JSON，落到下面的文本格式
+    }
+  }
+
+  return raw
     .split('\n')
     .map((line) => {
       const i = line.indexOf('::')
