@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Loader2, Sparkles } from 'lucide-vue-next'
+import { ImagePlus, Loader2, Sparkles } from 'lucide-vue-next'
 import { api, post, put } from '@/lib/api'
 import { render } from '@/lib/markdown'
 import { toast } from '@/lib/toast'
+import { imgBackend, uploadImage } from '@/lib/uploadImage'
 
 const props = defineProps<{ editing: any }>()
 const emit = defineEmits<{ saved: []; unauthorized: [] }>()
@@ -27,6 +28,30 @@ const pinned = ref(false)
 const cover = ref('')
 const content = ref('')
 const contentEl = ref<HTMLTextAreaElement>()
+
+const coverUp = ref(false)
+
+/** 封面直接传到后台配的图床，省掉「先传图再复制地址」两步 */
+async function pickCover(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+
+  coverUp.value = true
+  try {
+    if (!(await imgBackend())) {
+      toast('还没配图床后端，先到后台「图床」里配好', 'err')
+      return
+    }
+    cover.value = await uploadImage(file)
+    toast('封面已上传', 'ok')
+  } catch (err) {
+    toast(err instanceof Error ? err.message : '上传失败', 'err')
+  } finally {
+    coverUp.value = false
+  }
+}
 
 const saving = ref(false)
 const aiBusy = ref('')
@@ -143,7 +168,16 @@ onMounted(() => {
       <div class="field mt-3 !mb-0">
         <label>封面图（可空，留空时列表页自动用正文第一张图）</label>
         <div class="flex items-center gap-3">
-          <input v-model="cover" class="inp flex-1" maxlength="500" placeholder="图片地址，如 https://… 或 /assets/…" />
+          <input v-model="cover" class="inp flex-1" maxlength="500" placeholder="图片地址，或点右边上传到图床" />
+          <label
+            class="btn btn-sm shrink-0 cursor-pointer select-none"
+            :class="{ 'pointer-events-none opacity-60': coverUp }"
+          >
+            <Loader2 v-if="coverUp" class="size-4 animate-spin" />
+            <ImagePlus v-else class="size-4" />
+            {{ coverUp ? '上传中…' : '上传' }}
+            <input type="file" accept="image/*" class="hidden" @change="pickCover" />
+          </label>
           <img
             v-if="cover"
             :src="cover"
