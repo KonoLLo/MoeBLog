@@ -77,27 +77,18 @@ onMounted(load)
               </h2>
             </RouterLink>
 
-            <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+            <div v-if="p.category || p.tags.length" class="mt-2.5 flex flex-wrap items-center gap-2">
               <RouterLink
                 v-if="p.category"
                 :to="{ path: '/blog/', query: { category: p.category } }"
-                class="inline-flex items-center gap-1.5 font-semibold text-primary transition-opacity hover:opacity-75"
+                class="tag"
               >
                 <BookOpen class="size-3.5" />{{ p.category }}
               </RouterLink>
 
-              <span v-if="p.tags.length" class="inline-flex flex-wrap items-center gap-1.5 text-dim">
-                <Hash class="size-3.5 text-primary" />
-                <template v-for="(t, i) in p.tags" :key="t">
-                  <span v-if="i" class="text-faint">/</span>
-                  <RouterLink
-                    :to="{ path: '/blog/', query: { tag: t } }"
-                    class="transition-colors hover:text-primary"
-                  >
-                    {{ t }}
-                  </RouterLink>
-                </template>
-              </span>
+              <RouterLink v-for="t in p.tags" :key="t" :to="{ path: '/blog/', query: { tag: t } }" class="tag">
+                <Hash class="size-3" />{{ t }}
+              </RouterLink>
             </div>
 
             <p v-if="p.excerpt" class="mt-2.5 line-clamp-2 text-[14.5px] leading-relaxed text-dim">
@@ -242,6 +233,29 @@ onMounted(load)
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0;
+}
+
+/* 分类和标签统一做成浅蓝胶囊，和置顶徽标同一套圆角与高度节奏 */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding-inline: 9px;
+  border-radius: var(--r-xs);
+  background: var(--primary-soft);
+  color: var(--primary-deep);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition:
+    background var(--dur) var(--ease-out),
+    color var(--dur) var(--ease-out),
+    transform var(--dur) var(--ease-out);
+}
+.tag:hover {
+  background: var(--primary);
+  color: var(--on-primary);
+  transform: translateY(-1px);
 }
 
 /* 元信息：图标 + 数字，竖线分隔 */
