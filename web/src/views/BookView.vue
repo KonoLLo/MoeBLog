@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowLeft, BookOpen, Loader2, Search, Settings2, X } from 'lucide-vue-next'
+import { ArrowLeft, BookOpen, Loader2, Search, Settings2, Trash2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import {
@@ -118,6 +118,13 @@ function loadRecent() {
   recent.value = Object.values(readProgress())
     .sort((a, b) => b.at - a.at)
     .slice(0, 8)
+}
+
+function clearRecent() {
+  if (!confirm('清除全部阅读记录？')) return
+  localStorage.removeItem(PROG_KEY)
+  recent.value = []
+  toast('已清除', 'ok')
 }
 
 const curSource = computed(() => sources.value[srcIndex.value])
@@ -368,7 +375,12 @@ onMounted(() => {
     </section>
 
     <section v-if="recent.length" class="card p-6">
-      <h2 class="h-sec mb-4">继续阅读</h2>
+      <div class="mb-4 flex items-center justify-between gap-2">
+        <h2 class="h-sec">继续阅读</h2>
+        <button class="btn btn-ghost btn-sm text-err" @click="clearRecent">
+          <Trash2 class="size-3.5" />清除
+        </button>
+      </div>
       <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <button
           v-for="r in recent"

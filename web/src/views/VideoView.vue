@@ -8,9 +8,10 @@ import {
   Maximize2,
   PictureInPicture2,
   Search,
+  Trash2,
   Tv,
 } from 'lucide-vue-next'
-import { api, post } from '@/lib/api'
+import { api, del, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
@@ -82,6 +83,8 @@ const err = ref('')
 
 const sections = ref<{ title: string; items: VideoItem[] }[]>([])
 const sites = ref<SiteStatus[]>([])
+/** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
+const siteList = ref<{ id: number; name: string }[]>([])
 const results = ref<GroupedVideo[]>([])
 const history = ref<ProgressItem[]>([])
 const anime = ref<AnimeItem[]>([])
@@ -124,7 +127,6 @@ interface DoubanItem {
 const DOUBAN_SECTIONS = [
   { title: '热门电影', type: 'movie', tag: '热门' },
   { title: '热门剧集', type: 'tv', tag: '热门' },
-  { title: '豆瓣高分', type: 'movie', tag: '豆瓣高分' },
   { title: '最新电影', type: 'movie', tag: '最新' },
 ]
 
@@ -171,6 +173,15 @@ async function loadHistory() {
     history.value = r.items || []
   } catch {
     history.value = []
+  }
+}
+
+async function loadSites() {
+  try {
+    const r = await api<{ sites: { id: number; name: string }[] }>('/api/video/sites')
+    siteList.value = r.sites || []
+  } catch {
+    siteList.value = []
   }
 }
 
@@ -262,7 +273,7 @@ function destroyPlayer() {
   art = null
 }
 
-async function play(i: number) {
+async function play(i: number, startAt = 0) {
   const ep = detail.value?.episodes[i]
   if (!ep || !playerBox.value) return
   epIndex.value = i
@@ -325,6 +336,11 @@ async function play(i: number) {
   const player = build(ep.direct, 'direct')
   const video = player.video as HTMLVideoElement
 
+  // 续播：等元数据加载完再跳，不然 currentTime 会被重置
+  if (startAt > 0) {
+    video.addEventListener('loadedmetadata', () => (video.currentTime = startAt), { once: true })
+  }
+
   const report = () => {
     if (!video.duration || !detail.value) return
     post('/api/video/progress', {
@@ -361,6 +377,35 @@ function toggleFull() {
   else el?.requestFullscreen?.()
 }
 
+/** 站名匹配时去掉 emoji 和分隔符：采集站名常带前缀，旧记录里可能没带 */
+const bareName = (s: string) => String(s || '').replace(/[^\p{L}\p{N}]/gu, '')
+
+/** 继续观看：按记录里的站点和片名重新拉详情，找到那一集，从上次的位置接着播 */
+async function resume(it: ProgressItem) {
+  const want = bareName(it.site_name)
+  const site = siteList.value.find((s) => bareName(s.name) === want)
+  if (!site) return toast('这个源已经不在了', 'err')
+
+  await openDetail([{ siteId: site.id, siteName: site.name, vodId: it.video_id }])
+  if (!detail.value) return
+
+  const idx = detail.value.episodes.findIndex((e) => e.name === it.episode)
+  if (idx < 0) return toast('没找到这一集，可能已经下架', 'err')
+
+  await play(idx, it.position_sec)
+}
+
+async function clearHistory() {
+  if (!confirm('清除全部播放记录？')) return
+  try {
+    await del('/api/video/progress?key=' + encodeURIComponent(userKey()))
+    history.value = []
+    toast('已清除', 'ok')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '清除失败', 'err')
+  }
+}
+
 function backHome() {
   destroyPlayer()
   detail.value = null
@@ -390,6 +435,7 @@ function openAnime(url: string | null) {
 
 onMounted(() => {
   loadHistory()
+  loadSites()
   loadAnime()
   loadDouban()
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
@@ -432,8 +478,29 @@ onBeforeUnmount(destroyPlayer)
       </div>
     </section>
 
-    <!-- 今日番剧 -->
-    <MediaRow v-if="anime.length" :title="`今日番剧 · ${animeLabel}`">
+    <!-- 继续观看：放最上面，点一下从上次的位置接着播 -->
+    <section v-if="history.length" class="card p-6">
+      <div class="mb-4 flex items-center justify-between gap-2">
+        <h2 class="h-sec"><History class="size-4" />继续观看</h2>
+        <button class="btn btn-ghost btn-sm text-err" @click="clearHistory">
+          <Trash2 class="size-3.5" />清除
+        </button>
+      </div>
+      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <button v-for="(it, i) in history.slice(0, 6)" :key="i" class="hist text-left" @click="resume(it)">
+          <div class="min-w-0 flex-1">
+            <b class="block truncate text-[14px]">{{ it.title || it.video_id }}</b>
+            <span class="block truncate text-[12.5px] text-faint">
+              {{ it.episode }} · {{ it.duration_sec ? Math.round((it.position_sec / it.duration_sec) * 100) : 0 }}%
+            </span>
+            <div class="meter"><i :style="{ width: (it.duration_sec ? Math.round((it.position_sec / it.duration_sec) * 100) : 0) + '%' }"></i></div>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <!-- 新番放送 -->
+    <MediaRow v-if="anime.length" title="新番放送">
       <MediaCard
         v-for="it in anime"
         :key="it.id"
@@ -444,22 +511,6 @@ onBeforeUnmount(destroyPlayer)
       />
     </MediaRow>
 
-    <!-- 播放记录 -->
-    <section v-if="history.length" class="card p-6">
-      <h2 class="h-sec mb-4"><History class="size-4" />继续观看</h2>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        <div v-for="(it, i) in history.slice(0, 6)" :key="i" class="hist">
-          <div class="min-w-0 flex-1">
-            <b class="block truncate text-[14px]">{{ it.title || it.video_id }}</b>
-            <span class="block truncate text-[12.5px] text-faint">
-              {{ it.episode }} · {{ it.duration_sec ? Math.round((it.position_sec / it.duration_sec) * 100) : 0 }}%
-            </span>
-            <div class="meter"><i :style="{ width: (it.duration_sec ? Math.round((it.position_sec / it.duration_sec) * 100) : 0) + '%' }"></i></div>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <div v-if="loading" class="space-y-4">
       <div class="skel h-8 w-40"></div>
       <div class="grid grid-cols-3 gap-4 sm:grid-cols-6">
@@ -467,7 +518,6 @@ onBeforeUnmount(destroyPlayer)
       </div>
     </div>
     <div v-else-if="err" class="card empty">{{ err }}</div>
-    <div v-else-if="!sections.length" class="card empty">还没有内容，去搜索框里搜一个试试</div>
 
     <!-- 豆瓣榜单：点击拿片名去采集站搜 -->
     <MediaRow v-for="sec in douban" :key="sec.title" :title="sec.title">
@@ -478,17 +528,6 @@ onBeforeUnmount(destroyPlayer)
         :cover="it.poster ? '/api/video/douban/img?url=' + encodeURIComponent(it.poster) : ''"
         :score="it.rate"
         @click="searchByName(it.title)"
-      />
-    </MediaRow>
-
-    <MediaRow v-for="sec in sections" :key="sec.title" :title="sec.title">
-      <MediaCard
-        v-for="it in sec.items"
-        :key="`${it.siteId}-${it.vodId}`"
-        :title="it.name"
-        :cover="it.pic"
-        :sub="it.remarks"
-        @click="openDetail([{ siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }])"
       />
     </MediaRow>
   </div>

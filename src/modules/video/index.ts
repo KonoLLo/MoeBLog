@@ -287,6 +287,15 @@ video.post('/progress', async (c) => {
   return c.json({ ok: true })
 })
 
+/** 清空某个访客的播放记录 */
+video.delete('/progress', async (c) => {
+  const key = (c.req.query('key') ?? '').trim().slice(0, 64)
+  if (!key) return c.json({ ok: true })
+
+  await c.env.DB.prepare('DELETE FROM watch_progress WHERE user_key = ?').bind(key).run()
+  return c.json({ ok: true })
+})
+
 video.route('/admin', adminRoutes())
 
 export default video
