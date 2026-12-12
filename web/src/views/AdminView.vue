@@ -14,7 +14,6 @@ import {
   LogOut,
   MessageSquare,
   Music,
-  PanelTop,
   PenLine,
   Server,
   Settings,
@@ -31,7 +30,6 @@ import ComicSourcesPanel from '@/components/admin/ComicSourcesPanel.vue'
 import BookSourcesPanel from '@/components/admin/BookSourcesPanel.vue'
 import MusicPanel from '@/components/admin/MusicPanel.vue'
 import AiPanel from '@/components/admin/AiPanel.vue'
-import HeadBannerPanel from '@/components/admin/HeadBannerPanel.vue'
 import MonitorPanel from '@/components/admin/MonitorPanel.vue'
 import SecurityPanel from '@/components/admin/SecurityPanel.vue'
 import SiteSettingsPanel from '@/components/admin/SiteSettingsPanel.vue'
@@ -56,24 +54,28 @@ const MENU: MenuGroup[] = [
     ],
   },
   {
-    group: '模块',
+    group: '内容源',
     items: [
-      { id: 'banner', label: '头图', icon: PanelTop },
-      { id: 'vsites', label: '视频采集站', icon: Film },
-      { id: 'drive', label: '网盘', icon: Cloud },
-      { id: 'img', label: '图床', icon: ImageIcon },
+      { id: 'vsites', label: '视频源', icon: Film },
       { id: 'csrc', label: '漫画源', icon: Server },
-      { id: 'bsrc', label: '书源', icon: BookOpen },
-      { id: 'music', label: '音乐', icon: Music },
+      { id: 'bsrc', label: '小说源', icon: BookOpen },
+      { id: 'music', label: '音乐歌单', icon: Music },
     ],
   },
   {
-    group: '系统',
+    group: '站点设置',
     items: [
-      { id: 'site', label: '站点设置', icon: Settings },
-      { id: 'monitor', label: '监控', icon: Activity },
+      { id: 'site', label: '基本资料', icon: Settings },
+      { id: 'img', label: '图床', icon: ImageIcon },
+      { id: 'drive', label: '网盘对接', icon: Cloud },
+      { id: 'ai', label: 'AI 额度', icon: Bot },
+    ],
+  },
+  {
+    group: '运维',
+    items: [
+      { id: 'monitor', label: '服务器监控', icon: Activity },
       { id: 'security', label: '修改密码', icon: KeyRound },
-      { id: 'ai', label: 'AI 设置', icon: Bot },
     ],
   },
 ]
@@ -82,7 +84,6 @@ const PANELS: Record<string, any> = {
   posts: PostsPanel,
   write: WritePanel,
   cmt: CommentsPanel,
-  banner: HeadBannerPanel,
   vsites: VideoSitesPanel,
   drive: DrivePanel,
   img: ImagesPanel,

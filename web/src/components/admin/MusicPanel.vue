@@ -28,7 +28,6 @@ const type = ref('playlist')
 const musicId = ref('')
 const fixed = ref(true)
 const autoplay = ref(false)
-const live2d = ref(true)
 
 const loading = ref(true)
 const err = ref('')
@@ -54,7 +53,6 @@ async function load() {
     musicId.value = cfg.music_id || ''
     fixed.value = cfg.music_fixed !== 'false'
     autoplay.value = cfg.music_autoplay === 'true'
-    live2d.value = cfg.live2d_enabled !== 'false'
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -71,7 +69,6 @@ async function save() {
     ['music_id', musicId.value.trim()],
     ['music_fixed', String(fixed.value)],
     ['music_autoplay', String(autoplay.value)],
-    ['live2d_enabled', String(live2d.value)],
   ]
   try {
     for (const [k, v] of items) {
@@ -130,7 +127,6 @@ onMounted(load)
 
         <div class="kv"><span>固定在底部</span><button class="sw" :class="{ on: fixed }" @click="fixed = !fixed"><i></i></button></div>
         <div class="kv"><span>自动播放</span><button class="sw" :class="{ on: autoplay }" @click="autoplay = !autoplay"><i></i></button></div>
-        <div class="kv"><span>看板娘</span><button class="sw" :class="{ on: live2d }" @click="live2d = !live2d"><i></i></button></div>
       </section>
 
       <section class="card p-5">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { Copy, Loader2, RefreshCw, Save, Trash2, Upload } from 'lucide-vue-next'
-import { api, del, post, put } from '@/lib/api'
+import { Copy, Loader2, Save, Trash2, Upload } from 'lucide-vue-next'
+import { api, del, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import SelectMenu from '@/components/SelectMenu.vue'
 
@@ -34,8 +34,6 @@ const loading = ref(true)
 const err = ref('')
 const uploading = ref(false)
 const upMsg = ref('')
-const coverUrl = ref('')
-const syncing = ref(false)
 
 const form = reactive({
   backend: 'webdav',
@@ -117,20 +115,6 @@ async function upload(file: File | undefined) {
 function onDrop(e: DragEvent) {
   e.preventDefault()
   upload(e.dataTransfer?.files?.[0])
-}
-
-async function syncCover() {
-  const url = coverUrl.value.trim()
-  if (!url) return toast('先填清单地址', 'err')
-  syncing.value = true
-  try {
-    const r = await post<{ count: number }>('/api/img/cover-sync', { url })
-    toast(`已同步 ${r.count} 个图片地址`, 'ok')
-  } catch (e) {
-    toast(e instanceof Error ? e.message : '同步失败', 'err')
-  } finally {
-    syncing.value = false
-  }
 }
 
 async function remove(id: number) {
@@ -230,6 +214,11 @@ onMounted(load)
         <p v-else class="text-[12.5px] leading-relaxed text-faint">
           R2 要先在 wrangler.toml 里取消绑定那三行的注释并重新部署。只用 WebDAV 或 Telegram 的话不用管它。
         </p>
+
+        <p class="mt-3 border-t border-line pt-3 text-[12px] leading-relaxed text-faint">
+          可用后端：{{ cfg.available.join('、') }}。R2 是唯一超额会真扣钱的产品。
+          首页头图和随机图清单已经移到「站点设置」里，那边是唯一的写入口。
+        </p>
       </section>
 
       <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -251,26 +240,6 @@ onMounted(load)
             <div class="mt-1 text-[12px] text-faint">JPG / PNG / WebP / GIF，单张不超过 10 MB</div>
           </label>
           <p v-if="upMsg || uploading" class="mt-3 text-[12.5px] text-faint">{{ upMsg }}</p>
-        </section>
-
-        <section class="card p-5">
-          <h3 class="h-sec mb-4">随机图清单</h3>
-          <div class="field">
-            <label>清单地址（GitHub 仓库里的 JSON）</label>
-            <input v-model="coverUrl" class="inp" placeholder="https://raw.githubusercontent.com/…/list.json" />
-          </div>
-          <button class="btn btn-sm" :disabled="syncing" @click="syncCover">
-            <Loader2 v-if="syncing" class="size-4 animate-spin" />
-            <RefreshCw v-else class="size-4" />
-            同步清单
-          </button>
-          <p class="mt-3 text-[12px] leading-relaxed text-faint">
-            支持纯数组、<code>{images:[…]}</code>、按分类分组三种格式。同步后
-            <code>/api/random-cover</code> 从清单里随机挑一个 302 跳转。加图只需要改 GitHub 仓库，不用重新部署。
-          </p>
-          <p class="mt-3 border-t border-line pt-3 text-[12px] leading-relaxed text-faint">
-            可用后端：{{ cfg.available.join('、') }}。驱动列表里没有 R2 —— 它是唯一超额会真扣钱的产品。
-          </p>
         </section>
       </div>
 
