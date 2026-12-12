@@ -196,9 +196,12 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
 }
 
 /**
- * 苹果 CMS 经常给 /play/xxx、/share/xxx 这类「播放页」而不是文件地址：
- * 页面里内联了真实的 m3u8。实测速播/光速/红牛三个源就是这个形态。
- * 抓不到就按最常见的模板补 /index.m3u8 兜一下。
+ * 苹果 CMS 经常给 /play/xxx、/share/xxx 这类「播放页」而不是文件地址，真实 m3u8 藏在页面里。
+ * 两种写法都得认（实测速播/光速/红牛是第一种，量子是第二种）：
+ *   1. 绝对地址内联在页面里；
+ *   2. 相对路径带 sign 令牌，挂在 player 变量上：main="/20220708/558_4cdf5ae3/index.m3u8?sign=…"
+ *      只匹配 http(s):// 的话这类源会退化成下面的拼接地址，必 403/404。
+ * 都抓不到才按最常见的模板补 /index.m3u8 兜一下。
  */
 export async function resolvePlayUrl(url: string, referer: string): Promise<string> {
   const base = String(url || '').split('?')[0].replace(/\/+$/, '')
@@ -222,5 +225,28 @@ export async function resolvePlayUrl(url: string, referer: string): Promise<stri
   const hit =
     html.match(/["'](https?:\/\/[^"'\s]+\.m3u8(?:\?[^"'\s]+)?)["']/) ||
     html.match(/["'](https?:\/\/[^"'\s]+\.(?:mp4|webm|flv)(?:\?[^"'\s]+)?)["']/)
-  return hit?.[1] || base + '/index.m3u8'
+  if (hit) return hit[1]
+
+  // 相对写法：优先 player 的 main（当前清晰度），退而取任意以 / 开头的媒体路径
+  let origin = ''
+  try {
+    origin = new URL(url).origin
+  } catch {
+    /* url 本身不合法，下面拼接也会失败 */
+  }
+  // 相对写法：取页面上第一个以 / 开头的媒体路径，按播放页 origin 补成绝对地址
+  if (origin) {
+    const rel =
+      html.match(/["'](\/[^"'\s]*?\.m3u8(?:\?[^"'\s]*)?)["']/) ||
+      html.match(/["'](\/[^"'\s]*?\.(?:mp4|flv|webm)(?:\?[^"'\s]*)?)["']/)
+    if (rel?.[1]) {
+      try {
+        return new URL(rel[1], origin).toString()
+      } catch {
+        /* 拼不出合法地址就走兜底 */
+      }
+    }
+  }
+
+  return base + '/index.m3u8'
 }
