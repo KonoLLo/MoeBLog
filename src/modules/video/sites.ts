@@ -55,7 +55,7 @@ function str(v: unknown): string | null {
  */
 export async function searchSite(site: SiteRow, query: string): Promise<VideoItem[]> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 3000)
+  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 6000)
 
   try {
     const data = await fetchJson(site, { ac: 'list', wd: query, pg: '1', format: 'json' }, ctrl.signal)
@@ -99,7 +99,7 @@ export function parsePlayUrl(raw: string | null): Episode[] {
 /** 拉采集站最新列表（不带关键词）。用于首页分区。 */
 export async function latestSite(site: SiteRow): Promise<VideoItem[]> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 3000)
+  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 6000)
 
   try {
     const data = await fetchJson(site, { ac: 'videolist', pg: '1', format: 'json' }, ctrl.signal)
@@ -122,7 +122,7 @@ export async function latestSite(site: SiteRow): Promise<VideoItem[]> {
 
 export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDetail | null> {
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 3000)
+  const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 6000)
 
   try {
     const data = await fetchJson(site, { ac: 'videolist', ids: vodId, format: 'json' }, ctrl.signal)

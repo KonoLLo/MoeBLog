@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Loader2, Plus, Trash2 } from 'lucide-vue-next'
+import { Download, Loader2, Plus, Trash2 } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -41,6 +41,9 @@ const protocol = ref('json')
 
 const domain = ref('')
 const referer = ref('')
+
+const subUrl = ref('')
+const importing = ref(false)
 
 async function load() {
   loading.value = true
@@ -116,6 +119,23 @@ async function removeSite(id: number) {
   }
 }
 
+/** 从 TVBox 风格的配置订阅里批量导入采集站 */
+async function importSub() {
+  const url = subUrl.value.trim()
+  if (!url || importing.value) return
+  importing.value = true
+  try {
+    const r = await post<{ added: number; skipped: number; total: number }>(VAPI + '/sites/import', { url })
+    toast(`订阅里有 ${r.total} 个站，导入 ${r.added} 个，跳过 ${r.skipped} 个（已存在或地址无效）`, 'ok')
+    subUrl.value = ''
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '导入失败', 'err')
+  } finally {
+    importing.value = false
+  }
+}
+
 async function addRule() {
   if (!domain.value.trim()) return toast('先填域名', 'err')
   try {
@@ -168,6 +188,25 @@ onMounted(load)
         <p class="mt-3 text-[12.5px] leading-relaxed text-faint">
           搜索走 <code>?ac=list&amp;wd=关键词</code>，详情走 <code>?ac=videolist&amp;ids=ID</code>。播放地址取
           <code>vod_play_url</code>，用 # 分集、$ 分集名和地址。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">从订阅导入</h3>
+        <div class="flex flex-wrap gap-2">
+          <input
+            v-model="subUrl"
+            class="inp min-w-[240px] flex-1"
+            placeholder="TVBox 配置订阅地址，如 https://xxx?format=0&source=full"
+          />
+          <button class="btn" :disabled="importing || !subUrl.trim()" @click="importSub">
+            <Loader2 v-if="importing" class="size-4 animate-spin" />
+            <Download v-else class="size-4" />
+            导入
+          </button>
+        </div>
+        <p class="mt-3 text-[12.5px] leading-relaxed text-faint">
+          会把订阅里 <code>api_site</code> 字段下的采集站全部加进来，地址重复的自动跳过。
         </p>
       </section>
 

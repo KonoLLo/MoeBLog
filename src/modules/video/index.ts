@@ -3,6 +3,7 @@ import type { Bindings } from '../../lib/types'
 import { detailSite, latestSite, searchSite, type SiteRow, type VideoItem } from './sites'
 import { makeStreamKey } from './proxy'
 import { adminRoutes } from './admin'
+import { cached } from '../../lib/cache'
 
 const video = new Hono<{ Bindings: Bindings }>()
 
@@ -48,29 +49,41 @@ video.get('/home', async (c) => {
   return c.json({ sections, sites: status })
 })
 
-/** 聚合搜索：并发上限 5（免费档同时打开连接上限是 6），单源失败不影响其他源 */
+/**
+ * 聚合搜索。免费档同时打开的外部连接上限是 6，所以分批并发；
+ * 单源失败不影响其他源，慢的源超时就跳过。
+ */
 video.get('/search', async (c) => {
   const q = (c.req.query('q') ?? '').trim().slice(0, 40)
   if (!q) return c.json({ results: [], sites: [], query: '' })
 
-  const { results: sites } = await c.env.DB.prepare(
-    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT 5`,
-  ).all<SiteRow>()
+  // 采集站普遍要几秒才响应，结果缓存 5 分钟，重复搜同一个词不用再等一遍
+  const payload = await cached(c.env, `video-search:${q}`, 300, async () => {
+    const { results: rows } = await c.env.DB.prepare(
+      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT 18`,
+    ).all<SiteRow>()
 
-  const settled = await Promise.allSettled((sites ?? []).map((s) => searchSite(s, q)))
-
-  const results: unknown[] = []
-  const status = settled.map((r, i) => {
-    const name = sites[i].name
-    if (r.status === 'fulfilled') {
-      results.push(...r.value)
-      return { site: name, ok: true, count: r.value.length }
+    const sites = rows ?? []
+    const settled: PromiseSettledResult<VideoItem[]>[] = []
+    for (let i = 0; i < sites.length; i += 6) {
+      settled.push(...(await Promise.allSettled(sites.slice(i, i + 6).map((s) => searchSite(s, q)))))
     }
-    const reason = r.reason instanceof Error ? r.reason.message : String(r.reason)
-    return { site: name, ok: false, count: 0, error: reason.slice(0, 60) }
+
+    const results: unknown[] = []
+    const status = settled.map((r, i) => {
+      const name = sites[i].name
+      if (r.status === 'fulfilled') {
+        results.push(...r.value)
+        return { site: name, ok: true, count: r.value.length }
+      }
+      const reason = r.reason instanceof Error ? r.reason.message : String(r.reason)
+      return { site: name, ok: false, count: 0, error: reason.slice(0, 60) }
+    })
+
+    return { results, sites: status, query: q }
   })
 
-  return c.json({ results, sites: status, query: q })
+  return c.json(payload)
 })
 
 /** 详情：解析播放地址，并为每个剧集生成签名代理地址 */

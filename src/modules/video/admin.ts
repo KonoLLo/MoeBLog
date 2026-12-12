@@ -50,6 +50,75 @@ export function adminRoutes() {
     return c.json({ ok: true, id: res.meta.last_row_id }, 201)
   })
 
+  /**
+   * 从 TVBox 风格的配置订阅里批量导入采集站。
+   * 订阅里 api_site 字段是「标识 → { name, api }」的映射，api 就是苹果 CMS 接口地址。
+   */
+  admin.post('/sites/import', async (c) => {
+    let body: { url?: unknown }
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: '请求格式错误' }, 400)
+    }
+
+    const url = String(body.url ?? '').trim()
+    if (!/^https?:\/\//i.test(url)) return c.json({ error: '订阅地址必须是 http/https 完整地址' }, 400)
+
+    let data: { api_site?: unknown }
+    try {
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(15_000),
+      })
+      if (!res.ok) return c.json({ error: `订阅返回 ${res.status}` }, 502)
+      data = (await res.json()) as { api_site?: unknown }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '未知错误'
+      return c.json({ error: '拉不到订阅：' + msg.slice(0, 80) }, 502)
+    }
+
+    const raw = data?.api_site
+    const list = (Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : []) as Array<{
+      name?: unknown
+      key?: unknown
+      api?: unknown
+      url?: unknown
+    }>
+
+    if (!list.length) return c.json({ error: '订阅里没有采集站（api_site 字段是空的）' }, 400)
+
+    const now = Math.floor(Date.now() / 1000)
+    const existing = new Set(
+      ((await c.env.DB.prepare('SELECT api_url FROM video_sites').all<{ api_url: string }>()).results ?? []).map(
+        (r) => r.api_url,
+      ),
+    )
+
+    let added = 0
+    let skipped = 0
+
+    for (const s of list) {
+      const apiUrl = String(s?.api ?? s?.url ?? '').trim()
+      if (!/^https?:\/\//i.test(apiUrl) || existing.has(apiUrl)) {
+        skipped++
+        continue
+      }
+
+      const name = String(s?.name ?? s?.key ?? '').trim().slice(0, 40) || new URL(apiUrl).host
+      await c.env.DB.prepare(
+        'INSERT INTO video_sites (name, api_url, protocol, enabled, timeout_ms, created_at) VALUES (?, ?, ?, 1, 6000, ?)',
+      )
+        .bind(name, apiUrl, 'json', now)
+        .run()
+
+      existing.add(apiUrl)
+      added++
+    }
+
+    return c.json({ ok: true, added, skipped, total: list.length })
+  })
+
   admin.put('/sites/:id', async (c) => {
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
