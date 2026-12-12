@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
-import { activeBackend, BACKEND_NAMES, isAllowedMime, makeKey, MAX_UPLOAD } from './backends'
+import { activeBackend, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
 
 const img = new Hono<{ Bindings: Bindings }>()
 
@@ -17,13 +17,60 @@ function sniffMime(buf: ArrayBuffer): string | null {
   return null
 }
 
-img.get('/config', requireAdmin(), (c) => {
-  const b = activeBackend(c.env)
-  return c.json({ configured: !!b, backend: b?.name ?? null, available: BACKEND_NAMES })
+img.get('/config', requireAdmin(), async (c) => {
+  const cfg = await loadImgConfig(c.env, c.env.DB)
+  const b = activeBackend(c.env, cfg)
+  return c.json({
+    configured: !!b,
+    backend: b?.name ?? null,
+    available: BACKEND_NAMES,
+    config: {
+      backend: cfg.backend,
+      webdavUrl: cfg.webdavUrl,
+      webdavUser: cfg.webdavUser,
+      publicBase: cfg.publicBase,
+      tgChat: cfg.tgChat,
+      // 密码和 token 不回给前端，只说有没有配过
+      webdavPass: !!cfg.webdavPass,
+      tgToken: !!cfg.tgToken,
+    },
+  })
+})
+
+/** 保存图床后端配置。密码和 token 留空就保持原值 */
+img.put('/config', requireAdmin(), async (c) => {
+  let body: Record<string, unknown>
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const cfg = await loadImgConfig(c.env, c.env.DB)
+  const now = Math.floor(Date.now() / 1000)
+
+  const items: [string, string][] = [
+    ['img_backend', String(body.backend ?? cfg.backend).trim().toLowerCase()],
+    ['img_webdav_url', String(body.webdavUrl ?? cfg.webdavUrl).trim()],
+    ['img_webdav_user', String(body.webdavUser ?? cfg.webdavUser).trim()],
+    ['img_public_base', String(body.publicBase ?? cfg.publicBase).trim()],
+    ['img_tg_chat', String(body.tgChat ?? cfg.tgChat).trim()],
+  ]
+  if (body.webdavPass) items.push(['img_webdav_pass', String(body.webdavPass)])
+  if (body.tgToken) items.push(['img_tg_token', String(body.tgToken)])
+
+  for (const [k, v] of items) {
+    await c.env.DB.prepare('INSERT OR REPLACE INTO site_config (key, value, updated_at) VALUES (?, ?, ?)')
+      .bind(k, v, now)
+      .run()
+  }
+
+  return c.json({ ok: true })
 })
 
 img.post('/upload', requireAdmin(), async (c) => {
-  const backend = activeBackend(c.env)
+  const cfg = await loadImgConfig(c.env, c.env.DB)
+  const backend = activeBackend(c.env, cfg)
   if (!backend) return c.json({ error: '还没有配置图床后端' }, 503)
 
   let form: FormData
@@ -81,7 +128,8 @@ img.delete('/:id', requireAdmin(), async (c) => {
     .first<{ backend: string; remote_key: string }>()
   if (!row) return c.json({ error: '图片不存在' }, 404)
 
-  const backend = activeBackend(c.env)
+  const cfg = await loadImgConfig(c.env, c.env.DB)
+  const backend = activeBackend(c.env, cfg)
   if (backend && backend.name === row.backend) {
     try {
       await backend.remove(row.remote_key)

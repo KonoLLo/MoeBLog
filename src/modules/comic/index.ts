@@ -91,6 +91,95 @@ admin.post('/sources', async (c) => {
   }
 })
 
+/**
+ * 从 Venera 的配置订阅批量导入书源。
+ * 订阅是一个数组，每项的 fileName 是脚本在仓库里的相对路径，脚本地址按订阅地址所在目录拼。
+ * 免费档每次请求的子请求上限是 50，所以一次最多拉 20 个脚本，剩下的再点一次导入。
+ */
+admin.post('/sources/import', async (c) => {
+  let body: { url?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const url = String(body.url ?? '').trim()
+  if (!/^https?:\/\//i.test(url)) return c.json({ error: '订阅地址必须是 http/https 完整地址' }, 400)
+
+  let list: Array<{ name?: unknown; fileName?: unknown; key?: unknown }>
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (!res.ok) return c.json({ error: `订阅返回 ${res.status}` }, 502)
+    const data: unknown = await res.json()
+    if (!Array.isArray(data)) return c.json({ error: '订阅格式不对，应该是一个数组' }, 400)
+    list = data as typeof list
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '未知错误'
+    return c.json({ error: '拉不到订阅：' + msg.slice(0, 80) }, 502)
+  }
+
+  const base = url.slice(0, url.lastIndexOf('/') + 1)
+  // 订阅里混着公告之类的条目，只取 .js 脚本
+  const targets = list
+    .map((x) => ({
+      name: String(x?.name ?? '').trim().slice(0, 40),
+      key: String(x?.key ?? '').trim().slice(0, 40),
+      file: String(x?.fileName ?? '').trim(),
+    }))
+    .filter((x) => x.name && /\.js$/i.test(x.file))
+    .slice(0, 20)
+
+  if (!targets.length) return c.json({ error: '订阅里没有可导入的脚本' }, 400)
+
+  const existing = new Set(
+    ((await c.env.DB.prepare('SELECT source_key FROM comic_sources').all<{ source_key: string }>()).results ?? []).map(
+      (r) => r.source_key,
+    ),
+  )
+
+  const now = Math.floor(Date.now() / 1000)
+  let added = 0
+  let skipped = 0
+
+  for (const t of targets) {
+    const key = t.key || `src_${now.toString(36)}_${added}`
+    if (existing.has(key)) {
+      skipped++
+      continue
+    }
+
+    try {
+      const res = await fetch(base + t.file, { signal: AbortSignal.timeout(15_000) })
+      if (!res.ok) {
+        skipped++
+        continue
+      }
+      const script = await res.text()
+      if (script.length < 20 || script.length > 1_500_000) {
+        skipped++
+        continue
+      }
+
+      await c.env.DB.prepare(
+        'INSERT INTO comic_sources (name, source_key, script, enabled, image_mode, created_at) VALUES (?, ?, ?, 1, ?, ?)',
+      )
+        .bind(t.name, key, script, 'direct', now)
+        .run()
+
+      existing.add(key)
+      added++
+    } catch {
+      skipped++
+    }
+  }
+
+  return c.json({ ok: true, added, skipped, total: list.length })
+})
+
 admin.put('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)

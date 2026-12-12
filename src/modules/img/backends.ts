@@ -39,16 +39,55 @@ function basicAuth(user: string, pass: string): string {
   return 'Basic ' + btoa(bin)
 }
 
+/** 图床后端的配置。数据库里配的优先，没配过就用环境变量 */
+export interface ImgConfig {
+  backend: string
+  webdavUrl: string
+  webdavUser: string
+  webdavPass: string
+  publicBase: string
+  tgToken: string
+  tgChat: string
+}
+
+const CONFIG_KEYS = [
+  'img_backend',
+  'img_webdav_url',
+  'img_webdav_user',
+  'img_webdav_pass',
+  'img_public_base',
+  'img_tg_token',
+  'img_tg_chat',
+]
+
+export async function loadImgConfig(env: Bindings, db: D1Database): Promise<ImgConfig> {
+  const { results } = await db
+    .prepare(`SELECT key, value FROM site_config WHERE key IN (${CONFIG_KEYS.map(() => '?').join(',')})`)
+    .bind(...CONFIG_KEYS)
+    .all<{ key: string; value: string }>()
+
+  const m = new Map((results ?? []).map((r) => [r.key, r.value]))
+  const pick = (k: string, envVal?: string) => (m.get(k) ?? envVal ?? '').trim()
+
+  return {
+    backend: pick('img_backend', env.IMG_BACKEND).toLowerCase(),
+    webdavUrl: pick('img_webdav_url', env.IMG_WEBDAV_URL).replace(/\/+$/, ''),
+    webdavUser: pick('img_webdav_user', env.IMG_WEBDAV_USER),
+    webdavPass: m.get('img_webdav_pass') ?? env.IMG_WEBDAV_PASS ?? '',
+    publicBase: pick('img_public_base', env.IMG_PUBLIC_BASE).replace(/\/+$/, ''),
+    tgToken: pick('img_tg_token', env.IMG_TG_TOKEN),
+    tgChat: pick('img_tg_chat', env.IMG_TG_CHAT),
+  }
+}
+
 /** WebDAV：标准协议，自建服务器最可控 */
-function webdav(env: Bindings): ImageBackend | null {
-  const base = (env.IMG_WEBDAV_URL ?? '').trim().replace(/\/+$/, '')
+function webdav(cfg: ImgConfig): ImageBackend | null {
+  const base = cfg.webdavUrl
   if (!base) return null
-  const user = env.IMG_WEBDAV_USER ?? ''
-  const pass = env.IMG_WEBDAV_PASS ?? ''
-  const publicBase = (env.IMG_PUBLIC_BASE ?? base).trim().replace(/\/+$/, '')
+  const publicBase = cfg.publicBase || base
 
   const headers = (extra: Record<string, string> = {}) => ({
-    Authorization: basicAuth(user, pass),
+    Authorization: basicAuth(cfg.webdavUser, cfg.webdavPass),
     ...extra,
   })
 
@@ -72,9 +111,9 @@ function webdav(env: Bindings): ImageBackend | null {
 }
 
 /** Telegram：用 Bot 把图片发到频道，拿 file_id。零流量费，稳定性好。 */
-function telegram(env: Bindings): ImageBackend | null {
-  const token = (env.IMG_TG_TOKEN ?? '').trim()
-  const chatId = (env.IMG_TG_CHAT ?? '').trim()
+function telegram(cfg: ImgConfig): ImageBackend | null {
+  const token = cfg.tgToken
+  const chatId = cfg.tgChat
   if (!token || !chatId) return null
 
   return {
@@ -116,17 +155,16 @@ function r2(env: Bindings): ImageBackend | null {
   }
 }
 
-const BACKENDS: Record<string, (env: Bindings) => ImageBackend | null> = {
-  webdav,
-  telegram,
-  r2,
+const BACKENDS: Record<string, (env: Bindings, cfg: ImgConfig) => ImageBackend | null> = {
+  webdav: (_env, cfg) => webdav(cfg),
+  telegram: (_env, cfg) => telegram(cfg),
+  r2: (env) => r2(env),
 }
 
-export function activeBackend(env: Bindings): ImageBackend | null {
-  const name = (env.IMG_BACKEND ?? '').trim().toLowerCase()
-  const build = BACKENDS[name]
-  return build ? build(env) : null
+export function activeBackend(env: Bindings, cfg: ImgConfig): ImageBackend | null {
+  const build = BACKENDS[cfg.backend]
+  return build ? build(env, cfg) : null
 }
 
-/** 驱动清单给后台展示用。R2 不在里面，是刻意的。 */
+/** 驱动清单给后台展示用 */
 export const BACKEND_NAMES = Object.keys(BACKENDS)

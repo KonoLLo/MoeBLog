@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
+import { Download, Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -32,6 +32,26 @@ const name = ref('')
 const sourceKey = ref('')
 const imageMode = ref('direct')
 const fileName = ref('')
+
+const subUrl = ref('')
+const importing = ref(false)
+
+/** 从 Venera 的配置订阅批量导入书源 */
+async function importSub() {
+  const url = subUrl.value.trim()
+  if (!url || importing.value) return
+  importing.value = true
+  try {
+    const r = await post<{ added: number; skipped: number; total: number }>(CAPI + '/sources/import', { url })
+    toast(`订阅里有 ${r.total} 项，导入 ${r.added} 个，跳过 ${r.skipped} 个（已存在或拉不到）`, 'ok')
+    subUrl.value = ''
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '导入失败', 'err')
+  } finally {
+    importing.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -138,6 +158,25 @@ onMounted(load)
 
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
           导入时会预检脚本里用到的接口。不支持的（XPath、JS 规则、登录、收藏）会在运行时提示。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">从订阅导入</h3>
+        <div class="flex flex-wrap gap-2">
+          <input
+            v-model="subUrl"
+            class="inp min-w-[240px] flex-1"
+            placeholder="Venera 配置订阅地址，如 https://cdn.jsdelivr.net/gh/xxx/config@main/index.json"
+          />
+          <button class="btn" :disabled="importing || !subUrl.trim()" @click="importSub">
+            <Loader2 v-if="importing" class="size-4 animate-spin" />
+            <Download v-else class="size-4" />
+            导入
+          </button>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          会把订阅里所有 <code>.js</code> 脚本拉下来导入，标识重复的跳过。一次最多 20 个，剩下的再点一次导入。
         </p>
       </section>
 

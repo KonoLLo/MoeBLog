@@ -5,7 +5,18 @@ export interface BookSource {
   bookSourceUrl: string
   bookSourceName?: string
   name?: string
+  /** 旧版书源把搜索地址放在顶层，不在 ruleSearch 里 */
+  searchUrl?: string
   ruleSearch?: {
+    url?: string
+    bookList?: string
+    name?: string
+    author?: string
+    bookUrl?: string
+    coverUrl?: string
+  }
+  /** 不少书源没单独配搜索，直接复用发现页的地址和规则 */
+  ruleExplore?: {
     url?: string
     bookList?: string
     name?: string
@@ -162,19 +173,33 @@ export function sanitize(html: string): string {
 
 function fillUrl(tpl: string | undefined, key: string, page: number): string {
   return String(tpl || '')
-    .replace(/\{\{\s*key\s*\}\}/g, encodeURIComponent(key))
+    .replace(/\{\{\s*(key|keyword|searchKey)\s*\}\}/g, encodeURIComponent(key))
     .replace(/\{\{\s*page\s*\}\}/g, String(page))
 }
 
 const looksLikeJson = (t: string) => /^[\s]*[[{]/.test(t)
+const HAS_KEY_SLOT = /\{\{\s*(key|keyword|searchKey)\s*\}\}/
 
 /* ---------- 书源操作 ---------- */
 
 export async function search(src: BookSource, key: string, page = 1): Promise<BookItem[]> {
   const rs = src.ruleSearch || {}
-  if (!rs.url) throw new Error('这个书源没有配置搜索地址')
+  const re = src.ruleExplore || {}
 
-  const url = abs(fillUrl(rs.url, key, page), src.bookSourceUrl)
+  // 「阅读」的书源有几套写法：搜索地址可能在 ruleSearch.url，也可能是旧版的顶层 searchUrl；
+  // 还有些书源没单独配搜索，直接复用发现页的地址和规则
+  let urlTpl = rs.url || src.searchUrl || ''
+  if (!urlTpl && re.url && HAS_KEY_SLOT.test(re.url)) urlTpl = re.url
+  if (!urlTpl) throw new Error('这个书源没有配置搜索地址')
+
+  // 规则同理：搜索规则优先，缺的字段用发现规则补
+  const bookList = rs.bookList || re.bookList
+  const nameRule = rs.name || re.name
+  const authorRule = rs.author || re.author
+  const bookUrlRule = rs.bookUrl || re.bookUrl
+  const coverRule = rs.coverUrl || re.coverUrl
+
+  const url = abs(fillUrl(urlTpl, key, page), src.bookSourceUrl)
   const text = await getText(url, src.bookSourceUrl)
 
   if (looksLikeJson(text)) {
@@ -184,20 +209,20 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
     } catch {
       throw new Error('源站返回的 JSON 解析不了')
     }
-    return pickList(data, rs.bookList, src.bookSourceUrl).map((item) => ({
-      name: String(pick(item, rs.name, src.bookSourceUrl) || ''),
-      author: String(pick(item, rs.author, src.bookSourceUrl) || ''),
-      url: String(pick(item, rs.bookUrl, src.bookSourceUrl) || ''),
-      cover: String(pick(item, rs.coverUrl, src.bookSourceUrl) || ''),
+    return pickList(data, bookList, src.bookSourceUrl).map((item) => ({
+      name: String(pick(item, nameRule, src.bookSourceUrl) || ''),
+      author: String(pick(item, authorRule, src.bookSourceUrl) || ''),
+      url: String(pick(item, bookUrlRule, src.bookSourceUrl) || ''),
+      cover: String(pick(item, coverRule, src.bookSourceUrl) || ''),
     }))
   }
 
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return pickList(doc, rs.bookList, src.bookSourceUrl).map((el) => ({
-    name: pick(el, rs.name, src.bookSourceUrl),
-    author: pick(el, rs.author, src.bookSourceUrl),
-    url: pick(el, rs.bookUrl, src.bookSourceUrl),
-    cover: pick(el, rs.coverUrl, src.bookSourceUrl),
+  return pickList(doc, bookList, src.bookSourceUrl).map((el) => ({
+    name: pick(el, nameRule, src.bookSourceUrl),
+    author: pick(el, authorRule, src.bookSourceUrl),
+    url: pick(el, bookUrlRule, src.bookSourceUrl),
+    cover: pick(el, coverRule, src.bookSourceUrl),
   }))
 }
 

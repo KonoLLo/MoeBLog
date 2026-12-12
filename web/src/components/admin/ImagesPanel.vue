@@ -1,13 +1,24 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { Copy, Loader2, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
-import { api, del, post } from '@/lib/api'
+import { onMounted, reactive, ref } from 'vue'
+import { Copy, Loader2, RefreshCw, Save, Trash2, Upload } from 'lucide-vue-next'
+import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import SelectMenu from '@/components/SelectMenu.vue'
 
 interface ImgConfig {
   configured: boolean
-  backend: string
+  backend: string | null
   available: string[]
+  config: {
+    backend: string
+    webdavUrl: string
+    webdavUser: string
+    publicBase: string
+    tgChat: string
+    /** 密码和 token 不回传，只说有没有配过 */
+    webdavPass: boolean
+    tgToken: boolean
+  }
 }
 interface ImgRow {
   id: number
@@ -26,6 +37,23 @@ const upMsg = ref('')
 const coverUrl = ref('')
 const syncing = ref(false)
 
+const form = reactive({
+  backend: 'webdav',
+  webdavUrl: '',
+  webdavUser: '',
+  webdavPass: '',
+  publicBase: '',
+  tgToken: '',
+  tgChat: '',
+})
+const saving = ref(false)
+
+const BACKENDS = [
+  { value: 'webdav', label: 'WebDAV' },
+  { value: 'telegram', label: 'Telegram' },
+  { value: 'r2', label: 'R2' },
+]
+
 async function load() {
   loading.value = true
   err.value = ''
@@ -36,11 +64,33 @@ async function load() {
     ])
     cfg.value = c
     images.value = l.images
+
+    form.backend = c.config.backend || 'webdav'
+    form.webdavUrl = c.config.webdavUrl
+    form.webdavUser = c.config.webdavUser
+    form.publicBase = c.config.publicBase
+    form.tgChat = c.config.tgChat
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
   } finally {
     loading.value = false
+  }
+}
+
+async function saveConfig() {
+  saving.value = true
+  try {
+    await put('/api/img/config', { ...form })
+    toast('图床配置已保存', 'ok')
+    // 密码和 token 存的是脱敏值，保存后清空输入框
+    form.webdavPass = ''
+    form.tgToken = ''
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '保存失败', 'err')
+  } finally {
+    saving.value = false
   }
 }
 
@@ -122,6 +172,66 @@ onMounted(load)
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <template v-else-if="cfg">
+      <!-- 后端配置：存数据库，不用改环境变量 -->
+      <section class="card mb-4 p-5">
+        <div class="mb-4 flex flex-wrap items-center gap-3">
+          <h3 class="h-sec">图床后端</h3>
+          <span class="chip" :class="cfg.configured ? 'text-ok' : 'text-warn'">
+            {{ cfg.configured ? '当前：' + cfg.backend : '还没配好' }}
+          </span>
+          <button class="btn btn-sm ml-auto" :disabled="saving" @click="saveConfig">
+            <Loader2 v-if="saving" class="size-4 animate-spin" />
+            <Save v-else class="size-4" />
+            保存
+          </button>
+        </div>
+
+        <div class="field">
+          <label>用哪个后端</label>
+          <SelectMenu v-model="form.backend" block :options="BACKENDS" />
+        </div>
+
+        <div v-if="form.backend === 'webdav'" class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div class="field !mb-0">
+            <label>WebDAV 地址</label>
+            <input v-model="form.webdavUrl" class="inp" placeholder="https://dav.example.com/图床" />
+          </div>
+          <div class="field !mb-0">
+            <label>对外访问地址（可空，默认同上）</label>
+            <input v-model="form.publicBase" class="inp" placeholder="https://img.example.com" />
+          </div>
+          <div class="field !mb-0">
+            <label>用户名</label>
+            <input v-model="form.webdavUser" class="inp" autocomplete="off" />
+          </div>
+          <div class="field !mb-0">
+            <label>密码{{ cfg.config.webdavPass ? '（已配过，留空不改）' : '' }}</label>
+            <input v-model="form.webdavPass" class="inp" type="password" autocomplete="new-password" />
+          </div>
+        </div>
+
+        <div v-else-if="form.backend === 'telegram'" class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div class="field !mb-0">
+            <label>Bot Token{{ cfg.config.tgToken ? '（已配过，留空不改）' : '' }}</label>
+            <input
+              v-model="form.tgToken"
+              class="inp"
+              type="password"
+              autocomplete="new-password"
+              placeholder="123456:ABC-DEF..."
+            />
+          </div>
+          <div class="field !mb-0">
+            <label>频道或群组 ID</label>
+            <input v-model="form.tgChat" class="inp" placeholder="-1001234567890" />
+          </div>
+        </div>
+
+        <p v-else class="text-[12.5px] leading-relaxed text-faint">
+          R2 要先在 wrangler.toml 里取消绑定那三行的注释并重新部署。只用 WebDAV 或 Telegram 的话不用管它。
+        </p>
+      </section>
+
       <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <section class="card p-5">
           <h3 class="h-sec mb-4">上传</h3>
