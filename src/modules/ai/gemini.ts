@@ -11,16 +11,30 @@ export interface GenOptions {
   model?: string
 }
 
+/** 后台填的优先，环境变量兜底：Cloudflare 上加 secret 要进控制台，不该卡住配置 */
+async function aiCfg(env: Bindings): Promise<{ key: string; base: string; model: string }> {
+  const { results } = await env.DB.prepare(
+    "SELECT key, value FROM site_config WHERE key IN ('gemini_key','gemini_base','ai_model')",
+  ).all<{ key: string; value: string }>()
+  const m = new Map((results ?? []).map((r) => [r.key, r.value]))
+  const pick = (k: string, fromEnv?: string) => (m.get(k) ?? fromEnv ?? '').trim()
+  return {
+    key: pick('gemini_key', env.GEMINI_API_KEY),
+    base: pick('gemini_base', env.GEMINI_BASE),
+    model: pick('ai_model'),
+  }
+}
+
 /** 调 Gemini 生成文本。只发提示词，不发任何后台数据或凭证。 */
 export async function generate(env: Bindings, prompt: string, opts: GenOptions = {}): Promise<string> {
-  const key = (env.GEMINI_API_KEY ?? '').trim()
-  if (!key) throw new Error('还没有配置 Gemini 密钥')
+  const cfg = await aiCfg(env)
+  if (!cfg.key) throw new Error('还没有配置 Gemini 密钥')
 
-  const model = opts.model ?? (await readModel(env)) ?? DEFAULT_MODEL
-  const base = (env.GEMINI_BASE ?? '').trim().replace(/\/+$/, '') || DEFAULT_BASE
+  const model = opts.model || cfg.model || DEFAULT_MODEL
+  const base = cfg.base.replace(/\/+$/, '') || DEFAULT_BASE
   const res = await fetch(`${base}/${model}:generateContent`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key },
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
@@ -41,11 +55,6 @@ export async function generate(env: Bindings, prompt: string, opts: GenOptions =
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text
   if (!text) throw new Error('Gemini 没有返回内容')
   return text.trim()
-}
-
-async function readModel(env: Bindings): Promise<string | null> {
-  const row = await env.DB.prepare("SELECT value FROM site_config WHERE key = 'ai_model'").first<{ value: string }>()
-  return row?.value?.trim() || null
 }
 
 /** 从模型回复里抠出 JSON。模型经常在 JSON 外面包一层代码块。 */

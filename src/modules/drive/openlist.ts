@@ -5,6 +5,12 @@ export interface OpenListConfig {
   token: string
 }
 
+/** 配好了给 cfg，配不好给一句能直接显示给用户的 error */
+export interface OpenListState {
+  cfg: OpenListConfig | null
+  error: string
+}
+
 export interface DriveFile {
   name: string
   size: number
@@ -16,21 +22,54 @@ export interface DriveFile {
 }
 
 /**
- * 地址优先取环境变量，其次取后台存进 site_config 的值。
- * 令牌只从环境变量读，不进数据库。
+ * 地址、令牌、账号密码都能从后台配（存 site_config），环境变量优先。
+ * 只填了账号密码时先登录换 token，结果缓存 10 分钟——OpenList 重启会作废 token，
+ * 缓存太久会一直报未授权。
+ * 失败不抛异常：调用点都在 try 外面，抛出去会变成裸 500。
  */
-export async function resolveConfig(env: Bindings, db: D1Database): Promise<OpenListConfig | null> {
-  const token = (env.OPENLIST_TOKEN ?? '').trim()
-  if (!token) return null
+export async function resolveConfig(env: Bindings, db: D1Database): Promise<OpenListState> {
+  const { results } = await db
+    .prepare("SELECT key, value FROM site_config WHERE key IN ('openlist_url','openlist_token','openlist_user','openlist_pass')")
+    .all<{ key: string; value: string }>()
+  const m = new Map((results ?? []).map((r) => [r.key, (r.value ?? '').trim()]))
 
-  let url = (env.OPENLIST_URL ?? '').trim()
-  if (!url) {
-    const row = await db.prepare("SELECT value FROM site_config WHERE key = 'openlist_url'").first<{ value: string }>()
-    url = (row?.value ?? '').trim()
+  const url = ((env.OPENLIST_URL ?? '').trim() || m.get('openlist_url') || '').replace(/\/+$/, '')
+  if (!url) return { cfg: null, error: '还没有填 OpenList 地址' }
+
+  const token = (env.OPENLIST_TOKEN ?? '').trim() || m.get('openlist_token') || ''
+  if (token) return { cfg: { url, token }, error: '' }
+
+  const user = m.get('openlist_user') || ''
+  const pass = m.get('openlist_pass') || ''
+  if (!user || !pass) return { cfg: null, error: '既没有令牌，也没填用户名和密码' }
+
+  try {
+    return { cfg: { url, token: await loginToken(env, url, user, pass) }, error: '' }
+  } catch (e) {
+    return { cfg: null, error: e instanceof Error ? e.message : '登录失败' }
   }
-  if (!url) return null
+}
 
-  return { url: url.replace(/\/+$/, ''), token }
+async function loginToken(env: Bindings, url: string, user: string, pass: string): Promise<string> {
+  const hit = await env.CACHE?.get('openlist-token')
+  if (hit) return hit
+
+  const res = await fetch(url + '/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MoeBLog/1.0)' },
+    body: JSON.stringify({ username: user, password: pass }),
+    signal: AbortSignal.timeout(12_000),
+  })
+  const data = (await res.json().catch(() => null)) as
+    | { code?: number; message?: string; data?: { token?: string } }
+    | null
+  const token = data?.data?.token
+  if (!token) {
+    throw new Error('OpenList 登录没通过：' + String(data?.message || 'HTTP ' + res.status).slice(0, 60))
+  }
+
+  await env.CACHE?.put('openlist-token', token, { expirationTtl: 600 })
+  return token
 }
 
 /** 路径必须以 / 开头，不允许 .. 穿越 */

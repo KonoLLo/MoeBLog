@@ -6,8 +6,10 @@ import { toast } from '@/lib/toast'
 
 interface DriveConfig {
   url: string
+  user: string
   urlFromEnv: boolean
   tokenConfigured: boolean
+  passConfigured: boolean
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -16,6 +18,9 @@ const DAPI = '/api/drive/admin'
 
 const cfg = ref<DriveConfig | null>(null)
 const url = ref('')
+const user = ref('')
+const pass = ref('')
+const token = ref('')
 const loading = ref(true)
 const err = ref('')
 const testing = ref(false)
@@ -26,6 +31,7 @@ async function load() {
   try {
     cfg.value = await api<DriveConfig>(DAPI + '/config')
     url.value = cfg.value.url || ''
+    user.value = cfg.value.user || ''
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -36,8 +42,12 @@ async function load() {
 
 async function save() {
   try {
-    const r = await put<{ note?: string }>(DAPI + '/config', { url: url.value })
-    toast(r.note || '已保存', 'ok')
+    await put(DAPI + '/config', { url: url.value, user: user.value, pass: pass.value, token: token.value })
+    // 凭据不回显，存完就清掉输入框
+    pass.value = ''
+    token.value = ''
+    toast('已保存', 'ok')
+    await load()
   } catch (e) {
     toast(e instanceof Error ? e.message : '保存失败', 'err')
   }
@@ -87,22 +97,38 @@ onMounted(load)
             <label>服务地址</label>
             <input v-model="url" class="inp" placeholder="http://127.0.0.1:8788" />
           </div>
-          <div class="flex items-center gap-3">
-            <button class="btn btn-sm" @click="save">保存地址</button>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div class="field !mb-0">
+              <label>用户名</label>
+              <input v-model="user" class="inp" autocomplete="off" placeholder="OpenList 的登录名" />
+            </div>
+            <div class="field !mb-0">
+              <label>密码{{ cfg.passConfigured ? '（已配过，留空不改）' : '' }}</label>
+              <input v-model="pass" class="inp" type="password" autocomplete="new-password" />
+            </div>
+          </div>
+          <div class="field mt-3">
+            <label>访问令牌（可空）{{ cfg.tokenConfigured ? '（已配过，留空不改）' : '' }}</label>
+            <input
+              v-model="token"
+              class="inp"
+              type="password"
+              autocomplete="new-password"
+              placeholder="填了就优先用令牌，不再拿账号密码去登录"
+            />
+          </div>
+
+          <div class="mt-4 flex flex-wrap items-center gap-3">
+            <button class="btn btn-sm" @click="save">保存</button>
             <span class="text-[12.5px] text-faint">
               {{ cfg.urlFromEnv ? '地址来自环境变量，保存后会覆盖为后台值' : '' }}
             </span>
           </div>
 
-          <div class="kv mt-4">
-            <span>访问令牌</span>
-            <span class="chip" :class="cfg.tokenConfigured ? 'text-ok' : 'text-warn'">
-              {{ cfg.tokenConfigured ? '已配置' : '未配置' }}
-            </span>
-          </div>
-          <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            令牌只走环境变量，不在后台填、不进数据库。本地写在 .dev.vars，上线用
-            <code>wrangler secret put OPENLIST_TOKEN</code>。
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            只填账号密码就够：本站自己登录换令牌，令牌缓存 10 分钟，改完配置会立刻作废重取。
+            密码和令牌只存在数据库里，前台公开接口不返回；环境变量里已有
+            <code>OPENLIST_TOKEN</code> 的话它优先。
           </p>
         </section>
 

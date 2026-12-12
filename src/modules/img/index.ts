@@ -170,10 +170,13 @@ img.get('/tg/:fileId', async (c) => {
 
   const fileId = c.req.param('fileId')
   try {
-    const r = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`)
-    const d = (await r.json()) as { ok?: boolean; result?: { file_path?: string } }
+    const r = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`, {
+      signal: AbortSignal.timeout(10_000),
+    })
+    const d = (await r.json()) as { ok?: boolean; description?: string; result?: { file_path?: string } }
     const path = d.result?.file_path
-    if (!d.ok || !path) return c.json({ error: '文件不存在或已过期' }, 404)
+    // Telegram 把原因写在 description 里，吞掉就没法判断是 file_id 不对还是权限不对
+    if (!d.ok || !path) return c.json({ error: 'Telegram：' + String(d.description || '文件不存在').slice(0, 90) }, 404)
 
     // 不能 302 到 api.telegram.org/file/bot<token>/... ：那等于把 Bot Token 发给每个看图的人
     const file = await fetch(`https://api.telegram.org/file/bot${token}/${path}`)

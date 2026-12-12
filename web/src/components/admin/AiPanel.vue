@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Loader2, Save } from 'lucide-vue-next'
-import { api, put } from '@/lib/api'
+import { Loader2, PlugZap, Save } from 'lucide-vue-next'
+import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 
 interface UsageItem {
@@ -14,6 +14,7 @@ interface Usage {
   items: UsageItem[]
   totalUsed: number
   totalLimit: number
+  ai?: { keyConfigured: boolean; keyInDb: boolean; base: string; model: string; dailyLimit: string }
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -30,6 +31,13 @@ const limits = ref<Record<string, number>>({})
 const loading = ref(true)
 const err = ref('')
 const saving = ref(false)
+const savingCfg = ref(false)
+const testing = ref(false)
+
+const apiKey = ref('')
+const apiBase = ref('')
+const model = ref('')
+const dailyLimit = ref('200')
 
 async function load() {
   loading.value = true
@@ -38,11 +46,47 @@ async function load() {
     const u = await api<Usage>('/api/ai/usage')
     usage.value = u
     limits.value = Object.fromEntries(u.items.map((it) => [it.category, it.limit]))
+    apiBase.value = u.ai?.base ?? ''
+    model.value = u.ai?.model ?? ''
+    dailyLimit.value = u.ai?.dailyLimit || '200'
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
   } finally {
     loading.value = false
+  }
+}
+
+/** 密钥留空表示不改：填错的 key 一旦覆盖，AI 就整个不能用了 */
+async function saveCfg() {
+  savingCfg.value = true
+  try {
+    if (apiKey.value.trim()) {
+      await put('/api/blog/admin/config/gemini_key', { value: apiKey.value.trim() })
+      apiKey.value = ''
+    }
+    await put('/api/blog/admin/config/gemini_base', { value: apiBase.value.trim() })
+    await put('/api/blog/admin/config/ai_model', { value: model.value.trim() })
+    await put('/api/blog/admin/config/ai_daily_limit', { value: String(Math.max(1, Number(dailyLimit.value) || 200)) })
+    toast('已保存', 'ok')
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '保存失败', 'err')
+  } finally {
+    savingCfg.value = false
+  }
+}
+
+async function test() {
+  testing.value = true
+  try {
+    const r = await post<{ echo?: string; error?: string }>('/api/ai/test')
+    if (r.error) toast(r.error, 'err')
+    else toast('通了：' + (r.echo ?? 'OK').slice(0, 30), 'ok')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '测试失败', 'err')
+  } finally {
+    testing.value = false
   }
 }
 
@@ -69,8 +113,8 @@ onMounted(load)
   <div>
     <div class="adm-head">
       <div>
-        <h2>AI 设置</h2>
-        <p>每日上限由你自己设定，到上限就停止调用，不发请求</p>
+        <h2>AI 接入</h2>
+        <p>填密钥和模型；每日上限自己定，到上限就停止调用、不发请求</p>
       </div>
     </div>
 
@@ -80,6 +124,49 @@ onMounted(load)
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <template v-else-if="usage">
+      <section class="card mb-4 p-5">
+        <div class="mb-4 flex flex-wrap items-center gap-3">
+          <h3 class="h-sec">接入配置</h3>
+          <span class="chip" :class="usage.ai?.keyConfigured ? 'text-ok' : 'text-warn'">
+            {{ usage.ai?.keyConfigured ? (usage.ai.keyInDb ? '密钥已配（后台填的）' : '密钥来自环境变量') : '还没有密钥' }}
+          </span>
+          <div class="ml-auto flex gap-2">
+            <button class="btn btn-sm" :disabled="testing" @click="test">
+              <Loader2 v-if="testing" class="size-4 animate-spin" />
+              <PlugZap v-else class="size-4" />
+              测试
+            </button>
+            <button class="btn btn-sm" :disabled="savingCfg" @click="saveCfg">
+              <Loader2 v-if="savingCfg" class="size-4 animate-spin" />
+              <Save v-else class="size-4" />
+              保存
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div class="field !mb-0">
+            <label>Gemini 密钥{{ usage.ai?.keyConfigured ? '（已配过，留空不改）' : '' }}</label>
+            <input v-model="apiKey" class="inp" type="password" autocomplete="new-password" placeholder="AIza…" />
+          </div>
+          <div class="field !mb-0">
+            <label>模型</label>
+            <input v-model="model" class="inp" placeholder="留空用 gemini-2.0-flash" />
+          </div>
+          <div class="field !mb-0">
+            <label>接口地址（走中转才填）</label>
+            <input v-model="apiBase" class="inp" placeholder="https://generativelanguage.googleapis.com/v1beta/models" />
+          </div>
+          <div class="field !mb-0">
+            <label>每日总调用上限</label>
+            <input v-model="dailyLimit" class="inp" type="number" min="1" max="9999" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          密钥存在数据库里，只有登录后台才读得到，前台公开接口不返回它。填中转地址时末尾不用带 <code>/</code>。
+        </p>
+      </section>
+
       <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <section class="card p-5">
           <h3 class="h-sec mb-4">今日用量（{{ usage.day }}）</h3>

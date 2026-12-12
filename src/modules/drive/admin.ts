@@ -3,25 +3,37 @@ import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { listDir, resolveConfig } from './openlist'
 
+const CFG_KEYS = ['openlist_url', 'openlist_token', 'openlist_user', 'openlist_pass']
+
 export function adminRoutes() {
   const admin = new Hono<{ Bindings: Bindings }>()
   admin.use('*', requireAdmin())
 
   /**
-   * 读取配置。只回显地址和「令牌是否已配置」，不回显令牌本身。
-   * 令牌走 wrangler secret，不进数据库。
+   * 读取配置。地址和用户名可以回显，令牌和密码只回「配没配」——
+   * 后台页面本身就在公网上，别把凭据原文塞进响应。
    */
   admin.get('/config', async (c) => {
-    const row = await c.env.DB.prepare("SELECT value FROM site_config WHERE key = 'openlist_url'").first<{ value: string }>()
+    const { results } = await c.env.DB.prepare(
+      `SELECT key, value FROM site_config WHERE key IN (${CFG_KEYS.map(() => '?').join(',')})`,
+    )
+      .bind(...CFG_KEYS)
+      .all<{ key: string; value: string }>()
+    const m = new Map((results ?? []).map((r) => [r.key, (r.value ?? '').trim()]))
+
     return c.json({
-      url: c.env.OPENLIST_URL ?? row?.value ?? '',
-      tokenConfigured: !!c.env.OPENLIST_TOKEN,
+      url: (c.env.OPENLIST_URL ?? '').trim() || m.get('openlist_url') || '',
+      user: m.get('openlist_user') || '',
+      tokenConfigured: !!(c.env.OPENLIST_TOKEN || m.get('openlist_token')),
+      passConfigured: !!m.get('openlist_pass'),
       urlFromEnv: !!c.env.OPENLIST_URL,
+      tokenFromEnv: !!c.env.OPENLIST_TOKEN,
     })
   })
 
+  /** 保存配置。密码和令牌留空表示不改，避免误清空后连不上 */
   admin.put('/config', async (c) => {
-    let body: { url?: unknown }
+    let body: { url?: unknown; user?: unknown; pass?: unknown; token?: unknown }
     try {
       body = await c.req.json()
     } catch {
@@ -38,19 +50,31 @@ export function adminRoutes() {
       }
     }
 
-    await c.env.DB.prepare(
-      `INSERT INTO site_config (key, value, updated_at) VALUES ('openlist_url', ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    )
-      .bind(url, Math.floor(Date.now() / 1000))
-      .run()
+    const items: [string, string][] = []
+    if (url) items.push(['openlist_url', url])
+    if (body.user !== undefined) items.push(['openlist_user', String(body.user).trim().slice(0, 80)])
+    if (body.pass) items.push(['openlist_pass', String(body.pass).slice(0, 200)])
+    if (body.token) items.push(['openlist_token', String(body.token).trim().slice(0, 400)])
 
-    return c.json({ ok: true, note: '地址已保存。令牌请用 wrangler secret put OPENLIST_TOKEN 设置，不在后台填。' })
+    const now = Math.floor(Date.now() / 1000)
+    for (const [k, v] of items) {
+      await c.env.DB.prepare(
+        `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+        .bind(k, v, now)
+        .run()
+    }
+
+    // 换地址或换账号后旧 token 就废了，清掉缓存，别等它自己过期
+    if (items.length) await c.env.CACHE?.delete('openlist-token')
+
+    return c.json({ ok: true })
   })
 
   admin.post('/test', async (c) => {
-    const cfg = await resolveConfig(c.env, c.env.DB)
-    if (!cfg) return c.json({ ok: false, error: '地址或令牌还没配' })
+    const { cfg, error } = await resolveConfig(c.env, c.env.DB)
+    if (!cfg) return c.json({ ok: false, error: error || '地址或账号还没配' })
 
     const started = Date.now()
     try {

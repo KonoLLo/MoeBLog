@@ -16,8 +16,8 @@ function reason(e: unknown, fallback: string): string {
 
 /** 列目录：只读元数据，文件内容不经过本站 */
 drive.get('/list', async (c) => {
-  const cfg = await resolveConfig(c.env, c.env.DB)
-  if (!cfg) return c.json({ error: '还没有配置 OpenList' }, 503)
+  const { cfg, error } = await resolveConfig(c.env, c.env.DB)
+  if (!cfg) return c.json({ error: error || '还没有配置 OpenList' }, 503)
 
   const path = normalizePath(c.req.query('path') ?? '/')
   if (!path) return c.json({ error: '路径不合法' }, 400)
@@ -32,8 +32,8 @@ drive.get('/list', async (c) => {
 
 /** 取下载直链：302 跳转，文件字节走浏览器到网盘直连 */
 drive.get('/link', async (c) => {
-  const cfg = await resolveConfig(c.env, c.env.DB)
-  if (!cfg) return c.json({ error: '还没有配置 OpenList' }, 503)
+  const { cfg, error } = await resolveConfig(c.env, c.env.DB)
+  if (!cfg) return c.json({ error: error || '还没有配置 OpenList' }, 503)
 
   const path = normalizePath(c.req.query('path') ?? '')
   if (!path || path === '/') return c.json({ error: '路径不合法' }, 400)
@@ -48,8 +48,8 @@ drive.get('/link', async (c) => {
 
 /** 连接状态（不暴露令牌） */
 drive.get('/status', async (c) => {
-  const cfg = await resolveConfig(c.env, c.env.DB)
-  if (!cfg) return c.json({ configured: false })
+  const { cfg, error } = await resolveConfig(c.env, c.env.DB)
+  if (!cfg) return c.json({ configured: false, error })
 
   try {
     const r = await listDir(cfg, '/')

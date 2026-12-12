@@ -127,8 +127,35 @@ ${list}
   }
 })
 
+/** 后台「测试」按钮：发一条最短提示，确认密钥和模型能用。不占每日额度（没走 charge）。 */
+ai.post('/test', requireAdmin(), async (c) => {
+  try {
+    const text = await generate(c.env, '只回复两个字：正常', { temperature: 0, maxTokens: 8 })
+    return c.json({ echo: text.slice(0, 40) })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '调用失败'
+    return c.json({ error: msg.slice(0, 160) }, 502)
+  }
+})
+
+/** 用量 + AI 接入配置。密钥本身不回前端，只说配没配过。 */
 ai.get('/usage', requireAdmin(), async (c) => {
-  return c.json(await readUsage(c.env))
+  const usage = await readUsage(c.env)
+  const { results } = await c.env.DB.prepare(
+    "SELECT key, value FROM site_config WHERE key IN ('gemini_key','gemini_base','ai_model','ai_daily_limit')",
+  ).all<{ key: string; value: string }>()
+  const m = new Map((results ?? []).map((r) => [r.key, (r.value ?? '').trim()]))
+
+  return c.json({
+    ...usage,
+    ai: {
+      keyConfigured: !!m.get('gemini_key') || !!(c.env.GEMINI_API_KEY ?? '').trim(),
+      keyInDb: !!m.get('gemini_key'),
+      base: m.get('gemini_base') ?? c.env.GEMINI_BASE ?? '',
+      model: m.get('ai_model') ?? '',
+      dailyLimit: m.get('ai_daily_limit') ?? '',
+    },
+  })
 })
 
 export default ai

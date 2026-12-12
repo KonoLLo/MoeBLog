@@ -128,8 +128,10 @@ async function remove(id: number) {
   }
 }
 
+/** 库里存的是站内相对路径，复制出去当外链必须补上域名，否则贴到别处就是废的 */
 function copy(url: string) {
-  navigator.clipboard?.writeText(url)
+  const abs = /^https?:\/\//i.test(url) ? url : new URL(url, location.origin).href
+  navigator.clipboard?.writeText(abs)
   toast('外链已复制', 'ok')
 }
 
