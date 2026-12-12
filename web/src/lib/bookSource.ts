@@ -101,7 +101,32 @@ const READ_ATTRS = new Set(['text', 'html', 'ownText', 'href', 'src', 'title', '
 const isReadRule = (r: string) => /^(class|tag|id|children)\./.test(r)
 
 /** JS 规则要在沙箱里跑，这里不支持，直接当没有 */
-const isJsRule = (r: string) => r.startsWith('<js>') || r.startsWith('@js:') || r.includes('<js>')
+const isJsRule = (r: string) => r.startsWith('<js>') || r.startsWith('@js:')
+
+/**
+ * 规则尾部常挂一段 <js>…</js>（繁简转换、去广告之类）。
+ * JS 不能在浏览器里安全跑，但剥掉之后剩下的选择器通常还能用，
+ * 顶多拿到原始文本——比整条规则作废强。
+ */
+function stripJs(rule: string): string {
+  return rule.replace(/<js>[\s\S]*?<\/js>/g, '').trim()
+}
+
+/** 「阅读」的 CSS 简写会在选择器末尾带序号：div.author.0 是第 0 个匹配 */
+function queryAt(root: any, sel: string): any {
+  const m = sel.match(/^(.*)\.(\d+)$/)
+  if (!m || !m[1]) return root.querySelector(sel)
+  return root.querySelectorAll(m[1])[Number(m[2])] ?? null
+}
+
+function applyRegex(text: string, re: string, rep: string): string {
+  if (!text || !re) return text
+  try {
+    return text.replace(new RegExp(re, 'g'), rep)
+  } catch {
+    return text
+  }
+}
 
 function selectOne(el: any, seg: string): any {
   const [kind, name, idxRaw] = seg.split('.')
@@ -179,25 +204,37 @@ function pickListRead(root: any, rule: string): any[] {
   return []
 }
 
-/** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等 */
+/** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等；末尾可以挂 ##正则##替换 */
 function pick(root: any, rule: string | undefined, baseUrl: string): string {
   if (!rule) return ''
-  const r = String(rule).trim()
+  const r = stripJs(String(rule).trim())
+  if (!r) return ''
 
   if (isJsRule(r)) return ''
-  if (isReadRule(r)) return pickRead(root, r, baseUrl)
 
-  if (r.startsWith('$.') || r.startsWith('$[')) {
-    const v = jsonPath(root, r)
-    return typeof v === 'string' ? v : v == null ? '' : String(v)
+  const [head, re = '', ...rest] = r.split('##')
+  const rep = rest.join('##')
+  const clean = head.trim()
+
+  if (isReadRule(clean)) return applyRegex(pickRead(root, clean, baseUrl), re, rep)
+
+  if (clean.startsWith('$.') || clean.startsWith('$[')) {
+    const v = jsonPath(root, clean)
+    const s = typeof v === 'string' ? v : v == null ? '' : String(v)
+    return applyRegex(s, re, rep)
   }
 
   // 「@text」表示取当前元素自身，没有选择器
-  const at = r.lastIndexOf('@')
-  const sel = at > 0 ? r.slice(0, at).trim() : ''
-  const attr = at >= 0 ? r.slice(at + 1).trim() || 'text' : 'text'
+  const at = clean.lastIndexOf('@')
+  const sel = at > 0 ? clean.slice(0, at).trim() : ''
+  const attr = at >= 0 ? clean.slice(at + 1).trim() || 'text' : 'text'
 
-  const el = sel ? root.querySelector(sel) : root
+  let el: any = null
+  try {
+    el = sel ? queryAt(root, sel) : root
+  } catch {
+    return ''
+  }
   if (!el) return ''
 
   let v = ''
@@ -212,12 +249,13 @@ function pick(root: any, rule: string | undefined, baseUrl: string): string {
 
   v = String(v).trim()
   if ((attr === 'href' || attr === 'src') && v) v = abs(v, baseUrl)
-  return v
+  return applyRegex(v, re, rep)
 }
 
 function pickList(root: any, rule: string | undefined, _baseUrl: string): any[] {
   if (!rule) return []
-  const r = String(rule).trim()
+  const r = stripJs(String(rule).trim())
+  if (!r) return []
 
   if (isJsRule(r)) return []
   if (isReadRule(r)) return pickListRead(root, r)
@@ -417,6 +455,19 @@ export async function explore(src: BookSource, categoryUrl: string): Promise<Boo
   }))
 }
 
+/** 有些站把完整目录单独放一页，书籍页只留一个「查看全部章节」的入口 */
+const TOC_ENTRY = /全部章[节節]|完整目录|查看全部|更多章节/
+
+function readChapters(src: BookSource, doc: Document): Chapter[] {
+  const rt = src.ruleToc || {}
+  return pickList(doc, rt.chapterList, src.bookSourceUrl)
+    .map((el) => ({
+      name: pick(el, rt.chapterName, src.bookSourceUrl),
+      url: pick(el, rt.chapterUrl, src.bookSourceUrl),
+    }))
+    .filter((c) => c.name && c.url)
+}
+
 export async function toc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
   const rt = src.ruleToc || {}
   const text = await getText(bookUrl, src.bookSourceUrl)
@@ -430,10 +481,25 @@ export async function toc(src: BookSource, bookUrl: string): Promise<Chapter[]> 
   }
 
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return pickList(doc, rt.chapterList, src.bookSourceUrl).map((el) => ({
-    name: pick(el, rt.chapterName, src.bookSourceUrl),
-    url: pick(el, rt.chapterUrl, src.bookSourceUrl),
-  }))
+  const list = readChapters(src, doc)
+  if (list.length > 5) return list
+
+  // 章节这么少，多半是书籍页只放了个入口，真正的目录在另一页
+  const entry = [...doc.querySelectorAll('a')].find((a) => {
+    const href = abs(a.getAttribute('href') || '', bookUrl)
+    return TOC_ENTRY.test((a.textContent || '').trim()) && href && href !== bookUrl
+  })
+  const entryUrl = entry ? abs(entry.getAttribute('href') || '', bookUrl) : ''
+  if (!entryUrl) return list
+
+  try {
+    const nextText = await getText(entryUrl, src.bookSourceUrl)
+    if (looksLikeJson(nextText)) return list
+    const full = readChapters(src, new DOMParser().parseFromString(nextText, 'text/html'))
+    return full.length > list.length ? full : list
+  } catch {
+    return list
+  }
 }
 
 export async function content(src: BookSource, chapterUrl: string): Promise<string> {
