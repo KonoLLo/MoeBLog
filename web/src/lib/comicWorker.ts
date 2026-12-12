@@ -3,6 +3,9 @@
 export interface WorkerSource {
   key: string
   script: string
+  /** 书源登录账号。有的话 Worker 加载后会调 account.login 换 token */
+  account?: string | null
+  password?: string | null
 }
 
 export interface LoadedSource {

@@ -5,10 +5,14 @@ import { makeFetchKey } from '../proxy/fetch'
 
 const comic = new Hono<{ Bindings: Bindings }>()
 
-/** 启用的书源：连脚本一起给前端，前端在 Web Worker 里执行 */
+/**
+ * 启用的书源：连脚本一起给前端，前端在 Web Worker 里执行。
+ * 账号密码一起下发——Worker 里要调书源的 account.login 换 token，
+ * 而 Worker 跑在浏览器里，拿不到别处的凭据。
+ */
 comic.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT id, name, source_key, script, image_mode FROM comic_sources WHERE enabled = 1 ORDER BY id',
+    'SELECT id, name, source_key, script, image_mode, account, password FROM comic_sources WHERE enabled = 1 ORDER BY id',
   ).all()
   return c.json({ sources: results ?? [] })
 })
@@ -44,9 +48,31 @@ admin.use('*', requireAdmin())
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT id, name, source_key, enabled, image_mode, length(script) AS script_size, last_checked_at, last_latency_ms FROM comic_sources ORDER BY id',
+    'SELECT id, name, source_key, enabled, image_mode, account, length(script) AS script_size, last_checked_at, last_latency_ms FROM comic_sources ORDER BY id',
   ).all()
   return c.json({ sources: results ?? [] })
+})
+
+/** 设置书源登录账号。两个都传空就是退出登录 */
+admin.put('/sources/:id/credentials', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+  let body: { account?: unknown; password?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const account = String(body.account ?? '').trim().slice(0, 120)
+  const password = String(body.password ?? '').slice(0, 200)
+
+  const res = await c.env.DB.prepare('UPDATE comic_sources SET account = ?, password = ? WHERE id = ?')
+    .bind(account || null, password || null, id)
+    .run()
+  if (!res.meta.changes) return c.json({ error: '书源不存在' }, 404)
+  return c.json({ ok: true })
 })
 
 admin.get('/sources/:id', async (c) => {

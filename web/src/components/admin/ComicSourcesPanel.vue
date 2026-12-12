@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Download, Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
+import { Download, KeyRound, Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -17,6 +17,7 @@ interface ComicSourceRow {
   script_size: number
   image_mode: string
   enabled: number
+  account?: string | null
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -115,6 +116,51 @@ async function remove(id: number) {
   }
 }
 
+/* ---------- 登录 ---------- */
+
+const loginTarget = ref<ComicSourceRow | null>(null)
+const account = ref('')
+const password = ref('')
+const saving = ref(false)
+
+function openLogin(s: ComicSourceRow) {
+  loginTarget.value = s
+  account.value = s.account || ''
+  password.value = ''
+}
+
+async function saveLogin() {
+  const s = loginTarget.value
+  if (!s || saving.value) return
+  saving.value = true
+  try {
+    await put(CAPI + `/sources/${s.id}/credentials`, { account: account.value.trim(), password: password.value })
+    toast('登录信息已保存', 'ok')
+    loginTarget.value = null
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '保存失败', 'err')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function logout() {
+  const s = loginTarget.value
+  if (!s || saving.value) return
+  saving.value = true
+  try {
+    await put(CAPI + `/sources/${s.id}/credentials`, { account: '', password: '' })
+    toast('已退出登录', 'ok')
+    loginTarget.value = null
+    await load()
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '操作失败', 'err')
+  } finally {
+    saving.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -209,9 +255,14 @@ onMounted(load)
               </td>
               <td><button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button></td>
               <td>
-                <button class="btn btn-ghost btn-sm text-err" @click="remove(s.id)">
-                  <Trash2 class="size-3.5" />删除
-                </button>
+                <div class="flex flex-wrap items-center gap-1">
+                  <button class="btn btn-ghost btn-sm" @click="openLogin(s)">
+                    <KeyRound class="size-3.5" />{{ s.account ? '已登录' : '登录' }}
+                  </button>
+                  <button class="btn btn-ghost btn-sm text-err" @click="remove(s.id)">
+                    <Trash2 class="size-3.5" />删除
+                  </button>
+                </div>
               </td>
             </tr>
             <tr v-if="!sources.length">
@@ -224,5 +275,34 @@ onMounted(load)
         </p>
       </section>
     </template>
+
+    <!-- 登录弹窗 -->
+    <div
+      v-if="loginTarget"
+      class="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      @click.self="loginTarget = null"
+    >
+      <div class="card w-full max-w-sm p-5">
+        <h3 class="h-sec mb-1">登录「{{ loginTarget.name }}」</h3>
+        <p class="mb-4 text-[12.5px] leading-relaxed text-faint">
+          账号密码存在服务端，加载书源时传给浏览器里的 Worker 换 token。公开站点上访客能从接口里看到账号。
+        </p>
+
+        <div class="space-y-3">
+          <input v-model="account" class="inp w-full" placeholder="账号或邮箱" autocomplete="off" />
+          <input v-model="password" type="password" class="inp w-full" placeholder="密码" autocomplete="off" />
+        </div>
+
+        <div class="mt-5 flex flex-wrap justify-end gap-2">
+          <button v-if="loginTarget.account" class="btn btn-ghost text-err" :disabled="saving" @click="logout">
+            退出登录
+          </button>
+          <button class="btn btn-ghost" :disabled="saving" @click="loginTarget = null">取消</button>
+          <button class="btn" :disabled="saving || !account.trim() || !password" @click="saveLogin">
+            <Loader2 v-if="saving" class="size-4 animate-spin" />保存
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

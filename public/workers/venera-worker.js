@@ -589,6 +589,17 @@ self.onmessage = async (e) => {
         try {
           const inst = loadSource(s.key, s.script)
           if (inst.init) await inst.init()
+
+          // 配了账号就登录换 token。登录失败不拦书源加载，
+          // 只是要登录才有的内容看不到，源本身还能用。
+          if (s.account && s.password && typeof inst.account?.login === 'function') {
+            try {
+              await inst.account.login(s.account, s.password)
+            } catch (e) {
+              console.warn('书源登录失败：' + s.key, e)
+            }
+          }
+
           loaded.push({ key: inst.key, name: inst.name || s.name, version: inst.version || '' })
         } catch (err) {
           failed.push({ key: s.key, error: String(err?.message ?? err) })

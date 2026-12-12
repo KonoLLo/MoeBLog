@@ -1,0 +1,180 @@
+class Bika extends ComicSource {
+  name = "哔咔漫画"
+  key = "bika"
+  version = "1.0.0"
+  minAppVersion = "1.6.0"
+  url = ""
+
+  static API_KEY = "C69BAF41DA5ABD1FFEDC6D200DC13B76"
+  static HASH_KEY = "~d}$Q7$eIni=V)9\\RK/P.RM4;Co[7z@"
+  static BASE = "https://picaapi.part26.sbs"
+  static APP_VERSION = "2.2.1.2.3.4"
+
+  get uuid() {
+    let u = this.loadData("_uuid")
+    if (!u) {
+      u = createUuid()
+      this.saveData("_uuid", u)
+    }
+    return u
+  }
+
+  /** 签名只认路径，不带查询参数 */
+  async request(fullPath, method = "GET", body = null) {
+    const path = fullPath.split("?")[0]
+    const time = Date.now().toString()
+    const nonce = createUuid()
+    const raw = (path + time + nonce + method + Bika.API_KEY).toLowerCase()
+    const signature = await Convert.hmacString(Convert.encodeUtf8(Bika.HASH_KEY), Convert.encodeUtf8(raw), "sha256")
+
+    const headers = {
+      "api-key": Bika.API_KEY,
+      accept: "application/vnd.picacomic.com.v1+json",
+      "app-channel": "1",
+      "app-version": Bika.APP_VERSION,
+      "app-uuid": this.uuid,
+      "app-platform": "android",
+      "app-build-version": "45",
+      time: time,
+      nonce: nonce,
+      signature: signature,
+      "user-agent": "okhttp/3.8.1",
+    }
+    const token = this.loadData("token")
+    if (token) headers.authorization = token
+    if (body) headers["content-type"] = "application/json"
+
+    const res =
+      method === "POST"
+        ? await Network.post(Bika.BASE + fullPath, headers, body ? JSON.stringify(body) : "")
+        : await Network.get(Bika.BASE + fullPath, headers)
+    if (res.status !== 200) throw `Invalid status code: ${res.status}`
+
+    const json = JSON.parse(res.body)
+    if (json.code !== 200) throw json.message || `code ${json.code}`
+    return json.data
+  }
+
+  static imageUrl(m) {
+    if (!m || !m.fileServer || !m.path) return ""
+    return `${m.fileServer}/static/${m.path}`
+  }
+
+  static parseComic(c) {
+    return {
+      id: c._id,
+      title: c.title,
+      subTitle: c.author || "",
+      cover: Bika.imageUrl(c.thumb),
+      tags: c.categories || [],
+      description: c.description || "",
+    }
+  }
+
+  account = {
+    login: async (email, password) => {
+      const data = await this.request("/auth/sign-in", "POST", { email, password })
+      this.saveData("token", data.token)
+      return "ok"
+    },
+    logout: () => {
+      this.deleteData("token")
+    },
+    registerWebsite: "https://www.picacomic.com",
+  }
+
+  explore = [
+    {
+      title: "最近更新",
+      type: "multiPageComicList",
+      load: async (page) => {
+        const data = await this.request(`/comics?page=${page}&c=${encodeURIComponent("连载中")}&s=ua`)
+        return { comics: data.comics.docs.map(Bika.parseComic), maxPage: data.comics.pages }
+      },
+    },
+    {
+      title: "24 小时榜",
+      type: "multiPageComicList",
+      load: async (page) => {
+        const data = await this.request(`/comics/leaderboard/H24/VC?page=${page}`)
+        return { comics: (data.comics || []).map(Bika.parseComic), maxPage: 1 }
+      },
+    },
+  ]
+
+  static CATEGORIES = [
+    "", "连载中", "已完结", "少年", "少女", "青年", "BL", "GL",
+    "奇幻", "冒险", "搞笑", "校园", "科幻", "魔法", "治愈", "热血",
+    "恋爱", "悬疑", "恐怖", "推理",
+  ]
+
+  category = {
+    title: "哔咔漫画",
+    parts: [
+      {
+        name: "分类",
+        type: "fixed",
+        itemType: "category",
+        categories: Bika.CATEGORIES.map((c) => c || "全部"),
+        categoryParams: Bika.CATEGORIES,
+      },
+    ],
+  }
+
+  categoryComics = {
+    load: async (category, param, options, page) => {
+      const sort = options[0] || "ua"
+      const data = await this.request(`/comics?page=${page}&c=${encodeURIComponent(param)}&s=${sort}`)
+      return { comics: data.comics.docs.map(Bika.parseComic), maxPage: data.comics.pages }
+    },
+  }
+
+  search = {
+    load: async (keyword, options, page) => {
+      const data = await this.request(`/comics/search?q=${encodeURIComponent(keyword)}&page=${page}`)
+      return { comics: data.comics.docs.map(Bika.parseComic), maxPage: data.comics.pages }
+    },
+  }
+
+  comic = {
+    loadInfo: async (id) => {
+      const c = await this.request(`/comics/${id}`)
+
+      // 章节可能分页，全部取回来；id 用 order，loadEp 靠它定位
+      const chapters = new Map()
+      let page = 1
+      let pages = 1
+      do {
+        const eps = await this.request(`/comics/${id}/eps?page=${page}`)
+        for (const e of eps.eps.docs) chapters.set(String(e.order), e.title)
+        pages = eps.eps.pages || 1
+        page++
+      } while (page <= pages)
+
+      return {
+        title: c.title,
+        cover: Bika.imageUrl(c.thumb),
+        description: c.description || "",
+        tags: {
+          作者: [c.author || ""],
+          分类: c.categories || [],
+          状态: [c.finished ? "已完结" : "连载中"],
+        },
+        chapters: chapters,
+      }
+    },
+
+    loadEp: async (comicId, epId) => {
+      const images = []
+      let page = 1
+      let pages = 1
+      do {
+        const data = await this.request(`/comics/${comicId}/order/${epId}/pages?page=${page}`)
+        for (const p of data.pages.docs) images.push(Bika.imageUrl(p.media))
+        pages = data.pages.pages || 1
+        page++
+      } while (page <= pages)
+      return { images: images }
+    },
+  }
+}

@@ -199,9 +199,32 @@ const STATEMENTS: string[] = [
 ]
 
 let ready = false
+let columnsReady = false
+
+/**
+ * 给已经建好的表补列。CREATE TABLE IF NOT EXISTS 不会动老表，
+ * 一键部署出来的站点升级后也拿不到新字段，所以单独跑一遍，列已存在就跳过。
+ */
+const COLUMN_MIGRATIONS: string[] = [
+  `ALTER TABLE comic_sources ADD COLUMN account TEXT`,
+  `ALTER TABLE comic_sources ADD COLUMN password TEXT`,
+]
+
+async function ensureColumns(db: D1Database): Promise<void> {
+  if (columnsReady) return
+  for (const sql of COLUMN_MIGRATIONS) {
+    try {
+      await db.prepare(sql).run()
+    } catch {
+      // 列已存在
+    }
+  }
+  columnsReady = true
+}
 
 /** 站点第一次被访问时把表补齐。已建好就直接返回，每个实例只查一次 */
 export async function ensureSchema(db: D1Database): Promise<void> {
+  await ensureColumns(db)
   if (ready) return
 
   const exists = await db
