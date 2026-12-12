@@ -121,7 +121,9 @@ const Convert = {
     return crypto.subtle.sign('HMAC', k, toBuf(value))
   },
   async hmacString(key, value, hash) {
-    return bufToB64(await Convert.hmac(key, value, hash))
+    // Venera 里 hmacString 返回十六进制，拷贝漫画的 x-auth-signature 靠它
+    const sig = await Convert.hmac(key, value, hash)
+    return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
   },
   async decryptAesCbc(value, key, iv) {
     const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-CBC' }, false, ['decrypt'])
@@ -272,18 +274,27 @@ async function fetchKey(url, referer) {
 let currentReferer = ''
 
 async function netFetch(method, url, headers = {}, data) {
-  const key = await fetchKey(url, headers?.Referer || headers?.referer || currentReferer)
-  const init = { method: 'GET' }
+  const referer = headers?.Referer || headers?.referer || currentReferer
+  const key = await fetchKey(url, referer)
+
+  const isPost = String(method).toUpperCase() === 'POST'
+  const init = { method: isPost ? 'POST' : 'GET' }
+  if (isPost && data != null) init.body = typeof data === 'string' ? data : JSON.stringify(data)
+
+  // 书源的签名头（x-auth-signature、api-key 之类）要原样带到源站，
+  // 走 x-proxy-* 前缀传给代理，由代理白名单校验后还原。
+  // 有些书源的头是异步算出来的（签名），值可能还是 Promise，得等出来再转字符串。
+  const forward = {}
+  for (const [k, v] of Object.entries(headers || {})) {
+    if (/^referer$/i.test(k)) continue
+    forward[`x-proxy-${k.toLowerCase()}`] = String(await v)
+  }
+  if (Object.keys(forward).length) init.headers = forward
+
   const res = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
 
   const outHeaders = {}
   res.headers.forEach((v, k) => (outHeaders[k] = v))
-
-  if (method !== 'GET') {
-    // 转发端点只实现 GET；需要 POST 的书源会拿到页面而不是提交结果
-    // 这是已知限制：绝大多数漫画站用 GET 就够
-  }
-
   return { status: res.status, headers: outHeaders, res }
 }
 
@@ -378,7 +389,12 @@ class ComicSource {
   url = ''
 
   loadSetting(key, defaultValue) {
-    return store.setting.has(key) ? store.setting.get(key) : (defaultValue ?? null)
+    if (store.setting.has(key)) return store.setting.get(key)
+    if (defaultValue !== undefined) return defaultValue
+    // 书源声明的默认值；也有书源运行时会直接把这个字段改成实际值
+    const s = this.settings?.[key]
+    if (s === undefined || s === null) return null
+    return typeof s === 'object' ? (s.default ?? null) : s
   }
   saveSetting(key, value) {
     store.setting.set(key, value)
@@ -438,6 +454,27 @@ class ComicSource {
 /* ---------------- 书源加载与调用 ---------------- */
 const sources = new Map()
 
+/** 少数书源读 APP.version 判断能不能用多分组章节，版本给够就行 */
+const APP = { version: '1.6.0' }
+
+/**
+ * 书源里直接调的全局 fetch。返回值要长得像 Response——
+ * 有书源拿它 res.text() / res.json()，给个裸对象会直接抛错。
+ */
+async function globalFetch(url, init) {
+  const r = await Network.fetchBytes(init?.method || 'GET', url, init?.headers, init?.body)
+  const buf = r.body
+  const text = () => new TextDecoder('utf-8').decode(buf)
+  return {
+    status: r.status,
+    ok: r.status >= 200 && r.status < 300,
+    headers: r.headers,
+    text,
+    json: async () => JSON.parse(await text()),
+    arrayBuffer: async () => buf,
+  }
+}
+
 function loadSource(key, script) {
   const m = script.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource/)
   if (!m) throw new Error('脚本里没找到继承 ComicSource 的类')
@@ -445,14 +482,14 @@ function loadSource(key, script) {
   const factory = new Function(
     'ComicSource', 'Comic', 'ComicDetails', 'Chapter', 'Cookie',
     'Network', 'HtmlDocument', 'HtmlElement', 'Convert', 'UI',
-    'createUuid', 'randomInt', 'randomDouble', 'console', 'fetch',
+    'createUuid', 'randomInt', 'randomDouble', 'console', 'fetch', 'APP',
     `${script}\n;return ${m[1]}`,
   )
 
   const Ctor = factory(
     ComicSource, Comic, ComicDetails, Chapter, Cookie,
     Network, HtmlDocument, HtmlElement, Convert, UI,
-    createUuid, randomInt, randomDouble, console, (u, i) => Network.fetchBytes('GET', u, i?.headers),
+    createUuid, randomInt, randomDouble, console, globalFetch, APP,
   )
 
   const inst = new Ctor()
@@ -503,6 +540,31 @@ function chaptersToEpisodes(chapters) {
 
 /** 详情要请求一次网页，详情和章节又是分开调的，缓存一下免得请求两遍 */
 const infoCache = new Map()
+
+/**
+ * optionList 的选项写成「值-显示名」，* 开头表示默认选中。
+ * load 收到的是值本身（空值写成 -显示名），不是整串。
+ * showWhen / notShowWhen 按当前分类过滤——Venera 传的是过滤后的紧凑数组，
+ * 不适用的项直接不出现，位置对不上的话书源会拼错参数。
+ */
+function defaultOptions(optionList, category) {
+  const out = []
+  for (const o of optionList || []) {
+    if (category) {
+      if (Array.isArray(o?.showWhen) && !o.showWhen.includes(category)) continue
+      if (Array.isArray(o?.notShowWhen) && o.notShowWhen.includes(category)) continue
+    }
+    const first = (o?.options || [])[0]
+    if (first == null) {
+      out.push('')
+      continue
+    }
+    const s = String(first).replace(/^\*/, '')
+    const i = s.indexOf('-')
+    out.push(i < 0 ? s : s.slice(0, i))
+  }
+  return out
+}
 
 async function loadInfo(src, sourceKey, comicId) {
   const ck = `${sourceKey}|${comicId}`
@@ -630,7 +692,7 @@ self.onmessage = async (e) => {
         const fn = typeof raw === 'function' ? raw : raw?.load
         if (typeof fn !== 'function') throw new Error('书源没有实现分类加载')
         if (msg.referer !== undefined) currentReferer = msg.referer
-        const out = await fn.call(src, category, param, [], page ?? 1)
+        const out = await fn.call(src, category, param, defaultOptions(raw?.optionList, category), page ?? 1)
         self.postMessage({ id: msg.id, ok: true, result: out ?? null })
         return
       }

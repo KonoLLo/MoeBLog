@@ -68,6 +68,39 @@ function sameHost(target: URL, base: URL): boolean {
   return target.host === base.host
 }
 
+/**
+ * 允许书源透传给源站的请求头。
+ * 有些站要签名（x-auth-signature）、设备信息（deviceinfo）或 API key，
+ * 不放行的话书源只能拿到未授权的响应。
+ */
+const FORWARDABLE = new Set([
+  'accept',
+  'content-type',
+  'user-agent',
+  'authorization',
+  'api-key',
+  'signature',
+  'time',
+  'nonce',
+  'x-auth-timestamp',
+  'x-auth-signature',
+  'source',
+  'device',
+  'deviceinfo',
+  'pseudoid',
+  'dt',
+  'platform',
+  'version',
+  'region',
+  'umstring',
+  'referer',
+  'app-channel',
+  'app-version',
+  'app-uuid',
+  'app-platform',
+  'app-build-version',
+])
+
 export async function handleFetch(c: Context<Env>) {
   const key = c.req.query('k') ?? ''
   const raw = c.req.query('u') ?? ''
@@ -91,14 +124,26 @@ export async function handleFetch(c: Context<Env>) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
 
+  const method = c.req.method === 'POST' ? 'POST' : 'GET'
+
   const headers = new Headers()
   headers.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36')
   headers.set('Accept', '*/*')
   if (parsed.referer) headers.set('Referer', parsed.referer)
 
+  // 书源自己的头走 x-proxy-* 前缀进来，校验后还原成真实头名
+  for (const [k, v] of Object.entries(c.req.header())) {
+    const m = k.match(/^x-proxy-(.+)$/i)
+    if (!m || !FORWARDABLE.has(m[1].toLowerCase())) continue
+    headers.set(m[1].toLowerCase(), v)
+  }
+
+  // 登录之类要 POST，请求体原样转给源站
+  const reqBody = method === 'POST' ? await c.req.text() : undefined
+
   let upstream: Response
   try {
-    upstream = await fetch(target.toString(), { headers, redirect: 'follow' })
+    upstream = await fetch(target.toString(), { method, headers, body: reqBody, redirect: 'follow' })
   } catch {
     return c.json({ error: '源站连不上' }, 502)
   }
