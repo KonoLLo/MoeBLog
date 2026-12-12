@@ -108,6 +108,13 @@ class Bika extends ComicSource {
 
   account = {
     login: async (email, password) => {
+      // 登录接口被限流（429）时走这条路：账号栏填 token，密码栏粘 token 本身。
+      // token 可以在 PicaWeb 的开发者工具里，从任意 picaapi 请求的 authorization 头拿到。
+      if (email === "token") {
+        this.saveData("token", password)
+        return "ok"
+      }
+
       const data = await this.request("/auth/sign-in", "POST", { email, password })
       this.saveData("token", data.token)
       return "ok"
