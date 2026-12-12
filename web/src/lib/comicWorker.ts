@@ -59,7 +59,12 @@ function send<T>(msg: Record<string, unknown>): Promise<T> {
 }
 
 export async function loadSources(sources: WorkerSource[]) {
-  const res = await send<{ loaded: LoadedSource[]; failed: { key: string; error: string }[] }>({
+  const res = await send<{
+    loaded: LoadedSource[]
+    failed: { key: string; error: string }[]
+    /** 配了账号但登录失败的书源，界面上要提示，不然只会看到空白 */
+    loginErrors?: { key: string; error: string }[]
+  }>({
     cmd: 'load',
     sources,
   })

@@ -585,18 +585,19 @@ self.onmessage = async (e) => {
     if (msg.cmd === 'load') {
       const loaded = []
       const failed = []
+      const loginErrors = []
       for (const s of msg.sources) {
         try {
           const inst = loadSource(s.key, s.script)
           if (inst.init) await inst.init()
 
           // 配了账号就登录换 token。登录失败不拦书源加载，
-          // 只是要登录才有的内容看不到，源本身还能用。
+          // 只是要登录才有的内容看不到；失败原因要带出去，不然界面上看不出为什么空白。
           if (s.account && s.password && typeof inst.account?.login === 'function') {
             try {
               await inst.account.login(s.account, s.password)
             } catch (e) {
-              console.warn('书源登录失败：' + s.key, e)
+              loginErrors.push({ key: s.key, error: String(e?.message ?? e) })
             }
           }
 
@@ -605,7 +606,7 @@ self.onmessage = async (e) => {
           failed.push({ key: s.key, error: String(err?.message ?? err) })
         }
       }
-      self.postMessage({ id: msg.id, ok: true, loaded, failed })
+      self.postMessage({ id: msg.id, ok: true, loaded, failed, loginErrors })
       return
     }
 

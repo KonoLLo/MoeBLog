@@ -266,6 +266,10 @@ async function boot() {
     )
     sources.value = res.loaded || []
     if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
+    if (res.loginErrors?.length) {
+      const names = res.loginErrors.map((e) => `${e.key}：${e.error}`).join('；')
+      toast(`书源登录失败，${names}`, 'err')
+    }
 
   } catch (e) {
     err.value = e instanceof Error ? e.message : '书源加载失败'
