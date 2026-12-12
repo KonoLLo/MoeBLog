@@ -89,10 +89,101 @@ function jsonPath(obj: any, path: string): any {
   return cur ?? ''
 }
 
+/* ---------- 「阅读」的简写选择器 ----------
+   形如 class.名.序号@tag.名.序号@属性，路径用 @ 串起来，最后一段是属性。
+   例：class.newbox.0@tag.ul.0@tag.li   tag.a.0@href
+   && 表示依次尝试，取第一个有值的。 */
+
+const READ_ATTRS = new Set(['text', 'html', 'ownText', 'href', 'src', 'title', 'alt', 'id', 'class', 'value'])
+
+const isReadRule = (r: string) => /^(class|tag|id|children)\./.test(r)
+
+/** JS 规则要在沙箱里跑，这里不支持，直接当没有 */
+const isJsRule = (r: string) => r.startsWith('<js>') || r.startsWith('@js:') || r.includes('<js>')
+
+function selectOne(el: any, seg: string): any {
+  const [kind, name, idxRaw] = seg.split('.')
+  const idx = idxRaw !== undefined ? Number(idxRaw) : 0
+
+  let list: any[] = []
+  if (kind === 'class') list = [...el.getElementsByClassName(name)]
+  else if (kind === 'tag') list = [...el.getElementsByTagName(name)]
+  else if (kind === 'id') {
+    const found = el.querySelector(`[id="${name}"]`)
+    list = found ? [found] : []
+  } else if (kind === 'children') list = [...el.children]
+  else return null
+
+  return list[idx] ?? null
+}
+
+function walk(el: any, path: string[]): any {
+  let cur = el
+  for (const seg of path) {
+    if (!cur) return null
+    cur = selectOne(cur, seg)
+  }
+  return cur
+}
+
+function splitRead(rule: string): { path: string[]; attr: string } {
+  const segs = rule.split('@').map((s) => s.trim()).filter(Boolean)
+  const last = segs[segs.length - 1] ?? ''
+  const isAttr = READ_ATTRS.has(last) || last.startsWith('data-')
+  return isAttr ? { path: segs.slice(0, -1), attr: last } : { path: segs, attr: 'text' }
+}
+
+function pickRead(root: any, rule: string, baseUrl: string): string {
+  for (const one of rule.split('&&')) {
+    const { path, attr } = splitRead(one.trim())
+    const el = walk(root, path)
+    if (!el) continue
+
+    let v = ''
+    if (attr === 'text') v = el.textContent
+    else if (attr === 'html') v = el.innerHTML
+    else if (attr === 'ownText')
+      v = [...el.childNodes]
+        .filter((n: Node) => n.nodeType === 3)
+        .map((n: Node) => n.textContent)
+        .join('')
+    else v = el.getAttribute(attr) ?? ''
+
+    v = String(v).trim()
+    if (!v) continue
+    if (attr === 'href' || attr === 'src') v = abs(v, baseUrl)
+    return v
+  }
+  return ''
+}
+
+/** 列表规则：路径最后一段取全部匹配元素，前面的段逐级定位 */
+function pickListRead(root: any, rule: string): any[] {
+  for (const one of rule.split('&&')) {
+    const { path } = splitRead(one.trim())
+    if (!path.length) continue
+
+    const last = path[path.length - 1]
+    const parent = walk(root, path.slice(0, -1)) ?? root
+    const [kind, name] = last.split('.')
+
+    let list: any[] = []
+    if (kind === 'class') list = [...parent.getElementsByClassName(name)]
+    else if (kind === 'tag') list = [...parent.getElementsByTagName(name)]
+    else if (kind === 'children') list = [...parent.children]
+
+    if (list.length) return list
+  }
+  return []
+}
+
 /** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等 */
 function pick(root: any, rule: string | undefined, baseUrl: string): string {
   if (!rule) return ''
   const r = String(rule).trim()
+
+  if (isJsRule(r)) return ''
+  if (isReadRule(r)) return pickRead(root, r, baseUrl)
 
   if (r.startsWith('$.') || r.startsWith('$[')) {
     const v = jsonPath(root, r)
@@ -125,11 +216,21 @@ function pick(root: any, rule: string | undefined, baseUrl: string): string {
 function pickList(root: any, rule: string | undefined, _baseUrl: string): any[] {
   if (!rule) return []
   const r = String(rule).trim()
+
+  if (isJsRule(r)) return []
+  if (isReadRule(r)) return pickListRead(root, r)
+
   if (r.startsWith('$.') || r.startsWith('$[')) {
     const v = jsonPath(root, r)
     return Array.isArray(v) ? v : []
   }
-  return [...root.querySelectorAll(r)]
+
+  // 有些书源写的不是合法 CSS 选择器，抛错就当没有
+  try {
+    return [...root.querySelectorAll(r)]
+  } catch {
+    return []
+  }
 }
 
 /** ##正则##替换 形式的净化规则 */
@@ -191,6 +292,7 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
   let urlTpl = rs.url || src.searchUrl || ''
   if (!urlTpl && re.url && HAS_KEY_SLOT.test(re.url)) urlTpl = re.url
   if (!urlTpl) throw new Error('这个书源没有配置搜索地址')
+  if (isJsRule(urlTpl)) throw new Error('这个书源的搜索地址用了 JS 规则，暂不支持')
 
   // 规则同理：搜索规则优先，缺的字段用发现规则补
   const bookList = rs.bookList || re.bookList

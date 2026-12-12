@@ -19,7 +19,6 @@ while [ $# -gt 0 ]; do
     --token) TOKEN="$2"; shift 2 ;;
     --interval) INTERVAL="$2"; shift 2 ;;
     --once) ONCE=1; shift ;;
-    --install) shift ;;
     *) echo "未知参数：$1"; exit 1 ;;
   esac
 done
@@ -32,7 +31,7 @@ URL="${URL%/}"
 
 # ---------- 采集 ----------
 
-# CPU：读两次 /proc/stat 求差，1 秒间隔
+# CPU：读两次 /proc/stat 求差，间隔 1 秒
 cpu_usage() {
   local a b
   a=$(awk '/^cpu /{print $2,$3,$4,$5,$6,$7,$8}' /proc/stat)
@@ -73,7 +72,7 @@ net_total() {
   }' /proc/net/dev
 }
 
-# 网络速率：两次采样求差，1 秒间隔
+# 网络速率：两次采样求差，间隔 1 秒
 net_rate() {
   local a b
   a=$(net_total); sleep 1; b=$(net_total)
@@ -85,7 +84,7 @@ net_rate() {
 }
 
 report() {
-  local cpu mem disk net load uptime
+  local cpu mem disk net load uptime payload
   cpu=$(cpu_usage)
   read -r mem_used mem_total swap_used swap_total <<<"$(mem_info)"
   read -r disk_used disk_total <<<"$(disk_info)"
@@ -93,7 +92,6 @@ report() {
   load=$(cat /proc/loadavg)
   uptime=$(awk '{print int($1)}' /proc/uptime)
 
-  local payload
   payload=$(awk -v cpu="$cpu" -v load="$load" -v mu="$mem_used" -v mt="$mem_total" \
                 -v su="$swap_used" -v st="$swap_total" -v du="$disk_used" -v dt="$disk_total" \
                 -v ni="$net_in" -v no="$net_out" -v up="$uptime" 'BEGIN {
@@ -116,22 +114,19 @@ if [ "$ONCE" = 1 ]; then
   exit 0
 fi
 
-# 装成 systemd 服务：开机自启，挂了自动重启
+# 有 root 且有 systemd：装成服务，开机自启，挂了自动重启
 if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1; then
-  SELF=$(mktemp /tmp/moehub-agent.XXXXXX.sh)
-  cat >"$SELF" <<EOF
-#!/usr/bin/env bash
-URL="$URL"
-TOKEN="$TOKEN"
-INTERVAL=$INTERVAL
-$(sed -n '/^# ---------- 采集/,/^# ---------- 运行/p' "$0" | sed '$d')
-while true; do
-  report || true
-  sleep "\$INTERVAL"
-done
-EOF
-  chmod +x "$SELF"
-  mv "$SELF" /usr/local/bin/moehub-agent
+  # 用 declare -f 把采集函数原样写进新文件。
+  # 不能靠 $0 读回脚本本身：curl | bash 时 $0 是 bash，不是脚本文件，读不到内容。
+  {
+    echo '#!/usr/bin/env bash'
+    echo "URL='$URL'"
+    echo "TOKEN='$TOKEN'"
+    echo "INTERVAL=$INTERVAL"
+    declare -f cpu_usage mem_info disk_info net_total net_rate report
+    echo 'while true; do report || true; sleep "$INTERVAL"; done'
+  } >/usr/local/bin/moehub-agent
+  chmod +x /usr/local/bin/moehub-agent
 
   cat >/etc/systemd/system/moehub-agent.service <<'EOF'
 [Unit]
@@ -150,8 +145,10 @@ EOF
 
   systemctl daemon-reload
   systemctl enable --now moehub-agent >/dev/null 2>&1 || true
+
   echo "已装成 systemd 服务（moehub-agent），开机自启。"
-  echo "查看状态：systemctl status moehub-agent"
+  echo "看状态：systemctl status moehub-agent"
+  echo "看日志：journalctl -u moehub-agent -f"
   exit 0
 fi
 

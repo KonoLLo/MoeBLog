@@ -46,12 +46,13 @@ meta.get('/cover-list', async (c) => {
   return c.json({ urls: urls.slice(0, 24) })
 })
 
-/** 前台要用的公开配置：音乐、看板娘。不含任何密钥。走 KV 缓存 10 分钟。 */
+/** 前台要用的公开配置：站点信息、个人资料、音乐、看板娘。不含任何密钥。走 KV 缓存 10 分钟。 */
 meta.get('/site-config', async (c) => {
   const cfg = await cached<Record<string, string>>(c.env, 'site-config', 600, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT key, value FROM site_config
-       WHERE key IN ('site_name','site_slogan','music_server','music_type','music_id','music_fixed','music_autoplay','live2d_enabled','live2d_model')`,
+       WHERE key IN ('site_name','site_slogan','music_server','music_type','music_id','music_fixed','music_autoplay','live2d_enabled','live2d_model',
+                     'profile_name','profile_bio','avatar_url','social_qq','social_bilibili','social_github','social_twitter','social_email')`,
     ).all<{ key: string; value: string }>()
 
     const o: Record<string, string> = {}
