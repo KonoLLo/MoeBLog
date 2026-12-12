@@ -476,12 +476,15 @@ function normalizeExplore(out) {
  * 有分组的会再套一层 { 分组名: { 章节id: 标题 } }。
  */
 function chaptersToEpisodes(chapters) {
-  if (!chapters || typeof chapters !== 'object') return []
+  if (!chapters) return []
+  // 有的书源给的是 Map，Object.entries 取不到
+  const entries = chapters instanceof Map ? [...chapters.entries()] : Object.entries(chapters)
   const out = []
-  for (const [k, v] of Object.entries(chapters)) {
+  for (const [k, v] of entries) {
     if (typeof v === 'string') out.push({ id: k, title: v })
     else if (v && typeof v === 'object') {
-      for (const [id, title] of Object.entries(v)) out.push({ id, title: String(title), group: k })
+      const sub = v instanceof Map ? [...v.entries()] : Object.entries(v)
+      for (const [id, title] of sub) out.push({ id, title: String(title), group: k })
     }
   }
   return out
