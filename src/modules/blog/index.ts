@@ -29,7 +29,9 @@ blog.get('/posts', async (c) => {
 
   const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
   // content_head 只截正文开头：列表页要拿它找封面图，整篇正文没必要传
-  const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC LIMIT ? OFFSET ?`
+  const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head,
+         (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.approved = 1) AS comment_count
+   FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC LIMIT ? OFFSET ?`
 
   const [countRow, list] = await Promise.all([
     c.env.DB.prepare(countSql).bind(...binds).first<{ n: number }>(),

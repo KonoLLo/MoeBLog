@@ -53,6 +53,9 @@
 
   /* ---- 阴影（带色相，不是纯黑）---- */
   --sh-1: 0 1px 2px oklch(40% 0.08 var(--hue) / .06), 0 6px 18px oklch(40% 0.08 var(--hue) / .07);
+  /* 卡片基座：参考 KLein'Blog（Halo Ethereal）的 0 2px 18px / .14 单层柔影 */
+  --sh-card: 0 2px 18px oklch(45% 0.07 var(--hue) / .14);
+  --sh-card-h: 0 6px 26px oklch(45% 0.07 var(--hue) / .2);
   --sh-2: 0 2px 4px oklch(40% 0.08 var(--hue) / .07), 0 16px 38px oklch(40% 0.08 var(--hue) / .13);
   --sh-3: 0 4px 10px oklch(40% 0.08 var(--hue) / .09), 0 30px 70px oklch(40% 0.08 var(--hue) / .2);
   --glow: 0 0 0 4px color-mix(in oklch, var(--primary) 16%, transparent);
@@ -93,6 +96,8 @@ html[data-theme="dark"] {
   --ok-soft: oklch(28% 0.06 155);
   --warn-soft: oklch(31% 0.07 75);
 
+  --sh-card: 0 2px 18px oklch(8% 0.03 var(--hue) / .46);
+  --sh-card-h: 0 6px 26px oklch(8% 0.03 var(--hue) / .56);
   --sh-1: 0 1px 2px oklch(8% 0.03 var(--hue) / .4), 0 6px 18px oklch(8% 0.03 var(--hue) / .34);
   --sh-2: 0 2px 4px oklch(8% 0.03 var(--hue) / .42), 0 16px 38px oklch(8% 0.03 var(--hue) / .46);
   --sh-3: 0 4px 10px oklch(8% 0.03 var(--hue) / .5), 0 30px 70px oklch(8% 0.03 var(--hue) / .6);
@@ -236,15 +241,15 @@ html[data-theme="dark"] {
   /* ---- 卡片：贴纸感——实色底、主题色细描边、底部一条实色厚度 ---- */
   .card {
     background: var(--surface);
-    border: 2px solid color-mix(in oklch, var(--primary) 20%, var(--surface));
-    border-radius: var(--r-l);
-    box-shadow: 0 2px 0 color-mix(in oklch, var(--primary) 16%, transparent), var(--sh-1);
+    border: 1px solid color-mix(in oklch, var(--line) 70%, transparent);
+    border-radius: 16px;
+    box-shadow: var(--sh-card);
     transition: box-shadow var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out),
       transform var(--dur) var(--ease-out);
   }
   .card-hover:hover {
-    border-color: var(--primary);
-    box-shadow: 0 3px 0 color-mix(in oklch, var(--primary) 22%, transparent), var(--sh-2);
+    border-color: color-mix(in oklch, var(--primary) 40%, transparent);
+    box-shadow: var(--sh-card-h);
     transform: translateY(-3px);
   }
 

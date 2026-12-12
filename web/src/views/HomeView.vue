@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { BookOpen, Calendar, Eye, Hash, Pin } from 'lucide-vue-next'
+import { BookOpen, Calendar, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtCount, fmtDate } from '@/lib/format'
 import Pager from '@/components/Pager.vue'
@@ -16,6 +16,7 @@ interface Post {
   tags: string[]
   pinned: boolean
   views: number
+  comments: number
   cover: string | null
   createdAt: number
 }
@@ -91,7 +92,7 @@ onMounted(load)
               </RouterLink>
             </div>
 
-            <p v-if="p.excerpt" class="mt-2.5 line-clamp-2 text-[14.5px] leading-relaxed text-dim">
+            <p v-if="p.excerpt" class="mt-2.5 line-clamp-2 text-[16px] leading-[26px] text-dim">
               {{ p.excerpt }}
             </p>
 
@@ -99,6 +100,8 @@ onMounted(load)
               <span class="inline-flex items-center gap-1.5"><Calendar class="size-3.5" />{{ fmtDate(p.createdAt) }}</span>
               <i></i>
               <span class="inline-flex items-center gap-1.5"><Eye class="size-3.5" />{{ fmtCount(p.views) }}</span>
+              <i></i>
+              <span class="inline-flex items-center gap-1.5"><MessageSquare class="size-3.5" />{{ fmtCount(p.comments) }}</span>
             </div>
           </div>
 
@@ -152,24 +155,26 @@ onMounted(load)
   }
 }
 
-/* 文章卡片：左文右图，封面高度跟着文字区走 */
+/* 文章卡片：左文右图。尺寸照 KLein'Blog 的 Ethereal 主题：
+   内边距 28/8/24/36，封面 348×186 圆角 12，标题 30px/700 */
 .post {
   display: flex;
   gap: 26px;
-  padding: 22px 26px;
+  padding: 28px 12px 24px 36px;
   transition: transform 0.28s var(--ease-out), box-shadow 0.28s var(--ease-out), border-color 0.2s ease;
 }
 .post:hover {
   transform: translateY(-3px);
-  border-color: var(--primary);
+  border-color: color-mix(in oklch, var(--primary) 45%, transparent);
 }
 
 .post-cover {
   flex: none;
-  width: 260px;
-  align-self: stretch;
+  width: 348px;
+  height: 186px;
+  align-self: center;
   overflow: hidden;
-  border-radius: var(--r);
+  border-radius: 12px;
   background: var(--surface-3);
 }
 .post-cover img {
@@ -200,9 +205,9 @@ onMounted(load)
   align-items: center;
   gap: 10px;
   padding-left: 14px;
-  font-size: clamp(18px, 2vw, 22px);
-  font-weight: 800;
-  line-height: 1.4;
+  font-size: clamp(21px, 2.4vw, 30px);
+  font-weight: 700;
+  line-height: 1.3;
   letter-spacing: -0.01em;
   transition: color 0.2s ease;
 }

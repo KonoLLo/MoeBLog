@@ -5,6 +5,8 @@ export interface PostRow {
   content: string
   /** 列表查询只截正文开头，用来取封面图 */
   content_head?: string | null
+  /** 列表查询带的已通过审核评论数 */
+  comment_count?: number
   excerpt: string | null
   category: string | null
   tags: string | null
@@ -48,6 +50,7 @@ export function shapePost(row: PostRow) {
     tags: parseTags(row.tags),
     pinned: row.pinned === 1,
     views: row.views,
+    comments: row.comment_count ?? 0,
     aiSummary: row.ai_summary,
     cover: row.cover || firstImage(row.content_head),
     createdAt: row.created_at,

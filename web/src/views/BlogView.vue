@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Calendar, Eye, LayoutGrid, Pin, Rows3, Search, X } from 'lucide-vue-next'
+import { Calendar, Eye, LayoutGrid, MessageSquare, Pin, Rows3, Search, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtAgo, fmtCount } from '@/lib/format'
 import { prefs } from '@/lib/prefs'
@@ -15,6 +15,7 @@ interface Post {
   tags: string[]
   pinned: boolean
   views: number
+  comments: number
   createdAt: number
 }
 interface Meta {
@@ -188,7 +189,7 @@ loadMeta()
             <span v-if="p.category" class="font-semibold text-primary">{{ p.category }}</span>
             <span v-if="p.category">·</span>
             <span class="inline-flex items-center gap-1"><Calendar class="size-3" />{{ fmtAgo(p.createdAt) }}</span>
-            <span class="ml-auto inline-flex items-center gap-1"><Eye class="size-3" />{{ fmtCount(p.views) }}</span>
+            <span class="ml-auto inline-flex items-center gap-3"><span class="inline-flex items-center gap-1"><Eye class="size-3" />{{ fmtCount(p.views) }}</span><span class="inline-flex items-center gap-1"><MessageSquare class="size-3" />{{ fmtCount(p.comments) }}</span></span>
           </div>
 
           <h2 class="line-clamp-2 text-[17px] font-extrabold leading-snug transition-colors group-hover:text-primary">
