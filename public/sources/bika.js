@@ -7,8 +7,17 @@ class Bika extends ComicSource {
 
   static API_KEY = "C69BAF41DA5ABD1FFEDC6D200DC13B76"
   static HASH_KEY = "~d}$Q7$eIni=V)9\\RK/P.RM4;Co[7z@"
-  static BASE = "https://picaapi.part26.sbs"
   static APP_VERSION = "2.2.1.2.3.4"
+
+  /** 哔咔有一堆镜像域名，单个被限流或连不上就换下一个 */
+  static HOSTS = [
+    "picaapi.part26.sbs",
+    "picaapi.part26.art",
+    "picaapi.part26.click",
+    "picaapi.part26.help",
+    "picaapi.part26.top",
+    "picaapi.go2778.com",
+  ]
 
   get uuid() {
     let u = this.loadData("_uuid")
@@ -19,8 +28,20 @@ class Bika extends ComicSource {
     return u
   }
 
-  /** 签名只认路径，不带查询参数 */
   async request(fullPath, method = "GET", body = null) {
+    let lastError = "所有线路都不通"
+    for (const host of Bika.HOSTS) {
+      try {
+        return await this.requestHost(host, fullPath, method, body)
+      } catch (e) {
+        lastError = e
+      }
+    }
+    throw lastError
+  }
+
+  /** 签名只认路径，不带查询参数 */
+  async requestHost(host, fullPath, method = "GET", body = null) {
     const path = fullPath.split("?")[0]
     const time = Date.now().toString()
     const nonce = createUuid()
@@ -46,8 +67,8 @@ class Bika extends ComicSource {
 
     const res =
       method === "POST"
-        ? await Network.post(Bika.BASE + fullPath, headers, body ? JSON.stringify(body) : "")
-        : await Network.get(Bika.BASE + fullPath, headers)
+        ? await Network.post("https://" + host + fullPath, headers, body ? JSON.stringify(body) : "")
+        : await Network.get("https://" + host + fullPath, headers)
     if (res.status !== 200) throw `Invalid status code: ${res.status}`
 
     const json = JSON.parse(res.body)
