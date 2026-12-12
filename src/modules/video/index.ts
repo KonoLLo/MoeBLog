@@ -70,7 +70,7 @@ function groupResults(items: VideoItem[]): GroupedVideo[] {
  */
 video.get('/home', async (c) => {
   const { results: sites } = await c.env.DB.prepare(
-    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT 3`,
+    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT 6`,
   ).all<SiteRow>()
 
   if (!sites?.length) return c.json({ sections: [], sites: [] })

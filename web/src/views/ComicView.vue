@@ -4,6 +4,7 @@ import { ArrowLeft, BookOpen, Loader2, Search } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { callSource, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
+import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 
@@ -72,6 +73,40 @@ function loadRecent() {
   recent.value = Object.values(readProgress())
     .sort((a, b) => b.at - a.at)
     .slice(0, 8)
+}
+
+const explore = ref<(Comic & { sourceKey: string })[]>([])
+const ranking = ref<(Comic & { sourceKey: string })[]>([])
+const loadingHome = ref(false)
+
+/**
+ * 首页的「最近更新」和「热门榜单」。并发调各书源的 explore / loadRanking，
+ * 没实现这两个方法的书源直接跳过。
+ */
+async function loadHome() {
+  if (!sources.value.length || loadingHome.value) return
+  loadingHome.value = true
+  try {
+    const targets = sources.value.slice(0, 8)
+    const [exp, rank] = await Promise.all([
+      Promise.allSettled(targets.map((s) => callSource<{ comics: Comic[] }>(s.key, 'explore', []))),
+      Promise.allSettled(targets.map((s) => callSource<{ comics: Comic[] }>(s.key, 'loadRanking', []))),
+    ])
+
+    const collect = (settled: PromiseSettledResult<{ comics: Comic[] }>[]) => {
+      const out: (Comic & { sourceKey: string })[] = []
+      settled.forEach((r, i) => {
+        if (r.status !== 'fulfilled') return
+        for (const c of r.value?.comics ?? []) if (c.id) out.push({ ...c, sourceKey: targets[i].key })
+      })
+      return out.slice(0, 24)
+    }
+
+    explore.value = collect(exp)
+    ranking.value = collect(rank)
+  } finally {
+    loadingHome.value = false
+  }
 }
 
 async function boot() {
@@ -187,9 +222,10 @@ function backDetail() {
   images.value = []
 }
 
-onMounted(() => {
+onMounted(async () => {
   loadRecent()
-  boot()
+  await boot()
+  loadHome()
 })
 </script>
 
@@ -246,6 +282,36 @@ onMounted(() => {
         </button>
       </div>
     </section>
+
+    <!-- 最近更新 / 榜单：各书源的 explore 和 loadRanking -->
+    <div v-if="loadingHome" class="space-y-4">
+      <div class="skel h-8 w-40"></div>
+      <div class="grid grid-cols-3 gap-4 sm:grid-cols-6">
+        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+    </div>
+
+    <MediaRow v-if="explore.length" title="最近更新">
+      <MediaCard
+        v-for="c in explore"
+        :key="c.sourceKey + '-' + c.id"
+        :title="c.title || c.id"
+        :cover="c.cover"
+        :sub="c.subTitle"
+        @click="openComic(c.sourceKey, c.id)"
+      />
+    </MediaRow>
+
+    <MediaRow v-if="ranking.length" title="热门榜单">
+      <MediaCard
+        v-for="c in ranking"
+        :key="c.sourceKey + '-' + c.id"
+        :title="c.title || c.id"
+        :cover="c.cover"
+        :sub="c.subTitle"
+        @click="openComic(c.sourceKey, c.id)"
+      />
+    </MediaRow>
 
     <!-- 搜索结果 -->
     <section v-if="searched" class="card p-6">

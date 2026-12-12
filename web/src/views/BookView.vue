@@ -2,7 +2,18 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ArrowLeft, BookOpen, Loader2, Search, Settings2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
-import { content, search as searchBooks, toc as loadToc, type BookItem, type BookSource, type Chapter } from '@/lib/bookSource'
+import { toast } from '@/lib/toast'
+import {
+  content,
+  explore as exploreCategory,
+  parseExploreUrl,
+  search as searchBooks,
+  toc as loadToc,
+  type BookItem,
+  type BookSource,
+  type Chapter,
+  type ExploreCategory,
+} from '@/lib/bookSource'
 import MediaCard from '@/components/MediaCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 
@@ -35,6 +46,12 @@ const searching = ref(false)
 const err = ref('')
 
 const results = ref<(BookItem & { srcIndex: number })[]>([])
+
+const categories = ref<ExploreCategory[]>([])
+const catSource = ref<BookSource | null>(null)
+const catItems = ref<(BookItem & { srcIndex: number })[]>([])
+const curCat = ref('')
+const loadingCat = ref(false)
 const searched = ref(false)
 
 const book = ref<{ url: string; name: string } | null>(null)
@@ -111,6 +128,16 @@ async function boot() {
       }
       return { ...rule, bookSourceName: (rule as any).bookSourceName || s.name } as BookSource
     })
+
+    // 分类用第一个配了 exploreUrl 的书源。不同书源的分类体系不一样，混着列没意义
+    for (const s of sources.value) {
+      const cats = parseExploreUrl(s)
+      if (cats.length) {
+        catSource.value = s
+        categories.value = cats
+        break
+      }
+    }
   } catch (e) {
     err.value = e instanceof Error ? e.message : '书源加载失败'
   } finally {
@@ -149,6 +176,24 @@ async function search() {
   results.value = list
   if (!list.length) err.value = '这些书源都没搜到相关内容'
   searching.value = false
+}
+
+/** 分类浏览：地址用分类里给的，解析规则走那个书源的 ruleExplore */
+async function loadCategory(cat: ExploreCategory) {
+  const src = catSource.value
+  if (!src || loadingCat.value) return
+  curCat.value = cat.name
+  loadingCat.value = true
+  catItems.value = []
+  try {
+    const list = await exploreCategory(src, cat.url)
+    const idx = sources.value.indexOf(src)
+    catItems.value = list.filter((b) => b.name).map((b) => ({ ...b, srcIndex: idx }))
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
+  } finally {
+    loadingCat.value = false
+  }
 }
 
 async function openBook(idx: number, bookUrl: string, title: string) {
@@ -251,6 +296,40 @@ onMounted(() => {
           </div>
         </button>
       </div>
+    </section>
+
+    <!-- 分类浏览：用第一个配了 exploreUrl 的书源 -->
+    <section v-if="categories.length" class="card p-6">
+      <h2 class="h-sec mb-4">分类</h2>
+      <div class="flex flex-wrap gap-1.5">
+        <button
+          v-for="c in categories"
+          :key="c.name"
+          class="chip"
+          :class="{ on: curCat === c.name }"
+          @click="loadCategory(c)"
+        >
+          {{ c.name }}
+        </button>
+      </div>
+
+      <div v-if="loadingCat" class="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+      <div
+        v-else-if="catItems.length"
+        class="stagger mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6"
+      >
+        <MediaCard
+          v-for="(b, i) in catItems"
+          :key="i"
+          :title="b.name"
+          :cover="b.cover"
+          :sub="b.author"
+          @click="openBook(b.srcIndex, b.url, b.name)"
+        />
+      </div>
+      <div v-else-if="curCat" class="empty !py-8">这个分类没有内容</div>
     </section>
 
     <section v-if="searched" class="card p-6">

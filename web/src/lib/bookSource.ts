@@ -7,6 +7,8 @@ export interface BookSource {
   name?: string
   /** 旧版书源把搜索地址放在顶层，不在 ruleSearch 里 */
   searchUrl?: string
+  /** 分类列表：「分类名::地址」一行一个 */
+  exploreUrl?: string
   ruleSearch?: {
     url?: string
     bookList?: string
@@ -338,6 +340,55 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
     author: pick(el, authorRule, src.bookSourceUrl),
     url: pick(el, bookUrlRule, src.bookSourceUrl),
     cover: pick(el, coverRule, src.bookSourceUrl),
+  }))
+}
+
+export interface ExploreCategory {
+  name: string
+  url: string
+}
+
+/** 解析 exploreUrl：「分类名::地址」一行一个 */
+export function parseExploreUrl(src: BookSource): ExploreCategory[] {
+  return String(src.exploreUrl ?? '')
+    .split('\n')
+    .map((line) => {
+      const i = line.indexOf('::')
+      if (i < 0) return null
+      const name = line.slice(0, i).trim()
+      const url = line.slice(i + 2).trim()
+      return name && url ? { name, url } : null
+    })
+    .filter((x): x is ExploreCategory => x !== null)
+}
+
+/** 分类浏览：地址用分类里给的，解析规则走 ruleExplore */
+export async function explore(src: BookSource, categoryUrl: string): Promise<BookItem[]> {
+  const re = src.ruleExplore || {}
+  const url = abs(fillUrl(categoryUrl, '', 1), src.bookSourceUrl)
+  const text = await getText(url, src.bookSourceUrl)
+
+  if (looksLikeJson(text)) {
+    let data: any
+    try {
+      data = JSON.parse(text)
+    } catch {
+      throw new Error('源站返回的 JSON 解析不了')
+    }
+    return pickList(data, re.bookList, src.bookSourceUrl).map((item) => ({
+      name: String(pick(item, re.name, src.bookSourceUrl) || ''),
+      author: String(pick(item, re.author, src.bookSourceUrl) || ''),
+      url: String(pick(item, re.bookUrl, src.bookSourceUrl) || ''),
+      cover: String(pick(item, re.coverUrl, src.bookSourceUrl) || ''),
+    }))
+  }
+
+  const doc = new DOMParser().parseFromString(text, 'text/html')
+  return pickList(doc, re.bookList, src.bookSourceUrl).map((el) => ({
+    name: pick(el, re.name, src.bookSourceUrl),
+    author: pick(el, re.author, src.bookSourceUrl),
+    url: pick(el, re.bookUrl, src.bookSourceUrl),
+    cover: pick(el, re.coverUrl, src.bookSourceUrl),
   }))
 }
 
