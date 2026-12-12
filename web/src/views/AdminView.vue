@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from "vue"
 import {
   Activity,
   KeyRound,
@@ -21,7 +21,7 @@ import {
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import PostsPanel from '@/components/admin/PostsPanel.vue'
-import WritePanel from '@/components/admin/WritePanel.vue'
+const WritePanel = defineAsyncComponent(() => import("@/components/admin/WritePanel.vue"))
 import CommentsPanel from '@/components/admin/CommentsPanel.vue'
 import VideoSitesPanel from '@/components/admin/VideoSitesPanel.vue'
 import DrivePanel from '@/components/admin/DrivePanel.vue'

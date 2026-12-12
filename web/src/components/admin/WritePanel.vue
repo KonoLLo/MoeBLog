@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ImagePlus, Loader2, Sparkles } from 'lucide-vue-next'
+import { MdEditor } from 'md-editor-v3'
+import 'md-editor-v3/lib/style.css'
 import { api, post, put } from '@/lib/api'
-import { render } from '@/lib/markdown'
+import { prefs } from '@/lib/prefs'
 import { toast } from '@/lib/toast'
 import { imgBackend, uploadImage } from '@/lib/uploadImage'
 
@@ -27,7 +29,10 @@ const slug = ref('')
 const pinned = ref(false)
 const cover = ref('')
 const content = ref('')
-const contentEl = ref<HTMLTextAreaElement>()
+/** 编辑器内部的原生 textarea，AI 取选区要用 */
+function activeTextarea(): HTMLTextAreaElement | null {
+  return document.querySelector('#write-editor textarea')
+}
 
 const coverUp = ref(false)
 
@@ -58,7 +63,25 @@ const aiBusy = ref('')
 const aiOut = ref('')
 const aiLeft = ref('每次消耗 1 次额度')
 
-const preview = computed(() => render(content.value))
+const editorTheme = computed(() => (prefs.dark ? 'dark' : 'light'))
+
+/** 编辑器里拖进来、粘贴或点图标选的图片直接进图床，不用再手动复制地址 */
+async function onUploadImg(files: File[], callback: (urls: string[]) => void) {
+  if (!(await imgBackend())) {
+    toast('还没配图床后端，先到后台「图床」里配好', 'err')
+    return callback([])
+  }
+
+  const urls: string[] = []
+  for (const f of files) {
+    try {
+      urls.push(await uploadImage(f))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '有图片没传上去', 'err')
+    }
+  }
+  callback(urls)
+}
 
 async function save(status: 'draft' | 'published') {
   if (saving.value) return
@@ -89,7 +112,7 @@ async function save(status: 'draft' | 'published') {
 
 async function runTask(task: string) {
   if (aiBusy.value) return
-  const ta = contentEl.value
+  const ta = activeTextarea()
   const sel = ta ? content.value.substring(ta.selectionStart, ta.selectionEnd).trim() : ''
   const text = sel || content.value.trim()
   if (!text) return toast('正文是空的', 'err')
@@ -192,19 +215,17 @@ onMounted(() => {
     <div class="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_300px]">
       <div class="space-y-4">
         <section class="card overflow-hidden">
-          <div class="border-b border-line px-4 py-2.5 text-[12.5px] font-bold text-faint">Markdown</div>
-          <textarea
-            ref="contentEl"
+          <MdEditor
             v-model="content"
-            class="ta !min-h-[320px] !rounded-none !border-0"
-            placeholder="# 标题&#10;&#10;正文…"
-          ></textarea>
-        </section>
+            editor-id="write-editor"
+            :theme="editorTheme"
+            :toolbars-exclude="['github', 'save', 'mermaid', 'katex', 'pageFullscreen']"
+            style="height: 560px"
+            placeholder="# 标题
 
-        <section class="card overflow-hidden">
-          <div class="border-b border-line px-4 py-2.5 text-[12.5px] font-bold text-faint">预览</div>
-          <!-- 预览内容来自自己的输入，渲染前已整体转义 -->
-          <div class="prose !mt-0 max-h-[420px] overflow-y-auto p-5" v-html="preview"></div>
+正文…"
+            @on-upload-img="onUploadImg"
+          />
         </section>
       </div>
 
