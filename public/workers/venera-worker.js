@@ -71,9 +71,44 @@ function md5(buf) {
 /* ---------------- Convert ---------------- */
 const HASH = { 'sha-1': 'SHA-1', sha1: 'SHA-1', 'sha-256': 'SHA-256', sha256: 'SHA-256', 'sha-512': 'SHA-512', sha512: 'SHA-512' }
 
+/**
+ * GBK 编码表。浏览器只有解码器没有编码器，
+ * 所以把双字节区间全解一遍，反过来当「字符 → 字节」用。
+ * 只在书源真要编码时建一次（约两万多条）。
+ */
+let gbkMap = null
+function buildGbkMap() {
+  const d = new TextDecoder('gbk')
+  const m = new Map()
+  const buf = new Uint8Array(2)
+  for (let hi = 0x81; hi <= 0xfe; hi++) {
+    for (let lo = 0x40; lo <= 0xfe; lo++) {
+      if (lo === 0x7f) continue
+      buf[0] = hi
+      buf[1] = lo
+      const ch = d.decode(buf)
+      if (ch.length === 1 && ch !== '\ufffd' && !m.has(ch)) m.set(ch, (hi << 8) | lo)
+    }
+  }
+  return m
+}
+
 const Convert = {
   encodeUtf8: (s) => enc.encode(String(s)).buffer,
   decodeUtf8: (v) => dec.decode(toBuf(v)),
+  // 不少老漫画站是 GBK。解码浏览器原生支持；编码靠上面那张反查表
+  decodeGbk: (v) => new TextDecoder('gbk').decode(toBuf(v)),
+  encodeGbk: (v) => {
+    if (!gbkMap) gbkMap = buildGbkMap()
+    const out = []
+    for (const ch of String(v)) {
+      const code = ch.charCodeAt(0) < 0x80 ? ch.charCodeAt(0) : gbkMap.get(ch)
+      if (code === undefined) out.push(0x3f)
+      else if (code < 0x100) out.push(code)
+      else out.push(code >> 8, code & 0xff)
+    }
+    return new Uint8Array(out).buffer
+  },
   encodeBase64: (v) => bufToB64(toBuf(v)),
   decodeBase64: (s) => b64ToBuf(String(s)),
   md5: (v) => md5(v),
@@ -424,6 +459,18 @@ function createUuid() {
 const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min
 const randomDouble = (min, max) => Math.random() * (max - min) + min
 
+/** 书源的 explore 返回值有三种写法，统一成 { comics } 或 { parts } */
+function normalizeExplore(out) {
+  if (!out) return null
+  // 有的直接返回 parts 数组
+  if (Array.isArray(out)) return { parts: out }
+  if (Array.isArray(out.comics) || Array.isArray(out.parts)) return out
+  // singlePageWithMultiPart 返回 { 分区名: [漫画] }
+  const entries = Object.entries(out).filter(([, v]) => Array.isArray(v))
+  if (entries.length) return { parts: entries.map(([title, comics]) => ({ title, comics })) }
+  return out
+}
+
 self.onmessage = async (e) => {
   const msg = e.data
   try {
@@ -470,8 +517,7 @@ self.onmessage = async (e) => {
         if (msg.referer !== undefined) currentReferer = msg.referer
         // multiPartPage 的 load 不吃页码，普通 page 的是 load(page)
         const out = item.type === 'multiPartPage' ? await item.load() : await item.load(page ?? 1)
-        // 有些书源的 multiPartPage 直接返回 parts 数组，而不是 { parts }，这里归一化
-        self.postMessage({ id: msg.id, ok: true, result: Array.isArray(out) ? { parts: out } : (out ?? null) })
+        self.postMessage({ id: msg.id, ok: true, result: normalizeExplore(out) })
         return
       }
 
