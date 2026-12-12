@@ -10,6 +10,60 @@ const video = new Hono<{ Bindings: Bindings }>()
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms'
 const MAX_EPISODES = 60
 
+/** 聚合后的一条：同一个片子在多个采集站上的入口 */
+export interface GroupedVideo {
+  name: string
+  pic: string | null
+  remarks: string | null
+  year: string | null
+  category: string | null
+  sources: { siteId: number; siteName: string; vodId: string }[]
+}
+
+/**
+ * 片名标准化，让不同采集站的同一个片子能对上。
+ * 去掉空格、标点，以及「国语版」「高清」「更新至xx集」这类各站写法不一的后缀。
+ */
+function normalizeName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[\s\-_·・:：,，.。!！?？'"“”‘’()（）【】[\]「」《》]/g, '')
+    .replace(/(国语版?|粤语版?|日语版?|中文字幕|中字|高清版?|蓝光|超清|全集|完结|更新至.+?集|第.+?季)/g, '')
+}
+
+/** 同名结果合并成一条，源多的排前面（能播的概率更高） */
+function groupResults(items: VideoItem[]): GroupedVideo[] {
+  const map = new Map<string, GroupedVideo>()
+
+  for (const it of items) {
+    const key = normalizeName(it.name)
+    if (!key) continue
+
+    const src = { siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }
+    const hit = map.get(key)
+
+    if (hit) {
+      // 同一个站可能返回多条同名结果，播放时只需要一个入口
+      if (!hit.sources.some((s) => s.siteId === src.siteId)) hit.sources.push(src)
+      if (!hit.pic && it.pic) hit.pic = it.pic
+      if (!hit.remarks && it.remarks) hit.remarks = it.remarks
+      if (!hit.year && it.year) hit.year = it.year
+      if (!hit.category && it.category) hit.category = it.category
+    } else {
+      map.set(key, {
+        name: it.name,
+        pic: it.pic,
+        remarks: it.remarks,
+        year: it.year,
+        category: it.category,
+        sources: [src],
+      })
+    }
+  }
+
+  return [...map.values()].sort((a, b) => b.sources.length - a.sources.length)
+}
+
 /**
  * 首页分区：拉一次采集站的最新列表，按类型分组。
  * 一次请求就能分出几个区，不占用并发额度。
@@ -69,18 +123,18 @@ video.get('/search', async (c) => {
       settled.push(...(await Promise.allSettled(sites.slice(i, i + 6).map((s) => searchSite(s, q)))))
     }
 
-    const results: unknown[] = []
+    const items: VideoItem[] = []
     const status = settled.map((r, i) => {
       const name = sites[i].name
       if (r.status === 'fulfilled') {
-        results.push(...r.value)
+        items.push(...r.value)
         return { site: name, ok: true, count: r.value.length }
       }
       const reason = r.reason instanceof Error ? r.reason.message : String(r.reason)
       return { site: name, ok: false, count: 0, error: reason.slice(0, 60) }
     })
 
-    return { results, sites: status, query: q }
+    return { results: groupResults(items), sites: status, query: q }
   })
 
   return c.json(payload)

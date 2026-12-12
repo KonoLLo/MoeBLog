@@ -15,6 +15,15 @@ import { toast } from '@/lib/toast'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 
+/** 搜索结果：同一个片子在多个采集站上的入口，由后端按片名聚合 */
+interface GroupedVideo {
+  name: string
+  pic: string | null
+  remarks: string | null
+  year: string | null
+  category: string | null
+  sources: { siteId: number; siteName: string; vodId: string }[]
+}
 interface VideoItem {
   siteId: number
   siteName: string
@@ -73,7 +82,7 @@ const err = ref('')
 
 const sections = ref<{ title: string; items: VideoItem[] }[]>([])
 const sites = ref<SiteStatus[]>([])
-const results = ref<VideoItem[]>([])
+const results = ref<GroupedVideo[]>([])
 const history = ref<ProgressItem[]>([])
 const anime = ref<AnimeItem[]>([])
 const animeLabel = ref('')
@@ -81,6 +90,11 @@ const animeLabel = ref('')
 const detail = ref<Detail | null>(null)
 const epIndex = ref(-1)
 const mode = ref('')
+/** 备选源：同一时间只放最快的那个，其余留在这里 */
+const alternatives = ref<{ detail: Detail; latency: number }[]>([])
+/** 当前这个源的响应耗时，毫秒 */
+const latency = ref(0)
+const picking = ref(false)
 const playerBox = ref<HTMLElement>()
 
 let art: any = null
@@ -128,7 +142,9 @@ async function search() {
   stage.value = 'search'
   err.value = ''
   try {
-    const r = await api<{ results: VideoItem[]; sites: SiteStatus[] }>('/api/video/search?q=' + encodeURIComponent(kw))
+    const r = await api<{ results: GroupedVideo[]; sites: SiteStatus[] }>(
+      '/api/video/search?q=' + encodeURIComponent(kw),
+    )
     results.value = r.results || []
     sites.value = r.sites || []
   } catch (e) {
@@ -139,20 +155,55 @@ async function search() {
   }
 }
 
-async function openDetail(siteId: number, vodId: string) {
+/**
+ * 打开播放页。同一个片子有多个源时并发拉取，按响应耗时挑最快的那个，
+ * 剩下的留在「换源」里备选。
+ */
+async function openDetail(sources: { siteId: number; siteName: string; vodId: string }[]) {
   stage.value = 'play'
   detail.value = null
   epIndex.value = -1
   err.value = ''
+  alternatives.value = []
+  picking.value = true
   destroyPlayer()
-  try {
-    const r = await api<{ detail: Detail }>(
-      `/api/video/detail?site=${siteId}&id=${encodeURIComponent(vodId)}`,
-    )
-    detail.value = r.detail
-  } catch (e) {
-    err.value = e instanceof Error ? e.message : '加载失败'
+
+  const settled = await Promise.allSettled(
+    sources.map(async (s) => {
+      const t0 = performance.now()
+      const r = await api<{ detail: Detail }>(
+        `/api/video/detail?site=${s.siteId}&id=${encodeURIComponent(s.vodId)}`,
+      )
+      return { detail: r.detail, latency: Math.round(performance.now() - t0) }
+    }),
+  )
+
+  const ok = settled
+    .filter((r): r is PromiseFulfilledResult<{ detail: Detail; latency: number }> => r.status === 'fulfilled')
+    .filter((r) => r.value.detail.episodes.length)
+    .sort((a, b) => a.value.latency - b.value.latency)
+
+  picking.value = false
+
+  if (!ok.length) {
+    err.value = '这些源都取不到播放地址'
+    return
   }
+
+  detail.value = ok[0].value.detail
+  latency.value = ok[0].value.latency
+  alternatives.value = ok.slice(1).map((r) => ({ detail: r.value.detail, latency: r.value.latency }))
+}
+
+/** 手动换源：把当前源和选中的那个对调 */
+function switchSource(i: number) {
+  const alt = alternatives.value[i]
+  if (!alt || !detail.value) return
+  alternatives.value[i] = { detail: detail.value, latency: latency.value }
+  detail.value = alt.detail
+  latency.value = alt.latency
+  epIndex.value = -1
+  destroyPlayer()
 }
 
 function destroyPlayer() {
@@ -299,9 +350,16 @@ function openAnime(url: string | null) {
 }
 
 onMounted(() => {
-  loadHome()
   loadHistory()
   loadAnime()
+  // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
+  const kw = new URLSearchParams(location.search).get('q')
+  if (kw) {
+    q.value = kw
+    search()
+  } else {
+    loadHome()
+  }
 })
 
 onBeforeUnmount(destroyPlayer)
@@ -378,7 +436,7 @@ onBeforeUnmount(destroyPlayer)
         :title="it.name"
         :cover="it.pic"
         :sub="it.remarks"
-        @click="openDetail(it.siteId, it.vodId)"
+        @click="openDetail([{ siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }])"
       />
     </MediaRow>
   </div>
@@ -401,11 +459,12 @@ onBeforeUnmount(destroyPlayer)
     <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
       <MediaCard
         v-for="v in results"
-        :key="`${v.siteId}-${v.vodId}`"
+        :key="v.name"
         :title="v.name"
         :cover="v.pic"
-        :sub="v.remarks"
-        @click="openDetail(v.siteId, v.vodId)"
+        :sub="v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks"
+        :tag="v.sources.length > 1 ? `${v.sources.length} 源` : ''"
+        @click="openDetail(v.sources)"
       />
     </div>
   </div>
@@ -415,6 +474,7 @@ onBeforeUnmount(destroyPlayer)
     <div class="flex items-center gap-3">
       <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
       <h1 class="truncate text-[18px] font-extrabold">{{ detail?.name || '加载中…' }}</h1>
+      <span v-if="detail" class="chip">{{ detail.siteName }}</span>
       <span v-if="curEp" class="chip">{{ curEp.name }}</span>
       <span v-if="mode" class="chip" :class="mode === 'direct' ? 'text-ok' : 'text-warn'">
         <Tv class="size-3" />{{ mode === 'direct' ? '直连播放（不消耗本站额度）' : '经代理播放' }}
@@ -446,6 +506,40 @@ onBeforeUnmount(destroyPlayer)
       </div>
 
       <aside class="lg:col-span-4">
+        <!-- 播放源：进来时并发测速挑最快的，其余留在这里备选 -->
+        <section v-if="picking || detail" class="card mb-4 p-5">
+          <div class="mb-3 flex items-center justify-between">
+            <h2 class="h-sec">播放源</h2>
+            <span v-if="detail" class="text-[12.5px] text-faint">{{ alternatives.length + 1 }} 个可用</span>
+          </div>
+
+          <div v-if="picking" class="flex items-center gap-2 text-[13.5px] text-faint">
+            <Loader2 class="size-4 animate-spin" />正在测速，挑最快的源…
+          </div>
+
+          <template v-else-if="detail">
+            <div class="mb-2 rounded-[var(--r-s)] border border-primary bg-primary-soft px-3 py-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="truncate text-[13.5px] font-bold text-primary-deep">{{ detail.siteName }}</span>
+                <span class="shrink-0 text-[12px] font-semibold text-primary">{{ latency }} ms</span>
+              </div>
+            </div>
+
+            <div v-if="alternatives.length" class="space-y-1">
+              <button
+                v-for="(alt, i) in alternatives"
+                :key="i"
+                class="flex w-full items-center justify-between gap-2 rounded-[var(--r-s)] border border-line px-3 py-2 text-left transition-colors hover:border-primary-line hover:bg-primary-soft"
+                @click="switchSource(i)"
+              >
+                <span class="truncate text-[13.5px] font-semibold text-dim">{{ alt.detail.siteName }}</span>
+                <span class="shrink-0 text-[12px] text-faint">{{ alt.latency }} ms</span>
+              </button>
+            </div>
+            <p v-else class="text-[12px] text-faint">只有这一个源能用</p>
+          </template>
+        </section>
+
         <section class="card p-5">
           <div class="mb-3 flex items-center justify-between">
             <h2 class="h-sec">选集</h2>

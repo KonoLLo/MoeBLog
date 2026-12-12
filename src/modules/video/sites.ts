@@ -23,9 +23,18 @@ export interface Episode {
   url: string
 }
 
+/** 一个视频在某个采集站上的一个播放源。苹果 CMS 用 $$$ 分隔多个源 */
+export interface PlaySource {
+  name: string
+  episodes: Episode[]
+}
+
 export interface VideoDetail extends VideoItem {
   content: string | null
+  /** 第一个源，兼容旧调用 */
   episodes: Episode[]
+  /** 全部播放源，前端按延迟挑最快的 */
+  sources: PlaySource[]
 }
 
 /** 拼采集站接口地址。苹果 CMS 约定：ac=list 搜索，ac=videolist 详情 */
@@ -81,7 +90,8 @@ export async function searchSite(site: SiteRow, query: string): Promise<VideoIte
  * 格式：第01集$http://a.m3u8#第02集$http://b.m3u8
  * 用 # 分集，$ 分「集名」和「地址」。
  */
-export function parsePlayUrl(raw: string | null): Episode[] {
+/** 解析单个播放源里的剧集：第1集$地址#第2集$地址 */
+export function parseEpisodes(raw: string | null): Episode[] {
   if (!raw) return []
   const out: Episode[] = []
 
@@ -94,6 +104,28 @@ export function parsePlayUrl(raw: string | null): Episode[] {
     if (/^https?:\/\//i.test(url)) out.push({ name: name || `第 ${out.length + 1} 集`, url })
   }
   return out
+}
+
+/**
+ * 解析全部播放源。vod_play_from 和 vod_play_url 都用 $$$ 分隔，
+ * 两边按位置一一对应（kuyun$$$yun 对应 源1的剧集$$$源2的剧集）。
+ */
+export function parsePlaySources(from: string | null, url: string | null): PlaySource[] {
+  if (!url) return []
+  const names = (from ?? '').split('$$$')
+
+  return url
+    .split('$$$')
+    .map((seg, i) => ({
+      name: names[i]?.trim() || `源 ${i + 1}`,
+      episodes: parseEpisodes(seg),
+    }))
+    .filter((s) => s.episodes.length)
+}
+
+/** 兼容旧调用：只取第一个源 */
+export function parsePlayUrl(raw: string | null): Episode[] {
+  return parsePlaySources(null, raw)[0]?.episodes ?? []
 }
 
 /** 拉采集站最新列表（不带关键词）。用于首页分区。 */
@@ -129,6 +161,8 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
     const v = Array.isArray(data?.list) ? data.list[0] : null
     if (!v) return null
 
+    const sources = parsePlaySources(str(v.vod_play_from), str(v.vod_play_url))
+
     return {
       siteId: site.id,
       siteName: site.name,
@@ -139,7 +173,8 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
       year: str(v.vod_year),
       category: str(v.vod_class),
       content: str(v.vod_content),
-      episodes: parsePlayUrl(str(v.vod_play_url)),
+      episodes: sources[0]?.episodes ?? [],
+      sources,
     }
   } finally {
     clearTimeout(timer)
