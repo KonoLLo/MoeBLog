@@ -35,7 +35,7 @@ comic.post('/sign', async (c) => {
   } catch {}
   if (!ok) return c.json({ error: '主地址不合法' }, 400)
 
-  const key = await makeFetchKey(c.env, base, referer)
+  const key = await makeFetchKey(c.env, c.env.DB, base, referer)
   return c.json({ key, ttl: 3600 })
 })
 

@@ -14,23 +14,28 @@ binding = "ASSETS"
 # 不用 single-page-application，避免不存在的 /api/* 路径返回 index.html
 not_found_handling = "none"
 
+# 下面三个资源故意不写 ID：
+# 点 Deploy to Cloudflare 按钮时平台会自己创建并填入；
+# 本地开发用 wrangler dev 的本地模拟，也不需要真实 ID。
+# 要手动部署就先创建资源，再把 ID 加回来：
+#   npx wrangler d1 create moeblog
+#   npx wrangler kv namespace create CACHE
+#   npx wrangler r2 bucket create moeblog-img
 [[d1_databases]]
 binding = "DB"
-database_name = "moehub"
-# 占位值。部署时换成 wrangler d1 create moehub 给出的 ID
-database_id = "00000000-0000-0000-0000-000000000000"
+database_name = "moeblog"
 migrations_dir = "migrations"
 
 # 热点数据缓存：站点配置、分类标签。写额度只有 1000/天，只缓存低频变化的数据。
 [[kv_namespaces]]
 binding = "CACHE"
-# 占位值。部署时换成 wrangler kv namespace create CACHE 给出的 ID
-id = "00000000000000000000000000000000"
 
-# 图床可选后端
-[[r2_buckets]]
-binding = "IMG_BUCKET"
-bucket_name = "moehub-img"
+# 图床的 R2 后端默认不启用：R2 要绑信用卡，一键部署不该卡在这一步。
+# 代码里没有这个绑定时会自动跳过 R2 驱动，图床走 WebDAV 或 Telegram。
+# 想用就取消下面三行的注释。
+# [[r2_buckets]]
+# binding = "IMG_BUCKET"
+# bucket_name = "moeblog-img"
 
 [vars]
 # 会话与播放地址的签名密钥。这里只是占位，部署后必须换成随机串：

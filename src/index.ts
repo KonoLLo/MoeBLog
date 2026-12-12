@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from './lib/types'
 import { rateLimit } from './lib/ratelimit'
+import { ensureSchema } from './lib/schema'
 import { clearSessionCookie, isAdmin, issueSession, setPassword, setSessionCookie, verifyPassword } from './lib/auth'
 import blog from './modules/blog'
 import meta from './modules/meta'
@@ -24,6 +25,13 @@ app.onError((err, c) => {
 
 app.use('/api/*', rateLimit())
 app.use('/proxy/*', rateLimit())
+
+// 一键部署时平台不会替我们跑 migrations，所以第一次有请求进来时把表补齐。
+// 建好之后每个实例只查一次，之后直接放行
+app.use('*', async (c, next) => {
+  await ensureSchema(c.env.DB)
+  await next()
+})
 
 app.get('/api/health', (c) => c.json({ ok: true }))
 
@@ -60,7 +68,7 @@ app.post('/api/auth/login', async (c) => {
   }
 
   loginFails.delete(ip)
-  setSessionCookie(c, await issueSession(c.env))
+  setSessionCookie(c, await issueSession(c.env, c.env.DB))
   return c.json({ ok: true })
 })
 

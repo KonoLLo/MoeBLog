@@ -1,5 +1,6 @@
 import type { Context } from 'hono'
 import type { Bindings } from '../../lib/types'
+import { getSecret } from '../../lib/secret'
 
 type Env = { Bindings: Bindings }
 
@@ -27,19 +28,15 @@ async function hmac(secret: string, payload: string): Promise<string> {
   return bytesToB64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payload))))
 }
 
-function secretOf(env: Bindings): string {
-  return env.STREAM_SECRET ?? 'dev-insecure-secret'
-}
-
 /**
  * 给一批地址签一个共用密钥。
  * 书源要抓的页面和图片可能几百个，逐个签名会把计算时间撑爆，
  * 所以签名只覆盖「主地址 + Referer + 过期时间」，具体地址走查询参数，
  * 转发时再校验它是否落在主地址的范围内。
  */
-export async function makeFetchKey(env: Bindings, base: string, referer: string, ttlSec = 3600): Promise<string> {
+export async function makeFetchKey(env: Bindings, db: D1Database, base: string, referer: string, ttlSec = 3600): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + ttlSec
-  const sig = await hmac(secretOf(env), `${base}|${referer}|${exp}`)
+  const sig = await hmac(await getSecret(env, db, 'stream'), `${base}|${referer}|${exp}`)
   return b64urlEncode(JSON.stringify({ b: base, r: referer, e: exp, s: sig }))
 }
 
@@ -48,14 +45,14 @@ interface FetchKey {
   referer: string
 }
 
-export async function parseFetchKey(env: Bindings, key: string): Promise<FetchKey | null> {
+export async function parseFetchKey(env: Bindings, db: D1Database, key: string): Promise<FetchKey | null> {
   try {
     const o = JSON.parse(b64urlDecode(key))
     if (typeof o.b !== 'string' || typeof o.e !== 'number' || typeof o.s !== 'string') return null
     if (o.e < Math.floor(Date.now() / 1000)) return null
 
     const referer = typeof o.r === 'string' ? o.r : ''
-    const expect = await hmac(secretOf(env), `${o.b}|${referer}|${o.e}`)
+    const expect = await hmac(await getSecret(env, db, 'stream'), `${o.b}|${referer}|${o.e}`)
     if (expect !== o.s) return null
 
     const u = new URL(o.b)
@@ -76,7 +73,7 @@ export async function handleFetch(c: Context<Env>) {
   const raw = c.req.query('u') ?? ''
   if (!key || !raw) return c.json({ error: '缺少参数' }, 400)
 
-  const parsed = await parseFetchKey(c.env, key)
+  const parsed = await parseFetchKey(c.env, c.env.DB, key)
   if (!parsed) return c.json({ error: '密钥无效或已过期' }, 403)
 
   let target: URL

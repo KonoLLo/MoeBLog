@@ -66,35 +66,13 @@
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
 
-点按钮，登录 Cloudflare 账号，它会自己把站建好，最后给你一个 `xxx.workers.dev` 的网址。
+点按钮，登录 Cloudflare 账号，等它跑完。
 
-建好之后有三件事要做。
+数据库、缓存、签名密钥都是它自己建的，表在第一次打开网站时自动建好，不用你动手。跑完会给你一个 `xxx.workers.dev` 的网址。
 
-**1. 改密码**
+打开这个网址，用 `admin` 登录后台。**第一件事是去「系统 → 修改密码」把密码换掉**，不换的话谁都进得去。
 
-打开你的网址，用 `admin` 登录后台，马上去「系统 → 修改密码」换一个。不换的话谁都进得去。
-
-**2. 建表**
-
-在项目目录里跑这条命令：
-
-```bash
-npx wrangler d1 migrations apply DB --remote
-```
-
-不跑的话后台会一直说找不到表。
-
-**3. 换掉签名密钥**
-
-```bash
-npx wrangler secret put STREAM_SECRET
-npx wrangler secret put SESSION_SECRET
-```
-
-每跑一条它会让你输入一个值，敲一串乱码进去就行，不用记。配置文件里默认写的是 `change-me`，谁都能猜到。
-
-> 按钮没把数据库和缓存的 ID 填好的话，自己建一下再把 `wrangler.toml` 里对应的两行换掉：
-> `npx wrangler d1 create moehub` · `npx wrangler kv namespace create CACHE`
+就这一步，没别的了。
 
 ---
 
@@ -104,8 +82,9 @@ npx wrangler secret put SESSION_SECRET
 
 ```bash
 npm install
-npm run db:local        # 给本地数据库建表，第一次跑一下
 ```
+
+表不用手动建，第一次打开页面时会自动建好。
 
 然后开两个终端：
 
@@ -134,15 +113,15 @@ npm run dev:web   # 前端，http://127.0.0.1:5173，改代码自动刷新
 | 模块 → 音乐 | 网易云 / QQ 音乐歌单 ID |
 | 模块 → 监控 | 添加服务器，生成探针安装命令 |
 
-环境变量：
+环境变量，都可以不填：
 
-| 名称 | 必填 | 说明 |
-| --- | --- | --- |
-| `SESSION_SECRET` | 是 | 后台会话签名 |
-| `STREAM_SECRET` | 是 | 播放地址与转发代理签名 |
-| `ADMIN_PASSWORD` | 否 | 后台密码初始值，不设就是 `admin` |
-| `OPENLIST_URL` / `OPENLIST_TOKEN` | 否 | 网盘 |
-| `GEMINI_API_KEY` | 否 | AI 功能 |
+| 名称 | 说明 |
+| --- | --- |
+| `ADMIN_PASSWORD` | 后台密码的初始值，不设就是 `admin` |
+| `SESSION_SECRET` | 后台登录的签名密钥。不设会自动生成一个随机的存进数据库 |
+| `STREAM_SECRET` | 播放地址和转发代理的签名密钥。不设同样自动生成 |
+| `OPENLIST_URL` / `OPENLIST_TOKEN` | 网盘 |
+| `GEMINI_API_KEY` | AI 功能 |
 
 ---
 
@@ -151,7 +130,7 @@ npm run dev:web   # 前端，http://127.0.0.1:5173，改代码自动刷新
 ```
 src/            Worker 后端
   index.ts      入口：登录、模块挂载、SPA 兜底
-  lib/          认证、缓存、限流
+  lib/          认证、缓存、限流、自动建表、密钥
   modules/      blog / video / drive / comic / read / img / ai / extra / monitor
 web/            前端源码
   src/views/        页面

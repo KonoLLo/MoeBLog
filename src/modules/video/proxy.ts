@@ -1,5 +1,6 @@
 import type { Context } from 'hono'
 import type { Bindings } from '../../lib/types'
+import { getSecret } from '../../lib/secret'
 
 type Env = { Bindings: Bindings }
 
@@ -33,9 +34,9 @@ async function hmac(secret: string, payload: string): Promise<string> {
  * 生成播放密钥。只对主播放地址签一次名，整张播放列表共用这一个 key，
  * 分片的实际地址放在查询参数里 —— 这样重写 m3u8 时不用给几百个分片各算一次 HMAC。
  */
-export async function makeStreamKey(env: Bindings, url: string, referer: string, ttlSec = 6 * 3600): Promise<string> {
+export async function makeStreamKey(env: Bindings, db: D1Database, url: string, referer: string, ttlSec = 6 * 3600): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + ttlSec
-  const sig = await hmac(env.STREAM_SECRET ?? 'dev-insecure-secret', `${url}|${referer}|${exp}`)
+  const sig = await hmac(await getSecret(env, db, 'stream'), `${url}|${referer}|${exp}`)
   return b64urlEncode(JSON.stringify({ u: url, r: referer, e: exp, s: sig }))
 }
 
@@ -44,14 +45,14 @@ interface StreamKey {
   referer: string
 }
 
-export async function parseStreamKey(env: Bindings, key: string): Promise<StreamKey | null> {
+export async function parseStreamKey(env: Bindings, db: D1Database, key: string): Promise<StreamKey | null> {
   try {
     const o = JSON.parse(b64urlDecode(key))
     if (typeof o.u !== 'string' || typeof o.e !== 'number' || typeof o.s !== 'string') return null
     if (o.e < Math.floor(Date.now() / 1000)) return null
 
     const referer = typeof o.r === 'string' ? o.r : ''
-    const expect = await hmac(env.STREAM_SECRET ?? 'dev-insecure-secret', `${o.u}|${referer}|${o.e}`)
+    const expect = await hmac(await getSecret(env, db, 'stream'), `${o.u}|${referer}|${o.e}`)
     if (expect !== o.s) return null
 
     const u = new URL(o.u)
@@ -115,7 +116,7 @@ function rewritePlaylist(text: string, base: URL, key: string): string {
 export async function handleStream(c: Context<Env>) {
   const key = c.req.param('key') ?? ''
   if (!key) return c.json({ error: '缺少播放密钥' }, 400)
-  const parsed = await parseStreamKey(c.env, key)
+  const parsed = await parseStreamKey(c.env, c.env.DB, key)
   if (!parsed) return c.json({ error: '播放链接无效或已过期' }, 403)
 
   const base = new URL(parsed.base)

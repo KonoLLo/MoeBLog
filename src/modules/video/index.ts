@@ -105,7 +105,7 @@ video.get('/detail', async (c) => {
       // 直连地址：源站允许跨域时前端先用它，不消耗本站请求额度
       direct: e.url,
       // 代理地址：被拦时用
-      proxy: `/proxy/stream/${await makeStreamKey(c.env, e.url, referer)}`,
+      proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, e.url, referer)}`,
     })),
   )
 

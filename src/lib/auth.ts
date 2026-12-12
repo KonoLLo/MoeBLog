@@ -1,6 +1,7 @@
 import type { Context, MiddlewareHandler } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import type { Bindings } from './types'
+import { getSecret } from './secret'
 
 type Env = { Bindings: Bindings }
 
@@ -17,10 +18,6 @@ async function hmac(secret: string, payload: string): Promise<string> {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-function secretOf(env: Bindings): string {
-  return env.SESSION_SECRET ?? 'dev-insecure-session-secret'
-}
-
 /** 常量时间比较，避免通过响应时间猜密码 */
 function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false
@@ -29,12 +26,13 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0
 }
 
-export async function issueSession(env: Bindings): Promise<string> {
+export async function issueSession(env: Bindings, db: D1Database): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL
-  return `${exp}.${await hmac(secretOf(env), String(exp))}`
+  const secret = await getSecret(env, db, 'session')
+  return `${exp}.${await hmac(secret, String(exp))}`
 }
 
-export async function validSession(env: Bindings, token: string | undefined): Promise<boolean> {
+export async function validSession(env: Bindings, db: D1Database, token: string | undefined): Promise<boolean> {
   if (!token) return false
   const dot = token.indexOf('.')
   if (dot < 1) return false
@@ -42,7 +40,8 @@ export async function validSession(env: Bindings, token: string | undefined): Pr
   const exp = Number(token.slice(0, dot))
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false
 
-  return safeEqual(token.slice(dot + 1), await hmac(secretOf(env), String(exp)))
+  const secret = await getSecret(env, db, 'session')
+  return safeEqual(token.slice(dot + 1), await hmac(secret, String(exp)))
 }
 
 /** 首次部署的默认密码。登录后可以在后台改，改完存哈希，之后默认密码就不再生效 */
@@ -97,7 +96,7 @@ export function clearSessionCookie(c: Context<Env>): void {
 }
 
 export async function isAdmin(c: Context<Env>): Promise<boolean> {
-  return validSession(c.env, getCookie(c, COOKIE))
+  return validSession(c.env, c.env.DB, getCookie(c, COOKIE))
 }
 
 export function requireAdmin(): MiddlewareHandler<Env> {

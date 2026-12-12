@@ -1,0 +1,224 @@
+/**
+ * 建表语句放在代码里，而不是只靠 migrations/ 目录。
+ *
+ * 原因：一键部署时平台只会构建和上传，不会替我们跑 migrations，
+ * 站点第一次被访问时在这里把表补齐，这样才是真的「点一下就能用」。
+ * migrations/ 仍然保留，给本地开发和手动部署用，两边内容保持一致。
+ */
+
+const STATEMENTS: string[] = [
+  /* ---------- 博客 ---------- */
+  `CREATE TABLE IF NOT EXISTS posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    excerpt TEXT,
+    category TEXT,
+    tags TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    views INTEGER NOT NULL DEFAULT 0,
+    ai_summary TEXT,
+    ai_seo TEXT,
+    ai_related TEXT,
+    ai_generated_at INTEGER,
+    cover TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_slug ON posts(slug)`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_status_created ON posts(status, pinned DESC, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_posts_category ON posts(category)`,
+
+  // 全文搜索用独立表：内容是逐字拆开的中文，unicode61 才能把「边缘函数」切成单字
+  `CREATE VIRTUAL TABLE IF NOT EXISTS posts_fts USING fts5(post_id UNINDEXED, title_seg, content_seg)`,
+
+  `CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    post_id INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    content TEXT NOT NULL,
+    ai_verdict TEXT,
+    approved INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, approved, created_at DESC)`,
+
+  /* ---------- 视频 ---------- */
+  `CREATE TABLE IF NOT EXISTS video_sites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    api_url TEXT NOT NULL,
+    protocol TEXT NOT NULL DEFAULT 'json',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    timeout_ms INTEGER NOT NULL DEFAULT 3000,
+    last_checked_at INTEGER,
+    last_latency_ms INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS watch_progress (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_key TEXT NOT NULL,
+    site_name TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    title TEXT,
+    episode TEXT,
+    position_sec INTEGER NOT NULL,
+    duration_sec INTEGER,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(user_key, site_name, video_id, episode)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_progress_user ON watch_progress(user_key, updated_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS proxy_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    domain TEXT NOT NULL UNIQUE,
+    referer TEXT,
+    origin TEXT,
+    user_agent TEXT
+  )`,
+
+  /* ---------- 书源 ---------- */
+  `CREATE TABLE IF NOT EXISTS comic_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    source_key TEXT NOT NULL UNIQUE,
+    script TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    image_mode TEXT NOT NULL DEFAULT 'direct',
+    last_checked_at INTEGER,
+    last_latency_ms INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_comic_sources_enabled ON comic_sources(enabled)`,
+  `CREATE TABLE IF NOT EXISTS book_sources (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    source_url TEXT NOT NULL UNIQUE,
+    rule_json TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_checked_at INTEGER,
+    last_latency_ms INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_book_sources_enabled ON book_sources(enabled)`,
+
+  /* ---------- AI 额度 ---------- */
+  `CREATE TABLE IF NOT EXISTS ai_usage (
+    day TEXT NOT NULL,
+    category TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, category)
+  )`,
+
+  /* ---------- 站点配置 ---------- */
+  `CREATE TABLE IF NOT EXISTS site_config (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `INSERT OR IGNORE INTO site_config (key, value, updated_at) VALUES
+    ('ai_daily_limit', '200', 0),
+    ('ai_limit_write', '100', 0),
+    ('ai_limit_generate', '30', 0),
+    ('ai_limit_search', '40', 0),
+    ('ai_limit_comment', '30', 0),
+    ('music_server', 'netease', 0),
+    ('music_type', 'playlist', 0),
+    ('music_id', '', 0),
+    ('live2d_enabled', 'true', 0)`,
+
+  /* ---------- 图床与相册 ---------- */
+  `CREATE TABLE IF NOT EXISTS images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    backend TEXT NOT NULL,
+    remote_key TEXT NOT NULL,
+    url TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mime TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_images_created ON images(created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS albums (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    image_id INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_albums_name ON albums(name, created_at DESC)`,
+
+  /* ---------- 番剧 ---------- */
+  `CREATE TABLE IF NOT EXISTS anime (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    cover TEXT,
+    weekday INTEGER NOT NULL DEFAULT 1,
+    watched_ep INTEGER NOT NULL DEFAULT 0,
+    total_ep INTEGER NOT NULL DEFAULT 0,
+    score REAL,
+    status TEXT NOT NULL DEFAULT '连载中',
+    note TEXT,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_anime_weekday ON anime(weekday, id)`,
+
+  /* ---------- 服务器监控 ---------- */
+  `CREATE TABLE IF NOT EXISTS monitor_nodes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    token TEXT NOT NULL UNIQUE,
+    note TEXT,
+    last_seen INTEGER,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS monitor_records (
+    node_id INTEGER NOT NULL,
+    ts INTEGER NOT NULL,
+    cpu REAL,
+    load1 REAL,
+    load5 REAL,
+    load15 REAL,
+    mem_used INTEGER,
+    mem_total INTEGER,
+    swap_used INTEGER,
+    swap_total INTEGER,
+    disk_used INTEGER,
+    disk_total INTEGER,
+    net_in INTEGER,
+    net_out INTEGER,
+    uptime INTEGER,
+    PRIMARY KEY (node_id, ts)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_monitor_records_node_ts ON monitor_records(node_id, ts DESC)`,
+
+  /* ---------- 老库补列 ---------- */
+  // 早期的库没有 cover 列。SQLite 不支持 ADD COLUMN IF NOT EXISTS，
+  // 重复执行会报 duplicate column，下面统一吞掉。
+  `ALTER TABLE posts ADD COLUMN cover TEXT`,
+]
+
+let ready = false
+
+/** 站点第一次被访问时把表补齐。已建好就直接返回，每个实例只查一次 */
+export async function ensureSchema(db: D1Database): Promise<void> {
+  if (ready) return
+
+  const exists = await db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'site_config'")
+    .first()
+  if (exists) {
+    ready = true
+    return
+  }
+
+  for (const sql of STATEMENTS) {
+    try {
+      await db.prepare(sql).run()
+    } catch {
+      // 对象已存在（老库补列、多实例并发）就跳过
+    }
+  }
+
+  ready = true
+}
