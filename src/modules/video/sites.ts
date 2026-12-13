@@ -79,6 +79,22 @@ function str(v: unknown): string | null {
   return s || null
 }
 
+/** 采集站的简介包了一层 <p>，前台按纯文本渲染会把标签露出来；这里剥掉，不做 HTML 注入 */
+function plain(v: unknown): string | null {
+  const s = str(v)
+  if (!s) return null
+  const cut = s
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, '&')
+    .replace(/[ \t]*\n[ \t]*/g, '\n')
+    .trim()
+  return cut || null
+}
+
 /**
  * 搜索单个采集站。每源结果截断到 20 条，
  * 控制 JSON 解析的计算时间（免费档每次请求只有 10ms 计算时间）。
@@ -211,7 +227,7 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
       remarks: str(v.vod_remarks),
       year: str(v.vod_year),
       category: str(v.vod_class),
-      content: str(v.vod_content),
+      content: plain(v.vod_content),
       episodes: best.episodes,
       sources,
     }
