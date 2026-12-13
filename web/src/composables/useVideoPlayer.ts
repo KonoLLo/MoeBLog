@@ -143,7 +143,8 @@ export function useVideoPlayer(opts: {
         container: playerBox.value!,
         url: src,
         type: fmt,
-        autoplay: false,
+        // 点选集和点换源都是用户手势，自动播放不会被浏览器拦
+        autoplay: true,
         theme: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#7c6cf0',
         setting: true,
         playbackRate: true,
@@ -218,6 +219,19 @@ export function useVideoPlayer(opts: {
 
     reportTimer = window.setInterval(report, 10_000)
     player.on('pause', report)
+
+    /** 播完自动接下一集；到最后一集就停在这儿，让人看到「已播完」而不是黑屏 */
+    player.on('video:ended', () => {
+      report()
+      const next = opts.detail.value?.episodes[i + 1]
+      if (!next) return toast('本片播完', 'ok')
+      play(i + 1, 0, true)
+    })
+  }
+
+  /** 换源时用它把当前进度带过去 */
+  function currentTime() {
+    return (art?.video as HTMLVideoElement | undefined)?.currentTime ?? 0
   }
 
   function copyLink(kind: 'direct' | 'proxy') {
@@ -244,5 +258,5 @@ export function useVideoPlayer(opts: {
 
   onBeforeUnmount(destroy)
 
-  return { mode, playerBox, play, warm, destroy, isTried, copyLink, togglePip, toggleFull }
+  return { mode, playerBox, play, warm, currentTime, destroy, isTried, copyLink, togglePip, toggleFull }
 }

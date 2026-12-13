@@ -95,7 +95,7 @@ const curEp = computed(() => detail.value?.episodes[epIndex.value] || null)
 /** 简介太长才折叠，短的不需要按钮 */
 const introLong = computed(() => (detail.value?.content?.length || 0) > 180)
 
-const { mode, playerBox, play, warm, destroy, isTried, copyLink, togglePip, toggleFull } = useVideoPlayer({
+const { mode, playerBox, play, warm, currentTime, destroy, isTried, copyLink, togglePip, toggleFull } = useVideoPlayer({
   detail,
   epIndex,
   onGiveUp: giveUp,
@@ -268,16 +268,21 @@ async function openDetail(sources: { siteId: number; siteName: string; vodId: st
   if (!detail.value) err.value = '这些源都取不到播放地址'
 }
 
-/** 手动换源：切过去，原来那个自动退回备用列表 */
+/** 手动换源：切过去，原来那个自动退回备用列表；正在看的那集能对上就接着播 */
 function switchSource(i: number) {
   const alt = alternatives.value[i]
   if (!alt || !detail.value) return
+  const at = currentTime()
+  const keep = epIndex.value >= 0 && alt.detail.episodes.length > epIndex.value ? epIndex.value : -1
   detail.value = alt.detail
   latency.value = alt.latency
   syncAlternatives()
-  epIndex.value = -1
   destroy()
-  warm(0)
+  if (keep < 0) {
+    epIndex.value = -1
+    return toast('新源没有你正在看的这一集，重新选一集', 'info')
+  }
+  play(keep, at, true)
 }
 
 /**
@@ -286,7 +291,6 @@ function switchSource(i: number) {
  */
 function giveUp(reason: string) {
   const next = alternatives.value.findIndex((a) => !isTried(a.detail.siteId))
-  const epNo = epIndex.value
 
   if (next === -1) {
     destroy()
@@ -295,8 +299,8 @@ function giveUp(reason: string) {
   }
 
   toast('这个源放不了，正在换源…', 'info')
+  /** 保住 epIndex：switchSource 会带着当前集和进度在新源上重开 */
   switchSource(next)
-  if (epNo >= 0) play(epNo, 0, true)
 }
 
 /** 站名匹配时去掉 emoji 和分隔符：采集站名常带前缀，旧记录里可能没带 */
