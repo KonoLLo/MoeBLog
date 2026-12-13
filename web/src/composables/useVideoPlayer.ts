@@ -143,8 +143,12 @@ export function useVideoPlayer(opts: {
         container: playerBox.value!,
         url: src,
         type: fmt,
-        // 点选集和点换源都是用户手势，自动播放不会被浏览器拦
-        autoplay: true,
+        /**
+         * ⚠ 不要把 autoplay 交给 Artplayer：它在 MSE 刚 attach 时就让元素起播，
+         * 和 hls.js 的缓冲抢，线上实测卡在 readyState 0、一个分片都不拉。
+         * 改成首帧就绪后再播，效果一样、没有竞态。
+         */
+        autoplay: false,
         theme: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#7c6cf0',
         setting: true,
         playbackRate: true,
@@ -181,6 +185,16 @@ export function useVideoPlayer(opts: {
       })
 
       player.on('ready', () => (mode.value = kind))
+      /** 首帧就绪就自动播：点选集和点换源都是用户手势，浏览器不会拦下来 */
+      player.on('video:loadeddata', () => player.video.play().catch(() => {}))
+
+      /** 播完自动接下一集；挂在每个实例上，直连失败退回代理后照样生效 */
+      player.on('video:ended', () => {
+        report()
+        const next = opts.detail.value?.episodes[i + 1]
+        if (!next) return toast('本片播完', 'ok')
+        play(i + 1, 0, true)
+      })
 
       // mp4 直连被源站按 Referer 拦掉时不会触发 hls 事件，只能听 video 的 error
       if (fmt === 'video') {
@@ -219,14 +233,6 @@ export function useVideoPlayer(opts: {
 
     reportTimer = window.setInterval(report, 10_000)
     player.on('pause', report)
-
-    /** 播完自动接下一集；到最后一集就停在这儿，让人看到「已播完」而不是黑屏 */
-    player.on('video:ended', () => {
-      report()
-      const next = opts.detail.value?.episodes[i + 1]
-      if (!next) return toast('本片播完', 'ok')
-      play(i + 1, 0, true)
-    })
   }
 
   /** 换源时用它把当前进度带过去 */
