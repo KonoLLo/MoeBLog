@@ -225,19 +225,17 @@ video.get('/detail', async (c) => {
   }
   if (!detail) return c.json({ error: '没找到这个影片' }, 404)
 
-  let referer = ''
-  try {
-    referer = new URL(site.api_url).origin
-  } catch {}
-
   const eps = detail.episodes.slice(0, MAX_EPISODES)
   const episodes = await Promise.all(
     eps.map(async (e) => ({
       name: e.name,
       // 直连地址：源站允许跨域时前端先用它，不消耗本站请求额度
       direct: e.url,
-      // 代理地址：被拦时用
-      proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, e.url, referer)}`,
+      /**
+       * 代理地址：被拦时用。referer 传空串，让代理层按播放地址自己填 Referer——
+       * CDN 校验的是媒体域名，签 api_url 的 origin 过去等于没带。
+       */
+      proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, e.url, '')}`,
     })),
   )
 
@@ -266,7 +264,7 @@ video.get('/resolve', async (c) => {
   const real = await resolvePlayUrl(url, referer)
   return c.json({
     direct: real,
-    proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, real, referer)}`,
+    proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, real, '')}`,
   })
 })
 

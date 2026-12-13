@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { invalidate } from '../../lib/cache'
 import { searchSite, type SiteRow } from './sites'
 
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, last_checked_at, last_latency_ms'
@@ -23,6 +24,15 @@ function readSite(body: Record<string, unknown>) {
 export function adminRoutes() {
   const admin = new Hono<{ Bindings: Bindings }>()
   admin.use('*', requireAdmin())
+
+  /**
+   * 代理规则整份进 KV，改完必须立刻清键，否则最长 10 分钟内播放还按旧规则走。
+   * 只挂在 /rules* 上：站点增删和规则无关，别为此白耗 KV 删除额度。
+   */
+  admin.use('/rules*', async (c, next) => {
+    await next()
+    if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'proxy-rules')
+  })
 
   admin.get('/sites', async (c) => {
     const { results } = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites ORDER BY COALESCE(sort_order, id), id`).all()

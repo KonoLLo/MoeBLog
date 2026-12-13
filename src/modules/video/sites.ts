@@ -58,10 +58,17 @@ function buildUrl(apiUrl: string, params: Record<string, string>): string {
   return u.toString()
 }
 
+/**
+ * 采集站和它的 CDN 普遍按 UA 拦「非浏览器请求」，用自定义 UA 会拿到 403/444。
+ * 这里照抄 MoonTVPlus 的写法：一律伪装成桌面 Chrome，全站共用一个常量。
+ */
+export const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
+
 async function fetchJson(site: SiteRow, params: Record<string, string>, signal: AbortSignal): Promise<any> {
   const res = await fetch(buildUrl(site.api_url, params), {
     signal,
-    headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MoeBLog/1.0)' },
+    headers: { Accept: 'application/json', 'User-Agent': CHROME_UA },
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
@@ -142,6 +149,14 @@ export function parsePlayUrl(raw: string | null): Episode[] {
   return parsePlaySources(null, raw)[0]?.episodes ?? []
 }
 
+/** 有些站把 m3u8 只写在简介里（vod_content），播放源字段是空的。MoonTV 也认这条路 */
+const M3U8_IN_CONTENT = /(https?:\/\/[^"'\s]+?\.m3u8)/g
+
+function episodesFromContent(content: string | null): Episode[] {
+  const hits = content?.match(M3U8_IN_CONTENT) ?? []
+  return hits.map((url, i) => ({ name: `第 ${i + 1} 集`, url }))
+}
+
 /** 拉采集站最新列表（不带关键词）。用于首页分区。 */
 export async function latestSite(site: SiteRow): Promise<VideoItem[]> {
   const ctrl = new AbortController()
@@ -175,7 +190,17 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
     const v = Array.isArray(data?.list) ? data.list[0] : null
     if (!v) return null
 
-    const sources = parsePlaySources(str(v.vod_play_from), str(v.vod_play_url))
+    let sources = parsePlaySources(str(v.vod_play_from), str(v.vod_play_url))
+    if (!sources.length) {
+      const fb = episodesFromContent(str(v.vod_content))
+      if (fb.length) sources = [{ name: '简介解析', episodes: fb }]
+    }
+
+    /**
+     * 默认源取「分集最多」的那块而不是第一块：采集站的 $$$ 首块经常是预告或
+     * 只剩几集的废线路，照原顺序取会让用户默认落在放不了的那条上。
+     */
+    const best = sources.reduce((a, b) => (b.episodes.length > a.episodes.length ? b : a), sources[0])
 
     return {
       siteId: site.id,
@@ -187,7 +212,7 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
       year: str(v.vod_year),
       category: str(v.vod_class),
       content: str(v.vod_content),
-      episodes: sources[0]?.episodes ?? [],
+      episodes: best.episodes,
       sources,
     }
   } finally {
@@ -212,7 +237,7 @@ export async function resolvePlayUrl(url: string, referer: string): Promise<stri
     const res = await fetch(url, {
       headers: {
         Accept: 'text/html,application/xhtml+xml',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
+        'User-Agent': CHROME_UA,
         ...(referer ? { Referer: referer } : {}),
       },
       signal: AbortSignal.timeout(9000),

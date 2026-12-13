@@ -1,6 +1,8 @@
 import type { Context } from 'hono'
 import type { Bindings } from '../../lib/types'
+import { cached } from '../../lib/cache'
 import { getSecret } from '../../lib/secret'
+import { CHROME_UA } from './sites'
 
 type Env = { Bindings: Bindings }
 
@@ -64,25 +66,62 @@ export async function parseStreamKey(env: Bindings, db: D1Database, key: string)
   }
 }
 
-/** 分片地址必须和主播放地址同域，且落在同一个目录前缀下 */
-function withinBase(target: URL, base: URL): boolean {
-  if (target.host !== base.host) return false
-  const dir = base.pathname.slice(0, base.pathname.lastIndexOf('/') + 1)
-  return target.pathname.startsWith(dir)
+/**
+ * 分片、密钥、嵌套播放列表经常落在主地址的目录之外，甚至换到另一个 CDN 域名
+ * （AES-128 的 key 尤其如此）。原来按「同域 + 同目录前缀」收口，红牛这类带
+ * EXT-X-KEY 的源必 403。改成 MoonTVPlus 的做法：只挡内网字面量，其余靠签名。
+ */
+function isPublicHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[(.*)\]$/, '$1')
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return false
+  if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80') || h === '::1') return false
+
+  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (!m) return true
+  const [a, b] = [Number(m[1]), Number(m[2])]
+  if (a === 0 || a === 10 || a === 127) return false
+  if (a === 169 && b === 254) return false
+  if (a === 172 && b >= 16 && b <= 31) return false
+  if (a === 192 && b === 168) return false
+  if (a === 100 && b >= 64 && b <= 127) return false
+  return true
 }
 
-/** 域名白名单。只在配置了规则时才强制检查；没配就只靠签名保护。 */
-async function domainAllowed(env: Bindings, host: string): Promise<boolean> {
-  const { results } = await env.DB.prepare('SELECT domain FROM proxy_rules').all<{ domain: string }>()
-  const rules = (results ?? []).map((r) => r.domain.toLowerCase())
-  if (!rules.length) return true
+/**
+ * 代理规则：一条域名对应一组覆写头。
+ * referer / origin / user_agent 三列以前只写不读，等于后台摆着三个没用处的输入框；
+ * 现在由 handleStream 按目标域名取最长匹配后真正下发，用来救那些
+ * 「非浏览器 UA 一律 403」或「Referer 必须填死某个页面」的采集站。
+ */
+interface ProxyRule {
+  domain: string
+  referer: string | null
+  origin: string | null
+  user_agent: string | null
+}
 
+/**
+ * 整份规则进 KV 而不是每个分片查一次 D1：一次播放要拉几十上百个分片，
+ * 每个分片一趟 D1 查询既慢又没必要。后台写规则时会主动清这个键。
+ */
+async function loadRules(env: Bindings): Promise<ProxyRule[]> {
+  return cached(env, 'proxy-rules', 600, async () => {
+    const { results } = await env.DB.prepare(
+      'SELECT domain, referer, origin, user_agent FROM proxy_rules ORDER BY LENGTH(domain) DESC, id',
+    ).all<ProxyRule>()
+    return (results ?? []).map((r) => ({ ...r, domain: String(r.domain).toLowerCase() }))
+  })
+}
+
+/** 按域名取规则。列表已按域名长度倒序，第一个命中就是最精确的那条 */
+function matchRule(rules: ProxyRule[], host: string): ProxyRule | null {
   const h = host.toLowerCase()
-  return rules.some((d) => h === d || h.endsWith('.' + d))
+  return rules.find((r) => h === r.domain || h.endsWith('.' + r.domain)) ?? null
 }
 
-function isPlaylist(u: URL): boolean {
-  return u.pathname.toLowerCase().endsWith('.m3u8')
+/** 后缀是 .m3u8，或源站明说 mpegurl。有些 CDN 给 m3u8 挂的是 text/plain */
+function isPlaylist(u: URL, ct: string): boolean {
+  return u.pathname.toLowerCase().endsWith('.m3u8') || /mpegurl/i.test(ct)
 }
 
 /** 重写播放列表：相对路径转绝对，再指向代理 */
@@ -131,28 +170,37 @@ export async function handleStream(c: Context<Env>) {
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
     return c.json({ error: '只支持 http/https' }, 400)
   }
-  if (!withinBase(target, base)) {
-    return c.json({ error: '地址超出播放列表范围' }, 403)
+  if (!isPublicHost(target.hostname)) {
+    return c.json({ error: '不允许代理内网地址' }, 403)
   }
-  if (!(await domainAllowed(c.env, target.hostname))) {
+  const rules = await loadRules(c.env)
+  const rule = matchRule(rules, target.hostname)
+  /** 没配任何规则时不做域名限制，只靠签名保护；一旦配了就必须命中 */
+  if (rules.length && !rule) {
     return c.json({ error: '域名不在白名单' }, 403)
   }
 
-  const playlist = isPlaylist(target)
+  const playlistByHint = isPlaylist(target, '')
   const range = c.req.header('Range')
   const cacheKey = new Request(target.toString(), { method: 'GET' })
   const cache = caches.default
 
   // 分片走缓存（不带 Range 时）。m3u8 不缓存，它变化频繁。
-  if (!playlist && !range) {
+  if (!playlistByHint && !range) {
     const hit = await cache.match(cacheKey)
     if (hit) return hit
   }
 
   const headers = new Headers()
-  headers.set('User-Agent', 'Mozilla/5.0 (compatible; MoeBLog/1.0)')
+  headers.set('User-Agent', rule?.user_agent || CHROME_UA)
   headers.set('Accept', '*/*')
-  if (parsed.referer) headers.set('Referer', parsed.referer)
+  /**
+   * Referer 优先级：后台规则写死的 > 签名里带的 > 播放地址本身。
+   * 兜底用播放地址而不是采集站接口域名，是因为 CDN 校验的是媒体域名，
+   * 签 api_url 的 origin 过去等于没带。
+   */
+  headers.set('Referer', rule?.referer || parsed.referer || target.toString())
+  if (rule?.origin) headers.set('Origin', rule.origin)
   if (range) headers.set('Range', range)
 
   let upstream: Response
@@ -166,9 +214,15 @@ export async function handleStream(c: Context<Env>) {
     return c.json({ error: `源站返回 ${upstream.status}` }, 502)
   }
 
+  const ct = upstream.headers.get('Content-Type') ?? ''
+  const playlist = isPlaylist(target, ct)
+
+  /** 以重定向后的地址为基准算相对路径：不少 CDN 会 302 到别的域名，用请求地址拼必 404 */
+  const realBase = upstream.url ? new URL(upstream.url) : target
+
   if (playlist) {
     const text = await upstream.text()
-    const body = rewritePlaylist(text, target, key)
+    const body = rewritePlaylist(text, realBase, key)
     return new Response(body, {
       headers: {
         'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
@@ -178,6 +232,11 @@ export async function handleStream(c: Context<Env>) {
     })
   }
 
+  /** 解播放页失败时源站会回 HTML，喂给 hls.js 只会得到一句看不懂的解析错误 */
+  if (/text\/html/i.test(ct)) {
+    return c.json({ error: '源站返回的是网页，不是播放地址' }, 502)
+  }
+
   const out = new Response(upstream.body, {
     status: upstream.status,
     headers: {
@@ -185,6 +244,7 @@ export async function handleStream(c: Context<Env>) {
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'public, max-age=3600',
       'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
       ...(upstream.headers.get('Content-Range') ? { 'Content-Range': upstream.headers.get('Content-Range')! } : {}),
       ...(upstream.headers.get('Content-Length') ? { 'Content-Length': upstream.headers.get('Content-Length')! } : {}),
     },
