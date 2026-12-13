@@ -596,18 +596,52 @@ async function openReader(ep: Chapter) {
     ])
     images.value = r?.images ?? []
     // 有的源图是加密的或要重组（onImageLoad），那种必须走 Worker 管线，不能直接 <img src>
-    imageWorker.value = (await imagePipeline(ctx.sourceKey)).image
+    imageWorker.value = await imagePipelineFor(ctx.sourceKey)
     saveProgress(ctx.comicId, {
       title: detail.value?.title || ctx.comicId,
       sourceKey: ctx.sourceKey,
       comicId: ctx.comicId,
       ep: ep.title || '',
     })
+    prefetchNextEp(ep)
   } catch (e) {
     err.value = e instanceof Error ? e.message : '加载图片失败'
   } finally {
     loadingEp.value = false
   }
+}
+
+/**
+ * 每个源的图片管线要不要走 Worker，整场阅读都不会变。
+ * 原来每开一话都问一次，白白多一趟 Worker 往返。
+ */
+const pipelineMemo = new Map<string, Promise<boolean>>()
+
+function imagePipelineFor(sourceKey: string) {
+  let p = pipelineMemo.get(sourceKey + ':image')
+  if (!p) {
+    p = imagePipeline(sourceKey).then((r) => r.image)
+    pipelineMemo.set(sourceKey + ':image', p)
+  }
+  return p
+}
+
+/**
+ * 预取下一话的图片地址列表。列表接口是 JSON，代理层对 JSON 发的是 no-store
+ * （有的源用请求时刻的时间戳加密响应，缓存下来必然乱码），所以只能靠
+ * 提前取一次来省掉点击时的那一趟往返。只往前取一话，不去刷源站。
+ */
+function prefetchNextEp(ep: Chapter) {
+  const ctx = curComic.value
+  if (!ctx) return
+  const next = episodes.value[episodes.value.indexOf(ep) + 1]
+  if (!next) return
+  callSource<{ images: string[] }>(ctx.sourceKey, 'loadImages', [
+    ctx.comicId,
+    next.id ?? next.url ?? next.title,
+  ]).catch(() => {
+    /* 预取失败不算事，真点开时再走正常报错 */
+  })
 }
 
 function backHome() {

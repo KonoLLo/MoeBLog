@@ -531,11 +531,27 @@ async function read(chapter: Chapter) {
   try {
     html.value = await content(src, chapter.url)
     saveProgress(b.url, { srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name })
+    prefetchNext(chapter)
   } catch (e) {
     err.value = e instanceof Error ? e.message : '正文加载失败'
   } finally {
     loadingChapter.value = false
   }
+}
+
+/**
+ * 读完这章就悄悄把下一章取回来。正文走 /api/proxy/fetch，HTML 响应带
+ * max-age=600，预取一次之后点「下一章」直接命中本地缓存，不用再等
+ * 浏览器→Worker→书站 这两跳。只往前预取一章，不去刷人家的站。
+ */
+function prefetchNext(chapter: Chapter) {
+  const src = curSource.value
+  if (!src) return
+  const next = chapters.value[chapters.value.indexOf(chapter) + 1]
+  if (!next || next.url === chapter.url) return
+  content(src, next.url).catch(() => {
+    /* 预取失败不算事，真点的时候再走正常报错 */
+  })
 }
 
 /** 目录页的「继续阅读」：按阅读记录里的章节名找回那一章 */
