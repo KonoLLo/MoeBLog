@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, type Component } from "vue"
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue"
 import {
   Activity,
   ArrowLeft,
@@ -16,6 +16,8 @@ import {
   Menu,
   MessageSquare,
   Music,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenLine,
   Server,
   Settings,
@@ -106,6 +108,9 @@ const tab = ref('posts')
 const pending = ref(0)
 const editing = ref<any>(null)
 const drawer = ref(false)
+/** 侧栏折叠状态记在本地：后台天天开，每次都要展开很烦 */
+const collapsed = ref(localStorage.getItem('moehub-adm-side') === '1')
+watch(collapsed, (v) => localStorage.setItem('moehub-adm-side', v ? '1' : '0'))
 
 const pwd = ref('')
 const logging = ref(false)
@@ -228,30 +233,43 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     </form>
   </div>
 
-  <!-- 后台 -->
-  <div v-else class="adm">
-    <header class="adm-top">
-      <div class="adm-top-in">
+  <!-- 后台：左栏全高可折叠，右侧内容直接铺满 -->
+  <div v-else class="adm" :class="{ 'is-collapsed': collapsed }">
+    <aside class="adm-side">
+      <div class="adm-side-head">
+        <span v-if="!collapsed" class="adm-brand">MoeBLog</span>
+        <button
+          class="ico"
+          type="button"
+          :aria-label="collapsed ? '展开菜单' : '收起菜单'"
+          :title="collapsed ? '展开菜单' : '收起菜单'"
+          @click="collapsed = !collapsed"
+        >
+          <PanelLeftOpen v-if="collapsed" class="size-4" />
+          <PanelLeftClose v-else class="size-4" />
+        </button>
+      </div>
+
+      <AdminNav :menu="MENU" :tab="tab" :pending="pending" :collapsed="collapsed" @select="select" />
+
+      <div class="adm-side-foot">
+        <RouterLink to="/" class="adm-foot-item" title="返回前台">
+          <ArrowLeft class="size-4 shrink-0" /><span v-if="!collapsed">返回前台</span>
+        </RouterLink>
+        <button class="adm-foot-item" type="button" title="退出登录" @click="logout">
+          <LogOut class="size-4 shrink-0" /><span v-if="!collapsed">退出登录</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="adm-work">
+      <header class="adm-top">
         <button class="adm-burger lg:hidden" aria-label="打开菜单" @click="drawer = true">
           <Menu class="size-5" />
         </button>
-        <span class="adm-brand">MoeBLog Admin</span>
-        <span class="adm-cur">{{ currentLabel }}</span>
-        <RouterLink to="/" class="adm-link" title="返回前台">
-          <ArrowLeft class="size-4" /><span class="hidden sm:inline">返回前台</span>
-        </RouterLink>
-        <button class="adm-link" title="退出登录" @click="logout">
-          <LogOut class="size-4" /><span class="hidden sm:inline">退出</span>
-        </button>
-      </div>
-    </header>
-
-    <div class="adm-body">
-      <aside class="adm-side">
-        <div class="card">
-          <AdminNav :menu="MENU" :tab="tab" :pending="pending" @select="select" @logout="logout" />
-        </div>
-      </aside>
+        <h1 class="adm-title">{{ currentLabel }}</h1>
+        <span v-if="pending && tab !== 'cmt'" class="chip hidden sm:inline-flex">待审评论 {{ pending }}</span>
+      </header>
 
       <main class="adm-main">
         <component
@@ -265,15 +283,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </main>
     </div>
 
-    <!-- 窄屏导航抽屉：桌面端侧栏在 1024px 以下会整块堆在内容上面，占掉一屏 -->
+    <!-- 窄屏导航抽屉：侧栏在 1024px 以下收起，靠汉堡按钮拉出来 -->
     <Transition name="pop">
       <div v-if="drawer" class="adm-mask" @click.self="drawer = false">
         <div class="adm-drawer">
           <div class="adm-drawer-head">
-            <b class="adm-brand">MoeBLog Admin</b>
+            <b class="adm-brand">MoeBLog</b>
             <button class="ico" aria-label="关闭菜单" @click="drawer = false"><X class="size-4" /></button>
           </div>
-          <AdminNav :menu="MENU" :tab="tab" :pending="pending" @select="select" @logout="logout" />
+          <AdminNav :menu="MENU" :tab="tab" :pending="pending" @select="select" />
+          <div class="adm-side-foot">
+            <RouterLink to="/" class="adm-foot-item" title="返回前台">
+              <ArrowLeft class="size-4 shrink-0" /><span>返回前台</span>
+            </RouterLink>
+            <button class="adm-foot-item" type="button" title="退出登录" @click="logout">
+              <LogOut class="size-4 shrink-0" /><span>退出登录</span>
+            </button>
+          </div>
         </div>
       </div>
     </Transition>
@@ -281,37 +307,117 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </template>
 
 <style scoped>
+/* 两栏铺满：左栏全高自己滚，右侧顶栏 + 内容区跟着页面滚 */
+.adm {
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  min-height: 100dvh;
+}
+.adm.is-collapsed {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+
+.adm-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow-y: auto;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+  scrollbar-width: thin;
+}
+.adm-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 56px;
+  padding: 10px 10px 10px 18px;
+  border-bottom: 1px solid var(--color-border);
+}
+.adm.is-collapsed .adm-side-head {
+  justify-content: center;
+  padding-inline: 0;
+}
+.adm-brand {
+  overflow: hidden;
+  font-family: var(--font-brand);
+  font-size: 18px;
+  white-space: nowrap;
+}
+
+.adm-side-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: auto;
+  padding: 10px;
+  border-top: 1px solid var(--color-border);
+}
+.adm-foot-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 10px;
+  border-radius: var(--r-s);
+  color: var(--color-text-muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.adm-foot-item:hover {
+  background: color-mix(in oklch, var(--color-primary) 10%, transparent);
+  color: var(--color-text);
+}
+.adm.is-collapsed .adm-foot-item {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.ico {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--r-s);
+  color: var(--color-text-muted);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.ico:hover {
+  background: color-mix(in oklch, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
+}
+
+.adm-work {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .adm-top {
   position: sticky;
   top: 0;
   z-index: var(--z-nav);
-  border-bottom: 1px solid var(--color-border);
-  background: color-mix(in oklch, var(--color-surface) 88%, transparent);
-  backdrop-filter: blur(12px);
-}
-.adm-top-in {
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: 1600px;
-  margin-inline: auto;
-  padding: 10px clamp(14px, 3vw, 36px);
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px clamp(16px, 2.4vw, 28px);
+  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in oklch, var(--color-surface) 90%, transparent);
+  backdrop-filter: blur(12px);
 }
-
-.adm-brand {
-  font-family: var(--font-brand);
-  font-size: 17px;
-  white-space: nowrap;
-}
-.adm-cur {
-  min-width: 0;
-  overflow: hidden;
-  padding-left: 10px;
-  border-left: 1px solid var(--color-border);
-  color: var(--color-text-muted);
-  font-size: 13.5px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.adm-title {
+  font-size: 16.5px;
+  font-weight: 800;
 }
 
 .adm-burger {
@@ -329,52 +435,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   color: var(--color-text);
 }
 
-.adm-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding-inline: 10px;
-  border-radius: var(--r-s);
-  color: var(--color-text-muted);
-  font-size: 13.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
-}
-.adm-link:hover {
-  background: color-mix(in oklch, var(--color-primary) 10%, transparent);
-  color: var(--color-text);
-}
-.adm-top-in > .adm-link:first-of-type {
-  margin-left: auto;
-}
-
-.adm-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-  max-width: 1600px;
-  margin-inline: auto;
-  padding: 20px clamp(14px, 3vw, 36px) 48px;
-}
 .adm-main {
   min-width: 0;
-}
-/* 窄屏只留顶部汉堡和抽屉：侧栏整块堆在内容上面会占掉一屏 */
-.adm-side {
-  display: none;
+  padding: 20px clamp(16px, 2.4vw, 28px) 48px;
 }
 
-@media (min-width: 1024px) {
-  .adm-body {
-    grid-template-columns: 220px minmax(0, 1fr);
+/* 窄屏收起左栏，靠顶栏汉堡拉抽屉 */
+@media (max-width: 1023px) {
+  .adm {
+    grid-template-columns: minmax(0, 1fr);
   }
   .adm-side {
-    display: block;
-    position: sticky;
-    top: 76px;
+    display: none;
   }
 }
 
@@ -385,6 +457,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   background: oklch(0% 0 0 / 0.5);
 }
 .adm-drawer {
+  display: flex;
+  flex-direction: column;
   width: min(280px, 84vw);
   height: 100%;
   overflow-y: auto;

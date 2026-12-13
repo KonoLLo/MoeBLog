@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { LogOut } from 'lucide-vue-next'
 
 interface MenuItem {
   id: string
@@ -12,39 +11,40 @@ interface MenuGroup {
   items: MenuItem[]
 }
 
-defineProps<{ menu: MenuGroup[]; tab: string; pending: number }>()
-const emit = defineEmits<{ select: [id: string]; logout: [] }>()
+/** collapsed 只给桌面端折叠用；窄屏走抽屉，不折叠 */
+defineProps<{ menu: MenuGroup[]; tab: string; pending: number; collapsed?: boolean }>()
+const emit = defineEmits<{ select: [id: string] }>()
 </script>
 
 <template>
-  <nav class="adm-nav">
+  <nav class="adm-nav" :class="{ collapsed }">
     <template v-for="g in menu" :key="g.group">
-      <div class="adm-group">{{ g.group }}</div>
+      <div v-if="!collapsed" class="adm-group">{{ g.group }}</div>
+      <div v-else class="adm-group-line"></div>
       <button
         v-for="m in g.items"
         :key="m.id"
         class="mitem"
         :class="{ on: tab === m.id }"
+        :title="m.label"
+        :aria-label="m.label"
         @click="emit('select', m.id)"
       >
         <component :is="m.icon" class="size-4 shrink-0" />
-        <span class="flex-1 text-left">{{ m.label }}</span>
+        <span v-if="!collapsed" class="flex-1 text-left">{{ m.label }}</span>
         <span v-if="m.id === 'cmt' && pending" class="bdg">{{ pending }}</span>
       </button>
     </template>
-
-    <div class="adm-sep">
-      <button class="mitem text-faint" @click="emit('logout')">
-        <LogOut class="size-4 shrink-0" />
-        <span class="flex-1 text-left">退出登录</span>
-      </button>
-    </div>
   </nav>
 </template>
 
 <style scoped>
 .adm-nav {
   padding: 10px;
+}
+/* 折叠成图标栏时不留左右内边距，图标自己居中 */
+.adm-nav.collapsed {
+  padding: 8px 6px;
 }
 
 .adm-group {
@@ -57,11 +57,10 @@ const emit = defineEmits<{ select: [id: string]; logout: [] }>()
 .adm-group:first-child {
   padding-top: 2px;
 }
-
-.adm-sep {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-border);
+.adm-group-line {
+  height: 1px;
+  margin: 10px 8px;
+  background: var(--color-border);
 }
 
 .mitem {
@@ -75,7 +74,9 @@ const emit = defineEmits<{ select: [id: string]; logout: [] }>()
   color: var(--dim);
   font-size: 14px;
   font-weight: 600;
-  transition: background 0.18s ease, color 0.18s ease;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease;
 }
 .mitem:hover {
   background: color-mix(in oklch, var(--primary) 10%, transparent);
@@ -85,6 +86,10 @@ const emit = defineEmits<{ select: [id: string]; logout: [] }>()
   background: var(--primary);
   color: var(--on-primary);
   box-shadow: var(--sh-1);
+}
+.adm-nav.collapsed .mitem {
+  justify-content: center;
+  padding-inline: 0;
 }
 
 .bdg {
@@ -98,5 +103,18 @@ const emit = defineEmits<{ select: [id: string]; logout: [] }>()
   color: #fff;
   font-size: 11.5px;
   font-weight: 800;
+}
+/* 折叠时角标贴到图标右上角，不然挤不出位置 */
+.adm-nav.collapsed .mitem {
+  position: relative;
+}
+.adm-nav.collapsed .bdg {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  min-width: 16px;
+  height: 16px;
+  padding-inline: 4px;
+  font-size: 10.5px;
 }
 </style>
