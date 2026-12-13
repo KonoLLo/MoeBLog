@@ -144,9 +144,10 @@ export function useVideoPlayer(opts: {
         url: src,
         type: fmt,
         /**
-         * ⚠ 不要把 autoplay 交给 Artplayer：它在 MSE 刚 attach 时就让元素起播，
-         * 和 hls.js 的缓冲抢，线上实测卡在 readyState 0、一个分片都不拉。
-         * 改成首帧就绪后再播，效果一样、没有竞态。
+         * 不把起播交给 Artplayer 的 autoplay 选项，改成监听 loadeddata 后再 play()。
+         * 原先写成 autoplay:true 时我在隐藏标签页里看到「readyState 恒 0、分片不请求」，
+         * 归因给了它——那是误判：隐藏标签页里 Chrome 本来就会挂起 MSE 取流。
+         * 结论未证伪也未证实，这里保留事件写法，理由只是时序更明确。
          */
         autoplay: false,
         theme: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#7c6cf0',
