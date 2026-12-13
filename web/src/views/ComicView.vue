@@ -482,15 +482,20 @@ async function boot() {
       const names = res.loginErrors.map((e) => `${e.key}：${e.error}`).join('；')
       toast(`书源登录失败，${names}`, 'err')
     }
-    // 封面管线要逐个源问，问不出来的按直连处理
-    for (const s of sources.value) {
-      thumbWorker[s.key] = false
-      try {
-        thumbWorker[s.key] = (await imagePipeline(s.key)).thumb
-      } catch {
-        /* 保持直连 */
-      }
-    }
+    /**
+     * 封面管线要逐个源问，问不出来的按直连处理。
+     * 这里必须并发：串行 await 的话 7 个源就是 7 趟往返，全压在「加载书源…」那一步上。
+     */
+    await Promise.allSettled(
+      sources.value.map(async (s) => {
+        thumbWorker[s.key] = false
+        try {
+          thumbWorker[s.key] = (await imagePipeline(s.key)).thumb
+        } catch {
+          /* 保持直连 */
+        }
+      }),
+    )
   } catch (e) {
     err.value = e instanceof Error ? e.message : '书源加载失败'
   } finally {
