@@ -119,6 +119,13 @@ async function clearRecent() {
 interface RowJob {
   src: LoadedSource
   index: number
+  /** 源只配了一个 explore 分区时，热门那行改用分类树里的分类顶上 */
+  cat?: CategoryItem
+}
+interface ExplorePage {
+  index: number
+  title: string
+  type: string
 }
 interface SectionRow {
   key: string
@@ -126,18 +133,25 @@ interface SectionRow {
   title: string
   items: (Comic & { sourceKey: string })[]
   jobs: RowJob[]
+  /** 「全部分类」行取自分类树，它的「查看全部」是去展开分类块，不是进分区页 */
+  fromCats?: boolean
 }
 
 const sections = ref<SectionRow[]>([])
 const loadingHome = ref(false)
 const homeSection = ref<HTMLElement | null>(null)
 
-/** 三行标题固定；书源 explore 的顺序通常就是「更新 → 榜单 → 全部」 */
+/** 三行标题固定，内容按分区标题的语义从源里挑，见 pickRowJobs */
 const ROW_TITLES = ['最近更新', '热门榜单', '全部分类']
 /** 首页每行卡片数：一屏六七张，给够横向滑一会的量 */
 const ROW_SIZE = 18
 /** 分区页每页卡片数：聚合了多个源，给一屏多几行 */
 const PAGE_SIZE = 60
+/** 「全部分类」行每个分类只取一本，凑十几张 */
+const MIX_SIZE = 12
+/** 源里哪些分区算「更新」、哪些算「热门」，只能按标题认 */
+const UPDATE_RE = /更新|最新|近期|连载|上架/
+const HOT_RE = /热门|人气|排行|榜|必看|最热|点击/
 
 /** 书源自己定义的分类。explore 只有两三排，category 才是完整的分类树 */
 interface CategoryItem {
@@ -175,29 +189,86 @@ const searchHasNext = ref(false)
 const searchSection = ref<HTMLElement | null>(null)
 
 /**
- * 首页的三行分区。
+ * 首页前两行（最近更新 / 热门榜单）的取数。
  *
- * Venera 书源的 explore 是数组属性（每项有 title、type 和 load），不是方法，
- * 所以先列出每个源有哪些分区，再按序号归行：各源的第一个分区进「最近更新」，
- * 第二个进「热门榜单」，第三个进「全部分类」。某一序号没有任何源有分区，这一行就不显示。
+ * Venera 书源的 explore 是数组属性（每项有 title、type 和 load），不是方法。
+ * 实测八个源里五个只配了一个 explore 分区、标题就是源名，按序号贴标题会把
+ * 松子漫画的「全部漫画 / 热血 / 玄幻」标成「最近更新 / 热门榜单 / 全部分类」。
+ * 所以改成按标题认：更新类进第一行，人气类进第二行，认不出来就顺位取下一个
+ * 可用分区；剩下没被点名的分区交给第三行当分类用。
  */
-async function listRowJobs(): Promise<RowJob[][]> {
+async function pickRowJobs(): Promise<{ upd: RowJob[]; hot: RowJob[]; rest: RowJob[] }> {
   // 选了具体源就只看那个源，选「全部书源」才并发拉前 8 个
   const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value.slice(0, 8)
-  const pages = await Promise.allSettled(
-    targets.map((s) =>
-      callSource<{ index: number; title: string; type: string }[]>(s.key, '__explorePages', []),
-    ),
-  )
+  const pages = await Promise.allSettled(targets.map((s) => callSource<ExplorePage[]>(s.key, '__explorePages', [])))
 
-  const slots: RowJob[][] = ROW_TITLES.map(() => [])
+  const upd: RowJob[] = []
+  const hot: RowJob[] = []
+  const rest: RowJob[] = []
+
   pages.forEach((p, i) => {
-    if (p.status !== 'fulfilled' || !p.value?.length) return
-    p.value.slice(0, ROW_TITLES.length).forEach((x, slot) => {
-      slots[slot].push({ src: targets[i], index: x.index })
-    })
+    const list = p.status === 'fulfilled' ? (p.value ?? []) : []
+    if (!list.length) return
+    const s = targets[i]
+    const u = list.find((x) => UPDATE_RE.test(x.title)) ?? list[0]
+    const h = list.find((x) => x !== u && HOT_RE.test(x.title)) ?? list.find((x) => x !== u)
+    upd.push({ src: s, index: u.index })
+    if (h) hot.push({ src: s, index: h.index })
+    for (const x of list) {
+      if (x !== u && x !== h) rest.push({ src: s, index: x.index })
+    }
+    // 只配了一个 explore 分区的源（漫蛙吧、紳士漫畫那种）没有第二个分区可用，
+    // 热门这行就改用分类树里的分类顶上去：先认名字带人气排行的，认不出取第一个
+    if (!h && catSource.value?.key === s.key && flatCats.value.length) {
+      hot.push({ src: s, index: -1, cat: flatCats.value.find((x) => HOT_RE.test(x.label)) ?? flatCats.value[0] })
+    }
   })
-  return slots
+
+  return { upd, hot, rest }
+}
+
+/**
+ * 第三行「全部分类」：每个分类取一本，卡片副标题写分类名。
+ * 优先用书源自己的分类树；松子、豆包那种没分类树、把分类做进 explore 的，
+ * 就用 pickRowJobs 剩下的分区顶替，一样是每个取一本。
+ */
+async function loadMixRow(rest: RowJob[]): Promise<SectionRow | null> {
+  type Pick = { label: string; job: RowJob; method: 'cat' | 'explore'; args: unknown[] }
+  const picks: Pick[] = []
+  const cs = catSource.value
+  const fromCats = !!(cs && flatCats.value.length)
+
+  if (cs) {
+    for (const it of flatCats.value) {
+      if (picks.length >= MIX_SIZE) break
+      picks.push({ label: it.label, job: { src: cs, index: -1 }, method: 'cat', args: [it.category, it.param, 1] })
+    }
+  }
+  for (const j of rest) {
+    if (picks.length >= MIX_SIZE) break
+    picks.push({ label: '', job: j, method: 'explore', args: [j.index, 1] })
+  }
+  if (!picks.length) return null
+
+  const items: (Comic & { sourceKey: string })[] = []
+  for (let i = 0; i < picks.length; i += 6) {
+    const batch = picks.slice(i, i + 6)
+    const settled = await Promise.allSettled(
+      batch.map((p) =>
+        callSource<{ comics?: Comic[] }>(p.job.src.key, p.method === 'cat' ? '__categoryComics' : '__loadExplore', p.args),
+      ),
+    )
+    settled.forEach((r, k) => {
+      if (r.status !== 'fulfilled') return
+      const hit = (r.value?.comics ?? []).find((c) => c.id)
+      if (!hit) return
+      const label = batch[k].label
+      items.push({ ...hit, sourceKey: batch[k].job.src.key, subTitle: label || hit.subTitle })
+    })
+  }
+  if (!items.length) return null
+
+  return { key: 'mix', slot: 2, title: ROW_TITLES[2], items, jobs: rest, fromCats }
 }
 
 /** 某一行各源的第 N 页聚合起来；maxPage 取各源里最大的，anyMore 表示还有源能往后翻 */
@@ -214,7 +285,11 @@ async function fetchRow(jobs: RowJob[], page: number) {
           comics?: Comic[]
           parts?: { comics?: Comic[] }[]
           maxPage?: number | null
-        }>(j.src.key, '__loadExplore', [j.index, page]),
+        }>(
+          j.src.key,
+          j.cat ? '__categoryComics' : '__loadExplore',
+          j.cat ? [j.cat.category, j.cat.param, page] : [j.index, page],
+        ),
       ),
     )
     settled.forEach((r, k) => {
@@ -238,16 +313,25 @@ async function loadHome() {
   if (!sources.value.length || loadingHome.value) return
   loadingHome.value = true
   try {
-    const slots = await listRowJobs()
+    const { upd, hot, rest } = await pickRowJobs()
     // 三行并行拉，行内再分批；串行三轮首屏要多等十几秒
-    const rows = await Promise.all(
-      slots.map(async (jobs, slot) => {
-        if (!jobs.length) return null
-        const { items } = await fetchRow(jobs, 1)
-        if (!items.length) return null
-        return { key: `slot-${slot}`, slot, title: ROW_TITLES[slot], items: items.slice(0, ROW_SIZE), jobs }
-      }),
-    )
+    const rows = await Promise.all([
+      upd.length
+        ? fetchRow(upd, 1).then(({ items }) =>
+            items.length
+              ? { key: 'slot-0', slot: 0, title: ROW_TITLES[0], items: items.slice(0, ROW_SIZE), jobs: upd }
+              : null,
+          )
+        : Promise.resolve(null),
+      hot.length
+        ? fetchRow(hot, 1).then(({ items }) =>
+            items.length
+              ? { key: 'slot-1', slot: 1, title: ROW_TITLES[1], items: items.slice(0, ROW_SIZE), jobs: hot }
+              : null,
+          )
+        : Promise.resolve(null),
+      loadMixRow(rest),
+    ])
     sections.value = rows.filter((r): r is SectionRow => r !== null)
   } finally {
     loadingHome.value = false
@@ -294,6 +378,16 @@ async function openSection(row: SectionRow, page = 1) {
   } finally {
     loadingSection.value = false
   }
+}
+
+/** 「全部分类」行取自分类树，它的出口是展开分类块；另外两行进分区页 */
+function onMore(row: SectionRow) {
+  if (row.fromCats) {
+    catOpen.value = true
+    catSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    return
+  }
+  openSection(row)
 }
 
 function gotoSectionPage(page: number) {
@@ -613,11 +707,14 @@ function scrollTop() {
 }
 
 // 换源后首页分区和分类都跟着换
-watch(srcKey, () => {
+/** 换源要重算三行，而第三行取自分类树，所以先等分类再拉行 */
+async function reloadHome() {
   sections.value = []
+  await loadCategories()
   loadHome()
-  loadCategories()
-})
+}
+
+watch(srcKey, reloadHome)
 
 onMounted(async () => {
   loadPrefs()
@@ -625,8 +722,7 @@ onMounted(async () => {
   addEventListener('scroll', onScroll, { passive: true })
   addEventListener('keydown', onKey)
   await boot()
-  loadHome()
-  loadCategories()
+  await reloadHome()
 })
 </script>
 
@@ -768,7 +864,7 @@ onMounted(async () => {
         </div>
       </div>
 
-      <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="openSection(s)">
+      <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="onMore(s)">
         <MediaCard
           v-for="c in s.items"
           :key="s.key + '-' + c.id"

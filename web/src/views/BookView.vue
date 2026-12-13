@@ -222,8 +222,9 @@ function pickCatSource() {
   for (const s of list) {
     // 没配列表规则的书源，分类页拉回来也解析不出东西，直接跳过
     if (!s.ruleExplore?.bookList) continue
+    // 解析不出分类也先留着：整站首页还能当「最近更新」用
     const cats = parseExploreUrl(s)
-    if (cats.length) catSources.value.push({ src: s, cats })
+    catSources.value.push({ src: s, cats })
   }
 
   catSource.value = catSources.value[0]?.src ?? null
@@ -240,14 +241,21 @@ interface BookSection {
   title: string
   cat: ExploreCategory
   items: (BookItem & { srcIndex: number })[]
+  /** 「全部分类」行是各分类代表作，它的「查看全部」去展开分类块，不进分区页 */
+  mix?: boolean
 }
 
 const sections = ref<BookSection[]>([])
 const loadingSections = ref(false)
-/** 三行标题固定；书源分类列表的顺序通常就是「更新 → 榜单 → 全部」 */
+/** 三行标题固定，内容按分类名的语义挑，见 loadSections */
 const ROW_TITLES = ['最近更新', '热门榜单', '全部分类']
 /** 每行卡片数：一屏六七张，给够横向滑一会的量 */
 const ROW_SIZE = 18
+/** 「全部分类」行每个分类只取一本，凑十几张 */
+const MIX_SIZE = 12
+/** 哪些分类算「更新」、哪些算「热门」，只能按名字认 */
+const UPDATE_RE = /更新|最新|近期|连载|上架|完本/
+const HOT_RE = /热门|人气|排行|榜|必看|最热|点击|推荐/
 
 async function loadSections() {
   const src = catSource.value
@@ -257,30 +265,64 @@ async function loadSections() {
   try {
     const idx = sources.value.indexOf(src)
     const name = src.bookSourceName || src.name || `书源 ${idx + 1}`
-    // 有的书源分类上千个，分区行只取前三个，全部分类在上方分类区里
-    const cats = categories.value.slice(0, ROW_TITLES.length)
-    const settled = await Promise.allSettled(cats.map((c) => exploreCategory(src, c.url, 1)))
+    const cats = categories.value
+    const wrap = (list: BookItem[]) => list.filter((b) => b.name).map((b) => ({ ...b, srcIndex: idx }))
+
+    /** 按分类名的语义挑：更新类进第一行，人气类进第二行，认不出就顺位取下一个 */
+    const u = cats.find((c) => UPDATE_RE.test(c.name)) ?? cats[0]
+    const h = cats.find((c) => c !== u && HOT_RE.test(c.name)) ?? cats.find((c) => c !== u)
+    const rest = cats.filter((c) => c !== u && c !== h)
+    /** 完全没配分类的源，用源站首页当「最近更新」，不然整页一行都没有 */
+    const homeCat: ExploreCategory = u ?? { name: '首页', url: '' }
+
+    const one = async (cat: ExploreCategory | null, size: number) => {
+      if (!cat) return []
+      try {
+        return (await exploreCategory(src, cat.url, 1)).slice(0, size)
+      } catch {
+        return []
+      }
+    }
+
+    const [uRaw, hRaw] = await Promise.all([one(homeCat, ROW_SIZE), one(h ?? null, ROW_SIZE)])
     const out: BookSection[] = []
-    settled.forEach((r, k) => {
-      if (r.status !== 'fulfilled') return
-      const items = r.value
-        .filter((b) => b.name)
-        .slice(0, ROW_SIZE)
-        .map((b) => ({ ...b, srcIndex: idx }))
-      if (!items.length) return
-      out.push({
-        key: `${idx}-${cats[k].name}`,
-        srcIndex: idx,
-        sourceName: name,
-        title: ROW_TITLES[k],
-        cat: cats[k],
-        items,
+    if (uRaw.length) {
+      out.push({ key: `${idx}-upd`, srcIndex: idx, sourceName: name, title: ROW_TITLES[0], cat: homeCat, items: wrap(uRaw) })
+    }
+    if (h && hRaw.length) {
+      out.push({ key: `${idx}-hot`, srcIndex: idx, sourceName: name, title: ROW_TITLES[1], cat: h, items: wrap(hRaw) })
+    }
+
+    // 第三行「全部分类」：其余分类各取一本，作者位写分类名，一眼看得出是各分类的代表作
+    const picks = rest.slice(0, MIX_SIZE)
+    if (picks.length) {
+      const settled = await Promise.allSettled(picks.map((c) => exploreCategory(src, c.url, 1)))
+      const items: (BookItem & { srcIndex: number })[] = []
+      settled.forEach((r, k) => {
+        if (r.status !== 'fulfilled') return
+        const hit = r.value.find((b) => b.name)
+        if (!hit) return
+        items.push({ ...hit, author: picks[k].name || hit.author, srcIndex: idx })
       })
-    })
+      if (items.length) {
+        out.push({ key: 'mix', srcIndex: idx, sourceName: name, title: ROW_TITLES[2], cat: picks[0], items, mix: true })
+      }
+    }
+
     sections.value = out
   } finally {
     loadingSections.value = false
   }
+}
+
+/** 「全部分类」行的出口是分类块，另外两行进分区页 */
+function onMore(sec: BookSection) {
+  if (sec.mix) {
+    catOpen.value = true
+    catSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    return
+  }
+  openSection(sec)
 }
 
 const sectionView = ref<{ srcIndex: number; sourceName: string; title: string; cat: ExploreCategory } | null>(null)
@@ -698,7 +740,7 @@ onMounted(() => {
         </div>
       </div>
 
-      <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="openSection(s)">
+      <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="onMore(s)">
         <MediaCard
           v-for="(b, i) in s.items"
           :key="i"
