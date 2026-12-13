@@ -2,22 +2,16 @@
 import { ArrowUpRight, Link2 } from 'lucide-vue-next'
 import { toast } from '@/lib/toast'
 
-const LINKS = [
-  { name: '友站甲', desc: '写技术博客的朋友', url: '' },
-  { name: '友站乙', desc: '专注前端与设计', url: '' },
-  { name: '友站丙', desc: '独立游戏开发', url: '' },
-  { name: '友站丁', desc: '摄影与旅行', url: '' },
-  { name: '友站戊', desc: '二次元插画', url: '' },
-  { name: '友站己', desc: '运维笔记', url: '' },
-]
+/** 目前没有要挂的友链。列表和卡片样式留着，以后接后台只改这一处 */
+const LINKS: { name: string; desc: string; url: string }[] = []
 
 function open(url: string) {
   if (url) window.open(url, '_blank', 'noopener')
-  else toast('演示友链，还没有填真实地址')
+  else toast('这条友链还没有填地址')
 }
 
 function hostOf(url: string): string {
-  if (!url) return '演示条目，还没有填地址'
+  if (!url) return '还没有填地址'
   try {
     return new URL(url).host
   } catch {
@@ -33,7 +27,7 @@ function hostOf(url: string): string {
       <p class="mt-1 text-[13.5px] text-dim">互相串门的地方。想交换链接可以在关于页找到联系方式。</p>
     </section>
 
-    <div class="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div v-if="LINKS.length" class="stagger grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <button v-for="l in LINKS" :key="l.name" class="lcard group" @click="open(l.url)">
         <span class="avatar">{{ l.name.slice(0, 1) }}</span>
         <span class="min-w-0 flex-1 text-left">
@@ -46,6 +40,12 @@ function hostOf(url: string): string {
         </span>
         <Link2 class="size-4 shrink-0 text-faint transition-colors group-hover:text-primary" />
       </button>
+    </div>
+
+    <div v-else class="card empty">
+      <Link2 class="size-6" />
+      <p>这里还空着，暂时没有交换的友链。</p>
+      <span>想互相串门的话，在关于页找到我。</span>
     </div>
   </div>
 </template>
