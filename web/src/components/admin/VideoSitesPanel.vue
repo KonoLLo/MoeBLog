@@ -106,6 +106,25 @@ async function toggle(s: VideoSite) {
   }
 }
 
+async function saveTimeout(s: VideoSite, ms: number) {
+  const v = Math.min(10000, Math.max(1000, Math.trunc(ms) || 3000))
+  if (v === s.timeout_ms) return
+  try {
+    await put(VAPI + '/sites/' + s.id, {
+      name: s.name,
+      apiUrl: s.api_url,
+      protocol: s.protocol,
+      enabled: !!s.enabled,
+      timeoutMs: v,
+    })
+    s.timeout_ms = v
+    toast(`${s.name} 超时改为 ${(v / 1000).toFixed(1)} 秒`, 'ok')
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '保存失败', 'err')
+    await load()
+  }
+}
+
 async function check(s: VideoSite) {
   checking.value = s.id
   try {
@@ -273,6 +292,7 @@ onMounted(load)
               <th class="hidden md:table-cell">接口地址</th>
               <th>协议</th>
               <th class="hidden md:table-cell">响应</th>
+              <th class="hidden lg:table-cell">超时</th>
               <th>启用</th>
               <th>操作</th>
             </tr>
@@ -289,6 +309,18 @@ onMounted(load)
                 <span class="chip" :class="s.last_latency_ms != null ? 'text-ok' : ''">
                   {{ s.last_latency_ms != null ? `${s.last_latency_ms} ms` : '未检测' }}
                 </span>
+              </td>
+              <td class="hidden lg:table-cell">
+                <input
+                  type="number"
+                  class="inp !w-[78px] !py-1 text-[13px]"
+                  min="1000"
+                  max="10000"
+                  step="500"
+                  :value="s.timeout_ms"
+                  title="单源搜索超时，1–10 秒。整批耗时由最慢的源决定"
+                  @change="saveTimeout(s, Number(($event.target as HTMLInputElement).value))"
+                />
               </td>
               <td>
                 <button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button>
@@ -321,7 +353,8 @@ onMounted(load)
           </tbody>
         </table>
         <p class="px-5 pb-4 pt-2 text-[12.5px] text-faint">
-          搜索时并发上限 6，单源超时按上面配的值（默认 3 秒），单源失败不影响其他采集站。
+          搜索按每 6 个站一批并发发出，「超时」就是单源等多久（1–10 秒）。一批的总时长由这批里最慢的源决定——
+          常年不通的源把超时调小或直接停用，单源失败不影响其他采集站。
         </p>
       </section>
 
