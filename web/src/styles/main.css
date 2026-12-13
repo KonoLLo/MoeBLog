@@ -1,5 +1,7 @@
 @import "tailwindcss";
-@import "@fontsource/zcool-kuaile/chinese-simplified-400.css";
+/* 品牌圆体只渲染 "MoeBLog" 这一个硬编码串（NavBar + 后台侧栏三处，全是 ASCII），
+   所以只引 latin 子集：5.3KB。整份中文集是 726KB，白下载 99% 的字形 */
+@import "@fontsource/zcool-kuaile/latin-400.css";
 
 /* =====================================================================
    MoeBLog 样式入口

@@ -92,11 +92,12 @@ async function test() {
 
 async function save() {
   saving.value = true
+  const values: Record<string, string> = {}
+  for (const [cat, v] of Object.entries(limits.value)) {
+    values['ai_limit_' + cat] = String(Math.max(1, Math.min(9999, Number(v) || 1)))
+  }
   try {
-    for (const [cat, v] of Object.entries(limits.value)) {
-      const value = String(Math.max(1, Math.min(9999, Number(v) || 1)))
-      await put('/api/blog/admin/config/ai_limit_' + cat, { value })
-    }
+    await put('/api/blog/admin/config', { values })
     toast('上限已保存', 'ok')
     await load()
   } catch (e) {

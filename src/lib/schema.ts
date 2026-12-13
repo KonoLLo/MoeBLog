@@ -202,51 +202,57 @@ const STATEMENTS: string[] = [
 ]
 
 let ready = false
-let columnsReady = false
-
-/**
- * 给已经建好的表补列。CREATE TABLE IF NOT EXISTS 不会动老表，
- * 一键部署出来的站点升级后也拿不到新字段，所以单独跑一遍，列已存在就跳过。
- */
-const COLUMN_MIGRATIONS: string[] = [
-  `ALTER TABLE comic_sources ADD COLUMN account TEXT`,
-  `ALTER TABLE comic_sources ADD COLUMN password TEXT`,
+/** 老库升级要补的列：表名、列名、类型 */
+const NEED_COLUMNS: [string, string, string][] = [
+  ['comic_sources', 'account', 'TEXT'],
+  ['comic_sources', 'password', 'TEXT'],
   // 后台要手动调源的先后；NULL 表示还没排过，查询时按 id 兜底
-  `ALTER TABLE comic_sources ADD COLUMN sort_order INTEGER`,
-  `ALTER TABLE book_sources ADD COLUMN sort_order INTEGER`,
-  `ALTER TABLE video_sites ADD COLUMN sort_order INTEGER`,
+  ['comic_sources', 'sort_order', 'INTEGER'],
+  ['book_sources', 'sort_order', 'INTEGER'],
+  ['video_sites', 'sort_order', 'INTEGER'],
 ]
 
-async function ensureColumns(db: D1Database): Promise<void> {
-  if (columnsReady) return
-  for (const sql of COLUMN_MIGRATIONS) {
-    try {
-      await db.prepare(sql).run()
-    } catch {
-      // 列已存在
-    }
-  }
-  columnsReady = true
-}
+/** 老库要补的索引：名字、建索引语句。STATEMENTS 里的 CREATE TABLE 不会动已存在的表 */
+const NEED_INDEXES: [string, string][] = [
+  ['idx_video_sites_enabled', 'CREATE INDEX IF NOT EXISTS idx_video_sites_enabled ON video_sites(enabled)'],
+]
 
-/** 站点第一次被访问时把表补齐。已建好就直接返回，每个实例只查一次 */
+/**
+ * 站点第一次被访问时把表补齐。已建好就直接返回，每个实例只查一次。
+ *
+ * 原来这里是 4 条注定报 duplicate column 的 ALTER 串行跑 + 一次 sqlite_master 读，
+ * 冷 isolate 首请求要付 5 次 D1 往返（约 100–300ms）。现在压成一次探测查询，
+ * 只在真缺列/缺索引时才发写请求。
+ */
 export async function ensureSchema(db: D1Database): Promise<void> {
-  await ensureColumns(db)
   if (ready) return
 
-  const exists = await db
-    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'site_config'")
-    .first()
-  if (exists) {
-    ready = true
-    return
-  }
+  const cols = NEED_COLUMNS.map(
+    ([t, c]) => `(SELECT COUNT(*) FROM pragma_table_info('${t}') WHERE name = '${c}') AS "c_${t}_${c}"`,
+  ).join(', ')
+  const idx = NEED_INDEXES.map(([n]) => `(SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = '${n}') AS "i_${n}"`).join(', ')
+  const probe = await db
+    .prepare(
+      `SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'site_config') AS site_config, ${cols}${idx ? ', ' + idx : ''}`,
+    )
+    .first<Record<string, number>>()
 
-  for (const sql of STATEMENTS) {
-    try {
-      await db.prepare(sql).run()
-    } catch {
-      // 对象已存在（老库补列、多实例并发）就跳过
+  if (!probe?.site_config) {
+    for (const sql of STATEMENTS) {
+      try {
+        await db.prepare(sql).run()
+      } catch {
+        // 对象已存在（多实例并发首访）就跳过
+      }
+    }
+  } else {
+    const missingCols = NEED_COLUMNS.filter(([t, c]) => !probe[`c_${t}_${c}`])
+    const missingIdx = NEED_INDEXES.filter(([n]) => !probe[`i_${n}`])
+    if (missingCols.length || missingIdx.length) {
+      await db.batch([
+        ...missingCols.map(([t, c, type]) => db.prepare(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`)),
+        ...missingIdx.map(([, sql]) => db.prepare(sql)),
+      ])
     }
   }
 

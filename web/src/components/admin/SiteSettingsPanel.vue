@@ -101,22 +101,21 @@ async function load() {
 
 async function save() {
   saving.value = true
+  // 头图只认 http(s) 地址，其余当没填；模型同理，脏行不写进库
+  const urls = coverPreview.value
+  const models = modelPreview.value.join('\n')
+  const values: Record<string, string> = {}
+  for (const f of ALL) values[f.key] = form[f.key] ?? ''
+  values.live2d_enabled = String(live2d.value)
+  values.live2d_model = models
+  values.status_enable = String(statusOn.value)
+  values.status_current = statusCur.value
+  values.cover_urls = JSON.stringify(urls)
+
   try {
-    for (const f of ALL) {
-      await put('/api/blog/admin/config/' + f.key, { value: form[f.key] ?? '' })
-    }
-    await put('/api/blog/admin/config/live2d_enabled', { value: String(live2d.value) })
-    // 只存过滤后的地址，脏行不会写进库
-    await put('/api/blog/admin/config/live2d_model', { value: modelPreview.value.join('\n') })
-    modelText.value = modelPreview.value.join('\n')
-    await put('/api/blog/admin/config/status_enable', { value: String(statusOn.value) })
-    await put('/api/blog/admin/config/status_current', { value: statusCur.value })
-
-    // 头图只认 http(s) 地址，其余当没填
-    const urls = coverPreview.value
-    await put('/api/blog/admin/config/cover_urls', { value: JSON.stringify(urls) })
+    await put('/api/blog/admin/config', { values })
     coverText.value = urls.join('\n')
-
+    modelText.value = models
     toast('已保存，刷新页面就能看到', 'ok')
   } catch (e) {
     toast(e instanceof Error ? e.message : '保存失败', 'err')

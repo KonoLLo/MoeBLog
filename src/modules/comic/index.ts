@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { cached, invalidate } from '../../lib/cache'
 import { makeFetchKey } from '../proxy/fetch'
 
 const comic = new Hono<{ Bindings: Bindings }>()
@@ -11,10 +12,15 @@ const comic = new Hono<{ Bindings: Bindings }>()
  * 而 Worker 跑在浏览器里，拿不到别处的凭据。
  */
 comic.get('/sources', async (c) => {
-  const { results } = await c.env.DB.prepare(
-    'SELECT id, name, source_key, script, image_mode, account, password FROM comic_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id',
-  ).all()
-  return c.json({ sources: results ?? [] })
+  // 脚本正文很大（整批上百 KB），每进一次漫画页就重读 D1 并重新序列化不划算，
+  // 所以整份结果进 KV；后台任何写操作都会清掉这个键，不会读到旧源
+  const sources = await cached(c.env, 'comic-sources', 3600, async () => {
+    const { results } = await c.env.DB.prepare(
+      'SELECT id, name, source_key, script, image_mode, account, password FROM comic_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id',
+    ).all()
+    return results ?? []
+  })
+  return c.json({ sources })
 })
 
 /**
@@ -45,6 +51,14 @@ comic.post('/sign', async (c) => {
 
 const admin = new Hono<{ Bindings: Bindings }>()
 admin.use('*', requireAdmin())
+/**
+ * 写操作后统一清源缓存。挂在这里而不是逐个路由里加，
+ * 是为了让以后新增的写接口自动也生效，不会漏。
+ */
+admin.use('*', async (c, next) => {
+  await next()
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources')
+})
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(

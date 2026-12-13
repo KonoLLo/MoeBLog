@@ -77,20 +77,18 @@ async function load() {
 async function save() {
   saving.value = true
   const vol = Math.max(0, Math.min(1, Number.parseFloat(volume.value) || 0.7))
-  const items: [string, string][] = [
-    ['music_server', server.value],
-    ['music_type', type.value],
-    ['music_id', musicId.value.trim()],
-    ['music_fixed', String(fixed.value)],
-    ['music_autoplay', String(autoplay.value)],
-    ['music_play_mode', playMode.value],
-    ['music_volume', String(vol)],
-    ['music_api', musicApi.value.trim()],
-  ]
+  const values: Record<string, string> = {
+    music_server: server.value,
+    music_type: type.value,
+    music_id: musicId.value.trim(),
+    music_fixed: String(fixed.value),
+    music_autoplay: String(autoplay.value),
+    music_play_mode: playMode.value,
+    music_volume: String(vol),
+    music_api: musicApi.value.trim(),
+  }
   try {
-    for (const [k, v] of items) {
-      await put('/api/blog/admin/config/' + k, { value: v })
-    }
+    await put('/api/blog/admin/config', { values })
     toast('已保存，刷新页面生效', 'ok')
   } catch (e) {
     toast(e instanceof Error ? e.message : '保存失败', 'err')

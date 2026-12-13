@@ -62,6 +62,7 @@ const lrcIdx = ref(-1)
 const drawer = ref<'' | 'lrc' | 'list'>('')
 
 const audio = ref<HTMLAudioElement>()
+const box = ref<HTMLElement>()
 const lrcBox = ref<HTMLElement>()
 
 const progress = computed(() => (dur.value > 0 ? cur.value / dur.value : 0))
@@ -299,7 +300,38 @@ function onTimeUpdate() {
   if (lrc.value.length) markLrc(a.currentTime)
 }
 
-onMounted(async () => {
+onMounted(() => {
+  const el = box.value
+  if (!el) {
+    start()
+    return
+  }
+  /**
+   * 歌单和音频都走第三方接口（实测 meting 一次要 1.7–3 秒）。
+   * 首屏就发请求会把首页拖慢，所以等卡片真正进入视口再拉。
+   */
+  const io = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        io.disconnect()
+        window.clearTimeout(fallback)
+        start()
+      }
+    },
+    { rootMargin: '120px' },
+  )
+  io.observe(el)
+  /**
+   * 兜底：观察器因为任何原因没回调（祖先隐藏、打印、极老的 WebView）时，
+   * 3 秒后照样加载。首屏已经画完，这时再拉不影响卡顿，但保证播放器不会出现不了。
+   */
+  const fallback = window.setTimeout(() => {
+    io.disconnect()
+    start()
+  }, 3000)
+})
+
+async function start() {
   let cfg: Record<string, string> = {}
   try {
     cfg = await api<Record<string, string>>('/api/site-config')
@@ -335,11 +367,11 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
 </script>
 
 <template>
-  <section class="card pb-4">
+  <section ref="box" class="card pb-4">
     <h2 class="h-sec ml-2 mr-3 mt-4">音乐</h2>
 
     <div v-if="!configured" class="px-2.5">
@@ -542,8 +574,11 @@ onMounted(async () => {
           <div class="mx-1 mt-2 border-t border-line pt-2">
             <div class="lrc-box flex max-h-48 flex-col gap-1 overflow-y-auto pb-1 pr-1" role="listbox" aria-label="播放列表">
               <div v-if="!list.length" class="py-6 text-center text-sm text-faint">暂无歌曲</div>
-              <button
-                v-for="(s, i) in list"
+              <!-- 抽屉没打开就不渲染：列表里每首歌一张封面，187 条就是 187 个外部请求，
+                   收起状态下也照样会把它们全下下来 -->
+              <template v-if="drawer === 'list'">
+                <button
+                  v-for="(s, i) in list"
                 :key="i"
                 type="button"
                 class="group flex w-full cursor-pointer items-center gap-3 rounded-[10px] p-2 text-left transition-colors hover:bg-[var(--color-surface-muted)]"
@@ -570,6 +605,7 @@ onMounted(async () => {
                   <span class="block truncate text-[10px] text-faint">{{ s.artist }}</span>
                 </span>
               </button>
+              </template>
             </div>
           </div>
         </div>

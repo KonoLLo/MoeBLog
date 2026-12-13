@@ -1,16 +1,21 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { cached, invalidate } from '../../lib/cache'
 import { makeFetchKey } from '../proxy/fetch'
 
 const read = new Hono<{ Bindings: Bindings }>()
 
 /** 启用的书源：规则 JSON 一起给前端，前端负责解析 */
 read.get('/sources', async (c) => {
-  const { results } = await c.env.DB.prepare(
-    'SELECT id, name, source_url, rule_json FROM book_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id',
-  ).all()
-  return c.json({ sources: results ?? [] })
+  // 整份规则集进 KV，后台写操作会清键；避免每次进小说页都重读 D1 并序列化
+  const sources = await cached(c.env, 'read-sources', 3600, async () => {
+    const { results } = await c.env.DB.prepare(
+      'SELECT id, name, source_url, rule_json FROM book_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id',
+    ).all()
+    return results ?? []
+  })
+  return c.json({ sources })
 })
 
 read.post('/sign', async (c) => {
@@ -37,6 +42,11 @@ read.post('/sign', async (c) => {
 
 const admin = new Hono<{ Bindings: Bindings }>()
 admin.use('*', requireAdmin())
+/** 写操作后统一清源缓存，挂中间件是为了让以后新增的写接口自动生效 */
+admin.use('*', async (c, next) => {
+  await next()
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'read-sources')
+})
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(

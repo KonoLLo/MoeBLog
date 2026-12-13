@@ -264,7 +264,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
     <div class="adm-work">
       <header class="adm-top">
-        <button class="adm-burger lg:hidden" aria-label="打开菜单" @click="drawer = true">
+        <button class="adm-burger" aria-label="打开菜单" @click="drawer = true">
           <Menu class="size-5" />
         </button>
         <h1 class="adm-title">{{ currentLabel }}</h1>
@@ -421,7 +421,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 }
 
 .adm-burger {
-  display: grid;
+  display: none;
   place-items: center;
   width: 36px;
   height: 36px;
@@ -429,6 +429,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   margin-left: -6px;
   border-radius: var(--r-s);
   color: var(--color-text-muted);
+}
+/* 汉堡只在侧栏收起的窄屏出现。这里不能用 lg:hidden 工具类：
+   scoped 样式是无层 CSS，优先级压过 Tailwind 的 @layer utilities，工具类赢不了 */
+@media (max-width: 1023px) {
+  .adm-burger {
+    display: grid;
+  }
 }
 .adm-burger:hover {
   background: color-mix(in oklch, var(--color-primary) 10%, transparent);
@@ -440,9 +447,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   padding: 20px clamp(16px, 2.4vw, 28px) 48px;
 }
 
-/* 窄屏收起左栏，靠顶栏汉堡拉抽屉 */
+/* 窄屏收起左栏，靠顶栏汉堡拉抽屉。
+   这里必须连 .adm.is-collapsed 一起写：它的特异性是 (0,2,0)，
+   只写 .adm 压不过去，折叠态下手机上会残留 64px 轨道；
+   而 .adm-side 是 display:none 不再占轨道，工作区就会被塞进那 64px，一个字一行 */
 @media (max-width: 1023px) {
-  .adm {
+  .adm,
+  .adm.is-collapsed {
     grid-template-columns: minmax(0, 1fr);
   }
   .adm-side {

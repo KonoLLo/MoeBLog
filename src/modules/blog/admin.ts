@@ -202,6 +202,39 @@ export function adminRoutes() {
     return c.json({ config: results ?? [] })
   })
 
+  /**
+   * 批量写配置。前端逐键 PUT 时，22 个键就是 22 次串行往返、每次都带一次 KV invalidate，
+   * 中国大陆到 Cloudflare 单往返几百毫秒，点一次保存要等十几秒——这里一次 D1 batch 解决。
+   */
+  admin.put('/config', async (c) => {
+    let body: { values?: Record<string, unknown> }
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: '请求格式错误' }, 400)
+    }
+
+    const entries = Object.entries(body.values ?? {})
+    if (!entries.length) return c.json({ ok: true, count: 0 })
+    if (entries.length > 60) return c.json({ error: '单次最多 60 项' }, 400)
+
+    const bad = entries.find(([k]) => !/^[a-z0-9_]{2,40}$/.test(k))
+    if (bad) return c.json({ error: '键名不合法：' + bad[0] }, 400)
+
+    const now = Math.floor(Date.now() / 1000)
+    const stmts = entries.map(([k, v]) => {
+      const value = typeof v === 'string' ? v.slice(0, 20_000) : JSON.stringify(v ?? '')
+      return c.env.DB.prepare(
+        `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      ).bind(k, value, now)
+    })
+
+    await c.env.DB.batch(stmts)
+    await invalidate(c.env, 'site-config')
+    return c.json({ ok: true, count: entries.length })
+  })
+
   admin.put('/config/:key', async (c) => {
     const key = c.req.param('key')
     if (!/^[a-z0-9_]{2,40}$/.test(key)) return c.json({ error: '键名不合法' }, 400)
