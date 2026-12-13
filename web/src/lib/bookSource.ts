@@ -134,7 +134,11 @@ function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
 }
 
 /** 源站请求一律走本站转发；书源自己的头用 x-proxy-* 前缀带过去，由代理白名单校验 */
-async function request(url: string, referer: string, opts: ReqOptions): Promise<string> {
+async function request(rawUrl: string, referer: string, opts: ReqOptions): Promise<string> {
+  /** JS 规则拼出来的地址经常是相对的（阅友小说的书本地址就是 /b/xxx），在这里统一补齐，省得每个调用点各补一遍 */
+  const url = abs(rawUrl, referer || '')
+  if (!/^https?:\/\//i.test(url)) throw new Error('书源没解析出可用地址，这条规则暂不支持')
+
   const key = await fetchKey(url, referer)
   const headers: Record<string, string> = {}
   for (const [k, v] of Object.entries(opts.headers)) headers['x-proxy-' + k] = v
@@ -211,20 +215,19 @@ function jsInput(root: any): string {
 }
 
 /**
- * 执行整条 `<js>…</js>` 规则，返回它算出的文本。
+ * 跑书源里的一段 JS，返回它算出的文本。result 是上游取到的值，baseUrl 是当前页面/书源地址。
  *
  * ⚠ 这是在主线程上跑书源里的代码：它能访问 window，也可能在死循环里卡住页面。
  * 书源由用户在后台导入，是否信任由用户判断；返回值后面照样过 sanitize 白名单。
  * 三种写法依次尝试：单个表达式（`return (code)`）、带顶层 return 的语句块、
  * 以及「最后一个表达式的值就是结果」（阅读的规则常常不写 return，用 eval 取完成值）。
  */
-function runJsRule(root: any, code: string): string {
+function runJsExpr(code: string, result: string, baseUrl: string): string {
   if (!code) return ''
-  const input = jsInput(root)
   const attempts: (() => unknown)[] = [
-    () => new Function('result', 'return (' + code + ')')(input),
-    () => new Function('result', code)(input),
-    () => new Function('result', 'return eval(' + JSON.stringify(code) + ')')(input),
+    () => new Function('result', 'baseUrl', 'return (' + code + ')')(result, baseUrl),
+    () => new Function('result', 'baseUrl', code)(result, baseUrl),
+    () => new Function('result', 'baseUrl', 'return eval(' + JSON.stringify(code) + ')')(result, baseUrl),
   ]
   for (const run of attempts) {
     let v: unknown
@@ -236,6 +239,10 @@ function runJsRule(root: any, code: string): string {
     if (v != null && String(v) !== '') return String(v)
   }
   return ''
+}
+
+function runJsRule(root: any, code: string, baseUrl = ''): string {
+  return runJsExpr(code, jsInput(root), baseUrl)
 }
 
 function applyRegex(text: string, re: string, rep: string): string {
@@ -354,7 +361,19 @@ function pick(root: any, rule: string | undefined, baseUrl: string): string {
 
   // 整条规则就是 <js>…</js>：书源用它做字符串处理（顶点小说的正文规则就是这种）
   const jsOnly = raw.match(/^<js>([\s\S]*?)<\/js>$/)
-  if (jsOnly) return runJsRule(root, jsOnly[1].trim())
+  if (jsOnly) return runJsRule(root, jsOnly[1].trim(), baseUrl)
+
+  /**
+   * 「选择器@属性@js:表达式」是「阅读」的两段式：先按前半截取值，再交给 JS 改写。
+   * 书本地址常藏在这一步——阅友小说埋在 onclick 里，爱丽丝书屋用 id 拼出来。
+   */
+  const jsAt = raw.indexOf('@js:')
+  if (jsAt >= 0) {
+    const head = raw.slice(0, jsAt).trim()
+    const expr = raw.slice(jsAt + 4).trim()
+    const got = head ? pick(root, head, baseUrl) : ''
+    return runJsExpr(expr, got, baseUrl) || got
+  }
 
   const r = stripJs(raw)
   if (!r) return ''
