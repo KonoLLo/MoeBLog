@@ -34,7 +34,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   <Transition name="pop">
     <div
       v-if="ui.pref"
-      class="absolute right-0 top-[calc(100%+12px)] z-50 w-[320px] rounded-lg border border-line bg-surface/95 shadow-3 backdrop-blur-xl"
+      class="pref-panel absolute right-0 top-[calc(100%+12px)] z-50 w-[320px] rounded-lg border border-line bg-surface/95 shadow-3 backdrop-blur-xl"
     >
       <!-- 标签页 -->
       <div class="flex items-center gap-1 border-b border-line px-2 pt-1">
@@ -158,6 +158,21 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 </template>
 
 <style scoped>
+/*
+ * 照 Ethereal 的 .user-panel 补视口感：它写的是 max-width: calc(100vw - 2rem)
+ * 加 max-height: calc(100vh - 6rem) + overflow-y:auto + overscroll-behavior:contain。
+ * 我们原来只有固定 320px 宽、没有高度上限：窄屏会顶出视口左边界，
+ * 矮屏（手机横屏、笔记本缩窗口）「壁纸／特效」两栏的底部内容直接被裁掉且滚不到。
+ * overflow-x 必须显式 hidden：只写 overflow-y 会让 visible 轴被算成 auto，
+ * 色相滑块 hover 时 scale(1.18) 会顶出横向滚动条。
+ */
+.pref-panel {
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 6rem);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
 .tab {
   position: relative;
   height: 38px;
