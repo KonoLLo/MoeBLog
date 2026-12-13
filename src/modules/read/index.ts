@@ -15,6 +15,8 @@ read.get('/sources', async (c) => {
     ).all()
     return results ?? []
   })
+  /** 同漫画源：给浏览器 5 分钟缓存，再进小说页不必重跑一趟跨洋请求 */
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
   return c.json({ sources })
 })
 

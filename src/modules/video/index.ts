@@ -224,6 +224,7 @@ video.get('/resolve', async (c) => {
 /** 启用的采集站（公开，只给名称，前端用来显示来源） */
 video.get('/sites', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT id, name FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id').all()
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
   return c.json({ sites: results ?? [] })
 })
 

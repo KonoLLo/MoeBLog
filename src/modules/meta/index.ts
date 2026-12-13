@@ -65,6 +65,8 @@ meta.get('/site-config', async (c) => {
     return o
   })
 
+  /** 每个页面都要这份配置，给 60 秒浏览器缓存；后台改了最迟一分钟生效，不至于卡在导航上 */
+  c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=600')
   return c.json(cfg)
 })
 

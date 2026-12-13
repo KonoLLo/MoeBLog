@@ -20,6 +20,12 @@ comic.get('/sources', async (c) => {
     ).all()
     return results ?? []
   })
+  /**
+   * 这份响应带着全部书源脚本，实测 170KB，是全站最重的单个请求。
+   * 服务端已有 KV 缓存，但没给浏览器任何缓存头，等于每次进漫画页都重下一遍。
+   * stale-while-revalidate 让 5 分钟内再进来直接吃本地缓存，后台静默更新。
+   */
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
   return c.json({ sources })
 })
 
