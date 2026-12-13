@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
 
 export interface Episode {
   name: string
@@ -166,7 +167,11 @@ export function useVideoPlayer(opts: {
               video.src = url
               return
             }
-            const instance = new Hls({ enableWorker: true })
+            const instance = new Hls({
+              enableWorker: true,
+              /** 广告是在 hls 解析播放列表之前摘掉的，直连和走代理两条路都覆盖 */
+              loader: createAdFilteringHlsLoader(Hls, (s) => toast('已跳过 ' + s.丢段数 + ' 段广告，约 ' + s.丢秒数 + ' 秒', 'ok')),
+            })
             instance.loadSource(url)
             instance.attachMedia(video)
             hls = instance
