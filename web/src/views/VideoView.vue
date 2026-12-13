@@ -79,6 +79,8 @@ const alternatives = ref<{ detail: VideoDetail; latency: number }[]>([])
 /** 当前这个源的响应耗时，毫秒 */
 const latency = ref(0)
 const picking = ref(false)
+/** 首个源已上屏、但其余源还在后台测速 */
+const probing = ref(false)
 
 /** 影院模式：收起导航、放大播放器、选集和播放源收进右侧抽屉 */
 const cinema = ref(false)
@@ -202,55 +204,75 @@ async function search() {
   }
 }
 
+/** 已经拿到详情的全部源。播放源列表由它派生，所以后台补回来会自动上榜 */
+let probed: { detail: VideoDetail; latency: number }[] = []
+
+/** 当前源之外的都算备用，按耗时从快到慢 */
+function syncAlternatives() {
+  alternatives.value = probed
+    .filter((x) => x.detail.siteId !== detail.value?.siteId)
+    .sort((a, b) => a.latency - b.latency)
+}
+
 /**
- * 打开播放页。同一个片子有多个源时并发拉取，按响应耗时挑最快的那个，
- * 剩下的留在「换源」里备选。
+ * 打开播放页。
+ *
+ * 不再等所有源到齐：11 个源全回来要十几秒，而用户点进来第一件事是想立刻看到选集。
+ * 所以谁先回来谁先上屏，其余源在后台陆续补进播放源列表——先上屏的那个通常也就是
+ * 响应最快的；只有在用户还没选集时遇到更快的，才换下来，避免打断已经在播的东西。
  */
 async function openDetail(sources: { siteId: number; siteName: string; vodId: string }[]) {
   stage.value = 'play'
   detail.value = null
+  latency.value = 0
   epIndex.value = -1
   err.value = ''
   alternatives.value = []
   altsOpen.value = false
   introOpen.value = false
   picking.value = true
+  probing.value = true
+  probed = []
   destroy()
 
-  const settled = await Promise.allSettled(
+  await Promise.allSettled(
     sources.map(async (s) => {
       const t0 = performance.now()
-      const r = await api<{ detail: VideoDetail }>(
-        `/api/video/detail?site=${s.siteId}&id=${encodeURIComponent(s.vodId)}`,
-      )
-      return { detail: r.detail, latency: Math.round(performance.now() - t0) }
+      try {
+        const r = await api<{ detail: VideoDetail }>(
+          `/api/video/detail?site=${s.siteId}&id=${encodeURIComponent(s.vodId)}`,
+        )
+        if (!r.detail?.episodes?.length) return
+
+        const item = { detail: r.detail, latency: Math.round(performance.now() - t0) }
+        probed.push(item)
+
+        if (!detail.value || (epIndex.value === -1 && item.latency < latency.value)) {
+          detail.value = item.detail
+          latency.value = item.latency
+          picking.value = false
+        }
+        syncAlternatives()
+      } catch {
+        /* 单个源挂了不影响其余源继续补进来 */
+      }
     }),
   )
 
-  const ok = settled
-    .filter((r): r is PromiseFulfilledResult<{ detail: VideoDetail; latency: number }> => r.status === 'fulfilled')
-    .filter((r) => r.value.detail.episodes.length)
-    .sort((a, b) => a.value.latency - b.value.latency)
-
   picking.value = false
+  probing.value = false
+  syncAlternatives()
 
-  if (!ok.length) {
-    err.value = '这些源都取不到播放地址'
-    return
-  }
-
-  detail.value = ok[0].value.detail
-  latency.value = ok[0].value.latency
-  alternatives.value = ok.slice(1).map((r) => ({ detail: r.value.detail, latency: r.value.latency }))
+  if (!detail.value) err.value = '这些源都取不到播放地址'
 }
 
-/** 手动换源：把当前源和选中的那个对调 */
+/** 手动换源：切过去，原来那个自动退回备用列表 */
 function switchSource(i: number) {
   const alt = alternatives.value[i]
   if (!alt || !detail.value) return
-  alternatives.value[i] = { detail: detail.value, latency: latency.value }
   detail.value = alt.detail
   latency.value = alt.latency
+  syncAlternatives()
   epIndex.value = -1
   destroy()
 }
@@ -635,7 +657,8 @@ onBeforeUnmount(() => (immersive.value = false))
               {{ altsOpen ? '收起备用源' : '展开其余 ' + alternatives.length + ' 个备用源' }}
             </button>
 
-            <p v-if="!alternatives.length" class="v-note">只有这一个源能用</p>
+            <p v-if="probing" class="v-note">其余源还在测速，回来一个补一个…</p>
+            <p v-else-if="!alternatives.length" class="v-note">只有这一个源能用</p>
           </template>
         </section>
       </aside>
