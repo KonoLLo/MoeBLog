@@ -213,6 +213,11 @@ onBeforeUnmount(() => {
   .hero.is-slim {
     height: 104px;
   }
+  /* 波浪层不跟着压的话，120px 里有近一半是实心 surface，
+     会把 body::before 的点状底纹整段盖掉，看着像头图和内容之间空了一条 */
+  .wave {
+    height: 56px;
+  }
 }
 
 /* 三层波浪叠在头图底部，SVG 各自铺满容器。

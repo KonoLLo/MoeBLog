@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowLeft, BookOpen, Loader2, Search, Settings2, Trash2, X } from 'lucide-vue-next'
+import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Loader2, Search, Settings2, Trash2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
@@ -329,6 +329,16 @@ async function read(chapter: Chapter) {
   }
 }
 
+/** 按目录里的位置走上下章；curChapter 就是 chapters 里的那个对象，indexOf 够用 */
+const chIndex = computed(() => (curChapter.value ? chapters.value.indexOf(curChapter.value) : -1))
+
+function stepChapter(delta: number) {
+  const i = chIndex.value + delta
+  if (i < 0 || i >= chapters.value.length) return
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+  read(chapters.value[i])
+}
+
 function backHome() {
   stage.value = 'home'
   book.value = null
@@ -598,8 +608,14 @@ onMounted(() => {
       ></div>
     </div>
 
-    <div v-if="html" class="text-center">
-      <button class="btn btn-ghost" @click="stage = 'detail'">读完，返回目录</button>
+    <div v-if="html" class="mt-6 flex items-center justify-between gap-2">
+      <button class="btn btn-ghost btn-sm" :disabled="chIndex <= 0" @click="stepChapter(-1)">
+        <ChevronLeft class="size-4" />上一章
+      </button>
+      <button class="btn btn-ghost btn-sm" @click="stage = 'detail'">目录</button>
+      <button class="btn btn-ghost btn-sm" :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="stepChapter(1)">
+        下一章<ChevronRight class="size-4" />
+      </button>
     </div>
   </div>
 </template>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, BookOpen, Loader2, Search, Trash2 } from 'lucide-vue-next'
+import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Loader2, Search, Trash2 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
@@ -401,6 +401,16 @@ function backHome() {
 watch(stage, (s) => (immersive.value = s === 'reader'))
 onBeforeUnmount(() => (immersive.value = false))
 
+/** 上下话按目录位置走；curEp 就是 episodes 里的那个对象 */
+const epIndex = computed(() => (curEp.value ? episodes.value.indexOf(curEp.value) : -1))
+
+function stepEpisode(delta: number) {
+  const i = epIndex.value + delta
+  if (i < 0 || i >= episodes.value.length) return
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+  openReader(episodes.value[i])
+}
+
 function backDetail() {
   stage.value = 'detail'
   images.value = []
@@ -665,8 +675,14 @@ onMounted(async () => {
 
     <div v-else class="space-y-1">
       <ComicImage v-for="(u, i) in images" :key="i" :src="u" />
-      <div class="pt-6 text-center">
-        <button class="btn btn-ghost" @click="backDetail">读完，返回章节</button>
+      <div class="mt-6 flex items-center justify-between gap-2">
+        <button class="btn btn-ghost btn-sm" :disabled="epIndex <= 0" @click="stepEpisode(-1)">
+          <ChevronLeft class="size-4" />上一话
+        </button>
+        <button class="btn btn-ghost btn-sm" @click="backDetail">章节</button>
+        <button class="btn btn-ghost btn-sm" :disabled="epIndex < 0 || epIndex >= episodes.length - 1" @click="stepEpisode(1)">
+          下一话<ChevronRight class="size-4" />
+        </button>
       </div>
     </div>
   </div>
