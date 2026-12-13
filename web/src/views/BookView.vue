@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Loader2, Search, Settings2, Trash2, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
+import { ArrowLeft, ArrowUp, ArrowUpDown, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Loader2, Minus, Plus, Search, Settings2, Trash2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
@@ -17,6 +17,7 @@ import {
   type ExploreCategory,
 } from '@/lib/bookSource'
 import MediaCard from '@/components/MediaCard.vue'
+import MediaRow from '@/components/MediaRow.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 
@@ -36,12 +37,19 @@ interface ProgressItem {
 const PROG_KEY = 'moehub_book_progress'
 const RSET_KEY = 'moehub_read_prefs'
 
-type Stage = 'home' | 'detail' | 'reader'
+type Stage = 'home' | 'section' | 'detail' | 'reader'
 const stage = ref<Stage>('home')
 
 // 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
 watch(stage, (s) => (immersive.value = s === 'reader'))
-onBeforeUnmount(() => (immersive.value = false))
+
+onBeforeUnmount(() => {
+  immersive.value = false
+  document.body.style.removeProperty('--reader-bg')
+  document.body.style.removeProperty('--reader-scheme')
+  document.documentElement.style.overflow = ''
+  removeEventListener('scroll', onScroll)
+})
 
 const sources = ref<BookSource[]>([])
 /** -1 表示不限定书源，全部一起搜 */
@@ -83,7 +91,25 @@ const html = ref('')
 const loadingChapter = ref(false)
 const showSet = ref(false)
 
+/** 书源列表默认折叠：源多的时候铺满 chips 会把搜索区挤没 */
+const showSources = ref(false)
+
+const tocQuery = ref('')
+const tocDesc = ref(false)
+
+/**
+ * 目录只改显示，不动 chapters 本身：上下章是按书的先后走的，
+ * 不该跟着排序或过滤后的视图变（chIndex 认的是原数组里的位置）。
+ */
+const shownChapters = computed(() => {
+  const kw = tocQuery.value.trim().toLowerCase()
+  const list = kw ? chapters.value.filter((c) => (c.name || '').toLowerCase().includes(kw)) : chapters.value
+  return tocDesc.value ? [...list].reverse() : list
+})
+
 const recent = ref<ProgressItem[]>([])
+/** 全部阅读记录：首页只展示最近 8 条，但目录页要按书找回那一章，不能只看这 8 条 */
+const progressAll = ref<Record<string, ProgressItem>>({})
 
 const R_SIZES = [14, 16, 17, 19, 22]
 const R_LHS = [1.6, 1.8, 1.9, 2.1, 2.4]
@@ -94,7 +120,29 @@ const R_BGS: { id: string; color: string; name: string }[] = [
   { id: 'night', color: '#1a1c20', name: '夜间' },
 ]
 
-const rprefs = reactive({ size: 17, lh: 1.9, bg: 'paper' })
+const DEFAULT_PREFS = { size: 17, lh: 1.9, bg: 'paper' }
+const rprefs = reactive({ ...DEFAULT_PREFS })
+
+/** 整页底色（含滚动条轨道）跟着所选背景走，否则会露出 reader.css 的默认深色 */
+watchEffect(() => {
+  if (stage.value !== 'reader') {
+    document.body.style.removeProperty('--reader-bg')
+    document.body.style.removeProperty('--reader-scheme')
+    return
+  }
+  const c = R_BGS.find((b) => b.id === rprefs.bg)
+  document.body.style.setProperty('--reader-bg', c?.color ?? '#f6f1e4')
+  document.body.style.setProperty('--reader-scheme', rprefs.bg === 'night' ? 'dark' : 'light')
+})
+
+/**
+ * 设置面板打开时收起滚动条。
+ * 滚动条轨道是浏览器画在页面内容之上的，遮罩再宽也盖不到它，只能让它先别出现。
+ */
+watchEffect(() => {
+  const lock = stage.value === 'reader' && showSet.value
+  document.documentElement.style.overflow = lock ? 'hidden' : ''
+})
 
 function loadPrefs() {
   try {
@@ -105,6 +153,20 @@ function loadPrefs() {
 }
 function savePrefs() {
   localStorage.setItem(RSET_KEY, JSON.stringify(rprefs))
+}
+
+const sizeIdx = computed(() => R_SIZES.indexOf(rprefs.size))
+
+function stepSize(delta: number) {
+  const i = sizeIdx.value + delta
+  if (i < 0 || i >= R_SIZES.length) return
+  rprefs.size = R_SIZES[i]
+  savePrefs()
+}
+
+function resetPrefs() {
+  Object.assign(rprefs, DEFAULT_PREFS)
+  savePrefs()
 }
 
 function readProgress(): Record<string, ProgressItem> {
@@ -121,7 +183,9 @@ function saveProgress(bookUrl: string, data: Partial<ProgressItem>) {
   loadRecent()
 }
 function loadRecent() {
-  recent.value = Object.values(readProgress())
+  const all = readProgress()
+  progressAll.value = all
+  recent.value = Object.values(all)
     .sort((a, b) => b.at - a.at)
     .slice(0, 8)
 }
@@ -162,6 +226,104 @@ function pickCatSource() {
 
   catSource.value = catSources.value[0]?.src ?? null
   categories.value = catSources.value[0]?.cats ?? []
+  loadSections()
+}
+
+/* ---------- 分区行：固定三行，点「查看全部」进网格页 ---------- */
+
+interface BookSection {
+  key: string
+  srcIndex: number
+  sourceName: string
+  title: string
+  cat: ExploreCategory
+  items: (BookItem & { srcIndex: number })[]
+}
+
+const sections = ref<BookSection[]>([])
+const loadingSections = ref(false)
+/** 三行标题固定；书源分类列表的顺序通常就是「更新 → 榜单 → 全部」 */
+const ROW_TITLES = ['最近更新', '热门榜单', '全部分类']
+/** 每行卡片数：一屏六七张，给够横向滑一会的量 */
+const ROW_SIZE = 18
+
+async function loadSections() {
+  const src = catSource.value
+  sections.value = []
+  if (!src || loadingSections.value) return
+  loadingSections.value = true
+  try {
+    const idx = sources.value.indexOf(src)
+    const name = src.bookSourceName || src.name || `书源 ${idx + 1}`
+    // 有的书源分类上千个，分区行只取前三个，全部分类在上方分类区里
+    const cats = categories.value.slice(0, ROW_TITLES.length)
+    const settled = await Promise.allSettled(cats.map((c) => exploreCategory(src, c.url, 1)))
+    const out: BookSection[] = []
+    settled.forEach((r, k) => {
+      if (r.status !== 'fulfilled') return
+      const items = r.value
+        .filter((b) => b.name)
+        .slice(0, ROW_SIZE)
+        .map((b) => ({ ...b, srcIndex: idx }))
+      if (!items.length) return
+      out.push({
+        key: `${idx}-${cats[k].name}`,
+        srcIndex: idx,
+        sourceName: name,
+        title: ROW_TITLES[k],
+        cat: cats[k],
+        items,
+      })
+    })
+    sections.value = out
+  } finally {
+    loadingSections.value = false
+  }
+}
+
+const sectionView = ref<{ srcIndex: number; sourceName: string; title: string; cat: ExploreCategory } | null>(null)
+const sectionItems = ref<(BookItem & { srcIndex: number })[]>([])
+const sectionPage = ref(1)
+const sectionHasNext = ref(false)
+const loadingSection = ref(false)
+/** 详情是从分区页进来的，返回时还回分区页 */
+const fromSection = ref(false)
+
+async function openSection(sec: BookSection, page = 1) {
+  const src = sources.value[sec.srcIndex]
+  if (!src || loadingSection.value) return
+  if (page === 1) {
+    stage.value = 'section'
+    fromSection.value = false
+    sectionView.value = { srcIndex: sec.srcIndex, sourceName: sec.sourceName, title: sec.title, cat: sec.cat }
+    sectionItems.value = []
+  }
+  loadingSection.value = true
+  try {
+    const list = (await exploreCategory(src, sec.cat.url, page)).filter((b) => b.name)
+    // 「阅读」书源不告诉我们总页数，翻页只能靠探：翻到空页就是到底了
+    if (page > 1 && !list.length) {
+      sectionHasNext.value = false
+      return
+    }
+    sectionItems.value = list.map((b) => ({ ...b, srcIndex: sec.srcIndex }))
+    sectionPage.value = page
+    sectionHasNext.value = list.length > 0
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
+  } finally {
+    loadingSection.value = false
+  }
+}
+
+function gotoSectionPage(page: number) {
+  const v = sectionView.value
+  if (!v) return
+  openSection(
+    { key: `${v.srcIndex}-${v.cat.name}`, srcIndex: v.srcIndex, sourceName: v.sourceName, title: v.title, cat: v.cat, items: [] },
+    page,
+  )
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 async function boot() {
@@ -297,6 +459,8 @@ function gotoCatPage(page: number) {
 }
 
 async function openBook(idx: number, bookUrl: string, title: string) {
+  // 从分区页点进来的，返回时还回分区页，不把人丢回首页
+  fromSection.value = stage.value === 'section'
   stage.value = 'detail'
   book.value = { url: bookUrl, name: title }
   chapters.value = []
@@ -329,6 +493,24 @@ async function read(chapter: Chapter) {
   }
 }
 
+/** 目录页的「继续阅读」：按阅读记录里的章节名找回那一章 */
+const recentChapter = computed(() => {
+  const b = book.value
+  if (!b) return null
+  const rec = progressAll.value[b.url]
+  if (!rec) return null
+  return chapters.value.find((c) => c.name === rec.chapter) || null
+})
+
+function readFirst() {
+  if (chapters.value.length) read(chapters.value[0])
+}
+
+function resumeBook() {
+  if (recentChapter.value) read(recentChapter.value)
+  else readFirst()
+}
+
 /** 按目录里的位置走上下章；curChapter 就是 chapters 里的那个对象，indexOf 够用 */
 const chIndex = computed(() => (curChapter.value ? chapters.value.indexOf(curChapter.value) : -1))
 
@@ -340,7 +522,8 @@ function stepChapter(delta: number) {
 }
 
 function backHome() {
-  stage.value = 'home'
+  stage.value = fromSection.value ? 'section' : 'home'
+  fromSection.value = false
   book.value = null
   chapters.value = []
   html.value = ''
@@ -349,10 +532,29 @@ function backHome() {
 
 watch(srcIndex, pickCatSource)
 
+const barDim = ref(false)
+const showTop = ref(false)
+let lastY = 0
+
+/** 向下滚时把悬浮工具栏弱化，入口还在，不至于彻底找不到 */
+function onScroll() {
+  if (stage.value !== 'reader') return
+  const y = scrollY
+  showTop.value = y > 600
+  barDim.value = y > 120 && y > lastY
+  lastY = y
+}
+
+/** 模板里不能直接写 scrollTo：Vue 3 会编译成 _ctx.scrollTo，组件上没有就抛错 */
+function scrollTop() {
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
 onMounted(() => {
   loadPrefs()
   loadRecent()
   boot()
+  addEventListener('scroll', onScroll, { passive: true })
 })
 </script>
 
@@ -384,9 +586,19 @@ onMounted(() => {
         </button>
       </form>
 
-      <div v-if="sources.length" class="mt-3.5 flex flex-wrap items-center gap-1.5">
-        <span class="text-[12.5px] text-faint">已加载书源：</span>
-        <span v-for="(s, i) in sources" :key="i" class="chip">{{ s.bookSourceName || s.name || `书源 ${i + 1}` }}</span>
+      <div v-if="sources.length" class="mt-3.5">
+        <button
+          type="button"
+          class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
+          :aria-expanded="showSources"
+          @click="showSources = !showSources"
+        >
+          <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
+          已加载 {{ sources.length }} 个书源
+        </button>
+        <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
+          <span v-for="(s, i) in sources" :key="i" class="chip">{{ s.bookSourceName || s.name || `书源 ${i + 1}` }}</span>
+        </div>
       </div>
     </section>
 
@@ -467,6 +679,29 @@ onMounted(() => {
       />
     </section>
 
+    <!-- 分区行：每个分类一行，点「查看全部」进网格页 -->
+    <div v-if="loadingSections || sections.length" class="space-y-7">
+      <div v-if="loadingSections" class="space-y-7">
+        <div v-for="r in 3" :key="r">
+          <div class="skel mb-4 h-8 w-40"></div>
+          <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+            <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+          </div>
+        </div>
+      </div>
+
+      <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="openSection(s)">
+        <MediaCard
+          v-for="(b, i) in s.items"
+          :key="i"
+          :title="b.name"
+          :cover="b.cover"
+          :sub="b.author"
+          @click="openBook(b.srcIndex, b.url, b.name)"
+        />
+      </MediaRow>
+    </div>
+
     <section v-if="searched" ref="searchSection" class="card scroll-mt-24 p-6">
       <h2 class="h-sec mb-4">搜索结果</h2>
       <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
@@ -495,6 +730,41 @@ onMounted(() => {
     </section>
   </div>
 
+  <!-- ===== 分区页：某个分类的全部内容 ===== -->
+  <div v-else-if="stage === 'section'" class="space-y-5">
+    <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+
+    <section class="card p-6">
+      <div class="mb-4 flex flex-wrap items-center gap-2">
+        <h2 class="h-sec">{{ sectionView?.title || '分类' }}</h2>
+        <span v-if="sectionView" class="chip">{{ sectionView.sourceName }}</span>
+      </div>
+
+      <div v-if="loadingSection" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+      <div v-else-if="!sectionItems.length" class="empty">这个分类没有内容</div>
+      <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+        <MediaCard
+          v-for="(b, i) in sectionItems"
+          :key="i"
+          :title="b.name"
+          :cover="b.cover"
+          :sub="b.author"
+          @click="openBook(b.srcIndex, b.url, b.name)"
+        />
+      </div>
+
+      <PageNav
+        v-if="!loadingSection && sectionItems.length"
+        :page="sectionPage"
+        :pages="0"
+        :has-next="sectionHasNext"
+        @change="gotoSectionPage"
+      />
+    </section>
+  </div>
+
   <!-- ===== 目录 ===== -->
   <div v-else-if="stage === 'detail'" class="space-y-5">
     <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
@@ -504,15 +774,41 @@ onMounted(() => {
       <p class="mt-1 text-[13px] text-faint">
         {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} 章
       </p>
+      <div v-if="chapters.length" class="mt-4 flex flex-wrap gap-2">
+        <button v-if="recentChapter" class="btn" @click="resumeBook">继续阅读</button>
+        <button class="btn" :class="{ 'btn-soft': recentChapter }" @click="readFirst">
+          {{ recentChapter ? '从头阅读' : '开始阅读' }}
+        </button>
+      </div>
     </section>
 
     <section class="card p-6">
-      <h2 class="h-sec mb-4">目录</h2>
+      <div class="mb-4 flex flex-wrap items-center gap-2.5">
+        <h2 class="h-sec">目录</h2>
+        <span v-if="tocQuery.trim()" class="text-[12.5px] text-faint">
+          匹配 {{ shownChapters.length }} / {{ chapters.length }} 章
+        </span>
+        <div class="ml-auto flex items-center gap-2">
+          <div class="relative">
+            <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint" />
+            <input
+              v-model="tocQuery"
+              type="search"
+              class="inp !h-8 w-40 !pl-8 !text-[13px]"
+              placeholder="搜章节名"
+            />
+          </div>
+          <button class="btn btn-ghost btn-sm shrink-0" @click="tocDesc = !tocDesc">
+            <ArrowUpDown class="size-3.5" />{{ tocDesc ? '倒序' : '正序' }}
+          </button>
+        </div>
+      </div>
       <div v-if="err" class="empty">{{ err }}</div>
       <div v-else-if="!chapters.length" class="skel h-40"></div>
+      <div v-else-if="!shownChapters.length" class="empty !py-8">没有匹配的章节</div>
       <div v-else class="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
         <button
-          v-for="(c, i) in chapters"
+          v-for="(c, i) in shownChapters"
           :key="i"
           class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
           :title="c.name"
@@ -526,48 +822,43 @@ onMounted(() => {
 
   <!-- ===== 阅读器 ===== -->
   <div v-else class="space-y-4">
-    <div class="fixed left-1/2 top-3 z-[95] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full bg-surface/85 px-3.5 py-1.5 shadow-2 backdrop-blur-md">
-      <button class="flex shrink-0 items-center gap-1 text-[13px] font-bold text-dim transition-colors hover:text-primary" @click="stage = 'detail'">
-        <ArrowLeft class="size-4" />目录
-      </button>
-      <span class="truncate text-[12.5px] text-faint">{{ book?.name }}<template v-if="curChapter?.name"> · {{ curChapter.name }}</template></span>
-      <button class="ico shrink-0" title="阅读设置" :class="{ 'text-primary bg-primary-soft': showSet }" @click="showSet = !showSet">
-        <Settings2 class="size-[17px]" />
-      </button>
-    </div>
+    <header class="b-top" :class="{ dim: barDim }">
+      <button class="b-top-btn" @click="stage = 'detail'"><ArrowLeft class="size-4" />目录</button>
+      <span class="b-top-title">
+        {{ book?.name }}<template v-if="curChapter?.name"> · {{ curChapter.name }}</template>
+      </span>
+      <button class="b-top-btn" aria-label="阅读设置" @click="showSet = !showSet"><Settings2 class="size-4" /></button>
+      <button v-if="showTop" class="b-top-btn" aria-label="回到顶部" @click="scrollTop"><ArrowUp class="size-4" /></button>
+    </header>
 
-    <!-- 阅读设置 -->
+    <!-- 阅读设置：居中弹窗，移动端落成底部抽屉；底色与顶部导航条同一套 -->
     <Transition name="pop">
-      <div v-if="showSet" class="card p-5">
-        <div class="mb-3 flex items-center justify-between">
-          <h3 class="text-[14.5px] font-extrabold">阅读设置</h3>
-          <button class="ico !size-8" @click="showSet = false"><X class="size-4" /></button>
-        </div>
-
-        <div class="space-y-3">
-          <div class="flex items-center gap-3">
-            <span class="w-12 text-[13px] text-dim">字号</span>
-            <div class="flex flex-wrap gap-1.5">
-              <button
-                v-for="s in R_SIZES"
-                :key="s"
-                class="h-8 min-w-11 rounded-[var(--r-s)] border px-2 text-[13px] font-semibold transition-all"
-                :class="rprefs.size === s ? 'border-primary bg-primary text-on-primary' : 'border-line text-dim hover:border-line-2'"
-                @click="rprefs.size = s; savePrefs()"
-              >
-                {{ s }}
+      <div v-if="showSet" class="b-set-mask" @click.self="showSet = false">
+        <div class="b-set">
+          <div class="b-set-head">
+            <h3>阅读设置</h3>
+            <button class="b-top-btn" aria-label="关闭设置" @click="showSet = false"><X class="size-4" /></button>
+          </div>
+          <div class="b-set-row">
+            <span class="b-set-label">字号</span>
+            <div class="b-seg">
+              <button aria-label="缩小字号" :disabled="sizeIdx <= 0" @click="stepSize(-1)">
+                <Minus class="size-4" />
+              </button>
+              <span class="b-val">{{ rprefs.size }}</span>
+              <button aria-label="增大字号" :disabled="sizeIdx >= R_SIZES.length - 1" @click="stepSize(1)">
+                <Plus class="size-4" />
               </button>
             </div>
           </div>
 
-          <div class="flex items-center gap-3">
-            <span class="w-12 text-[13px] text-dim">行距</span>
-            <div class="flex flex-wrap gap-1.5">
+          <div class="b-set-row">
+            <span class="b-set-label">行距</span>
+            <div class="b-seg">
               <button
                 v-for="l in R_LHS"
                 :key="l"
-                class="h-8 min-w-11 rounded-[var(--r-s)] border px-2 text-[13px] font-semibold transition-all"
-                :class="rprefs.lh === l ? 'border-primary bg-primary text-on-primary' : 'border-line text-dim hover:border-line-2'"
+                :class="{ on: rprefs.lh === l }"
                 @click="rprefs.lh = l; savePrefs()"
               >
                 {{ l }}
@@ -575,20 +866,25 @@ onMounted(() => {
             </div>
           </div>
 
-          <div class="flex items-center gap-3">
-            <span class="w-12 text-[13px] text-dim">背景</span>
-            <div class="flex flex-wrap gap-2">
+          <div class="b-set-row">
+            <span class="b-set-label">背景</span>
+            <div class="b-seg">
               <button
                 v-for="b in R_BGS"
                 :key="b.id"
-                class="h-8 rounded-[var(--r-s)] border px-3 text-[12.5px] font-semibold transition-all"
-                :class="rprefs.bg === b.id ? 'border-primary ring-2 ring-primary/30' : 'border-line'"
-                :style="{ background: b.color, color: b.id === 'night' ? '#b9bec7' : '#3a3328' }"
+                class="b-swatch"
+                :class="{ on: rprefs.bg === b.id }"
+                :style="{ background: b.color }"
+                :title="b.name"
+                :aria-label="b.name"
                 @click="rprefs.bg = b.id; savePrefs()"
-              >
-                {{ b.name }}
-              </button>
+              ></button>
+              <span class="b-val">{{ R_BGS.find((b) => b.id === rprefs.bg)?.name }}</span>
             </div>
+          </div>
+
+          <div class="b-set-row">
+            <button class="b-reset" @click="resetPrefs">恢复默认</button>
           </div>
         </div>
       </div>
@@ -599,8 +895,8 @@ onMounted(() => {
     </div>
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
-    <!-- 正文来自源站，已经过白名单过滤 -->
-    <div v-else class="breader card" :data-bg="rprefs.bg">
+    <!-- 正文来自源站，已经过白名单过滤。整页底色已跟着 data-bg 走，这里不再套卡片 -->
+    <div v-else class="breader" :data-bg="rprefs.bg">
       <div
         class="prose"
         :style="{ fontSize: rprefs.size + 'px', lineHeight: String(rprefs.lh) }"
@@ -608,32 +904,39 @@ onMounted(() => {
       ></div>
     </div>
 
-    <div v-if="html" class="mt-6 flex items-center justify-between gap-2">
-      <button class="btn btn-ghost btn-sm" :disabled="chIndex <= 0" @click="stepChapter(-1)">
-        <ChevronLeft class="size-4" />上一章
-      </button>
-      <button class="btn btn-ghost btn-sm" @click="stage = 'detail'">目录</button>
-      <button class="btn btn-ghost btn-sm" :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="stepChapter(1)">
-        下一章<ChevronRight class="size-4" />
-      </button>
+    <div v-if="html" class="mt-6 flex justify-center">
+      <div class="b-bar-end">
+        <button class="b-nav" :disabled="chIndex <= 0" @click="stepChapter(-1)">
+          <ChevronLeft class="size-4" />上一章
+        </button>
+        <button class="b-nav" @click="stage = 'detail'">目录</button>
+        <button class="b-nav" :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="stepChapter(1)">
+          下一章<ChevronRight class="size-4" />
+        </button>
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .breader {
-  padding: 28px 26px;
+  padding: 32px clamp(20px, 4vw, 40px) 40px;
   transition: background 0.25s ease, color 0.25s ease;
 }
 .breader :deep(.prose) {
   margin-top: 0;
-  max-width: 46em;
+  max-width: 720px;
   margin-inline: auto;
+  /* 长链接、长串不加约束会撑破 720px，整页多出一条横向滚动条 */
+  overflow-wrap: anywhere;
 }
 .breader :deep(.prose p) {
+  margin-block: 1.2em;
   text-indent: 2em;
 }
 .breader :deep(.prose img) {
+  max-width: 100%;
+  height: auto;
   margin-inline: auto;
 }
 
@@ -655,5 +958,204 @@ onMounted(() => {
 }
 .breader[data-bg='night'] :deep(.prose a) {
   color: #8ea2ff;
+}
+
+/* 正文末尾的翻章条：四种背景上都要看得清，所以固定用深色半透明 */
+.b-bar-end {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  background: rgba(20, 21, 25, 0.62);
+  backdrop-filter: blur(10px);
+}
+.b-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding-inline: 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #c9cbd1;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.b-nav:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.b-nav:disabled {
+  opacity: 0.35;
+}
+
+/* 顶部导航条与设置面板：和漫画阅读器同一套深色悬浮风格 */
+.b-top {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 92vw;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(24, 25, 30, 0.82);
+  backdrop-filter: blur(12px);
+  transform: translateX(-50%);
+  transition: opacity var(--dur-normal) var(--ease-out);
+}
+.b-top.dim {
+  opacity: 0.28;
+}
+.b-top:hover,
+.b-top:focus-within {
+  opacity: 1;
+}
+.b-top-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: #c9cbd1;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.b-top-btn:hover {
+  color: #fff;
+}
+.b-top-title {
+  overflow: hidden;
+  font-size: 12.5px;
+  color: #9a9ca3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.b-set-mask {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 97;
+  /* 用 100vw/100vh 而不是 inset:0：后者只盖到 client 区域，滚动条轨道会露在遮罩外面 */
+  width: 100vw;
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.35);
+}
+.b-set {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 92vw);
+  padding: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-panel);
+  background: rgba(24, 25, 30, 0.94);
+  backdrop-filter: blur(12px);
+}
+.b-set-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.b-set-head h3 {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #e6e7ea;
+}
+.b-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.b-set-label {
+  font-size: 13px;
+  color: #9a9ca3;
+}
+.b-seg {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.b-seg button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding-inline: 10px;
+  border-radius: var(--radius-tag);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #c9cbd1;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.b-seg button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.b-seg button.on {
+  background: var(--color-primary);
+  color: var(--on-primary);
+}
+.b-seg button:disabled {
+  opacity: 0.35;
+}
+.b-val {
+  min-width: 34px;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #c9cbd1;
+}
+.b-seg .b-swatch {
+  width: 28px;
+  padding-inline: 0;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+.b-seg .b-swatch.on {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.2);
+}
+.b-reset {
+  height: 28px;
+  padding-inline: 12px;
+  border-radius: var(--radius-tag);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #c9cbd1;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.b-reset:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+@media (max-width: 640px) {
+  .b-set-mask {
+    place-items: end center;
+    padding: 0;
+  }
+  .b-set {
+    width: 100%;
+    padding-bottom: 28px;
+    border-radius: 22px 22px 0 0;
+  }
+  /* 触屏要够大：设计案 10.5「翻章按钮足够容易触摸」 */
+  .b-nav {
+    height: 40px;
+    min-width: 84px;
+  }
 }
 </style>

@@ -1,19 +1,25 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   History,
   Link2,
   Loader2,
   Maximize2,
   PictureInPicture2,
+  Play,
   Search,
   Trash2,
   Tv,
+  X,
 } from 'lucide-vue-next'
-import { api, del, post } from '@/lib/api'
+import { api, del } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { immersive } from '@/lib/immersive'
+import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVideoPlayer'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 
@@ -35,22 +41,6 @@ interface VideoItem {
   remarks?: string
   year?: string
   category?: string
-}
-interface Episode {
-  name: string
-  direct: string
-  proxy: string
-}
-interface Detail {
-  name: string
-  vodId: string
-  siteId: number
-  siteName: string
-  srcName: string
-  category: string
-  year: string
-  content: string
-  episodes: Episode[]
 }
 interface ProgressItem {
   title: string
@@ -79,6 +69,7 @@ const searching = ref(false)
 const err = ref('')
 
 const sections = ref<{ title: string; items: VideoItem[] }[]>([])
+const homeErr = ref('')
 /** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
 const siteList = ref<{ id: number; name: string }[]>([])
 const results = ref<GroupedVideo[]>([])
@@ -86,30 +77,30 @@ const history = ref<ProgressItem[]>([])
 const anime = ref<AnimeItem[]>([])
 const animeLabel = ref('')
 
-const detail = ref<Detail | null>(null)
+const detail = ref<VideoDetail | null>(null)
 const epIndex = ref(-1)
-const mode = ref('')
 /** 备选源：同一时间只放最快的那个，其余留在这里 */
-const alternatives = ref<{ detail: Detail; latency: number }[]>([])
+const alternatives = ref<{ detail: VideoDetail; latency: number }[]>([])
 /** 当前这个源的响应耗时，毫秒 */
 const latency = ref(0)
 const picking = ref(false)
-const playerBox = ref<HTMLDivElement>()
 
-let art: any = null
-let hls: any = null
-let reportTimer: number | undefined
+/** 影院模式：收起导航、放大播放器、选集和播放源收进右侧抽屉 */
+const cinema = ref(false)
+const drawerOpen = ref(false)
+const introOpen = ref(false)
+
+const epList = ref<HTMLElement>()
 
 const curEp = computed(() => detail.value?.episodes[epIndex.value] || null)
+/** 简介太长才折叠，短的不需要按钮 */
+const introLong = computed(() => (detail.value?.content?.length || 0) > 180)
 
-function userKey() {
-  let k = localStorage.getItem('moehub_uk')
-  if (!k) {
-    k = crypto.randomUUID()
-    localStorage.setItem('moehub_uk', k)
-  }
-  return k
-}
+const { mode, playerBox, play, destroy, isTried, copyLink, togglePip, toggleFull } = useVideoPlayer({
+  detail,
+  epIndex,
+  onGiveUp: giveUp,
+})
 
 /** 豆瓣榜单：首页的热门分区。采集站只有片名没有热度，榜单告诉人现在什么火 */
 interface DoubanItem {
@@ -151,12 +142,12 @@ function searchByName(name: string) {
 
 async function loadHome() {
   loading.value = true
-  err.value = ''
+  homeErr.value = ''
   try {
     const r = await api<{ sections: { title: string; items: VideoItem[] }[] }>('/api/video/home')
     sections.value = r.sections || []
   } catch (e) {
-    err.value = e instanceof Error ? e.message : '加载失败'
+    homeErr.value = e instanceof Error ? e.message : '加载失败'
   } finally {
     loading.value = false
   }
@@ -209,13 +200,14 @@ async function openDetail(sources: { siteId: number; siteName: string; vodId: st
   epIndex.value = -1
   err.value = ''
   alternatives.value = []
+  introOpen.value = false
   picking.value = true
-  destroyPlayer()
+  destroy()
 
   const settled = await Promise.allSettled(
     sources.map(async (s) => {
       const t0 = performance.now()
-      const r = await api<{ detail: Detail }>(
+      const r = await api<{ detail: VideoDetail }>(
         `/api/video/detail?site=${s.siteId}&id=${encodeURIComponent(s.vodId)}`,
       )
       return { detail: r.detail, latency: Math.round(performance.now() - t0) }
@@ -223,7 +215,7 @@ async function openDetail(sources: { siteId: number; siteName: string; vodId: st
   )
 
   const ok = settled
-    .filter((r): r is PromiseFulfilledResult<{ detail: Detail; latency: number }> => r.status === 'fulfilled')
+    .filter((r): r is PromiseFulfilledResult<{ detail: VideoDetail; latency: number }> => r.status === 'fulfilled')
     .filter((r) => r.value.detail.episodes.length)
     .sort((a, b) => a.value.latency - b.value.latency)
 
@@ -247,40 +239,19 @@ function switchSource(i: number) {
   detail.value = alt.detail
   latency.value = alt.latency
   epIndex.value = -1
-  destroyPlayer()
-}
-
-function destroyPlayer() {
-  clearInterval(reportTimer)
-  reportTimer = undefined
-  try {
-    hls?.destroy()
-  } catch {
-    /* 已销毁 */
-  }
-  hls = null
-  try {
-    art?.destroy()
-  } catch {
-    /* 已销毁 */
-  }
-  art = null
+  destroy()
 }
 
 /**
  * 直连和代理都被源站拒掉时，按顺序退到下一个还没试过的采集站，
  * 而不是把播放器留在黑屏上只弹一句错误。
  */
-let triedSites = new Set<number>()
-
 function giveUp(reason: string) {
-  const cur = detail.value?.siteId
-  if (cur) triedSites.add(cur)
-  const next = alternatives.value.findIndex((a) => !triedSites.has(a.detail.siteId))
+  const next = alternatives.value.findIndex((a) => !isTried(a.detail.siteId))
   const epNo = epIndex.value
 
   if (next === -1) {
-    destroyPlayer()
+    destroy()
     toast('这些源都放不了这一集（' + reason + '），换一集或回列表挑别的片子', 'err')
     return
   }
@@ -288,153 +259,6 @@ function giveUp(reason: string) {
   toast('这个源放不了，正在换源…', 'info')
   switchSource(next)
   if (epNo >= 0) play(epNo, 0, true)
-}
-
-async function play(i: number, startAt = 0, keepTried = false) {
-  const raw = detail.value?.episodes[i]
-  if (!raw || !playerBox.value) return
-  epIndex.value = i
-  mode.value = ''
-  if (!keepTried) triedSites = new Set()
-  destroyPlayer()
-
-  /**
-   * 有些采集站给的是 /play/xxx、/share/xxx 这种播放页，真实 m3u8 写在页面里。
-   * 放在这里解而不是 detail 里解：一部剧几十集，只有点到的那集需要多一次请求。
-   */
-  let ep = raw
-  if (!/\.(m3u8|mp4|webm|flv|ts|m4v)(\?|$)/i.test(String(raw.direct).split('#')[0])) {
-    try {
-      const r = await api<{ direct: string; proxy: string }>(
-        '/api/video/resolve?site=' + detail.value!.siteId + '&url=' + encodeURIComponent(raw.direct),
-      )
-      ep = { ...raw, direct: r.direct, proxy: r.proxy }
-    } catch {
-      /* 解不出来就拿原地址试，后面的直连→代理兜底会接手 */
-    }
-  }
-
-  // 播放器体积大，只在真正播放时加载
-  const [{ default: Artplayer }, { default: Hls }] = await Promise.all([
-    import('artplayer'),
-    import('hls.js'),
-  ])
-
-  /**
-   * 苹果 CMS 给的不止 m3u8，还有 mp4 和浏览器根本放不了的 flv/rmvb。
-   * 原来 type 写死 m3u8，mp4 会被 hls.js 当播放列表解析，必然失败。
-   * 格式按直链地址判断——代理地址是没有后缀的签名路径，不能拿它猜。
-   */
-  const fmt = (() => {
-    const p = String(ep.direct || '').split('?')[0].toLowerCase()
-    if (p.endsWith('.m3u8')) return 'm3u8'
-    if (/\.(mp4|webm|mov|m4v|ogg)$/.test(p)) return 'video'
-    return 'unknown'
-  })()
-
-  if (fmt === 'unknown') {
-    toast('这个源的视频格式浏览器放不了，换一个播放源', 'err')
-    return
-  }
-
-  const build = (src: string, kind: 'direct' | 'proxy') => {
-    const player = new Artplayer({
-      container: playerBox.value!,
-      url: src,
-      type: fmt,
-      autoplay: false,
-      theme: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#7c6cf0',
-      setting: true,
-      playbackRate: true,
-      pip: true,
-      screenshot: true,
-      fullscreen: true,
-      fullscreenWeb: true,
-      miniProgressBar: true,
-      playsInline: true,
-      airplay: true,
-      customType: {
-        m3u8: (video: HTMLVideoElement, url: string) => {
-          if (!Hls.isSupported()) {
-            video.src = url
-            return
-          }
-          const instance = new Hls({ enableWorker: true })
-          instance.loadSource(url)
-          instance.attachMedia(video)
-          hls = instance
-          instance.on(Hls.Events.ERROR, (_: unknown, data: any) => {
-            if (!data.fatal) return
-            if (kind === 'direct') {
-              // 直连被拦，自动切到代理
-              instance.destroy()
-              player.destroy()
-              build(ep.proxy, 'proxy')
-            } else {
-              giveUp(data.details || '未知错误')
-            }
-          })
-        },
-      },
-    })
-
-    player.on('ready', () => (mode.value = kind))
-
-    // mp4 直连被源站按 Referer 拦掉时不会触发 hls 事件，只能听 video 的 error
-    if (fmt === 'video') {
-      player.on('video:error', () => {
-        player.destroy()
-        if (kind === 'direct') build(ep.proxy, 'proxy')
-        else giveUp('源站拒绝播放')
-      })
-    }
-    art = player
-    return player
-  }
-
-  // 直连优先：源站允许跨域时浏览器直接请求，不经过本站服务器
-  const player = build(ep.direct, 'direct')
-  const video = player.video as HTMLVideoElement
-
-  // 续播：等元数据加载完再跳，不然 currentTime 会被重置
-  if (startAt > 0) {
-    video.addEventListener('loadedmetadata', () => (video.currentTime = startAt), { once: true })
-  }
-
-  const report = () => {
-    if (!video.duration || !detail.value) return
-    post('/api/video/progress', {
-      key: userKey(),
-      siteName: detail.value.siteName,
-      videoId: detail.value.vodId,
-      title: detail.value.name,
-      episode: ep.name,
-      position: Math.floor(video.currentTime),
-      duration: Math.floor(video.duration),
-    }).catch(() => {})
-  }
-
-  reportTimer = window.setInterval(report, 10_000)
-  player.on('pause', report)
-}
-
-function copyLink(kind: 'direct' | 'proxy') {
-  const ep = curEp.value
-  if (!ep) return toast('先选一集')
-  const text = kind === 'direct' ? ep.direct : location.origin + ep.proxy
-  navigator.clipboard?.writeText(text)
-  toast(kind === 'direct' ? '直链已复制' : '代理链接已复制', 'ok')
-}
-
-function togglePip() {
-  if (document.pictureInPictureElement) document.exitPictureInPicture()
-  else (art?.video as HTMLVideoElement | undefined)?.requestPictureInPicture?.().catch(() => toast('这个浏览器不支持画中画'))
-}
-
-function toggleFull() {
-  const el = playerBox.value?.parentElement
-  if (document.fullscreenElement) document.exitFullscreen()
-  else el?.requestFullscreen?.()
 }
 
 /** 站名匹配时去掉 emoji 和分隔符：采集站名常带前缀，旧记录里可能没带 */
@@ -467,7 +291,7 @@ async function clearHistory() {
 }
 
 function backHome() {
-  destroyPlayer()
+  destroy()
   detail.value = null
   stage.value = 'home'
 }
@@ -517,6 +341,31 @@ async function openAnime(it: AnimeItem) {
   }
 }
 
+function pct(it: ProgressItem) {
+  return it.duration_sec ? Math.min(100, Math.round((it.position_sec / it.duration_sec) * 100)) : 0
+}
+
+function fmtPos(sec: number) {
+  const m = Math.floor(sec / 60)
+  const s = Math.floor(sec % 60)
+  return m + ':' + String(s).padStart(2, '0')
+}
+
+// 影院模式借用沉浸外壳隐藏导航和头图；离开播放页或离开页面都要复位
+watch(cinema, (on) => (immersive.value = on && stage.value === 'play'))
+watch(stage, (s) => {
+  if (s !== 'play') {
+    cinema.value = false
+    immersive.value = false
+  }
+})
+
+// 当前集自动滚进可视区域，长集数列表不用手动找
+watch(epIndex, async () => {
+  await nextTick()
+  epList.value?.querySelector('.ep.on')?.scrollIntoView({ block: 'nearest' })
+})
+
 onMounted(() => {
   loadHistory()
   loadSites()
@@ -532,51 +381,54 @@ onMounted(() => {
   }
 })
 
-onBeforeUnmount(destroyPlayer)
+onBeforeUnmount(() => (immersive.value = false))
 </script>
 
 <template>
   <!-- ===== 首页 ===== -->
-  <div v-if="stage === 'home'" class="space-y-6">
-    <section class="card p-4 sm:p-6">
-      <h1 class="text-[19px] font-extrabold sm:text-[21px]">视频</h1>
-      <p class="mt-1 hidden text-[13.5px] text-dim sm:block">多个采集站聚合。播放优先直连，被拦才走代理。</p>
+  <div v-if="stage === 'home'" class="v-home">
+    <section class="v-search">
+      <div class="v-search-head">
+        <h1>视频</h1>
+        <p>多个采集站聚合。播放优先直连，被拦才走代理。</p>
+      </div>
 
-      <form class="mt-3 flex gap-2 sm:mt-4" @submit.prevent="search">
-        <input v-model="q" class="inp" placeholder="搜索片名…" maxlength="40" />
+      <form class="v-search-form" @submit.prevent="search">
+        <Search class="size-4 icon" />
+        <input v-model="q" class="inp !pl-9" placeholder="搜索片名…" maxlength="40" />
         <button class="btn" type="submit" :disabled="searching || !q.trim()">
           <Loader2 v-if="searching" class="size-4 animate-spin" />
-          <Search v-else class="size-4" />
           搜索
         </button>
       </form>
 
-      <div v-if="!siteList.length" class="mt-3.5 text-[12.5px] text-faint">还没有启用任何采集站</div>
+      <p v-if="!siteList.length" class="v-hint">还没有启用任何采集站</p>
     </section>
 
-    <!-- 继续观看：放最上面，点一下从上次的位置接着播 -->
-    <section v-if="history.length" class="card p-6">
-      <div class="mb-4 flex items-center justify-between gap-2">
+    <!-- 继续观看：横向紧凑条目，不占首屏 -->
+    <section v-if="history.length" class="v-continue">
+      <div class="v-row-head">
         <h2 class="h-sec"><History class="size-4" />继续观看</h2>
         <button class="btn btn-ghost btn-sm text-err" @click="clearHistory">
           <Trash2 class="size-3.5" />清除
         </button>
       </div>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-        <button v-for="(it, i) in history.slice(0, 6)" :key="i" class="hist text-left" @click="resume(it)">
-          <div class="min-w-0 flex-1">
-            <b class="block truncate text-[14px]">{{ it.title || it.video_id }}</b>
-            <span class="block truncate text-[12.5px] text-faint">
-              {{ it.episode }} · {{ it.duration_sec ? Math.round((it.position_sec / it.duration_sec) * 100) : 0 }}%
-            </span>
-            <div class="meter"><i :style="{ width: (it.duration_sec ? Math.round((it.position_sec / it.duration_sec) * 100) : 0) + '%' }"></i></div>
-          </div>
+
+      <div class="v-continue-list">
+        <button v-for="(it, i) in history.slice(0, 6)" :key="i" class="hist" @click="resume(it)">
+          <span class="hist-play"><Play class="size-3.5 fill-current" /></span>
+          <span class="min-w-0 flex-1">
+            <b class="hist-title">{{ it.title || it.video_id }}</b>
+            <span class="hist-sub">{{ it.episode }} · 上次到 {{ fmtPos(it.position_sec) }}</span>
+            <span class="meter"><i :style="{ width: pct(it) + '%' }"></i></span>
+          </span>
+          <span class="hist-pct">{{ pct(it) }}%</span>
         </button>
       </div>
     </section>
 
     <!-- 新番放送 -->
-    <MediaRow v-if="anime.length" title="新番放送">
+    <MediaRow v-if="anime.length" :title="`新番放送 · ${animeLabel}`">
       <MediaCard
         v-for="it in anime"
         :key="it.id"
@@ -593,7 +445,7 @@ onBeforeUnmount(destroyPlayer)
         <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
       </div>
     </div>
-    <div v-else-if="err" class="card empty">{{ err }}</div>
+    <div v-else-if="homeErr" class="card empty">{{ homeErr }}</div>
 
     <!-- 豆瓣榜单：点击拿片名去采集站搜 -->
     <MediaRow v-for="sec in douban" :key="sec.title" :title="sec.title">
@@ -609,14 +461,20 @@ onBeforeUnmount(destroyPlayer)
   </div>
 
   <!-- ===== 搜索结果 ===== -->
-  <div v-else-if="stage === 'search'" class="space-y-5">
-    <div class="flex items-center gap-3">
+  <div v-else-if="stage === 'search'" class="v-search-page">
+    <div class="v-topbar">
       <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
-      <form class="flex flex-1 gap-2" @submit.prevent="search">
-        <input v-model="q" class="inp" placeholder="搜索片名…" maxlength="40" />
-        <button class="btn" type="submit" :disabled="searching">搜索</button>
+      <form class="v-search-form flex-1" @submit.prevent="search">
+        <Search class="size-4 icon" />
+        <input v-model="q" class="inp !pl-9" placeholder="搜索片名…" maxlength="40" />
+        <button class="btn" type="submit" :disabled="searching || !q.trim()">
+          <Loader2 v-if="searching" class="size-4 animate-spin" />
+          搜索
+        </button>
       </form>
     </div>
+
+    <p v-if="!searching && !err && results.length" class="v-count">找到 {{ results.length }} 部</p>
 
     <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
       <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
@@ -636,61 +494,78 @@ onBeforeUnmount(destroyPlayer)
     </div>
   </div>
 
-  <!-- ===== 播放 ===== -->
-  <div v-else class="space-y-5">
-    <div class="flex items-center gap-3">
+  <!-- ===== 播放工作区 ===== -->
+  <div v-else class="v-work" :class="{ cinema }">
+    <div class="v-topbar">
       <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
-      <h1 class="truncate text-[18px] font-extrabold">{{ detail?.name || '加载中…' }}</h1>
+      <h1 class="v-title">{{ detail?.name || '加载中…' }}</h1>
       <span v-if="detail" class="chip">{{ detail.siteName }}</span>
       <span v-if="curEp" class="chip">{{ curEp.name }}</span>
-      <span v-if="mode" class="chip" :class="mode === 'direct' ? 'text-ok' : 'text-warn'">
-        <Tv class="size-3" />{{ mode === 'direct' ? '直连播放（不消耗本站额度）' : '经代理播放' }}
-      </span>
+      <button class="btn btn-ghost btn-sm ml-auto" @click="cinema = !cinema">
+        <Tv class="size-4" />{{ cinema ? '退出影院' : '影院模式' }}
+      </button>
+      <button v-if="cinema" class="btn btn-soft btn-sm" @click="drawerOpen = true">选集 / 播放源</button>
     </div>
 
     <div v-if="err" class="card empty">{{ err }}</div>
 
-    <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
-      <div class="space-y-4 lg:col-span-8">
+    <div class="v-grid">
+      <!-- 播放器列 -->
+      <div class="v-main">
         <div class="player">
           <div ref="playerBox" class="aspect-video w-full"></div>
           <div v-if="!curEp" class="absolute inset-0 grid place-items-center text-[14px] text-faint">
-            选一集开始播放
+            {{ picking ? '正在测速，挑最快的源…' : '选一集开始播放' }}
           </div>
         </div>
 
-        <div class="card flex flex-wrap items-center gap-2 p-4">
-          <button class="btn btn-soft btn-sm" @click="copyLink('direct')"><Link2 class="size-4" />直链</button>
-          <button class="btn btn-soft btn-sm" @click="copyLink('proxy')"><Link2 class="size-4" />代理链接</button>
-          <button class="btn btn-ghost btn-sm" @click="togglePip"><PictureInPicture2 class="size-4" />小窗</button>
-          <button class="btn btn-ghost btn-sm" @click="toggleFull"><Maximize2 class="size-4" />全屏</button>
+        <!-- 播放控制：直连/代理是播放方式，采集站才是播放源 -->
+        <div class="v-controls">
+          <span v-if="mode" class="v-mode" :class="mode">
+            {{ mode === 'direct' ? '直连播放（不消耗本站额度）' : '经代理播放' }}
+          </span>
+          <span v-else class="v-mode idle">未播放</span>
+
+          <div class="v-actions">
+            <button class="btn btn-soft btn-sm" @click="copyLink('direct')"><Link2 class="size-4" />直链</button>
+            <button class="btn btn-soft btn-sm" @click="copyLink('proxy')"><Link2 class="size-4" />代理链接</button>
+            <button class="btn btn-ghost btn-sm" @click="togglePip"><PictureInPicture2 class="size-4" />小窗</button>
+            <button class="btn btn-ghost btn-sm" @click="toggleFull"><Maximize2 class="size-4" />全屏</button>
+          </div>
         </div>
 
-        <section v-if="detail?.content" class="card p-6">
+        <section v-if="detail?.content" class="card v-intro">
           <h2 class="h-sec mb-3">简介</h2>
-          <p class="text-[14px] leading-relaxed text-dim">{{ detail.content }}</p>
+          <p :class="{ 'line-clamp-3': introLong && !introOpen }">{{ detail.content }}</p>
+          <button v-if="introLong" class="v-more" @click="introOpen = !introOpen">
+            {{ introOpen ? '收起' : '展开' }}
+            <ChevronUp v-if="introOpen" class="size-3.5" />
+            <ChevronDown v-else class="size-3.5" />
+          </button>
         </section>
       </div>
 
-      <aside class="lg:col-span-4">
-        <section class="card mb-4 p-5">
-          <div class="mb-3 flex items-center justify-between">
+      <!-- 右栏：选集 + 播放源（影院模式下收进抽屉） -->
+      <aside class="v-side" :class="{ 'is-drawer': cinema, open: drawerOpen }">
+        <div v-if="cinema" class="v-drawer-head">
+          <b>选集 / 播放源</b>
+          <button class="ico" aria-label="关闭" @click="drawerOpen = false"><X class="size-4" /></button>
+        </div>
+
+        <section class="card v-panel">
+          <div class="v-panel-head">
             <h2 class="h-sec">选集</h2>
             <span class="text-[12.5px] text-faint">{{ detail?.episodes.length || 0 }} 集</span>
           </div>
 
           <div v-if="!detail" class="skel h-40"></div>
           <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
-          <div v-else class="grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-3">
+          <div v-else ref="epList" class="v-eps">
             <button
               v-for="(e, i) in detail.episodes"
               :key="i"
-              class="h-10 truncate rounded-[var(--r-s)] border text-[13.5px] font-semibold transition-all"
-              :class="
-                i === epIndex
-                  ? 'border-primary bg-primary text-on-primary shadow-1'
-                  : 'border-line text-dim hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep'
-              "
+              class="ep"
+              :class="{ on: i === epIndex }"
               :title="e.name"
               @click="play(i)"
             >
@@ -698,14 +573,12 @@ onBeforeUnmount(destroyPlayer)
             </button>
           </div>
 
-          <p class="mt-4 text-[12px] leading-relaxed text-faint">
-            直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。
-          </p>
+          <p class="v-note">直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。</p>
         </section>
 
         <!-- 播放源：进来时并发测速挑最快的，其余留在这里备选 -->
-        <section v-if="picking || detail" class="card p-5">
-          <div class="mb-3 flex items-center justify-between">
+        <section v-if="picking || detail" class="card v-panel">
+          <div class="v-panel-head">
             <h2 class="h-sec">播放源</h2>
             <span v-if="detail" class="text-[12.5px] text-faint">{{ alternatives.length + 1 }} 个可用</span>
           </div>
@@ -715,62 +588,401 @@ onBeforeUnmount(destroyPlayer)
           </div>
 
           <template v-else-if="detail">
-            <div class="mb-2 rounded-[var(--r-s)] border border-primary bg-primary-soft px-3 py-2">
-              <div class="flex items-center justify-between gap-2">
-                <span class="truncate text-[13.5px] font-bold text-primary-deep">{{ detail.siteName }}</span>
-                <span class="shrink-0 text-[12px] font-semibold text-primary">{{ latency }} ms</span>
-              </div>
+            <div class="src on">
+              <span class="src-name">{{ detail.siteName }}</span>
+              <span class="src-state">正在使用</span>
+              <span class="src-ms">{{ latency }} ms</span>
             </div>
 
-            <div v-if="alternatives.length" class="space-y-1">
-              <button
-                v-for="(alt, i) in alternatives"
-                :key="i"
-                class="flex w-full items-center justify-between gap-2 rounded-[var(--r-s)] border border-line px-3 py-2 text-left transition-colors hover:border-primary-line hover:bg-primary-soft"
-                @click="switchSource(i)"
-              >
-                <span class="truncate text-[13.5px] font-semibold text-dim">{{ alt.detail.siteName }}</span>
-                <span class="shrink-0 text-[12px] text-faint">{{ alt.latency }} ms</span>
-              </button>
-            </div>
-            <p v-else class="text-[12px] text-faint">只有这一个源能用</p>
+            <button
+              v-for="(alt, i) in alternatives"
+              :key="i"
+              class="src"
+              @click="switchSource(i)"
+            >
+              <span class="src-name">{{ alt.detail.siteName }}</span>
+              <span class="src-state">备用 · 点击切换</span>
+              <span class="src-ms">{{ alt.latency }} ms</span>
+            </button>
+
+            <p v-if="!alternatives.length" class="v-note">只有这一个源能用</p>
           </template>
         </section>
       </aside>
     </div>
+
+    <!-- 影院模式：右栏收成抽屉，点遮罩关闭 -->
+    <div v-if="cinema && drawerOpen" class="v-mask" @click="drawerOpen = false"></div>
   </div>
 </template>
 
 <style scoped>
-.player {
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--r-l);
-  background: #0b0d12;
-  box-shadow: var(--sh-2);
+/* ---- 首页 ---- */
+.v-home,
+.v-search-page {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
 }
 
+.v-search {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.v-search-head h1 {
+  font-size: clamp(22px, 2.4vw, 28px);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.v-search-head p {
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--color-text-muted);
+}
+.v-search-form {
+  position: relative;
+  display: flex;
+  gap: 8px;
+}
+.v-search-form .icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  margin-top: -8px;
+  color: var(--color-text-subtle);
+}
+.v-hint {
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
+}
+
+.v-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.v-continue-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
 .hist {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 12px 14px;
-  border-radius: var(--r);
-  border: 1px solid var(--line);
-  background: var(--surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  text-align: left;
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
-
+.hist:hover {
+  border-color: var(--primary-line);
+}
+.hist-play {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-full);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.hist-title {
+  display: block;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hist-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
+}
+.hist-pct {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
 .meter {
-  margin-top: 7px;
-  height: 5px;
+  display: block;
+  margin-top: 8px;
+  height: 4px;
   overflow: hidden;
   border-radius: 99px;
-  background: var(--line);
+  background: var(--color-border);
 }
 .meter i {
   display: block;
   height: 100%;
   border-radius: 99px;
-  background: linear-gradient(90deg, var(--primary), var(--accent));
+  background: var(--color-primary);
+}
+
+/* ---- 搜索结果 ---- */
+.v-topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.v-count {
+  font-size: 13.5px;
+  color: var(--color-text-muted);
+}
+
+/* ---- 播放工作区：播放器约 70%，选集和播放源约 30% ---- */
+.v-work {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.v-title {
+  overflow: hidden;
+  font-size: 18px;
+  font-weight: 800;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(260px, 3fr);
+  gap: 20px;
+  align-items: start;
+}
+.v-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+.v-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.player {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-panel-lg);
+  /* 播放器背景固定纯深色，不跟亮色主题走 */
+  background: #0b0d12;
+}
+
+.v-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.v-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.v-mode {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding-inline: 10px;
+  border-radius: var(--radius-tag);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.v-mode.direct {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.v-mode.proxy {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.v-mode.idle {
+  background: var(--color-surface-muted);
+  color: var(--color-text-subtle);
+}
+
+.v-intro {
+  padding: 20px 24px;
+}
+.v-intro p {
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--color-text-muted);
+}
+.v-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.v-panel {
+  padding: 18px 20px;
+}
+.v-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.v-note {
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-text-subtle);
+}
+
+/* 选集：紧凑网格，长列表在面板内滚动，不无限拉长页面 */
+.v-eps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ep {
+  height: 36px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.ep:hover {
+  border-color: var(--primary-line);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.ep.on {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--on-primary);
+}
+
+/* 播放源：状态条目，最快源和备用源一眼能分开 */
+.src {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  text-align: left;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+.src + .src {
+  margin-top: 8px;
+}
+.src:hover {
+  border-color: var(--primary-line);
+}
+.src.on {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+.src-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.src.on .src-name {
+  color: var(--color-primary-hover);
+}
+.src-state {
+  flex: none;
+  font-size: 12px;
+  color: var(--color-text-subtle);
+}
+.src-ms {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+/* ---- 影院模式 ---- */
+.v-work.cinema {
+  max-width: 1680px;
+  margin-inline: auto;
+  padding-inline: clamp(16px, 3vw, 36px);
+}
+/* 影院模式下右栏收进抽屉，播放器吃满整行 */
+.v-work.cinema .v-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.v-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 4px;
+}
+.v-side.is-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 130;
+  width: min(380px, 92vw);
+  height: 100dvh;
+  padding: 18px 16px 24px;
+  overflow-y: auto;
+  background: var(--color-page);
+  border-left: 1px solid var(--color-border);
+  transform: translateX(100%);
+  transition: transform var(--dur-normal) var(--ease-out);
+}
+.v-side.is-drawer.open {
+  transform: translateX(0);
+}
+.v-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(12, 14, 28, 0.45);
+}
+
+/* ---- 平板与手机 ---- */
+@media (max-width: 1100px) {
+  .v-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .v-eps {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .v-continue-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .v-eps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .v-topbar {
+    flex-wrap: wrap;
+  }
 }
 </style>

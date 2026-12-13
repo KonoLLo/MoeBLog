@@ -12,8 +12,10 @@ const props = withDefaults(
     square?: boolean
     /** 副标题：集数、更新日期等 */
     sub?: string
+    /** 悬停时浮在封面上的动作字样，如「开始」。不传就不显示 */
+    action?: string
   }>(),
-  { cover: null, score: null, tag: '', square: false, sub: '' },
+  { cover: null, score: null, tag: '', square: false, sub: '', action: '' },
 )
 
 defineEmits<{ click: [] }>()
@@ -29,24 +31,24 @@ watch(
 <template>
   <button class="mcard group text-left" :class="{ square }" @click="$emit('click')">
     <div class="mcover">
-      <img
-        v-if="cover && !broken"
-        :src="cover"
-        :alt="title"
-        loading="lazy"
-        referrerpolicy="no-referrer"
-        class="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-108"
-        @error="broken = true"
-      />
-      <div v-else class="nopic">{{ title || '无封面' }}</div>
+      <slot name="cover" :cover="cover" :title="title">
+        <img
+          v-if="cover && !broken"
+          :src="cover"
+          :alt="title"
+          loading="lazy"
+          referrerpolicy="no-referrer"
+          class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+          @error="broken = true"
+        />
+        <div v-else class="nopic">{{ title || '无封面' }}</div>
+      </slot>
 
       <span v-if="score" class="score">
         <Star class="size-3 fill-current" />{{ score }}
       </span>
       <span v-if="tag" class="tag">{{ tag }}</span>
-
-      <!-- 悬浮时浮现的渐变，让角标在亮图上也能读清 -->
-      <div class="overlay"></div>
+      <span v-if="action" class="go">{{ action }}</span>
     </div>
 
     <div class="mt-2.5 px-0.5">
@@ -61,10 +63,10 @@ watch(
   display: block;
   width: 100%;
   cursor: pointer;
-  transition: transform 0.3s var(--ease-out);
+  transition: transform var(--dur-normal) var(--ease-out);
 }
 .mcard:hover {
-  transform: translateY(-4px);
+  transform: translateY(-2px);
 }
 
 .mcover {
@@ -97,17 +99,6 @@ watch(
   background: linear-gradient(140deg, var(--surface-2), var(--surface-3));
 }
 
-.overlay {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.5), transparent 45%);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-}
-.mcard:hover .overlay {
-  opacity: 1;
-}
-
 .score {
   position: absolute;
   left: 8px;
@@ -137,6 +128,28 @@ watch(
   font-size: 11.5px;
   font-weight: 700;
   line-height: 22px;
+}
+
+/* 动作浮标只做提示：卡片本身就能点，触屏没有 hover 就不显示 */
+.go {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  height: 32px;
+  padding-inline: 16px;
+  border-radius: var(--r-full);
+  background: color-mix(in oklch, var(--primary) 92%, transparent);
+  color: var(--on-primary);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 32px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.mcard:hover .go {
+  opacity: 1;
 }
 
 .mname {

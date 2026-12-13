@@ -93,6 +93,257 @@ function buildGbkMap() {
   return m
 }
 
+/* ---------------- 同步 AES ----------------
+   Venera-Next 的 Convert 全是同步调用，书源不会 await（recode-jm 的接口解密、
+   漫蛙吧的图片解密都直接当同步用）。SubtleCrypto 只能异步，所以这里用纯 JS 实现。
+   按它的约定：AES 不自动补齐或去除 padding。
+   已用 FIPS-197 附录 C 的 AES-128/192/256 向量，以及 WebCrypto(CBC)、node cipher(CFB/OFB) 对拍验证。 */
+const SBOX = new Uint8Array([
+  0x63, 0x7c, 0x77, 0x7b, 0xf2, 0x6b, 0x6f, 0xc5, 0x30, 0x01, 0x67, 0x2b, 0xfe, 0xd7, 0xab, 0x76,
+  0xca, 0x82, 0xc9, 0x7d, 0xfa, 0x59, 0x47, 0xf0, 0xad, 0xd4, 0xa2, 0xaf, 0x9c, 0xa4, 0x72, 0xc0,
+  0xb7, 0xfd, 0x93, 0x26, 0x36, 0x3f, 0xf7, 0xcc, 0x34, 0xa5, 0xe5, 0xf1, 0x71, 0xd8, 0x31, 0x15,
+  0x04, 0xc7, 0x23, 0xc3, 0x18, 0x96, 0x05, 0x9a, 0x07, 0x12, 0x80, 0xe2, 0xeb, 0x27, 0xb2, 0x75,
+  0x09, 0x83, 0x2c, 0x1a, 0x1b, 0x6e, 0x5a, 0xa0, 0x52, 0x3b, 0xd6, 0xb3, 0x29, 0xe3, 0x2f, 0x84,
+  0x53, 0xd1, 0x00, 0xed, 0x20, 0xfc, 0xb1, 0x5b, 0x6a, 0xcb, 0xbe, 0x39, 0x4a, 0x4c, 0x58, 0xcf,
+  0xd0, 0xef, 0xaa, 0xfb, 0x43, 0x4d, 0x33, 0x85, 0x45, 0xf9, 0x02, 0x7f, 0x50, 0x3c, 0x9f, 0xa8,
+  0x51, 0xa3, 0x40, 0x8f, 0x92, 0x9d, 0x38, 0xf5, 0xbc, 0xb6, 0xda, 0x21, 0x10, 0xff, 0xf3, 0xd2,
+  0xcd, 0x0c, 0x13, 0xec, 0x5f, 0x97, 0x44, 0x17, 0xc4, 0xa7, 0x7e, 0x3d, 0x64, 0x5d, 0x19, 0x73,
+  0x60, 0x81, 0x4f, 0xdc, 0x22, 0x2a, 0x90, 0x88, 0x46, 0xee, 0xb8, 0x14, 0xde, 0x5e, 0x0b, 0xdb,
+  0xe0, 0x32, 0x3a, 0x0a, 0x49, 0x06, 0x24, 0x5c, 0xc2, 0xd3, 0xac, 0x62, 0x91, 0x95, 0xe4, 0x79,
+  0xe7, 0xc8, 0x37, 0x6d, 0x8d, 0xd5, 0x4e, 0xa9, 0x6c, 0x56, 0xf4, 0xea, 0x65, 0x7a, 0xae, 0x08,
+  0xba, 0x78, 0x25, 0x2e, 0x1c, 0xa6, 0xb4, 0xc6, 0xe8, 0xdd, 0x74, 0x1f, 0x4b, 0xbd, 0x8b, 0x8a,
+  0x70, 0x3e, 0xb5, 0x66, 0x48, 0x03, 0xf6, 0x0e, 0x61, 0x35, 0x57, 0xb9, 0x86, 0xc1, 0x1d, 0x9e,
+  0xe1, 0xf8, 0x98, 0x11, 0x69, 0xd9, 0x8e, 0x94, 0x9b, 0x1e, 0x87, 0xe9, 0xce, 0x55, 0x28, 0xdf,
+  0x8c, 0xa1, 0x89, 0x0d, 0xbf, 0xe6, 0x42, 0x68, 0x41, 0x99, 0x2d, 0x0f, 0xb0, 0x54, 0xbb, 0x16,
+])
+const INV_SBOX = new Uint8Array(256)
+for (let i = 0; i < 256; i++) INV_SBOX[SBOX[i]] = i
+
+const xtime = (a) => ((a << 1) ^ (a & 0x80 ? 0x1b : 0)) & 0xff
+function gfMul(a, b) {
+  let r = 0
+  let x = a
+  let y = b
+  while (y) {
+    if (y & 1) r ^= x
+    x = xtime(x)
+    y >>= 1
+  }
+  return r & 0xff
+}
+
+function aesExpandKey(key) {
+  const nk = key.length / 4
+  const nr = nk + 6
+  const w = new Uint8Array(16 * (nr + 1))
+  w.set(key)
+  let rcon = 1
+  for (let i = nk; i < 4 * (nr + 1); i++) {
+    const o = i * 4
+    let t0 = w[o - 4]
+    let t1 = w[o - 3]
+    let t2 = w[o - 2]
+    let t3 = w[o - 1]
+    if (i % nk === 0) {
+      const tmp = t0
+      t0 = SBOX[t1] ^ rcon
+      t1 = SBOX[t2]
+      t2 = SBOX[t3]
+      t3 = SBOX[tmp]
+      rcon = xtime(rcon)
+    } else if (nk > 6 && i % nk === 4) {
+      t0 = SBOX[t0]
+      t1 = SBOX[t1]
+      t2 = SBOX[t2]
+      t3 = SBOX[t3]
+    }
+    w[o] = w[o - nk * 4] ^ t0
+    w[o + 1] = w[o - nk * 4 + 1] ^ t1
+    w[o + 2] = w[o - nk * 4 + 2] ^ t2
+    w[o + 3] = w[o - nk * 4 + 3] ^ t3
+  }
+  return { w, nr }
+}
+
+function aesEncryptBlock(w, nr, input, inOff, out, outOff) {
+  const s = new Uint8Array(16)
+  for (let i = 0; i < 16; i++) s[i] = input[inOff + i] ^ w[i]
+  for (let r = 1; r < nr; r++) {
+    for (let i = 0; i < 16; i++) s[i] = SBOX[s[i]]
+    // 行左移：第 1 行 1 格、第 2 行 2 格、第 3 行 3 格
+    let t = s[5]
+    s[5] = s[9]
+    s[9] = s[13]
+    s[13] = s[1]
+    s[1] = t
+    t = s[2]
+    s[2] = s[10]
+    s[10] = t
+    t = s[6]
+    s[6] = s[14]
+    s[14] = t
+    t = s[15]
+    s[15] = s[11]
+    s[11] = s[7]
+    s[7] = s[3]
+    s[3] = t
+    for (let c = 0; c < 4; c++) {
+      const i = c * 4
+      const a0 = s[i]
+      const a1 = s[i + 1]
+      const a2 = s[i + 2]
+      const a3 = s[i + 3]
+      s[i] = gfMul(a0, 2) ^ gfMul(a1, 3) ^ a2 ^ a3
+      s[i + 1] = a0 ^ gfMul(a1, 2) ^ gfMul(a2, 3) ^ a3
+      s[i + 2] = a0 ^ a1 ^ gfMul(a2, 2) ^ gfMul(a3, 3)
+      s[i + 3] = gfMul(a0, 3) ^ a1 ^ a2 ^ gfMul(a3, 2)
+    }
+    for (let i = 0; i < 16; i++) s[i] ^= w[r * 16 + i]
+  }
+  for (let i = 0; i < 16; i++) s[i] = SBOX[s[i]]
+  let t = s[5]
+  s[5] = s[9]
+  s[9] = s[13]
+  s[13] = s[1]
+  s[1] = t
+  t = s[2]
+  s[2] = s[10]
+  s[10] = t
+  t = s[6]
+  s[6] = s[14]
+  s[14] = t
+  t = s[15]
+  s[15] = s[11]
+  s[11] = s[7]
+  s[7] = s[3]
+  s[3] = t
+  for (let i = 0; i < 16; i++) s[i] ^= w[nr * 16 + i]
+  out.set(s, outOff)
+}
+
+function aesDecryptBlock(w, nr, input, inOff, out, outOff) {
+  const s = new Uint8Array(16)
+  for (let i = 0; i < 16; i++) s[i] = input[inOff + i] ^ w[nr * 16 + i]
+  for (let r = nr - 1; r >= 1; r--) {
+    // 行右移：第 1 行 1 格、第 2 行 2 格、第 3 行 3 格
+    let t = s[1]
+    s[1] = s[13]
+    s[13] = s[9]
+    s[9] = s[5]
+    s[5] = t
+    t = s[2]
+    s[2] = s[10]
+    s[10] = t
+    t = s[6]
+    s[6] = s[14]
+    s[14] = t
+    t = s[3]
+    s[3] = s[7]
+    s[7] = s[11]
+    s[11] = s[15]
+    s[15] = t
+    for (let i = 0; i < 16; i++) s[i] = INV_SBOX[s[i]]
+    for (let i = 0; i < 16; i++) s[i] ^= w[r * 16 + i]
+    for (let c = 0; c < 4; c++) {
+      const i = c * 4
+      const a0 = s[i]
+      const a1 = s[i + 1]
+      const a2 = s[i + 2]
+      const a3 = s[i + 3]
+      s[i] = gfMul(a0, 14) ^ gfMul(a1, 11) ^ gfMul(a2, 13) ^ gfMul(a3, 9)
+      s[i + 1] = gfMul(a0, 9) ^ gfMul(a1, 14) ^ gfMul(a2, 11) ^ gfMul(a3, 13)
+      s[i + 2] = gfMul(a0, 13) ^ gfMul(a1, 9) ^ gfMul(a2, 14) ^ gfMul(a3, 11)
+      s[i + 3] = gfMul(a0, 11) ^ gfMul(a1, 13) ^ gfMul(a2, 9) ^ gfMul(a3, 14)
+    }
+  }
+  let t = s[1]
+  s[1] = s[13]
+  s[13] = s[9]
+  s[9] = s[5]
+  s[5] = t
+  t = s[2]
+  s[2] = s[10]
+  s[10] = t
+  t = s[6]
+  s[6] = s[14]
+  s[14] = t
+  t = s[3]
+  s[3] = s[7]
+  s[7] = s[11]
+  s[11] = s[15]
+  s[15] = t
+  for (let i = 0; i < 16; i++) s[i] = INV_SBOX[s[i]]
+  for (let i = 0; i < 16; i++) s[i] ^= w[i]
+  out.set(s, outOff)
+}
+
+const aesBytes = (v) => (v instanceof Uint8Array ? v : new Uint8Array(toBuf(v)))
+
+function aesEcb(key, data, encrypt) {
+  const { w, nr } = aesExpandKey(aesBytes(key))
+  const src = aesBytes(data)
+  const out = new Uint8Array(src.length)
+  const n = Math.floor(src.length / 16)
+  for (let i = 0; i < n; i++) {
+    if (encrypt) aesEncryptBlock(w, nr, src, i * 16, out, i * 16)
+    else aesDecryptBlock(w, nr, src, i * 16, out, i * 16)
+  }
+  return out.buffer
+}
+
+function aesCbc(key, iv, data, encrypt) {
+  const { w, nr } = aesExpandKey(aesBytes(key))
+  const src = aesBytes(data)
+  const v = aesBytes(iv).slice(0, 16)
+  const out = new Uint8Array(src.length)
+  const n = Math.floor(src.length / 16)
+  const tmp = new Uint8Array(16)
+  for (let i = 0; i < n; i++) {
+    if (encrypt) {
+      for (let j = 0; j < 16; j++) tmp[j] = src[i * 16 + j] ^ v[j]
+      aesEncryptBlock(w, nr, tmp, 0, out, i * 16)
+      v.set(out.subarray(i * 16, i * 16 + 16))
+    } else {
+      aesDecryptBlock(w, nr, src, i * 16, tmp, 0)
+      for (let j = 0; j < 16; j++) out[i * 16 + j] = tmp[j] ^ v[j]
+      v.set(src.subarray(i * 16, i * 16 + 16))
+    }
+  }
+  return out.buffer
+}
+
+function aesCfb(key, iv, data, blockSize, encrypt) {
+  const { w, nr } = aesExpandKey(aesBytes(key))
+  const src = aesBytes(data)
+  const v = aesBytes(iv).slice(0, 16)
+  const out = new Uint8Array(src.length)
+  const ks = new Uint8Array(16)
+  const step = blockSize || 16
+  for (let off = 0; off < src.length; off += step) {
+    aesEncryptBlock(w, nr, v, 0, ks, 0)
+    const end = Math.min(off + step, src.length)
+    for (let j = off; j < end; j++) out[j] = src[j] ^ ks[j - off]
+    if (encrypt) v.set(out.subarray(off, off + 16))
+    else v.set(src.subarray(off, off + 16))
+  }
+  return out.buffer
+}
+
+function aesOfb(key, iv, data) {
+  const { w, nr } = aesExpandKey(aesBytes(key))
+  const src = aesBytes(data)
+  const v = aesBytes(iv).slice(0, 16)
+  const out = new Uint8Array(src.length)
+  const ks = new Uint8Array(16)
+  for (let off = 0; off < src.length; off += 16) {
+    aesEncryptBlock(w, nr, v, 0, ks, 0)
+    v.set(ks)
+    const end = Math.min(off + 16, src.length)
+    for (let j = off; j < end; j++) out[j] = src[j] ^ ks[j - off]
+  }
+  return out.buffer
+}
+
 const Convert = {
   encodeUtf8: (s) => enc.encode(String(s)).buffer,
   decodeUtf8: (v) => dec.decode(toBuf(v)),
@@ -125,30 +376,17 @@ const Convert = {
     const sig = await Convert.hmac(key, value, hash)
     return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
   },
-  async decryptAesCbc(value, key, iv) {
-    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-CBC' }, false, ['decrypt'])
-    return crypto.subtle.decrypt({ name: 'AES-CBC', iv: toBuf(iv) }, k, toBuf(value))
-  },
-  async decryptAesEcb(value, key) {
-    // SubtleCrypto 没有 ECB，用 CBC + 零向量模拟单块
-    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-CBC' }, false, ['decrypt'])
-    const data = new Uint8Array(toBuf(value))
-    const out = new Uint8Array(data.length)
-    const zero = new Uint8Array(16)
-    for (let off = 0; off + 16 <= data.length; off += 16) {
-      const block = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: zero }, k, data.subarray(off, off + 16))
-      out.set(new Uint8Array(block), off)
-    }
-    return out.buffer
-  },
-  async decryptAesCfb(value, key, iv) {
-    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-CFB' }, false, ['decrypt'])
-    return crypto.subtle.decrypt({ name: 'AES-CFB', iv: toBuf(iv) }, k, toBuf(value))
-  },
-  async decryptAesOfb(value, key, iv) {
-    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'AES-OFB' }, false, ['decrypt'])
-    return crypto.subtle.decrypt({ name: 'AES-OFB', iv: toBuf(iv) }, k, toBuf(value))
-  },
+  // AES 全同步（Venera-Next 语义）：书源直接当同步用，不 await
+  encryptAesEcb: (bytes, key) => aesEcb(key, bytes, true),
+  decryptAesEcb: (bytes, key) => aesEcb(key, bytes, false),
+  encryptAesCbc: (bytes, key, iv) => aesCbc(key, iv, bytes, true),
+  decryptAesCbc: (bytes, key, iv) => aesCbc(key, iv, bytes, false),
+  encryptAesCfb: (bytes, key, iv, blockSize) => aesCfb(key, iv, bytes, blockSize, true),
+  decryptAesCfb: (bytes, key, iv, blockSize) => aesCfb(key, iv, bytes, blockSize, false),
+  // Venera-Next 的 OFB 不带 iv（第三参是 blockSize）；传了字节就当 iv，兼容老写法
+  encryptAesOfb: (bytes, key, a) => aesOfb(key, typeof a === 'number' || a == null ? new Uint8Array(16) : a, bytes),
+  decryptAesOfb: (bytes, key, a) => aesOfb(key, typeof a === 'number' || a == null ? new Uint8Array(16) : a, bytes),
+  // RSA 仍是异步：纯 JS 大数运算不现实，目前没有书源用到
   async decryptRsa(value, key) {
     const k = await crypto.subtle.importKey('spki', toBuf(key), { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['decrypt'])
     return crypto.subtle.decrypt({ name: 'RSA-OAEP' }, k, toBuf(value))
@@ -249,6 +487,7 @@ class HtmlDocument {
 
 /* ---------------- Network：走本站转发 ---------------- */
 const keyCache = new Map()
+const keyPending = new Map()
 
 async function fetchKey(url, referer) {
   let host
@@ -260,15 +499,24 @@ async function fetchKey(url, referer) {
   const c = keyCache.get(host)
   if (c && c.exp > Date.now()) return c.key
 
-  const r = await fetch('/api/comic/sign', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ base: url, referer: referer || '' }),
-  })
-  if (!r.ok) throw new Error('申请转发密钥失败')
-  const d = await r.json()
-  keyCache.set(host, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
-  return d.key
+  // 同一主机的并发首请求共用一次签名。一页几十张图会同时进来，
+  // 各签各的会把 /api/comic/sign 的限流打满，结果整批图都拿不到密钥。
+  let p = keyPending.get(host)
+  if (!p) {
+    p = (async () => {
+      const r = await fetch('/api/comic/sign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base: url, referer: referer || '' }),
+      })
+      if (!r.ok) throw new Error('申请转发密钥失败')
+      const d = await r.json()
+      keyCache.set(host, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
+      return d.key
+    })().finally(() => keyPending.delete(host))
+    keyPending.set(host, p)
+  }
+  return p
 }
 
 let currentReferer = ''
@@ -338,6 +586,95 @@ const Network = {
     return []
   },
   deleteCookies() {},
+}
+
+/* ---------------- 图片：ImageLoadingConfig ----------------
+   Venera-Next 的图片不是裸 URL：书源用 onImageLoad / onThumbnailLoad 返回
+   { url?, headers?, onResponse?(bytes), modifyImage?(脚本字符串), onLoadFailed?() }。
+   modifyImage 在独立上下文里跑，只能用 Image API，拿不到源实例。 */
+class VeneraImage {
+  constructor(canvas) {
+    this.canvas = canvas
+  }
+  get width() {
+    return this.canvas.width
+  }
+  get height() {
+    return this.canvas.height
+  }
+  static empty(width, height) {
+    return new VeneraImage(new OffscreenCanvas(width, height))
+  }
+  copyRange(x, y, width, height) {
+    const c = new OffscreenCanvas(width, height)
+    c.getContext('2d').drawImage(this.canvas, x, y, width, height, 0, 0, width, height)
+    return new VeneraImage(c)
+  }
+  copyAndRotate90() {
+    const c = new OffscreenCanvas(this.canvas.height, this.canvas.width)
+    const ctx = c.getContext('2d')
+    ctx.translate(c.width, 0)
+    ctx.rotate(Math.PI / 2)
+    ctx.drawImage(this.canvas, 0, 0)
+    return new VeneraImage(c)
+  }
+  fillImageAt(x, y, other) {
+    this.canvas.getContext('2d').drawImage(other.canvas, x, y)
+    return this
+  }
+  fillImageRangeAt(x, y, other, srcX, srcY, srcWidth, srcHeight) {
+    this.canvas.getContext('2d').drawImage(other.canvas, srcX, srcY, srcWidth, srcHeight, x, y, srcWidth, srcHeight)
+    return this
+  }
+}
+
+/** modifyImage 是一段脚本字符串，里面定义 modifyImage(image) 并返回新 Image */
+async function runModifyImage(bytes, code) {
+  const bmp = await createImageBitmap(new Blob([bytes]))
+  const canvas = new OffscreenCanvas(bmp.width, bmp.height)
+  canvas.getContext('2d').drawImage(bmp, 0, 0)
+  bmp.close?.()
+  const fn = new Function('Image', `${code}\n;return typeof modifyImage === 'function' ? modifyImage : null`)(VeneraImage)
+  if (typeof fn !== 'function') return bytes
+  const out = await fn(new VeneraImage(canvas))
+  const blob = await out.canvas.convertToBlob({ type: 'image/webp', quality: 0.92 })
+  return blob.arrayBuffer()
+}
+
+/** 这个源的图要不要走 Worker 管线：只有提供了 onImageLoad / onThumbnailLoad 的才要（加密、重组、强制请求头） */
+function sourceImageModes(src) {
+  return {
+    image: typeof src.comic?.onImageLoad === 'function',
+    thumb: typeof src.comic?.onThumbnailLoad === 'function',
+  }
+}
+
+async function loadImageBytes(src, url, comicId, epId, isThumb) {
+  let cfg
+  try {
+    cfg = isThumb ? src.comic?.onThumbnailLoad?.(url) : src.comic?.onImageLoad?.(url, comicId, epId)
+  } catch {
+    cfg = undefined
+  }
+  const headers = { ...(src.imageHeaders || {}), ...(cfg?.headers || {}) }
+  const r = await Network.fetchBytes('GET', cfg?.url || url, headers)
+  if (r.status < 200 || r.status >= 300) {
+    // 失败时给书源一次换地址的机会，最多一次，避免它在死循环里换
+    const retry = cfg?.onLoadFailed?.()
+    if (retry?.url) {
+      const r2 = await Network.fetchBytes('GET', retry.url, { ...headers, ...(retry.headers || {}) })
+      if (r2.status >= 200 && r2.status < 300) return finishImage(r2.body, retry)
+    }
+    throw new Error(`图片请求失败（${r.status}）`)
+  }
+  return finishImage(r.body, cfg)
+}
+
+async function finishImage(bytes, cfg) {
+  let out = bytes
+  if (typeof cfg?.onResponse === 'function') out = await cfg.onResponse(out)
+  if (cfg?.modifyImage) out = await runModifyImage(out, cfg.modifyImage)
+  return out
 }
 
 /* ---------------- UI：降级 ---------------- */
@@ -664,6 +1001,23 @@ self.onmessage = async (e) => {
         if (msg.referer !== undefined) currentReferer = msg.referer
         const out = await fn.apply(src, msg.args ?? [])
         self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+        return
+      }
+
+      if (msg.method === '__imagePipeline') {
+        const src = sources.get(msg.sourceKey)
+        if (!src) throw new Error('书源未加载：' + msg.sourceKey)
+        self.postMessage({ id: msg.id, ok: true, result: sourceImageModes(src) })
+        return
+      }
+
+      if (msg.method === '__loadImage') {
+        const src = sources.get(msg.sourceKey)
+        if (!src) throw new Error('书源未加载：' + msg.sourceKey)
+        const [url, comicId, epId, isThumb] = msg.args ?? []
+        if (msg.referer !== undefined) currentReferer = msg.referer
+        const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb)
+        self.postMessage({ id: msg.id, ok: true, result: { buffer } })
         return
       }
 

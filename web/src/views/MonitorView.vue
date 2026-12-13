@@ -11,7 +11,7 @@ import {
   Server,
 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
-import { fmtSize } from '@/lib/format'
+import { fmtAgo, fmtSize } from '@/lib/format'
 import Sparkline from '@/components/Sparkline.vue'
 
 interface Node {
@@ -97,6 +97,21 @@ const series = computed(() => {
 
 const isPercent = computed(() => metric.value === 'cpu' || metric.value === 'mem' || metric.value === 'disk')
 const peak = computed(() => (series.value.length ? Math.max(...series.value) : 0))
+
+/** 记录不一定按时间排好，取 ts 最大那条当「当前」 */
+const latest = computed(() =>
+  records.value.length ? records.value.reduce((a, b) => (b.ts > a.ts ? b : a)) : null,
+)
+const latestText = computed(() => {
+  const r = latest.value
+  if (!r) return '—'
+  const key = metric.value
+  const v =
+    key === 'mem' ? pct(r.mem_used, r.mem_total) : key === 'disk' ? pct(r.disk_used, r.disk_total) : (r[key] ?? 0)
+  return isPercent.value ? Number(v).toFixed(1) + '%' : fmtSize(Number(v)) + '/s'
+})
+
+const agoText = (ts: number | null) => (ts ? `上报 ${fmtAgo(ts)}` : '从未上报')
 
 async function loadNodes() {
   try {
@@ -184,8 +199,8 @@ onBeforeUnmount(() => clearInterval(timer))
             <div class="truncate text-[15.5px] font-extrabold">{{ n.name }}</div>
             <div class="truncate text-[12.5px] text-faint">{{ n.note || '—' }}</div>
           </div>
-          <span class="chip" :class="online(n) ? 'text-ok' : 'text-faint'">
-            <i class="size-1.5 rounded-full" :class="online(n) ? 'bg-ok' : 'bg-faint'"></i>
+          <span class="chip" :class="online(n) ? 'st-on' : 'st-off'">
+            <i class="size-1.5 rounded-full" :class="online(n) ? 'bg-ok' : 'bg-err'"></i>
             {{ online(n) ? '在线' : '离线' }}
           </span>
         </div>
@@ -217,7 +232,7 @@ onBeforeUnmount(() => clearInterval(timer))
             <ArrowUp class="size-3.5 text-primary" />{{ fmtSize(n.net_out ?? 0) }}/s
           </span>
           <span class="inline-flex items-center gap-1"><Activity class="size-3.5" />负载 {{ n.load1 ?? '—' }}</span>
-          <span class="ml-auto text-faint">运行 {{ uptimeText(n.uptime) }}</span>
+          <span class="ml-auto text-faint">运行 {{ uptimeText(n.uptime) }} · {{ agoText(n.last_seen) }}</span>
         </div>
       </article>
     </div>
@@ -249,18 +264,36 @@ onBeforeUnmount(() => clearInterval(timer))
         >
           {{ r.label }}
         </button>
-        <span class="ml-auto text-[12.5px] text-faint">
-          峰值 {{ isPercent ? peak.toFixed(1) + '%' : fmtSize(peak) + '/s' }}
+        <span class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-faint">
+          <span>当前 <b class="num text-text">{{ latestText }}</b></span>
+          <span>峰值 <b class="num text-text">{{ isPercent ? peak.toFixed(1) + '%' : fmtSize(peak) + '/s' }}</b></span>
         </span>
       </div>
 
       <div v-if="loadingRec" class="skel h-[140px]"></div>
-      <Sparkline v-else :values="series" :max="isPercent ? 100 : undefined" />
+      <template v-else>
+        <Sparkline :values="series" :max="isPercent ? 100 : undefined" />
+        <p class="mt-2 text-[12.5px] text-faint">
+          采样范围 {{ hours }} 小时 · {{ records.length }} 个采样点
+        </p>
+      </template>
     </section>
   </div>
 </template>
 
 <style scoped>
+/* 状态色不能为了主题让路：在线用绿、离线用红，底色跟着淡一档，色弱也分得开 */
+.st-on {
+  color: var(--ok);
+  border-color: color-mix(in oklch, var(--ok) 45%, var(--line));
+  background: var(--ok-soft);
+}
+.st-off {
+  color: var(--err);
+  border-color: color-mix(in oklch, var(--err) 45%, var(--line));
+  background: color-mix(in oklch, var(--err) 12%, var(--surface));
+}
+
 .node {
   padding: 18px 20px;
   cursor: pointer;

@@ -21,13 +21,5 @@
 <script src="https://dom.hidekk.cn/live2d/pio.js"></script>
 <script src="https://dom.hidekk.cn/live2d/pio_sdk4.js"></script>
 <script src="https://dom.hidekk.cn/live2d/load.js"></script>
-<script>
-  // load.js 里写死了 pio_alignment = "left"，用 load 事件在它之后改成右下角
-  addEventListener('load', () => {
-    if (typeof pio_alignment === 'undefined' || typeof pio_refresh_style !== 'function') return
-    pio_alignment = 'right'
-    pio_refresh_style()
-  })
-</script>
 </body>
 </html>

@@ -7,6 +7,8 @@ interface Game {
   name: string
   cover?: string
   tag?: string
+  /** 简短说明，games.json 里没写就不显示 */
+  desc?: string
   file: string
 }
 
@@ -35,7 +37,7 @@ onMounted(async () => {
 
 <template>
   <div class="space-y-5">
-    <section class="card p-6">
+    <section class="card head p-6">
       <div class="flex flex-wrap items-center gap-3">
         <div class="min-w-0 flex-1">
           <h1 class="text-[21px] font-extrabold">小游戏</h1>
@@ -70,7 +72,9 @@ onMounted(async () => {
         :title="g.name"
         :cover="g.cover"
         :tag="g.tag"
+        :sub="g.desc"
         square
+        action="开始"
         @click="active = g"
       />
     </div>
@@ -91,3 +95,15 @@ onMounted(async () => {
     </Transition>
   </div>
 </template>
+
+<style scoped>
+/* 游戏页比普通博客页稍微活泼一点：只在标题区加两团很淡的光，不加动效 */
+.head {
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(60% 120% at 100% 0%, color-mix(in oklch, var(--accent) 22%, transparent), transparent 60%),
+    radial-gradient(50% 110% at 0% 100%, color-mix(in oklch, var(--primary) 18%, transparent), transparent 60%),
+    var(--surface);
+}
+</style>

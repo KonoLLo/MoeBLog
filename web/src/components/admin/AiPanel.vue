@@ -191,8 +191,9 @@ onMounted(load)
           <h3 class="h-sec mb-4">额度上限</h3>
 
           <div v-for="it in usage.items" :key="it.category" class="kv">
-            <span>{{ LABELS[it.category] || it.category }}</span>
+            <label :for="'limit-' + it.category">{{ LABELS[it.category] || it.category }}</label>
             <input
+              :id="'limit-' + it.category"
               v-model.number="limits[it.category]"
               type="number"
               min="1"

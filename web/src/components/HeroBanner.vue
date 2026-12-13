@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
 import { prefs } from '@/lib/prefs'
 
 const props = defineProps<{ mode: 'full' | 'slim' }>()
-const route = useRoute()
 
 const covers = ref<string[]>([])
 const cur = ref(0)
@@ -49,11 +47,9 @@ function onVisibility() {
 }
 
 const SPARKS = [
-  { left: '11%', top: '20%', size: 22, delay: '0s' },
-  { left: '86%', top: '16%', size: 16, delay: '-1.1s' },
-  { left: '74%', top: '62%', size: 26, delay: '-2.3s' },
-  { left: '22%', top: '66%', size: 14, delay: '-0.6s' },
-  { left: '52%', top: '12%', size: 12, delay: '-1.7s' },
+  { left: '12%', top: '22%', size: 18, delay: '0s' },
+  { left: '84%', top: '18%', size: 14, delay: '-1.4s' },
+  { left: '70%', top: '60%', size: 20, delay: '-2.6s' },
 ]
 
 async function loadCovers() {
@@ -120,7 +116,7 @@ onBeforeUnmount(() => {
     <div
       v-if="!prefs.wave && !fullscreen"
       class="absolute inset-x-0 bottom-0 h-32"
-      style="background: linear-gradient(to top, var(--surface), transparent)"
+      style="background: linear-gradient(to top, var(--color-page), transparent)"
     ></div>
 
     <!-- 三层波浪。后两层用自上而下的透明度渐变填充，边缘是渐隐的，不会出现硬边 -->
@@ -129,7 +125,7 @@ onBeforeUnmount(() => {
       <svg :ref="(el) => (waveEls[0] = el as SVGSVGElement)" viewBox="0 0 1440 200" preserveAspectRatio="none">
         <path
           d="M0,120 Q360,160 720,120 T1440,120 T2160,120 T2880,120 T3600,120 T4320,120 L4320,200 L0,200 Z"
-          fill="var(--surface)"
+          fill="var(--color-page)"
         />
       </svg>
       <svg
@@ -140,8 +136,8 @@ onBeforeUnmount(() => {
       >
         <defs>
           <linearGradient id="wave-g2" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style="stop-color: var(--surface); stop-opacity: 0.15" />
-            <stop offset="100%" style="stop-color: var(--surface); stop-opacity: 0.75" />
+            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.15" />
+            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.75" />
           </linearGradient>
         </defs>
         <path
@@ -157,8 +153,8 @@ onBeforeUnmount(() => {
       >
         <defs>
           <linearGradient id="wave-g3" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style="stop-color: var(--surface); stop-opacity: 0.12" />
-            <stop offset="100%" style="stop-color: var(--surface); stop-opacity: 0.65" />
+            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.12" />
+            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.65" />
           </linearGradient>
         </defs>
         <path
@@ -168,21 +164,6 @@ onBeforeUnmount(() => {
       </svg>
     </div>
 
-    <!-- 标题。全屏壁纸时内容会浮在图上，这里就不重复了 -->
-    <div
-      v-if="!fullscreen"
-      class="page relative z-10 flex h-full flex-col items-center justify-center px-4 text-center"
-    >
-      <h1
-        class="font-black leading-tight tracking-[-.02em] text-white drop-shadow-[0_2px_16px_rgba(0,0,0,.28)]"
-        :class="props.mode === 'full' ? 'text-[clamp(32px,5vw,52px)]' : 'text-[clamp(22px,3vw,32px)]'"
-      >
-        {{ props.mode === 'full' ? 'MoeBLog' : route.meta.title || 'MoeBLog' }}
-      </h1>
-      <p v-if="props.mode === 'full'" class="mt-2.5 text-[clamp(13.5px,1.4vw,16px)] font-medium text-white/90 drop-shadow-[0_1px_8px_rgba(0,0,0,.3)]">
-        一个人的二次元小站
-      </p>
-    </div>
   </section>
 </template>
 
@@ -193,10 +174,10 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 .hero.is-full {
-  height: clamp(270px, 34vh, 350px);
+  height: clamp(320px, 46vh, 520px);
 }
 .hero.is-slim {
-  height: clamp(165px, 20vh, 215px);
+  height: clamp(180px, 24vh, 260px);
 }
 /* 全屏壁纸：铺满视口并固定在内容下面 */
 .hero.is-bg {
@@ -253,8 +234,8 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.1) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.1) 1px, transparent 1px);
+    linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
   background-size: 52px 52px;
   mask-image: radial-gradient(80% 75% at 50% 35%, #000, transparent 78%);
 }

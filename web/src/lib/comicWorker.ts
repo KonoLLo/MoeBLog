@@ -71,8 +71,57 @@ export async function loadSources(sources: WorkerSource[]) {
   return res
 }
 
+/** 这个源正文图 / 封面要不要走 Worker 图片管线（有 onImageLoad / onThumbnailLoad 的才要） */
+export async function imagePipeline(sourceKey: string): Promise<{ image: boolean; thumb: boolean }> {
+  const res = await send<{ image: boolean; thumb: boolean }>({ cmd: 'call', sourceKey, method: '__imagePipeline', args: [] })
+  return { image: !!res.result?.image, thumb: !!res.result?.thumb }
+}
+
+/**
+ * 按书源的 ImageLoadingConfig 拉一张图：带它的头、跑它的 onResponse 字节处理和 modifyImage 重组，
+ * 返回处理完的字节。直连 <img> 做不到这些（漫蛙吧的图是加密的、禁漫天堂的图要重组）。
+ */
+export async function loadImage(
+  sourceKey: string,
+  url: string,
+  comicId: string,
+  epId: string,
+  isThumb = false,
+): Promise<ArrayBuffer> {
+  const res = await send<{ buffer: ArrayBuffer }>({
+    cmd: 'call',
+    sourceKey,
+    method: '__loadImage',
+    args: [url, comicId, epId, isThumb],
+  })
+  return res.result.buffer
+}
+
 /** 书源脚本可能卡住（源站不响应之类），不加上限的话界面会一直转 */
 const CALL_TIMEOUT = 25_000
+
+/** 源站给的标题常带换行和成片制表符（wnacg 就是），压成单空格再交给界面 */
+function cleanText(v: unknown): unknown {
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : v
+}
+
+const TEXT_KEYS = new Set(['title', 'subTitle'])
+
+function cleanTitles(node: unknown, depth = 0): void {
+  if (!node || typeof node !== 'object' || depth > 6) return
+  if (Array.isArray(node)) {
+    node.forEach((x) => cleanTitles(x, depth + 1))
+    return
+  }
+  // 只动普通对象：Map、Date 这类结构化克隆过来的东西不碰
+  const proto = Object.getPrototypeOf(node)
+  if (proto !== Object.prototype && proto !== null) return
+  const o = node as Record<string, unknown>
+  for (const k of Object.keys(o)) {
+    if (TEXT_KEYS.has(k)) o[k] = cleanText(o[k])
+    else cleanTitles(o[k], depth + 1)
+  }
+}
 
 export async function callSource<T>(
   sourceKey: string,
@@ -90,6 +139,7 @@ export async function callSource<T>(
       send<{ result: T }>({ cmd: 'call', sourceKey, method, args, referer }),
       timeout,
     ])
+    cleanTitles(res.result)
     return res.result
   } finally {
     clearTimeout(timer)

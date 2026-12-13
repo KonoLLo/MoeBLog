@@ -2,14 +2,20 @@
 import {
   BookOpen,
   Cloud,
+  Database,
   FileText,
   Film,
   Gamepad2,
   Github,
   Image,
+  Layers,
   Mail,
+  MessageCircle,
   Rss,
+  Server,
   Sparkles,
+  Tv,
+  Twitter,
 } from 'lucide-vue-next'
 import Avatar from '@/components/Avatar.vue'
 import { toast } from '@/lib/toast'
@@ -33,6 +39,16 @@ const TIMELINE = [
   { at: '2026-08', text: '开始写博客' },
   { at: '2024-05', text: '注册域名' },
 ]
+
+/** 都是这个仓库现在实际在用的，换了栈这里要跟着改 */
+const STACK = [
+  { icon: Layers, name: '前端', desc: 'Vue 3 · Vue Router · TypeScript' },
+  { icon: Sparkles, name: '样式', desc: 'Tailwind CSS 4，OKLCH 主题变量' },
+  { icon: Server, name: '后端', desc: 'Hono 跑在 Cloudflare Workers 上' },
+  { icon: Database, name: '数据', desc: 'D1 数据库，KV 做缓存' },
+  { icon: Film, name: '播放', desc: 'ArtPlayer · HLS.js' },
+  { icon: Gamepad2, name: '模拟器', desc: 'EmulatorJS，核心从 CDN 加载' },
+]
 </script>
 
 <template>
@@ -54,6 +70,13 @@ const TIMELINE = [
           <a v-if="cfg.social_github" :href="cfg.social_github" target="_blank" rel="noopener noreferrer" class="pill">
             <Github class="size-4" />GitHub
           </a>
+          <a v-if="cfg.social_bilibili" :href="cfg.social_bilibili" target="_blank" rel="noopener noreferrer" class="pill">
+            <Tv class="size-4" />哔哩哔哩
+          </a>
+          <a v-if="cfg.social_twitter" :href="cfg.social_twitter" target="_blank" rel="noopener noreferrer" class="pill">
+            <Twitter class="size-4" />Twitter
+          </a>
+          <a v-if="cfg.social_qq" :href="cfg.social_qq" class="pill"><MessageCircle class="size-4" />QQ</a>
           <a v-if="cfg.social_email" :href="cfg.social_email" class="pill"><Mail class="size-4" />邮箱</a>
           <a href="/rss.xml" class="pill"><Rss class="size-4" />订阅</a>
         </div>
@@ -69,6 +92,20 @@ const TIMELINE = [
           <div class="min-w-0">
             <b class="text-[14.5px] font-bold">{{ m.name }}</b>
             <span class="mt-0.5 block text-[12.5px] leading-relaxed text-faint">{{ m.desc }}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 技术信息 -->
+    <section class="card p-6">
+      <h2 class="h-sec mb-4">技术信息</h2>
+      <div class="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div v-for="s in STACK" :key="s.name" class="mod">
+          <span class="ic"><component :is="s.icon" class="size-4" /></span>
+          <div class="min-w-0">
+            <b class="text-[14.5px] font-bold">{{ s.name }}</b>
+            <span class="mt-0.5 block text-[12.5px] leading-relaxed text-faint">{{ s.desc }}</span>
           </div>
         </div>
       </div>

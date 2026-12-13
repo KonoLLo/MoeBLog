@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { BookOpen, Calendar, ChevronRight, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
+import { Calendar, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtCount, fmtDate } from '@/lib/format'
 import Pager from '@/components/Pager.vue'
 import SideProfile from '@/components/SideProfile.vue'
-import SideStats from '@/components/SideStats.vue'
 
 interface Post {
   slug: string
@@ -54,308 +53,214 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="home-grid">
-    <!-- 左栏：个人卡 + 一言 + 音乐 -->
-    <aside class="side side-left">
+  <div class="home">
+    <!-- 左：个人侧栏（资料 + 一言 + 音乐） -->
+    <aside class="side">
       <SideProfile />
     </aside>
 
-    <!-- 中栏：文章流 -->
+    <!-- 右：文章主内容 -->
     <main class="min-w-0">
-      <div v-if="loading" class="space-y-4">
-        <div v-for="i in 4" :key="i" class="skel h-36 !rounded-lg"></div>
-      </div>
-      <div v-else-if="err" class="card empty">{{ err }}</div>
-      <div v-else-if="!posts.length" class="card empty">还没有文章</div>
+      <section class="card stream">
+        <div v-if="loading" class="space-y-3 p-6">
+          <div v-for="i in 4" :key="i" class="skel h-32"></div>
+        </div>
+        <div v-else-if="err" class="empty">{{ err }}</div>
+        <div v-else-if="!posts.length" class="empty">还没有文章</div>
 
-      <div v-else class="stagger space-y-4">
-        <article v-for="p in posts" :key="p.slug" class="card post">
-          <div class="min-w-0 flex-1">
-            <RouterLink :to="{ path: '/blog/post', query: { slug: p.slug } }" class="block">
-              <h2 class="post-title">
+        <template v-else>
+          <RouterLink
+            v-for="p in posts"
+            :key="p.slug"
+            :to="{ path: '/blog/post', query: { slug: p.slug } }"
+            class="entry"
+          >
+            <div class="e-text">
+              <div class="e-top">
                 <span v-if="p.pinned" class="pin"><Pin class="size-3" />置顶</span>
-                {{ p.title }}
-              </h2>
-            </RouterLink>
+                <span v-if="p.category" class="cat">{{ p.category }}</span>
+                <span class="date"><Calendar class="size-3.5" />{{ fmtDate(p.createdAt) }}</span>
+              </div>
 
-            <div v-if="p.category || p.tags.length" class="mt-2.5 flex flex-wrap items-center gap-2">
-              <RouterLink
-                v-if="p.category"
-                :to="{ path: '/blog/', query: { category: p.category } }"
-                class="tag"
-              >
-                <BookOpen class="size-3.5" />{{ p.category }}
-              </RouterLink>
+              <h2 class="e-title">{{ p.title }}</h2>
 
-              <RouterLink v-for="t in p.tags" :key="t" :to="{ path: '/blog/', query: { tag: t } }" class="tag">
-                <Hash class="size-3" />{{ t }}
-              </RouterLink>
+              <p v-if="p.excerpt" class="e-desc">{{ p.excerpt }}</p>
+
+              <div class="e-meta">
+                <span><Eye class="size-3.5" />{{ fmtCount(p.views) }}</span>
+                <span><MessageSquare class="size-3.5" />{{ fmtCount(p.comments) }}</span>
+                <span v-for="t in p.tags.slice(0, 3)" :key="t" class="tag"><Hash class="size-3" />{{ t }}</span>
+              </div>
             </div>
 
-            <p v-if="p.excerpt" class="mt-2.5 line-clamp-2 text-[16px] leading-[26px] text-dim">
-              {{ p.excerpt }}
-            </p>
-
-            <div class="meta">
-              <span><i class="mchip"><Calendar class="size-4" /></i>{{ fmtDate(p.createdAt) }}</span>
-              <i></i>
-              <span><i class="mchip"><Eye class="size-4" /></i>{{ fmtCount(p.views) }}</span>
-              <i></i>
-              <span><i class="mchip"><MessageSquare class="size-4" /></i>{{ fmtCount(p.comments) }}</span>
-            </div>
-          </div>
-
-          <RouterLink
-            v-if="p.cover"
-            :to="{ path: '/blog/post', query: { slug: p.slug } }"
-            class="post-cover"
-          >
-            <img :src="p.cover" :alt="p.title" loading="lazy" referrerpolicy="no-referrer" />
-            <span class="cover-mask"></span>
-            <ChevronRight class="cover-arrow" />
+            <!-- 封面：有就右图，没有就不占位（不用大色块顶替） -->
+            <span v-if="p.cover" class="e-cover">
+              <img :src="p.cover" :alt="p.title" loading="lazy" referrerpolicy="no-referrer" />
+            </span>
           </RouterLink>
-
-          <!-- 没封面时右侧留一个主题色入口块，卡片高度才和有封面的对齐 -->
-          <RouterLink
-            v-else
-            :to="{ path: '/blog/post', query: { slug: p.slug } }"
-            class="post-enter"
-            aria-label="阅读全文"
-          >
-            <ChevronRight class="size-8" />
-          </RouterLink>
-        </article>
-      </div>
+        </template>
+      </section>
 
       <Pager :page="page()" :pages="pages()" :to="pageTo" />
     </main>
-
-    <!-- 右栏：热门文章 + 站点统计 -->
-    <aside class="side side-right">
-      <SideStats />
-    </aside>
   </div>
 </template>
 
 <style scoped>
-/* 三栏。左右两栏顶部对齐，卡片按内容自然高度 */
-.home-grid {
+/* 左栏 260–310px，间距 24–32px，右栏吃掉剩余空间 */
+.home {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) 280px;
-  column-gap: 24px;
+  grid-template-columns: 296px minmax(0, 1fr);
+  column-gap: 28px;
   align-items: start;
 }
 .side {
   position: sticky;
   top: 84px;
+  /* 侧栏内容再长也留得住滚动位置，不会出现「吸住就滚不动」 */
+  max-height: calc(100dvh - 104px);
+  overflow-y: auto;
+  /* 侧栏只在自己的高度里滚，滚动条不显示，免得一进首页就看到一条白边 */
+  scrollbar-width: none;
+}
+.side::-webkit-scrollbar {
+  display: none;
 }
 
 @media (max-width: 1180px) {
-  .home-grid {
-    grid-template-columns: 280px minmax(0, 1fr);
-  }
-  .side-right {
-    display: none;
+  .home {
+    grid-template-columns: 256px minmax(0, 1fr);
+    column-gap: 24px;
   }
 }
 @media (max-width: 820px) {
-  .home-grid {
+  .home {
     grid-template-columns: minmax(0, 1fr);
+    row-gap: 20px;
   }
-  .side-left {
-    display: none;
+  .side {
+    position: static;
+    max-height: none;
   }
 }
 
-/* 文章卡片：左文右图。尺寸照 KLein'Blog 的 Ethereal 主题：
-   内边距 28/8/24/36，封面 348×186 圆角 12，标题 30px/700 */
-.post {
-  display: flex;
-  gap: 26px;
-  padding: 28px 12px 24px 36px;
-  transition: transform 0.28s var(--ease-out), box-shadow 0.28s var(--ease-out), border-color 0.2s ease;
-}
-.post:hover {
-  transform: translateY(-3px);
-  border-color: color-mix(in oklch, var(--primary) 45%, transparent);
-}
-
-.post-cover {
-  flex: none;
-  width: 348px;
-  height: 186px;
-  align-self: center;
+/* ---- 文章流：一条条出版物条目，不是一排大卡片 ---- */
+.stream {
   overflow: hidden;
-  border-radius: 12px;
-  background: var(--surface-3);
 }
-.post-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: transform 0.5s var(--ease-out);
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 20px 24px;
+  border-top: 1px solid var(--color-border);
+  transition: background var(--dur-normal) var(--ease-out);
 }
-.post:hover .post-cover img {
-  transform: scale(1.05);
+.entry:first-child {
+  border-top: 0;
 }
-
-@media (max-width: 640px) {
-  .post {
-    flex-direction: column;
-  }
-  /* 手机上封面放到最上面，文字在下面 */
-  .post-cover {
-    order: -1;
-    width: 100%;
-    aspect-ratio: 16 / 9;
-  }
+.entry:hover {
+  background: var(--color-surface-muted);
 }
 
-.post-title {
-  position: relative;
+.e-text {
+  min-width: 0;
+  flex: 1;
+}
+.e-top {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-left: 14px;
-  font-size: clamp(21px, 2.4vw, 30px);
-  font-weight: 700;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-  transition: color 0.2s ease;
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
 }
-.post-title::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 4px;
-  height: 1em;
-  transform: translateY(-50%);
-  border-radius: 99px;
-  background: linear-gradient(var(--primary), var(--accent));
-}
-.post:hover .post-title {
-  color: var(--primary);
-}
-
-.pin {
+.date {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding-inline: 9px;
-  border-radius: var(--r-xs);
-  background: linear-gradient(120deg, var(--primary), var(--accent));
-  color: #fff;
-  font-size: 11.5px;
+}
+.pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-weight: 700;
-  letter-spacing: 0;
+  color: var(--color-primary);
+}
+.cat {
+  font-weight: 600;
+  color: var(--color-primary);
 }
 
-/* 分类和标签统一做成浅蓝胶囊，和置顶徽标同一套圆角与高度节奏 */
+.e-title {
+  margin-top: 6px;
+  font-size: clamp(20px, 1.9vw, 23px);
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.entry:hover .e-title {
+  color: var(--color-primary);
+}
+
+.e-desc {
+  -webkit-line-clamp: 2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 6px;
+  font-size: 14.5px;
+  line-height: 1.7;
+  color: var(--color-text-muted);
+}
+
+.e-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
+}
+.e-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 25px;
-  padding-inline: 9px;
-  border-radius: var(--r-xs);
-  background: var(--primary-soft);
-  color: var(--primary-deep);
-  font-size: 12.5px;
-  font-weight: 700;
-  transition:
-    background var(--dur) var(--ease-out),
-    color var(--dur) var(--ease-out),
-    transform var(--dur) var(--ease-out);
-}
-.tag:hover {
-  background: var(--primary);
-  color: var(--on-primary);
-  transform: translateY(-1px);
+  color: var(--color-text-muted);
 }
 
-/* 元信息：图标 + 数字，竖线分隔 */
-.meta {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 14px;
-  font-size: 12.5px;
-  color: var(--faint);
-}
-.meta i:not(.mchip) {
-  width: 1px;
-  height: 12px;
-  background: var(--line-2);
-}
-/* 统计项的图标垫一层圆角浅底，和 Ethereal 的 post-card-stats 一致 */
-.mchip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--r-xs);
-  background: color-mix(in oklch, var(--text) 6%, transparent);
-}
-.meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.post-enter {
+.e-cover {
   flex: none;
-  align-self: center;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 108px;
-  border-radius: 12px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  transition: background 0.2s ease, transform 0.15s ease;
+  width: 224px;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-image);
+  background: var(--color-surface-strong);
 }
-.post-enter:hover {
-  background: color-mix(in oklch, var(--primary) 18%, transparent);
+.e-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform var(--dur-slow, 500ms) var(--ease-out);
 }
-.post-enter:active {
-  transform: scale(0.95);
-}
-
-.post-cover {
-  position: relative;
-}
-.cover-mask {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0);
-  transition: background 0.25s ease;
-}
-.post:hover .cover-mask {
-  background: rgba(0, 0, 0, 0.3);
-}
-.cover-arrow {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 2rem;
-  height: 2rem;
-  color: #fff;
-  opacity: 0;
-  transform: translate(-50%, -50%) scale(0.5);
-  transition: opacity 0.25s ease, transform 0.25s var(--ease-out);
-}
-.post:hover .cover-arrow {
-  opacity: 1;
-  transform: translate(-50%, -50%) scale(1);
+.entry:hover .e-cover img {
+  transform: scale(1.04);
 }
 
 @media (max-width: 640px) {
-  .post-enter {
-    display: none;
+  .entry {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 18px 16px;
+  }
+  /* 手机上封面放回文字上方 */
+  .e-cover {
+    order: -1;
+    width: 100%;
   }
 }
 </style>

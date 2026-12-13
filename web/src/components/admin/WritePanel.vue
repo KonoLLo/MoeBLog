@@ -35,6 +35,8 @@ function activeTextarea(): HTMLTextAreaElement | null {
 }
 
 const coverUp = ref(false)
+/** 助手收起后编辑器占满整条工作区 */
+const showAi = ref(true)
 
 /** 封面直接传到后台配的图床，省掉「先传图再复制地址」两步 */
 async function pickCover(e: Event) {
@@ -147,13 +149,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
+  <div class="wp">
     <div class="adm-head">
       <div>
         <h2>{{ id ? '编辑文章' : '写文章' }}</h2>
-        <p>左边写 Markdown 并实时预览，右边是 AI 写作助手</p>
+        <p>左边写 Markdown 并实时预览，右边是 AI 写作助手；助手可以收起，编辑器会占满整条工作区</p>
       </div>
       <div class="adm-tools">
+        <button class="btn btn-ghost btn-sm" @click="showAi = !showAi">
+          <Sparkles class="size-4" />{{ showAi ? '收起助手' : '写作助手' }}
+        </button>
         <button class="btn btn-ghost btn-sm" @click="emit('saved')">取消</button>
         <button class="btn btn-soft btn-sm" :disabled="saving" @click="save('draft')">存为草稿</button>
         <button class="btn btn-sm" :disabled="saving" @click="save('published')">
@@ -163,13 +168,19 @@ onMounted(() => {
       </div>
     </div>
 
-    <section class="card mb-4 p-5">
-      <div class="field">
-        <label>标题</label>
-        <input v-model="title" class="inp" maxlength="160" placeholder="输入标题…" />
+    <section class="card mb-3 p-4">
+      <div class="flex flex-wrap items-end gap-3">
+        <div class="field !mb-0 min-w-[240px] flex-1">
+          <label>标题</label>
+          <input v-model="title" class="inp" maxlength="160" placeholder="输入标题…" />
+        </div>
+        <div class="field !mb-0">
+          <label>置顶</label>
+          <button type="button" class="sw" :class="{ on: pinned }" @click="pinned = !pinned"><i></i></button>
+        </div>
       </div>
 
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_1fr_auto]">
+      <div class="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[1fr_1.4fr_1fr_2fr]">
         <div class="field !mb-0">
           <label>分类</label>
           <input v-model="category" class="inp" maxlength="24" placeholder="如：架构" />
@@ -183,54 +194,49 @@ onMounted(() => {
           <input v-model="slug" class="inp" placeholder="留空自动生成" />
         </div>
         <div class="field !mb-0">
-          <label>置顶</label>
-          <button type="button" class="sw mt-2" :class="{ on: pinned }" @click="pinned = !pinned"><i></i></button>
+          <label>封面图（可空）</label>
+          <div class="flex items-center gap-2">
+            <input v-model="cover" class="inp min-w-0 flex-1" maxlength="500" placeholder="图片地址，或点右边上传到图床" />
+            <label
+              class="btn btn-sm shrink-0 cursor-pointer select-none"
+              :class="{ 'pointer-events-none opacity-60': coverUp }"
+            >
+              <Loader2 v-if="coverUp" class="size-4 animate-spin" />
+              <ImagePlus v-else class="size-4" />
+              {{ coverUp ? '上传中…' : '上传' }}
+              <input type="file" accept="image/*" class="hidden" @change="pickCover" />
+            </label>
+            <img
+              v-if="cover"
+              :src="cover"
+              alt=""
+              referrerpolicy="no-referrer"
+              class="h-10 w-16 shrink-0 rounded-xs border border-line object-cover"
+            />
+          </div>
         </div>
       </div>
 
-      <div class="field mt-3 !mb-0">
-        <label>封面图（可空，留空时列表页自动用正文第一张图）</label>
-        <div class="flex items-center gap-3">
-          <input v-model="cover" class="inp flex-1" maxlength="500" placeholder="图片地址，或点右边上传到图床" />
-          <label
-            class="btn btn-sm shrink-0 cursor-pointer select-none"
-            :class="{ 'pointer-events-none opacity-60': coverUp }"
-          >
-            <Loader2 v-if="coverUp" class="size-4 animate-spin" />
-            <ImagePlus v-else class="size-4" />
-            {{ coverUp ? '上传中…' : '上传' }}
-            <input type="file" accept="image/*" class="hidden" @change="pickCover" />
-          </label>
-          <img
-            v-if="cover"
-            :src="cover"
-            alt=""
-            referrerpolicy="no-referrer"
-            class="h-10 w-16 shrink-0 rounded-xs border border-line object-cover"
-          />
-        </div>
-      </div>
+      <p class="mt-2 text-[12px] text-faint">封面留空时，列表页自动用正文里的第一张图。</p>
     </section>
 
-    <div class="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_300px]">
-      <div class="space-y-4">
-        <section class="card overflow-hidden">
-          <MdEditor
-            v-model="content"
-            editor-id="write-editor"
-            :theme="editorTheme"
-            :toolbars-exclude="['github', 'save', 'mermaid', 'katex', 'pageFullscreen']"
-            style="height: 560px"
-            placeholder="# 标题
+    <div class="wp-body">
+      <section class="card wp-editor overflow-hidden">
+        <MdEditor
+          v-model="content"
+          editor-id="write-editor"
+          :theme="editorTheme"
+          :toolbars-exclude="['github', 'save', 'mermaid', 'katex']"
+          style="height: 100%"
+          placeholder="# 标题
 
 正文…"
-            @on-upload-img="onUploadImg"
-          />
-        </section>
-      </div>
+          @on-upload-img="onUploadImg"
+        />
+      </section>
 
       <!-- AI 助手 -->
-      <aside class="card self-start p-4 xl:sticky xl:top-20">
+      <aside v-if="showAi" class="card wp-ai p-4">
         <div class="mb-3 flex items-center gap-2">
           <span class="grid size-7 place-items-center rounded-[9px] bg-gradient-to-br from-primary to-accent text-on-primary">
             <Sparkles class="size-3.5" />
@@ -263,3 +269,43 @@ onMounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 宽屏把整屏高度吃满：头部和表单固定，编辑器拿走剩下的全部，页面本身不再整条滚动 */
+@media (min-width: 1280px) {
+  .wp {
+    display: flex;
+    flex-direction: column;
+    /* 顶栏 57 + 工作区上下内边距 20 + 48，扣掉后整页正好一屏、不出现整条滚动 */
+    height: calc(100dvh - 125px);
+    min-height: 520px;
+  }
+  .wp-body {
+    display: flex;
+    gap: 16px;
+    flex: 1;
+    min-height: 0;
+  }
+  .wp-editor {
+    flex: 1;
+    min-width: 0;
+  }
+  .wp-ai {
+    width: 300px;
+    flex: none;
+    overflow-y: auto;
+  }
+}
+
+/* 窄屏放不下并排：编辑器给一个够写的固定高度，助手落到它下面 */
+@media (max-width: 1279px) {
+  .wp-body {
+    display: grid;
+    gap: 16px;
+  }
+  .wp-editor {
+    height: 64dvh;
+    min-height: 420px;
+  }
+}
+</style>

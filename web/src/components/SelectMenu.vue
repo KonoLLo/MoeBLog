@@ -60,17 +60,23 @@ function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') close()
 }
 
+/** 面板自己内部滚动不能关，否则书源多到要滚动时根本选不到 */
+function onScroll(e: Event) {
+  if (list.value?.contains(e.target as Node)) return
+  close()
+}
+
 onMounted(() => {
   document.addEventListener('click', onDocClick)
   document.addEventListener('keydown', onKeydown)
   // 面板坐标是打开那一刻算的，一滚动就该失效
-  window.addEventListener('scroll', close, true)
+  window.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', close)
 })
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('keydown', onKeydown)
-  window.removeEventListener('scroll', close, true)
+  window.removeEventListener('scroll', onScroll, true)
   window.removeEventListener('resize', close)
 })
 </script>

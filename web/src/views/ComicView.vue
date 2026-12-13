@@ -1,11 +1,22 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Loader2, Search, Trash2 } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {
+  ArrowLeft,
+  ArrowUp,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Search,
+  Settings2,
+  Trash2,
+  X,
+} from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
-import { callSource, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
+import { callSource, imagePipeline, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
@@ -27,8 +38,10 @@ interface ProgressItem {
 }
 
 const PROG_KEY = 'moehub_comic_progress'
+/** 漫画阅读设置单独一个键，不和小说共用 moehub_read_prefs，免得两边互相覆盖 */
+const PREF_KEY = 'moehub_comic_prefs'
 
-type Stage = 'home' | 'detail' | 'reader'
+type Stage = 'home' | 'section' | 'detail' | 'reader'
 const stage = ref<Stage>('home')
 
 const sources = ref<LoadedSource[]>([])
@@ -48,12 +61,22 @@ const episodes = ref<Chapter[]>([])
 const curComic = ref<{ sourceKey: string; comicId: string } | null>(null)
 
 const images = ref<string[]>([])
+/** 这个源的图要不要走 Worker 管线（加密、重组、强制请求头的源才要） */
+const imageWorker = ref(false)
+/** 各书源的封面要不要走 Worker 管线，按 sourceKey 记；源加载完就一次性问出来 */
+const thumbWorker = reactive<Record<string, boolean>>({})
 const curEp = ref<Chapter | null>(null)
 const loadingEp = ref(false)
 
 const recent = ref<ProgressItem[]>([])
 
 const curSourceName = computed(() => sources.value.find((s) => s.key === srcKey.value)?.name || '')
+
+const curComicSourceName = computed(() => {
+  const key = curComic.value?.sourceKey
+  if (!key) return ''
+  return sources.value.find((s) => s.key === key)?.name || key
+})
 
 const sourceOptions = computed(() => [
   { value: '', label: '全部书源' },
@@ -88,14 +111,29 @@ async function clearRecent() {
   toast('已清除', 'ok')
 }
 
-const explore = ref<(Comic & { sourceKey: string })[]>([])
-const ranking = ref<(Comic & { sourceKey: string })[]>([])
+/** 首页分区行：固定三行，每行是各书源同序号分区的聚合 */
+interface RowJob {
+  src: LoadedSource
+  index: number
+}
+interface SectionRow {
+  key: string
+  slot: number
+  title: string
+  items: (Comic & { sourceKey: string })[]
+  jobs: RowJob[]
+}
+
+const sections = ref<SectionRow[]>([])
 const loadingHome = ref(false)
-const homePage = ref(1)
-const homeHasNext = ref(false)
-/** 两排各自上一页的首本 id，用来识别翻页后还是同一批内容 */
-const prevHomeFirst = ref<[string, string]>(['', ''])
 const homeSection = ref<HTMLElement | null>(null)
+
+/** 三行标题固定；书源 explore 的顺序通常就是「更新 → 榜单 → 全部」 */
+const ROW_TITLES = ['最近更新', '热门榜单', '全部分类']
+/** 首页每行卡片数：一屏六七张，给够横向滑一会的量 */
+const ROW_SIZE = 18
+/** 分区页每页卡片数：聚合了多个源，给一屏多几行 */
+const PAGE_SIZE = 60
 
 /** 书源自己定义的分类。explore 只有两三排，category 才是完整的分类树 */
 interface CategoryItem {
@@ -125,74 +163,132 @@ const searchHasNext = ref(false)
 const searchSection = ref<HTMLElement | null>(null)
 
 /**
- * 首页的「最近更新」和「热门榜单」。
+ * 首页的三行分区。
  *
  * Venera 书源的 explore 是数组属性（每项有 title、type 和 load），不是方法，
- * 所以先列出分类，再加载每个源的前两个分类——第一个通常是最近更新或推荐，
- * 第二个常见是榜单。没配 explore 的书源直接跳过。
+ * 所以先列出每个源有哪些分区，再按序号归行：各源的第一个分区进「最近更新」，
+ * 第二个进「热门榜单」，第三个进「全部分类」。某一序号没有任何源有分区，这一行就不显示。
  */
-async function loadHome(page = 1) {
-  if (!sources.value.length || loadingHome.value) return
-  loadingHome.value = true
-  try {
-    // 选了具体源就只看那个源，选「全部书源」才并发拉前 8 个
-    const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value.slice(0, 8)
-    const pages = await Promise.allSettled(
-      targets.map((s) =>
-        callSource<{ index: number; title: string; type: string }[]>(s.key, '__explorePages', []),
-      ),
-    )
+async function listRowJobs(): Promise<RowJob[][]> {
+  // 选了具体源就只看那个源，选「全部书源」才并发拉前 8 个
+  const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value.slice(0, 8)
+  const pages = await Promise.allSettled(
+    targets.map((s) =>
+      callSource<{ index: number; title: string; type: string }[]>(s.key, '__explorePages', []),
+    ),
+  )
 
-    const jobs: { src: LoadedSource; index: number; slot: 0 | 1 }[] = []
-    pages.forEach((p, i) => {
-      if (p.status !== 'fulfilled' || !p.value?.length) return
-      const src = targets[i]
-      jobs.push({ src, index: p.value[0].index, slot: 0 })
-      if (p.value[1]) jobs.push({ src, index: p.value[1].index, slot: 1 })
+  const slots: RowJob[][] = ROW_TITLES.map(() => [])
+  pages.forEach((p, i) => {
+    if (p.status !== 'fulfilled' || !p.value?.length) return
+    p.value.slice(0, ROW_TITLES.length).forEach((x, slot) => {
+      slots[slot].push({ src: targets[i], index: x.index })
     })
+  })
+  return slots
+}
 
+/** 某一行各源的第 N 页聚合起来；maxPage 取各源里最大的，anyMore 表示还有源能往后翻 */
+async function fetchRow(jobs: RowJob[], page: number) {
+  const items: (Comic & { sourceKey: string })[] = []
+  let maxPage = 0
+  let anyMore = false
+
+  for (let i = 0; i < jobs.length; i += 6) {
+    const batch = jobs.slice(i, i + 6)
     const settled = await Promise.allSettled(
-      jobs.map((j) =>
-        callSource<{ comics?: Comic[]; parts?: { comics?: Comic[] }[] }>(j.src.key, '__loadExplore', [
-          j.index,
-          page,
-        ]),
+      batch.map((j) =>
+        callSource<{
+          comics?: Comic[]
+          parts?: { comics?: Comic[] }[]
+          maxPage?: number | null
+        }>(j.src.key, '__loadExplore', [j.index, page]),
       ),
     )
-
-    const buckets: (Comic & { sourceKey: string })[][] = [[], []]
-    settled.forEach((r, i) => {
+    settled.forEach((r, k) => {
       if (r.status !== 'fulfilled') return
       // page 类型直接给 comics；multiPartPage 类型是 parts，每部分各有标题和一批漫画
       const list = r.value?.comics ?? (r.value?.parts ?? []).flatMap((x) => x.comics ?? [])
-      for (const c of list) {
-        if (c.id) buckets[jobs[i].slot].push({ ...c, sourceKey: jobs[i].src.key })
-      }
+      const got = list.filter((c) => c.id)
+      for (const c of got) items.push({ ...c, sourceKey: batch[k].src.key })
+
+      // 源站给的总页数不统一：给数字就是最后一页，给 null 表示后面还有
+      const mp = r.value?.maxPage
+      if (typeof mp === 'number' && mp > maxPage) maxPage = mp
+      if (got.length && (mp == null || page < mp)) anyMore = true
     })
+  }
 
-    // 两排各拿首本跟上一页比，翻页后还是同一批就说明到底了
-    const first: [string, string] = [String(buckets[0][0]?.id ?? ''), String(buckets[1][0]?.id ?? '')]
-    const fresh0 = buckets[0].length > 0 && (page === 1 || first[0] !== prevHomeFirst.value[0])
-    const fresh1 = buckets[1].length > 0 && (page === 1 || first[1] !== prevHomeFirst.value[1])
+  return { items, maxPage, anyMore }
+}
 
-    if (page > 1 && !fresh0 && !fresh1) {
-      homeHasNext.value = false
-      return
-    }
-
-    explore.value = buckets[0].slice(0, 24)
-    ranking.value = buckets[1].slice(0, 24)
-    homePage.value = page
-    homeHasNext.value = page < 50 && (fresh0 || fresh1)
-    prevHomeFirst.value = first
+async function loadHome() {
+  if (!sources.value.length || loadingHome.value) return
+  loadingHome.value = true
+  try {
+    const slots = await listRowJobs()
+    // 三行并行拉，行内再分批；串行三轮首屏要多等十几秒
+    const rows = await Promise.all(
+      slots.map(async (jobs, slot) => {
+        if (!jobs.length) return null
+        const { items } = await fetchRow(jobs, 1)
+        if (!items.length) return null
+        return { key: `slot-${slot}`, slot, title: ROW_TITLES[slot], items: items.slice(0, ROW_SIZE), jobs }
+      }),
+    )
+    sections.value = rows.filter((r): r is SectionRow => r !== null)
   } finally {
     loadingHome.value = false
   }
 }
 
-function gotoHomePage(page: number) {
-  loadHome(page)
-  homeSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+/* ---------- 分区页：点「查看全部」进来，网格 + 翻页 ---------- */
+
+const sectionView = ref<{ slot: number; title: string } | null>(null)
+const sectionJobs = ref<RowJob[]>([])
+const sectionItems = ref<(Comic & { sourceKey: string })[]>([])
+const sectionPage = ref(1)
+const sectionMaxPage = ref(0)
+const sectionHasNext = ref(false)
+/** 上一页的首本 id，用来识别源站翻页后还是同一批内容 */
+const prevSectionFirst = ref('')
+const loadingSection = ref(false)
+/** 详情是从分区页进来的，返回时还回分区页 */
+const fromSection = ref(false)
+
+async function openSection(row: SectionRow, page = 1) {
+  if (loadingSection.value) return
+  if (page === 1) {
+    stage.value = 'section'
+    fromSection.value = false
+    sectionView.value = { slot: row.slot, title: row.title }
+    sectionJobs.value = row.jobs
+    sectionItems.value = []
+    prevSectionFirst.value = ''
+  }
+  loadingSection.value = true
+  try {
+    const { items, maxPage, anyMore } = await fetchRow(sectionJobs.value, page)
+    const firstId = String(items[0]?.id ?? '')
+    const repeated = page > 1 && firstId !== '' && firstId === prevSectionFirst.value
+    prevSectionFirst.value = firstId
+
+    sectionItems.value = items.slice(0, PAGE_SIZE)
+    sectionPage.value = page
+    sectionMaxPage.value = maxPage
+    sectionHasNext.value = items.length > 0 && page < 50 && anyMore && !repeated
+  } catch (e) {
+    toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
+  } finally {
+    loadingSection.value = false
+  }
+}
+
+function gotoSectionPage(page: number) {
+  const v = sectionView.value
+  if (!v) return
+  openSection({ key: `slot-${v.slot}`, slot: v.slot, title: v.title, items: [], jobs: sectionJobs.value }, page)
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 /** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
@@ -279,7 +375,15 @@ async function boot() {
       const names = res.loginErrors.map((e) => `${e.key}：${e.error}`).join('；')
       toast(`书源登录失败，${names}`, 'err')
     }
-
+    // 封面管线要逐个源问，问不出来的按直连处理
+    for (const s of sources.value) {
+      thumbWorker[s.key] = false
+      try {
+        thumbWorker[s.key] = (await imagePipeline(s.key)).thumb
+      } catch {
+        /* 保持直连 */
+      }
+    }
   } catch (e) {
     err.value = e instanceof Error ? e.message : '书源加载失败'
   } finally {
@@ -346,6 +450,8 @@ function gotoSearchPage(page: number) {
 }
 
 async function openComic(sourceKey: string, comicId: string) {
+  // 从分区页点进来的，返回时还回分区页，不把人丢回首页
+  fromSection.value = stage.value === 'section'
   stage.value = 'detail'
   detail.value = null
   episodes.value = []
@@ -370,12 +476,15 @@ async function openReader(ep: Chapter) {
   stage.value = 'reader'
   images.value = []
   curEp.value = ep
+  setOpen.value = false
   try {
     const r = await callSource<{ images: string[] }>(ctx.sourceKey, 'loadImages', [
       ctx.comicId,
       ep.id ?? ep.url ?? ep.title,
     ])
     images.value = r?.images ?? []
+    // 有的源图是加密的或要重组（onImageLoad），那种必须走 Worker 管线，不能直接 <img src>
+    imageWorker.value = (await imagePipeline(ctx.sourceKey)).image
     saveProgress(ctx.comicId, {
       title: detail.value?.title || ctx.comicId,
       sourceKey: ctx.sourceKey,
@@ -390,7 +499,8 @@ async function openReader(ep: Chapter) {
 }
 
 function backHome() {
-  stage.value = 'home'
+  stage.value = fromSection.value ? 'section' : 'home'
+  fromSection.value = false
   detail.value = null
   episodes.value = []
   images.value = []
@@ -399,7 +509,11 @@ function backHome() {
 
 // 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
 watch(stage, (s) => (immersive.value = s === 'reader'))
-onBeforeUnmount(() => (immersive.value = false))
+onBeforeUnmount(() => {
+  immersive.value = false
+  removeEventListener('scroll', onScroll)
+  removeEventListener('keydown', onKey)
+})
 
 /** 上下话按目录位置走；curEp 就是 episodes 里的那个对象 */
 const epIndex = computed(() => (curEp.value ? episodes.value.indexOf(curEp.value) : -1))
@@ -414,21 +528,89 @@ function stepEpisode(delta: number) {
 function backDetail() {
   stage.value = 'detail'
   images.value = []
+  setOpen.value = false
 }
 
-// 换源后首页两排和分类都跟着换，页码也回到第一页
+/** 详情页的「继续阅读」：按阅读记录里的章节名找回那一话 */
+const recentEp = computed(() => {
+  const id = curComic.value?.comicId
+  if (!id) return null
+  const rec = recent.value.find((r) => r.comicId === id)
+  if (!rec) return null
+  return episodes.value.find((e) => e.title === rec.ep) || null
+})
+
+function resumeComic() {
+  if (recentEp.value) openReader(recentEp.value)
+  else toast('没有找到上次的章节，从头开始看吧', 'info')
+}
+
+function readFirst() {
+  if (episodes.value.length) openReader(episodes.value[0])
+}
+
+/* ---------- 阅读器：轻量设置 ---------- */
+const WIDTHS = [
+  { v: 720, name: '窄' },
+  { v: 900, name: '标准' },
+  { v: 1100, name: '宽' },
+]
+const GAPS = [
+  { v: 0, name: '无缝' },
+  { v: 6, name: '小间距' },
+  { v: 16, name: '大间距' },
+]
+
+const rprefs = reactive({ width: 900, gap: 6, autoHide: true })
+const setOpen = ref(false)
+
+function loadPrefs() {
+  try {
+    Object.assign(rprefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'))
+  } catch {
+    /* 用默认值 */
+  }
+}
+function savePrefs() {
+  localStorage.setItem(PREF_KEY, JSON.stringify(rprefs))
+}
+
+/** 滚动时工具栏弱化，但入口还在，不会彻底找不到返回 */
+const barDim = ref(false)
+const showTop = ref(false)
+let lastY = 0
+
+function onScroll() {
+  const y = scrollY
+  showTop.value = y > 600
+  if (stage.value !== 'reader') return
+  if (rprefs.autoHide) barDim.value = y > 120 && y > lastY
+  lastY = y
+}
+
+function onKey(e: KeyboardEvent) {
+  if (stage.value !== 'reader' || setOpen.value) return
+  if (e.key === 'ArrowLeft') stepEpisode(-1)
+  else if (e.key === 'ArrowRight') stepEpisode(1)
+}
+
+/** 模板里不能直接写 scrollTo：Vue 3 会编译成 _ctx.scrollTo，组件上没有就抛错 */
+function scrollTop() {
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+// 换源后首页分区和分类都跟着换
 watch(srcKey, () => {
-  explore.value = []
-  ranking.value = []
-  homePage.value = 1
-  homeHasNext.value = false
-  prevHomeFirst.value = ['', '']
+  sections.value = []
   loadHome()
   loadCategories()
 })
 
 onMounted(async () => {
+  loadPrefs()
   loadRecent()
+  addEventListener('scroll', onScroll, { passive: true })
+  addEventListener('keydown', onKey)
   await boot()
   loadHome()
   loadCategories()
@@ -436,78 +618,70 @@ onMounted(async () => {
 </script>
 
 <template>
-  <!-- ===== 首页 ===== -->
-  <div v-if="stage === 'home'" class="space-y-5">
-    <section class="card p-4 sm:p-6">
-      <div class="mb-3 sm:mb-4">
-        <h1 class="text-[19px] font-extrabold sm:text-[21px]">漫画</h1>
-        <p class="mt-1 hidden text-[13.5px] text-dim sm:block">
-          书源脚本在浏览器里执行，服务器只做网络转发。图片优先直连，被拦才走代理。
-        </p>
+  <!-- ===== 发现页 ===== -->
+  <div v-if="stage === 'home'" class="c-home">
+    <section class="c-tools">
+      <div class="c-tools-head">
+        <h1>漫画</h1>
+        <p>书源脚本在浏览器里执行，服务器只做网络转发。图片优先直连，被拦才走代理。</p>
       </div>
 
       <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
         <Loader2 class="size-4 animate-spin" />加载书源…
       </div>
-
       <div v-else-if="!sources.length" class="empty">{{ err || '还没有可用的漫画源' }}</div>
 
-      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search(1)">
-        <input v-model="q" class="inp min-w-[200px] flex-1" placeholder="搜索漫画…" maxlength="40" />
+      <form v-else class="c-tools-form" @submit.prevent="search(1)">
+        <Search class="size-4 icon" />
+        <input v-model="q" class="inp !pl-9" placeholder="搜索漫画…" maxlength="40" />
         <SelectMenu v-model="srcKey" :options="sourceOptions" />
         <button class="btn" type="submit" :disabled="searching || !q.trim()">
           <Loader2 v-if="searching" class="size-4 animate-spin" />
-          <Search v-else class="size-4" />
           搜索
         </button>
       </form>
 
-      <div v-if="sources.length" class="mt-3.5 flex flex-wrap items-center gap-1.5">
-        <span class="text-[12.5px] text-faint">已加载书源：</span>
+      <div v-if="sources.length" class="c-sources">
+        <span class="c-label">已加载书源</span>
         <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
+        <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
       </div>
     </section>
 
-    <!-- 继续阅读 -->
-    <section v-if="recent.length" class="card p-6">
-      <div class="mb-4 flex items-center justify-between gap-2">
-        <h2 class="h-sec">继续阅读</h2>
+    <!-- 最近阅读：记录里没有封面，用简约色块，不编造图片 -->
+    <section v-if="recent.length" class="c-block">
+      <div class="c-block-head">
+        <h2 class="h-sec">最近阅读</h2>
         <button class="btn btn-ghost btn-sm text-err" @click="clearRecent">
           <Trash2 class="size-3.5" />清除
         </button>
       </div>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <button
-          v-for="r in recent"
-          :key="r.comicId"
-          class="flex items-center gap-3 rounded-md border border-line p-3 text-left transition-all hover:border-primary-line hover:bg-primary-soft"
-          @click="openComic(r.sourceKey, r.comicId)"
-        >
-          <span class="grid size-10 shrink-0 place-items-center rounded-[var(--r-s)] bg-primary-soft text-primary-deep">
-            <BookOpen class="size-4" />
+      <div class="c-recent">
+        <button v-for="r in recent" :key="r.comicId" class="c-recent-item" @click="openComic(r.sourceKey, r.comicId)">
+          <span class="c-cover-none"><BookOpen class="size-5" /></span>
+          <span class="min-w-0 flex-1">
+            <b class="c-recent-title">{{ r.title }}</b>
+            <span class="c-recent-sub">{{ r.ep || '继续阅读' }}</span>
           </span>
-          <div class="min-w-0">
-            <div class="truncate text-[14px] font-bold">{{ r.title }}</div>
-            <div class="truncate text-[12.5px] text-faint">{{ r.ep || '继续' }}</div>
-          </div>
+          <span class="c-recent-go">继续</span>
         </button>
       </div>
     </section>
 
-    <!-- 分类：书源自己定义的完整分类树 -->
-    <section v-if="catParts.length" ref="catSection" class="card scroll-mt-24 p-6">
-      <div class="mb-4 flex flex-wrap items-center gap-2">
+    <!-- 分类：横向导航，大量分类不铺满整页 -->
+    <section v-if="catParts.length" ref="catSection" class="c-block scroll-mt-24">
+      <div class="c-block-head">
         <h2 class="h-sec">分类</h2>
         <span v-if="catSource" class="chip">{{ catSource.name }}</span>
       </div>
 
-      <div v-for="p in catParts" :key="p.name" class="mb-3 last:mb-0">
-        <div v-if="p.name" class="mb-1.5 text-[13px] text-faint">{{ p.name }}</div>
-        <div class="flex flex-wrap gap-1.5">
+      <div v-for="p in catParts" :key="p.name" class="c-cat-part">
+        <div v-if="p.name" class="c-label">{{ p.name }}</div>
+        <div class="c-cats">
           <button
             v-for="it in p.items"
             :key="it.label + '-' + it.param"
-            class="chip"
+            class="c-cat"
             :class="{ on: curCat?.label === it.label && curCat?.param === it.param }"
             @click="loadCategory(it)"
           >
@@ -516,13 +690,10 @@ onMounted(async () => {
         </div>
       </div>
 
-      <div v-if="loadingCat" class="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+      <div v-if="loadingCat" class="c-grid mt-5">
         <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
       </div>
-      <div
-        v-else-if="catItems.length"
-        class="stagger mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6"
-      >
+      <div v-else-if="catItems.length" class="stagger c-grid mt-5">
         <MediaCard
           v-for="(c, i) in catItems"
           :key="i"
@@ -530,7 +701,20 @@ onMounted(async () => {
           :cover="c.cover"
           :sub="c.subTitle"
           @click="openComic(c.sourceKey, c.id)"
-        />
+        >
+          <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
+            <ComicImage
+              :src="c.cover"
+              worker
+              thumb
+              :source-key="c.sourceKey"
+              :comic-id="c.id"
+              ep-id=""
+              wrap-class="h-full"
+              img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+            />
+          </template>
+        </MediaCard>
       </div>
       <div v-else-if="curCat" class="empty !py-8">这个分类没有内容</div>
 
@@ -543,55 +727,56 @@ onMounted(async () => {
       />
     </section>
 
-    <!-- 最近更新 / 榜单：各书源的 explore 和 loadRanking -->
-    <div ref="homeSection" class="scroll-mt-24">
-      <div v-if="loadingHome" class="space-y-4">
-        <div class="skel h-8 w-40"></div>
-        <div class="grid grid-cols-3 gap-4 sm:grid-cols-6">
-          <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+    <!-- 分区行：每个书源分区一行，点「查看全部」进网格页 -->
+    <div ref="homeSection" class="c-rows scroll-mt-24">
+      <div v-if="loadingHome" class="c-rows">
+        <div v-for="r in 3" :key="r">
+          <div class="skel mb-4 h-8 w-40"></div>
+          <div class="c-grid">
+            <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+          </div>
         </div>
       </div>
 
-      <MediaRow v-if="explore.length" title="最近更新">
+      <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="openSection(s)">
         <MediaCard
-          v-for="c in explore"
-          :key="c.sourceKey + '-' + c.id"
+          v-for="c in s.items"
+          :key="s.key + '-' + c.id"
           :title="c.title || c.id"
           :cover="c.cover"
           :sub="c.subTitle"
           @click="openComic(c.sourceKey, c.id)"
-        />
+        >
+          <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
+            <ComicImage
+              :src="c.cover"
+              worker
+              thumb
+              :source-key="c.sourceKey"
+              :comic-id="c.id"
+              ep-id=""
+              wrap-class="h-full"
+              img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+            />
+          </template>
+        </MediaCard>
       </MediaRow>
 
-      <MediaRow v-if="ranking.length" title="热门榜单">
-        <MediaCard
-          v-for="c in ranking"
-          :key="c.sourceKey + '-' + c.id"
-          :title="c.title || c.id"
-          :cover="c.cover"
-          :sub="c.subTitle"
-          @click="openComic(c.sourceKey, c.id)"
-        />
-      </MediaRow>
-
-      <PageNav
-        v-if="!loadingHome && (explore.length || ranking.length)"
-        :page="homePage"
-        :pages="0"
-        :has-next="homeHasNext"
-        @change="gotoHomePage"
-      />
+      <div v-if="!loadingHome && !sections.length" class="empty">这些书源没有可用的分区</div>
     </div>
 
     <!-- 搜索结果 -->
-    <section v-if="searched" ref="searchSection" class="card scroll-mt-24 p-6">
-      <h2 class="h-sec mb-4">搜索结果</h2>
-      <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+    <section v-if="searched" ref="searchSection" class="c-block scroll-mt-24">
+      <div class="c-block-head">
+        <h2 class="h-sec">搜索结果</h2>
+        <span v-if="!searching && results.length" class="text-[12.5px] text-faint">{{ results.length }} 部</span>
+      </div>
+      <div v-if="searching" class="c-grid">
         <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
       </div>
       <div v-else-if="err" class="empty">{{ err }}</div>
       <div v-else-if="!results.length" class="empty">这个书源没有找到相关内容</div>
-      <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+      <div v-else class="stagger c-grid">
         <MediaCard
           v-for="c in results"
           :key="c.id"
@@ -599,7 +784,20 @@ onMounted(async () => {
           :cover="c.cover"
           :sub="c.subTitle"
           @click="openComic(c.sourceKey, c.id)"
-        />
+        >
+          <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
+            <ComicImage
+              :src="c.cover"
+              worker
+              thumb
+              :source-key="c.sourceKey"
+              :comic-id="c.id"
+              ep-id=""
+              wrap-class="h-full"
+              img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+            />
+          </template>
+        </MediaCard>
       </div>
 
       <PageNav
@@ -612,78 +810,659 @@ onMounted(async () => {
     </section>
   </div>
 
+  <!-- ===== 分区页：某个分区的全部内容 ===== -->
+  <div v-else-if="stage === 'section'" class="c-detail">
+    <button class="btn btn-ghost btn-sm self-start" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+
+    <section class="c-block">
+      <div class="c-block-head">
+        <h2 class="h-sec">{{ sectionView?.title || '分区' }}</h2>
+        <span v-if="sectionJobs.length" class="chip">{{ sectionJobs.length }} 个书源</span>
+      </div>
+
+      <div v-if="loadingSection" class="c-grid">
+        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+      <div v-else-if="!sectionItems.length" class="empty">这个分区没有内容</div>
+      <div v-else class="stagger c-grid">
+        <MediaCard
+          v-for="c in sectionItems"
+          :key="c.id"
+          :title="c.title || c.id"
+          :cover="c.cover"
+          :sub="c.subTitle"
+          @click="openComic(c.sourceKey, c.id)"
+        >
+          <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
+            <ComicImage
+              :src="c.cover"
+              worker
+              thumb
+              :source-key="c.sourceKey"
+              :comic-id="c.id"
+              ep-id=""
+              wrap-class="h-full"
+              img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+            />
+          </template>
+        </MediaCard>
+      </div>
+
+      <PageNav
+        v-if="!loadingSection && sectionItems.length"
+        :page="sectionPage"
+        :pages="sectionMaxPage"
+        :has-next="sectionHasNext"
+        @change="gotoSectionPage"
+      />
+    </section>
+  </div>
+
   <!-- ===== 详情 ===== -->
-  <div v-else-if="stage === 'detail'" class="space-y-5">
-    <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+  <div v-else-if="stage === 'detail'" class="c-detail">
+    <button class="btn btn-ghost btn-sm self-start" @click="backHome"><ArrowLeft class="size-4" />返回</button>
 
     <div v-if="err" class="card empty">{{ err }}</div>
 
-    <section v-else-if="detail" class="card p-6 sm:p-8">
-      <div class="flex flex-col gap-6 sm:flex-row">
-        <img
-          v-if="detail.cover"
-          :src="detail.cover"
-          :alt="detail.title"
-          referrerpolicy="no-referrer"
-          class="w-36 shrink-0 self-start rounded-md object-cover shadow-2"
-        />
-        <div class="min-w-0 flex-1">
-          <h1 class="text-[22px] font-extrabold leading-snug">{{ detail.title }}</h1>
-          <p v-if="detail.subTitle" class="mt-1 text-[13.5px] text-faint">{{ detail.subTitle }}</p>
-          <div v-if="detail.tags?.length" class="mt-3 flex flex-wrap gap-1.5">
-            <span v-for="t in detail.tags" :key="t" class="chip">{{ t }}</span>
-          </div>
-          <p v-if="detail.description" class="mt-4 line-clamp-5 text-[14px] leading-relaxed text-dim">
-            {{ detail.description }}
-          </p>
+    <section v-else-if="detail" class="card c-info">
+      <ComicImage
+        v-if="detail.cover"
+        :src="detail.cover"
+        :worker="!!curComic && !!thumbWorker[curComic.sourceKey]"
+        thumb
+        :source-key="curComic?.sourceKey"
+        :comic-id="curComic?.comicId"
+        ep-id=""
+        wrap-class="c-info-cover-box"
+        img-class="c-info-cover"
+      />
+      <div class="min-w-0 flex-1">
+        <h1>{{ detail.title }}</h1>
+        <p v-if="detail.subTitle" class="c-info-sub">{{ detail.subTitle }}</p>
+        <p v-if="curComic" class="c-info-src">书源：{{ curComicSourceName }}</p>
+        <div v-if="detail.tags?.length" class="c-info-tags">
+          <span v-for="t in detail.tags" :key="t" class="chip">{{ t }}</span>
+        </div>
+        <p v-if="detail.description" class="c-info-desc">{{ detail.description }}</p>
+
+        <div v-if="episodes.length" class="c-info-actions">
+          <button class="btn" @click="resumeComic">继续阅读</button>
+          <button class="btn btn-soft" @click="readFirst">从头阅读</button>
         </div>
       </div>
     </section>
     <div v-else class="skel h-56"></div>
 
-    <section v-if="detail" class="card p-6">
-      <h2 class="h-sec mb-4">章节<span class="ml-2 text-[13px] font-semibold text-faint">{{ episodes.length }} 话</span></h2>
-      <div v-if="episodes.length" class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+    <section v-if="detail" class="card c-chapters">
+      <div class="c-block-head">
+        <h2 class="h-sec">章节目录</h2>
+        <span class="text-[12.5px] text-faint">{{ episodes.length }} 话</span>
+      </div>
+      <div v-if="episodes.length" class="c-eps">
         <button
           v-for="(e, i) in episodes"
           :key="i"
-          class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
+          class="c-ep"
+          :class="{ on: recentEp === e }"
           :title="e.title"
           @click="openReader(e)"
         >
           {{ e.title || `第 ${i + 1} 话` }}
         </button>
       </div>
-      <div v-else class="empty !py-8">这个书源没有返回章节</div>
+      <div v-else class="empty !py-8">
+        <span>这个书源没有返回章节</span>
+        <!-- 单本漫画（紳士漫畫那种）的 chapters 就是空的，正文直接用漫画 id 加载 -->
+        <button
+          v-if="curComic"
+          class="btn btn-sm mt-1"
+          @click="openReader({ id: curComic.comicId, title: detail?.title || '正文' })"
+        >
+          直接阅读
+        </button>
+      </div>
     </section>
   </div>
 
   <!-- ===== 阅读器 ===== -->
-  <div v-else class="space-y-4">
-    <div class="fixed left-1/2 top-3 z-[95] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full bg-surface/85 px-3.5 py-1.5 shadow-2 backdrop-blur-md">
-      <button class="flex shrink-0 items-center gap-1 text-[13px] font-bold text-dim transition-colors hover:text-primary" @click="backDetail">
-        <ArrowLeft class="size-4" />章节
-      </button>
-      <span class="truncate text-[12.5px] text-faint">{{ detail?.title }}<template v-if="curEp?.title"> · {{ curEp.title }}</template></span>
+  <div v-else class="c-reader">
+    <header class="c-bar" :class="{ dim: barDim }">
+      <button class="c-bar-btn" @click="backDetail"><ArrowLeft class="size-4" />章节目录</button>
+      <span class="c-bar-title">
+        {{ detail?.title }}<template v-if="curEp?.title"> · {{ curEp.title }}</template>
+      </span>
+      <button class="c-bar-btn" aria-label="阅读设置" @click="setOpen = !setOpen"><Settings2 class="size-4" /></button>
+      <button v-if="showTop" class="c-bar-btn" aria-label="回到顶部" @click="scrollTop"><ArrowUp class="size-4" /></button>
+    </header>
+
+    <div v-if="setOpen" class="c-set">
+      <div class="c-set-row">
+        <span class="c-label">图片宽度</span>
+        <div class="c-seg">
+          <button
+            v-for="w in WIDTHS"
+            :key="w.v"
+            :class="{ on: rprefs.width === w.v }"
+            @click="((rprefs.width = w.v), savePrefs())"
+          >
+            {{ w.name }}
+          </button>
+        </div>
+      </div>
+      <div class="c-set-row">
+        <span class="c-label">图片间距</span>
+        <div class="c-seg">
+          <button
+            v-for="g in GAPS"
+            :key="g.v"
+            :class="{ on: rprefs.gap === g.v }"
+            @click="((rprefs.gap = g.v), savePrefs())"
+          >
+            {{ g.name }}
+          </button>
+        </div>
+      </div>
+      <div class="c-set-row">
+        <span class="c-label">滚动时弱化工具栏</span>
+        <div class="c-seg">
+          <button :class="{ on: rprefs.autoHide }" @click="((rprefs.autoHide = true), savePrefs())">开</button>
+          <button :class="{ on: !rprefs.autoHide }" @click="((rprefs.autoHide = false), savePrefs())">关</button>
+        </div>
+      </div>
+      <button class="c-set-close" aria-label="关闭设置" @click="setOpen = false"><X class="size-4" /></button>
     </div>
 
-    <div v-if="loadingEp" class="flex items-center justify-center gap-2 py-16 text-faint">
+    <div v-if="loadingEp" class="c-state">
       <Loader2 class="size-5 animate-spin" />加载图片…
     </div>
-    <div v-else-if="err" class="card empty">{{ err }}</div>
-    <div v-else-if="!images.length" class="card empty">这一话没有图片</div>
+    <div v-else-if="err" class="c-state">{{ err }}</div>
+    <div v-else-if="!images.length" class="c-state">这一话没有图片</div>
 
-    <div v-else class="space-y-1">
-      <ComicImage v-for="(u, i) in images" :key="i" :src="u" />
-      <div class="mt-6 flex items-center justify-between gap-2">
-        <button class="btn btn-ghost btn-sm" :disabled="epIndex <= 0" @click="stepEpisode(-1)">
-          <ChevronLeft class="size-4" />上一话
-        </button>
-        <button class="btn btn-ghost btn-sm" @click="backDetail">章节</button>
-        <button class="btn btn-ghost btn-sm" :disabled="epIndex < 0 || epIndex >= episodes.length - 1" @click="stepEpisode(1)">
-          下一话<ChevronRight class="size-4" />
-        </button>
-      </div>
+    <div v-else class="c-pages" :style="{ gap: rprefs.gap + 'px' }">
+      <ComicImage
+        v-for="(u, i) in images"
+        :key="i"
+        :src="u"
+        :max-width="rprefs.width"
+        :worker="imageWorker"
+        :source-key="curComic?.sourceKey"
+        :comic-id="curComic?.comicId"
+        :ep-id="curEp?.id ?? curEp?.url ?? curEp?.title"
+      />
     </div>
+
+    <footer class="c-foot" :class="{ dim: barDim }">
+      <button class="c-nav" :disabled="epIndex <= 0" @click="stepEpisode(-1)">
+        <ChevronLeft class="size-4" />上一话
+      </button>
+      <button class="c-nav" @click="backDetail">目录</button>
+      <button class="c-nav" :disabled="epIndex < 0 || epIndex >= episodes.length - 1" @click="stepEpisode(1)">
+        下一话<ChevronRight class="size-4" />
+      </button>
+    </footer>
   </div>
 </template>
+
+<style scoped>
+/* ---- 发现页 ---- */
+.c-home,
+.c-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.c-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.c-tools-head h1 {
+  font-size: clamp(22px, 2.4vw, 28px);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+.c-tools-head p {
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--color-text-muted);
+}
+.c-tools-form {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.c-tools-form .icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  margin-top: -8px;
+  color: var(--color-text-subtle);
+}
+.c-tools-form .inp {
+  min-width: 200px;
+  flex: 1;
+}
+.c-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.c-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-subtle);
+}
+.c-cur {
+  font-size: 12.5px;
+  color: var(--color-primary);
+}
+
+.c-block {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+/* 分区行之间跟视频页首页同一套间距 */
+.c-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.c-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.c-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+@media (min-width: 640px) {
+  .c-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .c-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+/* 最近阅读 */
+.c-recent {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.c-recent-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  text-align: left;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+.c-recent-item:hover {
+  border-color: var(--primary-line);
+}
+.c-cover-none {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 60px;
+  border-radius: var(--radius-tag);
+  background: var(--color-surface-muted);
+  color: var(--color-text-subtle);
+}
+.c-recent-title {
+  display: block;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.c-recent-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
+}
+.c-recent-go {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+/* 分类横向导航 */
+.c-cat-part + .c-cat-part {
+  margin-top: 10px;
+}
+.c-cats {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+.c-cats::-webkit-scrollbar {
+  display: none;
+}
+.c-cat {
+  flex: none;
+  height: 30px;
+  padding-inline: 12px;
+  border-radius: var(--radius-tag);
+  background: var(--color-surface-muted);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.c-cat:hover {
+  color: var(--color-text);
+}
+.c-cat.on {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+/* ---- 详情 ---- */
+.c-info {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px clamp(20px, 4vw, 32px);
+}
+@media (min-width: 640px) {
+  .c-info {
+    flex-direction: row;
+  }
+}
+.c-info-cover-box {
+  width: 152px;
+  min-height: 180px;
+  flex: none;
+  align-self: flex-start;
+}
+.c-info-cover {
+  width: 100%;
+  border-radius: var(--radius-image);
+  object-fit: cover;
+}
+.c-info h1 {
+  font-size: clamp(20px, 2.2vw, 26px);
+  font-weight: 800;
+  line-height: 1.3;
+}
+.c-info-sub {
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--color-text-subtle);
+}
+.c-info-src {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
+}
+.c-info-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.c-info-desc {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--color-text-muted);
+}
+.c-info-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.c-chapters {
+  padding: 20px clamp(20px, 4vw, 28px);
+}
+.c-eps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 420px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+@media (min-width: 640px) {
+  .c-eps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .c-eps {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+.c-ep {
+  overflow: hidden;
+  padding: 9px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.c-ep:hover {
+  border-color: var(--primary-line);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.c-ep.on {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-weight: 700;
+}
+
+/* ---- 阅读器：深色沉浸，图片是主体 ---- */
+.c-reader {
+  position: relative;
+  min-height: 100dvh;
+  /* 阅读外壳已经去掉了页面宽度限制和上下留白，这里只补工具栏的位置 */
+  padding: 8px clamp(8px, 2vw, 24px) 96px;
+  /* 阅读背景固定深色，不跟亮色主题走 */
+  background: #0e0f12;
+  color: #e6e7ea;
+}
+
+.c-bar {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 92vw;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(24, 25, 30, 0.82);
+  backdrop-filter: blur(12px);
+  transform: translateX(-50%);
+  transition: opacity var(--dur-normal) var(--ease-out);
+}
+.c-bar.dim {
+  opacity: 0.28;
+}
+.c-bar:hover,
+.c-bar:focus-within {
+  opacity: 1;
+}
+.c-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: #c9cbd1;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.c-bar-btn:hover {
+  color: #fff;
+}
+.c-bar-title {
+  overflow: hidden;
+  font-size: 12.5px;
+  color: #9a9ca3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.c-set {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  z-index: 96;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(360px, 92vw);
+  padding: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-panel);
+  background: rgba(24, 25, 30, 0.94);
+  backdrop-filter: blur(12px);
+  transform: translateX(-50%);
+}
+.c-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.c-set .c-label {
+  color: #9a9ca3;
+}
+.c-seg {
+  display: flex;
+  gap: 4px;
+}
+.c-seg button {
+  height: 28px;
+  padding-inline: 10px;
+  border-radius: var(--radius-tag);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #c9cbd1;
+}
+.c-seg button.on {
+  background: var(--color-primary);
+  color: var(--on-primary);
+}
+.c-set-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  color: #9a9ca3;
+}
+
+.c-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 80px 0;
+  font-size: 14px;
+  color: #9a9ca3;
+}
+
+.c-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.c-foot {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(20, 21, 25, 0.62);
+  backdrop-filter: blur(10px);
+  transform: translateX(-50%);
+  transition: opacity var(--dur-normal) var(--ease-out);
+}
+.c-foot.dim {
+  opacity: 0.28;
+}
+.c-foot:hover,
+.c-foot:focus-within {
+  opacity: 1;
+}
+.c-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding-inline: 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #c9cbd1;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.c-nav:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.c-nav:disabled {
+  opacity: 0.35;
+}
+
+@media (max-width: 640px) {
+  .c-reader {
+    padding-inline: 0;
+  }
+  .c-foot {
+    bottom: 10px;
+  }
+  /* 触屏要够大：设计案 9.4「工具栏按钮足够大」「底部上一话/下一话区域适合触屏」 */
+  .c-nav {
+    height: 40px;
+    min-width: 84px;
+  }
+}
+</style>

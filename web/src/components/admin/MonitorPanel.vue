@@ -72,9 +72,13 @@ async function remove(id: number) {
   }
 }
 
-function copy(text: string, label: string) {
-  navigator.clipboard?.writeText(text)
-  toast(label + '已复制', 'ok')
+async function copy(text: string, label: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    toast(label + '已复制', 'ok')
+  } catch {
+    toast('复制失败，浏览器没给剪贴板权限', 'err')
+  }
 }
 
 onMounted(load)
@@ -97,9 +101,15 @@ onMounted(load)
     <template v-else>
       <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">添加节点</h3>
-        <div class="flex flex-wrap gap-2">
-          <input v-model="name" class="inp !w-auto min-w-[150px]" placeholder="名称，如 东京小鸡" maxlength="40" />
-          <input v-model="note" class="inp min-w-[200px] flex-1" placeholder="备注（可空）" maxlength="100" />
+        <div class="flex flex-wrap items-end gap-2">
+          <div class="field !mb-0">
+            <label>名称</label>
+            <input v-model="name" class="inp !w-auto min-w-[150px]" maxlength="40" placeholder="如 东京小鸡" />
+          </div>
+          <div class="field !mb-0 min-w-[200px] flex-1">
+            <label>备注（可空）</label>
+            <input v-model="note" class="inp" maxlength="100" />
+          </div>
           <button class="btn" :disabled="adding || !name.trim()" @click="add">
             <Loader2 v-if="adding" class="size-4 animate-spin" />
             <Plus v-else class="size-4" />

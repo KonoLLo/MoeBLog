@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { Folder, Loader2 } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ChevronLeft, ChevronRight, Folder, Loader2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
+import { fmtDate, fmtSize } from '@/lib/format'
 
 interface AlbumImage {
   id: number
@@ -9,6 +10,7 @@ interface AlbumImage {
   url: string
   mime: string
   size: number
+  created_at: number
 }
 interface FolderRow {
   name: string
@@ -20,10 +22,13 @@ const folders = ref<FolderRow[]>([])
 const cur = ref('')
 const loading = ref(true)
 const err = ref('')
-const preview = ref<AlbumImage | null>(null)
+/** 预览用下标而不是对象：换文件夹后图片数组整个换掉，下标能保证永远指向当前列表里的图 */
+const idx = ref(-1)
+const preview = computed(() => (idx.value >= 0 ? (images.value[idx.value] ?? null) : null))
 
 async function load(name = cur.value) {
   cur.value = name
+  idx.value = -1
   loading.value = true
   err.value = ''
   try {
@@ -40,7 +45,24 @@ async function load(name = cur.value) {
   }
 }
 
-onMounted(() => load(''))
+function step(d: number) {
+  const n = images.value.length
+  if (!n) return
+  idx.value = (idx.value + d + n) % n
+}
+
+function onKey(e: KeyboardEvent) {
+  if (idx.value < 0) return
+  if (e.key === 'Escape') idx.value = -1
+  else if (e.key === 'ArrowLeft') step(-1)
+  else if (e.key === 'ArrowRight') step(1)
+}
+
+onMounted(() => {
+  load('')
+  window.addEventListener('keydown', onKey)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
@@ -75,14 +97,14 @@ onMounted(() => load(''))
     <!-- 瀑布流：列数随宽度变，图片保持原始比例 -->
     <div v-else class="masonry">
       <button
-        v-for="img in images"
+        v-for="(img, i) in images"
         :key="img.id"
-        class="group relative block overflow-hidden rounded-md border border-line bg-surface-2 shadow-1 transition-all duration-300 hover:-translate-y-1 hover:shadow-2"
-        @click="preview = img"
+        class="group relative block overflow-hidden rounded-[var(--radius-image)] bg-surface-2 transition-transform duration-300 hover:-translate-y-1"
+        @click="idx = i"
       >
         <img
           :src="img.url"
-          alt=""
+          :alt="img.name"
           loading="lazy"
           referrerpolicy="no-referrer"
           class="w-full transition-transform duration-500 ease-out group-hover:scale-105"
@@ -90,19 +112,50 @@ onMounted(() => load(''))
       </button>
     </div>
 
-    <!-- 大图预览 -->
+    <!-- 大图预览：顶栏、中间图、底栏三段分开，图片永远不会被按钮和信息压住 -->
     <Transition name="pop">
-      <div
-        v-if="preview"
-        class="fixed inset-0 z-[80] grid place-items-center bg-black/70 p-4 backdrop-blur-sm"
-        @click="preview = null"
-      >
-        <img
-          :src="preview.url"
-          alt=""
-          referrerpolicy="no-referrer"
-          class="max-h-[88vh] max-w-full rounded-md object-contain shadow-3"
-        />
+      <div v-if="preview" class="fixed inset-0 z-[80] flex flex-col bg-black/88 backdrop-blur-sm">
+        <div class="flex shrink-0 items-center gap-3 px-4 py-3 text-white sm:px-6">
+          <b class="min-w-0 flex-1 truncate text-[14.5px]">{{ preview.name }}</b>
+          <span class="num shrink-0 text-[12.5px] text-white/60">{{ idx + 1 }} / {{ images.length }}</span>
+          <button class="lb-btn" @click="idx = -1"><X class="size-4" />关闭</button>
+        </div>
+
+        <div
+          class="relative flex min-h-0 flex-1 items-center justify-center px-3 sm:px-16"
+          @click.self="idx = -1"
+        >
+          <button
+            class="lb-arrow left-4 hidden sm:grid"
+            aria-label="上一张"
+            @click="step(-1)"
+          >
+            <ChevronLeft class="size-5" />
+          </button>
+          <img
+            :src="preview.url"
+            :alt="preview.name"
+            referrerpolicy="no-referrer"
+            class="max-h-full max-w-full rounded-[var(--radius-image)] object-contain"
+          />
+          <button
+            class="lb-arrow right-4 hidden sm:grid"
+            aria-label="下一张"
+            @click="step(1)"
+          >
+            <ChevronRight class="size-5" />
+          </button>
+        </div>
+
+        <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[12.5px] text-white/70 sm:px-6">
+          <span v-if="preview.name">{{ preview.name }}</span>
+          <span v-if="preview.size">{{ fmtSize(preview.size) }}</span>
+          <span v-if="preview.created_at">{{ fmtDate(preview.created_at) }}</span>
+          <span class="ml-auto flex items-center gap-2 sm:hidden">
+            <button class="lb-btn" aria-label="上一张" @click="step(-1)"><ChevronLeft class="size-4" /></button>
+            <button class="lb-btn" aria-label="下一张" @click="step(1)"><ChevronRight class="size-4" /></button>
+          </span>
+        </div>
       </div>
     </Transition>
   </div>
@@ -116,5 +169,41 @@ onMounted(() => load(''))
 .masonry > * {
   margin-bottom: 16px;
   break-inside: avoid;
+}
+
+.lb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding-inline: 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.lb-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.lb-arrow {
+  position: absolute;
+  top: 50%;
+  translate: 0 -50%;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-full);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.lb-arrow:hover {
+  background: rgba(255, 255, 255, 0.24);
 }
 </style>

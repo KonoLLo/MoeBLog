@@ -73,9 +73,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="fixed inset-x-0 top-0 z-50 px-3 pt-3 pointer-events-none">
+  <!-- 左右内边距和最大宽度跟主内容容器（.page）用同一套，导航条与内容左右边界才对得齐 -->
+  <header class="fixed inset-x-0 top-0 z-50 px-[clamp(16px,3vw,36px)] pt-3 pointer-events-none">
     <nav
-      class="mx-auto flex h-13 max-w-[1280px] items-center gap-1 rounded-[var(--r-xl)] border border-line bg-surface/75 px-2.5 shadow-1 backdrop-blur-xl pointer-events-auto"
+      class="mx-auto flex h-13 max-w-[var(--content-width)] items-center gap-1 rounded-[var(--r-l)] border border-line bg-surface/85 px-2.5 backdrop-blur-md pointer-events-auto"
     >
       <!-- 品牌 -->
       <RouterLink to="/" class="flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1 group">
@@ -84,7 +85,7 @@ onBeforeUnmount(() => {
         >
           <Sparkles class="size-4" />
         </span>
-        <span class="text-[16px] font-extrabold tracking-tight">MoeBLog</span>
+        <span class="font-brand text-[17px] tracking-tight">MoeBLog</span>
       </RouterLink>
 
       <!-- 菜单（桌面） -->
@@ -198,7 +199,7 @@ onBeforeUnmount(() => {
             v-for="n in [...NAV, ...MORE]"
             :key="n.to"
             class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-left text-[14px] font-medium transition-colors"
-            :class="route.path === n.to ? 'bg-primary text-on-primary' : 'text-dim hover:bg-surface-3'"
+            :class="route.path === n.to ? 'bg-primary-soft text-primary' : 'text-dim hover:bg-surface-3'"
             @click="go(n.to)"
           >
             <component :is="n.icon" class="size-4 shrink-0" />
@@ -216,21 +217,35 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   height: 36px;
-  padding-inline: 13px;
-  border-radius: var(--r-s);
+  padding-inline: 12px;
+  border-radius: var(--radius-control);
   font-size: 14px;
   font-weight: 600;
-  color: var(--dim);
+  color: var(--color-text-muted);
   white-space: nowrap;
-  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 .navitem:hover {
-  color: var(--text);
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
+  color: var(--color-text);
+  background: color-mix(in oklch, var(--color-primary) 8%, transparent);
 }
 .navitem.on {
-  color: var(--on-primary);
-  background: var(--primary);
-  box-shadow: var(--sh-1);
+  position: relative;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+/* 选中态的小指示线：不用实心按钮也能一眼看出当前页 */
+.navitem.on::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 16px;
+  height: 2px;
+  margin-left: -8px;
+  border-radius: 99px;
+  background: var(--color-primary);
 }
 </style>

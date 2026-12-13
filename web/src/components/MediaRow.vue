@@ -2,7 +2,9 @@
 import { ref } from 'vue'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 
-defineProps<{ title: string; to?: string; sub?: string }>()
+defineProps<{ title: string; to?: string; sub?: string; more?: boolean }>()
+
+const emit = defineEmits<{ more: [] }>()
 
 const scroller = ref<HTMLElement>()
 
@@ -28,6 +30,15 @@ function scrollBy(dir: 1 | -1) {
       >
         查看全部 ›
       </RouterLink>
+      <!-- 没有路由可跳时（页内切换的分区），用按钮发 more 事件 -->
+      <button
+        v-else-if="more"
+        type="button"
+        class="shrink-0 text-[13px] font-semibold text-dim transition-colors hover:text-primary"
+        @click="emit('more')"
+      >
+        查看全部 ›
+      </button>
     </div>
 
     <div class="relative">

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Calendar, ChevronRight, Eye, List, Loader2, MessageSquare, Send, Sparkles } from 'lucide-vue-next'
+import { Calendar, ChevronRight, Eye, List, Loader2, MessageSquare, Send, Sparkles, X } from 'lucide-vue-next'
 import { api, post as postJson } from '@/lib/api'
 import { render, toc } from '@/lib/markdown'
 import { fmtDate, fmtAgo } from '@/lib/format'
 import { toast } from '@/lib/toast'
-import SideProfile from '@/components/SideProfile.vue'
 import SideStats from '@/components/SideStats.vue'
 import { highlight } from '@/lib/prism'
 
@@ -32,6 +31,7 @@ const route = useRoute()
 
 const article = ref<Post | null>(null)
 const comments = ref<Comment[]>([])
+const related = ref<{ slug: string; title: string; createdAt: number }[]>([])
 const loading = ref(true)
 const err = ref('')
 
@@ -40,10 +40,13 @@ const text = ref('')
 const sending = ref(false)
 
 const progress = ref(0)
+const tocOpen = ref(false)
 
 const slug = computed(() => String(route.query.slug || ''))
 const body = computed(() => render(article.value?.content))
 const outline = computed(() => toc(article.value?.content))
+/** 目录只在标题数量足够时才出现 */
+const showToc = computed(() => outline.value.length > 1)
 
 async function loadPost() {
   if (!slug.value) {
@@ -53,6 +56,7 @@ async function loadPost() {
   }
   loading.value = true
   err.value = ''
+  tocOpen.value = false
   try {
     const r = await api<{ post: Post }>('/api/blog/posts/' + encodeURIComponent(slug.value))
     article.value = r.post
@@ -67,6 +71,22 @@ async function loadPost() {
   // 必须等骨架屏撤掉、正文渲染出来之后才能注入
   await nextTick()
   mountCodeBlocks()
+  loadRelated()
+}
+
+/** 相关文章：复用现有列表接口按分类取，不新增后端契约 */
+async function loadRelated() {
+  related.value = []
+  const cat = article.value?.category
+  if (!cat) return
+  try {
+    const r = await api<{ posts: { slug: string; title: string; createdAt: number }[] }>(
+      '/api/blog/posts?category=' + encodeURIComponent(cat) + '&size=6',
+    )
+    related.value = r.posts.filter((p) => p.slug !== slug.value).slice(0, 3)
+  } catch {
+    /* 相关文章读不到不影响正文 */
+  }
 }
 
 /** 正文是 v-html 渲染的，语法高亮和工具条只能在渲染后补 */
@@ -123,10 +143,10 @@ async function submit() {
   if (!content || sending.value) return
   sending.value = true
   try {
-    const r = await postJson<{ message?: string }>(
-      `/api/blog/posts/${encodeURIComponent(slug.value)}/comments`,
-      { author: author.value.trim(), content },
-    )
+    const r = await postJson<{ message?: string }>(`/api/blog/posts/${encodeURIComponent(slug.value)}/comments`, {
+      author: author.value.trim(),
+      content,
+    })
     toast(r.message || '已提交', 'ok')
     text.value = ''
     await loadComments()
@@ -161,88 +181,84 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
 <template>
   <!-- 阅读进度 -->
   <div class="fixed inset-x-0 top-0 z-[60] h-[3px]">
-    <div
-      class="h-full bg-gradient-to-r from-primary to-accent transition-[width] duration-150 ease-out"
-      :style="{ width: progress + '%' }"
-    ></div>
+    <div class="h-full bg-primary transition-[width] duration-150 ease-out" :style="{ width: progress + '%' }"></div>
   </div>
 
-  <div v-if="loading" class="post-grid">
-    <div></div>
+  <div v-if="loading" class="post-layout">
     <div class="skel h-[520px]"></div>
     <div></div>
   </div>
 
   <div v-else-if="err" class="card empty">{{ err }}</div>
 
-  <div v-else-if="article" class="post-grid">
-    <!-- 左栏：个人卡 + 一言 + 音乐 -->
-    <aside class="side">
-      <SideProfile />
-    </aside>
+  <div v-else-if="article" class="post-layout">
+    <!-- 正文列：聚焦式，宽度独立限制，不让任何侧栏挤占 -->
+    <div class="min-w-0">
+      <article class="card article">
+        <header class="a-head">
+          <nav class="crumb">
+            <RouterLink to="/blog/">文章</RouterLink>
+            <ChevronRight class="size-3.5" />
+            <RouterLink v-if="article.category" :to="{ path: '/blog/', query: { category: article.category } }">
+              {{ article.category }}
+            </RouterLink>
+            <span v-else>未分类</span>
+          </nav>
 
-    <div class="min-w-0 space-y-5">
-      <article class="card px-6 py-8 sm:px-10 sm:py-10">
-        <nav class="mb-4 flex items-center gap-1.5 text-[13px] text-faint">
-          <RouterLink to="/blog/" class="transition-colors hover:text-primary">文章</RouterLink>
-          <ChevronRight class="size-3.5" />
-          <span>{{ article.category || '未分类' }}</span>
-        </nav>
+          <h1>{{ article.title }}</h1>
 
-        <h1 class="text-[clamp(26px,3.6vw,40px)] font-black leading-[1.22] tracking-[-.02em]">
-          {{ article.title }}
-        </h1>
+          <div class="a-meta">
+            <span><Calendar class="size-3.5" />{{ fmtDate(article.createdAt) }}</span>
+            <span><Eye class="size-3.5" />{{ article.views }} 次浏览</span>
+            <span><MessageSquare class="size-3.5" />{{ comments.length }} 条评论</span>
+          </div>
 
-        <div class="mt-4 flex flex-wrap items-center gap-4 text-[13px] text-faint">
-          <span class="inline-flex items-center gap-1.5"><Calendar class="size-3.5" />{{ fmtDate(article.createdAt) }}</span>
-          <span class="inline-flex items-center gap-1.5"><Eye class="size-3.5" />{{ article.views }} 次浏览</span>
-          <span class="inline-flex items-center gap-1.5">
-            <MessageSquare class="size-3.5" />{{ comments.length }} 条评论
-          </span>
-        </div>
-
-        <img
-          v-if="article.cover"
-          :src="article.cover"
-          :alt="article.title"
-          referrerpolicy="no-referrer"
-          class="cover"
-        />
+          <img v-if="article.cover" :src="article.cover" :alt="article.title" referrerpolicy="no-referrer" class="cover" />
+        </header>
 
         <div v-if="article.aiSummary" class="ai-sum">
-          <span class="grid size-8 shrink-0 place-items-center rounded-[10px] bg-gradient-to-br from-primary to-accent text-on-primary">
-            <Sparkles class="size-4" />
-          </span>
+          <span class="ai-ico"><Sparkles class="size-4" /></span>
           <div>
-            <div class="text-[12.5px] font-bold text-primary-deep">AI 摘要</div>
-            <p class="mt-0.5 text-[14px] leading-relaxed">{{ article.aiSummary }}</p>
+            <div class="ai-title">AI 摘要</div>
+            <p>{{ article.aiSummary }}</p>
           </div>
         </div>
 
         <!-- 正文来自后端 Markdown，渲染前已整体转义 -->
         <div class="prose" v-html="body"></div>
 
-        <div v-if="article.tags.length" class="mt-8 flex flex-wrap gap-2 border-t border-line pt-6">
-          <RouterLink
-            v-for="t in article.tags"
-            :key="t"
-            :to="{ path: '/blog/', query: { tag: t } }"
-            class="chip"
-          >
+        <div v-if="article.tags.length" class="a-tags">
+          <RouterLink v-for="t in article.tags" :key="t" :to="{ path: '/blog/', query: { tag: t } }" class="chip">
             # {{ t }}
           </RouterLink>
         </div>
       </article>
 
+      <!-- 相关文章：同分类的其他文章，没有就不显示 -->
+      <section v-if="related.length" class="card related">
+        <h2 class="h-sec">相关文章</h2>
+        <RouterLink
+          v-for="r in related"
+          :key="r.slug"
+          :to="{ path: '/blog/post', query: { slug: r.slug } }"
+          class="rel"
+        >
+          <b>{{ r.title }}</b>
+          <span>{{ fmtDate(r.createdAt) }}</span>
+        </RouterLink>
+      </section>
+
       <!-- 评论 -->
-      <section class="card p-6 sm:p-8">
-        <h2 class="h-sec mb-5">评论<span class="ml-2 text-[13px] font-semibold text-faint">{{ comments.length }} 条</span></h2>
+      <section class="card comments">
+        <h2 class="h-sec">
+          评论<span class="ml-2 text-[13px] font-semibold text-faint">{{ comments.length }} 条</span>
+        </h2>
 
         <form class="space-y-3" @submit.prevent="submit">
           <input v-model="author" class="inp" placeholder="你的昵称（可不填）" maxlength="24" />
           <textarea
             v-model="text"
-            class="inp !h-auto min-h-[96px] resize-y !rounded-lg py-3"
+            class="inp !h-auto min-h-[96px] resize-y !rounded-[var(--radius-input)] py-3"
             placeholder="说点什么…"
             maxlength="600"
           ></textarea>
@@ -257,12 +273,8 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
         </form>
 
         <div class="mt-6 space-y-3">
-          <div v-for="c in comments" :key="c.id" class="flex gap-3 rounded-md bg-surface-2 p-4">
-            <div
-              class="grid size-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-primary to-accent text-[14px] font-bold text-on-primary"
-            >
-              {{ c.author.slice(0, 1) || '访' }}
-            </div>
+          <div v-for="c in comments" :key="c.id" class="cmt">
+            <div class="cmt-av">{{ c.author.slice(0, 1) || '访' }}</div>
             <div class="min-w-0 flex-1">
               <div class="flex items-center gap-2">
                 <b class="text-[14px]">{{ c.author || '匿名' }}</b>
@@ -276,17 +288,17 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
       </section>
     </div>
 
-    <!-- 右栏：目录（条目太少就不显示）+ 热门文章 + 站点统计 -->
+    <!-- 右栏：目录浮动栏 + 站点统计（桌面端） -->
     <aside class="side">
-      <section v-if="outline.length > 1" class="card p-5">
+      <section v-if="showToc" class="card p-5">
         <h2 class="h-sec mb-3"><List class="size-4" />目录</h2>
-        <nav class="space-y-0.5">
+        <nav class="toc">
           <a
             v-for="t in outline"
             :key="t.id"
             :href="'#' + t.id"
-            class="block rounded-[var(--r-s)] px-2.5 py-1.5 text-[13.5px] text-dim transition-colors hover:bg-primary-soft hover:text-primary-deep"
-            :class="t.level === 3 ? 'pl-6 text-[13px]' : t.level > 3 ? 'pl-9 text-[12.5px]' : 'font-semibold'"
+            class="toc-item"
+            :class="t.level === 3 ? 'lv3' : t.level > 3 ? 'lv4' : ''"
           >
             {{ t.text }}
           </a>
@@ -294,15 +306,42 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
       </section>
       <SideStats />
     </aside>
+
+    <!-- 移动端：目录收成浮动按钮 + 抽屉 -->
+    <button v-if="showToc" class="toc-fab" aria-label="打开目录" @click="tocOpen = true">
+      <List class="size-5" />
+    </button>
+    <Transition name="pop">
+      <div v-if="tocOpen" class="toc-mask" @click.self="tocOpen = false">
+        <div class="toc-drawer card">
+          <div class="mb-2 flex items-center justify-between">
+            <h2 class="h-sec"><List class="size-4" />目录</h2>
+            <button class="ico" aria-label="关闭目录" @click="tocOpen = false"><X class="size-4" /></button>
+          </div>
+          <nav class="toc">
+            <a
+              v-for="t in outline"
+              :key="t.id"
+              :href="'#' + t.id"
+              class="toc-item"
+              :class="t.level === 3 ? 'lv3' : t.level > 3 ? 'lv4' : ''"
+              @click="tocOpen = false"
+            >
+              {{ t.text }}
+            </a>
+          </nav>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
-/* 和首页同一套三栏：左栏小组件、中栏正文、右栏小组件 */
-.post-grid {
+/* 正文列 + 右栏浮动目录；左栏不再放个人资料 */
+.post-layout {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) 280px;
-  column-gap: 24px;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  column-gap: 28px;
   align-items: start;
 }
 .side {
@@ -311,9 +350,15 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
   display: flex;
   flex-direction: column;
   gap: 20px;
+  max-height: calc(100dvh - 104px);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.side::-webkit-scrollbar {
+  display: none;
 }
 @media (max-width: 1180px) {
-  .post-grid {
+  .post-layout {
     grid-template-columns: minmax(0, 1fr);
   }
   .side {
@@ -321,28 +366,220 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
   }
 }
 
+/* 卡片吃满正文列，左边贴内容容器、右边挨着目录栏；
+   行宽限制只加在文字本身（.prose / AI 摘要 / 标签）上，不靠缩窄卡片来实现 */
+.article {
+  padding: 32px clamp(20px, 4vw, 44px) 36px;
+}
+/* 标题区、正文、AI 摘要、标签共用同一条 800px 内容列，卡片再宽它们也左边缘对齐 */
+.a-head {
+  max-width: 800px;
+  margin-inline: auto;
+}
+.a-head h1 {
+  margin-top: 10px;
+  font-size: clamp(26px, 3.4vw, 36px);
+  font-weight: 800;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+}
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--color-text-subtle);
+}
+.crumb a:hover {
+  color: var(--color-primary);
+}
+.a-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--color-text-subtle);
+}
+.a-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .cover {
   display: block;
   width: 100%;
-  max-height: 440px;
-  margin-top: 22px;
+  max-height: 420px;
+  margin-top: 20px;
   object-fit: cover;
-  border-radius: var(--r-l);
-  box-shadow: var(--sh-1);
+  border-radius: var(--radius-image);
+}
+
+/* 正文宽度独立限制（设计案 7.2：760–820px） */
+.article :deep(.prose) {
+  max-width: 800px;
+  margin-inline: auto;
 }
 
 .ai-sum {
   display: flex;
   gap: 12px;
-  margin-top: 22px;
+  max-width: 800px;
+  margin: 22px auto 0;
   padding: 16px 18px;
-  border-radius: var(--r);
   border: 1px solid var(--primary-line);
-  background: linear-gradient(
-    120deg,
-    color-mix(in oklch, var(--primary-soft) 70%, transparent),
-    color-mix(in oklch, var(--accent-soft) 55%, transparent)
-  );
+  border-radius: var(--radius-panel);
+  background: var(--color-primary-soft);
+}
+.ai-ico {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-tag);
+  background: var(--color-primary);
+  color: var(--on-primary);
+}
+.ai-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-primary-hover);
+}
+.ai-sum p {
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.7;
 }
 
+.a-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-width: 800px;
+  margin: 28px auto 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+.related,
+.comments {
+  margin-top: 20px;
+  padding: 24px clamp(20px, 4vw, 44px);
+}
+.rel {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--color-border);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.rel:first-of-type {
+  margin-top: 12px;
+}
+.rel b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.rel span {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
+}
+.rel:hover b {
+  color: var(--color-primary);
+}
+
+.cmt {
+  display: flex;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-panel);
+  background: var(--color-surface-muted);
+}
+.cmt-av {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-full);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* ---- 目录 ---- */
+.toc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 46vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.toc-item {
+  padding: 6px 10px;
+  border-radius: var(--radius-tag);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.toc-item:hover {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.toc-item.lv3 {
+  padding-left: 22px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.toc-item.lv4 {
+  padding-left: 34px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.toc-fab {
+  position: fixed;
+  right: 16px;
+  bottom: 84px;
+  z-index: 40;
+  display: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--r-full);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-panel-hover);
+  color: var(--color-primary);
+}
+.toc-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(12, 14, 28, 0.4);
+}
+.toc-drawer {
+  width: 100%;
+  max-height: 70dvh;
+  padding: 18px 16px 24px;
+  border-radius: var(--radius-panel-lg) var(--radius-panel-lg) 0 0;
+  overflow-y: auto;
+}
+@media (max-width: 1180px) {
+  .toc-fab {
+    display: grid;
+  }
+}
 </style>

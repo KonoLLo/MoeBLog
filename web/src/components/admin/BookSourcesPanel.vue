@@ -70,6 +70,7 @@ async function add() {
 async function toggle(s: BookSourceRow) {
   try {
     await put(BAPI + '/sources/' + s.id, { enabled: !s.enabled })
+    toast(s.enabled ? '已停用' : '已启用', 'ok')
     await load()
   } catch (e) {
     toast(e instanceof Error ? e.message : '操作失败', 'err')

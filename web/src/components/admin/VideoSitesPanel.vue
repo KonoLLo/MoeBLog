@@ -150,9 +150,18 @@ async function addRule() {
   }
 }
 
-async function removeRule(id: number) {
+async function removeRule(r: ProxyRule) {
+  if (
+    !(await confirmDialog({
+      title: '删除代理规则',
+      text: `确定删除 ${r.domain} 的代理规则？删掉后这个域名的直连不会再走代理。`,
+      okText: '删除',
+      danger: true,
+    }))
+  )
+    return
   try {
-    await del(VAPI + '/rules/' + id)
+    await del(VAPI + '/rules/' + r.id)
     toast('已删除', 'ok')
     await load()
   } catch (e) {
@@ -180,10 +189,19 @@ onMounted(load)
     <template v-else>
       <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">添加采集站</h3>
-        <div class="flex flex-wrap gap-2">
-          <input v-model="name" class="inp !w-auto min-w-[140px]" placeholder="名称" maxlength="40" />
-          <input v-model="apiUrl" class="inp min-w-[220px] flex-1" placeholder="接口地址，如 https://xxx/api.php/provide/vod/" />
-          <SelectMenu v-model="protocol" :options="PROTOCOLS" />
+        <div class="flex flex-wrap items-end gap-2">
+          <div class="field !mb-0">
+            <label>名称</label>
+            <input v-model="name" class="inp !w-auto min-w-[140px]" maxlength="40" />
+          </div>
+          <div class="field !mb-0 min-w-[220px] flex-1">
+            <label>接口地址</label>
+            <input v-model="apiUrl" class="inp" placeholder="如 https://xxx/api.php/provide/vod/" />
+          </div>
+          <div class="field !mb-0">
+            <label>协议</label>
+            <SelectMenu v-model="protocol" :options="PROTOCOLS" />
+          </div>
           <button class="btn" @click="addSite"><Plus class="size-4" />添加</button>
         </div>
         <p class="mt-3 text-[12.5px] leading-relaxed text-faint">
@@ -260,9 +278,15 @@ onMounted(load)
 
       <section class="card overflow-x-auto">
         <h3 class="h-sec mb-3 px-5 pt-5">代理域名白名单</h3>
-        <div class="flex flex-wrap gap-2 px-5 pb-4">
-          <input v-model="domain" class="inp !w-auto min-w-[200px]" placeholder="域名，如 cdn.example.com" />
-          <input v-model="referer" class="inp !w-auto min-w-[200px]" placeholder="Referer（可空）" />
+        <div class="flex flex-wrap items-end gap-2 px-5 pb-4">
+          <div class="field !mb-0">
+            <label>域名</label>
+            <input v-model="domain" class="inp !w-auto min-w-[200px]" placeholder="如 cdn.example.com" />
+          </div>
+          <div class="field !mb-0">
+            <label>Referer（可空）</label>
+            <input v-model="referer" class="inp !w-auto min-w-[200px]" />
+          </div>
           <button class="btn btn-sm" @click="addRule"><Plus class="size-4" />添加规则</button>
         </div>
         <table class="tbl">
@@ -278,7 +302,7 @@ onMounted(load)
               <td><b class="font-bold">{{ r.domain }}</b></td>
               <td class="text-[13px] text-dim">{{ r.referer || '—' }}</td>
               <td>
-                <button class="btn btn-ghost btn-sm text-err" @click="removeRule(r.id)">
+                <button class="btn btn-ghost btn-sm text-err" @click="removeRule(r)">
                   <Trash2 class="size-3.5" />删除
                 </button>
               </td>

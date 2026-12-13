@@ -24,7 +24,9 @@ app.onError((err, c) => {
 })
 
 app.use('/api/*', rateLimit())
-app.use('/proxy/*', rateLimit())
+// 转发要 600/分钟：一页漫画封面或一章正文就是几十上百张图，每张都要过一次 /proxy/fetch，
+// 60 的额度连一页列表都撑不住。转发本身有签名密钥把着，放宽只影响滥用时的量级。
+app.use('/proxy/*', rateLimit(600))
 
 // 一键部署时平台不会替我们跑 migrations，所以第一次有请求进来时把表补齐。
 // 建好之后每个实例只查一次，之后直接放行

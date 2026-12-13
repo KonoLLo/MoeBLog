@@ -99,6 +99,10 @@ const FORWARDABLE = new Set([
   'app-uuid',
   'app-platform',
   'app-build-version',
+  // 禁漫天堂（recode-jm）用 token + tokenparam 做接口鉴权，缺了源站只回非加密结构
+  'token',
+  'tokenparam',
+  'sec-fetch-storage-access',
 ])
 
 export async function handleFetch(c: Context<Env>) {
@@ -150,7 +154,6 @@ export async function handleFetch(c: Context<Env>) {
 
   const out = new Headers()
   out.set('Access-Control-Allow-Origin', '*')
-  out.set('Cache-Control', 'public, max-age=600')
 
   let ct = upstream.headers.get('Content-Type') ?? ''
   let body: BodyInit | null = upstream.body
@@ -166,6 +169,9 @@ export async function handleFetch(c: Context<Env>) {
     body = buf
   }
 
+  // JSON 接口不能缓存：有的站（禁漫天堂）用请求那一刻的时间戳加密响应，
+  // 缓存下来的旧响应拿新的时间戳去解必然是乱码。HTML 和图片照旧缓存十分钟。
+  out.set('Cache-Control', /application\/json/i.test(ct) ? 'no-store' : 'public, max-age=600')
   out.set('Content-Type', ct || 'text/html; charset=utf-8')
 
   return new Response(body, { status: upstream.status, headers: out })

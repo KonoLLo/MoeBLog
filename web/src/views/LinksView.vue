@@ -15,6 +15,15 @@ function open(url: string) {
   if (url) window.open(url, '_blank', 'noopener')
   else toast('演示友链，还没有填真实地址')
 }
+
+function hostOf(url: string): string {
+  if (!url) return '演示条目，还没有填地址'
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
 </script>
 
 <template>
@@ -33,6 +42,7 @@ function open(url: string) {
             <ArrowUpRight class="size-3.5 opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:opacity-60" />
           </b>
           <span class="mt-0.5 block truncate text-[13px] text-faint">{{ l.desc }}</span>
+          <span class="mt-0.5 block truncate text-[12px] text-faint">{{ hostOf(l.url) }}</span>
         </span>
         <Link2 class="size-4 shrink-0 text-faint transition-colors group-hover:text-primary" />
       </button>
@@ -53,7 +63,7 @@ function open(url: string) {
   transition: transform 0.28s var(--ease-out), box-shadow 0.28s var(--ease-out), border-color 0.2s ease;
 }
 .lcard:hover {
-  transform: translateY(-3px);
+  transform: translateY(-2px);
   border-color: var(--primary-line);
   box-shadow: var(--sh-2);
 }
@@ -69,9 +79,5 @@ function open(url: string) {
   color: var(--on-primary);
   font-size: 18px;
   font-weight: 800;
-  transition: transform 0.3s var(--ease);
-}
-.lcard:hover .avatar {
-  transform: rotate(-6deg) scale(1.06);
 }
 </style>

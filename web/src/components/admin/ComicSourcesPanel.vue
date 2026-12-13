@@ -100,6 +100,7 @@ async function add() {
 async function toggle(s: ComicSourceRow) {
   try {
     await put(CAPI + '/sources/' + s.id, { enabled: !s.enabled })
+    toast(s.enabled ? '已停用' : '已启用', 'ok')
     await load()
   } catch (e) {
     toast(e instanceof Error ? e.message : '操作失败', 'err')
@@ -196,10 +197,19 @@ onMounted(load)
           <textarea v-model="script" class="ta" placeholder="class MySource extends ComicSource { ... }"></textarea>
         </div>
 
-        <div class="flex flex-wrap gap-2">
-          <input v-model="name" class="inp !w-auto min-w-[140px]" placeholder="名称" maxlength="40" />
-          <input v-model="sourceKey" class="inp !w-auto min-w-[140px]" placeholder="标识（可空）" maxlength="40" />
-          <SelectMenu v-model="imageMode" :options="IMAGE_MODES" />
+        <div class="flex flex-wrap items-end gap-2">
+          <div class="field !mb-0">
+            <label>名称</label>
+            <input v-model="name" class="inp !w-auto min-w-[140px]" maxlength="40" />
+          </div>
+          <div class="field !mb-0">
+            <label>标识（可空）</label>
+            <input v-model="sourceKey" class="inp !w-auto min-w-[140px]" maxlength="40" />
+          </div>
+          <div class="field !mb-0">
+            <label>图片策略</label>
+            <SelectMenu v-model="imageMode" :options="IMAGE_MODES" />
+          </div>
           <button class="btn" @click="add"><Plus class="size-4" />导入</button>
         </div>
 

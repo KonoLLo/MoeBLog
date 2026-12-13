@@ -1,0 +1,236 @@
+import { onBeforeUnmount, ref, type Ref } from 'vue'
+import { api, post } from '@/lib/api'
+import { toast } from '@/lib/toast'
+
+export interface Episode {
+  name: string
+  direct: string
+  proxy: string
+}
+
+export interface VideoDetail {
+  name: string
+  vodId: string
+  siteId: number
+  siteName: string
+  srcName: string
+  category: string
+  year: string
+  content: string
+  episodes: Episode[]
+}
+
+/** 播放记录按浏览器存的随机 key 归属，不登录也能续播 */
+export function userKey() {
+  let k = localStorage.getItem('moehub_uk')
+  if (!k) {
+    k = crypto.randomUUID()
+    localStorage.setItem('moehub_uk', k)
+  }
+  return k
+}
+
+/**
+ * 播放器的全部生命周期都在这里：创建、回退、进度上报、销毁。
+ * 页面只持有 detail / epIndex 和展示控件，不直接碰 ArtPlayer 实例。
+ *
+ * 回退顺序：直连 → 代理 → 交给页面换下一个采集站（onGiveUp）。
+ */
+export function useVideoPlayer(opts: {
+  detail: Ref<VideoDetail | null>
+  epIndex: Ref<number>
+  onGiveUp: (reason: string) => void
+}) {
+  const mode = ref<'' | 'direct' | 'proxy'>('')
+  const playerBox = ref<HTMLDivElement>()
+
+  let art: any = null
+  let hls: any = null
+  let reportTimer: number | undefined
+  /** 已经试过并放不了的采集站，换源时跳过 */
+  let triedSites = new Set<number>()
+
+  function destroy() {
+    clearInterval(reportTimer)
+    reportTimer = undefined
+    try {
+      hls?.destroy()
+    } catch {
+      /* 已销毁 */
+    }
+    hls = null
+    try {
+      art?.destroy()
+    } catch {
+      /* 已销毁 */
+    }
+    art = null
+  }
+
+  /** 直连和代理都被源站拒掉时，页面负责退到下一个还没试过的采集站 */
+  function giveUp(reason: string) {
+    const cur = opts.detail.value?.siteId
+    if (cur) triedSites.add(cur)
+    opts.onGiveUp(reason)
+  }
+
+  /** 页面换源时用它判断哪些采集站已经试过并放不了 */
+  function isTried(siteId: number) {
+    return triedSites.has(siteId)
+  }
+
+  async function play(i: number, startAt = 0, keepTried = false) {
+    const raw = opts.detail.value?.episodes[i]
+    if (!raw || !playerBox.value) return
+    opts.epIndex.value = i
+    mode.value = ''
+    if (!keepTried) triedSites = new Set()
+    destroy()
+
+    /**
+     * 有些采集站给的是 /play/xxx、/share/xxx 这种播放页，真实 m3u8 写在页面里。
+     * 放在这里解而不是 detail 里解：一部剧几十集，只有点到的那集需要多一次请求。
+     */
+    let ep = raw
+    if (!/\.(m3u8|mp4|webm|flv|ts|m4v)(\?|$)/i.test(String(raw.direct).split('#')[0])) {
+      try {
+        const r = await api<{ direct: string; proxy: string }>(
+          '/api/video/resolve?site=' + opts.detail.value!.siteId + '&url=' + encodeURIComponent(raw.direct),
+        )
+        ep = { ...raw, direct: r.direct, proxy: r.proxy }
+      } catch {
+        /* 解不出来就拿原地址试，后面的直连→代理兜底会接手 */
+      }
+    }
+
+    // 播放器体积大，只在真正播放时加载
+    const [{ default: Artplayer }, { default: Hls }] = await Promise.all([
+      import('artplayer'),
+      import('hls.js'),
+    ])
+
+    /**
+     * 苹果 CMS 给的不止 m3u8，还有 mp4 和浏览器根本放不了的 flv/rmvb。
+     * 原来 type 写死 m3u8，mp4 会被 hls.js 当播放列表解析，必然失败。
+     * 格式按直链地址判断——代理地址是没有后缀的签名路径，不能拿它猜。
+     */
+    const fmt = (() => {
+      const p = String(ep.direct || '').split('?')[0].toLowerCase()
+      if (p.endsWith('.m3u8')) return 'm3u8'
+      if (/\.(mp4|webm|mov|m4v|ogg)$/.test(p)) return 'video'
+      return 'unknown'
+    })()
+
+    if (fmt === 'unknown') {
+      toast('这个源的视频格式浏览器放不了，换一个播放源', 'err')
+      return
+    }
+
+    const build = (src: string, kind: 'direct' | 'proxy') => {
+      const player = new Artplayer({
+        container: playerBox.value!,
+        url: src,
+        type: fmt,
+        autoplay: false,
+        theme: getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#7c6cf0',
+        setting: true,
+        playbackRate: true,
+        pip: true,
+        screenshot: true,
+        fullscreen: true,
+        fullscreenWeb: true,
+        miniProgressBar: true,
+        playsInline: true,
+        airplay: true,
+        customType: {
+          m3u8: (video: HTMLVideoElement, url: string) => {
+            if (!Hls.isSupported()) {
+              video.src = url
+              return
+            }
+            const instance = new Hls({ enableWorker: true })
+            instance.loadSource(url)
+            instance.attachMedia(video)
+            hls = instance
+            instance.on(Hls.Events.ERROR, (_: unknown, data: any) => {
+              if (!data.fatal) return
+              if (kind === 'direct') {
+                // 直连被拦，自动切到代理
+                instance.destroy()
+                player.destroy()
+                build(ep.proxy, 'proxy')
+              } else {
+                giveUp(data.details || '未知错误')
+              }
+            })
+          },
+        },
+      })
+
+      player.on('ready', () => (mode.value = kind))
+
+      // mp4 直连被源站按 Referer 拦掉时不会触发 hls 事件，只能听 video 的 error
+      if (fmt === 'video') {
+        player.on('video:error', () => {
+          player.destroy()
+          if (kind === 'direct') build(ep.proxy, 'proxy')
+          else giveUp('源站拒绝播放')
+        })
+      }
+      art = player
+      return player
+    }
+
+    // 直连优先：源站允许跨域时浏览器直接请求，不经过本站服务器
+    const player = build(ep.direct, 'direct')
+    const video = player.video as HTMLVideoElement
+
+    // 续播：等元数据加载完再跳，不然 currentTime 会被重置
+    if (startAt > 0) {
+      video.addEventListener('loadedmetadata', () => (video.currentTime = startAt), { once: true })
+    }
+
+    const report = () => {
+      const d = opts.detail.value
+      if (!video.duration || !d) return
+      post('/api/video/progress', {
+        key: userKey(),
+        siteName: d.siteName,
+        videoId: d.vodId,
+        title: d.name,
+        episode: ep.name,
+        position: Math.floor(video.currentTime),
+        duration: Math.floor(video.duration),
+      }).catch(() => {})
+    }
+
+    reportTimer = window.setInterval(report, 10_000)
+    player.on('pause', report)
+  }
+
+  function copyLink(kind: 'direct' | 'proxy') {
+    const ep = opts.detail.value?.episodes[opts.epIndex.value]
+    if (!ep) return toast('先选一集')
+    const text = kind === 'direct' ? ep.direct : location.origin + ep.proxy
+    navigator.clipboard?.writeText(text)
+    toast(kind === 'direct' ? '直链已复制' : '代理链接已复制', 'ok')
+  }
+
+  function togglePip() {
+    if (document.pictureInPictureElement) document.exitPictureInPicture()
+    else
+      (art?.video as HTMLVideoElement | undefined)
+        ?.requestPictureInPicture?.()
+        .catch(() => toast('这个浏览器不支持画中画'))
+  }
+
+  function toggleFull() {
+    const el = playerBox.value?.parentElement
+    if (document.fullscreenElement) document.exitFullscreen()
+    else el?.requestFullscreen?.()
+  }
+
+  onBeforeUnmount(destroy)
+
+  return { mode, playerBox, play, destroy, isTried, copyLink, togglePip, toggleFull }
+}

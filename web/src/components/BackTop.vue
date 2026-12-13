@@ -18,10 +18,10 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
 
 <template>
   <Transition name="pop">
-    <!-- 放左下角：右下角是看板娘的位置 -->
+    <!-- 放右下角：看板娘在左下角 -->
     <button
       v-if="show"
-      class="fixed bottom-7 left-7 z-40 grid size-11 place-items-center rounded-[var(--r-s)] border border-line bg-surface/85 text-dim shadow-2 backdrop-blur-xl transition-all duration-200 hover:-translate-y-1 hover:border-primary-line hover:text-primary"
+      class="back-top fixed bottom-7 right-7 z-40 grid size-11 place-items-center rounded-[var(--r-s)] border border-line bg-surface/85 text-dim shadow-2 backdrop-blur-xl transition-all duration-200 hover:-translate-y-1 hover:border-primary-line hover:text-primary"
       title="回到顶部"
       @click="toTop"
     >

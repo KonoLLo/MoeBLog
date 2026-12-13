@@ -1,0 +1,161 @@
+/* =====================================================================
+   Design Tokens
+   ---------------------------------------------------------------------
+   配色沿用 OKLCH + 单一 --hue：换色相时亮度感知一致，不会出现「黄色刺眼蓝色发暗」。
+   浅色走暖白背景 + 低饱和樱粉主色 + 天空蓝辅色 + 淡紫点缀；
+   深色走深蓝灰背景 + 深灰蓝表面 + 柔和浅粉/浅天蓝高亮，不只是把白色变黑。
+
+   命名策略（设计案 18.2）：语义变量是新增的对外接口（--color-* / --radius-* /
+   --shadow-* / --content-width），原始值暂时仍写在旧名字下（--surface / --primary …），
+   语义变量指向旧名字。这样全站旧引用零改动，新代码用语义名，
+   后续可以逐个把原始值搬到语义名下，不需要一次性替换。
+   ===================================================================== */
+
+:root {
+  --hue: 345;
+
+  /* ---- 表面层级 ---- */
+  --bg: oklch(98.2% 0.006 var(--hue));
+  --surface: oklch(100% 0 0);
+  --surface-2: oklch(97.2% 0.008 var(--hue));
+  --surface-3: oklch(95.5% 0.012 var(--hue));
+  --line: oklch(92% 0.012 var(--hue));
+  --line-2: oklch(88% 0.018 var(--hue));
+
+  /* ---- 文字 ---- */
+  --text: oklch(32% 0.035 var(--hue));
+  --dim: oklch(52% 0.035 var(--hue));
+  --faint: oklch(66% 0.025 var(--hue));
+
+  /* ---- 主色：低饱和樱粉，不铺大面积 ---- */
+  --primary: oklch(68% 0.11 var(--hue));
+  --primary-deep: oklch(58% 0.13 var(--hue));
+  --primary-soft: oklch(95.5% 0.03 var(--hue));
+  --primary-line: oklch(88% 0.06 var(--hue));
+  --on-primary: oklch(99% 0.005 var(--hue));
+
+  /* ---- 辅色：主色相 -130° 的天空蓝 ---- */
+  --accent: oklch(72% 0.1 calc(var(--hue) - 130));
+  --accent-soft: oklch(96% 0.025 calc(var(--hue) - 130));
+  --accent-line: oklch(88% 0.05 calc(var(--hue) - 130));
+
+  /* ---- 点缀色：淡紫，只用在极少量装饰上 ---- */
+  --spark: oklch(74% 0.09 calc(var(--hue) + 20));
+
+  /* ---- 语义状态色 ---- */
+  --ok: oklch(70% 0.11 155);
+  --ok-soft: oklch(95% 0.04 155);
+  --warn: oklch(80% 0.12 80);
+  --warn-soft: oklch(96% 0.05 80);
+  --err: oklch(63% 0.15 25);
+
+  /* ---- 语义别名（新增代码用这一组）---- */
+  --color-page: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-2);
+  --color-surface-strong: var(--surface-3);
+  --color-text: var(--text);
+  --color-text-muted: var(--dim);
+  --color-text-subtle: var(--faint);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-deep);
+  --color-primary-soft: var(--primary-soft);
+  --color-accent: var(--accent);
+  --color-border: var(--line);
+  --color-border-strong: var(--line-2);
+
+  /* ---- 圆角：标签 8 / 按钮 10 / 输入框 12 / 面板 16 / 大面板 22 / 图片 14 ---- */
+  --r-xs: 8px;
+  --r-s: 10px;
+  --r: 16px;
+  --r-l: 22px;
+  --r-xl: 26px;
+  --r-full: 999px;
+  --radius-tag: var(--r-xs);
+  --radius-control: var(--r-s);
+  --radius-input: 12px;
+  --radius-panel: var(--r);
+  --radius-panel-lg: var(--r-l);
+  --radius-image: 14px;
+
+  /* ---- 阴影：克制。面板默认只靠背景、留白和边框区分 ---- */
+  --sh-1: 0 1px 2px oklch(40% 0.05 var(--hue) / 0.05);
+  --sh-card: 0 1px 2px oklch(40% 0.05 var(--hue) / 0.05);
+  --sh-card-h: 0 8px 24px oklch(40% 0.05 var(--hue) / 0.1);
+  --sh-2: 0 2px 6px oklch(40% 0.05 var(--hue) / 0.07), 0 14px 32px oklch(40% 0.05 var(--hue) / 0.1);
+  --sh-3: 0 4px 12px oklch(40% 0.05 var(--hue) / 0.08), 0 26px 60px oklch(40% 0.05 var(--hue) / 0.16);
+  --shadow-panel: var(--sh-card);
+  --shadow-panel-hover: var(--sh-card-h);
+  --glow: 0 0 0 3px color-mix(in oklch, var(--primary) 18%, transparent);
+
+  /* ---- 间距 ---- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* ---- 版心 ---- */
+  --content-width: 1440px;
+
+  /* ---- 字体：标题与正文都用系统无衬线，装饰圆体只给品牌位 ---- */
+  --font-ui: "Yuanti SC", "YuanTi SC", "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-code: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
+  --font-brand: "ZCOOL KuaiLe", var(--font-ui);
+  /* 旧名保留，避免历史引用失效 */
+  --font-display: var(--font-brand);
+
+  /* ---- 动效：hover 160ms / 面板 240ms / 页面切换 220ms / 图片预览 260ms ---- */
+  --dur-fast: 160ms;
+  --dur-normal: 240ms;
+  --dur-page: 220ms;
+  --dur-preview: 260ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease: cubic-bezier(0.2, 1, 0.3, 1);
+  --dur: var(--dur-normal);
+
+  /* ---- 层级索引 ---- */
+  --z-base: 0;
+  --z-content: 10;
+  --z-nav: 50;
+  --z-overlay: 90;
+  --z-dialog: 130;
+  --z-toast: 150;
+}
+
+html[data-theme="dark"] {
+  --bg: oklch(21% 0.025 var(--hue));
+  --surface: oklch(25.5% 0.03 var(--hue));
+  --surface-2: oklch(29.5% 0.035 var(--hue));
+  --surface-3: oklch(33.5% 0.038 var(--hue));
+  --line: oklch(33% 0.035 var(--hue));
+  --line-2: oklch(39% 0.04 var(--hue));
+
+  --text: oklch(95% 0.012 var(--hue));
+  --dim: oklch(76% 0.03 var(--hue));
+  --faint: oklch(64% 0.03 var(--hue));
+
+  --primary: oklch(78% 0.1 var(--hue));
+  --primary-deep: oklch(84% 0.08 var(--hue));
+  --primary-soft: oklch(30% 0.045 var(--hue));
+  --primary-line: oklch(40% 0.06 var(--hue));
+  --on-primary: oklch(22% 0.03 var(--hue));
+
+  --accent: oklch(80% 0.09 calc(var(--hue) - 130));
+  --accent-soft: oklch(30% 0.045 calc(var(--hue) - 130));
+  --accent-line: oklch(40% 0.06 calc(var(--hue) - 130));
+
+  --spark: oklch(80% 0.08 calc(var(--hue) + 20));
+
+  --ok-soft: oklch(28% 0.05 155);
+  --warn-soft: oklch(31% 0.06 80);
+
+  --sh-1: 0 1px 2px oklch(0% 0 0 / 0.3);
+  --sh-card: 0 1px 2px oklch(0% 0 0 / 0.28);
+  --sh-card-h: 0 8px 24px oklch(0% 0 0 / 0.36);
+  --sh-2: 0 2px 6px oklch(0% 0 0 / 0.32), 0 14px 32px oklch(0% 0 0 / 0.4);
+  --sh-3: 0 4px 12px oklch(0% 0 0 / 0.36), 0 26px 60px oklch(0% 0 0 / 0.5);
+}

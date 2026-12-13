@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref } from "vue"
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, type Component } from "vue"
 import {
   Activity,
+  ArrowLeft,
   KeyRound,
   Bot,
   BookOpen,
@@ -12,14 +13,17 @@ import {
   Loader2,
   Lock,
   LogOut,
+  Menu,
   MessageSquare,
   Music,
   PenLine,
   Server,
   Settings,
+  X,
 } from 'lucide-vue-next'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import AdminNav from '@/components/admin/AdminNav.vue'
 import PostsPanel from '@/components/admin/PostsPanel.vue'
 const WritePanel = defineAsyncComponent(() => import("@/components/admin/WritePanel.vue"))
 import CommentsPanel from '@/components/admin/CommentsPanel.vue'
@@ -37,7 +41,7 @@ import SiteSettingsPanel from '@/components/admin/SiteSettingsPanel.vue'
 interface MenuItem {
   id: string
   label: string
-  icon: any
+  icon: Component
 }
 interface MenuGroup {
   group: string
@@ -101,12 +105,16 @@ const admin = ref(false)
 const tab = ref('posts')
 const pending = ref(0)
 const editing = ref<any>(null)
+const drawer = ref(false)
 
 const pwd = ref('')
 const logging = ref(false)
 const loginMsg = ref('')
 
 const panel = computed(() => PANELS[tab.value])
+const currentLabel = computed(
+  () => MENU.flatMap((g) => g.items).find((m) => m.id === tab.value)?.label ?? '',
+)
 
 async function checkAuth() {
   checking.value = true
@@ -149,12 +157,14 @@ async function login() {
 async function logout() {
   await post('/api/auth/logout').catch(() => {})
   admin.value = false
+  drawer.value = false
   toast('已退出')
 }
 
 function select(id: string) {
   if (id !== 'write') editing.value = null
   tab.value = id
+  drawer.value = false
 }
 
 function onSaved() {
@@ -166,7 +176,15 @@ function onUnauthorized() {
   admin.value = false
 }
 
-onMounted(checkAuth)
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') drawer.value = false
+}
+
+onMounted(() => {
+  checkAuth()
+  window.addEventListener('keydown', onKey)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
@@ -211,81 +229,167 @@ onMounted(checkAuth)
   </div>
 
   <!-- 后台 -->
-  <div v-else class="grid grid-cols-1 gap-5 lg:grid-cols-[220px_1fr]">
-    <aside class="lg:sticky lg:top-20 lg:self-start">
-      <nav class="card p-3">
-        <template v-for="g in MENU" :key="g.group">
-          <div class="px-3 pb-1.5 pt-3 text-[11.5px] font-bold uppercase tracking-wide text-faint first:pt-1">
-            {{ g.group }}
-          </div>
-          <button
-            v-for="m in g.items"
-            :key="m.id"
-            class="mitem"
-            :class="{ on: tab === m.id }"
-            @click="select(m.id)"
-          >
-            <component :is="m.icon" class="size-4 shrink-0" />
-            <span class="flex-1 text-left">{{ m.label }}</span>
-            <span v-if="m.id === 'cmt' && pending" class="bdg">{{ pending }}</span>
-          </button>
-        </template>
+  <div v-else class="adm">
+    <header class="adm-top">
+      <div class="adm-top-in">
+        <button class="adm-burger lg:hidden" aria-label="打开菜单" @click="drawer = true">
+          <Menu class="size-5" />
+        </button>
+        <span class="adm-brand">MoeBLog Admin</span>
+        <span class="adm-cur">{{ currentLabel }}</span>
+        <RouterLink to="/" class="adm-link" title="返回前台">
+          <ArrowLeft class="size-4" /><span class="hidden sm:inline">返回前台</span>
+        </RouterLink>
+        <button class="adm-link" title="退出登录" @click="logout">
+          <LogOut class="size-4" /><span class="hidden sm:inline">退出</span>
+        </button>
+      </div>
+    </header>
 
-        <div class="mt-2 border-t border-line pt-2">
-          <button class="mitem text-faint" @click="logout">
-            <LogOut class="size-4 shrink-0" />
-            <span class="flex-1 text-left">退出登录</span>
-          </button>
+    <div class="adm-body">
+      <aside class="adm-side">
+        <div class="card">
+          <AdminNav :menu="MENU" :tab="tab" :pending="pending" @select="select" @logout="logout" />
         </div>
-      </nav>
-    </aside>
+      </aside>
 
-    <main class="min-w-0">
-      <component
-        :is="panel"
-        :editing="tab === 'write' ? editing : null"
-        @saved="onSaved"
-        @edit="(p: any) => { editing = p; tab = 'write' }"
-        @changed="refreshPending"
-        @unauthorized="onUnauthorized"
-      />
-    </main>
+      <main class="adm-main">
+        <component
+          :is="panel"
+          :editing="tab === 'write' ? editing : null"
+          @saved="onSaved"
+          @edit="(p: any) => { editing = p; tab = 'write' }"
+          @changed="refreshPending"
+          @unauthorized="onUnauthorized"
+        />
+      </main>
+    </div>
+
+    <!-- 窄屏导航抽屉：桌面端侧栏在 1024px 以下会整块堆在内容上面，占掉一屏 -->
+    <Transition name="pop">
+      <div v-if="drawer" class="adm-mask" @click.self="drawer = false">
+        <div class="adm-drawer">
+          <div class="adm-drawer-head">
+            <b class="adm-brand">MoeBLog Admin</b>
+            <button class="ico" aria-label="关闭菜单" @click="drawer = false"><X class="size-4" /></button>
+          </div>
+          <AdminNav :menu="MENU" :tab="tab" :pending="pending" @select="select" @logout="logout" />
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
-.mitem {
+.adm-top {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-nav);
+  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in oklch, var(--color-surface) 88%, transparent);
+  backdrop-filter: blur(12px);
+}
+.adm-top-in {
   display: flex;
-  width: 100%;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px;
-  border-radius: var(--r-s);
-  color: var(--dim);
-  font-size: 14px;
-  font-weight: 600;
-  transition: background 0.18s ease, color 0.18s ease;
-}
-.mitem:hover {
-  background: color-mix(in oklch, var(--primary) 10%, transparent);
-  color: var(--text);
-}
-.mitem.on {
-  background: var(--primary);
-  color: var(--on-primary);
-  box-shadow: var(--sh-1);
+  max-width: 1600px;
+  margin-inline: auto;
+  padding: 10px clamp(14px, 3vw, 36px);
 }
 
-.bdg {
+.adm-brand {
+  font-family: var(--font-brand);
+  font-size: 17px;
+  white-space: nowrap;
+}
+.adm-cur {
+  min-width: 0;
+  overflow: hidden;
+  padding-left: 10px;
+  border-left: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  font-size: 13.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.adm-burger {
   display: grid;
   place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding-inline: 6px;
-  border-radius: 99px;
-  background: var(--err);
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 800;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  margin-left: -6px;
+  border-radius: var(--r-s);
+  color: var(--color-text-muted);
+}
+.adm-burger:hover {
+  background: color-mix(in oklch, var(--color-primary) 10%, transparent);
+  color: var(--color-text);
+}
+
+.adm-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding-inline: 10px;
+  border-radius: var(--r-s);
+  color: var(--color-text-muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.adm-link:hover {
+  background: color-mix(in oklch, var(--color-primary) 10%, transparent);
+  color: var(--color-text);
+}
+.adm-top-in > .adm-link:first-of-type {
+  margin-left: auto;
+}
+
+.adm-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  max-width: 1600px;
+  margin-inline: auto;
+  padding: 20px clamp(14px, 3vw, 36px) 48px;
+}
+.adm-main {
+  min-width: 0;
+}
+
+@media (min-width: 1024px) {
+  .adm-body {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .adm-side {
+    position: sticky;
+    top: 76px;
+  }
+}
+
+.adm-mask {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  background: oklch(0% 0 0 / 0.5);
+}
+.adm-drawer {
+  width: min(280px, 84vw);
+  height: 100%;
+  overflow-y: auto;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.adm-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 10px 4px 20px;
 }
 </style>

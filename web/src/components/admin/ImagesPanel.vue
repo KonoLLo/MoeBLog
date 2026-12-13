@@ -107,7 +107,9 @@ async function upload(file: File | undefined) {
     toast('上传成功', 'ok')
     await load()
   } catch (e) {
-    upMsg.value = e instanceof Error ? e.message : '上传失败'
+    const msg = e instanceof Error ? e.message : '上传失败'
+    upMsg.value = msg
+    toast(msg, 'err')
   } finally {
     uploading.value = false
   }
@@ -187,8 +189,18 @@ async function dropAlbum(name: string) {
 }
 
 async function removeFromAlbum(row: AlbumRow) {
+  if (
+    !(await confirmDialog({
+      title: '移出相册',
+      text: `把这张图从「${row.name}」移出？图片本身还在图床里。`,
+      okText: '移出',
+      danger: true,
+    }))
+  )
+    return
   try {
     await del('/api/extra/admin/albums/' + row.id)
+    toast('已移出', 'ok')
     await loadAlbums()
   } catch (e) {
     toast(e instanceof Error ? e.message : '移除失败', 'err')
@@ -196,10 +208,14 @@ async function removeFromAlbum(row: AlbumRow) {
 }
 
 /** 库里存的是站内相对路径，复制出去当外链必须补上域名，否则贴到别处就是废的 */
-function copy(url: string) {
+async function copy(url: string) {
   const abs = /^https?:\/\//i.test(url) ? url : new URL(url, location.origin).href
-  navigator.clipboard?.writeText(abs)
-  toast('外链已复制', 'ok')
+  try {
+    await navigator.clipboard.writeText(abs)
+    toast('外链已复制', 'ok')
+  } catch {
+    toast('复制失败，浏览器没给剪贴板权限', 'err')
+  }
 }
 
 onMounted(() => { load(); loadAlbums() })
@@ -345,9 +361,7 @@ onMounted(() => { load(); loadAlbums() })
             class="group relative overflow-hidden rounded-md border border-line bg-surface-2"
           >
             <img :src="im.url" :alt="im.name" loading="lazy" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
-            <div
-              class="absolute inset-x-0 bottom-0 flex gap-1 bg-gradient-to-t from-black/70 to-transparent p-2 opacity-0 transition-opacity group-hover:opacity-100"
-            >
+            <div class="ops absolute inset-x-0 bottom-0 flex gap-1 bg-gradient-to-t from-black/70 to-transparent p-2">
               <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="复制外链" @click="copy(im.url)">
                 <Copy class="mx-auto size-3.5" />
               </button>
@@ -398,7 +412,7 @@ onMounted(() => { load(); loadAlbums() })
                 />
                 <div v-else class="grid h-full place-items-center text-[11px] text-faint">图已删</div>
                 <button
-                  class="absolute inset-x-0 bottom-0 bg-err/80 py-1 text-[11.5px] font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100"
+                  class="ops absolute inset-x-0 bottom-0 bg-err/80 py-1 text-[11.5px] font-semibold text-white"
                   @click="removeFromAlbum(a)"
                 >
                   移出
@@ -427,5 +441,19 @@ onMounted(() => { load(); loadAlbums() })
 .drop:hover {
   border-color: var(--primary);
   background: var(--primary-soft);
+}
+
+/* 操作条平时藏着、鼠标移上去才出来；触屏没有 hover，必须常显，否则等于没有入口 */
+.ops {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.group:hover .ops {
+  opacity: 1;
+}
+@media (hover: none) {
+  .ops {
+    opacity: 1;
+  }
 }
 </style>

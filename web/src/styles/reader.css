@@ -1,0 +1,39 @@
+/* =====================================================================
+   Reader
+   ---------------------------------------------------------------------
+   漫画与小说阅读器的全局层：阅读时页面装饰必须全部让位给内容。
+   外壳由 App.vue 给 <body> 挂 .is-reader / .is-admin，这里只做「关装饰」的覆盖；
+   阅读器自身的排版与控件在对应页面/组件里，阶段四、五再往这一层补。
+   ===================================================================== */
+
+/* 阅读器与后台都不显示飘落装饰 */
+body.is-reader .petals-layer,
+body.is-admin .petals-layer {
+  display: none;
+}
+
+/* 阅读器不画页面点阵，背景交给阅读器自己的纸色/深色 */
+body.is-reader::before {
+  display: none;
+}
+
+/* 整页底色跟着阅读器走：不设的话，右侧滚动条轨道会露出 body 的浅色背景（漫画阅读器右侧那条白边）。
+   漫画阅读器不写这两个变量，走默认的深色；小说阅读器由 BookView 按所选背景写入。 */
+body.is-reader {
+  background: var(--reader-bg, #0e0f12);
+  color-scheme: var(--reader-scheme, dark);
+}
+
+/* 漫画与小说阅读器都自带回到顶部（挂在顶部导航条右侧），全局那个是浅色主题样式，
+   两者会同时出现在右下角、在页面底部还和翻章按钮叠在一起。 */
+body:has(.c-reader) .back-top,
+body:has(.breader) .back-top {
+  display: none;
+}
+
+/* 阅读器里动效只保留必要的反馈：页面切换、面板展开之外的装饰动画全部停掉 */
+body.is-reader *,
+body.is-reader *::before,
+body.is-reader *::after {
+  animation-iteration-count: 1;
+}
