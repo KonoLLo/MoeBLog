@@ -34,6 +34,11 @@ const petals = Array.from({ length: 8 }, (_, i) => ({
 </template>
 
 <style scoped>
+/* 桌面 144Hz 实测开/关读数一致，这条是给弱机和手机兜底：装饰层不参与全站重排 */
+.petals-layer {
+  contain: layout paint style;
+}
+
 .petal {
   position: absolute;
   top: -32px;
@@ -42,6 +47,7 @@ const petals = Array.from({ length: 8 }, (_, i) => ({
   background: linear-gradient(135deg, color-mix(in oklch, var(--primary) 35%, white), var(--color-primary));
   opacity: 0.42;
   animation: fall linear infinite;
+  will-change: transform;
 }
 
 @keyframes fall {

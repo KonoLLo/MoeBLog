@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronLeft, ChevronRight, Folder, Loader2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtDate, fmtSize } from '@/lib/format'
@@ -26,9 +26,17 @@ const err = ref('')
 const idx = ref(-1)
 const preview = computed(() => (idx.value >= 0 ? (images.value[idx.value] ?? null) : null))
 
+/** 一次挂上百张原图会把主线程压住：先渲染首屏这一批，快到底了再补 */
+const PAGE = 36
+const shown = ref(PAGE)
+const visible = computed(() => images.value.slice(0, shown.value))
+const moreBox = ref<HTMLElement>()
+let moreIO: IntersectionObserver | undefined
+
 async function load(name = cur.value) {
   cur.value = name
   idx.value = -1
+  shown.value = PAGE
   loading.value = true
   err.value = ''
   try {
@@ -37,12 +45,26 @@ async function load(name = cur.value) {
     )
     images.value = d.images || []
     folders.value = d.folders || []
+    await nextTick()
+    watchMore()
   } catch (e) {
     err.value = e instanceof Error ? e.message : '读取失败'
     images.value = []
   } finally {
     loading.value = false
   }
+}
+
+/** 哨兵节点常驻不替换，观察器建一次就够；翻页只改 shown */
+function watchMore() {
+  if (moreIO || !moreBox.value) return
+  moreIO = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting) && shown.value < images.value.length) shown.value += PAGE
+    },
+    { rootMargin: '700px' },
+  )
+  moreIO.observe(moreBox.value)
 }
 
 function step(d: number) {
@@ -62,7 +84,10 @@ onMounted(() => {
   load('')
   window.addEventListener('keydown', onKey)
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  moreIO?.disconnect()
+})
 </script>
 
 <template>
@@ -97,7 +122,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <!-- 瀑布流：列数随宽度变，图片保持原始比例 -->
     <div v-else class="masonry">
       <button
-        v-for="(img, i) in images"
+        v-for="(img, i) in visible"
         :key="img.id"
         class="group relative block overflow-hidden rounded-[var(--radius-image)] bg-surface-2 transition-transform duration-300 hover:-translate-y-1"
         @click="idx = i"
@@ -106,11 +131,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           :src="img.url"
           :alt="img.name"
           loading="lazy"
+          decoding="async"
           referrerpolicy="no-referrer"
           class="w-full transition-transform duration-500 ease-out group-hover:scale-105"
         />
       </button>
     </div>
+
+    <div ref="moreBox" class="g-sentinel" aria-hidden="true"></div>
 
     <!-- 大图预览：顶栏、中间图、底栏三段分开，图片永远不会被按钮和信息压住 -->
     <Transition name="pop">
@@ -169,6 +197,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .masonry > * {
   margin-bottom: 16px;
   break-inside: avoid;
+}
+
+/* 分批渲染的观察点：常驻不替换，滚到它附近就追加下一批 */
+.g-sentinel {
+  height: 1px;
 }
 
 .lb-btn {
