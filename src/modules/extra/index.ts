@@ -58,6 +58,8 @@ extra.get('/albums', async (c) => {
 
   const names = await c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC').all()
 
+  /** 相册只在后台增删，前台给 5 分钟缓存；后台读的是 /admin/albums，不受影响 */
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
   return c.json({ images: results ?? [], folders: names.results ?? [] })
 })
 

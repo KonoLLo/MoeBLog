@@ -43,6 +43,8 @@ meta.get('/cover-list', async (c) => {
     }
   }
 
+  /** 图源清单改得很少，给浏览器 5 分钟缓存，轮播和随机图不必每次进页都重跑一趟 */
+  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
   return c.json({ urls: urls.slice(0, 24) })
 })
 
