@@ -20,18 +20,10 @@ import { api, del } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVideoPlayer'
+import { aggregateSearch, type GroupedVideo } from '@/lib/videoSearch'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 
-/** 搜索结果：同一个片子在多个采集站上的入口，由后端按片名聚合 */
-interface GroupedVideo {
-  name: string
-  pic: string | null
-  remarks: string | null
-  year: string | null
-  category: string | null
-  sources: { siteId: number; siteName: string; vodId: string }[]
-}
 interface VideoItem {
   siteId: number
   siteName: string
@@ -67,6 +59,9 @@ const q = ref('')
 const loading = ref(true)
 const searching = ref(false)
 const err = ref('')
+/** 分批回来的进度，用来在慢源还没返回时告诉用户「不是卡住了」 */
+const searchDone = ref(0)
+const searchTotal = ref(0)
 
 const sections = ref<{ title: string; items: VideoItem[] }[]>([])
 const homeErr = ref('')
@@ -177,14 +172,29 @@ async function search() {
   searching.value = true
   stage.value = 'search'
   err.value = ''
+  results.value = []
+  searchDone.value = 0
+  searchTotal.value = 0
+
+  if (!siteList.value.length) await loadSites()
+  const ids = siteList.value.map((s) => s.id)
+  if (!ids.length) {
+    searching.value = false
+    err.value = '还没有启用任何采集站，去后台「视频源」里加几个'
+    return
+  }
+
   try {
-    const r = await api<{ results: GroupedVideo[] }>(
-      '/api/video/search?q=' + encodeURIComponent(kw),
-    )
-    results.value = r.results || []
+    await aggregateSearch(kw, ids, (merged, done, total) => {
+      results.value = merged
+      searchDone.value = done
+      searchTotal.value = total
+      // 第一批回来就撤骨架屏：剩下的源在下面那行进度里补
+      if (done >= 1) searching.value = false
+    })
+    if (!results.value.length) err.value = '没搜到，换个片名试试'
   } catch (e) {
     err.value = e instanceof Error ? e.message : '搜索失败'
-    results.value = []
   } finally {
     searching.value = false
   }
@@ -319,13 +329,14 @@ async function loadAnime() {
 async function openAnime(it: AnimeItem) {
   toast('在采集站里找这部…', 'info')
   try {
-    const r = await api<{ results: GroupedVideo[] }>('/api/video/search?q=' + encodeURIComponent(it.title))
+    if (!siteList.value.length) await loadSites()
+    const found = await aggregateSearch(it.title, siteList.value.map((s) => s.id))
     const want = bareName(it.title)
     // 采集站是模糊匹配，搜「一觉醒来…」能返回「美少女战士」。只认对得上的，
     // 宁可退回 Bangumi 也别把不相干的片子当这部播。
     const hit =
-      r.results.find((x) => bareName(x.name) === want) ||
-      r.results.find((x) => {
+      found.find((x) => bareName(x.name) === want) ||
+      found.find((x) => {
         const g = bareName(x.name)
         return g.length > 3 && (g.startsWith(want) || want.startsWith(g))
       })
@@ -474,7 +485,10 @@ onBeforeUnmount(() => (immersive.value = false))
       </form>
     </div>
 
-    <p v-if="!searching && !err && results.length" class="v-count">找到 {{ results.length }} 部</p>
+    <p v-if="results.length" class="v-count">
+      找到 {{ results.length }} 部
+      <span v-if="searchDone < searchTotal" class="text-faint">· 还有 {{ searchTotal - searchDone }} 批源在返回</span>
+    </p>
 
     <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
       <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>

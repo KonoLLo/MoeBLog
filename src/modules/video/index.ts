@@ -3,7 +3,7 @@ import type { Bindings } from '../../lib/types'
 import { detailSite, latestSite, resolvePlayUrl, searchSite, type SiteRow, type VideoItem } from './sites'
 import { makeStreamKey } from './proxy'
 import { adminRoutes } from './admin'
-import { cached } from '../../lib/cache'
+import { cacheJson, cached } from '../../lib/cache'
 import { doubanTags } from './douban'
 
 const video = new Hono<{ Bindings: Bindings }>()
@@ -12,60 +12,6 @@ const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms'
 const MAX_EPISODES = 60
 // 采集站全给前台用，不再截到 6 个：分批并发，慢的源超时跳过
 const SITE_LIMIT = 30
-
-/** 聚合后的一条：同一个片子在多个采集站上的入口 */
-export interface GroupedVideo {
-  name: string
-  pic: string | null
-  remarks: string | null
-  year: string | null
-  category: string | null
-  sources: { siteId: number; siteName: string; vodId: string }[]
-}
-
-/**
- * 片名标准化，让不同采集站的同一个片子能对上。
- * 去掉空格、标点，以及「国语版」「高清」「更新至xx集」这类各站写法不一的后缀。
- */
-function normalizeName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[\s\-_·・:：,，.。!！?？'"“”‘’()（）【】[\]「」《》]/g, '')
-    .replace(/(国语版?|粤语版?|日语版?|中文字幕|中字|高清版?|蓝光|超清|全集|完结|更新至.+?集|第.+?季)/g, '')
-}
-
-/** 同名结果合并成一条，源多的排前面（能播的概率更高） */
-function groupResults(items: VideoItem[]): GroupedVideo[] {
-  const map = new Map<string, GroupedVideo>()
-
-  for (const it of items) {
-    const key = normalizeName(it.name)
-    if (!key) continue
-
-    const src = { siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }
-    const hit = map.get(key)
-
-    if (hit) {
-      // 同一个站可能返回多条同名结果，播放时只需要一个入口
-      if (!hit.sources.some((s) => s.siteId === src.siteId)) hit.sources.push(src)
-      if (!hit.pic && it.pic) hit.pic = it.pic
-      if (!hit.remarks && it.remarks) hit.remarks = it.remarks
-      if (!hit.year && it.year) hit.year = it.year
-      if (!hit.category && it.category) hit.category = it.category
-    } else {
-      map.set(key, {
-        name: it.name,
-        pic: it.pic,
-        remarks: it.remarks,
-        year: it.year,
-        category: it.category,
-        sources: [src],
-      })
-    }
-  }
-
-  return [...map.values()].sort((a, b) => b.sources.length - a.sources.length)
-}
 
 /**
  * 首页分区：拉一次采集站的最新列表，按类型分组。
@@ -169,24 +115,31 @@ video.get('/douban/img', async (c) => {
 })
 
 /**
- * 聚合搜索。免费档同时打开的外部连接上限是 6，所以分批并发；
- * 单源失败不影响其他源，慢的源超时就跳过。
+ * 聚合搜索的一批。免费档「同时 6 个外部连接」的上限是**按单次请求**算的，
+ * 所以分批串行等于把额度用亏：浏览器并发发 N 个请求，每个请求各占 6 条连接，
+ * 17 个站能在 ~1 秒内全部开跑，而不是等三个批次串完 6 秒。
+ *
+ * 因此这里只查 ids 点名的那几个站，跨批的合并与同名分组交给前端。
  */
 video.get('/search', async (c) => {
   const q = (c.req.query('q') ?? '').trim().slice(0, 40)
-  if (!q) return c.json({ results: [], sites: [], query: '' })
+  const ids = [...new Set((c.req.query('ids') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0))]
+    .slice(0, 6)
+
+  if (!q) return c.json({ items: [], sites: [], query: '' })
+  if (!ids.length) return c.json({ error: '要指定查哪几个采集站（一次最多 6 个）' }, 400)
 
   // 采集站普遍要几秒才响应，结果缓存 5 分钟，重复搜同一个词不用再等一遍
-  const payload = await cached(c.env, `video-search:${q}`, 300, async () => {
+  const payload = await cacheJson(c.executionCtx, `video-search:${q}:${ids.join('.')}`, 300, async () => {
+    const marks = ids.map(() => '?').join(',')
     const { results: rows } = await c.env.DB.prepare(
-      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id LIMIT ${SITE_LIMIT}`,
-    ).all<SiteRow>()
+      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 AND id IN (${marks})`,
+    )
+      .bind(...ids)
+      .all<SiteRow>()
 
     const sites = rows ?? []
-    const settled: PromiseSettledResult<VideoItem[]>[] = []
-    for (let i = 0; i < sites.length; i += 6) {
-      settled.push(...(await Promise.allSettled(sites.slice(i, i + 6).map((s) => searchSite(s, q)))))
-    }
+    const settled = await Promise.allSettled(sites.map((s) => searchSite(s, q)))
 
     const items: VideoItem[] = []
     const status = settled.map((r, i) => {
@@ -199,7 +152,7 @@ video.get('/search', async (c) => {
       return { site: name, ok: false, count: 0, error: reason.slice(0, 60) }
     })
 
-    return { results: groupResults(items), sites: status, query: q }
+    return { items, sites: status, query: q }
   })
 
   return c.json(payload)

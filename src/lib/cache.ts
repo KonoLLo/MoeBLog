@@ -29,6 +29,47 @@ export async function cached<T>(env: Bindings, key: string, ttlSec: number, load
   return value
 }
 
+/**
+ * 高频、且允许各边缘节点各自为政的结果走 Worker Cache API，不走 KV。
+ *
+ * 免费档 KV 每天只有 1000 次写入额度。聚合搜索现在由浏览器按 6 个站一批
+ * 并发发出，一次冷搜索就要写 3~5 个键，用 KV 的话几百次搜索就把额度吃光了；
+ * Cache API 没有每日写入上限，代价只是各节点缓存互相看不见。
+ */
+export async function cacheJson<T>(
+  /** 只用到 waitUntil。写成结构化类型是因为全局 ExecutionContext 在 workers-types 和 DOM 里同名不同义 */
+  ctx: { waitUntil(promise: Promise<unknown>): void },
+  key: string,
+  ttlSec: number,
+  load: () => Promise<T>,
+): Promise<T> {
+  const req = new Request('https://moehub-cache.internal/' + encodeURIComponent(key))
+
+  try {
+    const hit = await caches.default.match(req)
+    if (hit) return (await hit.json()) as T
+  } catch {
+    // 缓存读失败就当没有
+  }
+
+  const data = await load()
+
+  try {
+    ctx.waitUntil(
+      caches.default.put(
+        req,
+        new Response(JSON.stringify(data), {
+          headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttlSec}` },
+        }),
+      ),
+    )
+  } catch {
+    // 写失败不影响本次返回
+  }
+
+  return data
+}
+
 /** 数据变了就清掉对应缓存。key 传前缀，清掉所有以它开头的键。 */
 export async function invalidate(env: Bindings, key: string): Promise<void> {
   const kv = env.CACHE
