@@ -14,8 +14,11 @@
 :root {
   --hue: 345;
 
-  /* ---- 表面层级 ---- */
-  --bg: oklch(98.2% 0.006 var(--hue));
+  /* ---- 表面层级 ----
+     页面底色照 Ethereal 的 --page-bg: oklch(0.95 0.01 hue)。原来是 98.2%，
+     白卡压在近白底上只差 1.8 个亮度点，卡片轮廓根本看不出来；
+     它的差值是 5 个点，这才是"卡片浮起来"的来源。卡片本身保持纯白。 */
+  --bg: oklch(95% 0.01 var(--hue));
   --surface: oklch(100% 0 0);
   --surface-2: oklch(97.2% 0.008 var(--hue));
   --surface-3: oklch(95.5% 0.012 var(--hue));
@@ -127,8 +130,10 @@
 }
 
 html[data-theme="dark"] {
-  --bg: oklch(21% 0.025 var(--hue));
-  --surface: oklch(25.5% 0.03 var(--hue));
+  /* 照 Ethereal 暗色：--page-bg oklch(0.16 0.014) / --card-bg oklch(0.23 0.015)，
+     差 7 个点亮度。我们原来是 21% 对 25.5%，只差 4.5，暗色下同样发平 */
+  --bg: oklch(16% 0.014 var(--hue));
+  --surface: oklch(23% 0.015 var(--hue));
   --surface-2: oklch(29.5% 0.035 var(--hue));
   --surface-3: oklch(33.5% 0.038 var(--hue));
   --line: oklch(33% 0.035 var(--hue));
