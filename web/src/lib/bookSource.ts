@@ -635,16 +635,29 @@ export async function explore(src: BookSource, categoryUrl: string, page = 1): P
   }))
 }
 
-/** 有些站把完整目录单独放一页，书籍页只留一个「查看全部章节」的入口 */
-const TOC_ENTRY = /全部章[节節]|完整目录|查看全部|更多章节/
+/** 有些站把完整目录单独放一页，书籍页只留一个入口。阅友写的是「查看目录」，最初没进名单 ⇒ 只显示试读 3 章 */
+const TOC_ENTRY = /全部章[节節]|完整目录|完整章节|查看全部|查看目录|查看所有|章节列表|全部目录|更多章节/
+
+/** 锚点里常挂「免费／VIP／新书」这类角标 span，规则写 text 就会把角标一起带进章节名 */
+function chapterLabel(el: any, raw: string): string {
+  const own = el?.childNodes
+    ? [...el.childNodes]
+        .filter((n: Node) => n.nodeType === 3)
+        .map((n: Node) => n.textContent)
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : ''
+  return own || raw
+}
 
 function readChapters(src: BookSource, doc: Document): Chapter[] {
   const rt = src.ruleToc || {}
   return pickList(doc, rt.chapterList, src.bookSourceUrl)
-    .map((el) => ({
-      name: pick(el, rt.chapterName, src.bookSourceUrl),
-      url: pick(el, rt.chapterUrl, src.bookSourceUrl),
-    }))
+    .map((el) => {
+      const raw = pick(el, rt.chapterName, src.bookSourceUrl)
+      return { name: chapterLabel(el, raw), url: pick(el, rt.chapterUrl, src.bookSourceUrl) }
+    })
     .filter((c) => c.name && c.url)
 }
 
