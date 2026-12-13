@@ -550,7 +550,7 @@ onBeforeUnmount(() => (immersive.value = false))
       <button class="btn btn-ghost btn-sm ml-auto" @click="cinema = !cinema">
         <Tv class="size-4" />{{ cinema ? '退出影院' : '影院模式' }}
       </button>
-      <button v-if="cinema" class="btn btn-soft btn-sm" @click="drawerOpen = true">选集 / 播放源</button>
+      <button v-if="cinema" class="btn btn-soft btn-sm" @click="drawerOpen = true">播放源 / 选集</button>
     </div>
 
     <div v-if="err" class="card empty">{{ err }}</div>
@@ -594,35 +594,11 @@ onBeforeUnmount(() => (immersive.value = false))
       <!-- 右栏：选集 + 播放源（影院模式下收进抽屉） -->
       <aside class="v-side" :class="{ 'is-drawer': cinema, open: drawerOpen }">
         <div v-if="cinema" class="v-drawer-head">
-          <b>选集 / 播放源</b>
+          <b>播放源 / 选集</b>
           <button class="ico" aria-label="关闭" @click="drawerOpen = false"><X class="size-4" /></button>
         </div>
 
-        <section class="card v-panel">
-          <div class="v-panel-head">
-            <h2 class="h-sec">选集</h2>
-            <span class="text-[12.5px] text-faint">{{ detail?.episodes.length || 0 }} 集</span>
-          </div>
-
-          <div v-if="!detail" class="skel h-40"></div>
-          <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
-          <div v-else ref="epList" class="v-eps">
-            <button
-              v-for="(e, i) in detail.episodes"
-              :key="i"
-              class="ep"
-              :class="{ on: i === epIndex }"
-              :title="e.name"
-              @click="play(i)"
-            >
-              {{ String(i + 1).padStart(2, '0') }}
-            </button>
-          </div>
-
-          <p class="v-note">直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。</p>
-        </section>
-
-        <!-- 播放源：进来时并发测速挑最快的，其余默认折起来，卡片贴住右栏底部 -->
+        <!-- 播放源放在选集上面：换源是比翻集更高频的动作，先让人挑得动源 -->
         <section v-if="picking || detail" class="card v-panel v-src">
           <div class="v-panel-head">
             <h2 class="h-sec">播放源</h2>
@@ -667,6 +643,30 @@ onBeforeUnmount(() => (immersive.value = false))
             <p v-if="probing" class="v-note">其余源还在测速，回来一个补一个…</p>
             <p v-else-if="!alternatives.length" class="v-note">只有这一个源能用</p>
           </template>
+        </section>
+
+        <section class="card v-panel">
+          <div class="v-panel-head">
+            <h2 class="h-sec">选集</h2>
+            <span class="text-[12.5px] text-faint">{{ detail?.episodes.length || 0 }} 集</span>
+          </div>
+
+          <div v-if="!detail" class="skel h-40"></div>
+          <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
+          <div v-else ref="epList" class="v-eps">
+            <button
+              v-for="(e, i) in detail.episodes"
+              :key="i"
+              class="ep"
+              :class="{ on: i === epIndex }"
+              :title="e.name"
+              @click="play(i)"
+            >
+              {{ String(i + 1).padStart(2, '0') }}
+            </button>
+          </div>
+
+          <p class="v-note">直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。</p>
         </section>
       </aside>
     </div>
@@ -986,11 +986,7 @@ onBeforeUnmount(() => (immersive.value = false))
   color: var(--color-text-muted);
 }
 
-/* 播放源卡片贴右栏底部，下沿与左栏播放器按钮行齐平（依赖 .v-grid 的 stretch） */
-.v-src {
-  margin-top: auto;
-}
-/* 抽屉是满高 fixed 容器，贴底只会让选集和播放源之间空出一大段 */
+/* 播放源现在是右栏第一块，顶边天然与播放器对齐，不再需要贴底的 margin-top:auto */
 .v-side.is-drawer .v-src {
   margin-top: 0;
 }
