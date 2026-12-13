@@ -84,6 +84,8 @@ const picking = ref(false)
 const cinema = ref(false)
 const drawerOpen = ref(false)
 const introOpen = ref(false)
+/** 备用播放源默认折叠：11 个源全展开会把右栏拉到比播放器还高 */
+const altsOpen = ref(false)
 
 const epList = ref<HTMLElement>()
 
@@ -210,6 +212,7 @@ async function openDetail(sources: { siteId: number; siteName: string; vodId: st
   epIndex.value = -1
   err.value = ''
   alternatives.value = []
+  altsOpen.value = false
   introOpen.value = false
   picking.value = true
   destroy()
@@ -590,8 +593,8 @@ onBeforeUnmount(() => (immersive.value = false))
           <p class="v-note">直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。</p>
         </section>
 
-        <!-- 播放源：进来时并发测速挑最快的，其余留在这里备选 -->
-        <section v-if="picking || detail" class="card v-panel">
+        <!-- 播放源：进来时并发测速挑最快的，其余默认折起来，卡片贴住右栏底部 -->
+        <section v-if="picking || detail" class="card v-panel v-src">
           <div class="v-panel-head">
             <h2 class="h-sec">播放源</h2>
             <span v-if="detail" class="text-[12.5px] text-faint">{{ alternatives.length + 1 }} 个可用</span>
@@ -608,15 +611,28 @@ onBeforeUnmount(() => (immersive.value = false))
               <span class="src-ms">{{ latency }} ms</span>
             </div>
 
+            <div v-if="altsOpen" class="v-alts">
+              <button
+                v-for="(alt, i) in alternatives"
+                :key="i"
+                class="src"
+                @click="switchSource(i)"
+              >
+                <span class="src-name">{{ alt.detail.siteName }}</span>
+                <span class="src-state">备用 · 点击切换</span>
+                <span class="src-ms">{{ alt.latency }} ms</span>
+              </button>
+            </div>
+
             <button
-              v-for="(alt, i) in alternatives"
-              :key="i"
-              class="src"
-              @click="switchSource(i)"
+              v-if="alternatives.length"
+              class="v-alts-toggle"
+              :aria-expanded="altsOpen"
+              @click="altsOpen = !altsOpen"
             >
-              <span class="src-name">{{ alt.detail.siteName }}</span>
-              <span class="src-state">备用 · 点击切换</span>
-              <span class="src-ms">{{ alt.latency }} ms</span>
+              <ChevronUp v-if="altsOpen" class="size-4" />
+              <ChevronDown v-else class="size-4" />
+              {{ altsOpen ? '收起备用源' : '展开其余 ' + alternatives.length + ' 个备用源' }}
             </button>
 
             <p v-if="!alternatives.length" class="v-note">只有这一个源能用</p>
@@ -770,7 +786,8 @@ onBeforeUnmount(() => (immersive.value = false))
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(260px, 3fr);
   gap: 20px;
-  align-items: start;
+  /* 用 stretch 而不是 start：右栏要撑到和左栏一样高，播放源卡片才贴得住播放器下沿 */
+  align-items: stretch;
 }
 .v-main {
   display: flex;
@@ -937,6 +954,42 @@ onBeforeUnmount(() => (immersive.value = false))
   font-size: 12px;
   font-weight: 600;
   color: var(--color-text-muted);
+}
+
+/* 播放源卡片贴右栏底部，下沿与左栏播放器按钮行齐平（依赖 .v-grid 的 stretch） */
+.v-src {
+  margin-top: auto;
+}
+/* 抽屉是满高 fixed 容器，贴底只会让选集和播放源之间空出一大段 */
+.v-side.is-drawer .v-src {
+  margin-top: 0;
+}
+/* 展开的备用源在卡片内滚，不把右栏顶出去 */
+.v-alts {
+  max-height: 232px;
+  margin-top: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.v-alts-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-control);
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.v-alts-toggle:hover {
+  border-color: var(--primary-line);
+  color: var(--color-primary);
 }
 
 /* ---- 影院模式 ---- */
