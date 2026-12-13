@@ -1,24 +1,3 @@
-MoeBLog
-Copyright (c) 2026 KonoLLo
-
-本作品（仓库内全部源代码、配置文件、样式、脚本、文档与美术素材）采用
-Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International 许可协议。
-
-  署名（Author）：KonoLLo
-  来源（Source）：https://github.com/KonoLLo/MoeBLog
-  许可（License）：https://creativecommons.org/licenses/by-nc-nd/4.0/
-  变更（Changes）：本仓库内的文件由作者本人维护，未作第三方修改。
-
-这意味着：你可以查看、下载、阅读和学习本作品，也可以原样分享并署名；
-但不得用于任何商业用途，不得修改或改编，不得复用其中的代码到其他项目。
-
-本仓库依赖的第三方库、字体、图标与运行时（见 README 的「技术栈」与「致谢」）
-各自适用其自身的许可协议，不受本许可约束。
-
-以下为许可协议原文，未作任何修改。
-
-=======================================================================
-
 Attribution-NonCommercial-NoDerivatives 4.0 International
 
 =======================================================================

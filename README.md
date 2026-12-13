@@ -353,6 +353,14 @@ npm run dev:web   # 前端，http://127.0.0.1:5173，改代码自动刷新
 
 本仓库采用 **[CC BY-NC-ND 4.0](./LICENSE)**（署名-非商业性使用-禁止演绎 4.0 国际）许可。
 
+| 项目 | 内容 |
+| --- | --- |
+| 作品 | MoeBLog |
+| 作者 | KonoLLo |
+| 来源 | <https://github.com/KonoLLo/MoeBLog> |
+| 许可 | [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/) |
+| 变更 | 仓库内文件由作者本人维护，未作第三方修改 |
+
 | | |
 | --- | --- |
 | ✅ 可以 | 查看、下载、阅读、学习；原样分享并署名；写文章或做视频介绍本作品 |
