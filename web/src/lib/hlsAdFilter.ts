@@ -30,14 +30,43 @@ export interface AdFilterStat {
   原段数: number
   丢段数: number
   丢秒数: number
+  /** true 表示用的是后台自定义规则，秒数算不出来 */
+  自定义?: boolean
+}
+
+/**
+ * 后台自定义规则：访客浏览器里执行管理员填的一段 JS，约定它定义
+ * `function run(m3u8) { ...; return 处理后的字符串 }`。
+ * 抛错、没定义 run、返回值不像播放列表的，一律当没配，退回内置规则——
+ * 不能让一条写错的规则把整条流清空。
+ */
+function runCustom(code: string, m3u8: string): string | null {
+  if (!code || !code.trim()) return null
+  try {
+    const out = new Function('m3u8', code + '\nreturn typeof run === "function" ? run(m3u8) : null;')(m3u8) as unknown
+    return typeof out === 'string' && out.includes('#EXTM3U') ? out : null
+  } catch {
+    return null
+  }
 }
 
 /**
  * 改写播放列表。返回改后的文本；解析不出结构（不是媒体列表）时原样返回。
  * stat 带出丢了多少，调用方可以用来显示或打日志。
  */
-export function filterAdsFromM3U8(m3u8: string, stat?: AdFilterStat): string {
+export function filterAdsFromM3U8(m3u8: string, stat?: AdFilterStat, customCode?: string): string {
   if (!m3u8 || m3u8.indexOf('#EXTINF') < 0) return m3u8
+
+  const custom = runCustom(customCode || '', m3u8)
+  if (custom && stat) {
+    const before = (m3u8.match(/#EXTINF/g) || []).length
+    const after = (custom.match(/#EXTINF/g) || []).length
+    stat.原段数 = before
+    stat.丢段数 = Math.max(0, before - after)
+    stat.自定义 = true
+    return custom
+  }
+  if (custom) return custom
 
   const lines = m3u8.split(/\r?\n/)
   const blocks: Block[] = []
@@ -103,7 +132,7 @@ export function filterAdsFromM3U8(m3u8: string, stat?: AdFilterStat): string {
  * 生成带去广告的 hls.js loader 类。基类只能从动态 import 的 Hls 上拿，
  * 所以返回类型写 any——硬标 hls.js 的 Loader 会因为缺成员而编译不过。
  */
-export function createAdFilteringHlsLoader(HlsLib: any, onStat?: (s: AdFilterStat) => void): any {
+export function createAdFilteringHlsLoader(HlsLib: any, onStat?: (s: AdFilterStat) => void, getCode?: () => string): any {
   return class AdFilterHlsLoader extends HlsLib.DefaultConfig.loader {
     constructor(config: any) {
       super(config)
@@ -114,7 +143,7 @@ export function createAdFilteringHlsLoader(HlsLib: any, onStat?: (s: AdFilterSta
           callbacks.onSuccess = function (response: any, stats: any, ctx: any, net: any) {
             if (response.data && typeof response.data === 'string') {
               const s: AdFilterStat = { 原段数: 0, 丢段数: 0, 丢秒数: 0 }
-              response.data = filterAdsFromM3U8(response.data, s)
+              response.data = filterAdsFromM3U8(response.data, s, getCode?.())
               if (s.丢段数 && onStat) onStat(s)
             }
             return onSuccess(response, stats, ctx, net)

@@ -30,6 +30,11 @@ export interface SiteConfig {
   /** 一行一个 model3.json 地址；留空用 load.js 内置的 Diana / Ava */
   live2d_model?: string
   live2d_enabled?: string
+  /**
+   * 后台自定义 HLS 去广告规则：一段 JS，约定定义 `function run(m3u8) { return 改后的字符串 }`。
+   * 空串用内置规则；执行报错或返回值不像播放列表也退回内置规则。
+   */
+  ad_filter_code?: string
 }
 
 const config = ref<SiteConfig>({})

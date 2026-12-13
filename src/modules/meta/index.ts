@@ -48,7 +48,11 @@ meta.get('/cover-list', async (c) => {
   return c.json({ urls: urls.slice(0, 24) })
 })
 
-/** 前台要用的公开配置：站点信息、个人资料、音乐、看板娘。不含任何密钥。走 KV 缓存 10 分钟。 */
+/**
+ * 前台要用的公开配置：站点信息、个人资料、音乐、看板娘。不含任何密钥。走 KV 缓存 10 分钟。
+ * `ad_filter_code` 也在这里：那段 JS 本来就要在访客浏览器里执行，藏不住，
+ * 但它会随每个页面下发，后台填写时得控制在几 KB 内。
+ */
 meta.get('/site-config', async (c) => {
   const cfg = await cached<Record<string, string>>(c.env, 'site-config', 600, async () => {
     const { results } = await c.env.DB.prepare(
@@ -59,6 +63,7 @@ meta.get('/site-config', async (c) => {
                      'status_enable','status_current','status_text_online','status_text_energetic','status_text_emo',
                      'status_text_study','status_text_busy','status_text_dnd','status_text_sleep','status_text_away',
                      'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
+                     'ad_filter_code',
                      'social_qq','social_bilibili','social_github','social_twitter','social_email')`,
     ).all<{ key: string; value: string }>()
 

@@ -2,6 +2,7 @@ import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
+import { useSiteConfig } from '@/lib/siteConfig'
 
 export interface Episode {
   name: string
@@ -44,6 +45,7 @@ export function useVideoPlayer(opts: {
 }) {
   const mode = ref<'' | 'direct' | 'proxy'>('')
   const playerBox = ref<HTMLDivElement>()
+  const siteCfg = useSiteConfig()
 
   let art: any = null
   let hls: any = null
@@ -170,7 +172,16 @@ export function useVideoPlayer(opts: {
             const instance = new Hls({
               enableWorker: true,
               /** 广告是在 hls 解析播放列表之前摘掉的，直连和走代理两条路都覆盖 */
-              loader: createAdFilteringHlsLoader(Hls, (s) => toast('已跳过 ' + s.丢段数 + ' 段广告，约 ' + s.丢秒数 + ' 秒', 'ok')),
+              loader: createAdFilteringHlsLoader(
+                Hls,
+                (s) =>
+                  toast(
+                    s.自定义 ? '已按后台规则跳过 ' + s.丢段数 + ' 段' : '已跳过 ' + s.丢段数 + ' 段广告，约 ' + s.丢秒数 + ' 秒',
+                    'ok',
+                  ),
+                /** 取值用回调：后台改了不用重建 loader */
+                () => siteCfg.value.ad_filter_code || '',
+              ),
             })
             instance.loadSource(url)
             instance.attachMedia(video)

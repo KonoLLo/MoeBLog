@@ -57,6 +57,8 @@ const live2d = ref(true)
 const modelText = ref('')
 const statusOn = ref(true)
 const statusCur = ref('online')
+/** 自定义 HLS 去广告规则，留空用内置 */
+const adFilterCode = ref('')
 
 /** 只展开当前选中状态的文案框，跟前台显示保持一致 */
 const curStatus = computed(() => STATUSES.find((s) => s.v === statusCur.value) ?? STATUSES[0])
@@ -90,6 +92,7 @@ async function load() {
     modelText.value = cfg.live2d_model || ''
     statusOn.value = cfg.status_enable !== 'false'
     statusCur.value = cfg.status_current || 'online'
+    adFilterCode.value = cfg.ad_filter_code || ''
     coverText.value = (cover.urls || []).join('\n')
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
@@ -111,6 +114,7 @@ async function save() {
   values.status_enable = String(statusOn.value)
   values.status_current = statusCur.value
   values.cover_urls = JSON.stringify(urls)
+  values.ad_filter_code = adFilterCode.value.trim()
 
   try {
     await put('/api/blog/admin/config', { values })
@@ -304,6 +308,34 @@ onMounted(load)
             </span>
             <span v-if="modelPreview.length < 2" class="chip">只配了 1 个，换肤按钮不会出现</span>
           </div>
+        </div>
+      </section>
+
+      <section class="card p-5">
+        <h3 class="h-sec mb-4">播放去广告</h3>
+        <p class="mb-3 text-[12.5px] leading-relaxed text-faint">
+          内置规则已经在用：丢掉地址含广告关键字的分段，以及夹在断点之间、目录与正片不同且总时长不超过 90
+          秒的短块。填了这里就以你的代码为准，内置规则不再介入。
+        </p>
+
+        <div class="field">
+          <label>自定义规则（可选）</label>
+          <textarea
+            v-model="adFilterCode"
+            class="ta !min-h-[130px] font-mono text-[12.5px]"
+            placeholder="function run(m3u8) {
+  return m3u8.split('\n').filter(function (l) {
+    return !/xxx\.ts/.test(l)
+  }).join('\n')
+}"
+          ></textarea>
+          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+            要定义 <code>function run(m3u8)</code>，返回处理后的播放列表字符串。留空、执行报错、或者返回值不像播放列表，
+            都会自动退回内置规则，不会把流清空。
+          </p>
+          <p class="mt-1 text-[12px] leading-relaxed text-faint">
+            这段代码会随站点配置下发给每个访客，控制在几 KB 内；改完最迟一分钟生效。
+          </p>
         </div>
       </section>
     </template>
