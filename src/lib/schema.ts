@@ -53,6 +53,7 @@ const STATEMENTS: string[] = [
     protocol TEXT NOT NULL DEFAULT 'json',
     enabled INTEGER NOT NULL DEFAULT 1,
     timeout_ms INTEGER NOT NULL DEFAULT 3000,
+    sort_order INTEGER,
     last_checked_at INTEGER,
     last_latency_ms INTEGER,
     created_at INTEGER NOT NULL
@@ -86,6 +87,7 @@ const STATEMENTS: string[] = [
     script TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     image_mode TEXT NOT NULL DEFAULT 'direct',
+    sort_order INTEGER,
     last_checked_at INTEGER,
     last_latency_ms INTEGER,
     created_at INTEGER NOT NULL
@@ -97,6 +99,7 @@ const STATEMENTS: string[] = [
     source_url TEXT NOT NULL UNIQUE,
     rule_json TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER,
     last_checked_at INTEGER,
     last_latency_ms INTEGER,
     created_at INTEGER NOT NULL
@@ -208,6 +211,10 @@ let columnsReady = false
 const COLUMN_MIGRATIONS: string[] = [
   `ALTER TABLE comic_sources ADD COLUMN account TEXT`,
   `ALTER TABLE comic_sources ADD COLUMN password TEXT`,
+  // 后台要手动调源的先后；NULL 表示还没排过，查询时按 id 兜底
+  `ALTER TABLE comic_sources ADD COLUMN sort_order INTEGER`,
+  `ALTER TABLE book_sources ADD COLUMN sort_order INTEGER`,
+  `ALTER TABLE video_sites ADD COLUMN sort_order INTEGER`,
 ]
 
 async function ensureColumns(db: D1Database): Promise<void> {

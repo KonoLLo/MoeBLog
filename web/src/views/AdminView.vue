@@ -362,12 +362,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .adm-main {
   min-width: 0;
 }
+/* 窄屏只留顶部汉堡和抽屉：侧栏整块堆在内容上面会占掉一屏 */
+.adm-side {
+  display: none;
+}
 
 @media (min-width: 1024px) {
   .adm-body {
     grid-template-columns: 220px minmax(0, 1fr);
   }
   .adm-side {
+    display: block;
     position: sticky;
     top: 76px;
   }

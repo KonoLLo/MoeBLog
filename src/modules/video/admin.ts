@@ -25,8 +25,49 @@ export function adminRoutes() {
   admin.use('*', requireAdmin())
 
   admin.get('/sites', async (c) => {
-    const { results } = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites ORDER BY id`).all()
+    const { results } = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites ORDER BY COALESCE(sort_order, id), id`).all()
     return c.json({ sites: results ?? [] })
+  })
+
+  /** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
+  admin.put('/sites/order', async (c) => {
+    let body: { ids?: unknown }
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: '请求格式错误' }, 400)
+    }
+    const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
+    if (!ids.length) return c.json({ error: '没有可排序的采集站' }, 400)
+    if (ids.length > 100) return c.json({ error: '一次最多排 100 个' }, 400)
+
+    await c.env.DB.batch(
+      ids.map((id, i) => c.env.DB.prepare('UPDATE video_sites SET sort_order = ? WHERE id = ?').bind(i, id)),
+    )
+    return c.json({ ok: true })
+  })
+
+  /** 批量启用 / 停用 / 删除 */
+  admin.post('/sites/batch', async (c) => {
+    let body: { ids?: unknown; action?: unknown }
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: '请求格式错误' }, 400)
+    }
+    const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
+    const action = String(body.action ?? '')
+    if (!ids.length) return c.json({ error: '没有选中任何采集站' }, 400)
+    if (ids.length > 100) return c.json({ error: '一次最多操作 100 个' }, 400)
+    if (!['enable', 'disable', 'delete'].includes(action)) return c.json({ error: '操作不支持' }, 400)
+
+    const stmts = ids.map((id) =>
+      action === 'delete'
+        ? c.env.DB.prepare('DELETE FROM video_sites WHERE id = ?').bind(id)
+        : c.env.DB.prepare('UPDATE video_sites SET enabled = ? WHERE id = ?').bind(action === 'enable' ? 1 : 0, id),
+    )
+    await c.env.DB.batch(stmts)
+    return c.json({ ok: true, count: ids.length })
   })
 
   admin.post('/sites', async (c) => {

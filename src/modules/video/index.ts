@@ -75,7 +75,7 @@ function groupResults(items: VideoItem[]): GroupedVideo[] {
 video.get('/home', async (c) => {
   const payload = await cached(c.env, 'video-home', 600, async () => {
     const { results: rows } = await c.env.DB.prepare(
-      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT ${SITE_LIMIT}`,
+      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id LIMIT ${SITE_LIMIT}`,
     ).all<SiteRow>()
 
     const sites = rows ?? []
@@ -179,7 +179,7 @@ video.get('/search', async (c) => {
   // 采集站普遍要几秒才响应，结果缓存 5 分钟，重复搜同一个词不用再等一遍
   const payload = await cached(c.env, `video-search:${q}`, 300, async () => {
     const { results: rows } = await c.env.DB.prepare(
-      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id LIMIT ${SITE_LIMIT}`,
+      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id LIMIT ${SITE_LIMIT}`,
     ).all<SiteRow>()
 
     const sites = rows ?? []
@@ -272,7 +272,7 @@ video.get('/resolve', async (c) => {
 
 /** 启用的采集站（公开，只给名称，前端用来显示来源） */
 video.get('/sites', async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT id, name FROM video_sites WHERE enabled = 1 ORDER BY id').all()
+  const { results } = await c.env.DB.prepare('SELECT id, name FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id').all()
   return c.json({ sites: results ?? [] })
 })
 

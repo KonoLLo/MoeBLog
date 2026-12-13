@@ -8,7 +8,7 @@ const read = new Hono<{ Bindings: Bindings }>()
 /** 启用的书源：规则 JSON 一起给前端，前端负责解析 */
 read.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT id, name, source_url, rule_json FROM book_sources WHERE enabled = 1 ORDER BY id',
+    'SELECT id, name, source_url, rule_json FROM book_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id',
   ).all()
   return c.json({ sources: results ?? [] })
 })
@@ -40,9 +40,50 @@ admin.use('*', requireAdmin())
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT id, name, source_url, enabled, length(rule_json) AS rule_size, last_checked_at, last_latency_ms FROM book_sources ORDER BY id',
+    'SELECT id, name, source_url, enabled, length(rule_json) AS rule_size, last_checked_at, last_latency_ms FROM book_sources ORDER BY COALESCE(sort_order, id), id',
   ).all()
   return c.json({ sources: results ?? [] })
+})
+
+/** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
+admin.put('/sources/order', async (c) => {
+  let body: { ids?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+  const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
+  if (!ids.length) return c.json({ error: '没有可排序的书源' }, 400)
+  if (ids.length > 100) return c.json({ error: '一次最多排 100 个' }, 400)
+
+  await c.env.DB.batch(
+    ids.map((id, i) => c.env.DB.prepare('UPDATE book_sources SET sort_order = ? WHERE id = ?').bind(i, id)),
+  )
+  return c.json({ ok: true })
+})
+
+/** 批量启用 / 停用 / 删除 */
+admin.post('/sources/batch', async (c) => {
+  let body: { ids?: unknown; action?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+  const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
+  const action = String(body.action ?? '')
+  if (!ids.length) return c.json({ error: '没有选中任何书源' }, 400)
+  if (ids.length > 100) return c.json({ error: '一次最多操作 100 个' }, 400)
+  if (!['enable', 'disable', 'delete'].includes(action)) return c.json({ error: '操作不支持' }, 400)
+
+  const stmts = ids.map((id) =>
+    action === 'delete'
+      ? c.env.DB.prepare('DELETE FROM book_sources WHERE id = ?').bind(id)
+      : c.env.DB.prepare('UPDATE book_sources SET enabled = ? WHERE id = ?').bind(action === 'enable' ? 1 : 0, id),
+  )
+  await c.env.DB.batch(stmts)
+  return c.json({ ok: true, count: ids.length })
 })
 
 admin.get('/sources/:id', async (c) => {

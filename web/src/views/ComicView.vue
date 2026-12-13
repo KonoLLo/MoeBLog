@@ -149,6 +149,12 @@ interface CategoryPart {
 const catParts = ref<CategoryPart[]>([])
 const catSource = ref<LoadedSource | null>(null)
 const curCat = ref<CategoryItem | null>(null)
+
+/** 分类跟小说页一样平铺成一片；分组名不上屏，铺不下就只放前 40 个 */
+const CAT_LIMIT = 40
+const showAllCats = ref(false)
+const flatCats = computed(() => catParts.value.flatMap((p) => p.items))
+const shownCats = computed(() => (showAllCats.value ? flatCats.value : flatCats.value.slice(0, CAT_LIMIT)))
 const catItems = ref<(Comic & { sourceKey: string })[]>([])
 const loadingCat = ref(false)
 const catSection = ref<HTMLElement | null>(null)
@@ -668,26 +674,26 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- 分类：横向导航，大量分类不铺满整页 -->
-    <section v-if="catParts.length" ref="catSection" class="c-block scroll-mt-24">
-      <div class="c-block-head">
+    <!-- 分类：跟小说页同一套，平铺成一片，铺不下才展开 -->
+    <section v-if="catParts.length" ref="catSection" class="card scroll-mt-24 p-6">
+      <div class="mb-4 flex flex-wrap items-center gap-2">
         <h2 class="h-sec">分类</h2>
         <span v-if="catSource" class="chip">{{ catSource.name }}</span>
       </div>
 
-      <div v-for="p in catParts" :key="p.name" class="c-cat-part">
-        <div v-if="p.name" class="c-label">{{ p.name }}</div>
-        <div class="c-cats">
-          <button
-            v-for="it in p.items"
-            :key="it.label + '-' + it.param"
-            class="c-cat"
-            :class="{ on: curCat?.label === it.label && curCat?.param === it.param }"
-            @click="loadCategory(it)"
-          >
-            {{ it.label }}
-          </button>
-        </div>
+      <div class="flex flex-wrap gap-1.5">
+        <button
+          v-for="it in shownCats"
+          :key="it.label + '-' + it.param"
+          class="chip"
+          :class="{ on: curCat?.label === it.label && curCat?.param === it.param }"
+          @click="loadCategory(it)"
+        >
+          {{ it.label }}
+        </button>
+        <button v-if="!showAllCats && flatCats.length > CAT_LIMIT" class="chip" @click="showAllCats = true">
+          展开全部 {{ flatCats.length }} 个
+        </button>
       </div>
 
       <div v-if="loadingCat" class="c-grid mt-5">
@@ -1142,43 +1148,6 @@ onMounted(async () => {
   flex: none;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--color-primary);
-}
-
-/* 分类横向导航 */
-.c-cat-part + .c-cat-part {
-  margin-top: 10px;
-}
-.c-cats {
-  display: flex;
-  gap: 6px;
-  margin-top: 6px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  scrollbar-width: none;
-}
-.c-cats::-webkit-scrollbar {
-  display: none;
-}
-.c-cat {
-  flex: none;
-  height: 30px;
-  padding-inline: 12px;
-  border-radius: var(--radius-tag);
-  background: var(--color-surface-muted);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.c-cat:hover {
-  color: var(--color-text);
-}
-.c-cat.on {
-  background: var(--color-primary-soft);
   color: var(--color-primary);
 }
 

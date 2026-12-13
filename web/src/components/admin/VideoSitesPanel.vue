@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
 import { onMounted, ref } from 'vue'
-import { Download, Loader2, Plus, Trash2 } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Download, Loader2, Plus, Trash2 } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { useSourceOrder } from '@/lib/sourceOrder'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 const PROTOCOLS = [
@@ -56,6 +57,7 @@ async function load() {
     ])
     sites.value = s.sites
     rules.value = r.rules
+    pruneSelected()
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -63,6 +65,13 @@ async function load() {
     loading.value = false
   }
 }
+
+const { selected, allSelected, toggleSel, toggleAll, clearSel, pruneSelected, move, batch } = useSourceOrder(
+  sites,
+  VAPI + '/sites',
+  '采集站',
+  load,
+)
 
 async function addSite() {
   if (!name.value.trim() || !apiUrl.value.trim()) return toast('名称和接口地址都要填', 'err')
@@ -230,10 +239,25 @@ onMounted(load)
       </section>
 
       <section class="card mb-4 overflow-x-auto">
-        <h3 class="h-sec mb-3 px-5 pt-5">采集站列表</h3>
-        <table class="tbl">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-5 pt-5">
+          <h3 class="h-sec">采集站列表</h3>
+          <div v-if="selected.size" class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[12.5px] text-faint">已选 {{ selected.size }} 个</span>
+            <button class="btn btn-ghost btn-sm" @click="batch('enable')">启用</button>
+            <button class="btn btn-ghost btn-sm" @click="batch('disable')">停用</button>
+            <button class="btn btn-ghost btn-sm text-err" @click="batch('delete')">
+              <Trash2 class="size-3.5" />删除
+            </button>
+            <button class="btn btn-ghost btn-sm" @click="clearSel">取消选择</button>
+          </div>
+          <span v-else class="text-[12.5px] text-faint">{{ sites.length }} 个</span>
+        </div>
+        <table class="tbl mt-3">
           <thead>
             <tr>
+              <th class="w-12">
+                <input type="checkbox" class="adm-cb" :checked="allSelected" @change="toggleAll" />
+              </th>
               <th>名称</th>
               <th class="hidden md:table-cell">接口地址</th>
               <th>协议</th>
@@ -243,7 +267,10 @@ onMounted(load)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in sites" :key="s.id">
+            <tr v-for="(s, i) in sites" :key="s.id">
+              <td>
+                <input type="checkbox" class="adm-cb" :checked="selected.has(s.id)" @change="toggleSel(s.id)" />
+              </td>
               <td><b class="font-bold">{{ s.name }}</b></td>
               <td class="hidden max-w-[260px] truncate text-[13px] text-dim md:table-cell">{{ s.api_url }}</td>
               <td><span class="chip">{{ s.protocol === 'xml' ? 'XML' : 'JSON' }}</span></td>
@@ -256,7 +283,18 @@ onMounted(load)
                 <button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button>
               </td>
               <td>
-                <div class="flex gap-1">
+                <div class="flex flex-wrap gap-1">
+                  <button class="btn btn-ghost btn-sm" :disabled="i === 0" title="上移" @click="move(s, -1)">
+                    <ChevronUp class="size-3.5" />
+                  </button>
+                  <button
+                    class="btn btn-ghost btn-sm"
+                    :disabled="i === sites.length - 1"
+                    title="下移"
+                    @click="move(s, 1)"
+                  >
+                    <ChevronDown class="size-3.5" />
+                  </button>
                   <button class="btn btn-ghost btn-sm" :disabled="checking === s.id" @click="check(s)">
                     {{ checking === s.id ? '检测中…' : '检测' }}
                   </button>
@@ -267,7 +305,7 @@ onMounted(load)
               </td>
             </tr>
             <tr v-if="!sites.length">
-              <td colspan="6" class="empty">还没有采集站</td>
+              <td colspan="7" class="empty">还没有采集站</td>
             </tr>
           </tbody>
         </table>

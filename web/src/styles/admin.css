@@ -57,6 +57,15 @@
     background: color-mix(in oklch, var(--color-primary-soft) 45%, transparent);
   }
 
+  /* 表格里的选择框：原生控件只换主色和尺寸 */
+  .adm-cb {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+    accent-color: var(--color-primary);
+    vertical-align: middle;
+  }
+
   .field {
     display: flex;
     flex-direction: column;

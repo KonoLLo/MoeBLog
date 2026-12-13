@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
 import { onMounted, ref } from 'vue'
-import { Download, KeyRound, Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Download, KeyRound, Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { useSourceOrder } from '@/lib/sourceOrder'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 const IMAGE_MODES = [
@@ -61,6 +62,7 @@ async function load() {
   try {
     const r = await api<{ sources: ComicSourceRow[] }>(CAPI + '/sources')
     sources.value = r.sources
+    pruneSelected()
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -68,6 +70,13 @@ async function load() {
     loading.value = false
   }
 }
+
+const { selected, allSelected, toggleSel, toggleAll, clearSel, pruneSelected, move, batch } = useSourceOrder(
+  sources,
+  CAPI + '/sources',
+  '漫画源',
+  load,
+)
 
 async function readFile(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
@@ -238,13 +247,25 @@ onMounted(load)
       </section>
 
       <section class="card overflow-x-auto">
-        <div class="flex items-center justify-between px-5 pt-5">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-5 pt-5">
           <h3 class="h-sec">书源列表</h3>
-          <span class="text-[12.5px] text-faint">{{ sources.length }} 个</span>
+          <div v-if="selected.size" class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[12.5px] text-faint">已选 {{ selected.size }} 个</span>
+            <button class="btn btn-ghost btn-sm" @click="batch('enable')">启用</button>
+            <button class="btn btn-ghost btn-sm" @click="batch('disable')">停用</button>
+            <button class="btn btn-ghost btn-sm text-err" @click="batch('delete')">
+              <Trash2 class="size-3.5" />删除
+            </button>
+            <button class="btn btn-ghost btn-sm" @click="clearSel">取消选择</button>
+          </div>
+          <span v-else class="text-[12.5px] text-faint">{{ sources.length }} 个</span>
         </div>
         <table class="tbl mt-3">
           <thead>
             <tr>
+              <th class="w-12">
+                <input type="checkbox" class="adm-cb" :checked="allSelected" @change="toggleAll" />
+              </th>
               <th>名称</th>
               <th class="hidden md:table-cell">大小</th>
               <th>图片策略</th>
@@ -253,7 +274,10 @@ onMounted(load)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="s in sources" :key="s.id">
+            <tr v-for="(s, i) in sources" :key="s.id">
+              <td>
+                <input type="checkbox" class="adm-cb" :checked="selected.has(s.id)" @change="toggleSel(s.id)" />
+              </td>
               <td>
                 <b class="font-bold">{{ s.name }}</b>
                 <div class="text-[12px] text-faint">{{ s.source_key }}</div>
@@ -267,6 +291,17 @@ onMounted(load)
               <td><button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button></td>
               <td>
                 <div class="flex flex-wrap items-center gap-1">
+                  <button class="btn btn-ghost btn-sm" :disabled="i === 0" title="上移" @click="move(s, -1)">
+                    <ChevronUp class="size-3.5" />
+                  </button>
+                  <button
+                    class="btn btn-ghost btn-sm"
+                    :disabled="i === sources.length - 1"
+                    title="下移"
+                    @click="move(s, 1)"
+                  >
+                    <ChevronDown class="size-3.5" />
+                  </button>
                   <button class="btn btn-ghost btn-sm" @click="openLogin(s)">
                     <KeyRound class="size-3.5" />{{ s.account ? '已登录' : '登录' }}
                   </button>
@@ -277,7 +312,7 @@ onMounted(load)
               </td>
             </tr>
             <tr v-if="!sources.length">
-              <td colspan="5" class="empty">还没有书源</td>
+              <td colspan="6" class="empty">还没有书源</td>
             </tr>
           </tbody>
         </table>
