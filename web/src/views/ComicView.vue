@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowUp,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -52,6 +53,9 @@ const q = ref('')
 const booting = ref(true)
 const searching = ref(false)
 const err = ref('')
+
+/** 书源列表默认折叠：源多的时候铺满 chips 会把搜索区挤没 */
+const showSources = ref(false)
 
 const results = ref<(Comic & { sourceKey: string })[]>([])
 const searched = ref(false)
@@ -153,6 +157,8 @@ const curCat = ref<CategoryItem | null>(null)
 /** 分类跟小说页一样平铺成一片；分组名不上屏，铺不下就只放前 40 个 */
 const CAT_LIMIT = 40
 const showAllCats = ref(false)
+/** 分类块默认收起：铺满 chips 会把下面的内容挤下去，选完分类自动收起让结果顶上来 */
+const catOpen = ref(false)
 const flatCats = computed(() => catParts.value.flatMap((p) => p.items))
 const shownCats = computed(() => (showAllCats.value ? flatCats.value : flatCats.value.slice(0, CAT_LIMIT)))
 const catItems = ref<(Comic & { sourceKey: string })[]>([])
@@ -326,6 +332,7 @@ async function loadCategory(item: CategoryItem, page = 1) {
   const src = catSource.value
   if (!src || loadingCat.value) return
   curCat.value = item
+  catOpen.value = false
   loadingCat.value = true
   catItems.value = []
   if (page === 1) prevCatFirst.value = ''
@@ -626,10 +633,12 @@ onMounted(async () => {
 <template>
   <!-- ===== 发现页 ===== -->
   <div v-if="stage === 'home'" class="c-home">
-    <section class="c-tools">
-      <div class="c-tools-head">
-        <h1>漫画</h1>
-        <p>书源脚本在浏览器里执行，服务器只做网络转发。图片优先直连，被拦才走代理。</p>
+    <section class="card p-4 sm:p-6">
+      <div class="mb-3 sm:mb-4">
+        <h1 class="text-[19px] font-extrabold sm:text-[21px]">漫画</h1>
+        <p class="mt-1 hidden text-[13.5px] text-dim sm:block">
+          书源脚本在浏览器里执行，服务器只做网络转发。图片优先直连，被拦才走代理。
+        </p>
       </div>
 
       <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
@@ -637,20 +646,30 @@ onMounted(async () => {
       </div>
       <div v-else-if="!sources.length" class="empty">{{ err || '还没有可用的漫画源' }}</div>
 
-      <form v-else class="c-tools-form" @submit.prevent="search(1)">
-        <Search class="size-4 icon" />
-        <input v-model="q" class="inp !pl-9" placeholder="搜索漫画…" maxlength="40" />
+      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search(1)">
+        <input v-model="q" class="inp min-w-[200px] flex-1" placeholder="搜索漫画…" maxlength="40" />
         <SelectMenu v-model="srcKey" :options="sourceOptions" />
         <button class="btn" type="submit" :disabled="searching || !q.trim()">
           <Loader2 v-if="searching" class="size-4 animate-spin" />
+          <Search v-else class="size-4" />
           搜索
         </button>
       </form>
 
-      <div v-if="sources.length" class="c-sources">
-        <span class="c-label">已加载书源</span>
-        <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
-        <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
+      <div v-if="sources.length" class="mt-3.5">
+        <button
+          type="button"
+          class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
+          :aria-expanded="showSources"
+          @click="showSources = !showSources"
+        >
+          <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
+          已加载 {{ sources.length }} 个书源
+        </button>
+        <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
+          <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
+          <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
+        </div>
       </div>
     </section>
 
@@ -674,14 +693,19 @@ onMounted(async () => {
       </div>
     </section>
 
-    <!-- 分类：跟小说页同一套，平铺成一片，铺不下才展开 -->
+    <!-- 分类：跟小说页同一套，默认收起，点开才铺开 -->
     <section v-if="catParts.length" ref="catSection" class="card scroll-mt-24 p-6">
       <div class="mb-4 flex flex-wrap items-center gap-2">
         <h2 class="h-sec">分类</h2>
         <span v-if="catSource" class="chip">{{ catSource.name }}</span>
+        <span v-if="curCat && !catOpen" class="chip on">{{ curCat.label }}</span>
+        <button type="button" class="btn btn-ghost btn-sm ml-auto" @click="catOpen = !catOpen">
+          <ChevronDown class="size-4 transition-transform duration-200" :class="{ 'rotate-180': catOpen }" />
+          {{ catOpen ? '收起' : '展开分类' }}
+        </button>
       </div>
 
-      <div class="flex flex-wrap gap-1.5">
+      <div v-if="catOpen" class="flex flex-wrap gap-1.5">
         <button
           v-for="it in shownCats"
           :key="it.label + '-' + it.param"
@@ -1018,44 +1042,6 @@ onMounted(async () => {
   gap: 28px;
 }
 
-.c-tools {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.c-tools-head h1 {
-  font-size: clamp(22px, 2.4vw, 28px);
-  font-weight: 800;
-  letter-spacing: -0.01em;
-}
-.c-tools-head p {
-  margin-top: 4px;
-  font-size: 13.5px;
-  color: var(--color-text-muted);
-}
-.c-tools-form {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.c-tools-form .icon {
-  position: absolute;
-  left: 12px;
-  top: 50%;
-  margin-top: -8px;
-  color: var(--color-text-subtle);
-}
-.c-tools-form .inp {
-  min-width: 200px;
-  flex: 1;
-}
-.c-sources {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
 .c-label {
   font-size: 12px;
   font-weight: 700;

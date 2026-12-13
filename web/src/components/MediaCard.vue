@@ -60,7 +60,11 @@ watch(
 
 <style scoped>
 .mcard {
-  display: block;
+  /* button 的内容默认垂直居中：同行卡片被 flex 拉齐高度后，矮的那张封面会往下沉，
+     封面顶边就对不齐了。改成列向 flex 并贴顶，内容再高矮不一封面也在同一条线上 */
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
   width: 100%;
   cursor: pointer;
   transition: transform var(--dur-normal) var(--ease-out);
@@ -71,6 +75,7 @@ watch(
 
 .mcover {
   position: relative;
+  flex: none;
   aspect-ratio: 2 / 3;
   overflow: hidden;
   border-radius: var(--r);

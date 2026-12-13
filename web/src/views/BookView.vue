@@ -74,6 +74,8 @@ const searched = ref(false)
 /** 有的书源分类上千个，默认只铺开前 40 个 */
 const CAT_LIMIT = 40
 const showAllCats = ref(false)
+/** 分类块默认收起：铺满 chips 会把下面的内容挤下去，选完分类自动收起让结果顶上来 */
+const catOpen = ref(false)
 const shownCats = computed(() => (showAllCats.value ? categories.value : categories.value.slice(0, CAT_LIMIT)))
 
 /** 「阅读」书源不告诉我们总页数，翻页只能靠探：翻到空页就是到底了 */
@@ -407,6 +409,7 @@ function gotoSearchPage(page: number) {
 async function loadCategory(cat: ExploreCategory, page = 1) {
   if (loadingCat.value || !catSources.value.length) return
   curCat.value = cat.name
+  catOpen.value = false
   loadingCat.value = true
   if (page === 1) catItems.value = []
 
@@ -632,8 +635,13 @@ onMounted(() => {
       <div class="mb-4 flex flex-wrap items-center gap-2">
         <h2 class="h-sec">分类</h2>
         <span v-if="catSource" class="chip">{{ catSource.bookSourceName || catSource.name }}</span>
+        <span v-if="curCat && !catOpen" class="chip on">{{ curCat }}</span>
+        <button type="button" class="btn btn-ghost btn-sm ml-auto" @click="catOpen = !catOpen">
+          <ChevronDown class="size-4 transition-transform duration-200" :class="{ 'rotate-180': catOpen }" />
+          {{ catOpen ? '收起' : '展开分类' }}
+        </button>
       </div>
-      <div class="flex flex-wrap gap-1.5">
+      <div v-if="catOpen" class="flex flex-wrap gap-1.5">
         <button
           v-for="c in shownCats"
           :key="c.name"
