@@ -481,8 +481,24 @@ function readChapters(src: BookSource, doc: Document): Chapter[] {
 
 export async function toc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
   const list = await readToc(src, bookUrl)
-  // 有些站目录是「最新章在前」（kkbiquge 就是这样），不翻过来的话第一章排在几千章之后，没法顺序读
+  /**
+   * 站点给的目录顺序并不统一：同一个站在不同书上都能一个倒序一个正序，
+   * 靠一个 reverse 开关治不了。章节名里带序号的直接按序号排最稳；
+   * 认不出序号的源再退回 reverse 开关。
+   */
+  const numbered = list.filter((c) => CHAPTER_NO.test(c.name))
+  if (numbered.length >= list.length * 0.7) {
+    return list.slice().sort((a, b) => chapterNo(a.name) - chapterNo(b.name))
+  }
+
   return src.ruleToc?.reverse ? list.slice().reverse() : list
+}
+
+const CHAPTER_NO = /^\s*(?:第\s*([0-9]+)\s*章|([0-9]+))/
+const chapterNo = (name: string) => {
+  const m = name.match(CHAPTER_NO)
+  const n = Number(m?.[1] ?? m?.[2])
+  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER
 }
 
 async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
