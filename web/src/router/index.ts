@@ -118,3 +118,28 @@ router.afterEach((to) => {
   const title = to.meta.title
   document.title = title && title !== '首页' ? `${title} · MoeBLog` : 'MoeBLog'
 })
+
+/**
+ * 路由是懒加载的：点导航之后浏览器才去拉那个页面的 chunk 和 CSS。
+ * 跨洋到 Cloudflare 一趟就是几百毫秒，叠上 out-in 的切换动画，
+ * 表现就是「点了半天才进页面」。鼠标搭上导航项就先把 chunk 取回来，
+ * 点击时已经在内存里了。
+ */
+const preloading = new Set<string>()
+
+export function preloadRoute(path: string) {
+  if (preloading.has(path)) return
+  const rec = routes.find((r) => r.path === path)
+  const loader = typeof rec?.component === 'function' ? (rec.component as () => Promise<unknown>) : null
+  if (!loader) return
+  preloading.add(path)
+  // 预取失败不算事，点击时路由自己会再试一次
+  loader().catch(() => preloading.delete(path))
+}
+
+/** 首屏画完之后闲时补齐其余页面，别和首屏资源抢带宽 */
+export function preloadIdle() {
+  const run = () => routes.forEach((r) => r.path && preloadRoute(r.path))
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 4000 })
+  else setTimeout(run, 2500)
+}

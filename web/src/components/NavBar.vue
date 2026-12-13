@@ -14,6 +14,10 @@ import {
   LayoutGrid,
 } from 'lucide-vue-next'
 import { NAV, MORE } from '@/lib/nav'
+import { preloadRoute } from '@/router'
+
+/** 鼠标搭上导航就取那个页面的 chunk，比等点击后再下载快一整趟往返 */
+const preload = preloadRoute
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
 import PrefPanel from '@/components/PrefPanel.vue'
@@ -96,6 +100,7 @@ onBeforeUnmount(() => {
           :to="n.to"
           class="navitem"
           :class="{ on: route.path === n.to }"
+          @mouseenter="preload(n.to)"
         >
           <component :is="n.icon" class="size-4" />
           {{ n.label }}
@@ -200,6 +205,7 @@ onBeforeUnmount(() => {
             :key="n.to"
             class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-left text-[14px] font-medium transition-colors"
             :class="route.path === n.to ? 'bg-primary-soft text-primary' : 'text-dim hover:bg-surface-3'"
+            @pointerdown="preload(n.to)"
             @click="go(n.to)"
           >
             <component :is="n.icon" class="size-4 shrink-0" />

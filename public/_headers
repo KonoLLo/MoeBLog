@@ -1,3 +1,10 @@
 /gba-frame.html
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: credentialless
+
+# Vite 给 dist/assets 下每个文件都编进了内容 hash，内容一变文件名就变，
+# 所以永久缓存不会造成「改了看不到」。Cloudflare 静态资源默认发
+# max-age=0, must-revalidate，浏览器每次切页都要为每个 chunk 和 CSS 跑一趟
+# 协商请求（实测单个 470–820ms），这条把它消掉。
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

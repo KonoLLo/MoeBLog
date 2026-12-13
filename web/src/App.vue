@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
+import { preloadIdle } from '@/router'
 import NavBar from '@/components/NavBar.vue'
 import HeroBanner from '@/components/HeroBanner.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
@@ -52,6 +53,9 @@ watchEffect(() => {
 onBeforeUnmount(() => {
   document.body.classList.remove('is-reader', 'is-admin')
 })
+
+// 首屏之后闲时把其余页面的 chunk 补齐，用户点导航时就不用等下载
+onMounted(preloadIdle)
 </script>
 
 <template>
