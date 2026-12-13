@@ -124,7 +124,8 @@ onBeforeUnmount(() => {
     ></div>
 
     <!-- 三层波浪。后两层用自上而下的透明度渐变填充，边缘是渐隐的，不会出现硬边 -->
-    <div v-if="prefs.wave && !fullscreen" class="wave" aria-hidden="true">
+    <!-- 波浪只是效果层：横幅和全屏壁纸都画，位置贴各自容器的底边 -->
+    <div v-if="prefs.wave" class="wave" aria-hidden="true">
       <svg :ref="(el) => (waveEls[0] = el as SVGSVGElement)" viewBox="0 0 1440 200" preserveAspectRatio="none">
         <path
           d="M0,120 Q360,160 720,120 T1440,120 T2160,120 T2880,120 T3600,120 T4320,120 L4320,200 L0,200 Z"
@@ -238,12 +239,6 @@ onBeforeUnmount(() => {
   bottom: 0;
   width: 100%;
   height: 100%;
-}
-
-@media (max-width: 640px) {
-  .wave {
-    height: 84px;
-  }
 }
 
 /* 没配轮播图时的默认底：粉到蓝的柔和渐变，叠一层细网格 */
