@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { Loader2, RefreshCw, Save } from 'lucide-vue-next'
 import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import SelectMenu from '@/components/SelectMenu.vue'
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
@@ -11,8 +12,22 @@ const FIELDS = [
   { key: 'site_slogan', label: '一句话介绍', placeholder: '一个人的二次元小站' },
   { key: 'profile_name', label: '昵称', placeholder: 'KLein' },
   { key: 'profile_bio', label: '个性签名', placeholder: '沉默是金' },
+  { key: 'profile_url', label: '头像点击跳转', placeholder: '/about（站内路径或完整链接）' },
   { key: 'avatar_url', label: '头像地址', placeholder: 'https://…（留空用默认头像）' },
 ]
+
+/** 和侧栏个人卡的状态徽章一一对应，改这里要同步 SideProfile.vue 的 STATUSES */
+const STATUSES = [
+  { v: 'online', n: '在线中', key: 'status_text_online' },
+  { v: 'energetic', n: '元气满满', key: 'status_text_energetic' },
+  { v: 'emo', n: 'emo中', key: 'status_text_emo' },
+  { v: 'study', n: '学习中', key: 'status_text_study' },
+  { v: 'busy', n: '忙碌中', key: 'status_text_busy' },
+  { v: 'dnd', n: '请勿打扰', key: 'status_text_dnd' },
+  { v: 'sleep', n: '睡觉中', key: 'status_text_sleep' },
+  { v: 'away', n: '暂时离开', key: 'status_text_away' },
+]
+const STATUS_OPTIONS = STATUSES.map((s) => ({ value: s.v, label: s.n }))
 
 const SOCIALS = [
   { key: 'social_github', label: 'GitHub', placeholder: 'https://github.com/你的用户名' },
@@ -22,7 +37,13 @@ const SOCIALS = [
   { key: 'social_email', label: '邮箱', placeholder: 'mailto:you@example.com' },
 ]
 
-const ALL = [...FIELDS, ...SOCIALS]
+const HITOKOTO = [
+  { key: 'hitokoto_api', label: '一言接口', placeholder: '留空用 https://v1.hitokoto.cn/' },
+  { key: 'hitokoto_fallback_text', label: '获取失败文案', placeholder: '世界很大，开心第一。' },
+  { key: 'hitokoto_fallback_source', label: '获取失败来源', placeholder: 'KLein' },
+]
+
+const ALL = [...FIELDS, ...SOCIALS, ...STATUSES.map((s) => ({ key: s.key })), ...HITOKOTO]
 
 const form = reactive<Record<string, string>>({})
 const loading = ref(true)
@@ -33,12 +54,27 @@ const err = ref('')
 const coverText = ref('')
 const listUrl = ref('')
 const live2d = ref(true)
+const modelText = ref('')
+const statusOn = ref(true)
+const statusCur = ref('online')
+
+/** 只展开当前选中状态的文案框，跟前台显示保持一致 */
+const curStatus = computed(() => STATUSES.find((s) => s.v === statusCur.value) ?? STATUSES[0])
 
 const coverPreview = computed(() =>
   coverText.value
     .split('\n')
     .map((s) => s.trim())
     .filter((s) => /^https?:\/\//i.test(s)),
+)
+
+/** 和前台 parseModels 同一套口径：只认 http(s)，最多 8 个 */
+const modelPreview = computed(() =>
+  modelText.value
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\/.+/i.test(s))
+    .slice(0, 8),
 )
 
 async function load() {
@@ -51,6 +87,9 @@ async function load() {
     ])
     for (const f of ALL) form[f.key] = cfg[f.key] ?? ''
     live2d.value = cfg.live2d_enabled !== 'false'
+    modelText.value = cfg.live2d_model || ''
+    statusOn.value = cfg.status_enable !== 'false'
+    statusCur.value = cfg.status_current || 'online'
     coverText.value = (cover.urls || []).join('\n')
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
@@ -67,6 +106,11 @@ async function save() {
       await put('/api/blog/admin/config/' + f.key, { value: form[f.key] ?? '' })
     }
     await put('/api/blog/admin/config/live2d_enabled', { value: String(live2d.value) })
+    // 只存过滤后的地址，脏行不会写进库
+    await put('/api/blog/admin/config/live2d_model', { value: modelPreview.value.join('\n') })
+    modelText.value = modelPreview.value.join('\n')
+    await put('/api/blog/admin/config/status_enable', { value: String(statusOn.value) })
+    await put('/api/blog/admin/config/status_current', { value: statusCur.value })
 
     // 头图只认 http(s) 地址，其余当没填
     const urls = coverPreview.value
@@ -149,6 +193,45 @@ onMounted(load)
       </section>
 
       <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">在线状态</h3>
+        <div class="kv">
+          <span>显示状态徽章</span>
+          <button class="sw" :class="{ on: statusOn }" @click="statusOn = !statusOn"><i></i></button>
+        </div>
+        <template v-if="statusOn">
+          <div class="field mt-4">
+            <label>当前状态</label>
+            <SelectMenu v-model="statusCur" block :options="STATUS_OPTIONS" />
+          </div>
+          <div class="field">
+            <label>{{ curStatus.n }}的文案</label>
+            <input
+              v-model="form[curStatus.key]"
+              class="inp"
+              :placeholder="curStatus.n"
+              maxlength="10"
+            />
+          </div>
+        </template>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          徽章显示在侧栏昵称右侧，鼠标悬停能看到文案。登录后台后在侧栏直接点徽章也能切换。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">一言</h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div v-for="f in HITOKOTO" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" maxlength="300" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          接口不通或超时就用「获取失败文案」顶上，侧栏不会出现空白块。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">首页头图</h3>
         <div class="field">
           <label>图片地址，一行一个</label>
@@ -203,8 +286,26 @@ onMounted(load)
           <button class="sw" :class="{ on: live2d }" @click="live2d = !live2d"><i></i></button>
         </div>
         <p class="mt-2 text-[12px] leading-relaxed text-faint">
-          关掉后前台不再加载 Live2D 模型，移动端建议关。
+          关掉后前台不再加载 Live2D 的脚本和模型，移动端建议关。
         </p>
+
+        <div v-if="live2d" class="field mt-4">
+          <label>看板娘模型，一行一个 model3.json 地址</label>
+          <textarea
+            v-model="modelText"
+            class="ta !min-h-[110px]"
+            placeholder="https://你的存储/live2d/Diana/Diana.model3.json&#10;https://你的存储/live2d/Ava/Ava.model3.json"
+          ></textarea>
+          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+            留空则用看板娘脚本里内置的模型。填多个时，点模型旁的换肤按钮可以轮流切。
+          </p>
+          <div v-if="modelPreview.length" class="mt-2 flex flex-wrap gap-1.5">
+            <span v-for="(u, i) in modelPreview" :key="i" class="chip" :title="u">
+              {{ u.replace(/^https?:\/\//, '').slice(0, 42) }}
+            </span>
+            <span v-if="modelPreview.length < 2" class="chip">只配了 1 个，换肤按钮不会出现</span>
+          </div>
+        </div>
       </section>
     </template>
   </div>

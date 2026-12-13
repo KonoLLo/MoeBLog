@@ -1,5 +1,7 @@
 <script setup lang="ts">
-defineProps<{ src?: string }>()
+/** square：侧栏个人卡用的是方形圆角封面，关于页仍是圆形 */
+const props = defineProps<{ src?: string; square?: boolean }>()
+const shape = () => (props.square ? 'rounded-[14px]' : 'rounded-full')
 </script>
 
 <template>
@@ -7,11 +9,11 @@ defineProps<{ src?: string }>()
   <img
     v-if="src"
     :src="src"
-    class="rounded-full object-cover ring-2 ring-primary-line shadow-1"
+    :class="[shape(), 'object-cover ring-2 ring-primary-line shadow-1']"
     alt=""
     referrerpolicy="no-referrer"
   />
-  <svg v-else viewBox="0 0 200 200" class="rounded-full ring-2 ring-primary-line shadow-1" aria-hidden="true">
+  <svg v-else viewBox="0 0 200 200" :class="[shape(), 'ring-2 ring-primary-line shadow-1']" aria-hidden="true">
     <rect width="200" height="200" fill="#ffdce8" />
     <circle cx="100" cy="100" r="120" fill="#ffe9f1" />
     <ellipse cx="100" cy="112" rx="74" ry="78" fill="#8b5a4b" />

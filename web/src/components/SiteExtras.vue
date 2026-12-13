@@ -1,29 +1,102 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import { loadSiteConfig } from '@/lib/siteConfig'
 
-/** 看板娘容器由 pio.js 自己创建，出现得比挂载晚，所以等一会儿再找 */
-function hidePio() {
-  let tries = 0
-  const timer = setInterval(() => {
-    const pio = document.getElementById('pio')
-    if (pio) {
-      pio.style.display = 'none'
-      clearInterval(timer)
-    } else if (++tries > 20) {
-      clearInterval(timer)
+/**
+ * 看板娘（pio）的按需加载。
+ * 依赖顺序是写死的：补间 → cubism 核 → pixi → cubism4 → 皮肤 → 适配层 → 初始化脚本，
+ * 乱序会让 Paul_Pio 拿不到构造函数，所以逐个 await 而不是并行注入。
+ */
+const BASE = 'https://dom.hidekk.cn/live2d/'
+const ASSETS: { kind: 'css' | 'js'; file: string }[] = [
+  { kind: 'css', file: 'pio.css' },
+  { kind: 'js', file: 'TweenLite.js' },
+  { kind: 'js', file: 'live2dcubismcore.min.js' },
+  { kind: 'js', file: 'pixi.min.js' },
+  { kind: 'js', file: 'cubism4.min.js' },
+  { kind: 'js', file: 'pio.js' },
+  { kind: 'js', file: 'pio_sdk4.js' },
+  { kind: 'js', file: 'load.js' },
+]
+
+/** 单页应用切路由不会重新执行 index.html，这里保证整站只注入一次 */
+let booted = false
+
+function inject(a: { kind: 'css' | 'js'; file: string }) {
+  return new Promise<void>((resolve, reject) => {
+    const url = BASE + a.file
+    if (a.kind === 'css') {
+      const el = document.createElement('link')
+      el.rel = 'stylesheet'
+      el.href = url
+      el.onload = () => resolve()
+      el.onerror = () => reject(new Error(url))
+      document.head.appendChild(el)
+      return
     }
-  }, 300)
+    const el = document.createElement('script')
+    el.src = url
+    el.onload = () => resolve()
+    el.onerror = () => reject(new Error(url))
+    document.body.appendChild(el)
+  })
+}
+
+/** 只吃 http(s) 的 model3.json，其余当没填 */
+function parseModels(raw?: string) {
+  return (raw || '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\/.+/i.test(s))
+    .slice(0, 8)
 }
 
 onMounted(async () => {
+  if (booted) return
+  const cfg = await loadSiteConfig()
+  // 读不到配置时 cfg 是空对象，按「默认开」处理；只有显式 false 才不加载
+  if (cfg.live2d_enabled === 'false') return
+  booted = true
+
   try {
-    const res = await fetch('/api/site-config')
-    if (!res.ok) return
-    const cfg = (await res.json()) as Record<string, string>
-    if (cfg.live2d_enabled === 'false') hidePio()
+    for (const a of ASSETS) await inject(a)
   } catch {
-    // 读不到配置就保持默认，不影响页面
+    // CDN 不通就别把后续脚本链下去，页面其余部分不受影响
+    return
   }
+
+  const w = window as unknown as Record<string, unknown>
+
+  /**
+   * 两个脚本都挂在「页面自身的启动时机」上，我们注入得太晚，两者都得自己补一次：
+   * - pio_sdk4.js 在 DOMContentLoaded 里建 .pio-container + PIXI app
+   * - load.js 用 window.onload = 加载圣·嘉然 触发挂载
+   * 容器没建就 new Paul_Pio() 会 appendChild 到 null 直接抛错。
+   */
+  const initPixi = w['_pio_initialize_pixi']
+  if (typeof initPixi === 'function' && !document.querySelector('.pio-container')) {
+    ;(initPixi as () => void)()
+  }
+
+  // load.js 刚把挂载挂到 onload 上。这里摘掉，改由下面手动跑一次，避免 load 事件稍后又挂第二遍
+  w.onload = null
+
+  /**
+   * load.js 的 `const initConfig` 是经典脚本顶层绑定，不挂 window，只能走间接 eval
+   * 在全局作用域里改它的 model 数组。不改时完全沿用脚本内置的 Diana / Ava。
+   */
+  const models = parseModels(cfg.live2d_model)
+  if (models.length) {
+    w.__pioModels = models
+    try {
+      ;(0, eval)('typeof initConfig !== "undefined" && (initConfig.model = window.__pioModels)')
+    } catch {
+      // 远端脚本改了变量名就退回内置模型，不让看板娘整块消失
+    }
+  }
+
+  const start = w['加载圣·嘉然']
+  if (typeof start === 'function') (start as () => void)()
 })
 </script>
 

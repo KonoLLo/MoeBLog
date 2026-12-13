@@ -1,263 +1,621 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import {
+  Captions,
+  CaptionsOff,
+  ListMusic,
+  Loader2,
+  Music,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+} from 'lucide-vue-next'
+import { api } from '@/lib/api'
 
-const box = ref<HTMLElement>()
+/**
+ * 侧栏音乐卡：照抄 Ethereal 的 firefly 播放器写法——自己拉 Meting 接口、
+ * 自己放 <audio>、自己解析 LRC，不引 APlayer。
+ * 好处是皮肤完全由本项目的 token 控制，不用和第三方深层选择器抢权重。
+ */
+
+interface Song {
+  name: string
+  artist: string
+  url: string
+  pic: string
+  lrc: string
+}
+interface LrcLine {
+  time: number
+  text: string
+}
+
+const DEFAULT_API = 'https://api.i-meto.com/meting/api?server=:server&type=:type&id=:id&r=:r'
+const MODES = ['list', 'one', 'random'] as const
+type Mode = (typeof MODES)[number]
+const MODE_LABEL: Record<Mode, string> = { list: '列表循环', one: '单曲循环', random: '随机播放' }
+
 const configured = ref(true)
+const loading = ref(false)
+const errText = ref('')
+const autoplay = ref(false)
 
-function loadScript(src: string) {
-  return new Promise<void>((resolve, reject) => {
-    const s = document.createElement('script')
-    s.src = src
-    s.onload = () => resolve()
-    s.onerror = () => reject(new Error('脚本加载失败'))
-    document.body.appendChild(s)
-  })
+const songName = ref('音乐')
+const songArtist = ref('未播放')
+const cover = ref('')
+const coverShown = ref(false)
+const cur = ref(0)
+const dur = ref(0)
+const playing = ref(false)
+const mode = ref<Mode>('list')
+const vol = ref(0.7)
+const muted = ref(false)
+const list = ref<Song[]>([])
+const lrc = ref<LrcLine[]>([])
+const lrcIdx = ref(-1)
+const drawer = ref<'' | 'lrc' | 'list'>('')
+
+const audio = ref<HTMLAudioElement>()
+const lrcBox = ref<HTMLElement>()
+
+const progress = computed(() => (dur.value > 0 ? cur.value / dur.value : 0))
+const volPct = computed(() => (muted.value ? 0 : vol.value * 100))
+const curText = computed(() => fmt(cur.value))
+const durText = computed(() => fmt(dur.value))
+/** 进度条滑块只在 hover 时弹出，位置跟着进度走 */
+const thumbStyle = computed(() => ({ left: progress.value * 100 + '%', transform: 'translateX(-50%)' }))
+
+function fmt(s: number) {
+  if (!s || Number.isNaN(s)) return '0:00'
+  const m = Math.floor(s / 60)
+  const r = Math.floor(s % 60)
+  return m + ':' + (r < 10 ? '0' : '') + r
+}
+
+/** 同一行可能有多个时间标签，逐个展开成独立行 */
+function parseLrc(raw: string): LrcLine[] {
+  if (!raw) return []
+  const out: LrcLine[] = []
+  const re = /\[(\d{2}):(\d{2})\.(\d{2,3})\]/g
+  for (const line of raw.split('\n')) {
+    const marks = [...line.matchAll(re)]
+    if (!marks.length) continue
+    const text = line.replace(re, '').trim()
+    if (!text) continue
+    for (const mk of marks) {
+      const ms = Number.parseInt(mk[3], 10)
+      out.push({
+        time: Number.parseInt(mk[1], 10) * 60 + Number.parseInt(mk[2], 10) + ms / (mk[3].length === 3 ? 1000 : 100),
+        text,
+      })
+    }
+  }
+  return out.sort((a, b) => a.time - b.time)
+}
+
+const ok = (u: unknown) => typeof u === 'string' && u.length > 0
+
+async function fetchPlaylist(cfg: Record<string, string>) {
+  const tpl = cfg.music_api || DEFAULT_API
+  const url = tpl
+    .replace(':server', encodeURIComponent(cfg.music_server || 'netease'))
+    .replace(':type', encodeURIComponent(cfg.music_type || 'playlist'))
+    .replace(':id', encodeURIComponent(cfg.music_id || ''))
+    .replace(':r', String(Math.random()))
+  const res = await fetch(url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now())
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  const data = await res.json()
+  if (!Array.isArray(data)) return []
+  return data
+    .map((x: any) => ({
+      name: x.title || x.name || 'Unknown',
+      artist: x.author || x.artist || 'Unknown',
+      url: x.url,
+      pic: x.pic || x.cover || '',
+      lrc: x.lrc || '',
+    }))
+    .filter((x: Song) => ok(x.url))
+}
+
+async function loadLrc(s: Song) {
+  lrc.value = []
+  lrcIdx.value = -1
+  if (!ok(s.lrc)) return
+  // 接口偶尔直接回传歌词正文，偶尔回传一个 .lrc 地址，两种都吃
+  const isUrl = /^(https?:)?\/\//.test(s.lrc) || s.lrc.startsWith('/') || /\.(lrc|txt)(\?|#|$)/i.test(s.lrc)
+  if (!isUrl) {
+    lrc.value = parseLrc(s.lrc)
+    return
+  }
+  try {
+    const res = await fetch(s.lrc)
+    lrc.value = parseLrc(await res.text())
+  } catch {
+    lrc.value = []
+  }
+}
+
+/** 歌词行居中：滚动位置按当前行算，用户手动滚过就先让位 3 秒 */
+let userScrolling = false
+let scrollTimer = 0
+function markLrc(t: number) {
+  let lo = 0
+  let hi = lrc.value.length - 1
+  let hit = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (lrc.value[mid].time <= t) {
+      hit = mid
+      lo = mid + 1
+    } else hi = mid - 1
+  }
+  if (hit === lrcIdx.value) return
+  lrcIdx.value = hit
+  if (hit < 0 || userScrolling || !lrcBox.value) return
+  const el = lrcBox.value.querySelector<HTMLElement>(`[data-i="${hit}"]`)
+  if (el) {
+    lrcBox.value.scrollTo({
+      top: el.offsetTop - lrcBox.value.clientHeight / 2 + el.offsetHeight / 2,
+      behavior: 'smooth',
+    })
+  }
+}
+
+function show(idx: number, autoplay: boolean) {
+  const s = list.value[idx]
+  if (!s) return
+  cur.value = idx
+  songName.value = s.name
+  songArtist.value = s.artist
+  cover.value = ok(s.pic) ? s.pic : ''
+  coverShown.value = false
+  if (audio.value) {
+    audio.value.src = s.url
+    if (autoplay) audio.value.play().catch(() => (playing.value = false))
+  }
+  loadLrc(s)
+}
+
+/** 有些条目地址是空的，往后顺延最多 5 个 */
+function play(idx: number, autoplay = true, tries = 0) {
+  if (idx < 0 || idx >= list.value.length) return
+  if (!ok(list.value[idx].url) && tries < 5) {
+    play((idx + 1) % list.value.length, autoplay, tries + 1)
+    return
+  }
+  show(idx, autoplay)
+}
+
+function next(fromEnd: boolean) {
+  if (!list.value.length) return
+  if (mode.value === 'one' && fromEnd && audio.value) {
+    audio.value.currentTime = 0
+    audio.value.play()
+    return
+  }
+  const i =
+    mode.value === 'random'
+      ? Math.floor(Math.random() * list.value.length)
+      : (cur.value + 1) % list.value.length
+  play(i)
+}
+
+function prev() {
+  if (!list.value.length) return
+  const i =
+    mode.value === 'random'
+      ? Math.floor(Math.random() * list.value.length)
+      : (cur.value - 1 + list.value.length) % list.value.length
+  play(i)
+}
+
+function toggle() {
+  const a = audio.value
+  if (!a) return
+  if (a.paused) {
+    a.play()
+      .then(() => (playing.value = true))
+      .catch(() => (playing.value = false))
+  } else {
+    a.pause()
+    playing.value = false
+  }
+}
+
+function pickSong(i: number) {
+  if (i === cur.value && !audio.value?.paused) toggle()
+  else play(i)
+}
+
+function cycleMode() {
+  mode.value = MODES[(MODES.indexOf(mode.value) + 1) % MODES.length]
+}
+
+function setVol(ratio: number) {
+  vol.value = Math.max(0, Math.min(1, ratio))
+  muted.value = false
+  if (audio.value) {
+    audio.value.volume = vol.value
+    audio.value.muted = false
+  }
+}
+
+function setProgress(ratio: number) {
+  const a = audio.value
+  if (a?.duration) a.currentTime = Math.max(0, Math.min(1, ratio)) * a.duration
+}
+
+function onBarClick(e: MouseEvent, el: HTMLElement, apply: (r: number) => void) {
+  const r = el.getBoundingClientRect()
+  apply((e.clientX - r.left) / r.width)
+}
+
+function onVolKey(e: KeyboardEvent) {
+  let v = vol.value
+  if (e.key === 'ArrowRight' || e.key === 'ArrowUp') v += 0.05
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') v -= 0.05
+  else if (e.key === 'Home') v = 0
+  else if (e.key === 'End') v = 1
+  else return
+  e.preventDefault()
+  setVol(v)
+}
+
+function onProgKey(e: KeyboardEvent) {
+  const a = audio.value
+  if (!a?.duration) return
+  let r = a.currentTime / a.duration
+  if (e.key === 'ArrowRight' || e.key === 'ArrowUp') r += 0.05
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') r -= 0.05
+  else if (e.key === 'Home') r = 0
+  else if (e.key === 'End') r = 1
+  else return
+  e.preventDefault()
+  setProgress(r)
+}
+
+function toggleDrawer(which: 'lrc' | 'list') {
+  drawer.value = drawer.value === which ? '' : which
+}
+
+/** 访客手动翻歌词时暂停自动跟随，3 秒没动再回到当前行 */
+function holdScroll() {
+  userScrolling = true
+  window.clearTimeout(scrollTimer)
+  scrollTimer = window.setTimeout(() => (userScrolling = false), 3000)
+}
+
+function onTimeUpdate() {
+  const a = audio.value
+  if (!a || Number.isNaN(a.duration)) return
+  cur.value = a.currentTime
+  dur.value = a.duration
+  if (lrc.value.length) markLrc(a.currentTime)
 }
 
 onMounted(async () => {
   let cfg: Record<string, string> = {}
   try {
-    const res = await fetch('/api/site-config')
-    if (res.ok) cfg = await res.json()
+    cfg = await api<Record<string, string>>('/api/site-config')
   } catch {
     return
   }
-
   if (!cfg.music_id) {
     configured.value = false
     return
   }
 
+  autoplay.value = cfg.music_autoplay === 'true'
+  mode.value = (MODES as readonly string[]).includes(cfg.music_play_mode || '')
+    ? (cfg.music_play_mode as Mode)
+    : 'list'
+  const v = Number.parseFloat(cfg.music_volume || '0.7')
+  vol.value = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.7
+
+  loading.value = true
   try {
-    const css = document.createElement('link')
-    css.rel = 'stylesheet'
-    css.href = 'https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.css'
-    document.head.appendChild(css)
-
-    await loadScript('https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.js')
-    await loadScript('https://cdn.jsdelivr.net/npm/meting@2.0.1/dist/Meting.min.js')
-
-    const el = document.createElement('meting-js')
-    el.setAttribute('server', cfg.music_server || 'netease')
-    el.setAttribute('type', cfg.music_type || 'playlist')
-    el.setAttribute('id', cfg.music_id)
-    // 不用 fixed：fixed 会变成贴底的浮动条，这里要嵌在侧栏卡片里
-    el.setAttribute('fixed', 'false')
-    el.setAttribute('autoplay', cfg.music_autoplay === 'true' ? 'true' : 'false')
-    box.value?.appendChild(el)
+    list.value = await fetchPlaylist(cfg)
+    if (!list.value.length) {
+      errText.value = '暂无歌曲'
+      return
+    }
+    if (audio.value) {
+      audio.value.volume = vol.value
+      audio.value.muted = muted.value
+    }
+    play(mode.value === 'random' ? Math.floor(Math.random() * list.value.length) : 0, autoplay.value)
   } catch {
-    // CDN 不通就静默失败，不影响页面
+    errText.value = '音乐加载失败'
+  } finally {
+    loading.value = false
   }
 })
 </script>
 
 <template>
-  <section class="card music-card">
-    <h2 class="h-sec mb-3">音乐</h2>
-    <div ref="box" class="min-h-[60px]"></div>
-    <p v-if="!configured" class="text-[13px] leading-relaxed text-faint">
-      还没有配置歌单。在后台「音乐」里填歌单 ID，播放器就会出现在这里。
-    </p>
+  <section class="card pb-4">
+    <h2 class="h-sec ml-2 mr-3 mt-4">音乐</h2>
+
+    <div v-if="!configured" class="px-2.5">
+      <p class="px-1 text-[13px] leading-relaxed text-faint">
+        还没有配置歌单。在后台「音乐」里填歌单 ID，播放器就会出现在这里。
+      </p>
+    </div>
+
+    <div v-else class="relative px-2.5">
+      <div class="mb-2 flex items-center gap-2 px-1">
+        <!-- 封面：播放时整圈转，没图时留一枚主色音符打底 -->
+        <div
+          class="relative z-10 flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-primary-soft shadow-2"
+          :class="{ spinning: playing }"
+        >
+          <Music v-if="!coverShown" class="absolute size-6 text-primary opacity-40" aria-hidden="true" />
+          <img
+            v-if="cover"
+            :src="cover"
+            alt=""
+            referrerpolicy="no-referrer"
+            class="relative z-10 h-full w-full object-cover"
+            :class="coverShown ? 'opacity-100' : 'opacity-0'"
+            @load="coverShown = true"
+          />
+        </div>
+
+        <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div class="flex items-center justify-between gap-2 overflow-hidden">
+            <h3 class="min-w-0 flex-1 truncate text-[15px] font-bold leading-tight text-text" :title="songName">
+              {{ errText || songName }}
+            </h3>
+            <button
+              class="shrink-0 p-0.5 pr-2 text-faint transition-colors hover:text-primary active:scale-95"
+              type="button"
+              title="歌词"
+              aria-label="歌词"
+              @click="toggleDrawer('lrc')"
+            >
+              <Captions v-if="drawer === 'lrc'" class="size-5 text-primary" />
+              <CaptionsOff v-else class="size-5" />
+            </button>
+          </div>
+
+          <div class="min-w-0 overflow-hidden">
+            <p class="truncate text-xs font-medium text-dim" :title="songArtist">{{ songArtist }}</p>
+          </div>
+
+          <div class="flex h-5 items-center gap-3 text-faint">
+            <div class="flex h-full shrink-0 items-center gap-1 font-mono text-[10px]" aria-live="polite">
+              <span>{{ curText }}</span><span class="opacity-50">/</span><span>{{ durText }}</span>
+            </div>
+            <div class="ml-auto flex h-full items-center gap-1">
+              <button
+                class="flex items-center rounded-[6px] p-0.5 transition-colors hover:text-primary"
+                type="button"
+                :title="muted ? '取消静音' : '音量'"
+                aria-label="音量"
+                @click="muted = !muted"
+              >
+                <VolumeX v-if="muted || vol === 0" class="size-[18px]" />
+                <Volume2 v-else class="size-[18px]" />
+              </button>
+              <div class="flex w-16 items-center">
+                <div
+                  class="bar relative ml-1 h-1 w-16 cursor-pointer rounded-full bg-[var(--color-border)]"
+                  role="slider"
+                  aria-label="音量"
+                  :aria-valuenow="Math.round(volPct)"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  tabindex="0"
+                  @click="onBarClick($event, $el, setVol)"
+                  @keydown="onVolKey"
+                >
+                  <div
+                    class="absolute left-0 top-0 h-full rounded-full bg-primary"
+                    :style="{ width: volPct + '%' }"
+                  ></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-1">
+        <div
+          class="bar group relative mb-2 mt-2 h-1 w-full cursor-pointer touch-none rounded-full bg-[var(--color-surface-strong)]"
+          role="slider"
+          aria-label="播放进度"
+          :aria-valuenow="Math.round(progress * 100)"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          tabindex="0"
+          @click="onBarClick($event, $el, setProgress)"
+          @keydown="onProgKey"
+        >
+          <div
+            class="absolute left-0 top-0 h-full origin-left rounded-full bg-primary transition-transform duration-100"
+            :style="{ transform: 'scaleX(' + progress + ')' }"
+          ></div>
+          <div
+            class="absolute top-1/2 size-3 rounded-full bg-primary opacity-0 shadow-1 ring-2 ring-white transition-opacity duration-200 group-hover:opacity-100"
+            :style="thumbStyle"
+          ></div>
+        </div>
+      </div>
+
+      <div class="flex select-none items-center justify-between px-1">
+        <button
+          class="p-2 text-faint transition-colors hover:text-primary active:scale-95"
+          type="button"
+          :title="'播放模式：' + MODE_LABEL[mode]"
+          aria-label="播放模式"
+          @click="cycleMode"
+        >
+          <Repeat v-if="mode === 'list'" class="size-5" />
+          <Repeat1 v-else-if="mode === 'one'" class="size-5 text-primary" />
+          <Shuffle v-else class="size-5 text-primary" />
+        </button>
+        <button
+          class="p-2 text-dim transition-colors hover:text-primary active:scale-95"
+          type="button"
+          title="上一首"
+          aria-label="上一首"
+          @click="prev"
+        >
+          <SkipBack class="size-7" />
+        </button>
+        <button
+          class="flex size-12 items-center justify-center rounded-full transition-all duration-300 active:scale-95"
+          :class="playing ? 'bg-primary text-on-primary' : 'bg-[var(--color-surface-muted)] text-primary'"
+          type="button"
+          :title="playing ? '暂停' : '播放'"
+          :aria-label="playing ? '暂停' : '播放'"
+          @click="toggle"
+        >
+          <Pause v-if="playing" class="size-7" />
+          <Play v-else class="ml-0.5 size-7" />
+        </button>
+        <button
+          class="p-2 text-dim transition-colors hover:text-primary active:scale-95"
+          type="button"
+          title="下一首"
+          aria-label="下一首"
+          @click="next(false)"
+        >
+          <SkipForward class="size-7" />
+        </button>
+        <button
+          class="p-2 text-faint transition-colors hover:text-primary active:scale-95"
+          type="button"
+          title="播放列表"
+          aria-label="播放列表"
+          @click="toggleDrawer('list')"
+        >
+          <ListMusic class="size-5" />
+        </button>
+      </div>
+
+      <!-- 抽屉用 grid-rows 0fr→1fr 展开，高度自适应不用写死。
+           这里走内联 style：Tailwind 的 grid-rows-[1fr] 在本项目分层下压不住默认值 -->
+      <div
+        class="grid transition-all duration-300 ease-out"
+        :style="{ gridTemplateRows: drawer === 'lrc' ? '1fr' : '0fr', opacity: drawer === 'lrc' ? 1 : 0 }"
+      >
+        <div class="min-h-0 overflow-hidden">
+          <div class="mx-1 mt-2 border-t border-line pt-2">
+            <div
+              ref="lrcBox"
+              class="lrc-box relative flex h-48 flex-col items-center gap-2 overflow-y-auto scroll-smooth p-4 py-10 text-center"
+              role="listbox"
+              aria-label="歌词"
+              @wheel="holdScroll"
+              @touchstart="holdScroll"
+            >
+              <div v-if="!lrc.length" class="py-10 text-sm text-faint">暂无歌词</div>
+              <div
+                v-for="(l, i) in lrc"
+                :key="i"
+                :data-i="i"
+                role="option"
+                class="cursor-pointer py-1 text-sm transition-all duration-300 hover:text-primary"
+                :class="i === lrcIdx ? 'text-[15px] font-bold text-primary' : 'text-faint'"
+                @click="audio && (audio.currentTime = l.time)"
+              >
+                {{ l.text }}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        class="grid transition-all duration-300 ease-out"
+        :style="{ gridTemplateRows: drawer === 'list' ? '1fr' : '0fr', opacity: drawer === 'list' ? 1 : 0 }"
+      >
+        <div class="min-h-0 overflow-hidden">
+          <div class="mx-1 mt-2 border-t border-line pt-2">
+            <div class="lrc-box flex max-h-48 flex-col gap-1 overflow-y-auto pb-1 pr-1" role="listbox" aria-label="播放列表">
+              <div v-if="!list.length" class="py-6 text-center text-sm text-faint">暂无歌曲</div>
+              <button
+                v-for="(s, i) in list"
+                :key="i"
+                type="button"
+                class="group flex w-full cursor-pointer items-center gap-3 rounded-[10px] p-2 text-left transition-colors hover:bg-[var(--color-surface-muted)]"
+                :class="{ 'bg-[var(--color-surface-muted)]': i === cur }"
+                @click="pickSong(i)"
+              >
+                <span class="relative size-8 shrink-0 overflow-hidden rounded-[8px] bg-[var(--color-surface-strong)]">
+                  <img
+                    v-if="s.pic"
+                    :src="s.pic"
+                    :alt="s.name"
+                    loading="lazy"
+                    referrerpolicy="no-referrer"
+                    class="h-full w-full object-cover"
+                  />
+                  <Music v-else class="absolute inset-0 m-auto size-4 text-primary opacity-40" />
+                </span>
+                <span class="min-w-0 flex-1">
+                  <span
+                    class="block truncate text-xs font-bold transition-colors"
+                    :class="i === cur ? 'text-primary' : 'text-dim group-hover:text-primary'"
+                    >{{ s.name }}</span
+                  >
+                  <span class="block truncate text-[10px] text-faint">{{ s.artist }}</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-if="loading"
+        class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-[14px] bg-[color-mix(in_oklch,var(--color-surface)_70%,transparent)] backdrop-blur-[2px]"
+        aria-busy="true"
+      >
+        <Loader2 class="size-8 animate-spin text-primary" />
+      </div>
+
+      <audio ref="audio" preload="metadata" crossorigin="anonymous" @timeupdate="onTimeUpdate" @ended="next(true)" />
+    </div>
   </section>
 </template>
 
 <style scoped>
-.music-card {
-  padding: 18px 16px;
+/* 封面旋转：Web Animations 太绕，直接 CSS 挂播放态 */
+.spinning img {
+  animation: disc 10s linear infinite;
+}
+@keyframes disc {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-/* APlayer 自带皮肤是灰底 + 投影 + 浅蓝进度条，整套换成站点的卡片语言：
-   卡片自己提供底色和圆角，播放器内部只留文字、进度条和列表。
-   它默认样式的选择器很深（进度条到 .aplayer .aplayer-info .aplayer-controller .aplayer-bar-wrap .aplayer-bar），
-   同等写法压不住，所以这里一律用 !important。 */
-.music-card :deep(.aplayer) {
-  margin: 0 !important;
-  min-width: 0;
-  width: 100% !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  border-radius: 0 !important;
-  font-family: inherit;
-  color: var(--color-text);
-}
-.music-card :deep(.aplayer-body) {
-  padding: 0 !important;
-  align-items: flex-start;
+.bar:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
 }
 
-/* 封面：圆角方块，播放键换成主色圆钮 */
-.music-card :deep(.aplayer-pic) {
-  width: 72px !important;
-  height: 72px !important;
-  flex: none;
-  border-radius: var(--r-s) !important;
-  overflow: hidden;
-  background-color: var(--color-surface-strong) !important;
+.lrc-box {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-primary) transparent;
 }
-.music-card :deep(.aplayer-pic .aplayer-button) {
-  width: 34px !important;
-  height: 34px !important;
-  margin: -17px 0 0 -17px;
-  border-radius: 999px !important;
-  background: color-mix(in oklch, var(--color-primary) 92%, transparent) !important;
-  box-shadow: var(--sh-2) !important;
-  opacity: 1;
-  transition: transform var(--dur-fast) var(--ease-out);
+.lrc-box::-webkit-scrollbar {
+  width: 4px;
 }
-.music-card :deep(.aplayer-pic .aplayer-button:hover) {
-  transform: scale(1.08);
+.lrc-box::-webkit-scrollbar-track {
+  background: transparent;
 }
-.music-card :deep(.aplayer-pic .aplayer-button svg) {
-  width: 16px;
-  height: 16px;
-}
-.music-card :deep(.aplayer-pic .aplayer-button path) {
-  fill: #fff !important;
-}
-
-.music-card :deep(.aplayer-info) {
-  margin-left: 14px;
-  padding: 2px 0 0;
-  min-width: 0;
-}
-.music-card :deep(.aplayer-music) {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.music-card :deep(.aplayer-title) {
-  font-size: 14.5px !important;
-  font-weight: 700;
-  color: var(--color-text) !important;
-}
-.music-card :deep(.aplayer-author) {
-  font-size: 12.5px !important;
-  color: var(--color-text-muted) !important;
-}
-.music-card :deep(.aplayer-lrc) {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-}
-
-/* 进度条：细轨道 + 主色已播 + 白边圆滑块 */
-.music-card :deep(.aplayer-bar-wrap) {
-  padding: 10px 0 4px !important;
-  margin: 0 !important;
-}
-.music-card :deep(.aplayer-bar) {
-  height: 4px !important;
+.lrc-box::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: var(--color-border) !important;
-}
-.music-card :deep(.aplayer-loaded) {
-  height: 4px !important;
-  background: var(--color-border-strong) !important;
-}
-.music-card :deep(.aplayer-played) {
-  height: 4px !important;
-  background: var(--color-primary) !important;
-}
-.music-card :deep(.aplayer-thumb) {
-  width: 12px !important;
-  height: 12px !important;
-  margin-top: -4px !important;
-  margin-right: -6px !important;
-  border: 2px solid var(--color-surface);
-  border-radius: 999px;
-  background: var(--color-primary) !important;
-  box-shadow: var(--sh-1);
-}
-
-.music-card :deep(.aplayer-time) {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: auto !important;
-  padding-left: 0 !important;
-  font-size: 12px !important;
-  color: var(--color-text-subtle) !important;
-  font-variant-numeric: tabular-nums;
-}
-.music-card :deep(.aplayer-time-inner) {
-  display: flex;
-  gap: 6px;
-}
-.music-card :deep(.aplayer-icon) {
-  width: 16px;
-  height: 16px;
-  color: var(--color-text-muted);
-  transition: color var(--dur-fast) var(--ease-out);
-}
-.music-card :deep(.aplayer-icon:hover) {
-  color: var(--color-primary);
-}
-.music-card :deep(.aplayer-icon svg),
-.music-card :deep(.aplayer-icon path) {
-  fill: currentColor !important;
-}
-.music-card :deep(.aplayer-volume-bar-wrap) {
-  margin: 0 2px;
-}
-.music-card :deep(.aplayer-volume-bar) {
-  height: 4px !important;
-  border-radius: 999px;
-  background: var(--color-border) !important;
-}
-.music-card :deep(.aplayer-volume) {
-  background: var(--color-primary) !important;
-  border-radius: 999px;
-}
-
-/* 歌曲列表：去掉灰底和分隔线，当前项用主色淡底 */
-.music-card :deep(.aplayer-list) {
-  margin-top: 12px;
-  max-height: 232px !important;
-  border-top: 1px solid var(--color-border);
-  background: transparent !important;
-}
-.music-card :deep(.aplayer-list::-webkit-scrollbar) {
-  width: 6px;
-}
-.music-card :deep(.aplayer-list::-webkit-scrollbar-thumb) {
-  border-radius: 999px;
-  background: var(--color-border-strong);
-}
-.music-card :deep(.aplayer-list ol) {
-  padding: 6px 0 0;
-}
-.music-card :deep(.aplayer-list li) {
-  height: 34px !important;
-  padding: 0 8px !important;
-  border: 0 !important;
-  border-radius: var(--r-s);
-  font-size: 13.5px;
-  line-height: 34px;
-  color: var(--color-text-muted) !important;
-  transition: background var(--dur-fast) var(--ease-out);
-}
-.music-card :deep(.aplayer-list li:hover) {
-  background: color-mix(in oklch, var(--color-primary-soft) 60%, transparent);
-}
-.music-card :deep(.aplayer-list li.aplayer-list-light) {
-  background: color-mix(in oklch, var(--color-primary-soft) 60%, transparent);
-  color: var(--color-primary) !important;
-}
-.music-card :deep(.aplayer-list-cur) {
-  width: 3px !important;
-  height: 18px !important;
-  margin-top: 8px;
-  border-radius: 999px;
-  background: var(--color-primary) !important;
-}
-.music-card :deep(.aplayer-list-index) {
-  width: 22px;
-  color: var(--color-text-subtle);
-}
-.music-card :deep(.aplayer-list-title) {
-  color: inherit !important;
-}
-.music-card :deep(.aplayer-list-author) {
-  color: var(--color-text-subtle) !important;
+  background: var(--color-primary);
 }
 </style>

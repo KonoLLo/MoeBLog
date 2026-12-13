@@ -20,27 +20,37 @@ const TYPES = [
   { v: 'artist', n: '歌手' },
 ]
 
+const MODES = [
+  { v: 'list', n: '列表循环' },
+  { v: 'one', n: '单曲循环' },
+  { v: 'random', n: '随机播放' },
+]
+
 const SERVER_OPTIONS = SERVERS.map((s) => ({ value: s.v, label: s.n }))
 const TYPE_OPTIONS = TYPES.map((t) => ({ value: t.v, label: t.n }))
+const MODE_OPTIONS = MODES.map((m) => ({ value: m.v, label: m.n }))
 
 const server = ref('netease')
 const type = ref('playlist')
 const musicId = ref('')
 const fixed = ref(true)
 const autoplay = ref(false)
+const playMode = ref('list')
+const volume = ref('0.7')
+const musicApi = ref('')
 
 const loading = ref(true)
 const err = ref('')
 const saving = ref(false)
 
 const snippet = computed(
-  () => `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.css">
-<script src="https://cdn.jsdelivr.net/npm/aplayer@1.10.1/dist/APlayer.min.js"><\/script>
-<script src="https://cdn.jsdelivr.net/npm/meting@2.0.1/dist/Meting.min.js"><\/script>
+  () => `GET https://api.i-meto.com/meting/api
+    ?server=${server.value}
+    &type=${type.value}
+    &id=${musicId.value || '你的歌单 ID'}
+    &r=<随机数>
 
-<meting-js server="${server.value}" type="${type.value}"
-  id="${musicId.value || '你的歌单 ID'}" fixed="true" autoplay="false">
-</meting-js>`,
+返回 [{ title, author, url, pic, lrc }]，侧栏播放器直接吃这个结构。`,
 )
 
 async function load() {
@@ -53,6 +63,9 @@ async function load() {
     musicId.value = cfg.music_id || ''
     fixed.value = cfg.music_fixed !== 'false'
     autoplay.value = cfg.music_autoplay === 'true'
+    playMode.value = MODES.some((m) => m.v === cfg.music_play_mode) ? cfg.music_play_mode : 'list'
+    volume.value = cfg.music_volume || '0.7'
+    musicApi.value = cfg.music_api || ''
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -63,12 +76,16 @@ async function load() {
 
 async function save() {
   saving.value = true
+  const vol = Math.max(0, Math.min(1, Number.parseFloat(volume.value) || 0.7))
   const items: [string, string][] = [
     ['music_server', server.value],
     ['music_type', type.value],
     ['music_id', musicId.value.trim()],
     ['music_fixed', String(fixed.value)],
     ['music_autoplay', String(autoplay.value)],
+    ['music_play_mode', playMode.value],
+    ['music_volume', String(vol)],
+    ['music_api', musicApi.value.trim()],
   ]
   try {
     for (const [k, v] of items) {
@@ -90,7 +107,7 @@ onMounted(load)
     <div class="adm-head">
       <div>
         <h2>音乐</h2>
-        <p>通过 meting-js 接入网易云、QQ 音乐等歌单，填歌单 ID 即可</p>
+        <p>填歌单 ID，侧栏播放器自己取列表和歌词，不引第三方皮肤</p>
       </div>
       <div class="adm-tools">
         <button class="btn btn-sm" :disabled="saving" @click="save">
@@ -125,18 +142,37 @@ onMounted(load)
           <input v-model="musicId" class="inp" placeholder="填你的歌单 ID" />
         </div>
 
-        <div class="kv"><span>固定在底部</span><button class="sw" :class="{ on: fixed }" @click="fixed = !fixed"><i></i></button></div>
         <div class="kv"><span>自动播放</span><button class="sw" :class="{ on: autoplay }" @click="autoplay = !autoplay"><i></i></button></div>
+        <div class="kv"><span>固定在底部</span><button class="sw" :class="{ on: fixed }" @click="fixed = !fixed"><i></i></button></div>
+        <p class="mt-2 text-[12px] leading-relaxed text-faint">
+          「固定在底部」是旧 APlayer 形态的开关，现在的侧栏播放器不读它，留着只为兼容你之前的配置。
+        </p>
+
+        <div class="field mt-4">
+          <label>播放模式</label>
+          <SelectMenu v-model="playMode" block :options="MODE_OPTIONS" />
+        </div>
+
+        <div class="field">
+          <label>默认音量（0–1）</label>
+          <input v-model="volume" class="inp" type="number" min="0" max="1" step="0.1" placeholder="0.7" />
+        </div>
+
+        <div class="field">
+          <label>自定义 Meting 接口</label>
+          <input v-model="musicApi" class="inp" placeholder="留空用内置接口，可含 :server :type :id :r 占位符" />
+        </div>
       </section>
 
       <section class="card p-5">
-        <h3 class="h-sec mb-3">接入方式</h3>
+        <h3 class="h-sec mb-3">数据来源</h3>
         <p class="mb-3 text-[12.5px] leading-relaxed text-faint">
-          配置保存后由页面外壳统一注入，不用每页手写。下面这段是它实际注入的内容。
+          侧栏播放器是站内自己实现的，不用第三方皮肤。它按下面的方式取歌单：
         </p>
         <div class="codebox">{{ snippet }}</div>
         <p class="mt-3 border-t border-line pt-3 text-[12px] leading-relaxed text-faint">
-          播放器在浏览器里跑，音频从音乐平台直连，不消耗本站请求额度，本站也不存任何音频文件。平台改接口时升级 meting 版本即可。
+          请求由访客浏览器直接发出，音频从音乐平台直连，不消耗本站请求额度，本站也不存任何音频文件。
+          内置接口不可用时，在上方「自定义 Meting 接口」换成自己的 Meting 服务地址。
         </p>
       </section>
     </div>
