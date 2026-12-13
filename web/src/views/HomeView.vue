@@ -114,18 +114,10 @@ onMounted(load)
   column-gap: 28px;
   align-items: start;
 }
-.side {
-  position: sticky;
-  top: 84px;
-  /* 侧栏内容再长也留得住滚动位置，不会出现「吸住就滚不动」 */
-  max-height: calc(100dvh - 104px);
-  overflow-y: auto;
-  /* 侧栏只在自己的高度里滚，滚动条不显示，免得一进首页就看到一条白边 */
-  scrollbar-width: none;
-}
-.side::-webkit-scrollbar {
-  display: none;
-}
+/* 侧栏不做成滚动容器、也不吸顶。
+   参考站的 #sidebar 就是一列普通内容跟着页面一起滚，所以它压根没有
+   「侧栏滚动条」这个东西。我们原来是 sticky + max-height 把音乐卡裁掉，
+   再补一根悬浮条当线索——两层补丁都不如把容器本身去掉。 */
 
 @media (max-width: 1180px) {
   .home {
@@ -139,8 +131,14 @@ onMounted(load)
     row-gap: 20px;
   }
   .side {
-    position: static;
-    max-height: none;
+    /* 手机上文章排第一屏，侧栏挪到文章流后面。
+       参考站就是这么做的：它 DOM 里 main 在 sidebar 之前，
+       桌面再用 col-start/row-start 把侧栏拉回左列。
+       我们 DOM 顺序是侧栏在前，所以这里用 order 换。 */
+    order: 2;
+  }
+  .home > main {
+    order: 1;
   }
 }
 

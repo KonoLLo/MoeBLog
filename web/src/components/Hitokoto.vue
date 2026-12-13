@@ -81,14 +81,14 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="card pb-4">
-    <h2 class="h-sec ml-2 mr-3 mt-4">一言</h2>
+  <section class="card card-soft pb-4">
+    <h2 class="h-side">一言</h2>
     <div class="px-2.5">
-      <div class="hk" :class="{ 'is-loading': loading }">
+      <div class="hk px-3" :class="{ 'is-loading': loading }">
         <div class="hk-row">
           <p class="hk-text">{{ text }}</p>
           <button class="hk-refresh" type="button" title="换一句" :disabled="loading" @click="refresh">
-            <RefreshCw class="size-[15px]" :class="{ spinning: loading }" />
+            <RefreshCw class="size-[15px]" :stroke-width="2.4" :class="{ spinning: loading }" />
           </button>
         </div>
         <div v-if="from" class="hk-author-row">

@@ -1063,7 +1063,7 @@ onMounted(async () => {
         <h2 class="h-sec">章节目录</h2>
         <span class="text-[12.5px] text-faint">{{ episodes.length }} 话</span>
       </div>
-      <div v-if="episodes.length" class="c-eps">
+      <div v-if="episodes.length" v-oscroll class="c-eps">
         <button
           v-for="(e, i) in episodes"
           :key="i"
@@ -1338,7 +1338,6 @@ onMounted(async () => {
   gap: 8px;
   max-height: 420px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 @media (min-width: 640px) {
   .c-eps {

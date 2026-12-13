@@ -80,7 +80,7 @@ onBeforeUnmount(() => {
   <!-- 左右内边距和最大宽度跟主内容容器（.page）用同一套，导航条与内容左右边界才对得齐 -->
   <header class="fixed inset-x-0 top-0 z-50 px-[clamp(16px,3vw,36px)] pt-3 pointer-events-none">
     <nav
-      class="mx-auto flex h-13 max-w-[var(--content-width)] items-center gap-1 rounded-[var(--r-l)] border border-line bg-surface/85 px-2.5 backdrop-blur-md pointer-events-auto"
+      class="mx-auto flex h-13 max-w-[var(--content-width)] items-center gap-1 float px-2.5 pointer-events-auto"
     >
       <!-- 品牌 -->
       <RouterLink to="/" class="flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1 group">
@@ -116,7 +116,7 @@ onBeforeUnmount(() => {
           <Transition name="pop">
             <div
               v-if="moreOpen"
-              class="absolute left-1/2 top-[calc(100%+10px)] w-[300px] -translate-x-1/2 rounded-lg border border-line bg-surface/92 p-2 shadow-3 backdrop-blur-xl"
+              class="absolute left-1/2 top-[calc(100%+10px)] w-[300px] -translate-x-1/2 float p-2"
             >
               <div class="grid grid-cols-2 gap-1">
                 <RouterLink
@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
     <Transition name="pop">
       <div
         v-if="mobileOpen"
-        class="mt-2 rounded-lg border border-line bg-surface/94 p-3 shadow-3 backdrop-blur-xl pointer-events-auto lg:hidden"
+        class="mt-2 float p-3 pointer-events-auto lg:hidden"
       >
         <form class="flex items-center gap-2 h-10 rounded-[var(--r-s)] border border-line bg-surface-2 px-3.5" @submit.prevent="submitSearch">
           <Search class="size-4 shrink-0 text-faint" />

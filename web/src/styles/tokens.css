@@ -17,24 +17,32 @@
   /* ---- 表面层级 ----
      页面底色照 Ethereal 的 --page-bg: oklch(0.95 0.01 hue)。原来是 98.2%，
      白卡压在近白底上只差 1.8 个亮度点，卡片轮廓根本看不出来；
-     它的差值是 5 个点，这才是"卡片浮起来"的来源。卡片本身保持纯白。 */
+     它的差值是 5 个点，这才是"卡片浮起来"的来源。卡片本身保持纯白。
+     二级面／分隔线同样照抄它线上生效的 --btn-regular-bg / --line-divider，
+     2026-12-13 已用 https://www.hidekk.cn 的 Layout.*.css 逐字核过。
+     边框用 rgba 而不是 oklch：它的分隔线在深浅两侧都是纯中性半透明，
+     带色相的边框在 95% 底色上几乎读不出来，卡片边缘就发糊。 */
   --bg: oklch(95% 0.01 var(--hue));
   --surface: oklch(100% 0 0);
-  --surface-2: oklch(97.2% 0.008 var(--hue));
-  --surface-3: oklch(95.5% 0.012 var(--hue));
-  --line: oklch(92% 0.012 var(--hue));
-  --line-2: oklch(88% 0.018 var(--hue));
+  --surface-2: oklch(95% 0.025 var(--hue));
+  --surface-3: oklch(90% 0.05 var(--hue));
+  --line: rgba(0, 0, 0, 0.08);
+  --line-2: rgba(0, 0, 0, 0.1);
 
-  /* ---- 文字 ---- */
-  --text: oklch(32% 0.035 var(--hue));
-  --dim: oklch(52% 0.035 var(--hue));
-  --faint: oklch(66% 0.025 var(--hue));
+  /* ---- 文字 ----
+     --text 照 --deep-text oklch(0.25 0.02)；原来 32% 太浅，正文对比度不够。
+     --dim／--faint 它没有同名 token（正文次要文字走 Tailwind neutral 灰阶），
+     所以亮度取它的 --btn-content 55% 和 neutral-400 70.8%，彩度压到 .05／.03：
+     直接抄 .12 在 345 色相上会让次要文字整片发粉，读起来像链接。 */
+  --text: oklch(25% 0.02 var(--hue));
+  --dim: oklch(55% 0.05 var(--hue));
+  --faint: oklch(68% 0.03 var(--hue));
 
-  /* ---- 主色：低饱和樱粉，不铺大面积 ---- */
-  --primary: oklch(68% 0.11 var(--hue));
-  --primary-deep: oklch(58% 0.13 var(--hue));
-  --primary-soft: oklch(95.5% 0.03 var(--hue));
-  --primary-line: oklch(88% 0.06 var(--hue));
+  /* ---- 主色：照 Ethereal 的 --primary oklch(0.7 0.14)，比原来的 .11 更实 ---- */
+  --primary: oklch(70% 0.14 var(--hue));
+  --primary-deep: oklch(60% 0.1 var(--hue));
+  --primary-soft: oklch(95% 0.025 var(--hue));
+  --primary-line: oklch(93% 0.04 var(--hue));
   --on-primary: oklch(99% 0.005 var(--hue));
 
   /* ---- 辅色：主色相 -130° 的天空蓝 ---- */
@@ -131,22 +139,26 @@
 
 html[data-theme="dark"] {
   /* 照 Ethereal 暗色：--page-bg oklch(0.16 0.014) / --card-bg oklch(0.23 0.015)，
-     差 7 个点亮度。我们原来是 21% 对 25.5%，只差 4.5，暗色下同样发平 */
+     差 7 个点亮度。我们原来是 21% 对 25.5%，只差 4.5，暗色下同样发平。
+     二级面／边框同样照抄它的 --btn-regular-bg(0.33 0.035)、
+     --btn-regular-bg-hover(0.38 0.04)、--line-divider rgba(255,255,255,.08) */
   --bg: oklch(16% 0.014 var(--hue));
   --surface: oklch(23% 0.015 var(--hue));
-  --surface-2: oklch(29.5% 0.035 var(--hue));
-  --surface-3: oklch(33.5% 0.038 var(--hue));
-  --line: oklch(33% 0.035 var(--hue));
-  --line-2: oklch(39% 0.04 var(--hue));
+  --surface-2: oklch(33% 0.035 var(--hue));
+  --surface-3: oklch(38% 0.04 var(--hue));
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.1);
 
-  --text: oklch(95% 0.012 var(--hue));
-  --dim: oklch(76% 0.03 var(--hue));
+  /* 正文照 --deep-text oklch(0.85 0.02)：原来 95% 在近黑底上过曝，
+     大段白字刺眼，它这档才是暗色正文的对比度 */
+  --text: oklch(85% 0.02 var(--hue));
+  --dim: oklch(75% 0.05 var(--hue));
   --faint: oklch(64% 0.03 var(--hue));
 
-  --primary: oklch(78% 0.1 var(--hue));
-  --primary-deep: oklch(84% 0.08 var(--hue));
-  --primary-soft: oklch(30% 0.045 var(--hue));
-  --primary-line: oklch(40% 0.06 var(--hue));
+  --primary: oklch(75% 0.14 var(--hue));
+  --primary-deep: oklch(82% 0.14 var(--hue));
+  --primary-soft: oklch(33% 0.035 var(--hue));
+  --primary-line: oklch(40% 0.08 var(--hue));
   --on-primary: oklch(22% 0.03 var(--hue));
 
   --accent: oklch(80% 0.09 calc(var(--hue) - 130));

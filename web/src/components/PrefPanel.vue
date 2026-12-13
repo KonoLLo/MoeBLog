@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { Grid3x3, ImageOff, Layers, LayoutList, Maximize2, PictureInPicture2, RotateCcw, X } from 'lucide-vue-next'
+import { ImageOff, Layers, Maximize2, PictureInPicture2, RotateCcw, X } from 'lucide-vue-next'
 import { prefs, resetPrefs, HUE_PRESETS, type Wallpaper } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
 
@@ -34,7 +34,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   <Transition name="pop">
     <div
       v-if="ui.pref"
-      class="pref-panel absolute right-0 top-[calc(100%+12px)] z-50 w-[320px] rounded-lg border border-line bg-surface/95 shadow-3 backdrop-blur-xl"
+      class="pref-panel absolute right-0 top-[calc(100%+12px)] z-50 w-[320px] float"
     >
       <!-- 标签页 -->
       <div class="flex items-center gap-1 border-b border-line px-2 pt-1">
@@ -79,18 +79,6 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
             </div>
           </div>
 
-          <div class="sec">
-            <div class="sec-h"><i></i>文章布局</div>
-            <div class="grid grid-cols-2 gap-2">
-              <button class="opt" :class="{ on: prefs.layout === 'list' }" @click="prefs.layout = 'list'">
-                <LayoutList class="size-4" />列表
-              </button>
-              <button class="opt" :class="{ on: prefs.layout === 'grid' }" @click="prefs.layout = 'grid'">
-                <Grid3x3 class="size-4" />网格
-              </button>
-            </div>
-          </div>
-
           <div class="sec !mb-0">
             <div class="sec-h"><i></i>卡片样式</div>
             <div class="space-y-1">
@@ -127,6 +115,18 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
             </div>
           </div>
 
+          <!-- 只在「全屏透明」下出现：这一档才有半透明卡片可调 -->
+          <div v-if="prefs.wallpaper === 'transparent'" class="sec">
+            <div class="sec-h">
+              <i></i>卡片透明度
+              <span class="val">{{ Math.round(prefs.cardAlpha * 100) }}%</span>
+            </div>
+            <input v-model.number="prefs.cardAlpha" type="range" min="0.3" max="1" step="0.05" class="hue-range alpha-range" />
+            <p class="mt-2 text-[11.5px] leading-relaxed text-faint">
+              配合「外观 → 高级材质」才有磨砂，只拖这根则是纯色半透。
+            </p>
+          </div>
+
           <div class="sec !mb-0">
             <div class="sec-h"><i></i>壁纸设置</div>
             <div class="space-y-1">
@@ -146,10 +146,16 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
         <template v-else>
           <div class="sec !mb-0">
             <div class="sec-h"><i></i>特效设置</div>
-            <label class="sw-row">
-              <span>樱花特效</span>
-              <button type="button" role="switch" class="sw" :class="{ on: prefs.petals }" @click="prefs.petals = !prefs.petals"><i></i></button>
-            </label>
+            <div class="space-y-1">
+              <label class="sw-row">
+                <span>樱花特效</span>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.petals }" @click="prefs.petals = !prefs.petals"><i></i></button>
+              </label>
+              <label class="sw-row">
+                <span>头图天空装饰</span>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.decor }" @click="prefs.decor = !prefs.decor"><i></i></button>
+              </label>
+            </div>
           </div>
         </template>
       </div>
@@ -301,5 +307,12 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   background: #fff;
   border: 3px solid var(--primary);
   box-shadow: var(--sh-2);
+}
+
+/* 透明度滑块不套色相环，改成「越右越实」，读数才和名字对得上。
+   滑轨本身是透明的，靠一圈内描边才看得见边界 */
+.alpha-range {
+  background: linear-gradient(to right, transparent, var(--color-primary));
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 </style>

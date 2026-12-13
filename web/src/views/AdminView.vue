@@ -235,7 +235,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
   <!-- 后台：左栏全高可折叠，右侧内容直接铺满 -->
   <div v-else class="adm" :class="{ 'is-collapsed': collapsed }">
-    <aside class="adm-side">
+    <aside v-oscroll class="adm-side">
       <div class="adm-side-head">
         <span v-if="!collapsed" class="adm-brand">MoeBLog</span>
         <button
@@ -326,7 +326,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   overflow-y: auto;
   border-right: 1px solid var(--color-border);
   background: var(--color-surface);
-  scrollbar-width: thin;
 }
 .adm-side-head {
   display: flex;

@@ -1,10 +1,32 @@
-import { createApp } from 'vue'
+import { createApp, type Directive } from 'vue'
 import App from './App.vue'
 import { router } from './router'
 import { applyPrefs } from './lib/prefs'
+import { attachOverlayScroll } from './lib/overlayScroll'
 import './styles/main.css'
 
 // 挂载前先落主题和色相，避免首屏闪一下默认配色
 applyPrefs()
 
-createApp(App).use(router).mount('#app')
+const app = createApp(App)
+
+/**
+ * 容器级悬浮滚动条：模板上写 v-oscroll 就行，卸载时自动回收，
+ * 不需要每个组件自己 import。
+ */
+const oscroll: Directive<HTMLElement> = {
+  mounted(el) {
+    ;(el as HTMLElement & { _os?: () => void })._os = attachOverlayScroll(el)
+  },
+  unmounted(el) {
+    const holder = el as HTMLElement & { _os?: () => void }
+    holder._os?.()
+    delete holder._os
+  },
+}
+app.directive('oscroll', oscroll)
+
+// 页面自身的滚动条。文档级不挂在任何组件上，所以在这里直接建
+attachOverlayScroll(document.documentElement)
+
+app.use(router).mount('#app')

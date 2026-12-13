@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { prefs } from '@/lib/prefs'
+import { assetUrl, useSiteConfig } from '@/lib/siteConfig'
 
 const props = defineProps<{ mode: 'full' | 'slim' }>()
+
+const cfg = useSiteConfig()
+const decoHero = computed(() => assetUrl(cfg.value.deco_hero_url))
 
 const covers = ref<string[]>([])
 const cur = ref(0)
@@ -52,6 +56,13 @@ const SPARKS = [
   { left: '70%', top: '60%', size: 20, delay: '-2.6s' },
 ]
 
+/** 三只远近不同的飞鸟：size 兼作视差（远的更小更慢），delay 用负值错开相位 */
+const BIRDS = [
+  { style: { top: '26%', width: '26px', animationDuration: '26s', animationDelay: '-4s' } },
+  { style: { top: '38%', width: '18px', animationDuration: '34s', animationDelay: '-17s' } },
+  { style: { top: '17%', width: '13px', animationDuration: '44s', animationDelay: '-29s' } },
+]
+
 async function loadCovers() {
   try {
     const res = await fetch('/api/cover-list')
@@ -92,7 +103,7 @@ onBeforeUnmount(() => {
         :src="u"
         alt=""
         referrerpolicy="no-referrer"
-        class="absolute inset-0 h-full w-full object-cover transition-opacity duration-1000 ease-out"
+        class="absolute inset-0 h-full w-full object-cover object-[50%_8%] transition-opacity duration-1000 ease-out"
         :class="i === cur ? 'opacity-100' : 'opacity-0'"
       />
       <div v-if="ready && !covers.length" class="hero-default absolute inset-0"></div>
@@ -109,6 +120,61 @@ onBeforeUnmount(() => {
     >
       <path d="M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1L1.5 12l8.1-2.4z" fill="currentColor" />
     </svg>
+
+    <!-- ===== 天空装饰层 =====
+         纯叠加：全部绝对定位 + pointer-events:none，不参与任何布局计算，
+         关掉开关或 prefers-reduced-motion 时只剩静态图形，不会留动画开销。
+         素材是手画 SVG 而不是图片：站内现在没有任何可用插画
+         （/api/cover-list 返回空、文章封面全是 picsum 占位），
+         走图片就得依赖外部素材和后台槽位，先用矢量件把视觉密度补上来。 -->
+    <div v-if="prefs.decor && !fullscreen" class="sky" aria-hidden="true">
+      <svg class="cloud c1" viewBox="0 0 120 44">
+        <g fill="currentColor">
+          <ellipse cx="34" cy="29" rx="25" ry="13" />
+          <ellipse cx="62" cy="21" rx="21" ry="16" />
+          <ellipse cx="88" cy="29" rx="19" ry="12" />
+          <rect x="14" y="28" width="92" height="13" rx="6.5" />
+        </g>
+      </svg>
+      <svg class="cloud c2" viewBox="0 0 120 44">
+        <g fill="currentColor">
+          <ellipse cx="30" cy="30" rx="22" ry="11" />
+          <ellipse cx="56" cy="23" rx="19" ry="14" />
+          <ellipse cx="80" cy="30" rx="17" ry="10" />
+          <rect x="12" y="29" width="82" height="11" rx="5.5" />
+        </g>
+      </svg>
+      <svg class="cloud c3" viewBox="0 0 120 44">
+        <g fill="currentColor">
+          <ellipse cx="44" cy="26" rx="26" ry="14" />
+          <ellipse cx="76" cy="29" rx="20" ry="11" />
+          <rect x="20" y="26" width="80" height="13" rx="6.5" />
+        </g>
+      </svg>
+
+      <svg v-for="(b, i) in BIRDS" :key="'b' + i" class="bird" :style="b.style" viewBox="0 0 32 14">
+        <path class="wing" d="M2 10c4.5-7 9-7 13 0 4.5-7 9-7 13 0" />
+      </svg>
+
+      <!-- 纸飞机沿这条虚线弧划过，飞机本身用位移＋旋转近似 -->
+      <svg class="trail" viewBox="0 0 400 160" preserveAspectRatio="none">
+        <path d="M6 152C96 152 156 112 208 72s112-58 188-58" />
+      </svg>
+      <svg class="plane" viewBox="0 0 32 32">
+        <path d="M30 2 2 13.5 12.6 17.8 16.8 29 22 18.6Z" fill="currentColor" />
+        <path d="M12.6 17.8 30 2 18.4 21.4Z" fill="rgba(0,0,0,.18)" />
+      </svg>
+    </div>
+
+    <!-- 后台「装饰插画 → 头图立绘」配了才贴。绝对定位，不参与任何布局计算 -->
+    <img
+      v-if="decoHero"
+      :src="decoHero"
+      alt=""
+      referrerpolicy="no-referrer"
+      class="deco-hero"
+      :class="{ floating: prefs.decor }"
+    />
 
     <div class="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/20 to-transparent"></div>
 
@@ -222,12 +288,20 @@ onBeforeUnmount(() => {
   height: 100%;
 }
 
-/* 没配轮播图时的默认底：粉到蓝的柔和渐变，叠一层细网格 */
+/* 没配轮播图时的默认底：改成上深下浅的天空向渐变。
+   原来是 135° 的粉蓝对撞、整体偏亮，白色装饰件压上去完全看不见；
+   顶部压到 58% 亮度后，云／飞鸟／纸飞机才有依托，底部仍淡到接近页面底色，
+   和波浪衔接不会出一条硬边。叠一层细网格 */
 .hero-default {
   background:
     radial-gradient(70% 90% at 14% 18%, color-mix(in oklch, var(--primary) 78%, transparent), transparent 66%),
     radial-gradient(64% 84% at 88% 24%, color-mix(in oklch, var(--accent) 78%, transparent), transparent 66%),
-    linear-gradient(135deg, oklch(72% 0.13 var(--hue)), oklch(74% 0.1 calc(var(--hue) - 130)));
+    linear-gradient(
+      180deg,
+      oklch(58% 0.14 var(--hue)) 0%,
+      oklch(70% 0.12 calc(var(--hue) - 45)) 55%,
+      oklch(86% 0.07 calc(var(--hue) - 70)) 100%
+    );
 }
 .hero-default::after {
   content: '';
@@ -256,6 +330,209 @@ onBeforeUnmount(() => {
   50% {
     opacity: 1;
     transform: scale(1.1) rotate(20deg);
+  }
+}
+
+/* ================= 天空装饰层 ================= */
+.sky {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* 云：越远越小越淡越慢，形成视差。位移用 transform，不走 left 以免触发重排。
+   白色件在浅色底上会糊成一片，所以每层都压一道冷调投影，
+   这样配了深色插画头图和不配图用默认底时都读得出来 */
+.cloud {
+  position: absolute;
+  color: rgba(255, 255, 255, 0.95);
+  filter: drop-shadow(0 3px 8px rgba(70, 100, 170, 0.4));
+}
+
+/* --o 是这朵云全程的峰值透明度。写成变量而不是直接 opacity，
+   是因为 keyframes 里的 opacity 会盖掉静态声明，两边得能配合；
+   关掉动画时 keyframes 不生效，就退回这条声明的静态值 */
+.c1 {
+  --o: 0.68;
+  opacity: var(--o);
+  top: 16%;
+  left: -22%;
+  width: 170px;
+  animation: sky-drift 78s linear infinite;
+}
+.c2 {
+  --o: 0.42;
+  opacity: var(--o);
+  top: 48%;
+  left: -26%;
+  width: 116px;
+  animation: sky-drift 112s linear infinite;
+  animation-delay: -46s;
+}
+.c3 {
+  --o: 0.28;
+  opacity: var(--o);
+  top: 6%;
+  left: -32%;
+  width: 216px;
+  animation: sky-drift 146s linear infinite;
+  animation-delay: -95s;
+}
+
+/* 淡入淡出而不是硬切：.sky 是 overflow:hidden，云走到头会被容器直接裁掉，
+   看着就是「突然消失」。所以位移还没走完就先淡出——60% 处开始减，
+   86% 处归零，这时它离容器右边还有一段距离，切不到边 */
+@keyframes sky-drift {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--o);
+  }
+  60% {
+    opacity: var(--o);
+  }
+  86% {
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(calc(100vw + 260px));
+    opacity: 0;
+  }
+}
+
+/* 飞鸟：横移途中带一点起伏，翅膀单独做 scaleY 扇动 */
+.bird {
+  position: absolute;
+  left: -8%;
+  height: auto;
+  aspect-ratio: 32 / 14;
+  color: rgba(255, 255, 255, 0.98);
+  filter: drop-shadow(0 1px 2px rgba(30, 45, 95, 0.6));
+  animation-name: sky-fly;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+.bird .wing {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  transform-origin: 16px 10px;
+  animation: flap 1.15s ease-in-out infinite;
+}
+@keyframes sky-fly {
+  0% {
+    transform: translate(0, 0);
+  }
+  50% {
+    transform: translate(calc(52vw + 90px), -16px);
+  }
+  100% {
+    transform: translate(calc(104vw + 200px), 8px);
+  }
+}
+@keyframes flap {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.4);
+  }
+}
+
+/* 纸飞机沿虚线弧的走向反复掠过。飞机只有 22px，位移直接用 px 而不是百分比，
+   百分比是相对自身尺寸的，算出来几乎不动 */
+.trail {
+  position: absolute;
+  left: 5%;
+  bottom: 12%;
+  width: 66%;
+  height: auto;
+  aspect-ratio: 400 / 160;
+  color: rgba(255, 255, 255, 0.5);
+}
+.trail path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-dasharray: 7 10;
+  stroke-linecap: round;
+}
+.plane {
+  position: absolute;
+  left: 12%;
+  bottom: 30%;
+  width: 22px;
+  height: auto;
+  aspect-ratio: 1;
+  color: #fff;
+  filter: drop-shadow(0 1px 3px rgba(30, 40, 80, 0.35));
+  animation: plane-fly 9s ease-in-out infinite;
+}
+@keyframes plane-fly {
+  0% {
+    transform: translate(0, 24px) rotate(-4deg);
+    opacity: 0;
+  }
+  14% {
+    opacity: 0.95;
+  }
+  78% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(190px, -104px) rotate(-18deg);
+    opacity: 0;
+  }
+}
+
+/* 后台配的头图立绘：贴在右下，浮在波浪之上、导航之下 */
+.deco-hero {
+  position: absolute;
+  right: 3%;
+  bottom: 8%;
+  z-index: 5;
+  width: auto;
+  max-height: min(200px, 66%);
+  pointer-events: none;
+  filter: drop-shadow(0 10px 20px rgba(20, 30, 60, 0.3));
+}
+.deco-hero.floating {
+  animation: deco-float 6.5s ease-in-out infinite;
+}
+@keyframes deco-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-9px);
+  }
+}
+@media (max-width: 640px) {
+  .deco-hero {
+    right: 2%;
+    bottom: 16%;
+    max-height: 118px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cloud,
+  .bird,
+  .bird .wing,
+  .plane,
+  .deco-hero.floating {
+    animation: none;
+  }
+  /* 纸飞机的关键帧把起点做成透明，停掉动画会剩个隐形元素，这里补回可见 */
+  .plane {
+    opacity: 0.9;
   }
 }
 </style>

@@ -20,6 +20,13 @@ export interface Prefs {
   layout: PostLayout
   /** 飘落的樱花瓣 */
   petals: boolean
+  /** 头图上的天空装饰：云、飞鸟、纸飞机 */
+  decor: boolean
+  /**
+   * 「全屏透明」壁纸下卡片／导航／悬浮面的半透明程度。
+   * 对齐 Ethereal 的 cardOpacity：0.3～1，默认 0.6。
+   */
+  cardAlpha: number
 }
 
 const KEY = 'moehub_prefs'
@@ -35,6 +42,8 @@ const DEFAULTS: Prefs = {
   glass: false,
   layout: 'grid',
   petals: true,
+  decor: true,
+  cardAlpha: 0.6,
 }
 
 function load(): Prefs {
@@ -58,6 +67,13 @@ export function applyPrefs() {
   document.body.classList.toggle('no-border', !prefs.border)
   document.body.classList.toggle('tint', prefs.tint)
   document.body.classList.toggle('glass', prefs.glass)
+  /**
+   * 「全屏透明」要真的和「全屏壁纸」区分开：这一档下卡片变成半透明磨砂，
+   * 透出底下的壁纸。透明度给成百分数，CSS 里直接进 color-mix。
+   */
+  document.body.classList.toggle('wall-transparent', prefs.wallpaper === 'transparent')
+  const pct = Math.min(100, Math.max(30, Math.round(prefs.cardAlpha * 100)))
+  root.style.setProperty('--card-alpha', pct + '%')
 }
 
 watch(

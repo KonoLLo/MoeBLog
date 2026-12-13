@@ -5,6 +5,19 @@ import { cached } from '../../lib/cache'
 const meta = new Hono<{ Bindings: Bindings }>()
 
 /**
+ * 素材地址：完整 http(s) 或站内根相对路径都算有效。
+ * 放行相对路径，图才能打进 dist 静态资源、跟站点一起换域名而不用回去改配置。
+ * ⚠ 必须排掉 `//host` 这种协议相对写法——浏览器会解析成外部站点。
+ * 和前端 lib/siteConfig.ts 的 assetUrl 是同一套口径，改一边要同步另一边。
+ */
+function isAsset(u: unknown): u is string {
+  if (typeof u !== 'string') return false
+  const s = u.trim()
+  if (/^https?:\/\//i.test(s)) return true
+  return s.startsWith('/') && !s.startsWith('//')
+}
+
+/**
  * 随机图：从 site_config 的 cover_urls 里随机挑一个，302 跳过去。
  * 本站不存图片，只做一次跳转。
  */
@@ -16,7 +29,7 @@ meta.get('/random-cover', async (c) => {
   if (row) {
     try {
       const v = JSON.parse(row.value)
-      if (Array.isArray(v)) urls = v.filter((u) => typeof u === 'string' && /^https?:\/\//.test(u))
+      if (Array.isArray(v)) urls = v.filter(isAsset)
     } catch {
       urls = []
     }
@@ -37,7 +50,7 @@ meta.get('/cover-list', async (c) => {
   if (row) {
     try {
       const v = JSON.parse(row.value)
-      if (Array.isArray(v)) urls = v.filter((u) => typeof u === 'string' && /^https?:\/\//.test(u))
+      if (Array.isArray(v)) urls = v.filter(isAsset)
     } catch {
       urls = []
     }
@@ -64,6 +77,7 @@ meta.get('/site-config', async (c) => {
                      'status_text_study','status_text_busy','status_text_dnd','status_text_sleep','status_text_away',
                      'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
                      'ad_filter_code',
+                     'deco_hero_url','deco_footer_url','deco_bg_url',
                      'social_qq','social_bilibili','social_github','social_twitter','social_email')`,
     ).all<{ key: string; value: string }>()
 

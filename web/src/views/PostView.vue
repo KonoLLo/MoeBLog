@@ -344,18 +344,12 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
   column-gap: 28px;
   align-items: start;
 }
+/* 和首页同理：侧栏不做滚动容器、不吸顶，跟着页面一起滚。
+   目录本身有 46vh 的上限，那是真需要内部滚动的盒子，保留 */
 .side {
-  position: sticky;
-  top: 84px;
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-height: calc(100dvh - 104px);
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-.side::-webkit-scrollbar {
-  display: none;
 }
 @media (max-width: 1180px) {
   .post-layout {
@@ -520,7 +514,6 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
   gap: 2px;
   max-height: 46vh;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .toc-item {
   padding: 6px 10px;

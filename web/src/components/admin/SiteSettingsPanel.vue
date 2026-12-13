@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { Loader2, RefreshCw, Save } from 'lucide-vue-next'
 import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { assetUrl } from '@/lib/siteConfig'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -43,7 +44,17 @@ const HITOKOTO = [
   { key: 'hitokoto_fallback_source', label: '获取失败来源', placeholder: 'KLein' },
 ]
 
-const ALL = [...FIELDS, ...SOCIALS, ...STATUSES.map((s) => ({ key: s.key })), ...HITOKOTO]
+/**
+ * 装饰插画槽位。站内不自带任何插画，也不生成带平台标识的图，
+ * 所以这三格就是给访客页面准备的贴图位：填了才渲染，留空完全不占地方。
+ */
+const DECOS = [
+  { key: 'deco_hero_url', label: '头图立绘', placeholder: 'https://… 或 /deco/…（贴在头图右下角）' },
+  { key: 'deco_bg_url', label: '背景插画', placeholder: 'https://… 或 /deco/…（贴在视口右下角，属背景层）' },
+  { key: 'deco_footer_url', label: '页脚剪影', placeholder: 'https://… 或 /deco/…（建议透明底 PNG）' },
+]
+
+const ALL = [...FIELDS, ...SOCIALS, ...STATUSES.map((s) => ({ key: s.key })), ...HITOKOTO, ...DECOS]
 
 const form = reactive<Record<string, string>>({})
 const loading = ref(true)
@@ -63,11 +74,12 @@ const adFilterCode = ref('')
 /** 只展开当前选中状态的文案框，跟前台显示保持一致 */
 const curStatus = computed(() => STATUSES.find((s) => s.v === statusCur.value) ?? STATUSES[0])
 
+/** 头图同样允许站内相对路径，图打进 dist 就能跟站点一起走域名 */
 const coverPreview = computed(() =>
   coverText.value
     .split('\n')
     .map((s) => s.trim())
-    .filter((s) => /^https?:\/\//i.test(s)),
+    .filter((s) => assetUrl(s)),
 )
 
 /** 和前台 parseModels 同一套口径：只认 http(s)，最多 8 个 */
@@ -78,6 +90,11 @@ const modelPreview = computed(() =>
     .filter((s) => /^https?:\/\/.+/i.test(s))
     .slice(0, 8),
 )
+
+/** 装饰插画的预览只在填了合法地址时挂 src，空串会让浏览器去请求一次当前页 */
+function hasAsset(v: string) {
+  return !!assetUrl(v)
+}
 
 async function load() {
   loading.value = true
@@ -308,6 +325,32 @@ onMounted(load)
             </span>
             <span v-if="modelPreview.length < 2" class="chip">只配了 1 个，换肤按钮不会出现</span>
           </div>
+        </div>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">装饰插画</h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div v-for="f in DECOS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" maxlength="500" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          三格留空就完全不渲染，不会给你留空框。头图立绘建议竖构图、透明底，最高显示 200px；
+          背景插画贴在视口右下角、压在内容层下面，属于背景的一部分，不可点击也不会动，
+          建议透明底 PNG、宽 280px 以内，窄于 820px 不显示；页脚剪影用透明底 PNG，最高 64px。
+        </p>
+        <div class="mt-3 flex flex-wrap gap-3">
+          <img
+            v-for="f in DECOS"
+            :key="f.key + '-pv'"
+            v-show="hasAsset(form[f.key])"
+            :src="form[f.key]"
+            :alt="f.label"
+            referrerpolicy="no-referrer"
+            class="h-16 rounded-md border border-line bg-surface-2 object-contain"
+          />
         </div>
       </section>
 

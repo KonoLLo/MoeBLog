@@ -73,11 +73,7 @@ function scrollBy(dir: 1 | -1) {
   gap: 16px;
   overflow-x: auto;
   scroll-snap-type: x proximity;
-  scrollbar-width: none;
   padding-bottom: 4px;
-}
-.row-scroll::-webkit-scrollbar {
-  display: none;
 }
 .row-scroll > :deep(*) {
   flex: 0 0 176px;

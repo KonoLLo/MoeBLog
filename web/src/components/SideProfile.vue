@@ -22,21 +22,33 @@ import Avatar from '@/components/Avatar.vue'
 import Hitokoto from '@/components/Hitokoto.vue'
 import MusicCard from '@/components/MusicCard.vue'
 import { api, put } from '@/lib/api'
+import { prefs } from '@/lib/prefs'
 import { useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
 
-/** 后台配了地址才显示，没配的图标不占位 */
+/**
+ * 后台配了地址才显示，没配的图标不占位。
+ * 每枚图标有自己的底色（参考图那种彩色方块图标），白色字形。
+ * 底色是品牌色，所以深色下 GitHub 那颗会发暗，靠 .social 的一圈内描边兜住。
+ */
 const socials = computed(() => {
   const c = cfg.value
   return [
-    { key: 'qq', title: 'QQ', icon: MessageCircle, href: c.social_qq },
-    { key: 'bilibili', title: 'bilibili', icon: Tv, href: c.social_bilibili },
-    { key: 'github', title: 'GitHub', icon: Github, href: c.social_github },
-    { key: 'twitter', title: 'Twitter', icon: Twitter, href: c.social_twitter },
-    { key: 'email', title: '邮箱', icon: Mail, href: c.social_email },
+    { key: 'qq', title: 'QQ', icon: MessageCircle, href: c.social_qq, tint: '#12b7f5' },
+    { key: 'bilibili', title: 'bilibili', icon: Tv, href: c.social_bilibili, tint: '#fb7299' },
+    { key: 'github', title: 'GitHub', icon: Github, href: c.social_github, tint: '#39424e' },
+    { key: 'twitter', title: 'Twitter', icon: Twitter, href: c.social_twitter, tint: '#1d9bf0' },
+    { key: 'email', title: '邮箱', icon: Mail, href: c.social_email, tint: '#ea6a5a' },
   ].filter((s) => s.href)
 })
+
+/** 头像旁飘的小爱心：纯 SVG，不依赖任何外部素材 */
+const HEARTS = [
+  { left: '78%', top: '6%', size: 13, delay: '0s', dur: '4.2s' },
+  { left: '88%', top: '16%', size: 9, delay: '-1.6s', dur: '5.1s' },
+  { left: '70%', top: '20%', size: 7, delay: '-3.1s', dur: '4.7s' },
+]
 
 /** 状态徽章：图标 + 配色 + 微动画，照抄 Ethereal 的八种状态 */
 interface StatusDef {
@@ -99,7 +111,31 @@ onMounted(async () => {
 <template>
   <!-- 侧栏三个视觉层级：个人介绍 / 一言 / 音乐 -->
   <div class="flex flex-col gap-4">
-    <section class="card p-3">
+    <section class="card card-soft relative p-3">
+      <!-- 飘浮小爱心：纯内联 SVG，不需要任何素材 -->
+      <template v-if="prefs.decor">
+        <svg
+          v-for="(h, i) in HEARTS"
+          :key="'heart' + i"
+          class="heart"
+          viewBox="0 0 24 24"
+          :style="{
+            left: h.left,
+            top: h.top,
+            width: h.size + 'px',
+            height: h.size + 'px',
+            animationDelay: h.delay,
+            animationDuration: h.dur,
+          }"
+          aria-hidden="true"
+        >
+          <path
+            d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"
+            fill="currentColor"
+          />
+        </svg>
+      </template>
+
       <RouterLink
         :to="cfg.profile_url || '/about'"
         aria-label="关于我"
@@ -154,7 +190,8 @@ onMounted(async () => {
             :href="s.href"
             target="_blank"
             rel="noopener noreferrer"
-            class="social flex size-10 items-center justify-center rounded-[10px] text-dim duration-200 active:scale-90"
+            class="social flex size-10 items-center justify-center rounded-[10px] text-white duration-200 active:scale-90"
+            :style="{ background: s.tint }"
             :title="s.title"
             :aria-label="s.title"
           >
@@ -165,6 +202,7 @@ onMounted(async () => {
       </div>
     </section>
 
+
     <Hitokoto />
     <MusicCard />
   </div>
@@ -172,15 +210,15 @@ onMounted(async () => {
 
 <style scoped>
 .social {
-  background: var(--color-surface-muted);
+  /* 底色是内联给的品牌色，这里不能再写 background，否则 hover 也盖不动它。
+     深色下 GitHub 那颗接近黑，用一圈很淡的内描边把它从卡底里拎出来 */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
   transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out),
-    transform var(--dur-fast) var(--ease);
+    transform var(--dur-fast) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out);
 }
 .social:hover {
-  background: var(--color-surface-strong);
-  color: var(--color-primary);
+  filter: brightness(1.09) saturate(1.06);
   transform: translateY(-2px) scale(1.05);
 }
 
@@ -240,13 +278,45 @@ onMounted(async () => {
 .st-drift {
   animation: 6s ease-in-out infinite st-drift;
 }
+/* ---- 装饰件 ---- */
+
+/* 爱心用主色调再掺白，跟着访客自己选的色相走，不会和主题脱节 */
+.heart {
+  position: absolute;
+  z-index: 3;
+  color: color-mix(in oklch, var(--color-primary) 65%, white);
+  filter: drop-shadow(0 1px 2px rgba(30, 40, 80, 0.22));
+  pointer-events: none;
+  animation-name: heart-up;
+  animation-timing-function: ease-out;
+  animation-iteration-count: infinite;
+}
+@keyframes heart-up {
+  0% {
+    transform: translateY(6px) scale(0.6);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(-28px) scale(1.05) rotate(9deg);
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .st-spin,
   .st-wiggle,
   .st-float,
   .st-pulse,
-  .st-drift {
+  .st-drift,
+  .heart {
     animation: none;
+  }
+  /* 爱心的关键帧起止都是透明，停掉动画会整颗看不见，这里补一个静态可见态 */
+  .heart {
+    opacity: 0.85;
   }
 }
 </style>

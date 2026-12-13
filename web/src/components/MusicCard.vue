@@ -17,6 +17,7 @@ import {
   VolumeX,
 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
+import { prefs } from '@/lib/prefs'
 
 /**
  * 侧栏音乐卡：照抄 Ethereal 的 firefly 播放器写法——自己拉 Meting 接口、
@@ -53,6 +54,17 @@ const coverShown = ref(false)
 const cur = ref(0)
 const dur = ref(0)
 const playing = ref(false)
+
+/**
+ * 播放时从封面附近升起的小音符。纯内联 SVG，绝对定位，
+ * 不占任何文档流，关掉「特效」或暂停就整个不渲染。
+ */
+const NOTES = [
+  { style: { left: '44px', top: '18px', width: '15px', height: '15px', animationDuration: '3.4s', animationDelay: '0s' } },
+  { style: { left: '58px', top: '26px', width: '11px', height: '11px', animationDuration: '4.1s', animationDelay: '-1.3s' } },
+  { style: { left: '36px', top: '30px', width: '9px', height: '9px', animationDuration: '4.8s', animationDelay: '-2.6s' } },
+]
+const NOTE_PATH = 'M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'
 const mode = ref<Mode>('list')
 const vol = ref(0.7)
 const muted = ref(false)
@@ -70,7 +82,14 @@ const volPct = computed(() => (muted.value ? 0 : vol.value * 100))
 const curText = computed(() => fmt(cur.value))
 const durText = computed(() => fmt(dur.value))
 /** 进度条滑块只在 hover 时弹出，位置跟着进度走 */
-const thumbStyle = computed(() => ({ left: progress.value * 100 + '%', transform: 'translateX(-50%)' }))
+const thumbStyle = computed(() => ({
+  /**
+   * 圆点是绝对定位在 h-1(4px) 的轨道里、top:50%，只平移 X 的话
+   * 整个点会挂在轨道下沿 12px 处，看着像掉出进度条了。Y 必须一起回中。
+   */
+  left: progress.value * 100 + '%',
+  transform: 'translate(-50%, -50%)',
+}))
 
 function fmt(s: number) {
   if (!s || Number.isNaN(s)) return '0:00'
@@ -371,17 +390,30 @@ async function start() {
 </script>
 
 <template>
-  <section ref="box" class="card pb-4">
-    <h2 class="h-sec ml-2 mr-3 mt-4">音乐</h2>
+  <section ref="box" class="card card-soft pb-4">
+    <h2 class="h-side">音乐</h2>
 
     <div v-if="!configured" class="px-2.5">
-      <p class="px-1 text-[13px] leading-relaxed text-faint">
+      <p class="px-3 text-[13px] leading-relaxed text-faint">
         还没有配置歌单。在后台「音乐」里填歌单 ID，播放器就会出现在这里。
       </p>
     </div>
 
     <div v-else class="relative px-2.5">
-      <div class="mb-2 flex items-center gap-2 px-1">
+      <template v-if="prefs.decor && playing">
+        <svg
+          v-for="(n, i) in NOTES"
+          :key="'note' + i"
+          class="note"
+          viewBox="0 0 24 24"
+          :style="n.style"
+          aria-hidden="true"
+        >
+          <path :d="NOTE_PATH" fill="currentColor" />
+        </svg>
+      </template>
+
+      <div class="mb-2 flex items-center gap-2 px-3">
         <!-- 封面：播放时整圈转，没图时留一枚主色音符打底 -->
         <div
           class="relative z-10 flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-primary-soft shadow-2"
@@ -458,7 +490,7 @@ async function start() {
         </div>
       </div>
 
-      <div class="px-1">
+      <div class="px-3">
         <div
           class="bar group relative mb-2 mt-2 h-1 w-full cursor-pointer touch-none rounded-full bg-[var(--color-surface-strong)]"
           role="slider"
@@ -481,7 +513,7 @@ async function start() {
         </div>
       </div>
 
-      <div class="flex select-none items-center justify-between px-1">
+      <div class="flex select-none items-center justify-between px-3">
         <button
           class="p-2 text-faint transition-colors hover:text-primary active:scale-95"
           type="button"
@@ -540,10 +572,10 @@ async function start() {
         :style="{ gridTemplateRows: drawer === 'lrc' ? '1fr' : '0fr', opacity: drawer === 'lrc' ? 1 : 0 }"
       >
         <div class="min-h-0 overflow-hidden">
-          <div class="mx-1 mt-2 border-t border-line pt-2">
+          <div class="mx-3 mt-2 border-t border-line pt-2">
             <div
               ref="lrcBox"
-              class="lrc-box relative flex h-48 flex-col items-center gap-2 overflow-y-auto scroll-smooth p-4 py-10 text-center"
+              v-oscroll class="lrc-box relative flex h-48 flex-col items-center gap-2 overflow-y-auto scroll-smooth p-4 py-10 text-center"
               role="listbox"
               aria-label="歌词"
               @wheel="holdScroll"
@@ -571,8 +603,8 @@ async function start() {
         :style="{ gridTemplateRows: drawer === 'list' ? '1fr' : '0fr', opacity: drawer === 'list' ? 1 : 0 }"
       >
         <div class="min-h-0 overflow-hidden">
-          <div class="mx-1 mt-2 border-t border-line pt-2">
-            <div class="lrc-box flex max-h-48 flex-col gap-1 overflow-y-auto pb-1 pr-1" role="listbox" aria-label="播放列表">
+          <div class="mx-3 mt-2 border-t border-line pt-2">
+            <div v-oscroll class="lrc-box flex max-h-48 flex-col gap-1 overflow-y-auto pb-1 pr-1" role="listbox" aria-label="播放列表">
               <div v-if="!list.length" class="py-6 text-center text-sm text-faint">暂无歌曲</div>
               <!-- 抽屉没打开就不渲染：列表里每首歌一张封面，187 条就是 187 个外部请求，
                    收起状态下也照样会把它们全下下来 -->
@@ -640,18 +672,34 @@ async function start() {
   outline-offset: 3px;
 }
 
-.lrc-box {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-primary) transparent;
+/* 播放时从封面附近升起的小音符 */
+.note {
+  position: absolute;
+  z-index: 2;
+  color: color-mix(in oklch, var(--color-primary) 72%, white);
+  pointer-events: none;
+  opacity: 0;
+  animation-name: note-rise;
+  animation-timing-function: ease-out;
+  animation-iteration-count: infinite;
 }
-.lrc-box::-webkit-scrollbar {
-  width: 4px;
+@keyframes note-rise {
+  0% {
+    transform: translate(0, 0) rotate(-6deg) scale(0.7);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(12px, -48px) rotate(11deg) scale(1);
+    opacity: 0;
+  }
 }
-.lrc-box::-webkit-scrollbar-track {
-  background: transparent;
-}
-.lrc-box::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: var(--color-primary);
+@media (prefers-reduced-motion: reduce) {
+  .note {
+    animation: none;
+    opacity: 0.75;
+  }
 }
 </style>

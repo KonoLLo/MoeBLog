@@ -616,7 +616,7 @@ onBeforeUnmount(() => (immersive.value = false))
               <span class="src-ms">{{ latency }} ms</span>
             </div>
 
-            <div v-if="altsOpen" class="v-alts">
+            <div v-if="altsOpen" v-oscroll class="v-alts">
               <button
                 v-for="(alt, i) in alternatives"
                 :key="i"
@@ -653,7 +653,7 @@ onBeforeUnmount(() => (immersive.value = false))
 
           <div v-if="!detail" class="skel h-40"></div>
           <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
-          <div v-else ref="epList" class="v-eps">
+          <div v-else ref="epList" v-oscroll class="v-eps">
             <button
               v-for="(e, i) in detail.episodes"
               :key="i"
@@ -915,7 +915,6 @@ onBeforeUnmount(() => (immersive.value = false))
   gap: 8px;
   max-height: 320px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .ep {
   height: 36px;
@@ -995,7 +994,6 @@ onBeforeUnmount(() => (immersive.value = false))
   max-height: 232px;
   margin-top: 8px;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 .v-alts-toggle {
   display: flex;

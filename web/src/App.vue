@@ -12,6 +12,7 @@ import AiPanel from '@/components/AiPanel.vue'
 import SearchOverlay from '@/components/SearchOverlay.vue'
 import SiteExtras from '@/components/SiteExtras.vue'
 import SakuraPetals from '@/components/SakuraPetals.vue'
+import DecoBackdrop from '@/components/DecoBackdrop.vue'
 import { prefs } from '@/lib/prefs'
 import { immersive } from '@/lib/immersive'
 
@@ -60,6 +61,7 @@ onMounted(preloadIdle)
 
 <template>
   <SakuraPetals />
+  <DecoBackdrop />
 
   <HeroBanner v-if="showHero" :mode="hero" />
 

@@ -31,6 +31,56 @@
     transform: translateY(-2px);
   }
 
+  /* 侧栏小卡的底色：带一点主题色的浅底，而不是纯白。
+     参考图的卡片不是一张死白——卡底和内容块差一档色调，靠这层色差
+     分出前后层次。底色跟着 --hue 走，调色相时卡片一起变 */
+  .card-soft {
+    background: color-mix(in oklch, var(--primary) 6%, var(--surface));
+    border-color: color-mix(in oklch, var(--primary) 14%, transparent);
+  }
+  html[data-theme='dark'] .card-soft {
+    background: color-mix(in oklch, var(--primary) 12%, var(--surface));
+  }
+
+  /* ---- 悬浮容器：导航条和它带出来的所有弹层共用一套底 ----
+     之前四处各写各的：导航 surface/85＋blur-md 且没有阴影，
+     「更多」下拉 /92，手机菜单 /94，外观面板 /95＋blur-xl＋shadow-3。
+     同一屏里出现四种白，看着就是「卡片和菜单栏颜色不一致」。
+     统一走这一个类，以后调悬浮面只改这里 */
+  .float {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-panel-lg);
+    background: color-mix(in oklch, var(--color-surface) 88%, transparent);
+    backdrop-filter: blur(18px) saturate(1.5);
+    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    box-shadow: var(--sh-2);
+  }
+
+  /* 「高级材质」关掉时导航和悬浮面板退回实心白。
+     对齐 Ethereal 的 navbar_blur——那个开关管的就是这一族，不只是卡片 */
+  body:not(.glass) .float {
+    background: var(--color-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* ---- 全屏透明 ----
+     和「全屏壁纸」的区别就在这一段：卡片自己变半透明磨砂，底下那张壁纸透上来。
+     透明度由面板滑块给（--card-alpha，0.3~1，对齐 Ethereal 的 cardOpacity）。
+     磨砂只在「高级材质」也开着时生效，否则这个开关关掉就没意义。
+     ⚠ 必须排在上面 body:not(.glass) .float 之后：两条特异度相同，靠顺序决胜 */
+  body.wall-transparent .card {
+    background: color-mix(in oklch, var(--color-surface) var(--card-alpha, 60%), transparent);
+  }
+  body.wall-transparent .float {
+    background: color-mix(in oklch, var(--color-surface) var(--card-alpha, 60%), transparent);
+  }
+  body.wall-transparent.glass .card,
+  body.wall-transparent.glass .float {
+    backdrop-filter: blur(16px) saturate(1.4);
+    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  }
+
   /* 外观面板里的三项卡片样式开关，类挂在 body 上 */
   body.no-border .card {
     border-color: transparent;
@@ -203,6 +253,30 @@
     height: 16px;
     border-radius: 99px;
     background: var(--color-primary);
+  }
+
+  /* ---- 侧栏小卡标题（一言／音乐这类）----
+     照 Ethereal widget-layout 的标题几何：竖条绝对定位在 left:-16px，
+     标题文字距卡边 32px，正文距卡边 22px（外层 px-2.5 + 内层 px-3）。
+     关键是标题比正文再往里缩一档——我们原来标题 8px、正文 10px，
+     两条基本齐平，整张卡就贴着边挤在一起，没有它的呼吸感。 */
+  .h-side {
+    position: relative;
+    margin: 16px 8px 8px 32px;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .h-side::before {
+    content: '';
+    position: absolute;
+    left: -16px;
+    top: 50%;
+    width: 4px;
+    height: 16px;
+    border-radius: 6px;
+    background: var(--color-primary);
+    transform: translateY(-50%);
   }
 
   /* ---- 品牌字体与数字 ---- */
