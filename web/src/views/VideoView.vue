@@ -95,7 +95,7 @@ const curEp = computed(() => detail.value?.episodes[epIndex.value] || null)
 /** 简介太长才折叠，短的不需要按钮 */
 const introLong = computed(() => (detail.value?.content?.length || 0) > 180)
 
-const { mode, playerBox, play, destroy, isTried, copyLink, togglePip, toggleFull } = useVideoPlayer({
+const { mode, playerBox, play, warm, destroy, isTried, copyLink, togglePip, toggleFull } = useVideoPlayer({
   detail,
   epIndex,
   onGiveUp: giveUp,
@@ -251,6 +251,8 @@ async function openDetail(sources: { siteId: number; siteName: string; vodId: st
           detail.value = item.detail
           latency.value = item.latency
           picking.value = false
+          /** 首集解析要跨洋抓播放页，趁人还在看选集先解掉 */
+          warm(0)
         }
         syncAlternatives()
       } catch {
@@ -275,6 +277,7 @@ function switchSource(i: number) {
   syncAlternatives()
   epIndex.value = -1
   destroy()
+  warm(0)
 }
 
 /**

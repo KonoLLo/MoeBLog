@@ -79,6 +79,35 @@ export function useVideoPlayer(opts: {
     return triedSites.has(siteId)
   }
 
+  /**
+   * 有些采集站给的是 /play/xxx、/share/xxx 这种播放页，真实 m3u8 写在页面里。
+   * 解一次要跨洋抓那个页面，实测 2.5 秒，所以结果按地址缓存：
+   * 进播放页先解首集（warm），点到那集时直接复用。
+   */
+  const resolveMemo = new Map<string, Promise<Episode>>()
+
+  function resolveEp(raw: Episode): Promise<Episode> {
+    if (!/\.(m3u8|mp4|webm|flv|ts|m4v)(\?|$)/i.test(String(raw.direct).split('#')[0])) {
+      const hit = resolveMemo.get(raw.direct)
+      if (hit) return hit
+      const siteId = opts.detail.value?.siteId
+      const p = api<{ direct: string; proxy: string }>(
+        '/api/video/resolve?site=' + siteId + '&url=' + encodeURIComponent(raw.direct),
+      )
+        .then((r) => ({ ...raw, direct: r.direct, proxy: r.proxy }))
+        .catch(() => raw)
+      resolveMemo.set(raw.direct, p)
+      return p
+    }
+    return Promise.resolve(raw)
+  }
+
+  /** 点选集之前先把它解出来，省掉首帧前那 2.5 秒等待 */
+  function warm(i: number) {
+    const raw = opts.detail.value?.episodes[i]
+    if (raw) void resolveEp(raw)
+  }
+
   async function play(i: number, startAt = 0, keepTried = false) {
     const raw = opts.detail.value?.episodes[i]
     if (!raw || !playerBox.value) return
@@ -87,27 +116,10 @@ export function useVideoPlayer(opts: {
     if (!keepTried) triedSites = new Set()
     destroy()
 
-    /**
-     * 有些采集站给的是 /play/xxx、/share/xxx 这种播放页，真实 m3u8 写在页面里。
-     * 放在这里解而不是 detail 里解：一部剧几十集，只有点到的那集需要多一次请求。
-     */
-    let ep = raw
-    if (!/\.(m3u8|mp4|webm|flv|ts|m4v)(\?|$)/i.test(String(raw.direct).split('#')[0])) {
-      try {
-        const r = await api<{ direct: string; proxy: string }>(
-          '/api/video/resolve?site=' + opts.detail.value!.siteId + '&url=' + encodeURIComponent(raw.direct),
-        )
-        ep = { ...raw, direct: r.direct, proxy: r.proxy }
-      } catch {
-        /* 解不出来就拿原地址试，后面的直连→代理兜底会接手 */
-      }
-    }
-
-    // 播放器体积大，只在真正播放时加载
-    const [{ default: Artplayer }, { default: Hls }] = await Promise.all([
-      import('artplayer'),
-      import('hls.js'),
-    ])
+    /** 播放器 chunk 上百 KB，和解析并行拉，别串在那 2.5 秒后面 */
+    const libs = Promise.all([import('artplayer'), import('hls.js')])
+    const ep = await resolveEp(raw)
+    const [{ default: Artplayer }, { default: Hls }] = await libs
 
     /**
      * 苹果 CMS 给的不止 m3u8，还有 mp4 和浏览器根本放不了的 flv/rmvb。
@@ -232,5 +244,5 @@ export function useVideoPlayer(opts: {
 
   onBeforeUnmount(destroy)
 
-  return { mode, playerBox, play, destroy, isTried, copyLink, togglePip, toggleFull }
+  return { mode, playerBox, play, warm, destroy, isTried, copyLink, togglePip, toggleFull }
 }
