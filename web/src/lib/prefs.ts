@@ -1,4 +1,5 @@
 import { reactive, watch } from 'vue'
+import { siteDark, siteHue } from './siteConfig'
 
 export type Wallpaper = 'solid' | 'banner' | 'full' | 'transparent'
 export type PostLayout = 'grid' | 'list'
@@ -55,6 +56,28 @@ function load(): Prefs {
 }
 
 export const prefs = reactive<Prefs>(load())
+let hasStoredPrefs = false
+try {
+  hasStoredPrefs = localStorage.getItem(KEY) !== null
+} catch {
+  hasStoredPrefs = false
+}
+
+/** 后台配置的默认色相/暗色只给没有本地偏好的首次访问用 */
+export function applySiteDefaults(hueRaw?: string, darkRaw?: string) {
+  if (hasStoredPrefs) return
+  try {
+    if (localStorage.getItem(KEY) !== null) return
+  } catch {
+    /* 无法访问 localStorage 时也继续应用 */
+  }
+  const hue = siteHue(hueRaw)
+  const dark = siteDark(darkRaw)
+  if (prefs.hue === hue && prefs.dark === dark) return
+  prefs.hue = hue
+  prefs.dark = dark
+  applyPrefs()
+}
 
 /**
  * 把偏好写到根元素上。整套配色由 --hue 驱动，主题只需切 data-theme；

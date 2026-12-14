@@ -45,6 +45,60 @@ export interface SiteConfig {
   deco_hero_url?: string
   deco_footer_url?: string
   deco_bg_url?: string
+  site_description?: string
+  site_keywords?: string
+  site_url?: string
+  site_logo_url?: string
+  site_favicon_url?: string
+  footer_copyright?: string
+  footer_icp?: string
+  footer_since?: string
+  default_hue?: string
+  default_dark?: string
+  posts_per_page?: string
+  rss_enabled?: string
+  rss_limit?: string
+  comments_enabled?: string
+  comment_max_length?: string
+  comment_author_max_length?: string
+}
+
+export const SITE_DEFAULTS = {
+  siteName: 'MoeBLog',
+  siteSlogan: '一个人的二次元小站',
+  siteDescription: '一个人的二次元小站',
+  defaultHue: 345,
+  defaultDark: false,
+  postsPerPage: 10,
+  rssEnabled: true,
+  rssLimit: 50,
+  commentsEnabled: true,
+  commentMaxLength: 600,
+  commentAuthorMaxLength: 24,
+} as const
+
+export function siteFlag(raw: string | undefined, def: boolean): boolean {
+  if (raw === 'true' || raw === '1') return true
+  if (raw === 'false' || raw === '0') return false
+  return def
+}
+
+export function siteInt(raw: string | undefined, def: number, min: number, max: number): number {
+  if (raw === undefined || raw.trim() === '') return def
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return def
+  return Math.min(max, Math.max(min, Math.trunc(n)))
+}
+
+export function siteHue(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === '') return SITE_DEFAULTS.defaultHue
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return SITE_DEFAULTS.defaultHue
+  return ((Math.round(n) % 360) + 360) % 360
+}
+
+export function siteDark(raw: string | undefined): boolean {
+  return siteFlag(raw, SITE_DEFAULTS.defaultDark)
 }
 
 const config = ref<SiteConfig>({})

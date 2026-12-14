@@ -5,6 +5,7 @@ import { ensureSchema } from './lib/schema'
 import { clearSessionCookie, isAdmin, issueSession, setPassword, setSessionCookie, verifyPassword } from './lib/auth'
 import blog from './modules/blog'
 import rss from './modules/blog/rss'
+import seo from './modules/blog/seo'
 import meta from './modules/meta'
 import video from './modules/video'
 import drive from './modules/drive'
@@ -108,6 +109,7 @@ app.post('/api/auth/password', async (c) => {
 // 新增模块 = src/modules/xxx/ + 这里加一行 app.route() + 部署
 app.route('/api/blog', blog)
 app.route('/', rss)
+app.route('/', seo)
 app.route('/api', meta)
 app.route('/api/video', video)
 app.route('/api/drive', drive)

@@ -78,7 +78,12 @@ meta.get('/site-config', async (c) => {
                      'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
                      'ad_filter_code',
                      'deco_hero_url','deco_footer_url','deco_bg_url',
-                     'social_qq','social_bilibili','social_github','social_twitter','social_email')`,
+                     'social_qq','social_bilibili','social_github','social_twitter','social_email',
+                     'site_description','site_keywords','site_url','site_logo_url','site_favicon_url',
+                     'footer_copyright','footer_icp','footer_since',
+                     'default_hue','default_dark',
+                     'posts_per_page','rss_enabled','rss_limit',
+                     'comments_enabled','comment_max_length','comment_author_max_length')`,
     ).all<{ key: string; value: string }>()
 
     const o: Record<string, string> = {}

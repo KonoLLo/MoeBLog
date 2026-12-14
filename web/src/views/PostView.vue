@@ -8,6 +8,7 @@ import { fmtDate, fmtAgo } from '@/lib/format'
 import { toast } from '@/lib/toast'
 import SideStats from '@/components/SideStats.vue'
 import { highlight } from '@/lib/prism'
+import { SITE_DEFAULTS, siteFlag, siteInt, useSiteConfig } from '@/lib/siteConfig'
 
 interface Post {
   slug: string
@@ -28,6 +29,15 @@ interface Comment {
 }
 
 const route = useRoute()
+const cfg = useSiteConfig()
+const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
+const commentsEnabled = computed(() => siteFlag(cfg.value.comments_enabled, SITE_DEFAULTS.commentsEnabled))
+const commentMax = computed(() =>
+  siteInt(cfg.value.comment_max_length, SITE_DEFAULTS.commentMaxLength, 1, 5000),
+)
+const authorMax = computed(() =>
+  siteInt(cfg.value.comment_author_max_length, SITE_DEFAULTS.commentAuthorMaxLength, 1, 50),
+)
 
 const article = ref<Post | null>(null)
 const comments = ref<Comment[]>([])
@@ -60,7 +70,6 @@ async function loadPost() {
   try {
     const r = await api<{ post: Post }>('/api/blog/posts/' + encodeURIComponent(slug.value))
     article.value = r.post
-    document.title = r.post.title + ' · MoeBLog'
   } catch (e) {
     err.value = e instanceof Error ? e.message : '加载失败'
     article.value = null
@@ -130,6 +139,10 @@ function mountCodeBlocks() {
 
 async function loadComments() {
   if (!slug.value) return
+  if (!commentsEnabled.value) {
+    comments.value = []
+    return
+  }
   try {
     const r = await api<{ comments: Comment[] }>(`/api/blog/posts/${encodeURIComponent(slug.value)}/comments`)
     comments.value = r.comments
@@ -139,8 +152,17 @@ async function loadComments() {
 }
 
 async function submit() {
+  if (!commentsEnabled.value) return
   const content = text.value.trim()
   if (!content || sending.value) return
+  if (content.length > commentMax.value) {
+    toast(`评论最多 ${commentMax.value} 个字`, 'err')
+    return
+  }
+  if (author.value.trim().length > authorMax.value) {
+    toast(`昵称最多 ${authorMax.value} 个字`, 'err')
+    return
+  }
   sending.value = true
   try {
     const r = await postJson<{ message?: string }>(`/api/blog/posts/${encodeURIComponent(slug.value)}/comments`, {
@@ -170,6 +192,14 @@ watch(
   () => {
     loadPost()
     loadComments()
+  },
+  { immediate: true },
+)
+
+watch(
+  [() => article.value?.title, siteName],
+  () => {
+    if (article.value) document.title = `${article.value.title} · ${siteName.value}`
   },
   { immediate: true },
 )
@@ -210,7 +240,7 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
           <div class="a-meta">
             <span><Calendar class="size-3.5" />{{ fmtDate(article.createdAt) }}</span>
             <span><Eye class="size-3.5" />{{ article.views }} 次浏览</span>
-            <span><MessageSquare class="size-3.5" />{{ comments.length }} 条评论</span>
+            <span v-if="commentsEnabled"><MessageSquare class="size-3.5" />{{ comments.length }} 条评论</span>
           </div>
 
           <img v-if="article.cover" :src="article.cover" :alt="article.title" referrerpolicy="no-referrer" class="cover" />
@@ -249,18 +279,18 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
       </section>
 
       <!-- 评论 -->
-      <section class="card comments">
+      <section v-if="commentsEnabled" class="card comments">
         <h2 class="h-sec">
           评论<span class="ml-2 text-[13px] font-semibold text-faint">{{ comments.length }} 条</span>
         </h2>
 
         <form class="space-y-3" @submit.prevent="submit">
-          <input v-model="author" class="inp" placeholder="你的昵称（可不填）" maxlength="24" />
+          <input v-model="author" class="inp" placeholder="你的昵称（可不填）" :maxlength="authorMax" />
           <textarea
             v-model="text"
             class="inp !h-auto min-h-[96px] resize-y !rounded-[var(--radius-input)] py-3"
             placeholder="说点什么…"
-            maxlength="600"
+            :maxlength="commentMax"
           ></textarea>
           <div class="flex items-center gap-3">
             <button class="btn" type="submit" :disabled="sending || !text.trim()">

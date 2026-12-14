@@ -4,6 +4,7 @@ import { POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow }
 import { moderateComment } from '../ai/moderate'
 import { adminRoutes } from './admin'
 import { cached } from '../../lib/cache'
+import { SITE_DEFAULTS, readSiteConfig, siteEnabled, siteInt } from '../../lib/site'
 
 const blog = new Hono<{ Bindings: Bindings }>()
 
@@ -15,8 +16,12 @@ function clampInt(raw: string | undefined, def: number, min: number, max: number
 
 /** 文章列表：只返回已发布，置顶优先 */
 blog.get('/posts', async (c) => {
+  const cfg = await readSiteConfig(c.env.DB, ['posts_per_page'])
+  const perPage = siteInt(cfg.posts_per_page, SITE_DEFAULTS.posts_per_page, 1, 50)
+  // 现有调用方会用 size=6 / size=20 取相关文章或热门候选，兼容它们并允许配置更大的页面
+  const maxSize = Math.max(perPage, 20)
   const page = clampInt(c.req.query('page'), 1, 1, 1000)
-  const size = clampInt(c.req.query('size'), 10, 1, 20)
+  const size = clampInt(c.req.query('size'), perPage, 1, maxSize)
   const category = c.req.query('category')?.trim()
   const offset = (page - 1) * size
 
@@ -124,10 +129,14 @@ blog.get('/meta', async (c) => {
 /** 评论列表：只返回已通过审核的 */
 blog.get('/posts/:slug/comments', async (c) => {
   const slug = c.req.param('slug')
-  const post = await c.env.DB.prepare('SELECT id FROM posts WHERE slug = ? AND status = ?')
-    .bind(slug, 'published')
-    .first<{ id: number }>()
+  const [post, cfg] = await Promise.all([
+    c.env.DB.prepare('SELECT id FROM posts WHERE slug = ? AND status = ?')
+      .bind(slug, 'published')
+      .first<{ id: number }>(),
+    readSiteConfig(c.env.DB, ['comments_enabled']),
+  ])
   if (!post) return c.json({ error: '文章不存在' }, 404)
+  if (!siteEnabled(cfg.comments_enabled, true)) return c.json({ comments: [] })
 
   const { results } = await c.env.DB.prepare(
     'SELECT id, author, content, created_at FROM comments WHERE post_id = ? AND approved = 1 ORDER BY created_at DESC LIMIT 50',
@@ -146,6 +155,15 @@ blog.post('/posts/:slug/comments', async (c) => {
     .first<{ id: number }>()
   if (!post) return c.json({ error: '文章不存在' }, 404)
 
+  const cfg = await readSiteConfig(c.env.DB, [
+    'comments_enabled',
+    'comment_max_length',
+    'comment_author_max_length',
+  ])
+  if (!siteEnabled(cfg.comments_enabled, true)) return c.json({ error: '评论已关闭' }, 403)
+  const maxAuthor = siteInt(cfg.comment_author_max_length, SITE_DEFAULTS.comment_author_max_length, 1, 50)
+  const maxContent = siteInt(cfg.comment_max_length, SITE_DEFAULTS.comment_max_length, 1, 5000)
+
   let body: { author?: unknown; content?: unknown }
   try {
     body = await c.req.json()
@@ -153,9 +171,12 @@ blog.post('/posts/:slug/comments', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
-  const author = String(body.author ?? '').trim().slice(0, 24) || '匿名'
-  const content = String(body.content ?? '').trim().slice(0, 600)
+  const rawAuthor = String(body.author ?? '').trim()
+  const content = String(body.content ?? '').trim()
   if (!content) return c.json({ error: '评论内容不能为空' }, 400)
+  if (rawAuthor.length > maxAuthor) return c.json({ error: `昵称最多 ${maxAuthor} 个字` }, 400)
+  if (content.length > maxContent) return c.json({ error: `评论最多 ${maxContent} 个字` }, 400)
+  const author = rawAuthor || '匿名'
 
   const mod = await moderateComment(c.env, author, content)
 

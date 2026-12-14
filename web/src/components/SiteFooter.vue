@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { prefs } from '@/lib/prefs'
-import { assetUrl, useSiteConfig } from '@/lib/siteConfig'
+import { SITE_DEFAULTS, assetUrl, useSiteConfig } from '@/lib/siteConfig'
 
 /**
  * 页脚照 Ethereal 的 .footer 结构重做，两处关键差异要交代：
@@ -14,6 +14,18 @@ import { assetUrl, useSiteConfig } from '@/lib/siteConfig'
  */
 const cfg = useSiteConfig()
 const year = new Date().getFullYear()
+const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
+const since = computed(() => {
+  const n = Number(cfg.value.footer_since)
+  return Number.isInteger(n) && n >= 1900 && n <= year ? n : 0
+})
+const copyright = computed(() => {
+  const custom = (cfg.value.footer_copyright || '').trim()
+  if (custom) return custom
+  const years = since.value && since.value < year ? `${since.value}–${year}` : String(year)
+  return `© ${years} ${siteName.value}. All Rights Reserved.`
+})
+const icp = computed(() => (cfg.value.footer_icp || '').trim())
 
 /** 壁纸铺满视口时，徽章不能用不透明底色压住底下的图 */
 const overWall = computed(() => prefs.wallpaper === 'full' || prefs.wallpaper === 'transparent')
@@ -66,8 +78,12 @@ const decoFooter = computed(() => assetUrl(cfg.value.deco_footer_url))
       </nav>
 
       <p class="ft-line-text">
-        © {{ year }} {{ cfg.site_name || 'MoeBLog' }}. All Rights Reserved.
-        <template v-if="cfg.site_slogan"> · {{ cfg.site_slogan }}</template>
+        {{ copyright }}
+        <template v-if="!cfg.footer_copyright && cfg.site_slogan"> · {{ cfg.site_slogan }}</template>
+      </p>
+
+      <p v-if="icp" class="ft-line-text ft-icp">
+        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{ icp }}</a>
       </p>
 
       <p class="ft-line-text ft-powered">
@@ -78,7 +94,7 @@ const decoFooter = computed(() => assetUrl(cfg.value.deco_footer_url))
             d="M12 21.35 10.55 20C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z"
           />
         </svg>
-        <span class="font-brand">MoeBLog</span>
+        <span class="font-brand">{{ siteName }}</span>
       </p>
     </div>
   </footer>
@@ -226,6 +242,12 @@ const decoFooter = computed(() => assetUrl(cfg.value.deco_footer_url))
   display: flex;
   align-items: center;
   gap: 5px;
+}
+.ft-icp a {
+  transition: color 0.2s var(--ease-out);
+}
+.ft-icp a:hover {
+  color: var(--color-primary);
 }
 .ft-heart {
   width: 12px;

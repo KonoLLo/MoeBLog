@@ -24,10 +24,14 @@ function preload(to: string) {
 }
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
+import { SITE_DEFAULTS, assetUrl, useSiteConfig } from '@/lib/siteConfig'
 import PrefPanel from '@/components/PrefPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
+const cfg = useSiteConfig()
+const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
+const logoUrl = computed(() => assetUrl(cfg.value.site_logo_url))
 
 const q = ref('')
 const moreOpen = ref(false)
@@ -88,12 +92,19 @@ onBeforeUnmount(() => {
     >
       <!-- 品牌 -->
       <RouterLink to="/" class="flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1 group">
+        <img
+          v-if="logoUrl"
+          :src="logoUrl"
+          alt=""
+          class="size-8 shrink-0 rounded-[11px] object-contain"
+        />
         <span
+          v-else
           class="grid size-8 place-items-center rounded-[11px] bg-gradient-to-br from-primary to-accent text-on-primary shadow-1 transition-transform duration-300 ease-spring group-hover:rotate-[-8deg] group-hover:scale-110"
         >
           <Sparkles class="size-4" />
         </span>
-        <span class="font-brand text-[17px] tracking-tight">MoeBLog</span>
+        <span class="font-brand text-[17px] tracking-tight">{{ siteName }}</span>
       </RouterLink>
 
       <!-- 菜单（桌面） -->

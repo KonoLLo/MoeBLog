@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
+import { SITE_DEFAULTS, readSiteConfig, siteEnabled, siteInt } from '../../lib/site'
 import { makeExcerpt, parseTags } from './post'
 
 export interface RssPostRow {
@@ -87,25 +88,34 @@ export function buildRssXml(channel: RssChannel): string {
 const rss = new Hono<{ Bindings: Bindings }>()
 
 rss.get('/rss.xml', async (c) => {
-  const [siteRows, postRows] = await Promise.all([
-    c.env.DB.prepare(
-      "SELECT key, value FROM site_config WHERE key IN ('site_name','site_slogan')",
-    ).all<{ key: string; value: string }>(),
-    c.env.DB.prepare(
-      `SELECT slug, title, excerpt, substr(content, 1, 4000) AS content, category, tags,
-              created_at, updated_at
-       FROM posts WHERE status = 'published' ORDER BY created_at DESC LIMIT 50`,
-    ).all<RssPostRow>(),
-  ])
+  const cfg = await readSiteConfig(c.env.DB, ['site_name', 'site_slogan', 'rss_enabled', 'rss_limit'])
+  if (!siteEnabled(cfg.rss_enabled, true)) {
+    return new Response('RSS 已关闭', {
+      status: 404,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    })
+  }
+  const limit = siteInt(cfg.rss_limit, SITE_DEFAULTS.rss_limit, 0, 200)
+  if (limit <= 0) {
+    return new Response('RSS 已关闭', {
+      status: 404,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    })
+  }
 
-  const cfg: Record<string, string> = {}
-  for (const row of siteRows.results ?? []) cfg[row.key] = row.value
+  const { results } = await c.env.DB.prepare(
+    `SELECT slug, title, excerpt, substr(content, 1, 4000) AS content, category, tags,
+            created_at, updated_at
+     FROM posts WHERE status = 'published' ORDER BY created_at DESC LIMIT ?`,
+  )
+    .bind(limit)
+    .all<RssPostRow>()
 
   const xml = buildRssXml({
     origin: new URL(c.req.url).origin,
     siteName: cfg.site_name || 'MoeBLog',
     siteSlogan: cfg.site_slogan || '一个人的二次元小站',
-    posts: postRows.results ?? [],
+    posts: results ?? [],
     generatedAt: Math.floor(Date.now() / 1000),
   })
 

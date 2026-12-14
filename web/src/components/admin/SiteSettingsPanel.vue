@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { Loader2, RefreshCw, Save } from 'lucide-vue-next'
 import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
-import { assetUrl } from '@/lib/siteConfig'
+import { assetUrl, siteDark, siteFlag, SITE_DEFAULTS } from '@/lib/siteConfig'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -54,7 +54,44 @@ const DECOS = [
   { key: 'deco_footer_url', label: '页脚剪影', placeholder: 'https://… 或 /deco/…（建议透明底 PNG）' },
 ]
 
-const ALL = [...FIELDS, ...SOCIALS, ...STATUSES.map((s) => ({ key: s.key })), ...HITOKOTO, ...DECOS]
+const SEO_FIELDS = [
+  { key: 'site_description', label: '站点描述', placeholder: '用于 meta description，留空回退一句话介绍', maxlength: 300 },
+  { key: 'site_keywords', label: '站点关键词', placeholder: '二次元, 博客, 个人站（留空不输出）', maxlength: 300 },
+  { key: 'site_url', label: '站点地址', placeholder: 'https://example.com（用于 canonical / sitemap / robots）', maxlength: 300 },
+  { key: 'site_logo_url', label: '站点 Logo', placeholder: 'https://… 或 /logo.png（留空用默认图标）', maxlength: 500 },
+  { key: 'site_favicon_url', label: 'Favicon', placeholder: 'https://… 或 /favicon.svg（留空用默认）', maxlength: 500 },
+]
+
+const FOOTER_FIELDS = [
+  { key: 'footer_copyright', label: '版权文案', placeholder: '留空自动生成，填写后原样显示', maxlength: 300 },
+  { key: 'footer_icp', label: 'ICP 备案号', placeholder: '如 粤ICP备12345678号（留空不显示）', maxlength: 100 },
+  { key: 'footer_since', label: '建站年份', placeholder: '如 2024（用于版权年份区间）', maxlength: 4 },
+]
+
+const APPEARANCE_FIELDS = [
+  { key: 'default_hue', label: '默认主题色相', placeholder: '345（0–360，留空用 345）', maxlength: 4 },
+]
+
+const BLOG_FIELDS = [
+  { key: 'posts_per_page', label: '每页文章数', placeholder: '10（1–50）', maxlength: 3 },
+  { key: 'comment_max_length', label: '评论最大字数', placeholder: '600（1–5000）', maxlength: 5 },
+  { key: 'comment_author_max_length', label: '昵称最大字数', placeholder: '24（1–50）', maxlength: 3 },
+]
+
+const RSS_FIELDS = [{ key: 'rss_limit', label: 'RSS 输出篇数', placeholder: '50（0–200，0 等同关闭）', maxlength: 4 }]
+
+const ALL = [
+  ...FIELDS,
+  ...SOCIALS,
+  ...STATUSES.map((s) => ({ key: s.key })),
+  ...HITOKOTO,
+  ...DECOS,
+  ...SEO_FIELDS,
+  ...FOOTER_FIELDS,
+  ...APPEARANCE_FIELDS,
+  ...BLOG_FIELDS,
+  ...RSS_FIELDS,
+]
 
 const form = reactive<Record<string, string>>({})
 const loading = ref(true)
@@ -72,6 +109,9 @@ const statusOn = ref(true)
 const statusCur = ref('online')
 /** 自定义 HLS 去广告规则，留空用内置 */
 const adFilterCode = ref('')
+const defaultDark = ref(SITE_DEFAULTS.defaultDark)
+const commentsOn = ref(SITE_DEFAULTS.commentsEnabled)
+const rssOn = ref(SITE_DEFAULTS.rssEnabled)
 
 /** 只展开当前选中状态的文案框，跟前台显示保持一致 */
 const curStatus = computed(() => STATUSES.find((s) => s.v === statusCur.value) ?? STATUSES[0])
@@ -108,6 +148,9 @@ function collectValues(): Record<string, string> {
   // 头图只认 http(s) 地址，其余当没填
   values.cover_urls = JSON.stringify(coverPreview.value)
   values.ad_filter_code = adFilterCode.value.trim()
+  values.default_dark = String(defaultDark.value)
+  values.comments_enabled = String(commentsOn.value)
+  values.rss_enabled = String(rssOn.value)
   return values
 }
 
@@ -125,6 +168,9 @@ async function load() {
     statusOn.value = cfg.status_enable !== 'false'
     statusCur.value = cfg.status_current || 'online'
     adFilterCode.value = cfg.ad_filter_code || ''
+    defaultDark.value = siteDark(cfg.default_dark)
+    commentsOn.value = siteFlag(cfg.comments_enabled, SITE_DEFAULTS.commentsEnabled)
+    rssOn.value = siteFlag(cfg.rss_enabled, SITE_DEFAULTS.rssEnabled)
     coverText.value = (cover.urls || []).join('\n')
     snapshot = collectValues()
   } catch (e: any) {
@@ -219,6 +265,20 @@ onMounted(load)
       </section>
 
       <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">站点基础 / SEO</h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div v-for="f in SEO_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          站点地址用于 canonical、robots.txt 和 sitemap.xml；留空时不输出 canonical，robots/sitemap
+          使用当前请求域名兜底。Logo 显示在导航栏，Favicon 留空用默认图标。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">社交链接</h3>
         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div v-for="f in SOCIALS" :key="f.key" class="field !mb-0">
@@ -267,6 +327,19 @@ onMounted(load)
         </div>
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
           接口不通或超时就用「获取失败文案」顶上，侧栏不会出现空白块。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">页脚</h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div v-for="f in FOOTER_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          版权文案留空时自动按「© 建站年份–当前年 站点名」生成；ICP 备案号显示在页脚并链接到工信部备案系统。
         </p>
       </section>
 
@@ -371,6 +444,55 @@ onMounted(load)
             class="h-16 rounded-md border border-line bg-surface-2 object-contain"
           />
         </div>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">默认外观</h3>
+        <div class="kv">
+          <span>默认暗色模式</span>
+          <button class="sw" :class="{ on: defaultDark }" @click="defaultDark = !defaultDark"><i></i></button>
+        </div>
+        <div class="field mt-4">
+          <label>默认主题色相</label>
+          <input v-model="form.default_hue" class="inp" placeholder="345（0–360，留空用 345）" maxlength="4" />
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          仅影响没有本地外观偏好的首次访问，已有访客自己保存的主题色和亮暗模式不会被覆盖。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">博客与评论</h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div v-for="f in BLOG_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+          </div>
+        </div>
+        <div class="kv mt-4">
+          <span>开启评论</span>
+          <button class="sw" :class="{ on: commentsOn }" @click="commentsOn = !commentsOn"><i></i></button>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          关闭评论后前台隐藏评论区，评论接口也会拒绝新评论；字数限制前后端同时生效。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">RSS</h3>
+        <div class="kv">
+          <span>开启 RSS 订阅</span>
+          <button class="sw" :class="{ on: rssOn }" @click="rssOn = !rssOn"><i></i></button>
+        </div>
+        <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div v-for="f in RSS_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          /rss.xml 输出最新已发布文章；关闭开关或篇数填 0 时返回 404，默认输出 50 篇。
+        </p>
       </section>
 
       <section class="card p-5">

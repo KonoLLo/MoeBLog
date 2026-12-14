@@ -1,4 +1,6 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationNormalized, type RouteRecordRaw } from 'vue-router'
+import { watch } from 'vue'
+import { SITE_DEFAULTS, assetUrl, useSiteConfig } from '@/lib/siteConfig'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -122,9 +124,98 @@ export const router = createRouter({
   },
 })
 
-router.afterEach((to) => {
-  const title = to.meta.title
-  document.title = title && title !== '首页' ? `${title} · MoeBLog` : 'MoeBLog'
+const siteConfig = useSiteConfig()
+
+function setMeta(name: string, content: string) {
+  let el = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)
+  if (!el) {
+    el = document.createElement('meta')
+    el.setAttribute('name', name)
+    document.head.appendChild(el)
+  }
+  el.setAttribute('content', content)
+}
+
+function removeMeta(name: string) {
+  document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.remove()
+}
+
+function setCanonical(href: string) {
+  let el = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]')
+  if (!href) {
+    el?.remove()
+    return
+  }
+  if (!el) {
+    el = document.createElement('link')
+    el.setAttribute('rel', 'canonical')
+    document.head.appendChild(el)
+  }
+  el.setAttribute('href', href)
+}
+
+function faviconType(href: string): string {
+  const path = href.split(/[?#]/)[0].toLowerCase()
+  if (path.endsWith('.svg')) return 'image/svg+xml'
+  if (path.endsWith('.png')) return 'image/png'
+  if (path.endsWith('.ico')) return 'image/x-icon'
+  if (path.endsWith('.webp')) return 'image/webp'
+  return ''
+}
+
+function setFavicon(href: string) {
+  let el = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (!el) {
+    el = document.createElement('link')
+    el.setAttribute('rel', 'icon')
+    document.head.appendChild(el)
+  }
+  el.setAttribute('href', href)
+  const type = faviconType(href)
+  if (type) el.setAttribute('type', type)
+  else el.removeAttribute('type')
+}
+
+function buildCanonical(siteUrl: string | undefined, path: string): string {
+  const raw = (siteUrl || '').trim()
+  if (!/^https?:\/\//i.test(raw)) return ''
+  try {
+    const u = new URL(raw)
+    const basePath = u.pathname.replace(/\/+$/, '')
+    const p = path.startsWith('/') ? path : '/' + path
+    const full = basePath && (p === basePath || p.startsWith(basePath + '/')) ? p : basePath + p
+    return u.origin + (full || '/')
+  } catch {
+    return ''
+  }
+}
+
+function applyDocumentMeta(to: RouteLocationNormalized, updateTitle = true) {
+  const cfg = siteConfig.value
+  const siteName = cfg.site_name || SITE_DEFAULTS.siteName
+  if (updateTitle) {
+    const title = to.meta.title
+    document.title = title && title !== '首页' ? `${title} · ${siteName}` : siteName
+  }
+
+  const description = (cfg.site_description || cfg.site_slogan || SITE_DEFAULTS.siteDescription).trim()
+  setMeta('description', description)
+
+  const keywords = (cfg.site_keywords || '').trim()
+  if (keywords) setMeta('keywords', keywords)
+  else removeMeta('keywords')
+
+  setCanonical(buildCanonical(cfg.site_url, to.fullPath))
+  setFavicon(assetUrl(cfg.site_favicon_url) || '/favicon.svg')
+}
+
+router.afterEach((to) => applyDocumentMeta(to))
+
+watch(siteConfig, () => {
+  const to = router.currentRoute.value
+  if (to.name === undefined) return
+  // 文章页标题由 PostView 拿到正文后自己更新
+  applyDocumentMeta(to, to.name !== 'post')
 })
 
 /**

@@ -25,6 +25,7 @@ import {
 } from 'lucide-vue-next'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { SITE_DEFAULTS, useSiteConfig } from '@/lib/siteConfig'
 import AdminNav from '@/components/admin/AdminNav.vue'
 import PostsPanel from '@/components/admin/PostsPanel.vue'
 const WritePanel = defineAsyncComponent(() => import("@/components/admin/WritePanel.vue"))
@@ -104,6 +105,8 @@ const PANELS: Record<string, any> = {
 
 const checking = ref(true)
 const admin = ref(false)
+const cfg = useSiteConfig()
+const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
 const tab = ref('posts')
 const pending = ref(0)
 const editing = ref<any>(null)
@@ -237,7 +240,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   <div v-else class="adm" :class="{ 'is-collapsed': collapsed }">
     <aside v-oscroll class="adm-side">
       <div class="adm-side-head">
-        <span v-if="!collapsed" class="adm-brand">MoeBLog</span>
+        <span v-if="!collapsed" class="adm-brand">{{ siteName }}</span>
         <button
           class="ico"
           type="button"
@@ -288,7 +291,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div v-if="drawer" class="adm-mask" @click.self="drawer = false">
         <div class="adm-drawer">
           <div class="adm-drawer-head">
-            <b class="adm-brand">MoeBLog</b>
+            <b class="adm-brand">{{ siteName }}</b>
             <button class="ico" aria-label="关闭菜单" @click="drawer = false"><X class="size-4" /></button>
           </div>
           <AdminNav :menu="MENU" :tab="tab" :pending="pending" @select="select" />
