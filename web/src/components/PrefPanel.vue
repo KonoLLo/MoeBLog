@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff, Layers, Maximize2, PictureInPicture2, RotateCcw, X } from 'lucide-vue-next'
 import { prefs, resetPrefs, HUE_PRESETS, type Wallpaper } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
@@ -19,23 +19,74 @@ const WALLPAPERS: { id: Wallpaper; name: string; icon: any }[] = [
 
 const tab = ref<'look' | 'wall' | 'fx'>('look')
 
+// 面板挂在 body 下，桌面端按触发按钮的位置算 fixed 坐标
+const anchor = ref({ top: 76, right: 16 })
+const anchorStyle = computed(() => ({
+  '--pref-top': `${anchor.value.top}px`,
+  '--pref-right': `${anchor.value.right}px`,
+}))
+
+function place() {
+  const el = document.querySelector<HTMLElement>('[data-pref-wrap]')
+  if (!el) return
+  const r = el.getBoundingClientRect()
+  anchor.value = {
+    top: Math.round(r.bottom + 12),
+    right: Math.max(16, Math.round(window.innerWidth - r.right)),
+  }
+}
+
+watch(
+  () => ui.pref,
+  async (open) => {
+    if (!open) return
+    place()
+    await nextTick()
+    place()
+  },
+)
+
 // 点面板和按钮以外的地方就收起
 function onDocClick(e: MouseEvent) {
   if (!ui.pref) return
-  if ((e.target as HTMLElement).closest('[data-pref-wrap]')) return
+  if ((e.target as Element | null)?.closest?.('[data-pref-wrap]')) return
   ui.pref = false
 }
 
-onMounted(() => document.addEventListener('click', onDocClick))
-onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && ui.pref) ui.pref = false
+}
+
+function onResize() {
+  if (ui.pref) place()
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocClick)
+  document.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', onResize)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
+  document.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', onResize)
+})
 </script>
 
 <template>
-  <Transition name="pop">
-    <div
-      v-if="ui.pref"
-      class="pref-panel absolute right-0 top-[calc(100%+12px)] z-50 w-[320px] float"
-    >
+  <Teleport to="body">
+    <Transition name="pref-fade">
+      <div v-if="ui.pref" class="pref-backdrop" aria-hidden="true" @click="ui.pref = false"></div>
+    </Transition>
+    <Transition name="pop">
+      <div
+        v-if="ui.pref"
+        class="pref-panel float"
+        :style="anchorStyle"
+        role="dialog"
+        aria-label="外观设置"
+        @click.stop
+      >
       <!-- 标签页 -->
       <div class="flex items-center gap-1 border-b border-line px-2 pt-1">
         <button
@@ -159,24 +210,66 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
           </div>
         </template>
       </div>
-    </div>
-  </Transition>
+      </div>
+    </Transition>
+  </Teleport>
 </template>
 
 <style scoped>
 /*
- * 照 Ethereal 的 .user-panel 补视口感：它写的是 max-width: calc(100vw - 2rem)
- * 加 max-height: calc(100vh - 6rem) + overflow-y:auto + overscroll-behavior:contain。
- * 我们原来只有固定 320px 宽、没有高度上限：窄屏会顶出视口左边界，
- * 矮屏（手机横屏、笔记本缩窗口）「壁纸／特效」两栏的底部内容直接被裁掉且滚不到。
+ * 面板挂到 body 后用 fixed 定位：桌面端按触发按钮算坐标、贴右展开；
+ * 移动端改为视口内左右留边的底部抽屉，加遮罩，避免 320px 面板从右侧按钮向左展开时被裁出屏幕。
  * overflow-x 必须显式 hidden：只写 overflow-y 会让 visible 轴被算成 auto，
  * 色相滑块 hover 时 scale(1.18) 会顶出横向滚动条。
  */
 .pref-panel {
+  position: fixed;
+  z-index: 60;
+  top: var(--pref-top, 76px);
+  right: var(--pref-right, 16px);
+  width: 320px;
   max-width: calc(100vw - 2rem);
-  max-height: calc(100vh - 6rem);
+  max-height: calc(100vh - var(--pref-top, 76px) - 16px);
+  max-height: calc(100dvh - var(--pref-top, 76px) - 16px);
   overflow: hidden auto;
   overscroll-behavior: contain;
+}
+
+.pref-backdrop {
+  display: none;
+}
+
+.pref-fade-enter-active,
+.pref-fade-leave-active {
+  transition: opacity var(--dur-normal) ease;
+}
+.pref-fade-enter-from,
+.pref-fade-leave-to {
+  opacity: 0;
+}
+
+@media (max-width: 767px) {
+  .pref-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgb(0 0 0 / 0.42);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+  .pref-panel {
+    top: auto;
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: 12px;
+    width: auto;
+    max-width: 480px;
+    margin-inline: auto;
+    max-height: min(72vh, calc(100vh - 5rem));
+    max-height: min(72dvh, calc(100dvh - 5rem));
+    border-radius: 20px;
+  }
 }
 
 .tab {
