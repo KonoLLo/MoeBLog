@@ -7,6 +7,8 @@ declare module 'vue-router' {
     title?: string
     /** 是否显示页脚等外壳 */
     chrome?: boolean
+    /** 应用型页面外壳：保留导航，不显示头图和页脚，版心与高度交给页面自己控制 */
+    shell?: 'workspace'
   }
 }
 
@@ -46,6 +48,12 @@ const routes: RouteRecordRaw[] = [
     name: 'comic',
     component: () => import('@/views/ComicView.vue'),
     meta: { hero: 'slim', title: '漫画' },
+  },
+  {
+    path: '/tavern/',
+    name: 'tavern',
+    component: () => import('@/views/TavernView.vue'),
+    meta: { hero: 'none', title: '酒馆', shell: 'workspace' },
   },
   {
     path: '/read/',

@@ -7,6 +7,7 @@ import {
   BookOpen,
   BookText,
   Gamepad2,
+  Martini,
   Tv,
   Link2,
   Sparkles,
@@ -30,6 +31,7 @@ export const NAV: NavItem[] = [
 ]
 
 export const MORE: NavItem[] = [
+  { to: '/tavern/', label: '酒馆', icon: Martini },
   { to: '/blog/', label: '文章', icon: FileText },
   { to: '/play/', label: '小游戏', icon: Gamepad2 },
   { to: '/gba/', label: '模拟器', icon: Tv },

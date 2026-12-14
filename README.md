@@ -20,6 +20,7 @@
 - **博客**：Markdown 写作，后台编辑器用 md-editor-v3，支持分类、标签、中文全文搜索、评论和 RSS（`/rss.xml`）；评论经 AI 预审后展示，文章可生成 AI 摘要。
 - **视频**：聚合苹果 CMS 协议采集站搜索，多站并发，单站失败不影响其他站；播放用 ArtPlayer + HLS.js，地址优先直连，被拦才走签名代理；支持跨设备续播和 TVBox 订阅批量导入，代理可配域名白名单。
 - **漫画**：兼容 Venera `.js` 书源，导入后即可使用；脚本在访客浏览器的 Web Worker 里执行，封面和正文图片走同一套图片管线，支持直连和代理两种策略，书源登录的账号密码存在服务端；分类平铺展示，超过 40 个可展开全部。
+- **酒馆**：通过 iframe 嵌入独立部署的 SillyTavern，保留站点导航，可切换沉浸模式和浏览器全屏；不代理模型请求，不存酒馆凭据。
 - **小说**：兼容「阅读」App 格式的书源 JSON，支持 CSS 选择器、JSON 路径和正则替换；正文只保留白名单标签，目录可按源反转或按章节序号排序，阅读器能调字号、行距和背景。
 - **网盘**：对接 OpenList，可以挂多个网盘，列目录后用 302 跳转直链，文件字节不经过本站。
 - **相册 / 图床**：相册和图床共用上传入口，图床后端可选 WebDAV、Telegram 或 R2，元数据入库，按文件夹展示；图床后端要自己配。
@@ -80,6 +81,14 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 | `IMG_PUBLIC_BASE` | 图床对外访问的域名前缀 |
 | `IMG_BUCKET` | R2 绑定，图床选 R2 时才需要 |
 
+前端构建变量放在 `web/.env.local`（或部署平台的环境变量里），不要写进 `.dev.vars`：
+
+| 名称 | 说明 |
+| --- | --- |
+| `VITE_TAVERN_URL` | 自托管 SillyTavern 的公开地址，只接受 https，本地开发可用 localhost / 127.0.0.1；不配置时酒馆页显示配置提示 |
+
+`VITE_` 变量会进入浏览器构建产物，只能放公开地址，不能写密码、Token 或模型密钥。示例见 `web/.env.example`。
+
 ## 部署
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
@@ -111,6 +120,21 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
    ```
 
 表结构在第一次访问时自动创建，不需要手动执行迁移。
+
+### 酒馆（可选）
+
+酒馆页只负责嵌入，SillyTavern 需要单独部署：
+
+1. 给 SillyTavern 配独立域名和 HTTPS 反向代理，WebSocket 功能需要保留 Upgrade 头。
+2. 反代响应头允许本站作为父页面，不要保留 `X-Frame-Options: DENY` 或 `SAMEORIGIN`：
+
+   ```http
+   Content-Security-Policy: frame-ancestors 'self' https://blog.example.com
+   ```
+
+3. 构建时设置 `VITE_TAVERN_URL=https://tavern.example.com/`，再重新部署。
+
+推荐博客和酒馆使用同一注册域名下的不同子域名，Cookie 行为仍需在目标浏览器实测。酒馆的访问认证、数据备份和安全策略都由酒馆自己负责，MoeBLog 不代理也不保存这些凭据。
 
 ## 注意
 

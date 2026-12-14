@@ -37,3 +37,28 @@ body.is-reader *::before,
 body.is-reader *::after {
   animation-iteration-count: 1;
 }
+
+/* =====================================================================
+   Tavern
+   ---------------------------------------------------------------------
+   酒馆是应用型外壳：普通模式只留下导航和工作区，沉浸模式整页接管视口。
+   看板娘和回到顶部都固定在右下/左下，会压住 iframe，在酒馆里统一收掉。
+   body class 由 App.vue 按当前 shell 维护，路由离开自动消失。
+   ===================================================================== */
+body.is-tavern .back-top,
+body.is-tavern .pio-container,
+body.is-tavern #pio {
+  display: none;
+}
+
+body.is-tavern-immersive {
+  overflow: hidden;
+}
+
+body.is-tavern-immersive::before {
+  display: none;
+}
+
+body.is-tavern-immersive .petals-layer {
+  display: none;
+}
