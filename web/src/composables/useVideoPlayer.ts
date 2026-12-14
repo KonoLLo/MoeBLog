@@ -142,9 +142,10 @@ export function useVideoPlayer(opts: {
     }
 
     /**
-     * iOS/微信 X5 的内联播放靠的是 HTML 属性，不是 JS 属性。
-     * Artplayer 只设了 video.playsInline，部分 WebView 不认；
-     * 这里把三种内核认的属性全写死，避免点播放就弹全屏。
+     * iOS Safari/WKWebView 和微信 X5 的内联播放靠元素插入 DOM、开始加载前就存在的
+     * HTML 属性；Artplayer 模板自带的 <video> 没有任何内联属性，只设 JS 属性也写不出
+     * webkit-playsinline 这种带连字符的属性。之前创建完再 setAttribute 已经晚于插 DOM
+     * 和（mp4 直链的）src 赋值，iPhone 上仍会被系统拉进原生全屏。
      */
     const applyInline = (video: HTMLVideoElement | undefined) => {
       if (!video) return
@@ -160,6 +161,12 @@ export function useVideoPlayer(opts: {
         container: playerBox.value!,
         url: src,
         type: fmt,
+        /** 用 proxy 换掉 Artplayer 默认空 <video>，插入前就带上全部内联播放属性 */
+        proxy: () => {
+          const video = document.createElement('video')
+          applyInline(video)
+          return video
+        },
         /**
          * 不把起播交给 Artplayer 的 autoplay 选项，改成监听 loadeddata 后再 play()。
          * 原先写成 autoplay:true 时我在隐藏标签页里看到「readyState 恒 0、分片不请求」，
