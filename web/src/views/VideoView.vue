@@ -59,8 +59,6 @@ interface AnimeItem {
   url: string | null
 }
 
-const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
-
 type Stage = 'home' | 'search' | 'browse' | 'play'
 
 const stage = ref<Stage>('home')
@@ -72,14 +70,12 @@ const err = ref('')
 const searchDone = ref(0)
 const searchTotal = ref(0)
 
-const sections = ref<{ title: string; items: VideoItem[] }[]>([])
-const homeErr = ref('')
 /** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
 const siteList = ref<{ id: number; name: string }[]>([])
 const results = ref<GroupedVideo[]>([])
 const history = ref<ProgressItem[]>([])
 const anime = ref<AnimeItem[]>([])
-const animeLabel = ref('')
+/** 首页只留「新番放送 + 热门电影 + 热门剧集」三块，豆瓣两行回来前先铺骨架 */
 
 /** 按站点浏览：'all' 聚合全部站，数字为单个采集站 */
 const browseSite = ref<'all' | number>('all')
@@ -183,43 +179,33 @@ interface DoubanItem {
 const DOUBAN_SECTIONS = [
   { title: '热门电影', type: 'movie', tag: '热门' },
   { title: '热门剧集', type: 'tv', tag: '热门' },
-  { title: '最新电影', type: 'movie', tag: '最新' },
 ]
 
 const douban = ref<{ title: string; items: DoubanItem[] }[]>([])
 
 async function loadDouban() {
-  const settled = await Promise.allSettled(
-    DOUBAN_SECTIONS.map((s) =>
-      api<{ list: DoubanItem[] }>(
-        `/api/video/douban?type=${s.type}&tag=${encodeURIComponent(s.tag)}&limit=18`,
+  try {
+    const settled = await Promise.allSettled(
+      DOUBAN_SECTIONS.map((s) =>
+        api<{ list: DoubanItem[] }>(
+          `/api/video/douban?type=${s.type}&tag=${encodeURIComponent(s.tag)}&limit=18`,
+        ),
       ),
-    ),
-  )
+    )
 
-  douban.value = DOUBAN_SECTIONS.map((s, i) => ({
-    title: s.title,
-    items: settled[i].status === 'fulfilled' ? settled[i].value.list : [],
-  })).filter((s) => s.items.length)
+    douban.value = DOUBAN_SECTIONS.map((s, i) => ({
+      title: s.title,
+      items: settled[i].status === 'fulfilled' ? settled[i].value.list : [],
+    })).filter((s) => s.items.length)
+  } finally {
+    loading.value = false
+  }
 }
 
 /** 豆瓣条目没有采集站的 vodId，只能拿片名去搜 */
 function searchByName(name: string) {
   q.value = name
   search()
-}
-
-async function loadHome() {
-  loading.value = true
-  homeErr.value = ''
-  try {
-    const r = await api<{ sections: { title: string; items: VideoItem[] }[] }>('/api/video/home')
-    sections.value = r.sections || []
-  } catch (e) {
-    homeErr.value = e instanceof Error ? e.message : '加载失败'
-  } finally {
-    loading.value = false
-  }
 }
 
 async function loadHistory() {
@@ -496,7 +482,6 @@ async function loadAnime() {
     const wd = ((new Date().getDay() + 6) % 7) + 1
     const today = (d.days || []).find((x) => x.weekday === wd)
     anime.value = today?.items ?? []
-    animeLabel.value = WEEK[wd - 1]
   } catch {
     anime.value = []
   }
@@ -567,8 +552,6 @@ onMounted(() => {
   if (kw) {
     q.value = kw
     search()
-  } else {
-    loadHome()
   }
 })
 
@@ -608,56 +591,41 @@ onBeforeUnmount(() => (immersive.value = false))
       </template>
     </RecentList>
 
-    <!-- 新番放送 -->
-    <MediaRow v-if="anime.length" :title="`新番放送 · ${animeLabel}`">
-      <MediaCard
-        v-for="it in anime"
-        :key="it.id"
-        :title="it.title"
-        :cover="it.cover"
-        :score="it.score"
-        @click="openAnime(it)"
-      />
-    </MediaRow>
-
     <div v-if="loading" class="flex flex-col gap-7">
       <div v-for="r in 3" :key="r" class="flex flex-col gap-4">
         <div class="skel h-8 w-40"></div>
         <MediaGrid loading :skeleton="6" />
       </div>
     </div>
-    <div v-else-if="homeErr" class="card empty">{{ homeErr }}</div>
+    <template v-else>
+      <!-- 新番放送：只留今日单行 -->
+      <MediaRow v-if="anime.length" title="新番放送">
+        <MediaCard
+          v-for="it in anime"
+          :key="it.id"
+          :title="it.title"
+          :cover="it.cover"
+          :score="it.score"
+          @click="openAnime(it)"
+        />
+      </MediaRow>
 
-    <!-- 采集站最新列表：首行「最近更新」带更多入口，去按站点浏览页 -->
-    <MediaRow
-      v-for="(sec, i) in sections"
-      :key="sec.title"
-      :title="sec.title"
-      :more="i === 0"
-      @more="pickBrowseSite('all')"
-    >
-      <MediaCard
-        v-for="it in sec.items"
-        :key="it.siteId + '-' + it.vodId"
-        :title="it.name"
-        :cover="it.pic"
-        :sub="it.remarks || it.year || ''"
-        :tag="it.siteName"
-        @click="openDetail([{ siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }], 'home')"
-      />
-    </MediaRow>
+      <!-- 豆瓣榜单：点击拿片名去采集站搜 -->
+      <MediaRow v-for="sec in douban" :key="sec.title" :title="sec.title">
+        <MediaCard
+          v-for="it in sec.items"
+          :key="it.id"
+          :title="it.title"
+          :cover="it.poster ? '/api/video/douban/img?url=' + encodeURIComponent(it.poster) : ''"
+          :score="it.rate"
+          @click="searchByName(it.title)"
+        />
+      </MediaRow>
 
-    <!-- 豆瓣榜单：点击拿片名去采集站搜 -->
-    <MediaRow v-for="sec in douban" :key="sec.title" :title="sec.title">
-      <MediaCard
-        v-for="it in sec.items"
-        :key="it.id"
-        :title="it.title"
-        :cover="it.poster ? '/api/video/douban/img?url=' + encodeURIComponent(it.poster) : ''"
-        :score="it.rate"
-        @click="searchByName(it.title)"
-      />
-    </MediaRow>
+      <div v-if="!anime.length && !douban.length" class="card empty">
+        暂时没有取到首页内容，稍后重试
+      </div>
+    </template>
   </div>
 
   <!-- ===== 搜索结果 ===== -->

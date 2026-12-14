@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Loader2,
   Settings2,
   Trash2,
@@ -27,6 +28,7 @@ import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
+import CategoryEntry from '@/components/CategoryEntry.vue'
 
 interface SourceRow {
   source_key: string
@@ -46,10 +48,8 @@ const PROG_KEY = 'moehub_comic_progress'
 /** 漫画阅读设置单独一个键，不和小说共用 moehub_read_prefs，免得两边互相覆盖 */
 const PREF_KEY = 'moehub_comic_prefs'
 
-type Stage = 'home' | 'section' | 'detail' | 'reader' | 'results'
+type Stage = 'home' | 'browse' | 'section' | 'detail' | 'reader' | 'results'
 const stage = ref<Stage>('home')
-/** 结果页当前展示的是搜索还是分类 */
-const resultKind = ref<'search' | 'category'>('search')
 
 const sources = ref<LoadedSource[]>([])
 /** 空字符串表示不限定书源，全部一起搜 */
@@ -133,7 +133,7 @@ async function clearRecent() {
   toast('已清除', 'ok')
 }
 
-/** 首页分区行：固定三行，每行是各书源同序号分区的聚合 */
+/** 首页分区行：热门榜单、最近更新，每行是各书源同序号分区的聚合 */
 interface RowJob {
   src: LoadedSource
   index: number
@@ -151,22 +151,17 @@ interface SectionRow {
   title: string
   items: (Comic & { sourceKey: string })[]
   jobs: RowJob[]
-  /** 「全部分类」行取自分类树，它的「查看全部」是去展开分类块，不是进分区页 */
-  fromCats?: boolean
 }
 
 const sections = ref<SectionRow[]>([])
 const loadingHome = ref(false)
-const homeSection = ref<HTMLElement | null>(null)
 
-/** 三行标题固定，内容按分区标题的语义从源里挑，见 pickRowJobs */
-const ROW_TITLES = ['最近更新', '热门榜单', '全部分类']
+/** 两行标题固定，内容按分区标题的语义从源里挑，见 pickRowJobs */
+const ROW_TITLES = ['热门榜单', '最近更新']
 /** 首页每行卡片数：一屏六七张，给够横向滑一会的量 */
 const ROW_SIZE = 18
 /** 分区页每页卡片数：聚合了多个源，给一屏多几行 */
 const PAGE_SIZE = 60
-/** 「全部分类」行每个分类只取一本，凑十几张 */
-const MIX_SIZE = 12
 /** 源里哪些分区算「更新」、哪些算「热门」，只能按标题认 */
 const UPDATE_RE = /更新|最新|近期|连载|上架/
 const HOT_RE = /热门|人气|排行|榜|必看|最热|点击/
@@ -186,16 +181,10 @@ const catParts = ref<CategoryPart[]>([])
 const catSource = ref<LoadedSource | null>(null)
 const curCat = ref<CategoryItem | null>(null)
 
-/** 分类跟小说页一样平铺成一片；分组名不上屏，铺不下就只放前 40 个 */
-const CAT_LIMIT = 40
-const showAllCats = ref(false)
-/** 分类块默认收起：铺满 chips 会把下面的内容挤下去，选完分类自动收起让结果顶上来 */
-const catOpen = ref(false)
+/** 分类跟小说页一样平铺成一片；分组名不上屏，浏览页里铺开全部分类 */
 const flatCats = computed(() => catParts.value.flatMap((p) => p.items))
-const shownCats = computed(() => (showAllCats.value ? flatCats.value : flatCats.value.slice(0, CAT_LIMIT)))
 const catItems = ref<(Comic & { sourceKey: string })[]>([])
 const loadingCat = ref(false)
-const catSection = ref<HTMLElement | null>(null)
 const catPage = ref(1)
 const catMaxPage = ref(0)
 const catHasNext = ref(false)
@@ -206,22 +195,21 @@ const searchMaxPage = ref(0)
 const searchHasNext = ref(false)
 
 /**
- * 首页前两行（最近更新 / 热门榜单）的取数。
+ * 首页两行（热门榜单 / 最近更新）的取数。
  *
  * Venera 书源的 explore 是数组属性（每项有 title、type 和 load），不是方法。
  * 实测八个源里五个只配了一个 explore 分区、标题就是源名，按序号贴标题会把
- * 松子漫画的「全部漫画 / 热血 / 玄幻」标成「最近更新 / 热门榜单 / 全部分类」。
- * 所以改成按标题认：更新类进第一行，人气类进第二行，认不出来就顺位取下一个
- * 可用分区；剩下没被点名的分区交给第三行当分类用。
+ * 松子漫画的「全部漫画 / 热血 / 玄幻」标成「最近更新 / 热门榜单」。
+ * 所以改成按标题认：人气类进第一行，更新类进第二行，认不出来就顺位取下一个
+ * 可用分区。
  */
-async function pickRowJobs(): Promise<{ upd: RowJob[]; hot: RowJob[]; rest: RowJob[] }> {
+async function pickRowJobs(): Promise<{ upd: RowJob[]; hot: RowJob[] }> {
   // 选了具体源就只看那个源，选「全部书源」才并发拉前 8 个
   const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value.slice(0, 8)
   const pages = await Promise.allSettled(targets.map((s) => callSource<ExplorePage[]>(s.key, '__explorePages', [])))
 
   const upd: RowJob[] = []
   const hot: RowJob[] = []
-  const rest: RowJob[] = []
 
   pages.forEach((p, i) => {
     const list = p.status === 'fulfilled' ? (p.value ?? []) : []
@@ -231,9 +219,6 @@ async function pickRowJobs(): Promise<{ upd: RowJob[]; hot: RowJob[]; rest: RowJ
     const h = list.find((x) => x !== u && HOT_RE.test(x.title)) ?? list.find((x) => x !== u)
     upd.push({ src: s, index: u.index })
     if (h) hot.push({ src: s, index: h.index })
-    for (const x of list) {
-      if (x !== u && x !== h) rest.push({ src: s, index: x.index })
-    }
     // 只配了一个 explore 分区的源（漫蛙吧、紳士漫畫那种）没有第二个分区可用，
     // 热门这行就改用分类树里的分类顶上去：先认名字带人气排行的，认不出取第一个
     if (!h && catSource.value?.key === s.key && flatCats.value.length) {
@@ -241,51 +226,7 @@ async function pickRowJobs(): Promise<{ upd: RowJob[]; hot: RowJob[]; rest: RowJ
     }
   })
 
-  return { upd, hot, rest }
-}
-
-/**
- * 第三行「全部分类」：每个分类取一本，卡片副标题写分类名。
- * 优先用书源自己的分类树；松子、豆包那种没分类树、把分类做进 explore 的，
- * 就用 pickRowJobs 剩下的分区顶替，一样是每个取一本。
- */
-async function loadMixRow(rest: RowJob[]): Promise<SectionRow | null> {
-  type Pick = { label: string; job: RowJob; method: 'cat' | 'explore'; args: unknown[] }
-  const picks: Pick[] = []
-  const cs = catSource.value
-  const fromCats = !!(cs && flatCats.value.length)
-
-  if (cs) {
-    for (const it of flatCats.value) {
-      if (picks.length >= MIX_SIZE) break
-      picks.push({ label: it.label, job: { src: cs, index: -1 }, method: 'cat', args: [it.category, it.param, 1] })
-    }
-  }
-  for (const j of rest) {
-    if (picks.length >= MIX_SIZE) break
-    picks.push({ label: '', job: j, method: 'explore', args: [j.index, 1] })
-  }
-  if (!picks.length) return null
-
-  const items: (Comic & { sourceKey: string })[] = []
-  for (let i = 0; i < picks.length; i += 6) {
-    const batch = picks.slice(i, i + 6)
-    const settled = await Promise.allSettled(
-      batch.map((p) =>
-        callSource<{ comics?: Comic[] }>(p.job.src.key, p.method === 'cat' ? '__categoryComics' : '__loadExplore', p.args),
-      ),
-    )
-    settled.forEach((r, k) => {
-      if (r.status !== 'fulfilled') return
-      const hit = (r.value?.comics ?? []).find((c) => c.id)
-      if (!hit) return
-      const label = batch[k].label
-      items.push({ ...hit, sourceKey: batch[k].job.src.key, subTitle: label || hit.subTitle })
-    })
-  }
-  if (!items.length) return null
-
-  return { key: 'mix', slot: 2, title: ROW_TITLES[2], items, jobs: rest, fromCats }
+  return { upd, hot }
 }
 
 /** 某一行各源的第 N 页聚合起来；maxPage 取各源里最大的，anyMore 表示还有源能往后翻 */
@@ -330,24 +271,23 @@ async function loadHome() {
   if (!sources.value.length || loadingHome.value) return
   loadingHome.value = true
   try {
-    const { upd, hot, rest } = await pickRowJobs()
-    // 三行并行拉，行内再分批；串行三轮首屏要多等十几秒
+    const { upd, hot } = await pickRowJobs()
+    // 两行并行拉，行内再分批；串行两轮首屏要多等十几秒
     const rows = await Promise.all([
-      upd.length
-        ? fetchRow(upd, 1).then(({ items }) =>
-            items.length
-              ? { key: 'slot-0', slot: 0, title: ROW_TITLES[0], items: items.slice(0, ROW_SIZE), jobs: upd }
-              : null,
-          )
-        : Promise.resolve(null),
       hot.length
         ? fetchRow(hot, 1).then(({ items }) =>
             items.length
-              ? { key: 'slot-1', slot: 1, title: ROW_TITLES[1], items: items.slice(0, ROW_SIZE), jobs: hot }
+              ? { key: 'slot-0', slot: 0, title: ROW_TITLES[0], items: items.slice(0, ROW_SIZE), jobs: hot }
               : null,
           )
         : Promise.resolve(null),
-      loadMixRow(rest),
+      upd.length
+        ? fetchRow(upd, 1).then(({ items }) =>
+            items.length
+              ? { key: 'slot-1', slot: 1, title: ROW_TITLES[1], items: items.slice(0, ROW_SIZE), jobs: upd }
+              : null,
+          )
+        : Promise.resolve(null),
     ])
     sections.value = rows.filter((r): r is SectionRow => r !== null)
   } finally {
@@ -418,13 +358,7 @@ async function openSection(row: SectionRow, page = 1) {
   }
 }
 
-/** 「全部分类」行取自分类树，它的出口是展开分类块；另外两行进分区页 */
 function onMore(row: SectionRow) {
-  if (row.fromCats) {
-    catOpen.value = true
-    catSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    return
-  }
   openSection(row)
 }
 
@@ -464,15 +398,13 @@ async function loadCategory(item: CategoryItem, page = 1) {
   const src = catSource.value
   if (!src || loadingCat.value) return
   curCat.value = item
-  catOpen.value = false
   if (page === 1) {
-    resultKind.value = 'category'
-    stage.value = 'results'
+    stage.value = 'browse'
+    catItems.value = []
+    prevCatFirst.value = ''
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   loadingCat.value = true
-  catItems.value = []
-  if (page === 1) prevCatFirst.value = ''
   try {
     const r = await callSource<{ comics?: Comic[]; maxPage?: number | null }>(src.key, '__categoryComics', [
       item.category,
@@ -506,54 +438,61 @@ function gotoCatPage(page: number) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-/* ---------- 结果页：搜索和分类共用一套列表 ---------- */
+/* ---------- 浏览页：完整分类筛选 + 网格 ---------- */
+
+const browseSort = ref<'default' | 'name'>('default')
+const browseCatNames = computed(() => flatCats.value.map((c) => ({ name: c.label })))
+const browseShown = computed(() => {
+  const list = catItems.value
+  return browseSort.value === 'name'
+    ? [...list].sort((a, b) => (a.title || a.id).localeCompare(b.title || b.id, 'zh'))
+    : list
+})
+const browseEmpty = computed(() => {
+  if (!catItems.value.length) return '这个分类没有内容'
+  if (!browseShown.value.length) return '当前筛选下没有内容'
+  return ''
+})
+
+/** 从首页分类胶囊 /「浏览全部漫画」进入，带上对应分类筛选 */
+function openBrowseCat(index: number) {
+  const cat = flatCats.value[index]
+  if (!cat) return
+  browseSort.value = 'default'
+  loadCategory(cat)
+}
+
+/* ---------- 搜索结果页 ---------- */
 
 const resultSort = ref<'default' | 'name'>('default')
 const SORT_OPTIONS = [
   { value: 'default', label: '默认排序' },
   { value: 'name', label: '按名称' },
 ]
-/** 搜索结果按书源过滤；分类结果本身就是一个源，用分类胶囊切换 */
+/** 搜索结果按书源过滤 */
 const resultSrcFilter = ref('')
 const searchSourceKeys = computed(() => {
   const seen = new Set<string>()
   for (const c of results.value) seen.add(c.sourceKey)
   return [...seen]
 })
-/** 分类页签：当前分类排最前，其余按书源给的顺序 */
-const resultCatPills = computed(() => {
-  const cur = curCat.value
-  const rest = flatCats.value
-    .filter((c) => !(cur && c.label === cur.label && c.param === cur.param && c.category === cur.category))
-    .slice(0, 23)
-  return cur ? [cur, ...rest] : rest
-})
 
 const resultItems = computed(() => {
-  let list: (Comic & { sourceKey: string })[] = resultKind.value === 'search' ? results.value : catItems.value
-  if (resultKind.value === 'search' && resultSrcFilter.value) {
+  let list: (Comic & { sourceKey: string })[] = results.value
+  if (resultSrcFilter.value) {
     list = list.filter((c) => c.sourceKey === resultSrcFilter.value)
   }
   return resultSort.value === 'name'
     ? [...list].sort((a, b) => (a.title || a.id).localeCompare(b.title || b.id, 'zh'))
     : list
 })
-const resultLoading = computed(() => (resultKind.value === 'search' ? searching.value : loadingCat.value))
-const resultPage = computed(() => (resultKind.value === 'search' ? searchPage.value : catPage.value))
-const resultMaxPage = computed(() => (resultKind.value === 'search' ? searchMaxPage.value : catMaxPage.value))
-const resultHasNext = computed(() => (resultKind.value === 'search' ? searchHasNext.value : catHasNext.value))
 
 /** 书源名：结果卡片右上角标出处 */
 function sourceName(key: string) {
   return sources.value.find((s) => s.key === key)?.name || key
 }
 
-function changeResultPage(page: number) {
-  if (resultKind.value === 'search') gotoSearchPage(page)
-  else gotoCatPage(page)
-}
-
-/** 清除搜索/分类筛选，回到原来的首页内容 */
+/** 清除搜索筛选，回到原来的首页内容 */
 function clearResults() {
   stage.value = 'home'
   q.value = ''
@@ -561,7 +500,6 @@ function clearResults() {
   catItems.value = []
   curCat.value = null
   err.value = ''
-  resultKind.value = 'search'
   resultSrcFilter.value = ''
   resultSort.value = 'default'
   window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -617,7 +555,6 @@ async function search(page = 1) {
   if (!kw || searching.value || !sources.value.length) return
   searching.value = true
   if (page === 1) {
-    resultKind.value = 'search'
     resultSrcFilter.value = ''
     stage.value = 'results'
     err.value = ''
@@ -669,8 +606,9 @@ function gotoSearchPage(page: number) {
 }
 
 async function openComic(sourceKey: string, comicId: string) {
-  // 从分区页/结果页点进来的，返回时还回原列表，不把人丢回首页
-  fromStage.value = stage.value === 'section' || stage.value === 'results' ? stage.value : 'home'
+  // 从分区页/结果页/浏览页点进来的，返回时还回原列表，不把人丢回首页
+  fromStage.value =
+    stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
   stage.value = 'detail'
   detail.value = null
   episodes.value = []
@@ -896,19 +834,24 @@ onMounted(async () => {
       </template>
 
       <template #meta>
-        <div v-if="sources.length">
-          <button
-            type="button"
-            class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
-            :aria-expanded="showSources"
-            @click="showSources = !showSources"
-          >
-            <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
-            已加载 {{ sources.length }} 个书源
+        <div v-if="sources.length" class="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button v-if="flatCats.length" class="btn btn-soft btn-sm" type="button" @click="openBrowseCat(0)">
+            <Compass class="size-4" />浏览全部漫画
           </button>
-          <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
-            <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
-            <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
+          <div>
+            <button
+              type="button"
+              class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
+              :aria-expanded="showSources"
+              @click="showSources = !showSources"
+            >
+              <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
+              已加载 {{ sources.length }} 个书源
+            </button>
+            <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
+              <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
+              <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
+            </div>
           </div>
         </div>
       </template>
@@ -922,38 +865,10 @@ onMounted(async () => {
       </template>
     </RecentList>
 
-    <!-- 分类：跟小说页同一套，默认收起，点开才铺开 -->
-    <section v-if="catParts.length" ref="catSection" class="card scroll-mt-24 p-[18px] sm:p-6">
-      <div class="mb-4 flex flex-wrap items-center gap-2">
-        <h2 class="h-sec">分类</h2>
-        <span v-if="catSource" class="chip">{{ catSource.name }}</span>
-        <span v-if="curCat && !catOpen" class="chip on">{{ curCat.label }}</span>
-        <button type="button" class="btn btn-ghost btn-sm ml-auto" @click="catOpen = !catOpen">
-          <ChevronDown class="size-4 transition-transform duration-200" :class="{ 'rotate-180': catOpen }" />
-          {{ catOpen ? '收起' : '展开分类' }}
-        </button>
-      </div>
-
-      <div v-if="catOpen" class="flex flex-wrap gap-1.5">
-        <button
-          v-for="it in shownCats"
-          :key="it.label + '-' + it.param"
-          class="chip"
-          :class="{ on: curCat?.label === it.label && curCat?.param === it.param }"
-          @click="loadCategory(it)"
-        >
-          {{ it.label }}
-        </button>
-        <button v-if="!showAllCats && flatCats.length > CAT_LIMIT" class="chip" @click="showAllCats = true">
-          展开全部 {{ flatCats.length }} 个
-        </button>
-      </div>
-    </section>
-
-    <!-- 分区行：每个书源分区一行，点「查看全部」进网格页 -->
-    <div ref="homeSection" class="flex scroll-mt-24 flex-col gap-7">
+    <!-- 分区行：热门榜单、最近更新，点「查看全部」进网格页 -->
+    <div class="flex flex-col gap-7">
       <div v-if="loadingHome" class="flex flex-col gap-7">
-        <div v-for="r in 3" :key="r" class="flex flex-col gap-4">
+        <div v-for="r in 2" :key="r" class="flex flex-col gap-4">
           <div class="skel h-8 w-40"></div>
           <MediaGrid loading :skeleton="6" />
         </div>
@@ -983,48 +898,43 @@ onMounted(async () => {
         </MediaCard>
       </MediaRow>
 
-      <div v-if="!loadingHome && !sections.length" class="empty">这些书源没有可用的分区</div>
+      <div v-if="!loadingHome && !sections.length && !flatCats.length" class="empty">这些书源没有可用的分区</div>
     </div>
+
+    <!-- 全部分类：胶囊入口，点分类或「查看全部」都进浏览页 -->
+    <CategoryEntry
+      v-if="flatCats.length"
+      :items="browseCatNames"
+      :source="catSource?.name || ''"
+      @pick="openBrowseCat"
+      @more="openBrowseCat(0)"
+    />
   </div>
 
-  <!-- ===== 搜索 / 分类结果：直接替换主内容区 ===== -->
+  <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
       <span class="text-[12.5px] text-faint">共 {{ resultItems.length }} 部</span>
-      <span v-if="resultKind === 'search' && q.trim()" class="chip on">{{ q.trim() }}</span>
-      <span v-else-if="resultKind === 'category' && curCat" class="chip on">{{ curCat.label }}</span>
-      <span v-if="resultKind === 'search'" class="text-[12.5px] text-faint">
+      <span v-if="q.trim()" class="chip on">{{ q.trim() }}</span>
+      <span class="text-[12.5px] text-faint">
         已选 {{ srcKey ? sourceName(srcKey) : '全部书源' }}
       </span>
     </BrowseBar>
 
-    <BrowsePanel :title="resultKind === 'search' ? '搜索结果' : '分类浏览'">
+    <BrowsePanel title="搜索结果">
       <template #pills>
-        <template v-if="resultKind === 'category'">
-          <button
-            v-for="c in resultCatPills"
-            :key="c.category + ':' + c.label + ':' + c.param"
-            class="chip"
-            :class="{ on: curCat?.label === c.label && curCat?.param === c.param && curCat?.category === c.category }"
-            @click="loadCategory(c)"
-          >
-            {{ c.label }}
-          </button>
-        </template>
-        <template v-else>
-          <button class="chip" :class="{ on: !resultSrcFilter }" @click="resultSrcFilter = ''">
-            全部书源
-          </button>
-          <button
-            v-for="key in searchSourceKeys"
-            :key="key"
-            class="chip"
-            :class="{ on: resultSrcFilter === key }"
-            @click="resultSrcFilter = key"
-          >
-            {{ sourceName(key) }}
-          </button>
-        </template>
+        <button class="chip" :class="{ on: !resultSrcFilter }" @click="resultSrcFilter = ''">
+          全部书源
+        </button>
+        <button
+          v-for="key in searchSourceKeys"
+          :key="key"
+          class="chip"
+          :class="{ on: resultSrcFilter === key }"
+          @click="resultSrcFilter = key"
+        >
+          {{ sourceName(key) }}
+        </button>
       </template>
 
       <template #filters>
@@ -1033,14 +943,8 @@ onMounted(async () => {
       </template>
 
       <MediaGrid
-        :loading="resultLoading"
-        :empty="
-          !resultItems.length
-            ? resultKind === 'search'
-              ? err || '这些书源都没搜到相关内容'
-              : '这个分类没有内容'
-            : ''
-        "
+        :loading="searching"
+        :empty="!resultItems.length ? err || '这些书源都没搜到相关内容' : ''"
       >
         <MediaCard
           v-for="c in resultItems"
@@ -1067,11 +971,75 @@ onMounted(async () => {
       </MediaGrid>
 
       <PageNav
-        v-if="!resultLoading && resultItems.length"
-        :page="resultPage"
-        :pages="resultMaxPage"
-        :has-next="resultHasNext"
-        @change="changeResultPage"
+        v-if="!searching && resultItems.length"
+        :page="searchPage"
+        :pages="searchMaxPage"
+        :has-next="searchHasNext"
+        @change="gotoSearchPage"
+      />
+    </BrowsePanel>
+  </div>
+
+  <!-- ===== 浏览页：完整分类筛选 + 网格 ===== -->
+  <div v-else-if="stage === 'browse'" class="flex flex-col gap-7">
+    <BrowseBar back-label="返回首页" @back="backHome">
+      <span class="text-[12.5px] text-faint">共 {{ browseShown.length }} 部</span>
+      <span v-if="curCat" class="chip on">{{ curCat.label }}</span>
+    </BrowseBar>
+
+    <BrowsePanel title="浏览全部漫画">
+      <template #pills>
+        <button
+          v-for="(c, i) in flatCats"
+          :key="i"
+          class="chip"
+          :class="{ on: curCat?.label === c.label && curCat?.param === c.param }"
+          @click="loadCategory(c)"
+        >
+          {{ c.label }}
+        </button>
+      </template>
+
+      <template #filters>
+        <SelectMenu v-model="browseSort" :options="SORT_OPTIONS" />
+        <span v-if="catSource" class="chip">{{ catSource.name }}</span>
+        <span class="text-[12.5px] text-faint">{{ browseShown.length }} 部</span>
+        <button v-if="browseSort !== 'default'" class="btn btn-ghost btn-sm" @click="browseSort = 'default'">
+          清除筛选
+        </button>
+      </template>
+
+      <MediaGrid :loading="loadingCat" :empty="browseEmpty">
+        <MediaCard
+          v-for="c in browseShown"
+          :key="c.sourceKey + '-' + c.id"
+          :title="c.title || c.id"
+          :cover="c.cover"
+          :sub="c.subTitle"
+          :tag="sourceName(c.sourceKey)"
+          @click="openComic(c.sourceKey, c.id)"
+        >
+          <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
+            <ComicImage
+              :src="c.cover"
+              worker
+              thumb
+              :source-key="c.sourceKey"
+              :comic-id="c.id"
+              ep-id=""
+              wrap-class="h-full"
+              img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+            />
+          </template>
+        </MediaCard>
+      </MediaGrid>
+
+      <PageNav
+        v-if="!loadingCat && catItems.length"
+        :page="catPage"
+        :pages="catMaxPage"
+        :has-next="catHasNext"
+        @change="gotoCatPage"
       />
     </BrowsePanel>
   </div>
