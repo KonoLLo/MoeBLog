@@ -85,7 +85,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 | 名称 | 说明 |
 | --- | --- |
-| `VITE_TAVERN_URL` | 自托管 SillyTavern 的公开地址，只接受 https，本地开发可用 localhost / 127.0.0.1；不配置时酒馆页显示配置提示 |
+| `VITE_TAVERN_URL` | 自托管 SillyTavern 的公开地址，只接受 https，本地开发可用 localhost / 127.0.0.1；不配置时默认使用 `https://ai.hidekk.cn/` |
 
 `VITE_` 变量会进入浏览器构建产物，只能放公开地址，不能写密码、Token 或模型密钥。示例见 `web/.env.example`。
 
@@ -132,7 +132,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
    Content-Security-Policy: frame-ancestors 'self' https://blog.example.com
    ```
 
-3. 构建时设置 `VITE_TAVERN_URL=https://tavern.example.com/`，再重新部署。
+3. 默认使用 `https://ai.hidekk.cn/`；要换地址就构建时设置 `VITE_TAVERN_URL=https://tavern.example.com/`，再重新部署。
 
 推荐博客和酒馆使用同一注册域名下的不同子域名，Cookie 行为仍需在目标浏览器实测。酒馆的访问认证、数据备份和安全策略都由酒馆自己负责，MoeBLog 不代理也不保存这些凭据。
 

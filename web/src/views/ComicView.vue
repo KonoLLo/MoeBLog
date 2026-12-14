@@ -28,7 +28,6 @@ import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
-import CategoryEntry from '@/components/CategoryEntry.vue'
 
 interface SourceRow {
   source_key: string
@@ -441,7 +440,6 @@ function gotoCatPage(page: number) {
 /* ---------- 浏览页：完整分类筛选 + 网格 ---------- */
 
 const browseSort = ref<'default' | 'name'>('default')
-const browseCatNames = computed(() => flatCats.value.map((c) => ({ name: c.label })))
 const browseShown = computed(() => {
   const list = catItems.value
   return browseSort.value === 'name'
@@ -900,15 +898,6 @@ onMounted(async () => {
 
       <div v-if="!loadingHome && !sections.length && !flatCats.length" class="empty">这些书源没有可用的分区</div>
     </div>
-
-    <!-- 全部分类：胶囊入口，点分类或「查看全部」都进浏览页 -->
-    <CategoryEntry
-      v-if="flatCats.length"
-      :items="browseCatNames"
-      :source="catSource?.name || ''"
-      @pick="openBrowseCat"
-      @more="openBrowseCat(0)"
-    />
   </div>
 
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->

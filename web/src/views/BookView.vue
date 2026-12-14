@@ -26,7 +26,6 @@ import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
-import CategoryEntry from '@/components/CategoryEntry.vue'
 
 interface SourceRow {
   id: number
@@ -780,15 +779,6 @@ onMounted(() => {
         />
       </MediaRow>
     </div>
-
-    <!-- 全部分类：胶囊入口，点分类或「查看全部」都进浏览页 -->
-    <CategoryEntry
-      v-if="categories.length"
-      :items="categories"
-      :source="catSource ? catSource.bookSourceName || catSource.name || '' : ''"
-      @pick="openBrowseCat"
-      @more="openBrowseCat(0)"
-    />
   </div>
 
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
