@@ -27,6 +27,23 @@ export function isTavernConfigured(): boolean {
   return getTavernUrl().length > 0
 }
 
+/** 提前把 DNS / TCP / TLS 握好；iframe 真正发起导航时直接用已建立的连接 */
+export function warmTavernOrigin() {
+  const url = getTavernUrl()
+  if (!url || !document.head) return
+  if (document.head.querySelector('link[data-tavern-preconnect]')) return
+  try {
+    const origin = new URL(url).origin
+    const link = document.createElement('link')
+    link.rel = 'preconnect'
+    link.href = origin
+    link.dataset.tavernPreconnect = '1'
+    document.head.appendChild(link)
+  } catch {
+    // 地址在校验阶段已确保合法，这里只处理极端运行环境
+  }
+}
+
 const SOURCE_KEY = 'moeblog:tavern-source'
 
 /** 记住进入酒馆前的站内页面，退出按钮才能回到原处。 */

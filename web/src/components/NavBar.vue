@@ -15,9 +15,13 @@ import {
 } from 'lucide-vue-next'
 import { NAV, MORE } from '@/lib/nav'
 import { preloadRoute } from '@/router'
+import { warmTavernOrigin } from '@/lib/tavern'
 
-/** 鼠标搭上导航就取那个页面的 chunk，比等点击后再下载快一整趟往返 */
-const preload = preloadRoute
+/** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
+function preload(to: string) {
+  if (to === '/tavern/') warmTavernOrigin()
+  preloadRoute(to)
+}
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
 import PrefPanel from '@/components/PrefPanel.vue'

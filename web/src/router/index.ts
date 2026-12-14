@@ -145,9 +145,16 @@ export function preloadRoute(path: string) {
   loader().catch(() => preloading.delete(path))
 }
 
-/** 首屏画完之后闲时补齐其余页面，别和首屏资源抢带宽 */
+/** 首屏画完之后闲时补齐其余页面；手机只预取酒馆小 chunk，避免几十个请求和 iframe 抢带宽 */
 export function preloadIdle() {
-  const run = () => routes.forEach((r) => r.path && preloadRoute(r.path))
+  if (window.location.pathname.startsWith('/tavern') || window.location.pathname.startsWith('/admin')) return
+  const run = () => {
+    const current = router.currentRoute.value
+    if (current.meta.shell === 'workspace' || current.meta.chrome === false) return
+    const fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches
+    const list = fine ? routes : routes.filter((r) => r.name === 'tavern')
+    list.forEach((r) => r.path && preloadRoute(r.path))
+  }
   if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 4000 })
   else setTimeout(run, 2500)
 }

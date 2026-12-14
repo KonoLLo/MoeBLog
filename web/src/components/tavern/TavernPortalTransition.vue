@@ -2,36 +2,41 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Martini } from 'lucide-vue-next'
-import { clearTavernSource, rememberTavernSource } from '@/lib/tavern'
+import { clearTavernSource, rememberTavernSource, warmTavernOrigin } from '@/lib/tavern'
 
 type Phase = 'enter' | 'leave'
 
 const PORTAL_MS: Record<Phase, number> = { enter: 2100, leave: 1600 }
+const COMPACT_PORTAL_MS: Record<Phase, number> = { enter: 800, leave: 500 }
 
 const phase = ref<Phase>('enter')
 const visible = ref(false)
+const compact = ref(false)
 const run = ref(0)
 const route = useRoute()
 const router = useRouter()
 let timer: number | undefined
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const isCompactViewport = () => window.matchMedia('(max-width: 760px), (pointer: coarse)').matches
 
 function play(next: Phase) {
   if (reducedMotion()) return
+  compact.value = isCompactViewport()
   phase.value = next
   run.value += 1
   visible.value = true
   clearTimeout(timer)
   timer = window.setTimeout(() => {
     visible.value = false
-  }, PORTAL_MS[next])
+  }, (compact.value ? COMPACT_PORTAL_MS : PORTAL_MS)[next])
 }
 
 const stopGuard = router.beforeEach((to, from) => {
   if (to.name === 'tavern' && from.name !== 'tavern') {
     // 刷新 /tavern/ 时 from 是 START_LOCATION，保留上次进入前的页面
     if (from.name !== undefined) rememberTavernSource(from.fullPath)
+    warmTavernOrigin()
     play('enter')
   } else if (from.name === 'tavern' && to.name !== 'tavern') {
     clearTavernSource()
@@ -41,7 +46,10 @@ const stopGuard = router.beforeEach((to, from) => {
 
 onMounted(() => {
   // 直接打开 /tavern/ 时 App 的守卫可能还没来得及注册，这里补一次入场
-  if (route.name === 'tavern' && !visible.value) play('enter')
+  if (route.name === 'tavern') {
+    warmTavernOrigin()
+    if (!visible.value) play('enter')
+  }
 })
 
 onBeforeUnmount(() => {
@@ -55,15 +63,15 @@ onBeforeUnmount(() => {
     v-if="visible"
     :key="run"
     class="tavern-portal"
-    :class="`is-${phase}`"
+    :class="[`is-${phase}`, { 'is-compact': compact }]"
     :data-phase="phase"
     data-testid="tavern-portal"
     aria-hidden="true"
   >
     <div class="portal-veil"></div>
-    <div class="portal-grid"></div>
+    <div v-if="!compact" class="portal-grid"></div>
 
-    <div class="portal-hud">
+    <div v-if="!compact" class="portal-hud">
       <span class="hud-corner hud-corner--tl"></span>
       <span class="hud-corner hud-corner--tr"></span>
       <span class="hud-corner hud-corner--bl"></span>
@@ -77,32 +85,32 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="portal-orbit">
-      <span class="portal-ring portal-ring--outer"></span>
+      <span v-if="!compact" class="portal-ring portal-ring--outer"></span>
       <span class="portal-ring portal-ring--mid"></span>
-      <span class="portal-ring portal-ring--inner"></span>
-      <span class="portal-ticks"></span>
+      <span v-if="!compact" class="portal-ring portal-ring--inner"></span>
+      <span v-if="!compact" class="portal-ticks"></span>
     </div>
 
     <div class="portal-core">
-      <span class="portal-core__glow"></span>
-      <span class="portal-core__beam"></span>
+      <span v-if="!compact" class="portal-core__glow"></span>
+      <span v-if="!compact" class="portal-core__beam"></span>
       <span class="portal-core__sigil"><Martini class="portal-sigil-icon size-8" /></span>
     </div>
 
-    <div class="portal-stars">
+    <div v-if="!compact" class="portal-stars">
       <i v-for="n in 16" :key="n" :style="{ '--i': n }"></i>
     </div>
 
-    <div class="portal-lines"></div>
-    <div class="portal-scan"></div>
-    <div class="portal-glitch"></div>
+    <div v-if="!compact" class="portal-lines"></div>
+    <div v-if="!compact" class="portal-scan"></div>
+    <div v-if="!compact" class="portal-glitch"></div>
 
     <div class="portal-caption">
       <span>TAVERN</span>
       <small>{{ phase === 'enter' ? '正在进入酒馆' : '正在离开酒馆' }}</small>
     </div>
 
-    <div class="portal-flash"></div>
+    <div v-if="!compact" class="portal-flash"></div>
   </div>
 </template>
 
@@ -113,6 +121,8 @@ onBeforeUnmount(() => {
   --neon-pink: var(--color-primary);
   --hud: color-mix(in oklch, var(--neon-cyan) 64%, transparent);
   --hud-soft: color-mix(in oklch, var(--neon-cyan) 20%, transparent);
+  --portal-enter: 2s;
+  --portal-leave: 1.5s;
 
   position: fixed;
   z-index: 140;
@@ -122,6 +132,11 @@ onBeforeUnmount(() => {
   background: transparent;
   contain: layout paint style;
   isolation: isolate;
+}
+
+.tavern-portal.is-compact {
+  --portal-enter: 800ms;
+  --portal-leave: 500ms;
 }
 
 .portal-veil {
@@ -555,138 +570,154 @@ onBeforeUnmount(() => {
 
 /* ---- 入场：合拢 → 展开 → 过门，2s 分层编排 ---- */
 .is-enter .portal-veil {
-  animation: portal-veil-enter 2s var(--ease-out) both;
+  animation: portal-veil-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .portal-grid {
-  animation: portal-grid-enter 2s var(--ease-out) both;
+  animation: portal-grid-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .portal-hud {
-  animation: portal-hud-enter 2s var(--ease-out) both;
+  animation: portal-hud-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .hud-corner {
-  animation: portal-corner-enter 2s var(--ease-out) both;
+  animation: portal-corner-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .hud-rule--x {
-  animation: portal-rule-x-enter 2s var(--ease-out) both;
+  animation: portal-rule-x-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .hud-rule--y {
-  animation: portal-rule-y-enter 2s var(--ease-out) both;
+  animation: portal-rule-y-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .hud-ticks {
-  animation: portal-ticks-enter 2s var(--ease-out) both;
+  animation: portal-ticks-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .hud-read {
-  animation: portal-read-enter 2s var(--ease-out) both;
+  animation: portal-read-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .portal-orbit {
-  animation: portal-orbit-enter 2s var(--ease-out) both;
+  animation: portal-orbit-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .portal-ring--outer {
-  animation: portal-spin 2s linear both;
+  animation: portal-spin var(--portal-enter) linear both;
 }
 .is-enter .portal-ticks {
-  animation: portal-spin-reverse 2s linear both;
+  animation: portal-spin-reverse var(--portal-enter) linear both;
 }
 .is-enter .portal-core {
-  animation: portal-core-enter 2s var(--ease-out) both;
+  animation: portal-core-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .portal-core__glow {
-  animation: portal-glow-enter 2s ease-in-out both;
+  animation: portal-glow-enter var(--portal-enter) ease-in-out both;
 }
 .is-enter .portal-core__beam {
-  animation: portal-beam-enter 2s var(--ease-out) both;
+  animation: portal-beam-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .portal-stars i {
   animation: portal-star-burst 1.2s var(--ease-out) calc(220ms + var(--i) * 34ms) both;
 }
 .is-enter .portal-lines {
-  animation: portal-lines-enter 2s ease-out both;
+  animation: portal-lines-enter var(--portal-enter) ease-out both;
 }
 .is-enter .portal-scan {
   animation: portal-scan-enter 1.5s cubic-bezier(0.2, 0.7, 0.2, 1) 120ms both;
 }
 .is-enter .portal-glitch {
-  animation: portal-glitch-enter 2s steps(1, end) both;
+  animation: portal-glitch-enter var(--portal-enter) steps(1, end) both;
 }
 .is-enter .portal-glitch::before {
-  animation: portal-glitch-bar 2s steps(1, end) both;
+  animation: portal-glitch-bar var(--portal-enter) steps(1, end) both;
 }
 .is-enter .portal-glitch::after {
-  animation: portal-glitch-bar-alt 2s steps(1, end) both;
+  animation: portal-glitch-bar-alt var(--portal-enter) steps(1, end) both;
 }
 .is-enter .portal-caption {
-  animation: portal-caption-enter 2s var(--ease-out) both;
+  animation: portal-caption-enter var(--portal-enter) var(--ease-out) both;
 }
 .is-enter .portal-flash {
-  animation: portal-flash-enter 2s linear both;
+  animation: portal-flash-enter var(--portal-enter) linear both;
 }
 
 /* ---- 离场：闪烁 → 收束 → 关灯，1.5s 完成 ---- */
 .is-leave .portal-veil {
-  animation: portal-veil-leave 1.5s var(--ease) both;
+  animation: portal-veil-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .portal-grid {
-  animation: portal-grid-leave 1.5s var(--ease) both;
+  animation: portal-grid-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .portal-hud {
-  animation: portal-hud-leave 1.5s var(--ease) both;
+  animation: portal-hud-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .hud-corner {
-  animation: portal-corner-leave 1.5s var(--ease) both;
+  animation: portal-corner-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .hud-rule--x {
-  animation: portal-rule-x-leave 1.5s var(--ease) both;
+  animation: portal-rule-x-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .hud-rule--y {
-  animation: portal-rule-y-leave 1.5s var(--ease) both;
+  animation: portal-rule-y-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .hud-ticks {
-  animation: portal-ticks-leave 1.5s var(--ease) both;
+  animation: portal-ticks-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .hud-read {
-  animation: portal-read-leave 1.5s var(--ease) both;
+  animation: portal-read-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .portal-orbit {
-  animation: portal-orbit-leave 1.5s var(--ease) both;
+  animation: portal-orbit-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .portal-ring--outer {
-  animation: portal-spin-reverse 1.5s linear both;
+  animation: portal-spin-reverse var(--portal-leave) linear both;
 }
 .is-leave .portal-ticks {
-  animation: portal-spin 1.5s linear both;
+  animation: portal-spin var(--portal-leave) linear both;
 }
 .is-leave .portal-core {
-  animation: portal-core-leave 1.5s var(--ease) both;
+  animation: portal-core-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .portal-core__glow {
-  animation: portal-glow-leave 1.5s ease-in-out both;
+  animation: portal-glow-leave var(--portal-leave) ease-in-out both;
 }
 .is-leave .portal-core__beam {
-  animation: portal-beam-leave 1.5s var(--ease) both;
+  animation: portal-beam-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .portal-stars i {
   animation: portal-star-collapse 0.9s ease-in calc(var(--i) * 22ms) both;
 }
 .is-leave .portal-lines {
-  animation: portal-lines-leave 1.5s ease-out both;
+  animation: portal-lines-leave var(--portal-leave) ease-out both;
 }
 .is-leave .portal-scan {
   animation: portal-scan-leave 0.9s cubic-bezier(0.3, 0.6, 0.2, 1) both;
 }
 .is-leave .portal-glitch {
-  animation: portal-glitch-leave 1.5s steps(1, end) both;
+  animation: portal-glitch-leave var(--portal-leave) steps(1, end) both;
 }
 .is-leave .portal-glitch::before {
-  animation: portal-glitch-bar 1.5s steps(1, end) both;
+  animation: portal-glitch-bar var(--portal-leave) steps(1, end) both;
 }
 .is-leave .portal-glitch::after {
-  animation: portal-glitch-bar-alt 1.5s steps(1, end) both;
+  animation: portal-glitch-bar-alt var(--portal-leave) steps(1, end) both;
 }
 .is-leave .portal-caption {
-  animation: portal-caption-leave 1.5s var(--ease) both;
+  animation: portal-caption-leave var(--portal-leave) var(--ease) both;
 }
 .is-leave .portal-flash {
-  animation: portal-flash-leave 1.5s linear both;
+  animation: portal-flash-leave var(--portal-leave) linear both;
+}
+
+/* 移动端/触屏只留轻量的纱幕、轨道、核心和标题，避开 blur / blend / 蒙版重绘 */
+.is-compact.is-enter .portal-core {
+  animation-name: portal-core-lite-enter;
+}
+.is-compact.is-leave .portal-core {
+  animation-name: portal-core-lite-leave;
+}
+.is-compact .portal-caption span {
+  filter: none;
+}
+.is-compact .portal-core__sigil {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 0 22px color-mix(in oklch, var(--neon-cyan) 26%, transparent);
 }
 
 @keyframes portal-veil-enter {
@@ -1400,6 +1431,43 @@ onBeforeUnmount(() => {
   }
   100% {
     opacity: 0;
+  }
+}
+
+@keyframes portal-core-lite-enter {
+  0%,
+  10% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.3);
+  }
+  28% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.24);
+  }
+}
+
+@keyframes portal-core-lite-leave {
+  0%,
+  8% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.6);
+  }
+  22%,
+  60% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.5);
   }
 }
 

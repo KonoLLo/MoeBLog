@@ -8,7 +8,8 @@
 
 /* 阅读器与后台都不显示飘落装饰 */
 body.is-reader .petals-layer,
-body.is-admin .petals-layer {
+body.is-admin .petals-layer,
+body.is-tavern .petals-layer {
   display: none;
 }
 

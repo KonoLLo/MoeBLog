@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, watchEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import { preloadIdle } from '@/router'
 import NavBar from '@/components/NavBar.vue'
@@ -30,11 +30,28 @@ type Shell = 'public' | 'reader' | 'admin' | 'workspace' | 'workspace-immersive'
 
 const route = useRoute()
 const hero = computed(() => route.meta.hero ?? 'slim')
+
+/** 路由解析完成前先按地址栏判断外壳，避免直接进酒馆时先挂出头图和导航抢带宽 */
+const pendingShell: Shell = window.location.pathname.startsWith('/tavern')
+  ? 'workspace'
+  : window.location.pathname.startsWith('/admin')
+    ? 'admin'
+    : 'public'
+
 const shell = computed<Shell>(() => {
+  if (route.name === undefined) return pendingShell
   if (route.meta.chrome === false) return 'admin'
   if (route.meta.shell === 'workspace') return immersive.value ? 'workspace-immersive' : 'workspace'
   return immersive.value ? 'reader' : 'public'
 })
+
+const decoQuery = window.matchMedia('(min-width: 821px)')
+const decoEnabled = ref(decoQuery.matches)
+function syncDeco() {
+  decoEnabled.value = decoQuery.matches
+}
+if (decoQuery.addEventListener) decoQuery.addEventListener('change', syncDeco)
+else decoQuery.addListener(syncDeco)
 
 /** 纯色背景不画头图；阅读器和后台都不画 */
 const showHero = computed(() => shell.value === 'public' && hero.value !== 'none' && prefs.wallpaper !== 'solid')
@@ -61,6 +78,8 @@ watchEffect(() => {
 })
 onBeforeUnmount(() => {
   document.body.classList.remove('is-reader', 'is-admin', 'is-tavern', 'is-tavern-immersive')
+  if (decoQuery.removeEventListener) decoQuery.removeEventListener('change', syncDeco)
+  else decoQuery.removeListener(syncDeco)
 })
 
 // 首屏之后闲时把其余页面的 chunk 补齐，用户点导航时就不用等下载
@@ -69,7 +88,7 @@ onMounted(preloadIdle)
 
 <template>
   <SakuraPetals />
-  <DecoBackdrop />
+  <DecoBackdrop v-if="decoEnabled && shell !== 'workspace' && shell !== 'workspace-immersive'" />
 
   <HeroBanner v-if="showHero" :mode="hero" />
 
