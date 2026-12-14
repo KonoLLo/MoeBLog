@@ -20,6 +20,7 @@ import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
+import BrowsePanel from '@/components/BrowsePanel.vue'
 
 interface SourceRow {
   id: number
@@ -37,8 +38,10 @@ interface ProgressItem {
 const PROG_KEY = 'moehub_book_progress'
 const RSET_KEY = 'moehub_read_prefs'
 
-type Stage = 'home' | 'section' | 'detail' | 'reader'
+type Stage = 'home' | 'section' | 'detail' | 'reader' | 'results'
 const stage = ref<Stage>('home')
+/** 结果页当前展示的是搜索还是分类 */
+const resultKind = ref<'search' | 'category'>('search')
 
 // 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
 watch(stage, (s) => (immersive.value = s === 'reader'))
@@ -69,7 +72,7 @@ const catSource = ref<BookSource | null>(null)
 const catItems = ref<(BookItem & { srcIndex: number })[]>([])
 const curCat = ref('')
 const loadingCat = ref(false)
-const searched = ref(false)
+/** 分类点进去就换到独立结果页，和搜索共用一套列表布局 */
 
 /** 有的书源分类上千个，默认只铺开前 40 个 */
 const CAT_LIMIT = 40
@@ -84,7 +87,6 @@ const catHasNext = ref(false)
 const catSection = ref<HTMLElement | null>(null)
 const searchPage = ref(1)
 const searchHasNext = ref(false)
-const searchSection = ref<HTMLElement | null>(null)
 
 const book = ref<{ url: string; name: string } | null>(null)
 const chapters = ref<Chapter[]>([])
@@ -330,15 +332,26 @@ const sectionItems = ref<(BookItem & { srcIndex: number })[]>([])
 const sectionPage = ref(1)
 const sectionHasNext = ref(false)
 const loadingSection = ref(false)
-/** 详情是从分区页进来的，返回时还回分区页 */
-const fromSection = ref(false)
+/** 分区页也沿用分类页签 + 筛选 + 网格的浏览布局 */
+const sectionSort = ref<'default' | 'name'>('default')
+const sectionCatPills = computed(() => {
+  const cur = sectionView.value?.cat
+  const rest = categories.value.filter((c) => c !== cur).slice(0, 23)
+  return cur ? [cur, ...rest] : rest
+})
+const sectionShown = computed(() =>
+  sectionSort.value === 'name'
+    ? [...sectionItems.value].sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+    : sectionItems.value,
+)
+/** 详情是从分区页/结果页进来的，返回时回原列表 */
+const fromStage = ref<Stage>('home')
 
 async function openSection(sec: BookSection, page = 1) {
   const src = sources.value[sec.srcIndex]
   if (!src || loadingSection.value) return
   if (page === 1) {
     stage.value = 'section'
-    fromSection.value = false
     sectionView.value = { srcIndex: sec.srcIndex, sourceName: sec.sourceName, title: sec.title, cat: sec.cat }
     sectionItems.value = []
   }
@@ -402,9 +415,12 @@ async function search(page = 1) {
   if (!kw || searching.value || !sources.value.length) return
   searching.value = true
   if (page === 1) {
-    searched.value = true
+    resultKind.value = 'search'
+    resultSrcFilter.value = -1
+    stage.value = 'results'
     err.value = ''
     results.value = []
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const targets =
@@ -439,7 +455,7 @@ async function search(page = 1) {
 
 function gotoSearchPage(page: number) {
   search(page)
-  searchSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 /**
@@ -452,6 +468,11 @@ async function loadCategory(cat: ExploreCategory, page = 1) {
   if (loadingCat.value || !catSources.value.length) return
   curCat.value = cat.name
   catOpen.value = false
+  if (page === 1) {
+    resultKind.value = 'category'
+    stage.value = 'results'
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
   loadingCat.value = true
   if (page === 1) catItems.value = []
 
@@ -500,17 +521,82 @@ function gotoCatPage(page: number) {
   if (!curCat.value) return
   const cat = categories.value.find((c) => c.name === curCat.value)
   if (cat) loadCategory(cat, page)
-  catSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+/* ---------- 结果页：搜索和分类共用一套列表 ---------- */
+
+const resultSort = ref<'default' | 'name'>('default')
+const SORT_OPTIONS = [
+  { value: 'default', label: '默认排序' },
+  { value: 'name', label: '按书名' },
+]
+
+/** 搜索结果按书源过滤；分类结果本身就是一个源，用分类胶囊切换 */
+const resultSrcFilter = ref(-1)
+const searchSourceIdxs = computed(() => {
+  const seen = new Set<number>()
+  for (const b of results.value) seen.add(b.srcIndex)
+  return [...seen]
+})
+
+/** 分类页签：当前分类排最前，其余按书源给的顺序 */
+const resultCatPills = computed(() => {
+  const cur = categories.value.find((c) => c.name === curCat.value)
+  const rest = categories.value.filter((c) => c !== cur).slice(0, 23)
+  return cur ? [cur, ...rest] : rest
+})
+
+const resultItems = computed(() => {
+  let list: (BookItem & { srcIndex: number })[] = resultKind.value === 'search' ? results.value : catItems.value
+  if (resultKind.value === 'search' && resultSrcFilter.value !== -1) {
+    list = list.filter((b) => b.srcIndex === resultSrcFilter.value)
+  }
+  return resultSort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh')) : list
+})
+const resultLoading = computed(() => (resultKind.value === 'search' ? searching.value : loadingCat.value))
+const resultPage = computed(() => (resultKind.value === 'search' ? searchPage.value : catPage.value))
+const resultHasNext = computed(() => (resultKind.value === 'search' ? searchHasNext.value : catHasNext.value))
+
+/** 书源名：结果卡片右上角标出处 */
+function sourceName(idx: number) {
+  const s = sources.value[idx]
+  return s?.bookSourceName || s?.name || ''
+}
+
+function changeResultPage(page: number) {
+  if (resultKind.value === 'search') gotoSearchPage(page)
+  else gotoCatPage(page)
+}
+
+/** 清除搜索/分类筛选，回到原来的首页内容 */
+function clearResults() {
+  stage.value = 'home'
+  q.value = ''
+  results.value = []
+  catItems.value = []
+  curCat.value = ''
+  err.value = ''
+  resultKind.value = 'search'
+  resultSrcFilter.value = -1
+  resultSort.value = 'default'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+/** 打开详情前记住来源列表，返回时别把人丢回首页 */
+let skipPick = false
+
 async function openBook(idx: number, bookUrl: string, title: string) {
-  // 从分区页点进来的，返回时还回分区页，不把人丢回首页
-  fromSection.value = stage.value === 'section'
+  fromStage.value = stage.value === 'section' || stage.value === 'results' ? stage.value : 'home'
   stage.value = 'detail'
   book.value = { url: bookUrl, name: title }
   chapters.value = []
   err.value = ''
-  srcIndex.value = idx
+  /** 换源会触发 watch(srcIndex) 重算分类；这次是程序改的，不该清掉结果页 */
+  if (srcIndex.value !== idx) {
+    skipPick = true
+    srcIndex.value = idx
+  }
   const src = sources.value[idx]
   if (!src) return
   try {
@@ -583,15 +669,30 @@ function stepChapter(delta: number) {
 }
 
 function backHome() {
-  stage.value = fromSection.value ? 'section' : 'home'
-  fromSection.value = false
+  stage.value = 'home'
   book.value = null
   chapters.value = []
   html.value = ''
   err.value = ''
 }
 
-watch(srcIndex, pickCatSource)
+/** 详情页返回：回搜索/分类结果或分区页，保留原来的列表状态 */
+function backFromBook() {
+  stage.value = fromStage.value
+  fromStage.value = 'home'
+  book.value = null
+  chapters.value = []
+  html.value = ''
+  err.value = ''
+}
+
+watch(srcIndex, () => {
+  if (skipPick) {
+    skipPick = false
+    return
+  }
+  pickCatSource()
+})
 
 const barDim = ref(false)
 const showTop = ref(false)
@@ -717,32 +818,6 @@ onMounted(() => {
           展开全部 {{ categories.length }} 个
         </button>
       </div>
-
-      <div v-if="loadingCat" class="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
-      </div>
-      <div
-        v-else-if="catItems.length"
-        class="stagger mt-5 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6"
-      >
-        <MediaCard
-          v-for="(b, i) in catItems"
-          :key="i"
-          :title="b.name"
-          :cover="b.cover"
-          :sub="b.author"
-          @click="openBook(b.srcIndex, b.url, b.name)"
-        />
-      </div>
-      <div v-else-if="curCat" class="empty !py-8">这个分类没有内容</div>
-
-      <PageNav
-        v-if="!loadingCat && catItems.length"
-        :page="catPage"
-        :pages="0"
-        :has-next="catHasNext"
-        @change="gotoCatPage"
-      />
     </section>
 
     <!-- 分区行：每个分类一行，点「查看全部」进网格页 -->
@@ -768,43 +843,106 @@ onMounted(() => {
       </MediaRow>
     </div>
 
-    <section v-if="searched" ref="searchSection" class="card scroll-mt-24 p-6">
-      <h2 class="h-sec mb-4">搜索结果</h2>
-      <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+  </div>
+
+  <!-- ===== 搜索 / 分类结果：直接替换主内容区 ===== -->
+  <div v-else-if="stage === 'results'" class="space-y-5">
+    <div class="flex flex-wrap items-center gap-2">
+      <button class="btn btn-ghost btn-sm" @click="clearResults">
+        <ArrowLeft class="size-4" />返回首页
+      </button>
+      <span class="text-[12.5px] text-faint">共 {{ resultItems.length }} 本</span>
+      <span v-if="resultKind === 'search' && q.trim()" class="chip on">{{ q.trim() }}</span>
+      <span v-else-if="resultKind === 'category' && curCat" class="chip on">{{ curCat }}</span>
+      <span v-if="resultKind === 'search'" class="text-[12.5px] text-faint">
+        已选 {{ srcIndex === -1 ? '全部书源' : sourceName(srcIndex) }}
+      </span>
+    </div>
+
+    <BrowsePanel :title="resultKind === 'search' ? '搜索结果' : '分类浏览'">
+      <template #pills>
+        <template v-if="resultKind === 'category'">
+          <button
+            v-for="c in resultCatPills"
+            :key="c.name"
+            class="chip"
+            :class="{ on: curCat === c.name }"
+            @click="loadCategory(c)"
+          >
+            {{ c.name }}
+          </button>
+        </template>
+        <template v-else>
+          <button class="chip" :class="{ on: resultSrcFilter === -1 }" @click="resultSrcFilter = -1">
+            全部书源
+          </button>
+          <button
+            v-for="idx in searchSourceIdxs"
+            :key="idx"
+            class="chip"
+            :class="{ on: resultSrcFilter === idx }"
+            @click="resultSrcFilter = idx"
+          >
+            {{ sourceName(idx) || `书源 ${idx + 1}` }}
+          </button>
+        </template>
+      </template>
+
+      <template #filters>
+        <SelectMenu v-model="resultSort" :options="SORT_OPTIONS" />
+        <button class="btn btn-ghost btn-sm" @click="clearResults">清除筛选</button>
+      </template>
+
+      <div v-if="resultLoading" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
       </div>
-      <div v-else-if="err" class="empty">{{ err }}</div>
-      <div v-else-if="!results.length" class="empty">这个书源没有找到相关内容</div>
+      <div v-else-if="!resultItems.length" class="empty">
+        {{ resultKind === 'search' ? err || '这些书源都没搜到相关内容' : '这个分类没有内容' }}
+      </div>
       <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
         <MediaCard
-          v-for="(b, i) in results"
+          v-for="(b, i) in resultItems"
           :key="i"
           :title="b.name"
           :cover="b.cover"
           :sub="b.author"
+          :tag="sourceName(b.srcIndex)"
           @click="openBook(b.srcIndex, b.url, b.name)"
         />
       </div>
 
       <PageNav
-        v-if="!searching && results.length"
-        :page="searchPage"
+        v-if="!resultLoading && resultItems.length"
+        :page="resultPage"
         :pages="0"
-        :has-next="searchHasNext"
-        @change="gotoSearchPage"
+        :has-next="resultHasNext"
+        @change="changeResultPage"
       />
-    </section>
+    </BrowsePanel>
   </div>
 
   <!-- ===== 分区页：某个分类的全部内容 ===== -->
   <div v-else-if="stage === 'section'" class="space-y-5">
     <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
 
-    <section class="card p-6">
-      <div class="mb-4 flex flex-wrap items-center gap-2">
-        <h2 class="h-sec">{{ sectionView?.title || '分类' }}</h2>
+    <BrowsePanel :title="sectionView?.title || '分类浏览'">
+      <template #pills>
+        <button
+          v-for="c in sectionCatPills"
+          :key="c.name"
+          class="chip"
+          :class="{ on: sectionView?.cat.name === c.name }"
+          @click="loadCategory(c)"
+        >
+          {{ c.name }}
+        </button>
+      </template>
+
+      <template #filters>
+        <SelectMenu v-model="sectionSort" :options="SORT_OPTIONS" />
         <span v-if="sectionView" class="chip">{{ sectionView.sourceName }}</span>
-      </div>
+        <span class="text-[12.5px] text-faint">{{ sectionShown.length }} 本</span>
+      </template>
 
       <div v-if="loadingSection" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
         <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
@@ -812,11 +950,12 @@ onMounted(() => {
       <div v-else-if="!sectionItems.length" class="empty">这个分类没有内容</div>
       <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
         <MediaCard
-          v-for="(b, i) in sectionItems"
+          v-for="(b, i) in sectionShown"
           :key="i"
           :title="b.name"
           :cover="b.cover"
           :sub="b.author"
+          :tag="sourceName(b.srcIndex)"
           @click="openBook(b.srcIndex, b.url, b.name)"
         />
       </div>
@@ -828,12 +967,12 @@ onMounted(() => {
         :has-next="sectionHasNext"
         @change="gotoSectionPage"
       />
-    </section>
+    </BrowsePanel>
   </div>
 
   <!-- ===== 目录 ===== -->
   <div v-else-if="stage === 'detail'" class="space-y-5">
-    <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+    <button class="btn btn-ghost btn-sm" @click="backFromBook"><ArrowLeft class="size-4" />返回</button>
 
     <section class="card p-6">
       <h1 class="text-[20px] font-extrabold">{{ book?.name }}</h1>

@@ -173,13 +173,13 @@ function episodesFromContent(content: string | null): Episode[] {
   return hits.map((url, i) => ({ name: `第 ${i + 1} 集`, url }))
 }
 
-/** 拉采集站最新列表（不带关键词）。用于首页分区。 */
-export async function latestSite(site: SiteRow): Promise<VideoItem[]> {
+/** 拉采集站最新列表（不带关键词）。用于首页分区和按站点浏览。 */
+export async function latestSite(site: SiteRow, page = 1): Promise<VideoItem[]> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 6000)
 
   try {
-    const data = await fetchJson(site, { ac: 'videolist', pg: '1', format: 'json' }, ctrl.signal)
+    const data = await fetchJson(site, { ac: 'videolist', pg: String(page), format: 'json' }, ctrl.signal)
     const list = Array.isArray(data?.list) ? data.list : []
 
     return list.slice(0, 40).map((v: any) => ({

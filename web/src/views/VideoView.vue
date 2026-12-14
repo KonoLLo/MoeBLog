@@ -3,12 +3,15 @@ import { confirmDialog } from '@/lib/confirm'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ArrowLeft,
+  ArrowUpDown,
   ChevronDown,
   ChevronUp,
+  Compass,
   History,
   Link2,
   Loader2,
   Maximize2,
+  MoreHorizontal,
   PictureInPicture2,
   Play,
   Search,
@@ -23,6 +26,9 @@ import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVide
 import { aggregateSearch, type GroupedVideo } from '@/lib/videoSearch'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
+import PageNav from '@/components/PageNav.vue'
+import BrowsePanel from '@/components/BrowsePanel.vue'
+import SelectMenu from '@/components/SelectMenu.vue'
 
 interface VideoItem {
   siteId: number
@@ -52,7 +58,7 @@ interface AnimeItem {
 
 const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
-type Stage = 'home' | 'search' | 'play'
+type Stage = 'home' | 'search' | 'browse' | 'play'
 
 const stage = ref<Stage>('home')
 const q = ref('')
@@ -72,6 +78,40 @@ const history = ref<ProgressItem[]>([])
 const anime = ref<AnimeItem[]>([])
 const animeLabel = ref('')
 
+/** 按站点浏览：'all' 聚合全部站，数字为单个采集站 */
+const browseSite = ref<'all' | number>('all')
+const browseItems = ref<VideoItem[]>([])
+const browsePage = ref(1)
+const browseHasNext = ref(false)
+const browseLoading = ref(false)
+const browseErr = ref('')
+/** 浏览页筛选：排序和年份都在当前页结果里做，不额外压源站 */
+const browseSort = ref<'default' | 'name'>('default')
+const BROWSE_SORTS = [
+  { value: 'default', label: '默认排序' },
+  { value: 'name', label: '按片名' },
+]
+const browseYear = ref('')
+const browseYears = computed(() => {
+  const ys = new Set<string>()
+  for (const it of browseItems.value) {
+    const y = (it.year || '').match(/\d{4}/)?.[0]
+    if (y) ys.add(y)
+  }
+  return [...ys].sort((a, b) => Number(b) - Number(a))
+})
+const browseYearOptions = computed(() => [
+  { value: '', label: '全部年份' },
+  ...browseYears.value.map((y) => ({ value: y, label: y })),
+  ...(browseYear.value && !browseYears.value.includes(browseYear.value)
+    ? [{ value: browseYear.value, label: browseYear.value }]
+    : []),
+])
+const filteredBrowseItems = computed(() => {
+  let list = browseItems.value
+  if (browseYear.value) list = list.filter((it) => (it.year || '').includes(browseYear.value))
+  return browseSort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh')) : list
+})
 const detail = ref<VideoDetail | null>(null)
 const epIndex = ref(-1)
 /** 备选源：同一时间只放最快的那个，其余留在这里 */
@@ -88,10 +128,24 @@ const drawerOpen = ref(false)
 const introOpen = ref(false)
 /** 备用播放源默认折叠：11 个源全展开会把右栏拉到比播放器还高 */
 const altsOpen = ref(false)
+/** 右栏只有一张卡：用页签在「选集 / 换源」之间切换 */
+const sideTab = ref<'eps' | 'src'>('eps')
+/** 选集正序/倒序；换源按延迟从快到慢或从慢到快 */
+const epsDesc = ref(false)
+const srcSort = ref<'asc' | 'desc'>('asc')
+/** 选集子行的「更多」菜单 */
+const epsMenu = ref(false)
+/** 从哪里进的播放页，返回时回到对应列表 */
+const playBack = ref<Stage>('home')
 
 const epList = ref<HTMLElement>()
 
 const curEp = computed(() => detail.value?.episodes[epIndex.value] || null)
+/** 选集网格按正/倒序展示，但按钮记的是原数组下标，播放不受排序影响 */
+const epEntries = computed(() => {
+  const list = (detail.value?.episodes || []).map((e, i) => ({ e, i }))
+  return epsDesc.value ? [...list].reverse() : list
+})
 /** 简介太长才折叠，短的不需要按钮 */
 const introLong = computed(() => (detail.value?.content?.length || 0) > 180)
 
@@ -170,6 +224,45 @@ async function loadSites() {
   }
 }
 
+/** 不搜索也能找片：按采集站翻最新列表，全部站聚合时每页 60 条 */
+async function openBrowse(site: 'all' | number = 'all', page = 1) {
+  stage.value = 'browse'
+  browseSite.value = site
+  browsePage.value = page
+  browseLoading.value = true
+  browseErr.value = ''
+  if (page === 1) browseItems.value = []
+  try {
+    const qs = 'page=' + page + (site === 'all' ? '' : '&site=' + site)
+    const r = await api<{ items: VideoItem[]; hasNext: boolean }>('/api/video/browse?' + qs)
+    browseItems.value = r.items || []
+    browseHasNext.value = !!r.hasNext
+  } catch (e) {
+    browseErr.value = e instanceof Error ? e.message : '加载失败'
+    browseItems.value = []
+    browseHasNext.value = false
+  } finally {
+    browseLoading.value = false
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function gotoBrowsePage(page: number) {
+  openBrowse(browseSite.value, page)
+}
+
+/** 切站点时把筛选归位，避免带着上一站的年份看空列表 */
+function pickBrowseSite(site: 'all' | number) {
+  browseSort.value = 'default'
+  browseYear.value = ''
+  openBrowse(site, 1)
+}
+
+function clearBrowseFilters() {
+  browseSort.value = 'default'
+  browseYear.value = ''
+}
+
 async function search() {
   const kw = q.value.trim()
   if (!kw || searching.value) return
@@ -207,12 +300,33 @@ async function search() {
 /** 已经拿到详情的全部源。播放源列表由它派生，所以后台补回来会自动上榜 */
 let probed: { detail: VideoDetail; latency: number }[] = []
 
-/** 当前源之外的都算备用，按耗时从快到慢 */
+/** 当前源之外的都算备用，按耗时排序 */
 function syncAlternatives() {
   alternatives.value = probed
     .filter((x) => x.detail.siteId !== detail.value?.siteId)
-    .sort((a, b) => a.latency - b.latency)
+    .sort((a, b) => (srcSort.value === 'asc' ? a.latency - b.latency : b.latency - a.latency))
 }
+
+watch(srcSort, syncAlternatives)
+
+/** 选集「更多」菜单：定位当前集 / 从第一集开播 */
+async function locateCurrent() {
+  epsMenu.value = false
+  await nextTick()
+  epList.value?.querySelector('.ep.on')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+}
+
+function playFirst() {
+  epsMenu.value = false
+  if (detail.value?.episodes.length) play(0)
+}
+
+function playEpisode(i: number) {
+  epsMenu.value = false
+  play(i)
+}
+
+watch(sideTab, () => (epsMenu.value = false))
 
 /**
  * 打开播放页。
@@ -221,8 +335,12 @@ function syncAlternatives() {
  * 所以谁先回来谁先上屏，其余源在后台陆续补进播放源列表——先上屏的那个通常也就是
  * 响应最快的；只有在用户还没选集时遇到更快的，才换下来，避免打断已经在播的东西。
  */
-async function openDetail(sources: { siteId: number; siteName: string; vodId: string }[]) {
+async function openDetail(
+  sources: { siteId: number; siteName: string; vodId: string }[],
+  back: Stage = 'home',
+) {
   stage.value = 'play'
+  playBack.value = back === 'play' ? 'home' : back
   detail.value = null
   latency.value = 0
   epIndex.value = -1
@@ -230,6 +348,8 @@ async function openDetail(sources: { siteId: number; siteName: string; vodId: st
   alternatives.value = []
   altsOpen.value = false
   introOpen.value = false
+  epsMenu.value = false
+  sideTab.value = 'eps'
   picking.value = true
   probing.value = true
   probed = []
@@ -336,6 +456,13 @@ function backHome() {
   destroy()
   detail.value = null
   stage.value = 'home'
+}
+
+/** 从播放页返回：搜索来的回搜索页，浏览来的回浏览页，其余回首页 */
+function backFromPlay() {
+  destroy()
+  detail.value = null
+  stage.value = playBack.value === 'search' || playBack.value === 'browse' ? playBack.value : 'home'
 }
 
 /** 今日番剧时刻表。和视频分区各拉各的，不互相等 */
@@ -446,6 +573,13 @@ onBeforeUnmount(() => (immersive.value = false))
       </form>
 
       <p v-if="!siteList.length" class="v-hint">还没有启用任何采集站</p>
+
+      <div class="v-discover">
+        <button class="btn btn-soft btn-sm" type="button" @click="pickBrowseSite('all')">
+          <Compass class="size-4" />浏览全部视频
+        </button>
+        <span>不知道看什么？按采集站翻最新上架，不用搜片名。</span>
+      </div>
     </section>
 
     <!-- 继续观看：横向紧凑条目，不占首屏 -->
@@ -489,6 +623,25 @@ onBeforeUnmount(() => (immersive.value = false))
       </div>
     </div>
     <div v-else-if="homeErr" class="card empty">{{ homeErr }}</div>
+
+    <!-- 采集站最新列表：首行「最近更新」带更多入口，去按站点浏览页 -->
+    <MediaRow
+      v-for="(sec, i) in sections"
+      :key="sec.title"
+      :title="sec.title"
+      :more="i === 0"
+      @more="pickBrowseSite('all')"
+    >
+      <MediaCard
+        v-for="it in sec.items"
+        :key="it.siteId + '-' + it.vodId"
+        :title="it.name"
+        :cover="it.pic"
+        :sub="it.remarks || it.year || ''"
+        :tag="it.siteName"
+        @click="openDetail([{ siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }], 'home')"
+      />
+    </MediaRow>
 
     <!-- 豆瓣榜单：点击拿片名去采集站搜 -->
     <MediaRow v-for="sec in douban" :key="sec.title" :title="sec.title">
@@ -535,15 +688,78 @@ onBeforeUnmount(() => (immersive.value = false))
         :cover="v.pic ?? ''"
         :sub="v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? ''"
         :tag="v.sources.length > 1 ? `${v.sources.length} 源` : ''"
-        @click="openDetail(v.sources)"
+        @click="openDetail(v.sources, 'search')"
       />
     </div>
+  </div>
+
+  <!-- ===== 按站点浏览 ===== -->
+  <div v-else-if="stage === 'browse'" class="v-browse">
+    <div class="v-topbar">
+      <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+      <h1 class="v-title">浏览视频</h1>
+      <span class="text-[12.5px] text-faint">第 {{ browsePage }} 页</span>
+    </div>
+
+    <BrowsePanel title="分类">
+      <template #pills>
+        <button class="chip" :class="{ on: browseSite === 'all' }" @click="pickBrowseSite('all')">全部站点</button>
+        <button
+          v-for="s in siteList"
+          :key="s.id"
+          class="chip"
+          :class="{ on: browseSite === s.id }"
+          @click="pickBrowseSite(s.id)"
+        >
+          {{ s.name }}
+        </button>
+      </template>
+
+      <template #filters>
+        <SelectMenu v-model="browseSort" :options="BROWSE_SORTS" />
+        <SelectMenu v-if="browseYearOptions.length > 1" v-model="browseYear" :options="browseYearOptions" />
+        <span class="text-[12.5px] text-faint">{{ filteredBrowseItems.length }} 部</span>
+        <button
+          v-if="browseSort !== 'default' || browseYear"
+          class="btn btn-ghost btn-sm"
+          @click="clearBrowseFilters"
+        >
+          清除筛选
+        </button>
+      </template>
+
+      <div v-if="browseLoading" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
+        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
+      </div>
+      <div v-else-if="browseErr" class="empty">{{ browseErr }}</div>
+      <div v-else-if="!browseItems.length" class="empty">这个站点暂时没有可浏览的内容</div>
+      <div v-else-if="!filteredBrowseItems.length" class="empty">当前筛选下没有内容</div>
+      <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+        <MediaCard
+          v-for="it in filteredBrowseItems"
+          :key="it.siteId + '-' + it.vodId"
+          :title="it.name"
+          :cover="it.pic"
+          :sub="it.remarks || it.year || ''"
+          :tag="it.siteName"
+          @click="openDetail([{ siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }], 'browse')"
+        />
+      </div>
+
+      <PageNav
+        v-if="!browseLoading && browseItems.length"
+        :page="browsePage"
+        :pages="0"
+        :has-next="browseHasNext"
+        @change="gotoBrowsePage"
+      />
+    </BrowsePanel>
   </div>
 
   <!-- ===== 播放工作区 ===== -->
   <div v-else class="v-work" :class="{ cinema }">
     <div class="v-topbar">
-      <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+      <button class="btn btn-ghost btn-sm" @click="backFromPlay"><ArrowLeft class="size-4" />返回</button>
       <h1 class="v-title">{{ detail?.name || '加载中…' }}</h1>
       <span v-if="detail" class="chip">{{ detail.siteName }}</span>
       <span v-if="curEp" class="chip">{{ curEp.name }}</span>
@@ -598,75 +814,155 @@ onBeforeUnmount(() => (immersive.value = false))
           <button class="ico" aria-label="关闭" @click="drawerOpen = false"><X class="size-4" /></button>
         </div>
 
-        <!-- 播放源放在选集上面：换源是比翻集更高频的动作，先让人挑得动源 -->
-        <section v-if="picking || detail" class="card v-panel v-src">
-          <div class="v-panel-head">
-            <h2 class="h-sec">播放源</h2>
-            <span v-if="detail" class="text-[12.5px] text-faint">{{ alternatives.length + 1 }} 个可用</span>
+        <!-- 选集和换源合成一张卡：等宽页签 + 子行操作 + 按钮网格 -->
+        <section class="card v-panel">
+          <div class="v-tabs" role="tablist" aria-label="选集与换源">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="sideTab === 'eps'"
+              :class="{ on: sideTab === 'eps' }"
+              @click="sideTab = 'eps'"
+            >
+              选集
+              <span class="v-tab-count">{{ detail?.episodes.length || 0 }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="sideTab === 'src'"
+              :class="{ on: sideTab === 'src' }"
+              @click="sideTab = 'src'"
+            >
+              换源
+              <span class="v-tab-count">{{ alternatives.length + (detail ? 1 : 0) }}</span>
+            </button>
           </div>
 
-          <div v-if="picking" class="flex items-center gap-2 text-[13.5px] text-faint">
-            <Loader2 class="size-4 animate-spin" />正在测速，挑最快的源…
-          </div>
-
-          <template v-else-if="detail">
-            <div class="src on">
-              <span class="src-name">{{ detail.siteName }}</span>
-              <span class="src-state">正在使用</span>
-              <span class="src-ms">{{ latency }} ms</span>
+          <div v-show="sideTab === 'eps'">
+            <div class="v-subbar">
+              <span class="v-subinfo">
+                <template v-if="detail">
+                  共 {{ detail.episodes.length }} 集<template v-if="curEp"> · 当前 {{ curEp.name }}</template>
+                </template>
+                <template v-else>选集</template>
+              </span>
+              <div class="v-subactions">
+                <button
+                  class="v-ico"
+                  type="button"
+                  :aria-label="epsDesc ? '改为正序' : '改为倒序'"
+                  :title="epsDesc ? '当前倒序，点击改正序' : '当前正序，点击改倒序'"
+                  @click="epsDesc = !epsDesc"
+                >
+                  <ArrowUpDown class="size-4" />
+                </button>
+                <div class="v-menu-wrap">
+                  <button
+                    class="v-ico"
+                    type="button"
+                    aria-label="更多选集操作"
+                    :aria-expanded="epsMenu"
+                    @click="epsMenu = !epsMenu"
+                  >
+                    <MoreHorizontal class="size-4" />
+                  </button>
+                  <div v-if="epsMenu" class="v-menu">
+                    <button type="button" :disabled="epIndex < 0" @click="locateCurrent">定位当前集</button>
+                    <button type="button" :disabled="!detail?.episodes.length" @click="playFirst">从第一集播放</button>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            <div v-if="altsOpen" v-oscroll class="v-alts">
+            <div v-if="!detail" class="skel h-40"></div>
+            <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
+            <div v-else ref="epList" v-oscroll class="v-eps">
               <button
-                v-for="(alt, i) in alternatives"
+                v-for="{ e, i } in epEntries"
                 :key="i"
-                class="src"
-                @click="switchSource(i)"
+                class="ep"
+                :class="{ on: i === epIndex }"
+                :title="e.name"
+                @click="playEpisode(i)"
               >
-                <span class="src-name">{{ alt.detail.siteName }}</span>
-                <span class="src-state">备用 · 点击切换</span>
-                <span class="src-ms">{{ alt.latency }} ms</span>
+                {{ String(i + 1).padStart(2, '0') }}
               </button>
             </div>
 
-            <button
-              v-if="alternatives.length"
-              class="v-alts-toggle"
-              :aria-expanded="altsOpen"
-              @click="altsOpen = !altsOpen"
-            >
-              <ChevronUp v-if="altsOpen" class="size-4" />
-              <ChevronDown v-else class="size-4" />
-              {{ altsOpen ? '收起备用源' : '展开其余 ' + alternatives.length + ' 个备用源' }}
-            </button>
-
-            <p v-if="probing" class="v-note">其余源还在测速，回来一个补一个…</p>
-            <p v-else-if="!alternatives.length" class="v-note">只有这一个源能用</p>
-          </template>
-        </section>
-
-        <section class="card v-panel">
-          <div class="v-panel-head">
-            <h2 class="h-sec">选集</h2>
-            <span class="text-[12.5px] text-faint">{{ detail?.episodes.length || 0 }} 集</span>
+            <p class="v-note">直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。</p>
           </div>
 
-          <div v-if="!detail" class="skel h-40"></div>
-          <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
-          <div v-else ref="epList" v-oscroll class="v-eps">
-            <button
-              v-for="(e, i) in detail.episodes"
-              :key="i"
-              class="ep"
-              :class="{ on: i === epIndex }"
-              :title="e.name"
-              @click="play(i)"
-            >
-              {{ String(i + 1).padStart(2, '0') }}
-            </button>
-          </div>
+          <div v-show="sideTab === 'src'">
+            <div class="v-subbar">
+              <span class="v-subinfo">
+                <template v-if="detail">当前：{{ detail.siteName }} · {{ latency }} ms</template>
+                <template v-else>播放源</template>
+              </span>
+              <div class="v-subactions">
+                <button
+                  class="v-ico"
+                  type="button"
+                  :aria-label="srcSort === 'asc' ? '按延迟从慢到快' : '按延迟从快到慢'"
+                  :title="srcSort === 'asc' ? '当前：快→慢' : '当前：慢→快'"
+                  @click="srcSort = srcSort === 'asc' ? 'desc' : 'asc'"
+                >
+                  <ArrowUpDown class="size-4" />
+                </button>
+                <button
+                  class="v-ico"
+                  type="button"
+                  aria-label="展开备用源"
+                  :aria-expanded="altsOpen"
+                  :disabled="!alternatives.length"
+                  @click="altsOpen = !altsOpen"
+                >
+                  <MoreHorizontal class="size-4" />
+                </button>
+              </div>
+            </div>
 
-          <p class="v-note">直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。</p>
+            <div v-if="picking" class="flex items-center gap-2 py-2 text-[13.5px] text-faint">
+              <Loader2 class="size-4 animate-spin" />正在测速，挑最快的源…
+            </div>
+
+            <template v-else-if="detail">
+              <div class="src on">
+                <span class="src-name">{{ detail.siteName }}</span>
+                <span class="src-state">正在使用</span>
+                <span class="src-ms">{{ latency }} ms</span>
+              </div>
+
+              <div v-if="altsOpen" v-oscroll class="v-alts">
+                <button
+                  v-for="(alt, i) in alternatives"
+                  :key="i"
+                  class="src"
+                  @click="switchSource(i)"
+                >
+                  <span class="src-name">{{ alt.detail.siteName }}</span>
+                  <span class="src-state">备用 · 点击切换</span>
+                  <span class="src-ms">{{ alt.latency }} ms</span>
+                </button>
+              </div>
+
+              <button
+                v-if="alternatives.length"
+                class="v-alts-toggle"
+                :aria-expanded="altsOpen"
+                @click="altsOpen = !altsOpen"
+              >
+                <ChevronUp v-if="altsOpen" class="size-4" />
+                <ChevronDown v-else class="size-4" />
+                {{ altsOpen ? '收起备用源' : '展开其余 ' + alternatives.length + ' 个备用源' }}
+              </button>
+
+              <p v-if="probing" class="v-note">其余源还在测速，回来一个补一个…</p>
+              <p v-else-if="!alternatives.length" class="v-note">只有这一个源能用</p>
+            </template>
+
+            <div v-else class="empty !py-8">还没有可用的播放源</div>
+          </div>
         </section>
       </aside>
     </div>
@@ -679,7 +975,8 @@ onBeforeUnmount(() => (immersive.value = false))
 <style scoped>
 /* ---- 首页 ---- */
 .v-home,
-.v-search-page {
+.v-search-page,
+.v-browse {
   display: flex;
   flex-direction: column;
   gap: 28px;
@@ -716,6 +1013,16 @@ onBeforeUnmount(() => (immersive.value = false))
   font-size: 12.5px;
   color: var(--color-text-subtle);
 }
+.v-discover {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
+}
+
+/* 浏览页的站点筛选收进 BrowsePanel 的分类胶囊，这里不再单独铺一行 */
 
 .v-row-head {
   display: flex;
@@ -892,6 +1199,7 @@ onBeforeUnmount(() => (immersive.value = false))
 }
 
 .v-panel {
+  position: relative;
   padding: 18px 20px;
 }
 .v-panel-head {
@@ -900,6 +1208,136 @@ onBeforeUnmount(() => (immersive.value = false))
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+/* 选集 / 换源页签：等宽平分，底部主色下划线 */
+.v-tabs {
+  display: flex;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+.v-tabs button {
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 4px 10px;
+  margin-bottom: -1px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-text-subtle);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.v-tabs button::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.v-tabs button:hover {
+  color: var(--color-text-muted);
+}
+.v-tabs button.on {
+  color: var(--color-primary);
+}
+.v-tabs button.on::after {
+  background: var(--color-primary);
+}
+.v-tab-count {
+  min-width: 20px;
+  padding-inline: 5px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  color: var(--color-text-subtle);
+}
+.v-tabs button.on .v-tab-count {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+/* 页签下的子行：左侧当前集/源信息，右侧排序与更多操作 */
+.v-subbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.v-subinfo {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--color-text-subtle);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v-subactions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+.v-ico {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-tag);
+  color: var(--color-text-subtle);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.v-ico:hover:not(:disabled) {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+.v-ico:disabled {
+  opacity: 0.4;
+}
+.v-menu-wrap {
+  position: relative;
+}
+.v-menu {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  min-width: 132px;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  box-shadow: var(--sh-2);
+}
+.v-menu button {
+  padding: 8px 10px;
+  border-radius: var(--radius-tag);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--color-text-muted);
+}
+.v-menu button:hover:not(:disabled) {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.v-menu button:disabled {
+  opacity: 0.4;
 }
 .v-note {
   margin-top: 12px;
@@ -985,10 +1423,6 @@ onBeforeUnmount(() => (immersive.value = false))
   color: var(--color-text-muted);
 }
 
-/* 播放源现在是右栏第一块，顶边天然与播放器对齐，不再需要贴底的 margin-top:auto */
-.v-side.is-drawer .v-src {
-  margin-top: 0;
-}
 /* 展开的备用源在卡片内滚，不把右栏顶出去 */
 .v-alts {
   max-height: 232px;

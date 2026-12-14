@@ -18,6 +18,7 @@ import {
 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { prefs } from '@/lib/prefs'
+import { toast } from '@/lib/toast'
 
 /**
  * 侧栏音乐卡：照抄 Ethereal 的 firefly 播放器写法——自己拉 Meting 接口、
@@ -38,6 +39,8 @@ interface LrcLine {
 }
 
 const DEFAULT_API = 'https://api.i-meto.com/meting/api?server=:server&type=:type&id=:id&r=:r'
+/** 自定义音源每行一首：歌名|歌手|音频地址|封面（可选）|歌词地址或正文（可选） */
+const TRACK_SEP = /[|｜]/
 const MODES = ['list', 'one', 'random'] as const
 type Mode = (typeof MODES)[number]
 const MODE_LABEL: Record<Mode, string> = { list: '列表循环', one: '单曲循环', random: '随机播放' }
@@ -121,6 +124,44 @@ function parseLrc(raw: string): LrcLine[] {
 
 const ok = (u: unknown) => typeof u === 'string' && u.length > 0
 
+/**
+ * 后台填的固定音源。支持两种写法：JSON 数组（和 Meting 返回同构），
+ * 或每行 `歌名|歌手|音频地址|封面|歌词`。固定音源不经过第三方接口，
+ * 音频直连地址稳定时优先用它，Meting 只作为兜底。
+ */
+function parseTracks(raw?: string): Song[] {
+  const text = String(raw || '').trim()
+  if (!text) return []
+
+  if (text.startsWith('[')) {
+    try {
+      const arr = JSON.parse(text)
+      if (!Array.isArray(arr)) return []
+      return arr
+        .map((x: any) => ({
+          name: String(x?.name || x?.title || '未知歌曲'),
+          artist: String(x?.artist || x?.author || '未知'),
+          url: String(x?.url || ''),
+          pic: String(x?.pic || x?.cover || ''),
+          lrc: String(x?.lrc || ''),
+        }))
+        .filter((x) => ok(x.url))
+    } catch {
+      return []
+    }
+  }
+
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'))
+    .map((line) => {
+      const [name, artist, url, pic, lrc] = line.split(TRACK_SEP).map((x) => x.trim())
+      return { name: name || '未知歌曲', artist: artist || '未知', url: url || '', pic: pic || '', lrc: lrc || '' }
+    })
+    .filter((x) => ok(x.url))
+}
+
 async function fetchPlaylist(cfg: Record<string, string>) {
   const tpl = cfg.music_api || DEFAULT_API
   const url = tpl
@@ -195,11 +236,42 @@ function show(idx: number, autoplay: boolean) {
   songArtist.value = s.artist
   cover.value = ok(s.pic) ? s.pic : ''
   coverShown.value = false
+  errText.value = ''
+  dur.value = 0
   if (audio.value) {
     audio.value.src = s.url
+    /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
+    audio.value.load()
     if (autoplay) audio.value.play().catch(() => (playing.value = false))
   }
   loadLrc(s)
+}
+
+/** 音频加载失败：同一首重试无意义，往下顺延最多两首，再失败就停住报错 */
+let failCount = 0
+function onAudioError() {
+  playing.value = false
+  if (!list.value.length) return
+  if (failCount < 2) {
+    failCount++
+    errText.value = '音源加载失败，正在换一首…'
+    play((cur.value + 1) % list.value.length, true)
+    return
+  }
+  errText.value = '音源播放失败，请检查后台音源'
+  toast('音源播放失败，请检查后台音源', 'err')
+}
+
+function syncDuration() {
+  const a = audio.value
+  if (!a || !Number.isFinite(a.duration)) return
+  dur.value = a.duration
+}
+
+function onPlaying() {
+  playing.value = true
+  errText.value = ''
+  failCount = 0
 }
 
 /** 有些条目地址是空的，往后顺延最多 5 个 */
@@ -355,9 +427,12 @@ async function start() {
   try {
     cfg = await api<Record<string, string>>('/api/site-config')
   } catch {
+    errText.value = '音乐配置加载失败'
     return
   }
-  if (!cfg.music_id) {
+
+  const tracks = parseTracks(cfg.music_tracks)
+  if (!cfg.music_id && !tracks.length) {
     configured.value = false
     return
   }
@@ -371,7 +446,8 @@ async function start() {
 
   loading.value = true
   try {
-    list.value = await fetchPlaylist(cfg)
+    /** 后台配了固定音源就直接用，不再依赖第三方歌单接口 */
+    list.value = tracks.length ? tracks : await fetchPlaylist(cfg)
     if (!list.value.length) {
       errText.value = '暂无歌曲'
       return
@@ -380,6 +456,7 @@ async function start() {
       audio.value.volume = vol.value
       audio.value.muted = muted.value
     }
+    failCount = 0
     play(mode.value === 'random' ? Math.floor(Math.random() * list.value.length) : 0, autoplay.value)
   } catch {
     errText.value = '音乐加载失败'
@@ -651,7 +728,20 @@ async function start() {
         <Loader2 class="size-8 animate-spin text-primary" />
       </div>
 
-      <audio ref="audio" preload="metadata" crossorigin="anonymous" @timeupdate="onTimeUpdate" @ended="next(true)" />
+      <!-- 不要加 crossorigin：音源大多没有 CORS 头，匿名模式会让整首歌直接播不了。
+           声音状态一律以 audio 事件为准，避免自动播放被拦后按钮还显示「播放中」 -->
+      <audio
+        ref="audio"
+        preload="metadata"
+        @timeupdate="onTimeUpdate"
+        @play="playing = true"
+        @playing="onPlaying"
+        @pause="playing = false"
+        @ended="next(true)"
+        @loadedmetadata="syncDuration"
+        @durationchange="syncDuration"
+        @error="onAudioError"
+      />
     </div>
   </section>
 </template>

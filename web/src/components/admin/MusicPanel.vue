@@ -38,6 +38,7 @@ const autoplay = ref(false)
 const playMode = ref('list')
 const volume = ref('0.7')
 const musicApi = ref('')
+const tracks = ref('')
 
 const loading = ref(true)
 const err = ref('')
@@ -66,6 +67,7 @@ async function load() {
     playMode.value = MODES.some((m) => m.v === cfg.music_play_mode) ? cfg.music_play_mode : 'list'
     volume.value = cfg.music_volume || '0.7'
     musicApi.value = cfg.music_api || ''
+    tracks.value = cfg.music_tracks || ''
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -86,6 +88,7 @@ async function save() {
     music_play_mode: playMode.value,
     music_volume: String(vol),
     music_api: musicApi.value.trim(),
+    music_tracks: tracks.value.trim(),
   }
   try {
     await put('/api/blog/admin/config', { values })
@@ -160,6 +163,18 @@ onMounted(load)
           <label>自定义 Meting 接口</label>
           <input v-model="musicApi" class="inp" placeholder="留空用内置接口，可含 :server :type :id :r 占位符" />
         </div>
+
+        <div class="field">
+          <label>固定音源列表（优先于歌单）</label>
+          <textarea
+            v-model="tracks"
+            class="inp min-h-32 py-2 leading-relaxed"
+            placeholder="每行一首：歌名|歌手|音频地址|封面地址|歌词地址&#10;例：Example|Someone|https://cdn.example.com/a.mp3|https://cdn.example.com/a.jpg"
+          ></textarea>
+          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+            填了这里就不请求第三方歌单接口，适合放自己的 MP3 / R2 地址。音频需要 HTTPS，封面和歌词可留空。
+          </p>
+        </div>
       </section>
 
       <section class="card p-5">
@@ -170,7 +185,7 @@ onMounted(load)
         <div class="codebox">{{ snippet }}</div>
         <p class="mt-3 border-t border-line pt-3 text-[12px] leading-relaxed text-faint">
           请求由访客浏览器直接发出，音频从音乐平台直连，不消耗本站请求额度，本站也不存任何音频文件。
-          内置接口不可用时，在上方「自定义 Meting 接口」换成自己的 Meting 服务地址。
+          内置接口不可用时，在上方「自定义 Meting 接口」换成自己的 Meting 服务地址，或直接在「固定音源列表」里填直链。
         </p>
       </section>
     </div>

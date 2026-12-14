@@ -221,6 +221,57 @@ video.get('/resolve', async (c) => {
   })
 })
 
+/**
+ * 按站点浏览：没有关键词，直接翻采集站的最新列表。
+ * 不传 site 就聚合全部站的第 page 页，首页「查看更多」和「浏览全部」共用。
+ */
+video.get('/browse', async (c) => {
+  const page = Math.min(50, Math.max(1, Math.trunc(Number(c.req.query('page')) || 1)))
+  const siteId = Math.trunc(Number(c.req.query('site')) || 0)
+
+  const payload = await cacheJson(
+    c.executionCtx,
+    `video-browse:${siteId || 'all'}:${page}`,
+    600,
+    async () => {
+      const rows = siteId
+        ? (
+            await c.env.DB.prepare(
+              `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 AND id = ?`,
+            )
+              .bind(siteId)
+              .all<SiteRow>()
+          ).results
+        : (
+            await c.env.DB.prepare(
+              `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id LIMIT ${SITE_LIMIT}`,
+            ).all<SiteRow>()
+          ).results
+
+      const sites = rows ?? []
+      if (!sites.length) return { items: [] as VideoItem[], page, hasNext: false }
+
+      const items: VideoItem[] = []
+      let got = 0
+      for (let i = 0; i < sites.length; i += 6) {
+        const settled = await Promise.allSettled(
+          sites.slice(i, i + 6).map((s) => latestSite(s, page)),
+        )
+        for (const r of settled) {
+          if (r.status !== 'fulfilled') continue
+          got += r.value.length
+          items.push(...r.value)
+        }
+      }
+
+      /** 单站浏览保留源给的一整页；聚合页最多 60 条，避免一个响应塞进上千部 */
+      return { items: siteId ? items : items.slice(0, 60), page, hasNext: got > 0 && page < 50 }
+    },
+  )
+
+  return c.json(payload)
+})
+
 /** 启用的采集站（公开，只给名称，前端用来显示来源） */
 video.get('/sites', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT id, name FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id').all()

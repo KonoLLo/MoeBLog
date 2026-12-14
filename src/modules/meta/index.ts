@@ -71,7 +71,7 @@ meta.get('/site-config', async (c) => {
     const { results } = await c.env.DB.prepare(
       `SELECT key, value FROM site_config
        WHERE key IN ('site_name','site_slogan','music_server','music_type','music_id','music_fixed','music_autoplay',
-                     'music_play_mode','music_volume','music_api','live2d_enabled','live2d_model',
+                     'music_play_mode','music_volume','music_api','music_tracks','live2d_enabled','live2d_model',
                      'profile_name','profile_bio','profile_url','avatar_url',
                      'status_enable','status_current','status_text_online','status_text_energetic','status_text_emo',
                      'status_text_study','status_text_busy','status_text_dnd','status_text_sleep','status_text_away',

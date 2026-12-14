@@ -141,6 +141,20 @@ export function useVideoPlayer(opts: {
       return
     }
 
+    /**
+     * iOS/微信 X5 的内联播放靠的是 HTML 属性，不是 JS 属性。
+     * Artplayer 只设了 video.playsInline，部分 WebView 不认；
+     * 这里把三种内核认的属性全写死，避免点播放就弹全屏。
+     */
+    const applyInline = (video: HTMLVideoElement | undefined) => {
+      if (!video) return
+      video.setAttribute('playsinline', '')
+      video.setAttribute('webkit-playsinline', '')
+      video.setAttribute('x5-playsinline', '')
+      video.setAttribute('x5-video-player-type', 'h5')
+      video.playsInline = true
+    }
+
     const build = (src: string, kind: 'direct' | 'proxy') => {
       const player = new Artplayer({
         container: playerBox.value!,
@@ -201,7 +215,11 @@ export function useVideoPlayer(opts: {
         },
       })
 
-      player.on('ready', () => (mode.value = kind))
+      applyInline(player.video as HTMLVideoElement)
+      player.on('ready', () => {
+        applyInline(player.video as HTMLVideoElement)
+        mode.value = kind
+      })
       /** 首帧就绪就自动播：点选集和点换源都是用户手势，浏览器不会拦下来 */
       player.on('video:loadeddata', () => player.video.play().catch(() => {}))
 
