@@ -61,6 +61,8 @@ const loading = ref(true)
 const saving = ref(false)
 const syncing = ref(false)
 const err = ref('')
+/** 上次加载或保存成功后的表单快照，保存时只提交改动过的键 */
+let snapshot: Record<string, string> = {}
 
 const coverText = ref('')
 const listUrl = ref('')
@@ -96,6 +98,19 @@ function hasAsset(v: string) {
   return !!assetUrl(v)
 }
 
+function collectValues(): Record<string, string> {
+  const values: Record<string, string> = {}
+  for (const f of ALL) values[f.key] = form[f.key] ?? ''
+  values.live2d_enabled = String(live2d.value)
+  values.live2d_model = modelPreview.value.join('\n')
+  values.status_enable = String(statusOn.value)
+  values.status_current = statusCur.value
+  // 头图只认 http(s) 地址，其余当没填
+  values.cover_urls = JSON.stringify(coverPreview.value)
+  values.ad_filter_code = adFilterCode.value.trim()
+  return values
+}
+
 async function load() {
   loading.value = true
   err.value = ''
@@ -111,6 +126,7 @@ async function load() {
     statusCur.value = cfg.status_current || 'online'
     adFilterCode.value = cfg.ad_filter_code || ''
     coverText.value = (cover.urls || []).join('\n')
+    snapshot = collectValues()
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -120,23 +136,26 @@ async function load() {
 }
 
 async function save() {
+  if (saving.value) return
   saving.value = true
-  // 头图只认 http(s) 地址，其余当没填；模型同理，脏行不写进库
   const urls = coverPreview.value
   const models = modelPreview.value.join('\n')
-  const values: Record<string, string> = {}
-  for (const f of ALL) values[f.key] = form[f.key] ?? ''
-  values.live2d_enabled = String(live2d.value)
-  values.live2d_model = models
-  values.status_enable = String(statusOn.value)
-  values.status_current = statusCur.value
-  values.cover_urls = JSON.stringify(urls)
-  values.ad_filter_code = adFilterCode.value.trim()
+  const values = collectValues()
+  const changed: Record<string, string> = {}
+  for (const [k, v] of Object.entries(values)) {
+    if (snapshot[k] !== v) changed[k] = v
+  }
+  if (!Object.keys(changed).length) {
+    toast('没有改动需要保存', 'info')
+    saving.value = false
+    return
+  }
 
   try {
-    await put('/api/blog/admin/config', { values })
+    await put('/api/blog/admin/config', { values: changed })
     coverText.value = urls.join('\n')
     modelText.value = models
+    snapshot = { ...snapshot, ...values }
     toast('已保存，刷新页面就能看到', 'ok')
   } catch (e) {
     toast(e instanceof Error ? e.message : '保存失败', 'err')

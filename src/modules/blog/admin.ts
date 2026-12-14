@@ -231,7 +231,7 @@ export function adminRoutes() {
     })
 
     await c.env.DB.batch(stmts)
-    await invalidate(c.env, 'site-config')
+    c.executionCtx.waitUntil(invalidate(c.env, 'site-config'))
     return c.json({ ok: true, count: entries.length })
   })
 
@@ -256,7 +256,7 @@ export function adminRoutes() {
       .bind(key, value, Math.floor(Date.now() / 1000))
       .run()
 
-    await invalidate(c.env, 'site-config')
+    c.executionCtx.waitUntil(invalidate(c.env, 'site-config'))
     return c.json({ ok: true })
   })
 
