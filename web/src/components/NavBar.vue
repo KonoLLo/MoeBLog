@@ -254,4 +254,11 @@ onBeforeUnmount(() => {
   border-radius: 99px;
   background: var(--color-primary);
 }
+
+/* 1024–1279 宽度下给桌面菜单留出余量，避免一级入口挤到搜索框 */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .navitem {
+    padding-inline: 8px;
+  }
+}
 </style>

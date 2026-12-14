@@ -26,6 +26,36 @@ export function isTavernConfigured(): boolean {
   return getTavernUrl().length > 0
 }
 
+const SOURCE_KEY = 'moeblog:tavern-source'
+
+/** 记住进入酒馆前的站内页面，退出按钮才能回到原处。 */
+export function rememberTavernSource(path: string) {
+  try {
+    if (path.startsWith('/') && !path.startsWith('/tavern')) sessionStorage.setItem(SOURCE_KEY, path)
+  } catch {
+    // 隐私模式下 sessionStorage 可能不可写，退出时回首页即可
+  }
+}
+
+export function takeTavernSource(): string {
+  try {
+    const path = sessionStorage.getItem(SOURCE_KEY) ?? ''
+    sessionStorage.removeItem(SOURCE_KEY)
+    if (path.startsWith('/') && !path.startsWith('/tavern')) return path
+  } catch {
+    // 读不到就用首页兜底
+  }
+  return '/'
+}
+
+export function clearTavernSource() {
+  try {
+    sessionStorage.removeItem(SOURCE_KEY)
+  } catch {
+    // 忽略不可用的存储
+  }
+}
+
 export const TAVERN_STATUS_TEXT: Record<TavernStatus, string> = {
   unconfigured: '未配置',
   loading: '连接中',

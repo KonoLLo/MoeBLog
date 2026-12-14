@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import TavernError from '@/components/tavern/TavernError.vue'
 import TavernFrame from '@/components/tavern/TavernFrame.vue'
 import TavernToolbar from '@/components/tavern/TavernToolbar.vue'
-import { getTavernUrl, type TavernLoadState, type TavernStatus } from '@/lib/tavern'
+import { getTavernUrl, takeTavernSource, type TavernLoadState, type TavernStatus } from '@/lib/tavern'
 import { immersive } from '@/lib/immersive'
 
 type LayoutMode = 'normal' | 'immersive'
 
+const router = useRouter()
 const tavernUrl = getTavernUrl()
 const mode = ref<LayoutMode>('normal')
 const loadState = ref<TavernLoadState>('loading')
@@ -31,6 +33,11 @@ function toggleLayout() {
 
 function reloadTavern() {
   if (tavernUrl) frameRef.value?.reload()
+}
+
+/** 退出按钮回到进入酒馆前的站内页面，路由变化会触发全局离场过渡。 */
+function exitTavern() {
+  void router.push(takeTavernSource())
 }
 
 function onFrameState(next: TavernLoadState) {
@@ -91,6 +98,7 @@ onBeforeUnmount(() => {
         @toggle-layout="toggleLayout"
         @reload="reloadTavern"
         @toggle-fullscreen="toggleBrowserFullscreen"
+        @exit="exitTavern"
       />
 
       <div
@@ -116,8 +124,8 @@ onBeforeUnmount(() => {
   max-width: var(--content-width);
   margin-inline: auto;
   padding-inline: clamp(16px, 3vw, 36px);
-  /* 顶栏 76px + 底部 16px，正好一屏放下工作区 */
-  height: max(420px, calc(100dvh - 92px));
+  /* 酒馆页不显示站点导航：20px 顶距 + 16px 底距，正好一屏放下工作区 */
+  height: max(420px, calc(100dvh - 36px));
   box-sizing: border-box;
 }
 
@@ -258,7 +266,7 @@ html[data-theme='dark'] .tavern-stage {
 @media (max-width: 640px) {
   .tavern-page {
     padding-inline: 12px;
-    height: max(400px, calc(100dvh - 92px));
+    height: max(400px, calc(100dvh - 36px));
   }
 
   .tavern-page--immersive {

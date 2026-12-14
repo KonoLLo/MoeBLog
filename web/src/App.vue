@@ -22,7 +22,7 @@ import { immersive } from '@/lib/immersive'
  *   public  普通页面：导航 + 可选头图 + 版心 + 页脚
  *   reader  漫画/小说阅读器：隐藏导航、头图、页脚，取消版心宽度限制
  *   admin   后台：独立外壳，不显示站点头图和页脚
- *   workspace  应用型页面：保留导航，隐藏头图和页脚，高度交给页面（酒馆）
+ *   workspace  应用型页面：隐藏站点导航、头图和页脚，高度交给页面（酒馆）
  * RouterView 全程只有一个，切换外壳只改外层 chrome，避免视图被卸载重建
  *（播放器状态、阅读位置、酒馆 iframe 都靠这一点不被清掉）。
  */
@@ -46,8 +46,8 @@ const mainClass = computed(() => {
   if (shell.value === 'reader') return 'w-full px-0 pt-14 pb-10'
   // 后台的版心由 AdminView 自己管：顶栏要通栏，工作区比前台版心更宽
   if (shell.value === 'admin') return 'w-full'
-  // 酒馆自己算高度：顶栏让开固定导航，沉浸模式则整页 fixed 接管视口
-  if (shell.value === 'workspace') return 'w-full px-0 pt-[76px] pb-4'
+  // 酒馆自己算高度：酒馆页不显示站点导航，整块工作区贴着视口排
+  if (shell.value === 'workspace') return 'w-full px-0 pt-5 pb-4'
   if (shell.value === 'workspace-immersive') return 'w-full p-0'
   return ['page', padded.value ? 'pt-22 pb-12' : 'pt-8 pb-12']
 })
@@ -73,7 +73,7 @@ onMounted(preloadIdle)
 
   <HeroBanner v-if="showHero" :mode="hero" />
 
-  <NavBar v-if="shell === 'public' || shell === 'workspace'" />
+  <NavBar v-if="shell === 'public'" />
 
   <main class="relative z-10 min-h-[60vh]" :class="mainClass">
     <RouterView v-slot="{ Component }">

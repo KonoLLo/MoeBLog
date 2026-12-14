@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Expand, Martini, Maximize, Minimize, RefreshCw, Shrink } from 'lucide-vue-next'
+import { Expand, LogOut, Martini, Maximize, Minimize, RefreshCw, Shrink } from 'lucide-vue-next'
 import { TAVERN_STATUS_TEXT, type TavernStatus } from '@/lib/tavern'
 
 const props = defineProps<{
@@ -13,6 +13,7 @@ const emit = defineEmits<{
   (event: 'toggle-layout'): void
   (event: 'reload'): void
   (event: 'toggle-fullscreen'): void
+  (event: 'exit'): void
 }>()
 
 const statusText = computed(() => TAVERN_STATUS_TEXT[props.status])
@@ -84,6 +85,18 @@ const busy = computed(() => props.status === 'loading')
           <Minimize v-if="fullscreen" class="size-4" />
           <Maximize v-else class="size-4" />
           <span class="tavern-action__text">{{ fullscreen ? '退出全屏' : '全屏' }}</span>
+        </button>
+
+        <button
+          type="button"
+          class="tavern-action tavern-action--exit"
+          aria-label="退出酒馆"
+          title="退出酒馆"
+          data-testid="tavern-exit"
+          @click="emit('exit')"
+        >
+          <LogOut class="size-4" />
+          <span class="tavern-action__text">退出酒馆</span>
         </button>
       </div>
     </div>
@@ -276,6 +289,11 @@ const busy = computed(() => props.status === 'loading')
 
 .tavern-action:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.tavern-action--exit {
+  margin-left: 3px;
+  color: color-mix(in oklch, var(--color-primary) 42%, var(--bar-button-ink));
 }
 
 .tavern-action:disabled {

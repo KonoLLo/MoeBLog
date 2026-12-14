@@ -23,15 +23,15 @@ export interface NavItem {
 
 export const NAV: NavItem[] = [
   { to: '/', label: '首页', icon: Home },
-  { to: '/drive/', label: '网盘', icon: Folder },
-  { to: '/gallery/', label: '相册', icon: Image },
+  { to: '/tavern/', label: '酒馆', icon: Martini },
   { to: '/video/', label: '视频', icon: Film },
   { to: '/read/', label: '小说', icon: BookText },
   { to: '/comic/', label: '漫画', icon: BookOpen },
 ]
 
 export const MORE: NavItem[] = [
-  { to: '/tavern/', label: '酒馆', icon: Martini },
+  { to: '/drive/', label: '网盘', icon: Folder },
+  { to: '/gallery/', label: '相册', icon: Image },
   { to: '/blog/', label: '文章', icon: FileText },
   { to: '/play/', label: '小游戏', icon: Gamepad2 },
   { to: '/gba/', label: '模拟器', icon: Tv },
