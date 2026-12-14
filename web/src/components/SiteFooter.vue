@@ -55,12 +55,14 @@ const decoFooter = computed(() => assetUrl(cfg.value.deco_footer_url))
         <RouterLink to="/links/" class="ft-link">友链</RouterLink>
         <i>/</i>
         <a
-          href="https://github.com/KonoLLo/moehub"
+          href="https://github.com/KonoLLo/MoeBLog"
           target="_blank"
           rel="noopener noreferrer"
           class="ft-link"
           >GitHub</a
         >
+        <i>/</i>
+        <a href="/rss.xml" target="_blank" rel="noopener" class="ft-link">RSS</a>
       </nav>
 
       <p class="ft-line-text">

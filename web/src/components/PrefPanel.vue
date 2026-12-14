@@ -218,7 +218,8 @@ onBeforeUnmount(() => {
 <style scoped>
 /*
  * 面板挂到 body 后用 fixed 定位：桌面端按触发按钮算坐标、贴右展开；
- * 移动端改为视口内左右留边的底部抽屉，加遮罩，避免 320px 面板从右侧按钮向左展开时被裁出屏幕。
+ * 移动端（lg 以下，与手机端导航菜单同一断点）改成从导航栏下方弹出的面板，
+ * 同宽、同圆角、同间距，加遮罩，点面板外/关闭按钮/Esc 收起。
  * overflow-x 必须显式 hidden：只写 overflow-y 会让 visible 轴被算成 auto，
  * 色相滑块 hover 时 scale(1.18) 会顶出横向滚动条。
  */
@@ -248,7 +249,7 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 1023px) {
   .pref-backdrop {
     display: block;
     position: fixed;
@@ -259,16 +260,14 @@ onBeforeUnmount(() => {
     -webkit-backdrop-filter: blur(2px);
   }
   .pref-panel {
-    top: auto;
-    right: 12px;
-    bottom: max(12px, env(safe-area-inset-bottom));
-    left: 12px;
+    /* 顶距 12 + 导航高 52 + 间距 8 = 72px，与导航栏下的手机菜单对齐 */
+    top: 4.5rem;
+    right: clamp(16px, 3vw, 36px);
+    left: clamp(16px, 3vw, 36px);
     width: auto;
-    max-width: 480px;
-    margin-inline: auto;
-    max-height: min(72vh, calc(100vh - 5rem));
-    max-height: min(72dvh, calc(100dvh - 5rem));
-    border-radius: 20px;
+    max-width: none;
+    max-height: calc(100vh - 4.5rem - 16px);
+    max-height: calc(100dvh - 4.5rem - 16px);
   }
 }
 
