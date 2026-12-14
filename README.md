@@ -3,7 +3,7 @@
 
   <h1>MoeBLog</h1>
 
-  <p>一个人的二次元小站，全部跑在单个 Cloudflare Worker 上</p>
+  <p>个人聚合型博客 使用 Cloudflare Worker/D1/KV 部署</p>
 
   <p>
     <img src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs" alt="Vue 3">
