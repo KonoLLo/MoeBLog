@@ -3,9 +3,14 @@
 export interface WorkerSource {
   key: string
   script: string
-  /** 书源登录账号。有的话 Worker 加载后会调 account.login 换 token */
-  account?: string | null
-  password?: string | null
+  /** 服务端已保存 token 时，Worker 只注入占位符，真实值由代理注入 */
+  hasToken?: boolean
+}
+
+export interface LoginResult {
+  savedToken: boolean
+  savedCookie: boolean
+  dataKeys?: string[]
 }
 
 export interface LoadedSource {
@@ -62,7 +67,6 @@ export async function loadSources(sources: WorkerSource[]) {
   const res = await send<{
     loaded: LoadedSource[]
     failed: { key: string; error: string }[]
-    /** 配了账号但登录失败的书源，界面上要提示，不然只会看到空白 */
     loginErrors?: { key: string; error: string }[]
   }>({
     cmd: 'load',
@@ -71,9 +75,31 @@ export async function loadSources(sources: WorkerSource[]) {
   return res
 }
 
+/** 用源脚本的 account.login 登录一次，把换到的 Token/Cookie 交给服务端保存 */
+export async function loginSource(
+  sourceKey: string,
+  script: string,
+  account: string,
+  password: string,
+  saveUrl: string,
+): Promise<LoginResult> {
+  let timer: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error('登录超时')), 45_000)
+  })
+  try {
+    const res = await Promise.race([
+      send<LoginResult>({ cmd: 'login', sourceKey, script, account, password, saveUrl }),
+      timeout,
+    ])
+    return { savedToken: !!res.savedToken, savedCookie: !!res.savedCookie, dataKeys: res.dataKeys }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** 这个源正文图 / 封面要不要走 Worker 图片管线（有 onImageLoad / onThumbnailLoad 的才要） */
-export async function imagePipeline(sourceKey: string): Promise<{ image: boolean; thumb: boolean }> {
-  const res = await send<{ image: boolean; thumb: boolean }>({ cmd: 'call', sourceKey, method: '__imagePipeline', args: [] })
+export async function imagePipeline(sourceKey: string): Promise<{ image: boolean; thumb: boolean }> {  const res = await send<{ image: boolean; thumb: boolean }>({ cmd: 'call', sourceKey, method: '__imagePipeline', args: [] })
   return { image: !!res.result?.image, thumb: !!res.result?.thumb }
 }
 

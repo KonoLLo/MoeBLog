@@ -90,6 +90,11 @@ const STATEMENTS: string[] = [
     sort_order INTEGER,
     last_checked_at INTEGER,
     last_latency_ms INTEGER,
+    account TEXT,
+    password TEXT,
+    headers TEXT,
+    cookie TEXT,
+    token TEXT,
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_comic_sources_enabled ON comic_sources(enabled)`,
@@ -102,6 +107,11 @@ const STATEMENTS: string[] = [
     sort_order INTEGER,
     last_checked_at INTEGER,
     last_latency_ms INTEGER,
+    headers TEXT,
+    cookie TEXT,
+    token TEXT,
+    account TEXT,
+    password TEXT,
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_book_sources_enabled ON book_sources(enabled)`,
@@ -206,9 +216,17 @@ let ready = false
 const NEED_COLUMNS: [string, string, string][] = [
   ['comic_sources', 'account', 'TEXT'],
   ['comic_sources', 'password', 'TEXT'],
+  ['comic_sources', 'headers', 'TEXT'],
+  ['comic_sources', 'cookie', 'TEXT'],
+  ['comic_sources', 'token', 'TEXT'],
   // 后台要手动调源的先后；NULL 表示还没排过，查询时按 id 兜底
   ['comic_sources', 'sort_order', 'INTEGER'],
   ['book_sources', 'sort_order', 'INTEGER'],
+  ['book_sources', 'headers', 'TEXT'],
+  ['book_sources', 'cookie', 'TEXT'],
+  ['book_sources', 'token', 'TEXT'],
+  ['book_sources', 'account', 'TEXT'],
+  ['book_sources', 'password', 'TEXT'],
   ['video_sites', 'sort_order', 'INTEGER'],
 ]
 

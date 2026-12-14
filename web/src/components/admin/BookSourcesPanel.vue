@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
 import { onMounted, ref } from 'vue'
-import { ChevronDown, ChevronUp, Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Loader2, Plus, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
+import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 
 interface BookSourceRow {
   id: number
@@ -12,6 +13,15 @@ interface BookSourceRow {
   source_url: string
   rule_size: number
   enabled: number
+  headers_configured: number
+  cookie_configured: number
+  token_configured: number
+  account_configured: number
+  password_configured: number
+}
+
+interface BookSourceDetail extends BookSourceRow {
+  rule_json: string
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -94,6 +104,25 @@ async function remove(id: number) {
     await load()
   } catch (e) {
     toast(e instanceof Error ? e.message : '删除失败', 'err')
+  }
+}
+
+/* ---------- 源配置 ---------- */
+
+const configTarget = ref<BookSourceDetail | null>(null)
+const configLoadingId = ref<number | null>(null)
+
+async function openConfig(s: BookSourceRow) {
+  if (configLoadingId.value) return
+  configLoadingId.value = s.id
+  try {
+    const r = await api<{ source: BookSourceDetail }>(`${BAPI}/sources/${s.id}`)
+    configTarget.value = r.source
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    toast(e instanceof Error ? e.message : '加载配置失败', 'err')
+  } finally {
+    configLoadingId.value = null
   }
 }
 
@@ -192,6 +221,10 @@ onMounted(load)
                   >
                     <ChevronDown class="size-3.5" />
                   </button>
+                  <button class="btn btn-ghost btn-sm" @click="openConfig(s)">
+                    <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
+                    <Settings2 v-else class="size-3.5" />配置
+                  </button>
                   <button class="btn btn-ghost btn-sm text-err" @click="remove(s.id)">
                     <Trash2 class="size-3.5" />删除
                   </button>
@@ -205,5 +238,16 @@ onMounted(load)
         </table>
       </section>
     </template>
+
+    <!-- 源配置弹窗 -->
+    <SourceConfigModal
+      v-if="configTarget"
+      :api-base="BAPI"
+      :source-id="configTarget.id"
+      :source-name="configTarget.name"
+      :initial="configTarget"
+      @close="configTarget = null"
+      @saved="load"
+    />
   </div>
 </template>

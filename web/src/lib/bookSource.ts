@@ -2,6 +2,8 @@
 // 不支持 XPath（边缘运行时没有原生实现）。请求支持 GET/POST 和书源自带的请求头，但没有 cookie 罐。
 
 export interface BookSource {
+  /** 服务端书源 ID，用于申请带源身份的转发密钥（代理据此注入配置） */
+  sourceId?: number
   bookSourceUrl: string
   bookSourceName?: string
   name?: string
@@ -48,19 +50,23 @@ export interface Chapter {
 
 const keyCache = new Map<string, { key: string; exp: number }>()
 
-async function fetchKey(url: string, referer: string): Promise<string> {
+async function fetchKey(url: string, referer: string, sourceId?: number, sourceKey?: string): Promise<string> {
   const host = new URL(url).host
-  const cached = keyCache.get(host)
+  const cacheKey = `${sourceId ?? ''}|${sourceKey ?? ''}|${host}`
+  const cached = keyCache.get(cacheKey)
   if (cached && cached.exp > Date.now()) return cached.key
 
+  const body: Record<string, unknown> = { base: url, referer: referer || '' }
+  if (sourceId != null) body.sourceId = sourceId
+  if (sourceKey) body.sourceKey = sourceKey
   const r = await fetch('/api/read/sign', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ base: url, referer: referer || '' }),
+    body: JSON.stringify(body),
   })
   const d = await r.json()
   if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
-  keyCache.set(host, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
+  keyCache.set(cacheKey, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
   return d.key
 }
 
@@ -75,8 +81,14 @@ async function decodeBody(r: Response): Promise<string> {
   }
 }
 
-async function getText(url: string, referer: string, headers: Record<string, string> = {}): Promise<string> {
-  return request(url, referer, { method: 'GET', headers })
+async function getText(
+  url: string,
+  referer: string,
+  headers: Record<string, string> = {},
+  sourceId?: number,
+  sourceKey?: string,
+): Promise<string> {
+  return request(url, referer, { method: 'GET', headers }, sourceId, sourceKey)
 }
 
 interface ReqOptions {
@@ -134,12 +146,18 @@ function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
 }
 
 /** 源站请求一律走本站转发；书源自己的头用 x-proxy-* 前缀带过去，由代理白名单校验 */
-async function request(rawUrl: string, referer: string, opts: ReqOptions): Promise<string> {
+async function request(
+  rawUrl: string,
+  referer: string,
+  opts: ReqOptions,
+  sourceId?: number,
+  sourceKey?: string,
+): Promise<string> {
   /** JS 规则拼出来的地址经常是相对的（阅友小说的书本地址就是 /b/xxx），在这里统一补齐，省得每个调用点各补一遍 */
   const url = abs(rawUrl, referer || '')
   if (!/^https?:\/\//i.test(url)) throw new Error('书源没解析出可用地址，这条规则暂不支持')
 
-  const key = await fetchKey(url, referer)
+  const key = await fetchKey(url, referer, sourceId, sourceKey)
   const headers: Record<string, string> = {}
   for (const [k, v] of Object.entries(opts.headers)) headers['x-proxy-' + k] = v
 
@@ -531,11 +549,17 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
   const bookUrlRule = rs.bookUrl || re.bookUrl
   const coverRule = rs.coverUrl || re.coverUrl
 
-  const text = await request(url, src.bookSourceUrl, {
-    method: opts.method,
-    body: opts.body != null ? fillUrl(opts.body, key, page) : undefined,
-    headers: { ...sourceHeaders(src), ...opts.headers },
-  })
+  const text = await request(
+    url,
+    src.bookSourceUrl,
+    {
+      method: opts.method,
+      body: opts.body != null ? fillUrl(opts.body, key, page) : undefined,
+      headers: { ...sourceHeaders(src), ...opts.headers },
+    },
+    src.sourceId,
+    src.bookSourceUrl,
+  )
 
   if (looksLikeJson(text)) {
     let data: any
@@ -609,7 +633,7 @@ export function parseExploreUrl(src: BookSource): ExploreCategory[] {
 export async function explore(src: BookSource, categoryUrl: string, page = 1): Promise<BookItem[]> {
   const re = src.ruleExplore || {}
   const url = abs(fillUrl(categoryUrl, '', page), src.bookSourceUrl)
-  const text = await getText(url, src.bookSourceUrl, sourceHeaders(src))
+  const text = await getText(url, src.bookSourceUrl, sourceHeaders(src), src.sourceId, src.bookSourceUrl)
 
   if (looksLikeJson(text)) {
     let data: any
@@ -702,7 +726,7 @@ function chaptersOf(src: BookSource, text: string): { list: Chapter[]; next: str
 
 async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
   const headers = sourceHeaders(src)
-  const text = await getText(bookUrl, src.bookSourceUrl, headers)
+  const text = await getText(bookUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
 
   const first = chaptersOf(src, text)
   let list = first.list
@@ -718,7 +742,10 @@ async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
     const entryUrl = entry ? abs(entry.getAttribute('href') || '', bookUrl) : ''
     if (entryUrl) {
       try {
-        const more = chaptersOf(src, await getText(entryUrl, src.bookSourceUrl, headers))
+        const more = chaptersOf(
+          src,
+          await getText(entryUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl),
+        )
         if (more.list.length > list.length) {
           list = more.list
           next = more.next
@@ -738,7 +765,7 @@ async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
 
     let pageText: string
     try {
-      pageText = await getText(url, src.bookSourceUrl, headers)
+      pageText = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
     } catch {
       break
     }
@@ -795,7 +822,7 @@ export async function content(src: BookSource, chapterUrl: string): Promise<stri
     if (seen.has(url)) break
     seen.add(url)
 
-    const text = await getText(url, src.bookSourceUrl, headers)
+    const text = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
     let html = ''
     let next = ''
     if (looksLikeJson(text)) {

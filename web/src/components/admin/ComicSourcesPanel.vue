@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
-import { onMounted, ref } from 'vue'
-import { ChevronDown, ChevronUp, Download, KeyRound, Loader2, Plus, Trash2, Upload } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
+import { ChevronDown, ChevronUp, Download, Loader2, Plus, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
+import { loginSource } from '@/lib/comicWorker'
 import SelectMenu from '@/components/SelectMenu.vue'
+import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 
 const IMAGE_MODES = [
   { value: 'direct', label: '图片直连' },
@@ -19,7 +21,16 @@ interface ComicSourceRow {
   script_size: number
   image_mode: string
   enabled: number
-  account?: string | null
+  headers_configured: number
+  cookie_configured: number
+  token_configured: number
+  account_configured: number
+  password_configured: number
+}
+
+interface ComicSourceDetail extends ComicSourceRow {
+  script: string
+  has_account_login: number
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -127,50 +138,37 @@ async function remove(id: number) {
   }
 }
 
-/* ---------- 登录 ---------- */
+/* ---------- 源配置 ---------- */
 
-const loginTarget = ref<ComicSourceRow | null>(null)
-const account = ref('')
-const password = ref('')
-const saving = ref(false)
+const configTarget = ref<ComicSourceDetail | null>(null)
+const configLoadingId = ref<number | null>(null)
 
-function openLogin(s: ComicSourceRow) {
-  loginTarget.value = s
-  account.value = s.account || ''
-  password.value = ''
-}
-
-async function saveLogin() {
-  const s = loginTarget.value
-  if (!s || saving.value) return
-  saving.value = true
+async function openConfig(s: ComicSourceRow) {
+  if (configLoadingId.value) return
+  configLoadingId.value = s.id
   try {
-    await put(CAPI + `/sources/${s.id}/credentials`, { account: account.value.trim(), password: password.value })
-    toast('登录信息已保存', 'ok')
-    loginTarget.value = null
-    await load()
-  } catch (e) {
-    toast(e instanceof Error ? e.message : '保存失败', 'err')
+    const r = await api<{ source: ComicSourceDetail }>(`${CAPI}/sources/${s.id}`)
+    configTarget.value = r.source
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    toast(e instanceof Error ? e.message : '加载配置失败', 'err')
   } finally {
-    saving.value = false
+    configLoadingId.value = null
   }
 }
 
-async function logout() {
-  const s = loginTarget.value
-  if (!s || saving.value) return
-  saving.value = true
-  try {
-    await put(CAPI + `/sources/${s.id}/credentials`, { account: '', password: '' })
-    toast('已退出登录', 'ok')
-    loginTarget.value = null
-    await load()
-  } catch (e) {
-    toast(e instanceof Error ? e.message : '操作失败', 'err')
-  } finally {
-    saving.value = false
-  }
-}
+const configLogin = computed(() => {
+  const s = configTarget.value
+  if (!s) return undefined
+  return (account: string, password: string) =>
+    loginSource(
+      s.source_key,
+      s.script,
+      account,
+      password,
+      `${location.origin}${CAPI}/sources/${s.id}/login-result`,
+    )
+})
 
 onMounted(load)
 </script>
@@ -302,8 +300,9 @@ onMounted(load)
                   >
                     <ChevronDown class="size-3.5" />
                   </button>
-                  <button class="btn btn-ghost btn-sm" @click="openLogin(s)">
-                    <KeyRound class="size-3.5" />{{ s.account ? '已登录' : '登录' }}
+                  <button class="btn btn-ghost btn-sm" @click="openConfig(s)">
+                    <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
+                    <Settings2 v-else class="size-3.5" />配置
                   </button>
                   <button class="btn btn-ghost btn-sm text-err" @click="remove(s.id)">
                     <Trash2 class="size-3.5" />删除
@@ -322,33 +321,18 @@ onMounted(load)
       </section>
     </template>
 
-    <!-- 登录弹窗 -->
-    <div
-      v-if="loginTarget"
-      class="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      @click.self="loginTarget = null"
-    >
-      <div class="card w-full max-w-sm p-5">
-        <h3 class="h-sec mb-1">登录「{{ loginTarget.name }}」</h3>
-        <p class="mb-4 text-[12.5px] leading-relaxed text-faint">
-          账号密码存在服务端，加载书源时传给浏览器里的 Worker 换 token。公开站点上访客能从接口里看到账号。
-        </p>
-
-        <div class="space-y-3">
-          <input v-model="account" class="inp w-full" placeholder="账号或邮箱" autocomplete="off" />
-          <input v-model="password" type="password" class="inp w-full" placeholder="密码" autocomplete="off" />
-        </div>
-
-        <div class="mt-5 flex flex-wrap justify-end gap-2">
-          <button v-if="loginTarget.account" class="btn btn-ghost text-err" :disabled="saving" @click="logout">
-            退出登录
-          </button>
-          <button class="btn btn-ghost" :disabled="saving" @click="loginTarget = null">取消</button>
-          <button class="btn" :disabled="saving || !account.trim() || !password" @click="saveLogin">
-            <Loader2 v-if="saving" class="size-4 animate-spin" />保存
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- 源配置弹窗 -->
+    <SourceConfigModal
+      v-if="configTarget"
+      :api-base="CAPI"
+      :source-id="configTarget.id"
+      :source-name="configTarget.name"
+      :initial="configTarget"
+      :supports-login="true"
+      :has-account-login="!!configTarget.has_account_login"
+      :login="configLogin"
+      @close="configTarget = null"
+      @saved="load"
+    />
   </div>
 </template>

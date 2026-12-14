@@ -2,21 +2,33 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
-import { makeFetchKey } from '../proxy/fetch'
+import { makeFetchKey, type FetchScope } from '../proxy/fetch'
+import {
+  CONFIG_SUMMARY_COLUMNS,
+  allowedHostsForSource,
+  configSummary,
+  hasAccountLoginMethod,
+  isHostAllowed,
+  parseConfigUpdate,
+  type ConfigField,
+} from '../../lib/sourceConfig'
 
 const comic = new Hono<{ Bindings: Bindings }>()
 
 /**
  * 启用的书源：连脚本一起给前端，前端在 Web Worker 里执行。
- * 账号密码一起下发——Worker 里要调书源的 account.login 换 token，
- * 而 Worker 跑在浏览器里，拿不到别处的凭据。
+ * 这里只下发非敏感信息；Cookie/Token/账号密码保存在服务端，由代理层注入。
+ * has_token 只告诉 Worker 用占位符填充书源运行时的 token 状态，不会返回真实凭据。
  */
 comic.get('/sources', async (c) => {
   // 脚本正文很大（整批上百 KB），每进一次漫画页就重读 D1 并重新序列化不划算，
-  // 所以整份结果进 KV；后台任何写操作都会清掉这个键，不会读到旧源
-  const sources = await cached(c.env, 'comic-sources', 3600, async () => {
+  // 所以整份结果进 KV；后台任何写操作都会清掉这个键，不会读到旧源。
+  // 键名带版本，避免升级后读到旧缓存里曾经含有的账号密码。
+  const sources = await cached(c.env, 'comic-sources-v2', 3600, async () => {
     const { results } = await c.env.DB.prepare(
-      'SELECT id, name, source_key, script, image_mode, account, password FROM comic_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id',
+      `SELECT id, name, source_key, script, image_mode,
+        CASE WHEN token IS NOT NULL AND TRIM(token) <> '' THEN 1 ELSE 0 END AS has_token
+       FROM comic_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id`,
     ).all()
     return results ?? []
   })
@@ -34,7 +46,7 @@ comic.get('/sources', async (c) => {
  * 所以一次签名覆盖「主地址 + Referer」，具体地址在转发时带查询参数。
  */
 comic.post('/sign', async (c) => {
-  let body: { base?: unknown; referer?: unknown }
+  let body: { base?: unknown; referer?: unknown; sourceKey?: unknown }
   try {
     body = await c.req.json()
   } catch {
@@ -43,6 +55,7 @@ comic.post('/sign', async (c) => {
 
   const base = String(body.base ?? '').trim()
   const referer = String(body.referer ?? '').trim()
+  const sourceKey = String(body.sourceKey ?? '').trim()
 
   let ok = false
   try {
@@ -51,7 +64,19 @@ comic.post('/sign', async (c) => {
   } catch {}
   if (!ok) return c.json({ error: '主地址不合法' }, 400)
 
-  const key = await makeFetchKey(c.env, c.env.DB, base, referer)
+  let scope: FetchScope | undefined
+  if (sourceKey) {
+    const row = await c.env.DB.prepare('SELECT id, script FROM comic_sources WHERE source_key = ?')
+      .bind(sourceKey)
+      .first<{ id: number; script: string }>()
+    // 只有目标域名确实出现在该源脚本里才绑定源身份并注入凭据，
+    // 避免拿源 key 去任意域名套取配置的 Cookie/Token。
+    if (row && isHostAllowed(base, allowedHostsForSource('comic', { script: row.script }))) {
+      scope = { kind: 'comic', id: row.id }
+    }
+  }
+
+  const key = await makeFetchKey(c.env, c.env.DB, base, referer, 3600, scope)
   return c.json({ key, ttl: 3600 })
 })
 
@@ -63,14 +88,84 @@ admin.use('*', requireAdmin())
  */
 admin.use('*', async (c, next) => {
   await next()
-  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources')
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources-v2')
 })
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT id, name, source_key, enabled, image_mode, account, length(script) AS script_size, last_checked_at, last_latency_ms FROM comic_sources ORDER BY COALESCE(sort_order, id), id',
+    `SELECT id, name, source_key, enabled, image_mode, length(script) AS script_size,
+      ${CONFIG_SUMMARY_COLUMNS}, last_checked_at, last_latency_ms
+     FROM comic_sources ORDER BY COALESCE(sort_order, id), id`,
   ).all()
   return c.json({ sources: results ?? [] })
+})
+
+/** 更新源配置：缺省或空字符串保持原值，null 清除；响应只返回是否已配置 */
+admin.put('/sources/:id/config', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+  let body: Record<string, unknown>
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const parsed = parseConfigUpdate(body)
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400)
+
+  const cur = await c.env.DB.prepare('SELECT headers, cookie, token, account, password FROM comic_sources WHERE id = ?')
+    .bind(id)
+    .first<Record<ConfigField, string | null>>()
+  if (!cur) return c.json({ error: '书源不存在' }, 404)
+
+  const entries = Object.entries(parsed.update) as [ConfigField, string | null][]
+  if (entries.length) {
+    const sets = entries.map(([field]) => `${field} = ?`).join(', ')
+    const binds = entries.map(([, value]) => value)
+    await c.env.DB.prepare(`UPDATE comic_sources SET ${sets} WHERE id = ?`)
+      .bind(...binds, id)
+      .run()
+  }
+
+  const next = { ...cur }
+  for (const [field, value] of entries) next[field] = value
+  return c.json({ ok: true, config: configSummary(next) })
+})
+
+/** 书源 account.login 登录成功后，Worker 把换到的 Token/Cookie 存回服务端 */
+admin.post('/sources/:id/login-result', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+  let body: { token?: unknown; cookie?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const parsed = parseConfigUpdate({ token: body.token, cookie: body.cookie })
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400)
+
+  const cur = await c.env.DB.prepare('SELECT id FROM comic_sources WHERE id = ?').bind(id).first()
+  if (!cur) return c.json({ error: '书源不存在' }, 404)
+
+  const entries = (Object.entries(parsed.update) as [ConfigField, string | null][]).filter(
+    ([field, value]) => field === 'token' || field === 'cookie',
+  )
+  if (entries.length) {
+    const sets = entries.map(([field]) => `${field} = ?`).join(', ')
+    await c.env.DB.prepare(`UPDATE comic_sources SET ${sets} WHERE id = ?`)
+      .bind(...entries.map(([, value]) => value), id)
+      .run()
+  }
+  return c.json({
+    ok: true,
+    savedToken: entries.some(([field, value]) => field === 'token' && !!value),
+    savedCookie: entries.some(([field, value]) => field === 'cookie' && !!value),
+  })
 })
 
 /** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
@@ -139,11 +234,19 @@ admin.put('/sources/:id/credentials', async (c) => {
 admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-  const row = await c.env.DB.prepare('SELECT id, name, source_key, script, enabled, image_mode FROM comic_sources WHERE id = ?')
+  const row = await c.env.DB.prepare(
+    `SELECT id, name, source_key, script, enabled, image_mode, ${CONFIG_SUMMARY_COLUMNS}
+     FROM comic_sources WHERE id = ?`,
+  )
     .bind(id)
-    .first()
+    .first<{ script: string; [key: string]: unknown }>()
   if (!row) return c.json({ error: '书源不存在' }, 404)
-  return c.json({ source: row })
+  return c.json({
+    source: {
+      ...row,
+      has_account_login: hasAccountLoginMethod(String(row.script ?? '')) ? 1 : 0,
+    },
+  })
 })
 
 /** 导入 Venera 书源脚本 */

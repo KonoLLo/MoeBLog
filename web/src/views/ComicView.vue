@@ -32,8 +32,7 @@ import RecentList from '@/components/RecentList.vue'
 interface SourceRow {
   source_key: string
   script: string
-  account?: string | null
-  password?: string | null
+  has_token?: number | boolean
 }
 interface ProgressItem {
   title: string
@@ -507,21 +506,17 @@ async function boot() {
   booting.value = true
   err.value = ''
   try {
-    const d = await api<{ sources: SourceRow[] }>('/api/comic/sources')
+    const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=2')
     const rows = d.sources || []
     if (!rows.length) {
       err.value = '还没有添加漫画源。在后台「漫画源」里导入 Venera 的 .js 书源文件。'
       return
     }
     const res = await loadSources(
-      rows.map((s) => ({ key: s.source_key, script: s.script, account: s.account, password: s.password })),
+      rows.map((s) => ({ key: s.source_key, script: s.script, hasToken: !!s.has_token })),
     )
     sources.value = res.loaded || []
     if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
-    if (res.loginErrors?.length) {
-      const names = res.loginErrors.map((e) => `${e.key}：${e.error}`).join('；')
-      toast(`书源登录失败，${names}`, 'err')
-    }
     /**
      * 封面管线要逐个源问，问不出来的按直连处理。
      * 这里必须并发：串行 await 的话 7 个源就是 7 趟往返，全压在「加载书源…」那一步上。

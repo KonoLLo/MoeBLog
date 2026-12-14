@@ -30,6 +30,7 @@ import RecentList from '@/components/RecentList.vue'
 interface SourceRow {
   id: number
   name: string
+  source_url?: string
   rule_json: string
 }
 interface ProgressItem {
@@ -369,13 +370,18 @@ async function boot() {
   try {
     const d = await api<{ sources: SourceRow[] }>('/api/read/sources')
     sources.value = (d.sources || []).map((s) => {
-      let rule = {}
+      let rule: Record<string, unknown> = {}
       try {
-        rule = JSON.parse(s.rule_json)
+        rule = JSON.parse(s.rule_json) as Record<string, unknown>
       } catch {
         /* 规则损坏就当空规则 */
       }
-      return { ...rule, bookSourceName: (rule as any).bookSourceName || s.name } as BookSource
+      return {
+        ...rule,
+        bookSourceName: (rule.bookSourceName as string) || s.name,
+        bookSourceUrl: String(rule.bookSourceUrl || s.source_url || ''),
+        sourceId: s.id,
+      } as BookSource
     })
 
     pickCatSource()

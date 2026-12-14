@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { getSecret } from '../../lib/secret'
+import { applySourceConfig, loadSourceConfig, type SourceKind } from '../../lib/sourceConfig'
 
 type Env = { Bindings: Bindings }
 
@@ -34,15 +35,32 @@ async function hmac(secret: string, payload: string): Promise<string> {
  * 所以签名只覆盖「主地址 + Referer + 过期时间」，具体地址走查询参数，
  * 转发时再校验它是否落在主地址的范围内。
  */
-export async function makeFetchKey(env: Bindings, db: D1Database, base: string, referer: string, ttlSec = 3600): Promise<string> {
-  const exp = Math.floor(Date.now() / 1000) + ttlSec
-  const sig = await hmac(await getSecret(env, db, 'stream'), `${base}|${referer}|${exp}`)
-  return b64urlEncode(JSON.stringify({ b: base, r: referer, e: exp, s: sig }))
+export interface FetchScope {
+  kind: SourceKind
+  id: number
 }
 
-interface FetchKey {
+export async function makeFetchKey(
+  env: Bindings,
+  db: D1Database,
+  base: string,
+  referer: string,
+  ttlSec = 3600,
+  scope?: FetchScope,
+): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + ttlSec
+  const scopePart = scope ? `${scope.kind}:${scope.id}` : ''
+  const payload = scope ? `${base}|${referer}|${exp}|${scopePart}` : `${base}|${referer}|${exp}`
+  const sig = await hmac(await getSecret(env, db, 'stream'), payload)
+  const data: Record<string, unknown> = { b: base, r: referer, e: exp, s: sig }
+  if (scope) data.sc = [scope.kind, scope.id]
+  return b64urlEncode(JSON.stringify(data))
+}
+
+export interface FetchKey {
   base: string
   referer: string
+  scope: FetchScope | null
 }
 
 export async function parseFetchKey(env: Bindings, db: D1Database, key: string): Promise<FetchKey | null> {
@@ -52,12 +70,21 @@ export async function parseFetchKey(env: Bindings, db: D1Database, key: string):
     if (o.e < Math.floor(Date.now() / 1000)) return null
 
     const referer = typeof o.r === 'string' ? o.r : ''
-    const expect = await hmac(await getSecret(env, db, 'stream'), `${o.b}|${referer}|${o.e}`)
+    let scope: FetchScope | null = null
+    if (Array.isArray(o.sc) && o.sc.length === 2) {
+      const kind = o.sc[0]
+      const id = Number(o.sc[1])
+      if ((kind === 'comic' || kind === 'book') && Number.isInteger(id) && id > 0) {
+        scope = { kind, id }
+      }
+    }
+    const payload = scope ? `${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `${o.b}|${referer}|${o.e}`
+    const expect = await hmac(await getSecret(env, db, 'stream'), payload)
     if (expect !== o.s) return null
 
     const u = new URL(o.b)
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
-    return { base: o.b, referer }
+    return { base: o.b, referer, scope }
   } catch {
     return null
   }
@@ -103,6 +130,7 @@ const FORWARDABLE = new Set([
   'token',
   'tokenparam',
   'sec-fetch-storage-access',
+  'cookie',
 ])
 
 export async function handleFetch(c: Context<Env>) {
@@ -145,9 +173,21 @@ export async function handleFetch(c: Context<Env>) {
   // 登录之类要 POST，请求体原样转给源站
   const reqBody = method === 'POST' ? await c.req.text() : undefined
 
+  // 源配置里的凭据只在这里注入，客户端始终拿不到原值
+  let finalUrl = target.toString()
+  let finalBody = reqBody
+  if (parsed.scope) {
+    const cfg = await loadSourceConfig(c.env.DB, parsed.scope.kind, parsed.scope.id)
+    if (cfg) {
+      const applied = applySourceConfig({ url: finalUrl, headers, body: finalBody }, cfg)
+      finalUrl = applied.url
+      finalBody = applied.body
+    }
+  }
+
   let upstream: Response
   try {
-    upstream = await fetch(target.toString(), { method, headers, body: reqBody, redirect: 'follow' })
+    upstream = await fetch(finalUrl, { method, headers, body: finalBody, redirect: 'follow' })
   } catch {
     return c.json({ error: '源站连不上' }, 502)
   }

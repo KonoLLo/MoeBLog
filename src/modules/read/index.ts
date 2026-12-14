@@ -2,7 +2,15 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
-import { makeFetchKey } from '../proxy/fetch'
+import { makeFetchKey, type FetchScope } from '../proxy/fetch'
+import {
+  CONFIG_SUMMARY_COLUMNS,
+  allowedHostsForSource,
+  configSummary,
+  isHostAllowed,
+  parseConfigUpdate,
+  type ConfigField,
+} from '../../lib/sourceConfig'
 
 const read = new Hono<{ Bindings: Bindings }>()
 
@@ -21,7 +29,7 @@ read.get('/sources', async (c) => {
 })
 
 read.post('/sign', async (c) => {
-  let body: { base?: unknown; referer?: unknown }
+  let body: { base?: unknown; referer?: unknown; sourceId?: unknown; sourceKey?: unknown }
   try {
     body = await c.req.json()
   } catch {
@@ -30,6 +38,8 @@ read.post('/sign', async (c) => {
 
   const base = String(body.base ?? '').trim()
   const referer = String(body.referer ?? '').trim()
+  const sourceId = Number(body.sourceId)
+  const sourceKey = String(body.sourceKey ?? '').trim()
 
   let ok = false
   try {
@@ -38,7 +48,24 @@ read.post('/sign', async (c) => {
   } catch {}
   if (!ok) return c.json({ error: '主地址不合法' }, 400)
 
-  const key = await makeFetchKey(c.env, c.env.DB, base, referer)
+  let scope: FetchScope | undefined
+  if (Number.isInteger(sourceId) || sourceKey) {
+    const row = Number.isInteger(sourceId)
+      ? await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE id = ?')
+          .bind(sourceId)
+          .first<{ id: number; source_url: string; rule_json: string }>()
+      : await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE source_url = ?')
+          .bind(sourceKey)
+          .first<{ id: number; source_url: string; rule_json: string }>()
+    if (
+      row &&
+      isHostAllowed(base, allowedHostsForSource('book', { source_url: row.source_url, rule_json: row.rule_json }))
+    ) {
+      scope = { kind: 'book', id: row.id }
+    }
+  }
+
+  const key = await makeFetchKey(c.env, c.env.DB, base, referer, 3600, scope)
   return c.json({ key, ttl: 3600 })
 })
 
@@ -52,9 +79,44 @@ admin.use('*', async (c, next) => {
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
-    'SELECT id, name, source_url, enabled, length(rule_json) AS rule_size, last_checked_at, last_latency_ms FROM book_sources ORDER BY COALESCE(sort_order, id), id',
+    `SELECT id, name, source_url, enabled, length(rule_json) AS rule_size,
+      ${CONFIG_SUMMARY_COLUMNS}, last_checked_at, last_latency_ms
+     FROM book_sources ORDER BY COALESCE(sort_order, id), id`,
   ).all()
   return c.json({ sources: results ?? [] })
+})
+
+/** 更新源配置：缺省或空字符串保持原值，null 清除；响应只返回是否已配置 */
+admin.put('/sources/:id/config', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+  let body: Record<string, unknown>
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+
+  const parsed = parseConfigUpdate(body)
+  if (!parsed.ok) return c.json({ error: parsed.error }, 400)
+
+  const cur = await c.env.DB.prepare('SELECT headers, cookie, token, account, password FROM book_sources WHERE id = ?')
+    .bind(id)
+    .first<Record<ConfigField, string | null>>()
+  if (!cur) return c.json({ error: '书源不存在' }, 404)
+
+  const entries = Object.entries(parsed.update) as [ConfigField, string | null][]
+  if (entries.length) {
+    const sets = entries.map(([field]) => `${field} = ?`).join(', ')
+    await c.env.DB.prepare(`UPDATE book_sources SET ${sets} WHERE id = ?`)
+      .bind(...entries.map(([, value]) => value), id)
+      .run()
+  }
+
+  const next = { ...cur }
+  for (const [field, value] of entries) next[field] = value
+  return c.json({ ok: true, config: configSummary(next) })
 })
 
 /** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
@@ -101,7 +163,10 @@ admin.post('/sources/batch', async (c) => {
 admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-  const row = await c.env.DB.prepare('SELECT id, name, source_url, rule_json, enabled FROM book_sources WHERE id = ?')
+  const row = await c.env.DB.prepare(
+    `SELECT id, name, source_url, rule_json, enabled, ${CONFIG_SUMMARY_COLUMNS}
+     FROM book_sources WHERE id = ?`,
+  )
     .bind(id)
     .first()
   if (!row) return c.json({ error: '书源不存在' }, 404)
