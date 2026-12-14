@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
-import { ArrowLeft, ArrowUp, ArrowUpDown, BookOpen, ChevronDown, ChevronLeft, ChevronRight, Loader2, Minus, Plus, Search, Settings2, Trash2, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Loader2, Minus, Plus, Search, Settings2, Trash2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
@@ -21,6 +21,11 @@ import MediaRow from '@/components/MediaRow.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
+import BrowseHero from '@/components/BrowseHero.vue'
+import BrowseBar from '@/components/BrowseBar.vue'
+import SearchBar from '@/components/SearchBar.vue'
+import MediaGrid from '@/components/MediaGrid.vue'
+import RecentList from '@/components/RecentList.vue'
 
 interface SourceRow {
   id: number
@@ -114,6 +119,19 @@ const shownChapters = computed(() => {
 const recent = ref<ProgressItem[]>([])
 /** 全部阅读记录：首页只展示最近 8 条，但目录页要按书找回那一章，不能只看这 8 条 */
 const progressAll = ref<Record<string, ProgressItem>>({})
+
+const recentEntries = computed(() =>
+  recent.value.map((r) => ({
+    title: r.title,
+    sub: r.chapter || '继续',
+    meta: '继续',
+  })),
+)
+
+function openRecent(index: number) {
+  const r = recent.value[index]
+  if (r) openBook(r.srcIndex, r.bookUrl, r.title)
+}
 
 const R_SIZES = [14, 16, 17, 19, 22]
 const R_LHS = [1.6, 1.8, 1.9, 2.1, 2.4]
@@ -722,75 +740,57 @@ onMounted(() => {
 
 <template>
   <!-- ===== 首页 ===== -->
-  <div v-if="stage === 'home'" class="space-y-5">
-    <section class="card p-4 sm:p-6">
-      <div class="mb-3 sm:mb-4">
-        <h1 class="text-[19px] font-extrabold sm:text-[21px]">小说</h1>
-        <p class="mt-1 hidden text-[13.5px] text-dim sm:block">
-          书源规则在浏览器里解析，服务器只做网络转发。正文提取后只保留白名单标签。
-        </p>
-      </div>
-
-      <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
-        <Loader2 class="size-4 animate-spin" />加载书源…
-      </div>
-      <div v-else-if="!sources.length" class="empty">
-        {{ err || '还没有添加书源。在后台「书源」里导入「阅读」App 格式的书源 JSON。' }}
-      </div>
-
-      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search(1)">
-        <input v-model="q" class="inp min-w-[200px] flex-1" placeholder="搜索小说…" maxlength="40" />
-        <SelectMenu v-model="srcIndex" :options="sourceOptions" />
-        <button class="btn" type="submit" :disabled="searching || !q.trim()">
-          <Loader2 v-if="searching" class="size-4 animate-spin" />
-          <Search v-else class="size-4" />
-          搜索
-        </button>
-      </form>
-
-      <div v-if="sources.length" class="mt-3.5">
-        <button
-          type="button"
-          class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
-          :aria-expanded="showSources"
-          @click="showSources = !showSources"
-        >
-          <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
-          已加载 {{ sources.length }} 个书源
-        </button>
-        <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
-          <span v-for="(s, i) in sources" :key="i" class="chip">{{ s.bookSourceName || s.name || `书源 ${i + 1}` }}</span>
+  <div v-if="stage === 'home'" class="flex flex-col gap-7">
+    <BrowseHero
+      title="小说"
+      description="书源规则在浏览器里解析，服务器只做网络转发。正文提取后只保留白名单标签。"
+    >
+      <template #form>
+        <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
+          <Loader2 class="size-4 animate-spin" />加载书源…
         </div>
-      </div>
-    </section>
+        <div v-else-if="!sources.length" class="empty !py-6">
+          {{ err || '还没有添加书源。在后台「书源」里导入「阅读」App 格式的书源 JSON。' }}
+        </div>
+        <SearchBar
+          v-else
+          v-model="q"
+          placeholder="搜索小说…"
+          :busy="searching"
+          @submit="search(1)"
+        >
+          <SelectMenu v-model="srcIndex" :options="sourceOptions" />
+        </SearchBar>
+      </template>
 
-    <section v-if="recent.length" class="card p-6">
-      <div class="mb-4 flex items-center justify-between gap-2">
-        <h2 class="h-sec">继续阅读</h2>
+      <template #meta>
+        <div v-if="sources.length">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
+            :aria-expanded="showSources"
+            @click="showSources = !showSources"
+          >
+            <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
+            已加载 {{ sources.length }} 个书源
+          </button>
+          <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
+            <span v-for="(s, i) in sources" :key="i" class="chip">{{ s.bookSourceName || s.name || `书源 ${i + 1}` }}</span>
+          </div>
+        </div>
+      </template>
+    </BrowseHero>
+
+    <RecentList v-if="recent.length" title="继续阅读" :items="recentEntries" @select="openRecent">
+      <template #action>
         <button class="btn btn-ghost btn-sm text-err" @click="clearRecent">
           <Trash2 class="size-3.5" />清除
         </button>
-      </div>
-      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <button
-          v-for="r in recent"
-          :key="r.bookUrl"
-          class="flex items-center gap-3 rounded-md border border-line p-3 text-left transition-all hover:border-primary-line hover:bg-primary-soft"
-          @click="openBook(r.srcIndex, r.bookUrl, r.title)"
-        >
-          <span class="grid size-10 shrink-0 place-items-center rounded-[var(--r-s)] bg-primary-soft text-primary-deep">
-            <BookOpen class="size-4" />
-          </span>
-          <div class="min-w-0">
-            <div class="truncate text-[14px] font-bold">{{ r.title }}</div>
-            <div class="truncate text-[12.5px] text-faint">{{ r.chapter || '继续' }}</div>
-          </div>
-        </button>
-      </div>
-    </section>
+      </template>
+    </RecentList>
 
     <!-- 分类浏览：用第一个配了 exploreUrl 的书源 -->
-    <section v-if="categories.length" ref="catSection" class="card scroll-mt-24 p-6">
+    <section v-if="categories.length" ref="catSection" class="card scroll-mt-24 p-[18px] sm:p-6">
       <div class="mb-4 flex flex-wrap items-center gap-2">
         <h2 class="h-sec">分类</h2>
         <span v-if="catSource" class="chip">{{ catSource.bookSourceName || catSource.name }}</span>
@@ -821,16 +821,13 @@ onMounted(() => {
     </section>
 
     <!-- 分区行：每个分类一行，点「查看全部」进网格页 -->
-    <div v-if="loadingSections || sections.length" class="space-y-7">
-      <div v-if="loadingSections" class="space-y-7">
-        <div v-for="r in 3" :key="r">
-          <div class="skel mb-4 h-8 w-40"></div>
-          <div class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-            <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
-          </div>
-        </div>
+    <div v-if="loadingSections" class="flex flex-col gap-7">
+      <div v-for="r in 3" :key="r" class="flex flex-col gap-4">
+        <div class="skel h-8 w-40"></div>
+        <MediaGrid loading :skeleton="6" />
       </div>
-
+    </div>
+    <div v-else-if="sections.length" class="flex flex-col gap-7">
       <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="onMore(s)">
         <MediaCard
           v-for="(b, i) in s.items"
@@ -842,22 +839,18 @@ onMounted(() => {
         />
       </MediaRow>
     </div>
-
   </div>
 
   <!-- ===== 搜索 / 分类结果：直接替换主内容区 ===== -->
-  <div v-else-if="stage === 'results'" class="space-y-5">
-    <div class="flex flex-wrap items-center gap-2">
-      <button class="btn btn-ghost btn-sm" @click="clearResults">
-        <ArrowLeft class="size-4" />返回首页
-      </button>
+  <div v-else-if="stage === 'results'" class="flex flex-col gap-7">
+    <BrowseBar back-label="返回首页" @back="clearResults">
       <span class="text-[12.5px] text-faint">共 {{ resultItems.length }} 本</span>
       <span v-if="resultKind === 'search' && q.trim()" class="chip on">{{ q.trim() }}</span>
       <span v-else-if="resultKind === 'category' && curCat" class="chip on">{{ curCat }}</span>
       <span v-if="resultKind === 'search'" class="text-[12.5px] text-faint">
         已选 {{ srcIndex === -1 ? '全部书源' : sourceName(srcIndex) }}
       </span>
-    </div>
+    </BrowseBar>
 
     <BrowsePanel :title="resultKind === 'search' ? '搜索结果' : '分类浏览'">
       <template #pills>
@@ -893,13 +886,16 @@ onMounted(() => {
         <button class="btn btn-ghost btn-sm" @click="clearResults">清除筛选</button>
       </template>
 
-      <div v-if="resultLoading" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
-      </div>
-      <div v-else-if="!resultItems.length" class="empty">
-        {{ resultKind === 'search' ? err || '这些书源都没搜到相关内容' : '这个分类没有内容' }}
-      </div>
-      <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+      <MediaGrid
+        :loading="resultLoading"
+        :empty="
+          !resultItems.length
+            ? resultKind === 'search'
+              ? err || '这些书源都没搜到相关内容'
+              : '这个分类没有内容'
+            : ''
+        "
+      >
         <MediaCard
           v-for="(b, i) in resultItems"
           :key="i"
@@ -909,7 +905,7 @@ onMounted(() => {
           :tag="sourceName(b.srcIndex)"
           @click="openBook(b.srcIndex, b.url, b.name)"
         />
-      </div>
+      </MediaGrid>
 
       <PageNav
         v-if="!resultLoading && resultItems.length"
@@ -922,8 +918,8 @@ onMounted(() => {
   </div>
 
   <!-- ===== 分区页：某个分类的全部内容 ===== -->
-  <div v-else-if="stage === 'section'" class="space-y-5">
-    <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+  <div v-else-if="stage === 'section'" class="flex flex-col gap-7">
+    <BrowseBar back-label="返回" @back="backHome" />
 
     <BrowsePanel :title="sectionView?.title || '分类浏览'">
       <template #pills>
@@ -944,11 +940,7 @@ onMounted(() => {
         <span class="text-[12.5px] text-faint">{{ sectionShown.length }} 本</span>
       </template>
 
-      <div v-if="loadingSection" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
-      </div>
-      <div v-else-if="!sectionItems.length" class="empty">这个分类没有内容</div>
-      <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+      <MediaGrid :loading="loadingSection" :empty="!sectionItems.length ? '这个分类没有内容' : ''">
         <MediaCard
           v-for="(b, i) in sectionShown"
           :key="i"
@@ -958,7 +950,7 @@ onMounted(() => {
           :tag="sourceName(b.srcIndex)"
           @click="openBook(b.srcIndex, b.url, b.name)"
         />
-      </div>
+      </MediaGrid>
 
       <PageNav
         v-if="!loadingSection && sectionItems.length"

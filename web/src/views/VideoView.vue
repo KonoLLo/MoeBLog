@@ -7,14 +7,12 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
-  History,
   Link2,
   Loader2,
   Maximize2,
   MoreHorizontal,
   PictureInPicture2,
   Play,
-  Search,
   Trash2,
   Tv,
   X,
@@ -28,6 +26,11 @@ import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
+import BrowseHero from '@/components/BrowseHero.vue'
+import BrowseBar from '@/components/BrowseBar.vue'
+import SearchBar from '@/components/SearchBar.vue'
+import MediaGrid from '@/components/MediaGrid.vue'
+import RecentList from '@/components/RecentList.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 interface VideoItem {
@@ -112,6 +115,19 @@ const filteredBrowseItems = computed(() => {
   if (browseYear.value) list = list.filter((it) => (it.year || '').includes(browseYear.value))
   return browseSort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh')) : list
 })
+const browseEmpty = computed(() => {
+  if (!browseItems.value.length) return '这个站点暂时没有可浏览的内容'
+  if (!filteredBrowseItems.value.length) return '当前筛选下没有内容'
+  return ''
+})
+const historyEntries = computed(() =>
+  history.value.slice(0, 6).map((it) => ({
+    title: it.title || it.video_id,
+    sub: `${it.episode} · 上次到 ${fmtPos(it.position_sec)}`,
+    meta: `${pct(it)}%`,
+    progress: pct(it),
+  })),
+)
 const detail = ref<VideoDetail | null>(null)
 const epIndex = ref(-1)
 /** 备选源：同一时间只放最快的那个，其余留在这里 */
@@ -441,6 +457,11 @@ async function resume(it: ProgressItem) {
   await play(idx, it.position_sec)
 }
 
+function resumeRecent(index: number) {
+  const it = history.value.slice(0, 6)[index]
+  if (it) void resume(it)
+}
+
 async function clearHistory() {
   if (!(await confirmDialog({ title: '清除播放记录', text: '清除全部播放记录？', okText: '清除', danger: true }))) return
   try {
@@ -556,53 +577,36 @@ onBeforeUnmount(() => (immersive.value = false))
 
 <template>
   <!-- ===== 首页 ===== -->
-  <div v-if="stage === 'home'" class="v-home">
-    <section class="v-search">
-      <div class="v-search-head">
-        <h1>视频</h1>
-        <p>多个采集站聚合。播放优先直连，被拦才走代理。</p>
-      </div>
+  <div v-if="stage === 'home'" class="flex flex-col gap-7">
+    <BrowseHero title="视频" description="多个采集站聚合。播放优先直连，被拦才走代理。">
+      <template #form>
+        <SearchBar v-model="q" placeholder="搜索片名…" :busy="searching" @submit="search" />
+      </template>
 
-      <form class="v-search-form" @submit.prevent="search">
-        <Search class="size-4 icon" />
-        <input v-model="q" class="inp !pl-9" placeholder="搜索片名…" maxlength="40" />
-        <button class="btn" type="submit" :disabled="searching || !q.trim()">
-          <Loader2 v-if="searching" class="size-4 animate-spin" />
-          搜索
-        </button>
-      </form>
+      <template #meta>
+        <div class="v-discover">
+          <button class="btn btn-soft btn-sm" type="button" @click="pickBrowseSite('all')">
+            <Compass class="size-4" />浏览全部视频
+          </button>
+          <span>不知道看什么？按采集站翻最新上架，不用搜片名。</span>
+          <span v-if="!siteList.length" class="v-hint">还没有启用任何采集站</span>
+        </div>
+      </template>
+    </BrowseHero>
 
-      <p v-if="!siteList.length" class="v-hint">还没有启用任何采集站</p>
-
-      <div class="v-discover">
-        <button class="btn btn-soft btn-sm" type="button" @click="pickBrowseSite('all')">
-          <Compass class="size-4" />浏览全部视频
-        </button>
-        <span>不知道看什么？按采集站翻最新上架，不用搜片名。</span>
-      </div>
-    </section>
-
-    <!-- 继续观看：横向紧凑条目，不占首屏 -->
-    <section v-if="history.length" class="v-continue">
-      <div class="v-row-head">
-        <h2 class="h-sec"><History class="size-4" />继续观看</h2>
+    <RecentList
+      v-if="history.length"
+      title="继续观看"
+      :items="historyEntries"
+      :icon="Play"
+      @select="resumeRecent"
+    >
+      <template #action>
         <button class="btn btn-ghost btn-sm text-err" @click="clearHistory">
           <Trash2 class="size-3.5" />清除
         </button>
-      </div>
-
-      <div class="v-continue-list">
-        <button v-for="(it, i) in history.slice(0, 6)" :key="i" class="hist" @click="resume(it)">
-          <span class="hist-play"><Play class="size-3.5 fill-current" /></span>
-          <span class="min-w-0 flex-1">
-            <b class="hist-title">{{ it.title || it.video_id }}</b>
-            <span class="hist-sub">{{ it.episode }} · 上次到 {{ fmtPos(it.position_sec) }}</span>
-            <span class="meter"><i :style="{ width: pct(it) + '%' }"></i></span>
-          </span>
-          <span class="hist-pct">{{ pct(it) }}%</span>
-        </button>
-      </div>
-    </section>
+      </template>
+    </RecentList>
 
     <!-- 新番放送 -->
     <MediaRow v-if="anime.length" :title="`新番放送 · ${animeLabel}`">
@@ -616,10 +620,10 @@ onBeforeUnmount(() => (immersive.value = false))
       />
     </MediaRow>
 
-    <div v-if="loading" class="space-y-4">
-      <div class="skel h-8 w-40"></div>
-      <div class="grid grid-cols-3 gap-4 sm:grid-cols-6">
-        <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
+    <div v-if="loading" class="flex flex-col gap-7">
+      <div v-for="r in 3" :key="r" class="flex flex-col gap-4">
+        <div class="skel h-8 w-40"></div>
+        <MediaGrid loading :skeleton="6" />
       </div>
     </div>
     <div v-else-if="homeErr" class="card empty">{{ homeErr }}</div>
@@ -657,51 +661,44 @@ onBeforeUnmount(() => (immersive.value = false))
   </div>
 
   <!-- ===== 搜索结果 ===== -->
-  <div v-else-if="stage === 'search'" class="v-search-page">
-    <div class="v-topbar">
-      <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
-      <form class="v-search-form flex-1" @submit.prevent="search">
-        <Search class="size-4 icon" />
-        <input v-model="q" class="inp !pl-9" placeholder="搜索片名…" maxlength="40" />
-        <button class="btn" type="submit" :disabled="searching || !q.trim()">
-          <Loader2 v-if="searching" class="size-4 animate-spin" />
-          搜索
-        </button>
-      </form>
-    </div>
+  <div v-else-if="stage === 'search'" class="flex flex-col gap-7">
+    <BrowseBar back-label="返回" @back="backHome">
+      <SearchBar v-model="q" placeholder="搜索片名…" :busy="searching" @submit="search" />
+    </BrowseBar>
 
-    <p v-if="results.length" class="v-count">
-      找到 {{ results.length }} 部
-      <span v-if="searchDone < searchTotal" class="text-faint">· 还有 {{ searchTotal - searchDone }} 批源在返回</span>
-    </p>
+    <BrowsePanel title="搜索结果">
+      <template #filters>
+        <span class="text-[12.5px] text-faint">搜索「{{ q.trim() }}」· 找到 {{ results.length }} 部</span>
+        <span v-if="searchDone < searchTotal" class="text-[12.5px] text-faint">
+          还有 {{ searchTotal - searchDone }} 批源在返回
+        </span>
+      </template>
 
-    <div v-if="searching" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-      <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
-    </div>
-    <div v-else-if="err" class="card empty">{{ err }}</div>
-    <div v-else-if="!results.length" class="card empty">没有找到相关内容</div>
-    <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
-      <MediaCard
-        v-for="v in results"
-        :key="v.name"
-        :title="v.name"
-        :cover="v.pic ?? ''"
-        :sub="v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? ''"
-        :tag="v.sources.length > 1 ? `${v.sources.length} 源` : ''"
-        @click="openDetail(v.sources, 'search')"
-      />
-    </div>
+      <MediaGrid
+        :loading="searching"
+        :error="!results.length ? err : ''"
+        :empty="!results.length && !err ? '没有找到相关内容' : ''"
+      >
+        <MediaCard
+          v-for="v in results"
+          :key="v.name"
+          :title="v.name"
+          :cover="v.pic ?? ''"
+          :sub="v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? ''"
+          :tag="v.sources.length > 1 ? `${v.sources.length} 源` : ''"
+          @click="openDetail(v.sources, 'search')"
+        />
+      </MediaGrid>
+    </BrowsePanel>
   </div>
 
   <!-- ===== 按站点浏览 ===== -->
-  <div v-else-if="stage === 'browse'" class="v-browse">
-    <div class="v-topbar">
-      <button class="btn btn-ghost btn-sm" @click="backHome"><ArrowLeft class="size-4" />返回</button>
-      <h1 class="v-title">浏览视频</h1>
+  <div v-else-if="stage === 'browse'" class="flex flex-col gap-7">
+    <BrowseBar back-label="返回" @back="backHome">
       <span class="text-[12.5px] text-faint">第 {{ browsePage }} 页</span>
-    </div>
+    </BrowseBar>
 
-    <BrowsePanel title="分类">
+    <BrowsePanel title="浏览视频">
       <template #pills>
         <button class="chip" :class="{ on: browseSite === 'all' }" @click="pickBrowseSite('all')">全部站点</button>
         <button
@@ -728,13 +725,7 @@ onBeforeUnmount(() => (immersive.value = false))
         </button>
       </template>
 
-      <div v-if="browseLoading" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
-      </div>
-      <div v-else-if="browseErr" class="empty">{{ browseErr }}</div>
-      <div v-else-if="!browseItems.length" class="empty">这个站点暂时没有可浏览的内容</div>
-      <div v-else-if="!filteredBrowseItems.length" class="empty">当前筛选下没有内容</div>
-      <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+      <MediaGrid :loading="browseLoading" :error="browseErr" :empty="browseEmpty">
         <MediaCard
           v-for="it in filteredBrowseItems"
           :key="it.siteId + '-' + it.vodId"
@@ -744,7 +735,7 @@ onBeforeUnmount(() => (immersive.value = false))
           :tag="it.siteName"
           @click="openDetail([{ siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }], 'browse')"
         />
-      </div>
+      </MediaGrid>
 
       <PageNav
         v-if="!browseLoading && browseItems.length"
@@ -974,41 +965,6 @@ onBeforeUnmount(() => (immersive.value = false))
 
 <style scoped>
 /* ---- 首页 ---- */
-.v-home,
-.v-search-page,
-.v-browse {
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-}
-
-.v-search {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.v-search-head h1 {
-  font-size: clamp(22px, 2.4vw, 28px);
-  font-weight: 800;
-  letter-spacing: -0.01em;
-}
-.v-search-head p {
-  margin-top: 4px;
-  font-size: 13.5px;
-  color: var(--color-text-muted);
-}
-.v-search-form {
-  position: relative;
-  display: flex;
-  gap: 8px;
-}
-.v-search-form .icon {
-  position: absolute;
-  left: 12px;
-  top: 50%;
-  margin-top: -8px;
-  color: var(--color-text-subtle);
-}
 .v-hint {
   font-size: 12.5px;
   color: var(--color-text-subtle);
@@ -1022,88 +978,11 @@ onBeforeUnmount(() => (immersive.value = false))
   color: var(--color-text-subtle);
 }
 
-/* 浏览页的站点筛选收进 BrowsePanel 的分类胶囊，这里不再单独铺一行 */
-
-.v-row-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.v-continue-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
-}
-.hist {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-surface);
-  text-align: left;
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-.hist:hover {
-  border-color: var(--primary-line);
-}
-.hist-play {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--r-full);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.hist-title {
-  display: block;
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.hist-sub {
-  display: block;
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-}
-.hist-pct {
-  flex: none;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-}
-.meter {
-  display: block;
-  margin-top: 8px;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 99px;
-  background: var(--color-border);
-}
-.meter i {
-  display: block;
-  height: 100%;
-  border-radius: 99px;
-  background: var(--color-primary);
-}
-
 /* ---- 搜索结果 ---- */
 .v-topbar {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-.v-count {
-  font-size: 13.5px;
-  color: var(--color-text-muted);
 }
 
 /* ---- 播放工作区：播放器约 70%，选集和播放源约 30% ---- */
@@ -1500,9 +1379,6 @@ onBeforeUnmount(() => (immersive.value = false))
   }
 }
 @media (max-width: 640px) {
-  .v-continue-list {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .v-eps {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }

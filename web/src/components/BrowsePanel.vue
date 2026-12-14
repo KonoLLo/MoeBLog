@@ -17,7 +17,7 @@ const slots = useSlots()
   <section class="browse card">
     <h2 class="browse-title">{{ title }}</h2>
 
-    <div class="browse-pills">
+    <div v-if="slots.pills" class="browse-pills">
       <slot name="pills" />
     </div>
 

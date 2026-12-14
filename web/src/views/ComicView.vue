@@ -4,12 +4,10 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ArrowLeft,
   ArrowUp,
-  BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Loader2,
-  Search,
   Settings2,
   Trash2,
   X,
@@ -24,6 +22,11 @@ import ComicImage from '@/components/ComicImage.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
+import BrowseHero from '@/components/BrowseHero.vue'
+import BrowseBar from '@/components/BrowseBar.vue'
+import SearchBar from '@/components/SearchBar.vue'
+import MediaGrid from '@/components/MediaGrid.vue'
+import RecentList from '@/components/RecentList.vue'
 
 interface SourceRow {
   source_key: string
@@ -75,6 +78,19 @@ const curEp = ref<Chapter | null>(null)
 const loadingEp = ref(false)
 
 const recent = ref<ProgressItem[]>([])
+
+const recentEntries = computed(() =>
+  recent.value.map((r) => ({
+    title: r.title,
+    sub: r.ep || '继续阅读',
+    meta: '继续',
+  })),
+)
+
+function openRecent(index: number) {
+  const r = recent.value[index]
+  if (r) openComic(r.sourceKey, r.comicId)
+}
 
 const curSourceName = computed(() => sources.value.find((s) => s.key === srcKey.value)?.name || '')
 
@@ -364,6 +380,11 @@ const sectionShown = computed(() => {
   return sectionSort.value === 'name'
     ? [...list].sort((a, b) => (a.title || a.id).localeCompare(b.title || b.id, 'zh'))
     : list
+})
+const sectionEmpty = computed(() => {
+  if (!sectionItems.value.length) return '这个分区没有内容'
+  if (!sectionShown.value.length) return '当前筛选下没有内容'
+  return ''
 })
 /** 详情是从分区页/结果页进来的，返回时回原列表 */
 const fromStage = ref<Stage>('home')
@@ -853,69 +874,56 @@ onMounted(async () => {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <div v-if="stage === 'home'" class="c-home">
-    <section class="card p-4 sm:p-6">
-      <div class="mb-3 sm:mb-4">
-        <h1 class="text-[19px] font-extrabold sm:text-[21px]">漫画</h1>
-        <p class="mt-1 hidden text-[13.5px] text-dim sm:block">
-          书源脚本在浏览器里执行，服务器只做网络转发。图片优先直连，被拦才走代理。
-        </p>
-      </div>
-
-      <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
-        <Loader2 class="size-4 animate-spin" />加载书源…
-      </div>
-      <div v-else-if="!sources.length" class="empty">{{ err || '还没有可用的漫画源' }}</div>
-
-      <form v-else class="flex flex-wrap gap-2" @submit.prevent="search(1)">
-        <input v-model="q" class="inp min-w-[200px] flex-1" placeholder="搜索漫画…" maxlength="40" />
-        <SelectMenu v-model="srcKey" :options="sourceOptions" />
-        <button class="btn" type="submit" :disabled="searching || !q.trim()">
-          <Loader2 v-if="searching" class="size-4 animate-spin" />
-          <Search v-else class="size-4" />
-          搜索
-        </button>
-      </form>
-
-      <div v-if="sources.length" class="mt-3.5">
-        <button
-          type="button"
-          class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
-          :aria-expanded="showSources"
-          @click="showSources = !showSources"
-        >
-          <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
-          已加载 {{ sources.length }} 个书源
-        </button>
-        <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
-          <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
-          <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
+  <div v-if="stage === 'home'" class="flex flex-col gap-7">
+    <BrowseHero
+      title="漫画"
+      description="书源脚本在浏览器里执行，服务器只做网络转发。图片优先直连，被拦才走代理。"
+    >
+      <template #form>
+        <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
+          <Loader2 class="size-4 animate-spin" />加载书源…
         </div>
-      </div>
-    </section>
+        <div v-else-if="!sources.length" class="empty !py-6">{{ err || '还没有可用的漫画源' }}</div>
+        <SearchBar
+          v-else
+          v-model="q"
+          placeholder="搜索漫画…"
+          :busy="searching"
+          @submit="search(1)"
+        >
+          <SelectMenu v-model="srcKey" :options="sourceOptions" />
+        </SearchBar>
+      </template>
 
-    <!-- 最近阅读：记录里没有封面，用简约色块，不编造图片 -->
-    <section v-if="recent.length" class="c-block">
-      <div class="c-block-head">
-        <h2 class="h-sec">最近阅读</h2>
+      <template #meta>
+        <div v-if="sources.length">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
+            :aria-expanded="showSources"
+            @click="showSources = !showSources"
+          >
+            <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
+            已加载 {{ sources.length }} 个书源
+          </button>
+          <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
+            <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
+            <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
+          </div>
+        </div>
+      </template>
+    </BrowseHero>
+
+    <RecentList v-if="recent.length" title="最近阅读" :items="recentEntries" @select="openRecent">
+      <template #action>
         <button class="btn btn-ghost btn-sm text-err" @click="clearRecent">
           <Trash2 class="size-3.5" />清除
         </button>
-      </div>
-      <div class="c-recent">
-        <button v-for="r in recent" :key="r.comicId" class="c-recent-item" @click="openComic(r.sourceKey, r.comicId)">
-          <span class="c-cover-none"><BookOpen class="size-5" /></span>
-          <span class="min-w-0 flex-1">
-            <b class="c-recent-title">{{ r.title }}</b>
-            <span class="c-recent-sub">{{ r.ep || '继续阅读' }}</span>
-          </span>
-          <span class="c-recent-go">继续</span>
-        </button>
-      </div>
-    </section>
+      </template>
+    </RecentList>
 
     <!-- 分类：跟小说页同一套，默认收起，点开才铺开 -->
-    <section v-if="catParts.length" ref="catSection" class="card scroll-mt-24 p-6">
+    <section v-if="catParts.length" ref="catSection" class="card scroll-mt-24 p-[18px] sm:p-6">
       <div class="mb-4 flex flex-wrap items-center gap-2">
         <h2 class="h-sec">分类</h2>
         <span v-if="catSource" class="chip">{{ catSource.name }}</span>
@@ -943,13 +951,11 @@ onMounted(async () => {
     </section>
 
     <!-- 分区行：每个书源分区一行，点「查看全部」进网格页 -->
-    <div ref="homeSection" class="c-rows scroll-mt-24">
-      <div v-if="loadingHome" class="c-rows">
-        <div v-for="r in 3" :key="r">
-          <div class="skel mb-4 h-8 w-40"></div>
-          <div class="c-grid">
-            <div v-for="i in 6" :key="i" class="skel aspect-[2/3]"></div>
-          </div>
+    <div ref="homeSection" class="flex scroll-mt-24 flex-col gap-7">
+      <div v-if="loadingHome" class="flex flex-col gap-7">
+        <div v-for="r in 3" :key="r" class="flex flex-col gap-4">
+          <div class="skel h-8 w-40"></div>
+          <MediaGrid loading :skeleton="6" />
         </div>
       </div>
 
@@ -979,22 +985,18 @@ onMounted(async () => {
 
       <div v-if="!loadingHome && !sections.length" class="empty">这些书源没有可用的分区</div>
     </div>
-
   </div>
 
   <!-- ===== 搜索 / 分类结果：直接替换主内容区 ===== -->
-  <div v-else-if="stage === 'results'" class="c-detail">
-    <div class="flex flex-wrap items-center gap-2">
-      <button class="btn btn-ghost btn-sm" @click="clearResults">
-        <ArrowLeft class="size-4" />返回首页
-      </button>
+  <div v-else-if="stage === 'results'" class="flex flex-col gap-7">
+    <BrowseBar back-label="返回首页" @back="clearResults">
       <span class="text-[12.5px] text-faint">共 {{ resultItems.length }} 部</span>
       <span v-if="resultKind === 'search' && q.trim()" class="chip on">{{ q.trim() }}</span>
       <span v-else-if="resultKind === 'category' && curCat" class="chip on">{{ curCat.label }}</span>
       <span v-if="resultKind === 'search'" class="text-[12.5px] text-faint">
         已选 {{ srcKey ? sourceName(srcKey) : '全部书源' }}
       </span>
-    </div>
+    </BrowseBar>
 
     <BrowsePanel :title="resultKind === 'search' ? '搜索结果' : '分类浏览'">
       <template #pills>
@@ -1030,13 +1032,16 @@ onMounted(async () => {
         <button class="btn btn-ghost btn-sm" @click="clearResults">清除筛选</button>
       </template>
 
-      <div v-if="resultLoading" class="c-grid">
-        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
-      </div>
-      <div v-else-if="!resultItems.length" class="empty">
-        {{ resultKind === 'search' ? err || '这些书源都没搜到相关内容' : '这个分类没有内容' }}
-      </div>
-      <div v-else class="stagger c-grid">
+      <MediaGrid
+        :loading="resultLoading"
+        :empty="
+          !resultItems.length
+            ? resultKind === 'search'
+              ? err || '这些书源都没搜到相关内容'
+              : '这个分类没有内容'
+            : ''
+        "
+      >
         <MediaCard
           v-for="c in resultItems"
           :key="c.sourceKey + '-' + c.id"
@@ -1059,7 +1064,7 @@ onMounted(async () => {
             />
           </template>
         </MediaCard>
-      </div>
+      </MediaGrid>
 
       <PageNav
         v-if="!resultLoading && resultItems.length"
@@ -1072,8 +1077,8 @@ onMounted(async () => {
   </div>
 
   <!-- ===== 分区页：某个分区的全部内容 ===== -->
-  <div v-else-if="stage === 'section'" class="c-detail">
-    <button class="btn btn-ghost btn-sm self-start" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+  <div v-else-if="stage === 'section'" class="flex flex-col gap-7">
+    <BrowseBar back-label="返回" @back="backHome" />
 
     <BrowsePanel :title="sectionView?.title || '分类浏览'">
       <template #pills>
@@ -1095,12 +1100,7 @@ onMounted(async () => {
         <button v-if="sectionSrcFilter" class="btn btn-ghost btn-sm" @click="sectionSrcFilter = ''">清除筛选</button>
       </template>
 
-      <div v-if="loadingSection" class="c-grid">
-        <div v-for="i in 12" :key="i" class="skel aspect-[2/3]"></div>
-      </div>
-      <div v-else-if="!sectionItems.length" class="empty">这个分区没有内容</div>
-      <div v-else-if="!sectionShown.length" class="empty">当前筛选下没有内容</div>
-      <div v-else class="stagger c-grid">
+      <MediaGrid :loading="loadingSection" :empty="sectionEmpty">
         <MediaCard
           v-for="c in sectionShown"
           :key="c.sourceKey + '-' + c.id"
@@ -1123,7 +1123,7 @@ onMounted(async () => {
             />
           </template>
         </MediaCard>
-      </div>
+      </MediaGrid>
 
       <PageNav
         v-if="!loadingSection && sectionItems.length"
@@ -1282,7 +1282,6 @@ onMounted(async () => {
 
 <style scoped>
 /* ---- 发现页 ---- */
-.c-home,
 .c-detail {
   display: flex;
   flex-direction: column;
@@ -1299,89 +1298,11 @@ onMounted(async () => {
   color: var(--color-primary);
 }
 
-.c-block {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-/* 分区行之间跟视频页首页同一套间距 */
-.c-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-}
 .c-block-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-}
-
-.c-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-@media (min-width: 640px) {
-  .c-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-@media (min-width: 1024px) {
-  .c-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-
-/* 最近阅读 */
-.c-recent {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 12px;
-}
-.c-recent-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-surface);
-  text-align: left;
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-.c-recent-item:hover {
-  border-color: var(--primary-line);
-}
-.c-cover-none {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 44px;
-  height: 60px;
-  border-radius: var(--radius-tag);
-  background: var(--color-surface-muted);
-  color: var(--color-text-subtle);
-}
-.c-recent-title {
-  display: block;
-  overflow: hidden;
-  font-size: 14px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.c-recent-sub {
-  display: block;
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-}
-.c-recent-go {
-  flex: none;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--color-primary);
 }
 
 /* ---- 详情 ---- */
