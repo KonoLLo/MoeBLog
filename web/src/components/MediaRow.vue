@@ -77,6 +77,8 @@ function scrollBy(dir: 1 | -1) {
 }
 .row-scroll > :deep(*) {
   flex: 0 0 176px;
+  /* 副标题是 nowrap 的 truncate，不设 min-width:0 会被内容顶宽，同行卡片宽窄不一 */
+  min-width: 0;
   scroll-snap-align: start;
 }
 /* 手机上一屏放两到三张，和桌面同一套卡片只是窄一点 */
