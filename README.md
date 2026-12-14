@@ -1,10 +1,19 @@
-# MoeBLog
+<div align="center">
+  <img src="./public/favicon.svg" alt="MoeBLog" width="120">
 
-MoeBLog 是我自己用的二次元小站。写文章、追番、看漫画、读小说、挂网盘、存相册、看服务器状态，都放在一个站点里。整个站跑在一个 Cloudflare Worker 上，不租 VPS。它不是商业产品，没有用户体系，也没有付费功能。
+  <h1>MoeBLog</h1>
 
-视频、漫画、小说只做聚合和转发，站里不存这些文件。漫画书源是第三方 JavaScript，放在访客浏览器的 Web Worker 里执行，服务器只负责网络转发和签名；`/api/*` 和 `/proxy/*` 分开限流，代理会校验签名，配了域名白名单后只放行名单内的域名。
+  <p>一个人的二次元小站，全部跑在单个 Cloudflare Worker 上</p>
 
-> 本仓库源码可见，但不是开源项目。采用 CC BY-NC-ND 4.0：可以看、可以学、可以原样分享并署名，不能商用、修改，也不能把代码复用到别的项目。详见 [LICENSE](./LICENSE)。
+  <p>
+    <img src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs" alt="Vue 3">
+    <img src="https://img.shields.io/badge/TailwindCSS-4-38bdf8?logo=tailwindcss" alt="Tailwind CSS 4">
+    <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript" alt="TypeScript">
+    <img src="https://img.shields.io/badge/Hono-4-E36002?logo=hono" alt="Hono">
+    <img src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare" alt="Cloudflare Workers">
+    <img src="https://img.shields.io/badge/License-CC%20BY--NC--ND%204.0-9b59b6" alt="CC BY-NC-ND 4.0">
+  </p>
+</div>
 
 ## 能做什么
 
