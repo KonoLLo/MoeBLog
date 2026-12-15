@@ -6,7 +6,7 @@ import { clearTavernSource, rememberTavernSource, warmTavernOrigin } from '@/lib
 type Phase = 'enter' | 'leave'
 
 const PORTAL_MS: Record<Phase, number> = { enter: 3100, leave: 2500 }
-const COMPACT_PORTAL_MS: Record<Phase, number> = { enter: 1800, leave: 1400 }
+const COMPACT_PORTAL_MS: Record<Phase, number> = { enter: 3500, leave: 2800 }
 
 const phase = ref<Phase>('enter')
 const visible = ref(false)
@@ -131,8 +131,8 @@ onBeforeUnmount(() => {
 }
 
 .tavern-portal.is-compact {
-  --portal-enter: 1.8s;
-  --portal-leave: 1.4s;
+  --portal-enter: 3.5s;
+  --portal-leave: 2.8s;
 }
 
 .portal-veil {
