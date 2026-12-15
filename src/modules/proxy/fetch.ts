@@ -102,6 +102,7 @@ function sameHost(target: URL, base: URL): boolean {
  */
 const FORWARDABLE = new Set([
   'accept',
+  'accept-language',
   'content-type',
   'user-agent',
   'authorization',
@@ -121,6 +122,8 @@ const FORWARDABLE = new Set([
   'region',
   'umstring',
   'referer',
+  'origin',
+  'x-requested-with',
   'app-channel',
   'app-version',
   'app-uuid',
@@ -129,6 +132,10 @@ const FORWARDABLE = new Set([
   // 禁漫天堂（recode-jm）用 token + tokenparam 做接口鉴权，缺了源站只回非加密结构
   'token',
   'tokenparam',
+  'sec-fetch-dest',
+  'sec-fetch-mode',
+  'sec-fetch-site',
+  'sec-fetch-user',
   'sec-fetch-storage-access',
   'cookie',
 ])
@@ -211,7 +218,9 @@ export async function handleFetch(c: Context<Env>) {
 
   // JSON 接口不能缓存：有的站（禁漫天堂）用请求那一刻的时间戳加密响应，
   // 缓存下来的旧响应拿新的时间戳去解必然是乱码。HTML 和图片照旧缓存十分钟。
-  out.set('Cache-Control', /application\/json/i.test(ct) ? 'no-store' : 'public, max-age=600')
+  // 出错的响应也不能缓存，不然 Cloudflare 403 验证页会被边缘节点反复发给后续请求。
+  const cacheable = upstream.status >= 200 && upstream.status < 300
+  out.set('Cache-Control', !cacheable || /application\/json/i.test(ct) ? 'no-store' : 'public, max-age=600')
   out.set('Content-Type', ct || 'text/html; charset=utf-8')
 
   return new Response(body, { status: upstream.status, headers: out })

@@ -753,6 +753,8 @@ function sourceImageModes(src) {
   }
 }
 
+const MAX_IMAGE_ATTEMPTS = 8
+
 async function loadImageBytes(src, url, comicId, epId, isThumb) {
   let cfg
   try {
@@ -760,20 +762,41 @@ async function loadImageBytes(src, url, comicId, epId, isThumb) {
   } catch {
     cfg = undefined
   }
-  const headers = { ...(src.imageHeaders || {}), ...(cfg?.headers || {}) }
+  const baseHeaders = { ...(src.imageHeaders || {}), ...(cfg?.headers || {}) }
   const net = instanceMeta.get(src)?.net
   if (!net) throw new Error('书源网络未初始化')
-  const r = await net.network.fetchBytes('GET', cfg?.url || url, headers)
-  if (r.status < 200 || r.status >= 300) {
-    // 失败时给书源一次换地址的机会，最多一次，避免它在死循环里换
-    const retry = cfg?.onLoadFailed?.()
-    if (retry?.url) {
-      const r2 = await net.network.fetchBytes('GET', retry.url, { ...headers, ...(retry.headers || {}) })
-      if (r2.status >= 200 && r2.status < 300) return finishImage(r2.body, retry)
+
+  // 有的源只把备用 CDN 换线回调挂在 onImageLoad 上，封面没挂；封面失败时借用它的回调
+  let onLoadFailed = typeof cfg?.onLoadFailed === 'function' ? cfg.onLoadFailed : null
+  if (isThumb && !onLoadFailed) {
+    try {
+      const full = src.comic?.onImageLoad?.(url, comicId, String(epId ?? ''))
+      if (typeof full?.onLoadFailed === 'function') onLoadFailed = full.onLoadFailed
+    } catch {
+      /* 没有可借用的换线回调 */
     }
-    throw new Error(`图片请求失败（${r.status}）`)
   }
-  return finishImage(r.body, cfg)
+
+  let target = cfg?.url || url
+  let headers = baseHeaders
+  let activeCfg = cfg
+  for (let attempt = 0; attempt < MAX_IMAGE_ATTEMPTS; attempt++) {
+    const r = await net.network.fetchBytes('GET', target, headers)
+    if (r.status >= 200 && r.status < 300) return finishImage(r.body, activeCfg)
+    // 备用 CDN 可能不止一个（禁漫天堂前三个 jmapiproxy 域名都会被 Cloudflare 拦），
+    // onLoadFailed 每次返回下一个候选地址，一直换到可用线路或返回空为止
+    let retry = null
+    try {
+      retry = onLoadFailed?.()
+    } catch {
+      retry = null
+    }
+    if (!retry?.url) throw new Error(`图片请求失败（${r.status}）`)
+    target = retry.url
+    if (retry.headers) headers = { ...baseHeaders, ...retry.headers }
+    activeCfg = { ...activeCfg, ...retry }
+  }
+  throw new Error('图片请求失败（备用线路都不可用）')
 }
 
 async function finishImage(bytes, cfg) {
