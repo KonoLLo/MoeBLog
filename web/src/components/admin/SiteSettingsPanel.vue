@@ -1,9 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Loader2, RefreshCw, Save } from 'lucide-vue-next'
+import {
+  ArrowDown,
+  ArrowUp,
+  Eraser,
+  Loader2,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Trash2,
+} from 'lucide-vue-next'
 import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
-import { assetUrl, siteDark, siteFlag, SITE_DEFAULTS } from '@/lib/siteConfig'
+import { assetUrl, linkUrl, siteDark, siteFlag, SITE_DEFAULTS } from '@/lib/siteConfig'
+import { DEFAULT_NAV_MENU, parseNavEntries, type NavMenuEntry } from '@/lib/nav'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -80,6 +91,56 @@ const BLOG_FIELDS = [
 
 const RSS_FIELDS = [{ key: 'rss_limit', label: 'RSS 输出篇数', placeholder: '50（0–200，0 等同关闭）', maxlength: 4 }]
 
+const HERO_FIELDS = [
+  { key: 'hero_title', label: '主标题', placeholder: '留空不显示，例如：欢迎来到 MoeBLog', maxlength: 80 },
+  { key: 'hero_subtitle', label: '副标题', placeholder: '显示在主标题下方，留空不显示', maxlength: 160 },
+  { key: 'hero_primary_text', label: '主按钮文案', placeholder: '例如：开始阅读（留空不显示）', maxlength: 24 },
+  { key: 'hero_primary_url', label: '主按钮链接', placeholder: '/blog/ 或 https://…', maxlength: 300 },
+  { key: 'hero_secondary_text', label: '次按钮文案', placeholder: '例如：关于本站（留空不显示）', maxlength: 24 },
+  { key: 'hero_secondary_url', label: '次按钮链接', placeholder: '/about/ 或 https://…', maxlength: 300 },
+]
+
+const VERIFY_FIELDS = [
+  { key: 'site_verify_google', label: 'Google 站点验证', placeholder: 'google-site-verification 的 content 值', maxlength: 200 },
+  { key: 'site_verify_bing', label: 'Bing 站点验证', placeholder: 'msvalidate.01 的 content 值', maxlength: 200 },
+  { key: 'site_verify_baidu', label: '百度站点验证', placeholder: 'baidu-site-verification 的 content 值', maxlength: 200 },
+]
+
+const ANALYTICS_FIELDS = [
+  {
+    key: 'analytics_head',
+    label: 'Head 统计代码',
+    placeholder: '<script defer src="https://…"><\/script>\n或直接填写 JS 代码',
+    hint: '注入到 <head>，适合统计脚本、第三方验证或 CDN 脚本；支持完整标签或纯 JS，单段最多 20000 字符。',
+  },
+  {
+    key: 'analytics_body',
+    label: 'Body 统计代码',
+    placeholder: '<script>…<\/script>\n或直接填写 JS 代码',
+    hint: '注入到 <body> 末尾，适合需要等节点就绪的统计脚本；同样支持完整标签或纯 JS。',
+  },
+]
+
+const CUSTOM_FIELDS = [
+  {
+    key: 'custom_css',
+    label: '自定义 CSS',
+    placeholder: 'body {\n  letter-spacing: 0.01em;\n}',
+    hint: '以前台 <style> 注入，留空不加载；后台页面不会应用这些样式。',
+  },
+  {
+    key: 'custom_js',
+    label: '自定义 JS',
+    placeholder: 'console.log("MoeBLog ready")',
+    hint: '以前台 <script> 注入，留空不加载；适合小脚本或第三方初始化代码。',
+  },
+]
+
+const MAINT_FIELDS = [
+  { key: 'maintenance_title', label: '维护页标题', placeholder: '站点维护中', maxlength: 60 },
+  { key: 'maintenance_message', label: '维护提示文案', placeholder: '站点正在维护升级，请稍后再来。', maxlength: 300 },
+]
+
 const ALL = [
   ...FIELDS,
   ...SOCIALS,
@@ -91,16 +152,32 @@ const ALL = [
   ...APPEARANCE_FIELDS,
   ...BLOG_FIELDS,
   ...RSS_FIELDS,
+  ...HERO_FIELDS,
+  { key: 'hero_carousel_seconds' },
+  ...VERIFY_FIELDS,
+  ...ANALYTICS_FIELDS,
+  ...CUSTOM_FIELDS,
+  ...MAINT_FIELDS,
+]
+
+const NAV_GROUP_OPTIONS = [
+  { value: 'main', label: '主菜单' },
+  { value: 'more', label: '更多菜单' },
 ]
 
 const form = reactive<Record<string, string>>({})
 const loading = ref(true)
 const saving = ref(false)
 const syncing = ref(false)
+const clearing = ref(false)
 const err = ref('')
 /** 上次加载或保存成功后的表单快照，保存时只提交改动过的键 */
 let snapshot: Record<string, string> = {}
 
+const navItems = ref<NavMenuEntry[]>([])
+const analyticsOn = ref(SITE_DEFAULTS.analyticsEnabled)
+const customCodeOn = ref(SITE_DEFAULTS.customCodeEnabled)
+const maintenanceOn = ref(SITE_DEFAULTS.maintenanceEnabled)
 const coverText = ref('')
 const listUrl = ref('')
 const live2d = ref(true)
@@ -151,7 +228,55 @@ function collectValues(): Record<string, string> {
   values.default_dark = String(defaultDark.value)
   values.comments_enabled = String(commentsOn.value)
   values.rss_enabled = String(rssOn.value)
+  values.analytics_enabled = String(analyticsOn.value)
+  values.custom_code_enabled = String(customCodeOn.value)
+  values.maintenance_enabled = String(maintenanceOn.value)
+  values.nav_menu = JSON.stringify(
+    navItems.value
+      .map((i) => ({
+        label: i.label.trim().slice(0, 24),
+        url: linkUrl(i.url),
+        group: i.group === 'more' ? 'more' : 'main',
+        newTab: !!i.newTab,
+      }))
+      .filter((i) => i.label && i.url),
+  )
   return values
+}
+
+function addNavItem() {
+  if (navItems.value.length >= 30) return toast('导航菜单最多 30 项', 'err')
+  navItems.value.push({ label: '', url: '', group: 'more', newTab: false })
+}
+
+function removeNavItem(index: number) {
+  navItems.value.splice(index, 1)
+}
+
+function moveNavItem(index: number, dir: -1 | 1) {
+  const target = index + dir
+  if (target < 0 || target >= navItems.value.length) return
+  const [item] = navItems.value.splice(index, 1)
+  navItems.value.splice(target, 0, item)
+}
+
+function resetNav() {
+  navItems.value = DEFAULT_NAV_MENU.map((item) => ({ ...item }))
+}
+
+function validateNav(): string {
+  let count = 0
+  for (const item of navItems.value) {
+    const label = item.label.trim()
+    const url = item.url.trim()
+    if (!label && !url) continue
+    if (!label) return '导航菜单里有未填写名称的项'
+    if (!url || !linkUrl(url)) return `导航链接不合法：${url || '（空）'}`
+    count++
+  }
+  if (!count) return '导航菜单至少保留一项'
+  if (count > 30) return '导航菜单最多 30 项'
+  return ''
 }
 
 async function load() {
@@ -171,6 +296,10 @@ async function load() {
     defaultDark.value = siteDark(cfg.default_dark)
     commentsOn.value = siteFlag(cfg.comments_enabled, SITE_DEFAULTS.commentsEnabled)
     rssOn.value = siteFlag(cfg.rss_enabled, SITE_DEFAULTS.rssEnabled)
+    analyticsOn.value = siteFlag(cfg.analytics_enabled, SITE_DEFAULTS.analyticsEnabled)
+    customCodeOn.value = siteFlag(cfg.custom_code_enabled, SITE_DEFAULTS.customCodeEnabled)
+    maintenanceOn.value = siteFlag(cfg.maintenance_enabled, SITE_DEFAULTS.maintenanceEnabled)
+    navItems.value = parseNavEntries(cfg.nav_menu)
     coverText.value = (cover.urls || []).join('\n')
     snapshot = collectValues()
   } catch (e: any) {
@@ -183,6 +312,8 @@ async function load() {
 
 async function save() {
   if (saving.value) return
+  const navErr = validateNav()
+  if (navErr) return toast(navErr, 'err')
   saving.value = true
   const urls = coverPreview.value
   const models = modelPreview.value.join('\n')
@@ -226,6 +357,21 @@ async function syncList() {
     toast(e instanceof Error ? e.message : '同步失败', 'err')
   } finally {
     syncing.value = false
+  }
+}
+
+async function clearCache() {
+  if (clearing.value) return
+  clearing.value = true
+  try {
+    const r = await post<{ ok: boolean; cleared: string[] }>('/api/blog/admin/cache/clear')
+    const count = r.cleared?.length ?? 0
+    toast(`缓存已清理${count ? `（${count} 项）` : ''}`, 'ok')
+  } catch (e: any) {
+    if (e?.status === 401) return emit('unauthorized')
+    toast(e instanceof Error ? e.message : '清理失败', 'err')
+  } finally {
+    clearing.value = false
   }
 }
 
@@ -275,6 +421,19 @@ onMounted(load)
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
           站点地址用于 canonical、robots.txt 和 sitemap.xml；留空时不输出 canonical，robots/sitemap
           使用当前请求域名兜底。Logo 显示在导航栏，Favicon 留空用默认图标。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">站点验证</h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div v-for="f in VERIFY_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          留空不输出；填写后会在前台页面 <code>&lt;head&gt;</code> 输出对应的验证 meta，后台页面不输出。
         </p>
       </section>
 
@@ -344,7 +503,85 @@ onMounted(load)
       </section>
 
       <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">首页头图</h3>
+        <h3 class="h-sec mb-4">导航菜单</h3>
+        <div class="nav-editor">
+          <div v-for="(item, i) in navItems" :key="i" class="nav-row">
+            <div class="nav-group">
+              <SelectMenu v-model="item.group" block :options="NAV_GROUP_OPTIONS" />
+            </div>
+            <input
+              v-model="item.label"
+              class="inp nav-label"
+              placeholder="菜单名称"
+              maxlength="24"
+              aria-label="菜单名称"
+            />
+            <input
+              v-model="item.url"
+              class="inp nav-url"
+              placeholder="/about/ 或 https://…"
+              maxlength="300"
+              aria-label="菜单链接"
+            />
+            <label class="nav-newtab">
+              <input v-model="item.newTab" type="checkbox" class="adm-cb" />
+              新窗口
+            </label>
+            <div class="nav-ops">
+              <button
+                class="nav-op"
+                type="button"
+                title="上移"
+                :disabled="i === 0"
+                @click="moveNavItem(i, -1)"
+              >
+                <ArrowUp class="size-4" />
+              </button>
+              <button
+                class="nav-op"
+                type="button"
+                title="下移"
+                :disabled="i === navItems.length - 1"
+                @click="moveNavItem(i, 1)"
+              >
+                <ArrowDown class="size-4" />
+              </button>
+              <button class="nav-op danger" type="button" title="删除" @click="removeNavItem(i)">
+                <Trash2 class="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <button class="btn btn-sm" type="button" @click="addNavItem">
+            <Plus class="size-4" />添加菜单项
+          </button>
+          <button class="btn btn-sm btn-ghost" type="button" @click="resetNav">
+            <RotateCcw class="size-4" />恢复默认
+          </button>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          主菜单显示在导航栏，更多菜单收进「更多」下拉；最多 30 项。链接支持站内路径（如 /about/）、完整
+          http(s) 地址以及 mailto/tel，勾选「新窗口」后外链在新标签页打开。调整后点击右上角保存，前台导航立即更新。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">首页文案</h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div v-for="f in HERO_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          只在首页大横幅显示；标题、副标题、按钮文案全部留空时不渲染任何额外节点，保持原有头图效果。
+          按钮必须同时填写文案和合法链接才会显示，链接支持站内路径或 http(s) 地址。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">首页轮播图</h3>
         <div class="field">
           <label>图片地址，一行一个</label>
           <textarea
@@ -353,8 +590,18 @@ onMounted(load)
             placeholder="https://example.com/banner-1.jpg&#10;https://example.com/banner-2.jpg"
           ></textarea>
         </div>
+        <div class="field max-w-[240px]">
+          <label>轮播间隔（秒）</label>
+          <input
+            v-model="form.hero_carousel_seconds"
+            class="inp"
+            placeholder="6.5（2–60）"
+            maxlength="4"
+          />
+        </div>
         <p class="mt-2 text-[12px] leading-relaxed text-faint">
-          留空则用默认的渐变底；多于一张时轮播，间隔 6.5 秒。图片建议 16:9 或更宽的横图。
+          留空则用默认的渐变底；多于一张时轮播，间隔默认 6.5 秒，可在上方调整（范围 2–60 秒）。
+          图片建议 16:9 或更宽的横图。
         </p>
 
         <div v-if="coverPreview.length" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -391,7 +638,7 @@ onMounted(load)
         </div>
       </section>
 
-      <section class="card p-5">
+      <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">外观</h3>
         <div class="kv">
           <span>看板娘</span>
@@ -495,7 +742,85 @@ onMounted(load)
         </p>
       </section>
 
-      <section class="card p-5">
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">统计代码</h3>
+        <div class="kv">
+          <span>在前台注入统计代码</span>
+          <button class="sw" :class="{ on: analyticsOn }" @click="analyticsOn = !analyticsOn"><i></i></button>
+        </div>
+        <div class="mt-4 grid grid-cols-1 gap-4">
+          <div v-for="f in ANALYTICS_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <textarea
+              v-model="form[f.key]"
+              class="ta !min-h-[120px] font-mono text-[12.5px]"
+              :placeholder="f.placeholder"
+              maxlength="20000"
+            ></textarea>
+            <p class="mt-1 text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          仅在开关开启且访问前台页面时注入；后台页面、酒馆工作区和关闭开关时都不会输出。保存后最迟一分钟生效，
+          可点底部「一键清理缓存」加速。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">自定义 CSS / JS</h3>
+        <div class="kv">
+          <span>在前台注入自定义样式和脚本</span>
+          <button class="sw" :class="{ on: customCodeOn }" @click="customCodeOn = !customCodeOn"><i></i></button>
+        </div>
+        <div class="mt-4 grid grid-cols-1 gap-4">
+          <div v-for="f in CUSTOM_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <textarea
+              v-model="form[f.key]"
+              class="ta !min-h-[120px] font-mono text-[12.5px]"
+              :placeholder="f.placeholder"
+              maxlength="20000"
+            ></textarea>
+            <p class="mt-1 text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          与统计代码独立开关；只在开关开启且访问前台页面时注入，后台页面不会加载。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">维护模式</h3>
+        <div class="kv">
+          <span>开启维护模式</span>
+          <button class="sw" :class="{ on: maintenanceOn }" @click="maintenanceOn = !maintenanceOn"><i></i></button>
+        </div>
+        <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div v-for="f in MAINT_FIELDS" :key="f.key" class="field !mb-0" :class="{ 'md:col-span-2': f.key === 'maintenance_message' }">
+            <label>{{ f.label }}</label>
+            <textarea
+              v-if="f.key === 'maintenance_message'"
+              v-model="form[f.key]"
+              class="ta !min-h-[92px]"
+              :placeholder="f.placeholder"
+              :maxlength="f.maxlength"
+            ></textarea>
+            <input
+              v-else
+              v-model="form[f.key]"
+              class="inp"
+              :placeholder="f.placeholder"
+              :maxlength="f.maxlength"
+            />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          开启后非管理员访问前台会看到维护提示页（HTTP 503），前台接口返回维护提示；后台
+          <code>/admin/</code>、登录接口和已登录管理员不受限。关闭并保存后恢复。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">播放去广告</h3>
         <p class="mb-3 text-[12.5px] leading-relaxed text-faint">
           内置规则已经在用：丢掉地址含广告关键字的分段，以及夹在断点之间、目录与正片不同且总时长不超过 90
@@ -522,6 +847,92 @@ onMounted(load)
           </p>
         </div>
       </section>
+
+      <section class="card p-5">
+        <h3 class="h-sec mb-4">缓存维护</h3>
+        <p class="text-[12.5px] leading-relaxed text-faint">
+          清空服务端 KV 缓存：站点配置、文章元信息、漫画/小说源清单、代理规则、播放地址解析、
+          首页/豆瓣/搜索缓存等。清完后下一次请求会重新从数据库读取最新配置。
+        </p>
+        <div class="mt-4 flex flex-wrap items-center gap-2">
+          <button class="btn btn-sm btn-ghost" type="button" :disabled="clearing" @click="clearCache">
+            <Loader2 v-if="clearing" class="size-4 animate-spin" />
+            <Eraser v-else class="size-4" />
+            一键清理缓存
+          </button>
+        </div>
+      </section>
     </template>
   </div>
 </template>
+
+<style scoped>
+.nav-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.nav-row {
+  display: grid;
+  grid-template-columns: 124px 140px minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+.nav-newtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.nav-ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.nav-op {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-s);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.nav-op:hover:not(:disabled) {
+  border-color: var(--primary-line);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.nav-op.danger:hover:not(:disabled) {
+  border-color: color-mix(in oklch, var(--err) 35%, transparent);
+  background: color-mix(in oklch, var(--err) 10%, transparent);
+  color: var(--err);
+}
+.nav-op:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+@media (max-width: 760px) {
+  .nav-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 10px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--r-s);
+    background: var(--color-surface-muted);
+  }
+  .nav-url {
+    grid-column: 1 / -1;
+  }
+  .nav-ops {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+</style>

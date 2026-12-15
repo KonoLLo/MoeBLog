@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   Search,
   Palette,
@@ -13,18 +13,19 @@ import {
   Sparkles,
   LayoutGrid,
 } from 'lucide-vue-next'
-import { NAV, MORE } from '@/lib/nav'
+import { parseNavMenu, type NavItem } from '@/lib/nav'
 import { preloadRoute } from '@/router'
 import { warmTavernOrigin } from '@/lib/tavern'
 
 /** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
 function preload(to: string) {
+  if (!isInternalLink(to)) return
   if (to === '/tavern/') warmTavernOrigin()
   preloadRoute(to)
 }
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
-import { SITE_DEFAULTS, assetUrl, useSiteConfig } from '@/lib/siteConfig'
+import { SITE_DEFAULTS, assetUrl, isInternalLink, useSiteConfig } from '@/lib/siteConfig'
 import PrefPanel from '@/components/PrefPanel.vue'
 
 const route = useRoute()
@@ -32,13 +33,23 @@ const router = useRouter()
 const cfg = useSiteConfig()
 const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
 const logoUrl = computed(() => assetUrl(cfg.value.site_logo_url))
+const menu = computed(() => parseNavMenu(cfg.value.nav_menu))
+const navMain = computed(() => menu.value.main)
+const navMore = computed(() => menu.value.more)
 
 const q = ref('')
 const moreOpen = ref(false)
 const mobileOpen = ref(false)
 let closeTimer: number | undefined
 
-const inMore = computed(() => MORE.some((m) => m.to === route.path))
+const inMore = computed(() => navMore.value.some((m) => m.to === route.path))
+
+function navProps(n: NavItem) {
+  if (isInternalLink(n.to)) return { to: n.to }
+  return n.newTab
+    ? { href: n.to, target: '_blank', rel: 'noopener noreferrer' }
+    : { href: n.to }
+}
 
 function openMore() {
   clearTimeout(closeTimer)
@@ -54,12 +65,6 @@ function submitSearch() {
   ui.search = false
   mobileOpen.value = false
   router.push(text ? { path: '/blog/', query: { q: text } } : { path: '/blog/' })
-}
-
-function go(to: string) {
-  mobileOpen.value = false
-  moreOpen.value = false
-  router.push(to)
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -109,19 +114,20 @@ onBeforeUnmount(() => {
 
       <!-- 菜单（桌面） -->
       <div class="mx-auto hidden lg:flex items-center gap-0.5">
-        <RouterLink
-          v-for="n in NAV"
-          :key="n.to"
-          :to="n.to"
+        <component
+          :is="isInternalLink(n.to) ? RouterLink : 'a'"
+          v-for="n in navMain"
+          :key="n.to + n.label"
+          v-bind="navProps(n)"
           class="navitem"
           :class="{ on: route.path === n.to }"
           @mouseenter="preload(n.to)"
         >
           <component :is="n.icon" class="size-4" />
           {{ n.label }}
-        </RouterLink>
+        </component>
 
-        <div class="relative" @mouseenter="openMore" @mouseleave="closeMore">
+        <div v-if="navMore.length" class="relative" @mouseenter="openMore" @mouseleave="closeMore">
           <button class="navitem" :class="{ on: inMore || moreOpen }" @click="moreOpen = !moreOpen">
             <LayoutGrid class="size-4" />
             更多
@@ -134,16 +140,17 @@ onBeforeUnmount(() => {
               class="absolute left-1/2 top-[calc(100%+10px)] w-[300px] -translate-x-1/2 float p-2"
             >
               <div class="grid grid-cols-2 gap-1">
-                <RouterLink
-                  v-for="m in MORE"
-                  :key="m.to"
-                  :to="m.to"
+                <component
+                  :is="isInternalLink(m.to) ? RouterLink : 'a'"
+                  v-for="m in navMore"
+                  :key="m.to + m.label"
+                  v-bind="navProps(m)"
                   class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-[14px] font-medium text-dim transition-colors hover:bg-primary-soft hover:text-primary-deep"
                   :class="{ 'bg-primary-soft text-primary-deep': route.path === m.to }"
                 >
                   <component :is="m.icon" class="size-4 shrink-0" />
                   {{ m.label }}
-                </RouterLink>
+                </component>
               </div>
             </div>
           </Transition>
@@ -215,17 +222,19 @@ onBeforeUnmount(() => {
         </form>
 
         <div class="mt-3 grid grid-cols-2 gap-1.5">
-          <button
-            v-for="n in [...NAV, ...MORE]"
-            :key="n.to"
+          <component
+            :is="isInternalLink(n.to) ? RouterLink : 'a'"
+            v-for="n in [...navMain, ...navMore]"
+            :key="n.to + n.label"
+            v-bind="navProps(n)"
             class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-left text-[14px] font-medium transition-colors"
             :class="route.path === n.to ? 'bg-primary-soft text-primary' : 'text-dim hover:bg-surface-3'"
             @pointerdown="preload(n.to)"
-            @click="go(n.to)"
+            @click="mobileOpen = false"
           >
             <component :is="n.icon" class="size-4 shrink-0" />
             {{ n.label }}
-          </button>
+          </component>
         </div>
       </div>
     </Transition>

@@ -11,6 +11,7 @@ import BackTop from '@/components/BackTop.vue'
 import AiPanel from '@/components/AiPanel.vue'
 import SearchOverlay from '@/components/SearchOverlay.vue'
 import SiteExtras from '@/components/SiteExtras.vue'
+import SiteCodeInjector from '@/components/SiteCodeInjector.vue'
 import SakuraPetals from '@/components/SakuraPetals.vue'
 import DecoBackdrop from '@/components/DecoBackdrop.vue'
 import TavernPortalTransition from '@/components/tavern/TavernPortalTransition.vue'
@@ -111,4 +112,5 @@ onMounted(preloadIdle)
   <ToastHost />
   <ConfirmHost />
   <SiteExtras />
+  <SiteCodeInjector />
 </template>

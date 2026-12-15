@@ -17,6 +17,7 @@ import { handleStream } from './modules/video/proxy'
 import { handleFetch } from './modules/proxy/fetch'
 import extra from './modules/extra'
 import monitor from './modules/monitor'
+import { readMaintenance, renderMaintenanceHtml } from './lib/maintenance'
 
 const app = new Hono<{ Bindings: Bindings }>()
 
@@ -35,6 +36,42 @@ app.use('/proxy/*', rateLimit(600))
 app.use('*', async (c, next) => {
   await ensureSchema(c.env.DB)
   await next()
+})
+
+/** 维护模式：非管理员访问前台时返回 503 维护页；后台、登录、健康检查和静态资源不受限。 */
+app.use('*', async (c, next) => {
+  const path = c.req.path
+  if (
+    path === '/admin' ||
+    path.startsWith('/admin/') ||
+    path.startsWith('/api/auth/') ||
+    path === '/api/health' ||
+    path === '/api/site-config' ||
+    path.startsWith('/api/blog/admin/') ||
+    path.startsWith('/assets/') ||
+    path === '/favicon.svg'
+  ) {
+    return next()
+  }
+
+  const cfg = await readMaintenance(c.env)
+  if (!cfg.enabled) return next()
+  if (await isAdmin(c)) return next()
+
+  if (path.startsWith('/api/') || path.startsWith('/proxy/')) {
+    return new Response(JSON.stringify({ error: cfg.message, maintenance: true }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    })
+  }
+  return new Response(renderMaintenanceHtml(cfg), {
+    status: 503,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Retry-After': '300',
+    },
+  })
 })
 
 app.get('/api/health', (c) => c.json({ ok: true }))

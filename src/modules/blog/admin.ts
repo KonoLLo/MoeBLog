@@ -3,7 +3,7 @@ import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, removeFts, shapePost, syncFts, type PostRow } from './post'
 import { autoGenerate } from '../ai/content'
-import { invalidate } from '../../lib/cache'
+import { clearCaches, invalidate } from '../../lib/cache'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
 
@@ -216,7 +216,7 @@ export function adminRoutes() {
 
     const entries = Object.entries(body.values ?? {})
     if (!entries.length) return c.json({ ok: true, count: 0 })
-    if (entries.length > 60) return c.json({ error: '单次最多 60 项' }, 400)
+    if (entries.length > 120) return c.json({ error: '单次最多 120 项' }, 400)
 
     const bad = entries.find(([k]) => !/^[a-z0-9_]{2,40}$/.test(k))
     if (bad) return c.json({ error: '键名不合法：' + bad[0] }, 400)
@@ -231,8 +231,13 @@ export function adminRoutes() {
     })
 
     await c.env.DB.batch(stmts)
-    c.executionCtx.waitUntil(invalidate(c.env, 'site-config'))
+    await invalidate(c.env, 'site-config')
     return c.json({ ok: true, count: entries.length })
+  })
+
+  admin.post('/cache/clear', async (c) => {
+    const cleared = await clearCaches(c.env)
+    return c.json({ ok: true, cleared })
   })
 
   admin.put('/config/:key', async (c) => {
@@ -256,7 +261,7 @@ export function adminRoutes() {
       .bind(key, value, Math.floor(Date.now() / 1000))
       .run()
 
-    c.executionCtx.waitUntil(invalidate(c.env, 'site-config'))
+    await invalidate(c.env, 'site-config')
     return c.json({ ok: true })
   })
 

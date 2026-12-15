@@ -80,3 +80,41 @@ export async function invalidate(env: Bindings, key: string): Promise<void> {
     // 忽略
   }
 }
+
+/** 后台一键清缓存：清空 KV 里的站点配置、源清单、首页/豆瓣等全部缓存键。 */
+export async function clearCaches(env: Bindings): Promise<string[]> {
+  const kv = env.CACHE
+  if (!kv) return []
+
+  const names = new Set<string>([
+    'site-config',
+    'blog-meta',
+    'comic-sources-v2',
+    'read-sources',
+    'proxy-rules',
+    'openlist-token',
+    'video-home',
+  ])
+
+  try {
+    let cursor: string | undefined
+    do {
+      const page = await kv.list(cursor ? { cursor, limit: 1000 } : { limit: 1000 })
+      for (const key of page.keys) names.add(key.name)
+      cursor = page.list_complete ? undefined : page.cursor
+    } while (cursor)
+  } catch {
+    // list 不可用时至少清掉已知的固定缓存键
+  }
+
+  const cleared: string[] = []
+  for (const name of names) {
+    try {
+      await kv.delete(name)
+      cleared.push(name)
+    } catch {
+      // 单个键清理失败不阻塞其余缓存清理
+    }
+  }
+  return cleared
+}

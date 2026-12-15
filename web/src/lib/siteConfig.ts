@@ -61,6 +61,26 @@ export interface SiteConfig {
   comments_enabled?: string
   comment_max_length?: string
   comment_author_max_length?: string
+  nav_menu?: string
+  hero_title?: string
+  hero_subtitle?: string
+  hero_primary_text?: string
+  hero_primary_url?: string
+  hero_secondary_text?: string
+  hero_secondary_url?: string
+  hero_carousel_seconds?: string
+  analytics_enabled?: string
+  analytics_head?: string
+  analytics_body?: string
+  custom_code_enabled?: string
+  custom_css?: string
+  custom_js?: string
+  site_verify_google?: string
+  site_verify_bing?: string
+  site_verify_baidu?: string
+  maintenance_enabled?: string
+  maintenance_title?: string
+  maintenance_message?: string
 }
 
 export const SITE_DEFAULTS = {
@@ -75,6 +95,12 @@ export const SITE_DEFAULTS = {
   commentsEnabled: true,
   commentMaxLength: 600,
   commentAuthorMaxLength: 24,
+  heroCarouselSeconds: 6.5,
+  analyticsEnabled: true,
+  customCodeEnabled: true,
+  maintenanceEnabled: false,
+  maintenanceTitle: '站点维护中',
+  maintenanceMessage: '站点正在维护升级，请稍后再来。',
 } as const
 
 export function siteFlag(raw: string | undefined, def: boolean): boolean {
@@ -88,6 +114,13 @@ export function siteInt(raw: string | undefined, def: number, min: number, max: 
   const n = Number(raw)
   if (!Number.isFinite(n)) return def
   return Math.min(max, Math.max(min, Math.trunc(n)))
+}
+
+export function siteNumber(raw: string | undefined, def: number, min: number, max: number): number {
+  if (raw === undefined || raw.trim() === '') return def
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return def
+  return Math.min(max, Math.max(min, n))
 }
 
 export function siteHue(raw: string | undefined): number {
@@ -116,6 +149,20 @@ export function assetUrl(v?: string | null): string {
   if (/^https?:\/\//i.test(s)) return s
   if (s.startsWith('/') && !s.startsWith('//') && !s.startsWith('\\')) return s
   return ''
+}
+
+/** 导航/按钮链接：允许站内路径、http(s)、mailto/tel 和页内锚点，其他协议一律丢弃。 */
+export function linkUrl(v?: string | null): string {
+  const s = (v || '').trim()
+  if (!s) return ''
+  if (/^https?:\/\//i.test(s) || /^mailto:/i.test(s) || /^tel:/i.test(s)) return s
+  if (s.startsWith('/') && !s.startsWith('//') && !s.startsWith('\\')) return s
+  if (s.startsWith('#')) return s
+  return ''
+}
+
+export function isInternalLink(v: string): boolean {
+  return v.startsWith('/')
 }
 
 /** 需要「等配置到手再决定做什么」的调用方用这个；只读展示用 useSiteConfig */

@@ -1,12 +1,33 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RouterLink } from 'vue-router'
 import { prefs } from '@/lib/prefs'
-import { assetUrl, useSiteConfig } from '@/lib/siteConfig'
+import { SITE_DEFAULTS, assetUrl, isInternalLink, linkUrl, siteNumber, useSiteConfig } from '@/lib/siteConfig'
 
 const props = defineProps<{ mode: 'full' | 'slim' }>()
 
 const cfg = useSiteConfig()
 const decoHero = computed(() => assetUrl(cfg.value.deco_hero_url))
+const heroCopy = computed(() => {
+  if (props.mode !== 'full') return null
+  const title = (cfg.value.hero_title || '').trim()
+  const subtitle = (cfg.value.hero_subtitle || '').trim()
+  const primaryText = (cfg.value.hero_primary_text || '').trim()
+  const primaryUrl = linkUrl(cfg.value.hero_primary_url)
+  const secondaryText = (cfg.value.hero_secondary_text || '').trim()
+  const secondaryUrl = linkUrl(cfg.value.hero_secondary_url)
+  const primary = primaryText && primaryUrl ? { text: primaryText, url: primaryUrl } : null
+  const secondary = secondaryText && secondaryUrl ? { text: secondaryText, url: secondaryUrl } : null
+  if (!title && !subtitle && !primary && !secondary) return null
+  return { title, subtitle, primary, secondary }
+})
+const carouselSec = computed(() =>
+  siteNumber(cfg.value.hero_carousel_seconds, SITE_DEFAULTS.heroCarouselSeconds, 2, 60),
+)
+
+function ctaProps(item: { text: string; url: string }) {
+  return isInternalLink(item.url) ? { to: item.url } : { href: item.url }
+}
 
 const covers = ref<string[]>([])
 const cur = ref(0)
@@ -78,13 +99,20 @@ async function loadCovers() {
 
 onMounted(() => {
   loadCovers()
-  timer = window.setInterval(() => {
-    if (!covers.value.length || !prefs.carousel) return
-    cur.value = (cur.value + 1) % covers.value.length
-  }, 6500)
+  startTimer()
   startWave()
   document.addEventListener('visibilitychange', onVisibility)
 })
+
+function startTimer() {
+  clearInterval(timer)
+  timer = window.setInterval(() => {
+    if (!covers.value.length || !prefs.carousel) return
+    cur.value = (cur.value + 1) % covers.value.length
+  }, Math.round(carouselSec.value * 1000))
+}
+
+watch(carouselSec, startTimer)
 
 onBeforeUnmount(() => {
   clearInterval(timer)
@@ -94,7 +122,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="hero" :class="fullscreen ? 'is-bg' : props.mode === 'full' ? 'is-full' : 'is-slim'">
+  <section
+    class="hero"
+    :class="[
+      fullscreen ? 'is-bg' : props.mode === 'full' ? 'is-full' : 'is-slim',
+      { 'has-copy': !!heroCopy },
+    ]"
+  >
     <!-- 底图：配了轮播图就用图，否则是粉蓝渐变 -->
     <div class="absolute inset-0 overflow-hidden">
       <img
@@ -175,6 +209,29 @@ onBeforeUnmount(() => {
       class="deco-hero"
       :class="{ floating: prefs.decor }"
     />
+
+    <div v-if="heroCopy" class="hero-copy">
+      <h1 v-if="heroCopy.title">{{ heroCopy.title }}</h1>
+      <p v-if="heroCopy.subtitle">{{ heroCopy.subtitle }}</p>
+      <div v-if="heroCopy.primary || heroCopy.secondary" class="hero-actions">
+        <component
+          :is="heroCopy.primary && isInternalLink(heroCopy.primary.url) ? RouterLink : 'a'"
+          v-if="heroCopy.primary"
+          v-bind="ctaProps(heroCopy.primary)"
+          class="hero-btn primary"
+        >
+          {{ heroCopy.primary.text }}
+        </component>
+        <component
+          :is="heroCopy.secondary && isInternalLink(heroCopy.secondary.url) ? RouterLink : 'a'"
+          v-if="heroCopy.secondary"
+          v-bind="ctaProps(heroCopy.secondary)"
+          class="hero-btn secondary"
+        >
+          {{ heroCopy.secondary.text }}
+        </component>
+      </div>
+    </div>
 
     <div class="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/20 to-transparent"></div>
 
@@ -491,6 +548,85 @@ onBeforeUnmount(() => {
   }
 }
 
+/* 配了首页文案的横幅按内容撑高，长副标题在手机也不会被压出容器 */
+.hero.is-full.has-copy {
+  height: auto;
+  min-height: clamp(320px, 46vh, 520px);
+}
+.hero.is-full.has-copy .hero-copy {
+  position: relative;
+  inset: auto;
+  min-height: inherit;
+}
+
+/* 后台配的首页文案：只在首页横幅出现，全部留空时不生成节点 */
+.hero-copy {
+  position: absolute;
+  inset: 0;
+  z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 92px clamp(20px, 5vw, 48px) 110px;
+  color: #fff;
+  text-align: center;
+  pointer-events: none;
+}
+.hero-copy h1 {
+  max-width: 900px;
+  font-size: clamp(30px, 5vw, 54px);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: -0.02em;
+  text-shadow: 0 2px 20px rgba(20, 30, 60, 0.38);
+}
+.hero-copy p {
+  max-width: 640px;
+  font-size: clamp(14px, 2vw, 18px);
+  line-height: 1.7;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 10px rgba(20, 30, 60, 0.42);
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+  pointer-events: auto;
+}
+.hero-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 8px 22px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 700;
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    filter var(--dur-fast) var(--ease-out);
+}
+.hero-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.05);
+}
+.hero-btn.primary {
+  border: 1px solid color-mix(in oklch, var(--color-primary) 70%, white);
+  background: var(--color-primary);
+  color: var(--on-primary);
+  box-shadow: 0 6px 22px color-mix(in oklch, var(--color-primary) 40%, transparent);
+}
+.hero-btn.secondary {
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  backdrop-filter: blur(8px);
+}
+
 /* 后台配的头图立绘：贴在右下，浮在波浪之上、导航之下 */
 .deco-hero {
   position: absolute;
@@ -515,6 +651,21 @@ onBeforeUnmount(() => {
   }
 }
 @media (max-width: 640px) {
+  .hero.is-full.has-copy {
+    min-height: 280px;
+  }
+  .hero-copy {
+    gap: 8px;
+    padding: 68px 18px 56px;
+  }
+  .hero-actions {
+    gap: 8px;
+  }
+  .hero-btn {
+    min-height: 36px;
+    padding: 6px 16px;
+    font-size: 13px;
+  }
   .deco-hero {
     right: 2%;
     bottom: 16%;

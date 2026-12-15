@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { cached } from '../../lib/cache'
+import { PUBLIC_SITE_CONFIG_KEYS } from '../../lib/site'
 
 const meta = new Hono<{ Bindings: Bindings }>()
 
@@ -67,23 +68,10 @@ meta.get('/cover-list', async (c) => {
  * 但它会随每个页面下发，后台填写时得控制在几 KB 内。
  */
 meta.get('/site-config', async (c) => {
+  const keysSql = PUBLIC_SITE_CONFIG_KEYS.map((k) => `'${k}'`).join(',')
   const cfg = await cached<Record<string, string>>(c.env, 'site-config', 600, async () => {
     const { results } = await c.env.DB.prepare(
-      `SELECT key, value FROM site_config
-       WHERE key IN ('site_name','site_slogan','music_server','music_type','music_id','music_fixed','music_autoplay',
-                     'music_play_mode','music_volume','music_api','music_tracks','live2d_enabled','live2d_model',
-                     'profile_name','profile_bio','profile_url','avatar_url',
-                     'status_enable','status_current','status_text_online','status_text_energetic','status_text_emo',
-                     'status_text_study','status_text_busy','status_text_dnd','status_text_sleep','status_text_away',
-                     'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
-                     'ad_filter_code',
-                     'deco_hero_url','deco_footer_url','deco_bg_url',
-                     'social_qq','social_bilibili','social_github','social_twitter','social_email',
-                     'site_description','site_keywords','site_url','site_logo_url','site_favicon_url',
-                     'footer_copyright','footer_icp','footer_since',
-                     'default_hue','default_dark',
-                     'posts_per_page','rss_enabled','rss_limit',
-                     'comments_enabled','comment_max_length','comment_author_max_length')`,
+      `SELECT key, value FROM site_config WHERE key IN (${keysSql})`,
     ).all<{ key: string; value: string }>()
 
     const o: Record<string, string> = {}

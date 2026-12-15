@@ -13,6 +13,9 @@ directory = "./dist"
 binding = "ASSETS"
 # 不用 single-page-application，避免不存在的 /api/* 路径返回 index.html
 not_found_handling = "none"
+# 首页 / 会直接命中静态 index.html，不经过 Worker 就拦不住维护模式；
+# 只让根路径进 Worker，其余静态资源继续直出。
+run_worker_first = ["/"]
 
 # 下面三个资源故意不写 ID：
 # 点 Deploy to Cloudflare 按钮时平台会自己创建并填入；

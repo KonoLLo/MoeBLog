@@ -14,28 +14,98 @@ import {
   Activity,
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
+import { linkUrl } from '@/lib/siteConfig'
+
+export type NavGroup = 'main' | 'more'
 
 export interface NavItem {
   to: string
   label: string
   icon: Component
+  newTab?: boolean
 }
 
-export const NAV: NavItem[] = [
-  { to: '/', label: '首页', icon: Home },
-  { to: '/tavern/', label: '酒馆', icon: Martini },
-  { to: '/video/', label: '视频', icon: Film },
-  { to: '/read/', label: '小说', icon: BookText },
-  { to: '/comic/', label: '漫画', icon: BookOpen },
+export interface NavMenuEntry {
+  label: string
+  url: string
+  group: NavGroup
+  newTab: boolean
+}
+
+export const DEFAULT_NAV_MENU: NavMenuEntry[] = [
+  { label: '首页', url: '/', group: 'main', newTab: false },
+  { label: '酒馆', url: '/tavern/', group: 'main', newTab: false },
+  { label: '视频', url: '/video/', group: 'main', newTab: false },
+  { label: '小说', url: '/read/', group: 'main', newTab: false },
+  { label: '漫画', url: '/comic/', group: 'main', newTab: false },
+  { label: '网盘', url: '/drive/', group: 'more', newTab: false },
+  { label: '相册', url: '/gallery/', group: 'more', newTab: false },
+  { label: '文章', url: '/blog/', group: 'more', newTab: false },
+  { label: '小游戏', url: '/play/', group: 'more', newTab: false },
+  { label: '模拟器', url: '/gba/', group: 'more', newTab: false },
+  { label: '监控', url: '/monitor/', group: 'more', newTab: false },
+  { label: '友链', url: '/links/', group: 'more', newTab: false },
+  { label: '关于', url: '/about/', group: 'more', newTab: false },
 ]
 
-export const MORE: NavItem[] = [
-  { to: '/drive/', label: '网盘', icon: Folder },
-  { to: '/gallery/', label: '相册', icon: Image },
-  { to: '/blog/', label: '文章', icon: FileText },
-  { to: '/play/', label: '小游戏', icon: Gamepad2 },
-  { to: '/gba/', label: '模拟器', icon: Tv },
-  { to: '/monitor/', label: '监控', icon: Activity },
-  { to: '/links/', label: '友链', icon: Link2 },
-  { to: '/about/', label: '关于', icon: Sparkles },
-]
+const ICONS: Record<string, Component> = {
+  '/': Home,
+  '/tavern/': Martini,
+  '/video/': Film,
+  '/read/': BookText,
+  '/comic/': BookOpen,
+  '/drive/': Folder,
+  '/gallery/': Image,
+  '/blog/': FileText,
+  '/play/': Gamepad2,
+  '/gba/': Tv,
+  '/monitor/': Activity,
+  '/links/': Link2,
+  '/about/': Sparkles,
+}
+
+export function resolveNavIcon(url: string): Component {
+  return ICONS[url] ?? Link2
+}
+
+export function parseNavEntries(raw?: string): NavMenuEntry[] {
+  const fallback = () => DEFAULT_NAV_MENU.map((e) => ({ ...e }))
+  if (!raw || !raw.trim()) return fallback()
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return fallback()
+    const out: NavMenuEntry[] = []
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue
+      const label = String((item as Record<string, unknown>).label ?? '').trim().slice(0, 24)
+      const url = linkUrl(String((item as Record<string, unknown>).url ?? ''))
+      if (!label || !url) continue
+      out.push({
+        label,
+        url,
+        group: (item as Record<string, unknown>).group === 'more' ? 'more' : 'main',
+        newTab: (item as Record<string, unknown>).newTab === true,
+      })
+      if (out.length >= 30) break
+    }
+    return out.length ? out : fallback()
+  } catch {
+    return fallback()
+  }
+}
+
+export function parseNavMenu(raw?: string): { main: NavItem[]; more: NavItem[] } {
+  const main: NavItem[] = []
+  const more: NavItem[] = []
+  for (const entry of parseNavEntries(raw)) {
+    const item: NavItem = {
+      to: entry.url,
+      label: entry.label,
+      icon: resolveNavIcon(entry.url),
+      newTab: entry.newTab,
+    }
+    if (entry.group === 'more') more.push(item)
+    else main.push(item)
+  }
+  return { main, more }
+}
