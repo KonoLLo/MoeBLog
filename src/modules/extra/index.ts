@@ -18,7 +18,7 @@ extra.get('/schedule', async (c) => {
   ).all<{ key: string; value: string }>()
   const cfg = new Map((cfgRows.results ?? []).map((r) => [r.key, r.value]))
 
-  const proxy = (cfg.get('image_proxy') ?? 'https://livechart.hidekk.cn').trim().replace(/\/+$/, '')
+  const proxy = (cfg.get('image_proxy') ?? '').trim().replace(/\/+$/, '')
   const apiBase = (cfg.get('bangumi_api') ?? 'https://api.bgm.tv').trim()
 
   try {

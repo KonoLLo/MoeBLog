@@ -8,7 +8,8 @@ import { loadSiteConfig } from '@/lib/siteConfig'
  * 依赖顺序是写死的：补间 → cubism 核 → pixi → cubism4 → 皮肤 → 适配层 → 初始化脚本，
  * 乱序会让 Paul_Pio 拿不到构造函数，所以逐个 await 而不是并行注入。
  */
-const BASE = 'https://dom.hidekk.cn/live2d/'
+const rawBase = (import.meta.env.VITE_LIVE2D_BASE ?? '').trim()
+const BASE = /^(https?:\/\/|\/(?!\/))/.test(rawBase) ? rawBase.replace(/\/?$/, '/') : ''
 const ASSETS: { kind: 'css' | 'js'; file: string }[] = [
   { kind: 'css', file: 'pio.css' },
   { kind: 'js', file: 'TweenLite.js' },
@@ -56,7 +57,7 @@ const route = useRoute()
 const router = useRouter()
 
 onMounted(async () => {
-  if (booted) return
+  if (booted || !BASE) return
   await router.isReady()
   // 酒馆和后台不显示看板娘，别让脚本链和 WebGL 抢 iframe/工作区的资源
   if (route.meta.shell === 'workspace' || route.meta.chrome === false) return

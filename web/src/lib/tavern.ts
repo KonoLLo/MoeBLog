@@ -2,8 +2,7 @@
 export type TavernLoadState = 'loading' | 'loaded' | 'slow' | 'error'
 export type TavernStatus = TavernLoadState | 'unconfigured'
 
-const DEFAULT_TAVERN_URL = 'https://ai.hidekk.cn/'
-const rawUrl = (import.meta.env.VITE_TAVERN_URL ?? '').trim() || DEFAULT_TAVERN_URL
+const rawUrl = (import.meta.env.VITE_TAVERN_URL ?? '').trim()
 
 /**
  * 酒馆地址是构建期的公开配置：只接受 https，本地回环地址例外。

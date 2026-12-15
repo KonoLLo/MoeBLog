@@ -36,8 +36,7 @@ const MODS = [
 const TIMELINE = [
   { at: '2026-12', text: '站点迁到边缘函数，模块逐个上线' },
   { at: '2026-10', text: '加入番剧与相册' },
-  { at: '2026-08', text: '开始写博客' },
-  { at: '2024-05', text: '注册域名' },
+  { at: '2026-08', text: '博客与内容模块上线' },
 ]
 
 /** 都是这个仓库现在实际在用的，换了栈这里要跟着改 */
@@ -58,12 +57,15 @@ const STACK = [
       <div class="relative z-10 flex flex-col items-center text-center">
         <Avatar class="size-24 ring-4 ring-white/40" :src="cfg.avatar_url" />
         <h1 class="mt-4 text-[26px] font-black text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.3)]">
-          {{ cfg.profile_name || 'KLein' }}
+          {{ cfg.profile_name || '博主' }}
         </h1>
         <p v-if="cfg.profile_bio" class="mt-1 text-[14px] text-white/85">{{ cfg.profile_bio }}</p>
 
-        <p class="mt-4 max-w-md text-[14px] leading-relaxed text-white/80">
-          写代码、追番、折腾服务器。喜欢把复杂的东西讲明白，也喜欢把喜欢的东西放在一起。
+        <p
+          v-if="cfg.site_description || cfg.site_slogan"
+          class="mt-4 max-w-md text-[14px] leading-relaxed text-white/80"
+        >
+          {{ cfg.site_description || cfg.site_slogan }}
         </p>
 
         <div class="mt-6 flex flex-wrap justify-center gap-2">

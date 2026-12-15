@@ -35,7 +35,7 @@ function apply(d: { content: string; author: string }) {
 
 async function pull(api: string) {
   const fbText = cfg.value.hitokoto_fallback_text || '世界很大，开心第一。'
-  const fbFrom = cfg.value.hitokoto_fallback_source || 'KLein'
+  const fbFrom = cfg.value.hitokoto_fallback_source || ''
   try {
     const res = await fetch(api, { signal: AbortSignal.timeout(5000) })
     if (!res.ok) throw new Error('接口不可用')

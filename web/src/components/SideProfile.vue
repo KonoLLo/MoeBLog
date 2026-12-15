@@ -156,7 +156,7 @@ onMounted(async () => {
       <div class="px-2">
         <div class="mb-1 text-center">
           <span class="relative inline-block">
-            <b class="text-[19px] font-bold text-text">{{ cfg.profile_name || 'KLein' }}</b>
+            <b class="text-[19px] font-bold text-text">{{ cfg.profile_name || '博主' }}</b>
             <button
               v-if="statusOn"
               type="button"

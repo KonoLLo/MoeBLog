@@ -22,8 +22,8 @@ const emit = defineEmits<{ unauthorized: [] }>()
 const FIELDS = [
   { key: 'site_name', label: '站点名', placeholder: 'MoeBLog' },
   { key: 'site_slogan', label: '一句话介绍', placeholder: '一个人的二次元小站' },
-  { key: 'profile_name', label: '昵称', placeholder: 'KLein' },
-  { key: 'profile_bio', label: '个性签名', placeholder: '沉默是金' },
+  { key: 'profile_name', label: '昵称', placeholder: '你的昵称' },
+  { key: 'profile_bio', label: '个性签名', placeholder: '你的个性签名' },
   { key: 'profile_url', label: '头像点击跳转', placeholder: '/about（站内路径或完整链接）' },
   { key: 'avatar_url', label: '头像地址', placeholder: 'https://…（留空用默认头像）' },
 ]
@@ -52,7 +52,7 @@ const SOCIALS = [
 const HITOKOTO = [
   { key: 'hitokoto_api', label: '一言接口', placeholder: '留空用 https://v1.hitokoto.cn/' },
   { key: 'hitokoto_fallback_text', label: '获取失败文案', placeholder: '世界很大，开心第一。' },
-  { key: 'hitokoto_fallback_source', label: '获取失败来源', placeholder: 'KLein' },
+  { key: 'hitokoto_fallback_source', label: '获取失败来源', placeholder: '留空不显示来源' },
 ]
 
 /**
@@ -563,6 +563,7 @@ onMounted(load)
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
           主菜单显示在导航栏，更多菜单收进「更多」下拉；最多 30 项。链接支持站内路径（如 /about/）、完整
           http(s) 地址以及 mailto/tel，勾选「新窗口」后外链在新标签页打开。调整后点击右上角保存，前台导航立即更新。
+          未配置酒馆地址时，前台不会显示酒馆入口。
         </p>
       </section>
 
@@ -645,7 +646,8 @@ onMounted(load)
           <button class="sw" :class="{ on: live2d }" @click="live2d = !live2d"><i></i></button>
         </div>
         <p class="mt-2 text-[12px] leading-relaxed text-faint">
-          关掉后前台不再加载 Live2D 的脚本和模型，移动端建议关。
+          关掉后前台不再加载 Live2D 的脚本和模型，移动端建议关。需在构建时配置
+          <code>VITE_LIVE2D_BASE</code> 指向看板娘脚本目录，未配置时不会加载看板娘。
         </p>
 
         <div v-if="live2d" class="field mt-4">

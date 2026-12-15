@@ -15,6 +15,7 @@ import {
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import { linkUrl } from '@/lib/siteConfig'
+import { isTavernConfigured } from '@/lib/tavern'
 
 export type NavGroup = 'main' | 'more'
 
@@ -94,10 +95,16 @@ export function parseNavEntries(raw?: string): NavMenuEntry[] {
   }
 }
 
+function isTavernEntry(url: string): boolean {
+  return /^\/tavern(?:\/|[?#]|$)/.test(url)
+}
+
 export function parseNavMenu(raw?: string): { main: NavItem[]; more: NavItem[] } {
   const main: NavItem[] = []
   const more: NavItem[] = []
+  const showTavern = isTavernConfigured()
   for (const entry of parseNavEntries(raw)) {
+    if (!showTavern && isTavernEntry(entry.url)) continue
     const item: NavItem = {
       to: entry.url,
       label: entry.label,

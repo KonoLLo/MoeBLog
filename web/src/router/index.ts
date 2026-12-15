@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized, type RouteRecordRaw } from 'vue-router'
 import { watch } from 'vue'
 import { SITE_DEFAULTS, assetUrl, useSiteConfig } from '@/lib/siteConfig'
+import { isTavernConfigured } from '@/lib/tavern'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -243,7 +244,8 @@ export function preloadIdle() {
     const current = router.currentRoute.value
     if (current.meta.shell === 'workspace' || current.meta.chrome === false) return
     const fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches
-    const list = fine ? routes : routes.filter((r) => r.name === 'tavern')
+    const usable = routes.filter((r) => r.name !== 'tavern' || isTavernConfigured())
+    const list = fine ? usable : usable.filter((r) => r.name === 'tavern')
     list.forEach((r) => r.path && preloadRoute(r.path))
   }
   if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 4000 })

@@ -140,7 +140,7 @@ let pending: Promise<SiteConfig> | null = null
 /**
  * 素材地址判定：完整 http(s) 或站内根相对路径都算有效。
  * 相对路径要放行，图才能打进 dist 静态资源、跟着站点一起走域名，
- * 不用在后台里写死 https://blog.hidekk.cn。
+ * 不用在后台里写死站点域名。
  * ⚠ 必须排掉 `//host` 这种协议相对写法——它会被浏览器解析成外部站点。
  * 空值或 javascript: 之类一律当没填，返回空串。
  */

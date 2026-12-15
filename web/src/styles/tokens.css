@@ -18,8 +18,7 @@
      页面底色照 Ethereal 的 --page-bg: oklch(0.95 0.01 hue)。原来是 98.2%，
      白卡压在近白底上只差 1.8 个亮度点，卡片轮廓根本看不出来；
      它的差值是 5 个点，这才是"卡片浮起来"的来源。卡片本身保持纯白。
-     二级面／分隔线同样照抄它线上生效的 --btn-regular-bg / --line-divider，
-     2026-12-13 已用 https://www.hidekk.cn 的 Layout.*.css 逐字核过。
+     二级面／分隔线同样对应它的 --btn-regular-bg / --line-divider。
      边框用 rgba 而不是 oklch：它的分隔线在深浅两侧都是纯中性半透明，
      带色相的边框在 95% 底色上几乎读不出来，卡片边缘就发糊。 */
   --bg: oklch(95% 0.01 var(--hue));

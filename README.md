@@ -11,7 +11,7 @@
     <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript" alt="TypeScript">
     <img src="https://img.shields.io/badge/Hono-4-E36002?logo=hono" alt="Hono">
     <img src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare" alt="Cloudflare Workers">
-    <img src="https://img.shields.io/badge/License-CC%20BY--NC--ND%204.0-9b59b6" alt="CC BY-NC-ND 4.0">
+    <img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-9b59b6" alt="PolyForm Noncommercial 1.0.0">
   </p>
 </div>
 
@@ -20,7 +20,7 @@
 - **博客**：Markdown 写作，后台编辑器用 md-editor-v3，支持分类、标签、中文全文搜索、评论和 RSS（`/rss.xml`）；评论经 AI 预审后展示，文章可生成 AI 摘要。
 - **视频**：聚合苹果 CMS 协议采集站搜索，多站并发，单站失败不影响其他站；播放用 ArtPlayer + HLS.js，地址优先直连，被拦才走签名代理；支持跨设备续播和 TVBox 订阅批量导入，代理可配域名白名单。
 - **漫画**：兼容 Venera `.js` 书源，导入后即可使用；脚本在访客浏览器的 Web Worker 里执行，封面和正文图片走同一套图片管线，支持直连和代理两种策略，书源登录的账号密码存在服务端；分类平铺展示，超过 40 个可展开全部。
-- **酒馆**：通过 iframe 嵌入独立部署的 SillyTavern，保留站点导航，可切换沉浸模式和浏览器全屏；不代理模型请求，不存酒馆凭据。
+- **酒馆**：可选功能，通过 iframe 嵌入独立部署的 SillyTavern，保留站点导航，可切换沉浸模式和浏览器全屏；不代理模型请求，不存酒馆凭据，配置 `VITE_TAVERN_URL` 后才会显示入口并启用。
 - **小说**：兼容「阅读」App 格式的书源 JSON，支持 CSS 选择器、JSON 路径和正则替换；正文只保留白名单标签，目录可按源反转或按章节序号排序，阅读器能调字号、行距和背景。
 - **网盘**：对接 OpenList，可以挂多个网盘，列目录后用 302 跳转直链，文件字节不经过本站。
 - **相册 / 图床**：相册和图床共用上传入口，图床后端可选 WebDAV、Telegram 或 R2，元数据入库，按文件夹展示；图床后端要自己配。
@@ -85,7 +85,8 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 | 名称 | 说明 |
 | --- | --- |
-| `VITE_TAVERN_URL` | 自托管 SillyTavern 的公开地址，只接受 https，本地开发可用 localhost / 127.0.0.1；不配置时默认使用 `https://ai.hidekk.cn/` |
+| `VITE_TAVERN_URL` | 自托管 SillyTavern 的公开地址，只接受 https，本地开发可用 localhost / 127.0.0.1；留空则不启用酒馆，前台不显示入口也不嵌入 iframe |
+| `VITE_LIVE2D_BASE` | Live2D 看板娘脚本目录（需包含 `pio.css`、`pio.js` 等静态文件，以 `/` 结尾）；留空则不加载看板娘 |
 
 `VITE_` 变量会进入浏览器构建产物，只能放公开地址，不能写密码、Token 或模型密钥。示例见 `web/.env.example`。
 
@@ -93,7 +94,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
 
-> 按 CC BY-NC-ND 4.0，部署属于「使用」，仅作者本人可部署本作品。下面只是作者自己的部署备忘。
+> 本项目采用 PolyForm Noncommercial License 1.0.0，仅限非商业用途；下面是部署备忘。
 
 手动部署：
 
@@ -132,7 +133,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
    Content-Security-Policy: frame-ancestors 'self' https://blog.example.com
    ```
 
-3. 默认使用 `https://ai.hidekk.cn/`；要换地址就构建时设置 `VITE_TAVERN_URL=https://tavern.example.com/`，再重新部署。
+3. 构建时设置 `VITE_TAVERN_URL=https://tavern.example.com/` 并重新部署；未配置时前台不显示酒馆入口，直接访问酒馆页只显示未配置提示。
 
 推荐博客和酒馆使用同一注册域名下的不同子域名，Cookie 行为仍需在目标浏览器实测。酒馆的访问认证、数据备份和安全策略都由酒馆自己负责，MoeBLog 不代理也不保存这些凭据。
 
@@ -158,12 +159,12 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 ## 许可协议
 
-本仓库采用 [CC BY-NC-ND 4.0](./LICENSE)（署名-非商业性使用-禁止演绎 4.0 国际）。
+本仓库采用 [PolyForm Noncommercial License 1.0.0](./LICENSE)（禁止商业使用，非商业用途允许）。
+
+个人学习、研究、实验、爱好项目等非商业用途可以自由使用、复制、修改和分发；慈善机构、教育机构、公共研究机构、公共安全或健康组织、环境保护组织和政府机构等非商业组织也可在许可范围内使用。
+
+完整条款见 [LICENSE](./LICENSE)，官方说明见 <https://polyformproject.org/licenses/noncommercial/1.0.0>。
 
 作者：KonoLLo，来源：<https://github.com/KonoLLo/MoeBLog>。
 
-可以查看、下载、阅读、学习，原样分享并署名，也可以写文章或做视频介绍本作品；不能商业使用、修改、改编、翻译，不能把代码复用到其他项目、部署为公开服务或去除版权声明。
-
-完整条款见 [LICENSE](./LICENSE)，官方说明见 <https://creativecommons.org/licenses/by-nc-nd/4.0/>。
-
-仓库内文件由作者本人维护。第三方库、字体、图标和运行时各按自己的许可协议，不受本许可约束。
+Copyright (c) 2026 MoeBLog contributors。仓库内原创文件均按本许可授权；第三方库、字体、图标和运行时各按自己的许可协议，不受本许可约束。
