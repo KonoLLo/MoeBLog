@@ -221,6 +221,7 @@ const coverPreview = computed(() =>
 
 /** 和前台同一套口径：http(s) 或站内根路径，最多 8 个 */
 const modelPreview = computed(() => live2dModelUrls(modelText.value))
+const live2dBaseMissing = !/^(https?:\/\/|\/(?!\/))/.test((import.meta.env.VITE_LIVE2D_BASE ?? '').trim())
 
 /** 装饰插画的预览只在填了合法地址时挂 src，空串会让浏览器去请求一次当前页 */
 function hasAsset(v: string) {
@@ -693,6 +694,9 @@ onMounted(load)
         <p class="mt-2 text-[12px] leading-relaxed text-faint">
           关掉后前台不再加载 Live2D 的脚本和模型，移动端建议关。需在构建时配置
           <code>VITE_LIVE2D_BASE</code> 指向看板娘脚本目录，未配置时不会加载看板娘。
+        </p>
+        <p v-if="live2dBaseMissing" class="mt-2 text-[12px] leading-relaxed text-err">
+          当前构建未配置 <code>VITE_LIVE2D_BASE</code>，前台不会加载看板娘脚本；请在部署环境变量里填好看板娘脚本目录后重新构建。
         </p>
 
         <div v-if="live2d" class="field mt-4">

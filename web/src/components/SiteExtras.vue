@@ -21,6 +21,16 @@ const ASSETS: { kind: 'css' | 'js'; file: string }[] = [
   { kind: 'js', file: 'load.js' },
 ]
 
+interface Live2DModelLike {
+  internalModel?: {
+    settings?: {
+      name?: string
+      expressions?: { Name?: string }[]
+    }
+  }
+  expression?: (name: string) => unknown
+}
+
 /** 单页应用切路由不会重新执行 index.html，这里保证整站只注入一次 */
 let booted = false
 
@@ -65,6 +75,7 @@ onMounted(async () => {
   }
 
   const w = window as unknown as Record<string, unknown>
+  const legacyOnModelLoad = typeof w['onModelLoad'] === 'function' ? (w['onModelLoad'] as (model: Live2DModelLike) => void) : null
 
   /**
    * 两个脚本都挂在「页面自身的启动时机」上，我们注入得太晚，两者都得自己补一次：
@@ -81,17 +92,55 @@ onMounted(async () => {
   w.onload = null
 
   /**
+   * 点击模型时优先切换模型自己的 Expressions（model3.json 里声明的表情），
+   * 没有表情定义的模型以及 Diana / Ava 仍交给 load.js 自带的 onModelLoad。
+   */
+  function attachModelActions(model: Live2DModelLike) {
+    const name = String(model?.internalModel?.settings?.name ?? '')
+    if ((name === 'Diana' || name === 'Ava') && legacyOnModelLoad) {
+      legacyOnModelLoad(model)
+      return
+    }
+    const expressions = model?.internalModel?.settings?.expressions ?? []
+    const canvas = document.getElementById('pio')
+    if (!canvas || !expressions.length) {
+      if (legacyOnModelLoad) legacyOnModelLoad(model)
+      return
+    }
+    let index = -1
+    canvas.onclick = () => {
+      index = (index + 1) % expressions.length
+      const exprName = expressions[index]?.Name || ''
+      if (exprName) model.expression?.(exprName)
+      const pio = w['pio_instance'] as { modules?: { render?: (text: string) => void } } | undefined
+      if (exprName && typeof pio?.modules?.render === 'function') pio.modules.render('表情：' + exprName)
+    }
+  }
+
+  /**
    * load.js 的 `const initConfig` 是经典脚本顶层绑定，不挂 window，只能走间接 eval
-   * 在全局作用域里改它的 model 数组。不改时完全沿用脚本内置的 Diana / Ava。
+   * 在全局作用域里改它的配置。不改 model 时完全沿用脚本内置的 Diana / Ava；
+   * 同时把默认外链（B 站引流视频、脚本作者站点）换成本站，避免留着旧模型站点的按钮行为。
    */
   const models = live2dModelUrls(cfg.live2d_model)
-  if (models.length) {
-    w.__pioModels = models
-    try {
-      ;(0, eval)('typeof initConfig !== "undefined" && (initConfig.model = window.__pioModels)')
-    } catch {
-      // 远端脚本改了变量名就退回内置模型，不让看板娘整块消失
-    }
+  w.__pioModels = models
+  w.__pioOnModelLoad = attachModelActions
+  try {
+    ;(0, eval)(`
+      (function () {
+        if (typeof initConfig === 'undefined') return;
+        if (window.__pioModels && window.__pioModels.length) initConfig.model = window.__pioModels;
+        if (window.__pioOnModelLoad) initConfig.onModelLoad = window.__pioOnModelLoad;
+        if (initConfig.content) {
+          initConfig.content.link = '/';
+          initConfig.content.homeLink = '/';
+          initConfig.content.homePort = '';
+          initConfig.content.skin = ['换一个看板娘？', '换好啦'];
+        }
+      })()
+    `)
+  } catch {
+    // 远端脚本改了变量名就退回内置模型，不让看板娘整块消失
   }
 
   const start = w['加载圣·嘉然']
