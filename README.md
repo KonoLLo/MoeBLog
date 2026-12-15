@@ -4,9 +4,12 @@
   <p>个人聚合型博客与内容站，全部跑在单个 Cloudflare Worker 上</p>
   <p><img src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs" alt="Vue 3"> <img src="https://img.shields.io/badge/TailwindCSS-4-38bdf8?logo=tailwindcss" alt="Tailwind CSS 4"> <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript" alt="TypeScript"></p>
   <p><img src="https://img.shields.io/badge/Hono-4-E36002?logo=hono" alt="Hono"> <img src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare" alt="Cloudflare Workers"> <img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-9b59b6" alt="PolyForm Noncommercial 1.0.0"></p>
+  <p>
+    <img src="./docs/screenshots/home-light.webp" alt="首页亮色模式" width="48%">
+    <img src="./docs/screenshots/home-dark.webp" alt="首页暗色模式" width="48%">
+  </p>
+  <p><img src="./docs/screenshots/home-mobile.webp" alt="手机首页" width="280"></p>
 </div>
-
-<!-- 截图占位：图片放入 docs/screenshots/ 后取消注释 <p align="center"><img src="./docs/screenshots/home.png" alt="首页截图" width="80%"></p> -->
 
 ## 目录
 
