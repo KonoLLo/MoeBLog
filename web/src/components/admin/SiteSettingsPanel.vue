@@ -13,7 +13,15 @@ import {
 } from 'lucide-vue-next'
 import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
-import { assetUrl, linkUrl, refreshSiteConfig, siteDark, siteFlag, SITE_DEFAULTS } from '@/lib/siteConfig'
+import {
+  assetUrl,
+  linkUrl,
+  live2dModelUrls,
+  refreshSiteConfig,
+  siteDark,
+  siteFlag,
+  SITE_DEFAULTS,
+} from '@/lib/siteConfig'
 import { DEFAULT_NAV_MENU, parseNavEntries, type NavMenuEntry } from '@/lib/nav'
 import SelectMenu from '@/components/SelectMenu.vue'
 
@@ -211,14 +219,8 @@ const coverPreview = computed(() =>
     .filter((s) => assetUrl(s)),
 )
 
-/** 和前台 parseModels 同一套口径：只认 http(s)，最多 8 个 */
-const modelPreview = computed(() =>
-  modelText.value
-    .split('\n')
-    .map((s) => s.trim())
-    .filter((s) => /^https?:\/\/.+/i.test(s))
-    .slice(0, 8),
-)
+/** 和前台同一套口径：http(s) 或站内根路径，最多 8 个 */
+const modelPreview = computed(() => live2dModelUrls(modelText.value))
 
 /** 装饰插画的预览只在填了合法地址时挂 src，空串会让浏览器去请求一次当前页 */
 function hasAsset(v: string) {
@@ -698,10 +700,10 @@ onMounted(load)
           <textarea
             v-model="modelText"
             class="ta !min-h-[110px]"
-            placeholder="https://你的存储/live2d/Diana/Diana.model3.json&#10;https://你的存储/live2d/Ava/Ava.model3.json"
+            placeholder="/deco/你的模型/xxx.model3.json&#10;https://你的存储/live2d/Diana/Diana.model3.json"
           ></textarea>
           <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            留空则用看板娘脚本里内置的模型。填多个时，点模型旁的换肤按钮可以轮流切。
+            支持站内根路径（如 <code>/deco/.../xxx.model3.json</code>）或完整 http(s) 地址；留空则用看板娘脚本里内置的模型。填多个时，点模型旁的换肤按钮可以轮流切。大体积目录（如 <code>public/deco/DeepSeek</code>）不会进入构建产物，线上请填独立静态托管地址。
           </p>
           <div v-if="modelPreview.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="(u, i) in modelPreview" :key="i" class="chip" :title="u">

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { loadSiteConfig } from '@/lib/siteConfig'
+import { live2dModelUrls, loadSiteConfig } from '@/lib/siteConfig'
 
 /**
  * 看板娘（pio）的按需加载。
@@ -44,15 +44,6 @@ function inject(a: { kind: 'css' | 'js'; file: string }) {
   })
 }
 
-/** 只吃 http(s) 的 model3.json，其余当没填 */
-function parseModels(raw?: string) {
-  return (raw || '')
-    .split('\n')
-    .map((s) => s.trim())
-    .filter((s) => /^https?:\/\/.+/i.test(s))
-    .slice(0, 8)
-}
-
 const route = useRoute()
 const router = useRouter()
 
@@ -93,7 +84,7 @@ onMounted(async () => {
    * load.js 的 `const initConfig` 是经典脚本顶层绑定，不挂 window，只能走间接 eval
    * 在全局作用域里改它的 model 数组。不改时完全沿用脚本内置的 Diana / Ava。
    */
-  const models = parseModels(cfg.live2d_model)
+  const models = live2dModelUrls(cfg.live2d_model)
   if (models.length) {
     w.__pioModels = models
     try {

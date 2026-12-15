@@ -85,7 +85,9 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 | 名称 | 说明 |
 | --- | --- |
-| `VITE_LIVE2D_BASE` | Live2D 看板娘脚本目录（需包含 `pio.css`、`pio.js` 等静态文件，以 `/` 结尾）；留空则不加载看板娘 |
+| `VITE_LIVE2D_BASE` | Live2D 看板娘脚本目录（需包含 `pio.css`、`pio.js`、`pixi.min.js`、`cubism4.min.js`、`pio_sdk4.js`、`load.js` 等静态文件，以 `/` 结尾；`live2dcubismcore.min.js` 需为支持模型 `.moc3` 版本的新版 Core）；留空则不加载看板娘 |
+
+看板娘模型在后台「站点设置 → 外观 → 看板娘模型」里配置，一行一个 `model3.json` 地址，支持站内根路径或完整 `http(s)` 地址。`public/deco/DeepSeek/` 保留在仓库中供本地 `vite dev` / `wrangler dev` 验证，但 `npm run build` 会在构建收尾把它从 `dist/` 排除，避免超出 Worker 静态资源体积限制；线上如需加载该模型，请把整个模型文件夹放到独立静态托管或对象存储，并在后台填写对应的完整 `http(s)` 模型地址（不写死站点域名）。
 
 酒馆地址在后台「站点设置 → 酒馆」里配置，存进 D1 的 `site_config`，运行时由 `/api/site-config` 下发，保存后不用重新构建。
 

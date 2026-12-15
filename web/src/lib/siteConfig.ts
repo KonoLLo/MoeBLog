@@ -27,7 +27,7 @@ export interface SiteConfig {
   hitokoto_api?: string
   hitokoto_fallback_text?: string
   hitokoto_fallback_source?: string
-  /** 一行一个 model3.json 地址；留空用 load.js 内置的 Diana / Ava */
+  /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空用 load.js 内置的 Diana / Ava */
   live2d_model?: string
   live2d_enabled?: string
   /**
@@ -150,6 +150,35 @@ export function assetUrl(v?: string | null): string {
   if (/^https?:\/\//i.test(s)) return s
   if (s.startsWith('/') && !s.startsWith('//') && !s.startsWith('\\')) return s
   return ''
+}
+
+/** Live2D 模型地址：http(s) 或站内根路径，拒绝 `//`、反斜杠和伪协议。 */
+export function live2dModelUrl(v?: string | null): string {
+  const s = (v || '').trim()
+  if (!s || /[\u0000-\u001f\u007f\\]/.test(s)) return ''
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s)
+      return u.protocol === 'http:' || u.protocol === 'https:' ? s : ''
+    } catch {
+      return ''
+    }
+  }
+  if (!s.startsWith('/') || s.startsWith('//')) return ''
+  try {
+    const u = new URL(s, 'http://local.invalid')
+    return u.origin === 'http://local.invalid' ? s : ''
+  } catch {
+    return ''
+  }
+}
+
+export function live2dModelUrls(raw?: string): string[] {
+  return (raw || '')
+    .split('\n')
+    .map(live2dModelUrl)
+    .filter(Boolean)
+    .slice(0, 8)
 }
 
 /** 导航/按钮链接：允许站内路径、http(s)、mailto/tel 和页内锚点，其他协议一律丢弃。 */
