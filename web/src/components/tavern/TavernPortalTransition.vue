@@ -1,34 +1,51 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearTavernSource, rememberTavernSource, warmTavernOrigin } from '@/lib/tavern'
 
 type Phase = 'enter' | 'leave'
 
-const PORTAL_MS: Record<Phase, number> = { enter: 3100, leave: 2500 }
-const COMPACT_PORTAL_MS: Record<Phase, number> = { enter: 3500, leave: 2800 }
-
 const phase = ref<Phase>('enter')
 const visible = ref(false)
 const compact = ref(false)
 const run = ref(0)
+const rootEl = ref<HTMLElement | null>(null)
 const route = useRoute()
 const router = useRouter()
-let timer: number | undefined
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+let playToken = 0
 
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const isCompactViewport = () => window.matchMedia('(max-width: 760px), (pointer: coarse)').matches
 
-function play(next: Phase) {
-  if (reducedMotion()) return
+function stopPortal() {
+  playToken += 1
+  visible.value = false
+}
+
+async function play(next: Phase) {
+  if (motionQuery.matches) {
+    stopPortal()
+    return
+  }
+  const token = ++playToken
   compact.value = isCompactViewport()
   phase.value = next
   run.value += 1
   visible.value = true
-  clearTimeout(timer)
-  timer = window.setTimeout(() => {
-    visible.value = false
-  }, (compact.value ? COMPACT_PORTAL_MS : PORTAL_MS)[next])
+  await nextTick()
+  if (token !== playToken || !rootEl.value) return
+  const root = rootEl.value
+  const animations = root.getAnimations({ subtree: true }).filter((animation) => {
+    // 星环旋转、引导者摇摆是无限循环装饰，不参与整体收尾判定
+    const timing = animation.effect?.getComputedTiming()
+    return Boolean(timing && Number.isFinite(timing.endTime))
+  })
+  if (!animations.length) {
+    if (token === playToken) visible.value = false
+    return
+  }
+  await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)))
+  if (token === playToken && rootEl.value === root) visible.value = false
 }
 
 const stopGuard = router.beforeEach((to, from) => {
@@ -43,7 +60,13 @@ const stopGuard = router.beforeEach((to, from) => {
   }
 })
 
+function onMotionChange() {
+  if (motionQuery.matches) stopPortal()
+}
+
 onMounted(() => {
+  if (motionQuery.addEventListener) motionQuery.addEventListener('change', onMotionChange)
+  else motionQuery.addListener(onMotionChange)
   // 直接打开 /tavern/ 时 App 的守卫可能还没来得及注册，这里补一次入场
   if (route.name === 'tavern') {
     warmTavernOrigin()
@@ -53,7 +76,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   stopGuard()
-  clearTimeout(timer)
+  if (motionQuery.removeEventListener) motionQuery.removeEventListener('change', onMotionChange)
+  else motionQuery.removeListener(onMotionChange)
+  stopPortal()
 })
 </script>
 
@@ -61,6 +86,7 @@ onBeforeUnmount(() => {
   <div
     v-if="visible"
     :key="run"
+    ref="rootEl"
     class="tavern-portal"
     :class="[`is-${phase}`, { 'is-compact': compact }]"
     :data-phase="phase"
