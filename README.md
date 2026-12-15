@@ -87,7 +87,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 | --- | --- |
 | `VITE_ASSET_CDN_BASE` | 仓库 `public/` 静态资源 CDN 基址，需以 `/` 结尾；构建默认使用 jsdmirror CDN 并自动固定到当前 commit（从 `WORKERS_CI_COMMIT_SHA` / 本地 `git HEAD` 解析，绕过 CDN 约 4 小时的 `@main` 缓存），留空则回退站内路径。可用 `VITE_ASSET_CDN_REF` 覆盖自动解析的 commit/tag。开发环境固定走本地 `public/`；仅 `public/` 中实际存在的文件会改写，`dist/` 打包产物 JS/CSS/字体、Worker、iframe 等仍走站内 |
 
-Live2D 看板娘的通用运行时（`live2dcubismcore.min.js`、`pixi.min.js`、`cubism4.min.js`）内置在 `public/live2d/`，构建时随 `public/` 文件自动映射到固定 commit 的 CDN，不再需要任何外部脚本目录或 `VITE_LIVE2D_BASE`（旧后台字段 `live2d_base` 会被自动忽略并清理）。后台「站点设置 → 外观」只保留看板娘开关与模型配置，一行一个 `model3.json` 地址，留空时默认加载 DeepSeek 模型 `/deco/DeepSeek/大肥鱼.model3.json`；旧版「圣嘉然」默认模型地址会自动过滤，仓库在 jsDelivr 系 CDN 上的 `@main/public/...` 模型地址会自动映射到当前构建固定 commit 的 CDN，避免旧缓存。`public/deco/DeepSeek/` 保留在仓库中，但 `npm run build` 会在构建收尾把它从 `dist/` 排除，避免超出 Worker 静态资源体积限制。
+Live2D 看板娘的通用运行时（`live2dcubismcore.min.js`、`pixi.min.js`、`cubism4.min.js`）内置在 `public/live2d/`，构建时随 `public/` 文件自动映射到固定 commit 的 CDN，不再需要任何外部脚本目录或 `VITE_LIVE2D_BASE`（旧后台字段 `live2d_base` 会被自动忽略并清理）。后台「站点设置 → 外观」只保留看板娘开关与模型配置，一行一个 `model3.json` 地址；留空默认加载内置的 DeepSeek（`/deco/DeepSeek/大肥鱼.model3.json`）和小鲸鱼（`/deco/Whale/whale.model3.json`）双模型，只保留默认 DeepSeek 单行配置时也会自动补上 Whale，换角色按钮可循环切换并记住选择；旧版「圣嘉然」默认模型地址会自动过滤，仓库在 jsDelivr 系 CDN 上的 `@main/public/...` 模型地址会自动映射到当前构建固定 commit 的 CDN，避免旧缓存。DeepSeek/Whale 的模型目录 `public/deco/DeepSeek/`、`public/deco/Whale/` 保留在仓库中，但 `npm run build` 会在构建收尾把它们从 `dist/` 排除，避免超出 Worker 静态资源体积限制。
 
 酒馆地址在后台「站点设置 → 酒馆」里配置，存进 D1 的 `site_config`，运行时由 `/api/site-config` 下发，保存后不用重新构建。
 

@@ -1,0 +1,152 @@
+{
+	"Version": 3,
+	"FileReferences": {
+		"Moc": "whale.moc3",
+		"Textures": [
+			"whale.8192/texture_00.png"
+		],
+		"Physics": "whale.physics3.json",
+		"DisplayInfo": "whale.cdi3.json",
+		"Motions": {
+			"Tap": [
+				{
+					"File": "motions/motion-01.motion3.json"
+				},
+				{
+					"File": "motions/motion-02.motion3.json"
+				},
+				{
+					"File": "motions/motion-03.motion3.json"
+				},
+				{
+					"File": "motions/motion-04.motion3.json"
+				},
+				{
+					"File": "motions/motion-05.motion3.json"
+				},
+				{
+					"File": "motions/motion-06.motion3.json"
+				},
+				{
+					"File": "motions/motion-07.motion3.json"
+				},
+				{
+					"File": "motions/motion-08.motion3.json"
+				},
+				{
+					"File": "motions/motion-09.motion3.json"
+				},
+				{
+					"File": "motions/motion-10.motion3.json"
+				},
+				{
+					"File": "motions/motion-11.motion3.json"
+				},
+				{
+					"File": "motions/motion-12.motion3.json"
+				},
+				{
+					"File": "motions/motion-13.motion3.json"
+				},
+				{
+					"File": "motions/motion-14.motion3.json"
+				},
+				{
+					"File": "motions/motion-15.motion3.json"
+				},
+				{
+					"File": "motions/motion-16.motion3.json"
+				},
+				{
+					"File": "motions/motion-17.motion3.json"
+				},
+				{
+					"File": "motions/motion-18.motion3.json"
+				},
+				{
+					"File": "motions/motion-19.motion3.json"
+				},
+				{
+					"File": "motions/motion-20.motion3.json"
+				},
+				{
+					"File": "motions/motion-21.motion3.json"
+				},
+				{
+					"File": "motions/motion-22.motion3.json"
+				},
+				{
+					"File": "motions/motion-23.motion3.json"
+				},
+				{
+					"File": "motions/motion-24.motion3.json"
+				},
+				{
+					"File": "motions/motion-25.motion3.json"
+				},
+				{
+					"File": "motions/motion-26.motion3.json"
+				},
+				{
+					"File": "motions/motion-27.motion3.json"
+				},
+				{
+					"File": "motions/motion-28.motion3.json"
+				}
+			]
+		},
+		"Expressions": [
+			{
+				"Name": "NO",
+				"File": "expressions/no.exp3.json"
+			},
+			{
+				"Name": "OK",
+				"File": "expressions/ok.exp3.json"
+			},
+			{
+				"Name": "关闭提示",
+				"File": "expressions/tip-toggle.exp3.json"
+			},
+			{
+				"Name": "呆眼",
+				"File": "expressions/blank-eyes.exp3.json"
+			},
+			{
+				"Name": "隐藏尾巴",
+				"File": "expressions/tail-toggle.exp3.json"
+			},
+			{
+				"Name": "帽子开关",
+				"File": "expressions/hat-toggle.exp3.json"
+			},
+			{
+				"Name": "无神眼",
+				"File": "expressions/dead-eyes.exp3.json"
+			},
+			{
+				"Name": "脸黑",
+				"File": "expressions/face-dark.exp3.json"
+			},
+			{
+				"Name": "鞋子开关",
+				"File": "expressions/shoes-toggle.exp3.json"
+			}
+		]
+	},
+	"Groups": [
+		{
+			"Target": "Parameter",
+			"Name": "EyeBlink",
+			"Ids": [
+				"ParamEyeLOpen",
+				"ParamEyeROpen"
+			]
+		},
+		{
+			"Target": "Parameter",
+			"Name": "LipSync",
+			"Ids": []
+		}
+	]
+}

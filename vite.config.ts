@@ -13,9 +13,9 @@ import {
 } from './web/src/lib/publicAssetCdn'
 
 /**
- * `public/deco/DeepSeek` 的单模型资源有 60MB+，留在仓库里方便本地调试，
+ * `public/deco/DeepSeek`、`public/deco/Whale` 的模型资源体积较大，留在仓库里方便本地调试，
  * 但正式构建不能进 dist，否则会超出 Worker 静态资源体积限制。
- * `wrangler dev` 本地预览时保留它，方便直接验证模型加载。
+ * `wrangler dev` 本地预览时保留它们，方便直接验证模型加载。
  */
 function excludeHeavyDeco(): Plugin {
   let outDir = ''
@@ -27,7 +27,9 @@ function excludeHeavyDeco(): Plugin {
     },
     closeBundle() {
       if (process.env.WRANGLER_COMMAND === 'dev') return
-      rmSync(resolve(outDir, 'deco/DeepSeek'), { recursive: true, force: true })
+      for (const dir of ['deco/DeepSeek', 'deco/Whale']) {
+        rmSync(resolve(outDir, dir), { recursive: true, force: true })
+      }
     },
   }
 }

@@ -189,6 +189,8 @@ export function live2dModelUrl(v?: string | null): string {
 
 /** 默认看板娘模型：随仓库 public/ 走固定 commit 的 CDN，无需后台填写 */
 export const DEFAULT_LIVE2D_MODEL = '/deco/DeepSeek/大肥鱼.model3.json'
+/** 第二个内置看板娘模型：小鲸鱼 Q 版（VTube 资源整理进仓库后随 CDN 分发） */
+export const WHALE_LIVE2D_MODEL = '/deco/Whale/whale.model3.json'
 
 function decodePathSafe(value: string): string {
   try {
@@ -277,10 +279,17 @@ export function siteCoverUrls(raw?: string, max = 24): string[] {
   return out
 }
 
-/** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN；空配置回退默认 DeepSeek */
+/** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN；空配置回退内置双模型 */
 export function live2dModelDisplayUrls(raw?: string): string[] {
-  const urls = live2dModelUrls(raw).map(publicAssetUrl)
-  return urls.length ? urls : [publicAssetUrl(DEFAULT_LIVE2D_MODEL)]
+  const urls = live2dModelUrls(raw)
+  const configured = urls.map(publicAssetUrl)
+  if (!configured.length) {
+    return [publicAssetUrl(DEFAULT_LIVE2D_MODEL), publicAssetUrl(WHALE_LIVE2D_MODEL)]
+  }
+  if (urls.length === 1 && urls[0] === DEFAULT_LIVE2D_MODEL) {
+    return [configured[0], publicAssetUrl(WHALE_LIVE2D_MODEL)]
+  }
+  return configured
 }
 
 /** 导航/按钮链接：允许站内路径、http(s)、mailto/tel 和页内锚点，其他协议一律丢弃。 */

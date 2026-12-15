@@ -6,11 +6,13 @@
    ===================================================================== */
 
 .pio-container {
+  --pio-w: min(300px, 46vw);
+  --pio-h: min(360px, calc(100vh - 24px));
   position: fixed;
   bottom: 0;
   left: 0;
   z-index: 52;
-  max-width: min(500px, 100vw);
+  max-width: min(480px, 100vw);
   color: var(--color-text-muted);
   font-family: var(--font-ui);
   user-select: none;
@@ -28,10 +30,11 @@
 
 .pio-container #pio {
   display: block;
-  width: auto;
-  height: 240px;
-  max-width: 46vw;
-  vertical-align: middle;
+  width: var(--pio-w);
+  height: var(--pio-h);
+  max-width: 100vw;
+  max-height: calc(100vh - 16px);
+  vertical-align: bottom;
   cursor: pointer;
   pointer-events: auto;
   touch-action: manipulation;
@@ -54,6 +57,7 @@
   position: absolute;
   top: 3em;
   right: 0;
+  z-index: 3;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -166,8 +170,23 @@
 }
 
 @media screen and (max-width: 768px) {
+  .pio-container {
+    --pio-w: min(190px, 52vw);
+    --pio-h: clamp(170px, 28vh, 250px);
+  }
+
   .pio-container #pio {
-    height: 200px;
+    max-height: calc(100vh - 88px);
+  }
+
+  .pio-container .pio-action {
+    top: 2.4em;
+    gap: 5px;
+  }
+
+  .pio-action button {
+    width: 1.75em;
+    height: 1.75em;
   }
 
   .pio-container .pio-dialog {

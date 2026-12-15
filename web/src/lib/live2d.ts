@@ -2,6 +2,34 @@ import { publicAssetUrl } from '@/lib/assets'
 
 interface Live2DExpression {
   Name?: string
+  File?: string
+}
+
+interface Live2DCoreModelLike {
+  getParameterIndex: (id: string) => number
+  getParameterCount?: () => number
+  setParameterValueById: (id: string, value: number) => void
+  getPartIndex?: (id: string) => number
+  getPartCount?: () => number
+  setPartOpacityById?: (id: string, opacity: number) => void
+  setPartOpacityByIndex?: (index: number, opacity: number) => void
+}
+
+interface Live2DMotionManagerLike {
+  stopAllMotions?: () => void
+  expressionManager?: unknown
+}
+
+interface Live2DInternalModelLike {
+  coreModel?: Live2DCoreModelLike
+  width?: number
+  height?: number
+  settings?: {
+    name?: string
+    expressions?: Live2DExpression[]
+    motions?: Record<string, { File?: string; Name?: string }[]>
+  }
+  motionManager?: Live2DMotionManagerLike
 }
 
 interface Live2DModelLike {
@@ -11,16 +39,16 @@ interface Live2DModelLike {
   x: number
   y: number
   autoUpdate?: boolean
-  internalModel?: {
-    coreModel?: unknown
-    settings?: {
-      name?: string
-      expressions?: Live2DExpression[]
-    }
-  }
+  internalModel?: Live2DInternalModelLike
   motion?: (group: string, index?: number) => unknown
   expression?: (name?: string) => unknown
+  focus?: (x: number, y: number, instant?: boolean) => void
   destroy?: (options?: unknown) => void
+}
+
+interface PixiRendererLike {
+  resolution?: number
+  resize?: (width: number, height: number) => void
 }
 
 interface PixiApplicationLike {
@@ -28,6 +56,7 @@ interface PixiApplicationLike {
     addChild: (child: unknown) => void
     removeChild: (child: unknown) => void
   }
+  renderer?: PixiRendererLike
   destroy?: (removeView?: boolean, options?: unknown) => void
 }
 
@@ -55,8 +84,28 @@ export interface Live2dController {
   hide: () => void
   show: () => void
   switchModel: () => void
+  switchOutfit: () => void
   destroy: () => void
   readonly ready: boolean
+}
+
+interface OutfitPreset {
+  name: string
+  params: Record<string, number>
+}
+
+interface FaceExpressionPreset {
+  name: string
+  params: Record<string, number>
+}
+
+interface ModelProfile {
+  id: 'deepseek' | 'whale' | 'generic'
+  displayName: string
+  outfits: OutfitPreset[]
+  faceExpressions?: FaceExpressionPreset[]
+  motionGroup?: string
+  motionNames?: string[]
 }
 
 const RUNTIME_FILES = [
@@ -68,6 +117,170 @@ const RUNTIME_FILES = [
 const scriptPromises = new Map<string, Promise<void>>()
 let runtimePromise: Promise<void> | null = null
 let tickerRegistered = false
+
+const MODEL_INDEX_KEY = 'pioModelIndex'
+const OUTFIT_KEY = 'pioOutfits'
+const MAX_RENDER_DPR = 2
+const MOBILE_MAX_WIDTH = 768
+
+const DEEPSEEK_FACE_PARAMS = [
+  'key1',
+  'key2',
+  'key3',
+  'key4',
+  'key5',
+  'key6',
+  'key7',
+  'key8',
+  'key9',
+  'key10',
+  'key11',
+  'key12',
+  'key13',
+  'LeanInput',
+]
+
+const DEEPSEEK_FACE_EXPRESSIONS: FaceExpressionPreset[] = [
+  { name: '兔牙', params: { key9: 1 } },
+  { name: '前倾', params: { LeanInput: -30 } },
+  { name: '加载', params: { key8: 1 } },
+  { name: '单片眼镜', params: { key12: 1 } },
+  { name: '圈圈眼', params: { key3: 1, key4: 0, key5: 0, key6: 0 } },
+  { name: '屑屑眼', params: { key3: 0, key5: 0, key6: 1 } },
+  { name: '流冷汗', params: { key13: 1 } },
+  { name: '流泪', params: { key2: 1 } },
+  { name: '爱心眼', params: { key4: 1 } },
+  { name: '脸红', params: { key7: 1 } },
+  { name: '钢盆', params: { key10: 1 } },
+  { name: '黑框眼镜', params: { key11: 1 } },
+  { name: '黑脸', params: { key1: 1 } },
+  { name: '＞＜', params: { key3: 0, key4: 0, key5: 1, key6: 0 } },
+]
+
+const DEEPSEEK_OUTFITS: OutfitPreset[] = [
+  {
+    name: '日常短裙',
+    params: { Clothes1: 1, Clothes2: 0, Clothes3: 0, Clothes4: 0, Clothes5: 1 },
+  },
+  {
+    name: '优雅长裙',
+    params: { Clothes1: 0, Clothes2: 0, Clothes3: 0, Clothes4: 0, Clothes5: 1 },
+  },
+  {
+    name: '短裙光脚',
+    params: { Clothes1: 1, Clothes2: 0, Clothes3: 0, Clothes4: 1, Clothes5: 1 },
+  },
+]
+
+const WHALE_OUTFITS: OutfitPreset[] = [
+  {
+    name: '日常装扮',
+    params: { ParamHatToggle: 0, ParamShoesToggle: 1, ParamTailToggle: 1, ParamTipToggle: 0 },
+  },
+  {
+    name: '戴帽出门',
+    params: { ParamHatToggle: 1, ParamShoesToggle: 1, ParamTailToggle: 1, ParamTipToggle: 0 },
+  },
+  {
+    name: '居家光脚',
+    params: { ParamHatToggle: 0, ParamShoesToggle: 0, ParamTailToggle: 1, ParamTipToggle: 0 },
+  },
+]
+
+const WHALE_GESTURE_DEFAULTS: Record<string, number> = {
+  ParamTipToggle: 0,
+  ParamOK: 0,
+  ParamNo: 0,
+  ParamSurprised: 0,
+  ParamFlower: 0,
+  ParamFlower2: 0,
+  ParamTongueOut: 0,
+  ParamGlowStick: 0,
+  ParamTerrified: 0,
+  ParamWronged: 0,
+  ParamWrongedAnim: 0,
+  ParamVomit: 0,
+  ParamVomitAnim: 0,
+  ParamGhost: 0,
+  ParamGhostAnim: 0,
+  ParamGoodGirl: 0,
+  ParamSweatAnim: 0,
+  ParamemoteExcited: 0,
+  ParamTeardrop: 0,
+  ParamShocked: 0,
+  ParamShockedAnim: 0,
+  ParamDeepThinking: 0,
+  ParamQuestionMark: 0,
+  ParamExclamationMark: 0,
+  ParamCrying: 0,
+  ParamCrying2: 0,
+  ParamEyeWhite: 0,
+  ParamCraving: 0,
+  ParamHeartEyes: 0,
+  ParamDizzy: 0,
+  ParamDizzyAnim: 0,
+  ParamTouched: 0,
+  ParamDisgustMouth: 0,
+  ParamStarEyes: 0,
+  ParamAngry: 0,
+  ParamSleep: 0,
+  ParamSleepAnim: 0,
+  ParamExcitedEyes: 0,
+  ParamBlankEyes: 0,
+  ParamDeadEyes1: 0,
+  ParamDeadEyes2: 0,
+  ParamDeadEyes3: 0,
+  ParamBaringTeeth: 0,
+  ParamWavyMouth: 0,
+  ParamWavyMouthAnim: 0,
+  ParamAngleX: 0,
+  ParamAngleY: 0,
+  ParamAngleZ: 0,
+  ParamBodyAngleX: 0,
+  ParamBodyAngleY: 0,
+  ParamBodyAngleZ: 0,
+  ParamEyeBallX: 0,
+  ParamEyeBallY: 0,
+  ParamEyeLOpen: 1,
+  ParamEyeROpen: 1,
+  ParamMouthForm: 0,
+  ParamMouthOpenY: 0,
+  ParamMouthX: 0,
+  ParamCheek: 0,
+  ParamCheekPuff: 0,
+  ParamTongue: 0,
+}
+
+const WHALE_MOTION_NAMES = [
+  'OK',
+  'NO',
+  '花朵',
+  '伸舌头',
+  '荧光棒',
+  '惊恐',
+  '委屈',
+  '呕吐',
+  '幽灵',
+  '好女孩',
+  '流汗',
+  '泪珠',
+  '惊讶',
+  '深度思考',
+  '？',
+  '！',
+  '流泪',
+  '眼白',
+  '嘴馋',
+  '爱心眼',
+  '眩晕',
+  '感动',
+  '星星眼',
+  '生气',
+  '睡觉',
+  '无神眼1',
+  '无神眼3',
+  '呲牙',
+]
 
 function live2dGlobals(): Live2DGlobals {
   return window as unknown as Live2DGlobals
@@ -181,6 +394,70 @@ function writePosterGirl(value: '0' | '1') {
   }
 }
 
+function readModelIndex(count: number): number {
+  if (count <= 0) return 0
+  try {
+    const raw = localStorage.getItem(MODEL_INDEX_KEY)
+    const n = raw === null ? NaN : Number.parseInt(raw, 10)
+    if (Number.isInteger(n) && n >= 0 && n < count) return n
+  } catch {
+    // 忽略无法读取的本地存储
+  }
+  return 0
+}
+
+function writeModelIndex(index: number) {
+  try {
+    localStorage.setItem(MODEL_INDEX_KEY, String(index))
+  } catch {
+    // 同上
+  }
+}
+
+function modelStorageKey(url: string): string {
+  const clean = url.split(/[?#]/)[0] || ''
+  const repoMatch = clean.match(/\/public\/(.+)$/)
+  let key = repoMatch ? repoMatch[1] : clean.replace(/^https?:\/\/[^/]+\//i, '')
+  try {
+    key = decodeURIComponent(key)
+  } catch {
+    // 保留原始路径即可
+  }
+  return key
+}
+
+function readOutfitIndex(key: string, count: number): number {
+  if (!key || count <= 0) return 0
+  try {
+    const raw = localStorage.getItem(OUTFIT_KEY)
+    if (!raw) return 0
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    const n = Number(parsed[key])
+    if (Number.isInteger(n) && n >= 0 && n < count) return n
+  } catch {
+    // 忽略损坏的本地记录
+  }
+  return 0
+}
+
+function writeOutfitIndex(key: string, index: number) {
+  if (!key) return
+  try {
+    const raw = localStorage.getItem(OUTFIT_KEY)
+    let parsed: Record<string, number> = {}
+    if (raw) {
+      const value = JSON.parse(raw) as unknown
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        parsed = value as Record<string, number>
+      }
+    }
+    parsed[key] = index
+    localStorage.setItem(OUTFIT_KEY, JSON.stringify(parsed))
+  } catch {
+    // 同上
+  }
+}
+
 function greeting(): string {
   const hour = new Date().getHours()
   if (hour >= 5 && hour < 9) return '早上好，今天也要元气满满呀～'
@@ -195,19 +472,115 @@ function iconSvg(paths: string): string {
   return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
 }
 
+function hasParameter(core: Live2DCoreModelLike | undefined, id: string): boolean {
+  if (!core || typeof core.getParameterIndex !== 'function') return false
+  try {
+    const index = core.getParameterIndex(id)
+    if (index < 0) return false
+    const count = typeof core.getParameterCount === 'function' ? core.getParameterCount() : null
+    return count === null || index < count
+  } catch {
+    return false
+  }
+}
+
+function setCoreParameters(core: Live2DCoreModelLike | undefined, params: Record<string, number>) {
+  if (!core || typeof core.setParameterValueById !== 'function') return
+  for (const [id, value] of Object.entries(params)) {
+    try {
+      if (hasParameter(core, id)) core.setParameterValueById(id, value)
+    } catch {
+      // 参数缺失或模型版本不兼容时跳过
+    }
+  }
+}
+
+function hidePart(core: Live2DCoreModelLike | undefined, id: string) {
+  if (!core) return
+  try {
+    if (typeof core.getPartIndex === 'function') {
+      const index = core.getPartIndex(id)
+      const count = typeof core.getPartCount === 'function' ? core.getPartCount() : null
+      if (index < 0 || (count !== null && index >= count)) return
+      if (typeof core.setPartOpacityById === 'function') core.setPartOpacityById(id, 0)
+      else if (typeof core.setPartOpacityByIndex === 'function') core.setPartOpacityByIndex(index, 0)
+    } else if (typeof core.setPartOpacityById === 'function') {
+      core.setPartOpacityById(id, 0)
+    }
+  } catch {
+    // Part 不存在时忽略
+  }
+}
+
+function modelDisplayName(url: string, settingName?: string): string {
+  if (settingName === 'DeepSeek' || /\/deco\/DeepSeek\//i.test(url)) return '大肥鱼'
+  if (settingName === 'Whale' || /\/deco\/Whale\//i.test(url)) return '小鲸鱼'
+  const clean = (url.split(/[?#]/)[0] || '').split('/').pop() || ''
+  let name = clean.replace(/\.model3\.json$/i, '')
+  try {
+    name = decodeURIComponent(name)
+  } catch {
+    // 保持原文件名
+  }
+  return name || settingName || '看板娘'
+}
+
+function resolveProfile(url: string, model: Live2DModelLike): ModelProfile {
+  const core = model.internalModel?.coreModel
+  const settingName = model.internalModel?.settings?.name
+  const isDeepSeekName = settingName === 'DeepSeek' || /\/deco\/DeepSeek\//i.test(url)
+  const isWhaleName = settingName === 'Whale' || /\/deco\/Whale\//i.test(url)
+  const hasDeepSeekParams = hasParameter(core, 'Clothes1') && hasParameter(core, 'Clothes4')
+  const hasWhaleParams = hasParameter(core, 'ParamHatToggle') && hasParameter(core, 'ParamShoesToggle')
+
+  if ((isDeepSeekName || hasDeepSeekParams) && hasDeepSeekParams) {
+    return {
+      id: 'deepseek',
+      displayName: '大肥鱼',
+      outfits: DEEPSEEK_OUTFITS,
+      faceExpressions: DEEPSEEK_FACE_EXPRESSIONS,
+    }
+  }
+  if ((isWhaleName || hasWhaleParams) && hasWhaleParams) {
+    return {
+      id: 'whale',
+      displayName: '小鲸鱼',
+      outfits: WHALE_OUTFITS,
+      motionGroup: 'Tap',
+      motionNames: WHALE_MOTION_NAMES,
+    }
+  }
+  return {
+    id: 'generic',
+    displayName: modelDisplayName(url, settingName),
+    outfits: [],
+  }
+}
+
 /**
  * 把看板娘挂到 body 上。运行时脚本和模型都从这里按需加载，
  * 不依赖任何外部脚本目录；加载失败时静默撤回容器，不影响页面其他部分。
  */
 export function mountLive2D(models: string[]): Live2dController {
   const urls = models.slice()
-  let index = 0
+  let index = readModelIndex(urls.length)
   let model: Live2DModelLike | null = null
   let app: PixiApplicationLike | null = null
   let destroyed = false
   let loadSeq = 0
   let expressionIndex = -1
   let dialogTimer: number | undefined
+  let currentProfile: ModelProfile | null = null
+  let currentModelKey = ''
+  let activeOutfitIndex = 0
+  let resizeObserver: ResizeObserver | null = null
+  let resizeRaf = 0
+  let focusRaf = 0
+  let pointerX = 0
+  let pointerY = 0
+  let dprMedia: MediaQueryList | null = null
+  let dprHandler: (() => void) | null = null
+  let pointerEnabled = false
 
   const container = document.createElement('div')
   container.className = 'pio-container left'
@@ -257,6 +630,140 @@ export function mountLive2D(models: string[]): Live2dController {
     return button
   }
 
+  function currentDpr(): number {
+    return Math.min(Math.max(window.devicePixelRatio || 1, 1), MAX_RENDER_DPR)
+  }
+
+  function canvasCssSize(): { width: number; height: number } {
+    const width = canvas.clientWidth
+    const height = canvas.clientHeight
+    if (width > 0 && height > 0) return { width, height }
+    if (window.innerWidth <= MOBILE_MAX_WIDTH) return { width: 190, height: 236 }
+    return { width: 300, height: 360 }
+  }
+
+  function fitModel(target: Live2DModelLike) {
+    const { width, height } = canvasCssSize()
+    if (width <= 0 || height <= 0) return
+    const im = target.internalModel
+    const modelWidth = im?.width || target.width || 1
+    const modelHeight = im?.height || target.height || 1
+    const scale = Math.min(width / modelWidth, height / modelHeight)
+    target.scale.set(scale)
+    target.x = (width - modelWidth * scale) / 2
+    target.y = height - modelHeight * scale
+  }
+
+  function applyLayout() {
+    if (!app || !model || destroyed) return
+    const { width, height } = canvasCssSize()
+    if (width <= 0 || height <= 0) return
+    const dpr = currentDpr()
+    try {
+      const renderer = app.renderer
+      if (renderer) {
+        if (renderer.resolution !== dpr) renderer.resolution = dpr
+        renderer.resize?.(width, height)
+      }
+    } catch {
+      // 渲染器重建过程中可能短暂不可用
+    }
+    fitModel(model)
+  }
+
+  function scheduleLayout() {
+    if (destroyed || resizeRaf) return
+    resizeRaf = window.requestAnimationFrame(() => {
+      resizeRaf = 0
+      applyLayout()
+    })
+  }
+
+  function watchDpr() {
+    if (dprMedia || typeof window.matchMedia !== 'function') return
+    try {
+      dprMedia = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+      dprHandler = () => {
+        if (dprMedia && dprHandler) dprMedia.removeEventListener('change', dprHandler)
+        dprMedia = null
+        dprHandler = null
+        scheduleLayout()
+        watchDpr()
+      }
+      dprMedia.addEventListener('change', dprHandler)
+    } catch {
+      dprMedia = null
+      dprHandler = null
+    }
+  }
+
+  function applyFocus() {
+    focusRaf = 0
+    if (!model || destroyed) return
+    if (container.classList.contains('is-hidden')) return
+    if (typeof model.focus !== 'function') return
+    const rect = canvas.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    try {
+      model.focus(pointerX - rect.left, pointerY - rect.top)
+    } catch {
+      // 个别模型没有焦点控制器时忽略
+    }
+  }
+
+  function onPointerMove(ev: PointerEvent) {
+    if (ev.pointerType && ev.pointerType !== 'mouse') return
+    pointerX = ev.clientX
+    pointerY = ev.clientY
+    if (!focusRaf) focusRaf = window.requestAnimationFrame(applyFocus)
+  }
+
+  function ensureApp(): PixiApplicationLike {
+    if (app) return app
+    const PIXI = live2dGlobals().PIXI
+    if (!PIXI) throw new Error('Live2D runtime unavailable')
+    const { width, height } = canvasCssSize()
+    const dpr = currentDpr()
+    const instance = new PIXI.Application({
+      view: canvas,
+      transparent: true,
+      autoStart: true,
+      width,
+      height,
+      resolution: dpr,
+      autoDensity: false,
+    })
+    try {
+      if (instance.renderer) {
+        instance.renderer.resolution = dpr
+        instance.renderer.resize?.(width, height)
+      }
+    } catch {
+      // Application 初始化尺寸失败时后续 resize 会再修正
+    }
+    app = instance
+    return instance
+  }
+
+  function applyOutfitPreset(target: Live2DModelLike, profile: ModelProfile, outfitIndex: number) {
+    const preset = profile.outfits[outfitIndex]
+    if (!preset) return
+    setCoreParameters(target.internalModel?.coreModel, preset.params)
+  }
+
+  function applyModelSetup(target: Live2DModelLike, profile: ModelProfile, modelKey: string) {
+    const core = target.internalModel?.coreModel
+    if (profile.id === 'deepseek') {
+      hidePart(core, 'Part46')
+    }
+    if (profile.outfits.length) {
+      activeOutfitIndex = readOutfitIndex(modelKey, profile.outfits.length)
+      applyOutfitPreset(target, profile, activeOutfitIndex)
+    } else {
+      activeOutfitIndex = 0
+    }
+  }
+
   function hide() {
     container.classList.add('is-hidden')
     dialog.classList.remove('active')
@@ -270,24 +777,70 @@ export function mountLive2D(models: string[]): Live2dController {
     }
   }
 
-  function bindCanvasClick() {
-    canvas.onclick = () => {
-      if (!model) return
-      const expressions = model.internalModel?.settings?.expressions ?? []
-      if (!expressions.length) {
-        render(['你好呀～', '今天也要开心呀～'])
-        return
-      }
-      expressionIndex = (expressionIndex + 1) % expressions.length
-      const name = expressions[expressionIndex]?.Name || ''
-      if (!name) return
-      try {
-        model.expression?.(name)
-      } catch {
-        // 表情数据异常时仍保留提示，不让点击冒错
-      }
-      render('表情：' + name)
+  function cycleFaceExpression() {
+    if (!model || !currentProfile) return
+    const list = currentProfile.faceExpressions
+    if (!list || !list.length) return
+    expressionIndex = (expressionIndex + 1) % list.length
+    const item = list[expressionIndex]
+    const core = model.internalModel?.coreModel
+    if (core) {
+      const reset: Record<string, number> = {}
+      for (const id of DEEPSEEK_FACE_PARAMS) reset[id] = 0
+      setCoreParameters(core, reset)
+      setCoreParameters(core, item.params)
     }
+    render('表情：' + item.name)
+  }
+
+  function playWhaleMotion() {
+    if (!model || !currentProfile?.motionGroup || !currentProfile.motionNames?.length) return
+    const names = currentProfile.motionNames
+    expressionIndex = (expressionIndex + 1) % names.length
+    const motionIndex = expressionIndex
+    const core = model.internalModel?.coreModel
+    setCoreParameters(core, WHALE_GESTURE_DEFAULTS)
+    try {
+      model.internalModel?.motionManager?.stopAllMotions?.()
+    } catch {
+      // 停旧动作失败不影响播放新动作
+    }
+    try {
+      model.motion?.(currentProfile.motionGroup, motionIndex)
+    } catch {
+      // 动作数据异常时仍保留提示
+    }
+    render('动作：' + names[motionIndex])
+  }
+
+  function bindCanvasClick() {
+    canvas.addEventListener('click', onCanvasClick)
+  }
+
+  function onCanvasClick() {
+    if (!model || !currentProfile) return
+    if (currentProfile.faceExpressions?.length) {
+      cycleFaceExpression()
+      return
+    }
+    if (currentProfile.motionGroup && currentProfile.motionNames?.length) {
+      playWhaleMotion()
+      return
+    }
+    const expressions = model.internalModel?.settings?.expressions ?? []
+    if (!expressions.length) {
+      render(['你好呀～', '今天也要开心呀～'])
+      return
+    }
+    expressionIndex = (expressionIndex + 1) % expressions.length
+    const name = expressions[expressionIndex]?.Name || ''
+    if (!name) return
+    try {
+      model.expression?.(name)
+    } catch {
+      // 表情数据异常时仍保留提示，不让点击冒错
+    }
+    render('表情：' + name)
   }
 
   async function loadModel(target: number, greet: boolean): Promise<boolean> {
@@ -300,9 +853,7 @@ export function mountLive2D(models: string[]): Live2dController {
       const PIXI = w.PIXI
       const Live2DModel = PIXI?.live2d?.Live2DModel
       if (!PIXI || !Live2DModel) throw new Error('Live2D runtime unavailable')
-      if (!app) {
-        app = new PIXI.Application({ view: canvas, transparent: true, autoStart: true })
-      }
+      const currentApp = ensureApp()
       const next = await Live2DModel.from(urls[target], { autoInteract: false })
       if (destroyed || seq !== loadSeq) {
         try {
@@ -315,7 +866,7 @@ export function mountLive2D(models: string[]): Live2dController {
       const previous = model
       if (previous) {
         try {
-          app.stage.removeChild(previous)
+          currentApp.stage.removeChild(previous)
         } catch {
           // 已在舞台外就不重复移除
         }
@@ -325,17 +876,15 @@ export function mountLive2D(models: string[]): Live2dController {
           // 释放旧模型失败不影响新模型
         }
       }
-      app.stage.addChild(next)
-      const verticalFactor = canvas.height / next.height
-      next.scale.set(verticalFactor)
-      canvas.width = next.width
-      canvas.height = next.height
-      next.x = 0
+      currentApp.stage.addChild(next)
       model = next
       controller.model = next
+      currentModelKey = modelStorageKey(urls[target])
+      currentProfile = resolveProfile(urls[target], next)
+      applyModelSetup(next, currentProfile, currentModelKey)
       expressionIndex = -1
+      fitModel(next)
       container.classList.add('pio-ready')
-      bindCanvasClick()
       if (greet) render(greeting())
       return true
     } catch {
@@ -356,17 +905,42 @@ export function mountLive2D(models: string[]): Live2dController {
       } catch {
         // 同上
       }
+      scheduleLayout()
       return
     }
     void loadModel(index, true)
   }
 
   function switchModel() {
-    if (urls.length < 2 || destroyed) return
-    index = (index + 1) % urls.length
-    void loadModel(index, false).then((ok) => {
-      if (ok) render('换好啦～')
+    if (destroyed) return
+    if (urls.length < 2) {
+      render('当前只有一个角色，没法换哦～')
+      return
+    }
+    const nextIndex = (index + 1) % urls.length
+    void loadModel(nextIndex, false).then((ok) => {
+      if (!ok || destroyed) return
+      index = nextIndex
+      writeModelIndex(index)
+      render('换好了：' + (currentProfile?.displayName || '新角色'))
     })
+  }
+
+  function switchOutfit() {
+    if (destroyed) return
+    if (!model || !currentProfile) {
+      render('角色还在加载中，请稍等一下～')
+      return
+    }
+    const profile = currentProfile
+    if (!profile.outfits.length) {
+      render('这个角色没有可换的衣服～')
+      return
+    }
+    activeOutfitIndex = (activeOutfitIndex + 1) % profile.outfits.length
+    applyOutfitPreset(model, profile, activeOutfitIndex)
+    writeOutfitIndex(currentModelKey, activeOutfitIndex)
+    render('换装：' + profile.outfits[activeOutfitIndex].name)
   }
 
   function destroy() {
@@ -374,6 +948,16 @@ export function mountLive2D(models: string[]): Live2dController {
     destroyed = true
     loadSeq++
     if (dialogTimer) window.clearTimeout(dialogTimer)
+    if (resizeRaf) window.cancelAnimationFrame(resizeRaf)
+    if (focusRaf) window.cancelAnimationFrame(focusRaf)
+    resizeObserver?.disconnect()
+    resizeObserver = null
+    window.removeEventListener('resize', scheduleLayout)
+    if (dprMedia && dprHandler) dprMedia.removeEventListener('change', dprHandler)
+    dprMedia = null
+    dprHandler = null
+    if (pointerEnabled) window.removeEventListener('pointermove', onPointerMove)
+    canvas.removeEventListener('click', onCanvasClick)
     if (app) {
       try {
         app.destroy?.(true, { children: true, texture: true, baseTexture: true })
@@ -393,6 +977,7 @@ export function mountLive2D(models: string[]): Live2dController {
     hide,
     show,
     switchModel,
+    switchOutfit,
     destroy,
     get ready() {
       return !!model
@@ -409,16 +994,30 @@ export function mountLive2D(models: string[]): Live2dController {
   })
   action.appendChild(homeButton)
 
-  if (urls.length > 1) {
-    const skinButton = makeButton(
-      'pio-skin',
-      '换一个看板娘',
-      '<path d="M20 12a8 8 0 0 1-13.7 5.7L4 15"/><path d="M4 12a8 8 0 0 1 13.7-5.7L20 9"/><path d="M4 20v-5h5"/><path d="M20 4v5h-5"/>',
-    )
-    skinButton.addEventListener('click', switchModel)
-    skinButton.addEventListener('mouseenter', () => render('换一个看板娘？'))
-    action.appendChild(skinButton)
-  }
+  const outfitButton = makeButton(
+    'pio-outfit',
+    '换衣服',
+    '<path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/>',
+  )
+  outfitButton.addEventListener('click', switchOutfit)
+  outfitButton.addEventListener('mouseenter', () => {
+    if (destroyed || !currentProfile) return
+    if (!currentProfile.outfits.length) render('当前角色没有可换的衣服～')
+    else render('衣服：' + currentProfile.outfits[activeOutfitIndex]?.name)
+  })
+  action.appendChild(outfitButton)
+
+  const skinButton = makeButton(
+    'pio-skin',
+    '换角色',
+    '<path d="M20 12a8 8 0 0 1-13.7 5.7L4 15"/><path d="M4 12a8 8 0 0 1 13.7-5.7L20 9"/><path d="M4 20v-5h5"/><path d="M20 4v5h-5"/>',
+  )
+  skinButton.addEventListener('click', switchModel)
+  skinButton.addEventListener('mouseenter', () => {
+    if (destroyed) return
+    render(urls.length > 1 ? '换角色' : '只有一个角色哦～')
+  })
+  action.appendChild(skinButton)
 
   const closeButton = makeButton(
     'pio-close',
@@ -429,11 +1028,27 @@ export function mountLive2D(models: string[]): Live2dController {
   action.appendChild(closeButton)
 
   showButton.addEventListener('click', show)
+  bindCanvasClick()
 
   const saved = readPosterGirl()
   const startHidden = saved === '0' || (saved !== '1' && isMobileViewport())
   container.classList.toggle('is-hidden', startHidden)
   document.body.appendChild(container)
+
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(scheduleLayout)
+    resizeObserver.observe(canvas)
+  }
+  window.addEventListener('resize', scheduleLayout, { passive: true })
+  watchDpr()
+  if (
+    !isMobileViewport() &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(hover: hover) and (pointer: fine)').matches
+  ) {
+    pointerEnabled = true
+    window.addEventListener('pointermove', onPointerMove, { passive: true })
+  }
 
   if (!startHidden) void loadModel(index, true)
 

@@ -16,6 +16,7 @@ import { toast } from '@/lib/toast'
 import {
   assetDisplayUrl,
   assetUrl,
+  DEFAULT_LIVE2D_MODEL,
   linkUrl,
   live2dModelUrls,
   refreshSiteConfig,
@@ -710,15 +711,20 @@ onMounted(load)
             placeholder="/deco/DeepSeek/大肥鱼.model3.json"
           ></textarea>
           <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            留空默认加载内置 DeepSeek 模型（<code>/deco/DeepSeek/大肥鱼.model3.json</code>）；支持站内根路径或完整
-            http(s) 地址，填多个时点模型旁的换肤按钮可以轮流切换。仓库 <code>public/</code> 下的模型（含不进入构建产物的
-            <code>public/deco/DeepSeek</code>）会自动映射到当前构建固定 commit 的 CDN，旧版看板娘模型地址会被自动过滤。
+            留空默认加载内置 DeepSeek 与小鲸鱼（Whale）两个模型；只保留默认 DeepSeek 地址时也会自动补上 Whale。支持站内根路径或完整
+            http(s) 地址，填多个时点模型旁的换角色按钮可以轮流切换。仓库 <code>public/</code> 下的模型（含不进入构建产物的
+            <code>public/deco/DeepSeek</code>、<code>public/deco/Whale</code>）会自动映射到当前构建固定 commit 的 CDN，旧版看板娘模型地址会被自动过滤。
           </p>
           <div v-if="modelPreview.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="(u, i) in modelPreview" :key="i" class="chip" :title="u">
               {{ u.replace(/^https?:\/\//, '').slice(0, 42) }}
             </span>
-            <span v-if="modelPreview.length < 2" class="chip">只配了 1 个，换肤按钮不会出现</span>
+            <span v-if="modelPreview.length === 1 && modelPreview[0] === DEFAULT_LIVE2D_MODEL" class="chip">
+              会自动补上内置 Whale，可切换双角色
+            </span>
+            <span v-else-if="modelPreview.length < 2" class="chip">
+              只配了 1 个自定义模型，换角色按钮会提示仅一个角色
+            </span>
           </div>
         </div>
       </section>
