@@ -870,8 +870,8 @@ onMounted(load)
       <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">播放去广告</h3>
         <p class="mb-3 text-[12.5px] leading-relaxed text-faint">
-          内置规则已经在用：丢掉地址含广告关键字的分段，以及夹在断点之间、目录与正片不同且总时长不超过 90
-          秒的短块。填了这里就以你的代码为准，内置规则不再介入。
+          内置规则已经在用：丢掉地址含广告关键字（sponsor、/ad/、/ads/、advert、advertisement、/adjump、redtraffic）的分段，
+          并跳过 #EXT-X-DISCONTINUITY。填了这里就以你的代码为准，内置规则不再介入。
         </p>
 
         <div class="field">
