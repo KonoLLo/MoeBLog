@@ -314,6 +314,56 @@ function live2dGlobals(): Live2DGlobals {
 
 const CDN_SCRIPT_TIMEOUT_MS = 4000
 const FALLBACK_SCRIPT_TIMEOUT_MS = 8000
+const MODEL_LOAD_TIMEOUT_MS = 12000
+
+type Live2DModelFactory = {
+  from: (url: string, options?: Record<string, unknown>) => Promise<Live2DModelLike>
+}
+
+function loadModelWithTimeout(
+  api: Live2DModelFactory,
+  url: string,
+  timeoutMs: number,
+): Promise<Live2DModelLike> {
+  return new Promise<Live2DModelLike>((resolve, reject) => {
+    let settled = false
+    const timer = window.setTimeout(() => {
+      if (settled) return
+      settled = true
+      reject(new Error('Live2D model load timeout'))
+    }, timeoutMs)
+    let request: Promise<Live2DModelLike>
+    try {
+      request = api.from(url, { autoInteract: false })
+    } catch (err) {
+      window.clearTimeout(timer)
+      settled = true
+      reject(err)
+      return
+    }
+    request.then(
+      (loaded) => {
+        if (settled) {
+          try {
+            loaded.destroy?.()
+          } catch {
+            // 超时后晚到的模型直接释放
+          }
+          return
+        }
+        settled = true
+        window.clearTimeout(timer)
+        resolve(loaded)
+      },
+      (err) => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
+}
 
 function loadScriptOnce(url: string, ready: () => boolean, timeoutMs: number): Promise<void> {
   if (ready()) return Promise.resolve()
@@ -885,7 +935,7 @@ export function mountLive2D(models: string[]): Live2dController {
       for (const candidate of modelLoadUrls(urls[target])) {
         if (destroyed || seq !== loadSeq) return false
         try {
-          const loaded = await Live2DModel.from(candidate, { autoInteract: false })
+          const loaded = await loadModelWithTimeout(Live2DModel, candidate, MODEL_LOAD_TIMEOUT_MS)
           if (destroyed || seq !== loadSeq) {
             try {
               loaded.destroy?.()
