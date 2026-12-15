@@ -14,6 +14,7 @@ interface Post {
   slug: string
   title: string
   content: string
+  excerpt: string | null
   aiSummary: string | null
   category: string | null
   tags: string[]
@@ -237,6 +238,8 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
 
           <h1>{{ article.title }}</h1>
 
+          <p v-if="article.excerpt" class="a-desc">{{ article.excerpt }}</p>
+
           <div class="a-meta">
             <span><Calendar class="size-3.5" />{{ fmtDate(article.createdAt) }}</span>
             <span><Eye class="size-3.5" />{{ article.views }} 次浏览</span>
@@ -416,6 +419,13 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
 }
 .crumb a:hover {
   color: var(--color-primary);
+}
+.a-desc {
+  max-width: 760px;
+  margin-top: 12px;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--color-text-muted);
 }
 .a-meta {
   display: flex;

@@ -28,6 +28,7 @@ const tagsText = ref('')
 const slug = ref('')
 const pinned = ref(false)
 const cover = ref('')
+const excerpt = ref('')
 const content = ref('')
 /** 编辑器内部的原生 textarea，AI 取选区要用 */
 function activeTextarea(): HTMLTextAreaElement | null {
@@ -97,6 +98,7 @@ async function save(status: 'draft' | 'published') {
     slug: slug.value.trim(),
     pinned: pinned.value,
     cover: cover.value.trim(),
+    excerpt: excerpt.value.trim(),
     status,
   }
   try {
@@ -143,6 +145,7 @@ onMounted(() => {
     slug.value = p.slug || ''
     pinned.value = !!p.pinned
     cover.value = p.cover || ''
+    excerpt.value = p.excerpt || ''
     content.value = p.content || ''
   }
 })
@@ -217,7 +220,18 @@ onMounted(() => {
         </div>
       </div>
 
-      <p class="mt-2 text-[12px] text-faint">封面留空时，列表页自动用正文里的第一张图。</p>
+      <div class="field mt-3 !mb-0">
+        <label>简介（可空，{{ excerpt.length }}/300）</label>
+        <textarea
+          v-model="excerpt"
+          class="inp !h-auto min-h-[72px] resize-y !rounded-[var(--radius-input)] py-2.5 leading-relaxed"
+          maxlength="300"
+          rows="2"
+          placeholder="留空时自动从正文生成，用于首页、文章列表、详情页与 RSS 摘要"
+        ></textarea>
+      </div>
+
+      <p class="mt-2 text-[12px] text-faint">简介留空时，会自动从正文截取一段作为摘要；封面留空时，列表页自动用正文里的第一张图。</p>
     </section>
 
     <div class="wp-body">
