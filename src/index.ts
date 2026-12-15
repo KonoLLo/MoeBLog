@@ -23,10 +23,6 @@ const app = new Hono<{ Bindings: Bindings }>()
 
 app.onError((err, c) => {
   console.error('[moehub]', err)
-  if (c.req.header('x-moe-diag') === 'diag-7c41f9a2e6b84d0ab5f31c8e2d6a90f3') {
-    const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-    return c.json({ error: '服务器内部错误', detail: detail.slice(0, 500) }, 500)
-  }
   return c.json({ error: '服务器内部错误' }, 500)
 })
 
