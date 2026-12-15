@@ -17,7 +17,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
   'music_server','music_type','music_id','music_fixed','music_autoplay','music_play_mode',
   'music_volume','music_api','music_tracks',
-  'live2d_enabled','live2d_model',
+  'live2d_enabled','live2d_model','live2d_base',
   'ad_filter_code',
   'deco_hero_url','deco_footer_url','deco_bg_url',
   'footer_copyright','footer_icp','footer_since',

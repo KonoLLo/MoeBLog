@@ -18,6 +18,7 @@ import {
   assetUrl,
   linkUrl,
   live2dModelUrls,
+  normalizeLive2dBase,
   refreshSiteConfig,
   siteDark,
   siteFlag,
@@ -171,6 +172,7 @@ const ALL = [
   ...BLOG_FIELDS,
   ...RSS_FIELDS,
   ...TAVERN_FIELDS,
+  { key: 'live2d_base' },
   ...HERO_FIELDS,
   { key: 'hero_carousel_seconds' },
   ...VERIFY_FIELDS,
@@ -222,7 +224,9 @@ const coverPreview = computed(() =>
 
 /** 和前台同一套口径：http(s) 或站内根路径，最多 8 个 */
 const modelPreview = computed(() => live2dModelUrls(modelText.value))
-const live2dBaseMissing = !/^(https?:\/\/|\/(?!\/))/.test((import.meta.env.VITE_LIVE2D_BASE ?? '').trim())
+const buildLive2dBase = normalizeLive2dBase(import.meta.env.VITE_LIVE2D_BASE)
+const live2dBase = computed(() => normalizeLive2dBase(form.live2d_base) || buildLive2dBase)
+const live2dBaseMissing = computed(() => !loading.value && !live2dBase.value)
 
 /** 装饰插画的预览只在填了合法地址时挂 src，空串会让浏览器去请求一次当前页 */
 function hasAsset(v: string) {
@@ -234,6 +238,7 @@ function collectValues(): Record<string, string> {
   for (const f of ALL) values[f.key] = form[f.key] ?? ''
   values.live2d_enabled = String(live2d.value)
   values.live2d_model = modelPreview.value.join('\n')
+  values.live2d_base = normalizeLive2dBase(form.live2d_base)
   values.status_enable = String(statusOn.value)
   values.status_current = statusCur.value
   // 头图只认 http(s) 地址，其余当没填
@@ -292,6 +297,12 @@ function validateTavern(): string {
   return ''
 }
 
+function validateLive2dBase(): string {
+  const raw = (form.live2d_base || '').trim()
+  if (!raw) return ''
+  return normalizeLive2dBase(raw) ? '' : '看板娘脚本目录需为 http(s) 地址或以 / 开头的站内路径'
+}
+
 function validateNav(): string {
   let count = 0
   for (const item of navItems.value) {
@@ -344,6 +355,8 @@ async function save() {
   if (navErr) return toast(navErr, 'err')
   const tavernErr = validateTavern()
   if (tavernErr) return toast(tavernErr, 'err')
+  const live2dBaseErr = validateLive2dBase()
+  if (live2dBaseErr) return toast(live2dBaseErr, 'err')
   saving.value = true
   const urls = coverPreview.value
   const models = modelPreview.value.join('\n')
@@ -362,6 +375,7 @@ async function save() {
     await put('/api/blog/admin/config', { values: changed })
     coverText.value = urls.join('\n')
     modelText.value = models
+    form.live2d_base = values.live2d_base
     snapshot = { ...snapshot, ...values }
     void refreshSiteConfig()
     toast('已保存，刷新页面就能看到', 'ok')
@@ -693,12 +707,28 @@ onMounted(load)
           <button class="sw" :class="{ on: live2d }" @click="live2d = !live2d"><i></i></button>
         </div>
         <p class="mt-2 text-[12px] leading-relaxed text-faint">
-          关掉后前台不再加载 Live2D 的脚本和模型，移动端建议关。需在构建时配置
-          <code>VITE_LIVE2D_BASE</code> 指向看板娘脚本目录，未配置时不会加载看板娘。
+          关掉后前台不再加载 Live2D 的脚本和模型，移动端建议关。看板娘脚本目录可在下方填写，保存后无需重新构建；
+          也可在构建时配置 <code>VITE_LIVE2D_BASE</code>，两处都未配置时不会加载看板娘。
         </p>
         <p v-if="live2dBaseMissing" class="mt-2 text-[12px] leading-relaxed text-err">
-          当前构建未配置 <code>VITE_LIVE2D_BASE</code>，前台不会加载看板娘脚本；请在部署环境变量里填好看板娘脚本目录后重新构建。
+          当前未配置看板娘脚本目录，前台不会加载看板娘脚本；请在下方「看板娘脚本目录」填写，或设置构建环境变量
+          <code>VITE_LIVE2D_BASE</code> 后重新构建。
         </p>
+
+        <div class="field mt-4">
+          <label>看板娘脚本目录</label>
+          <input
+            v-model="form.live2d_base"
+            class="inp"
+            placeholder="https://你的存储/live2d/ 或 /live2d/"
+            maxlength="500"
+          />
+          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+            需包含 <code>pio.css</code>、<code>TweenLite.js</code>、<code>live2dcubismcore.min.js</code>、
+            <code>pixi.min.js</code>、<code>cubism4.min.js</code>、<code>pio.js</code>、<code>pio_sdk4.js</code>、
+            <code>load.js</code>；支持完整 http(s) 地址或站内根路径（以 / 开头、以 / 结尾），保存后刷新前台生效。
+          </p>
+        </div>
 
         <div v-if="live2d" class="field mt-4">
           <label>看板娘模型，一行一个 model3.json 地址</label>

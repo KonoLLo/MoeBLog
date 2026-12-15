@@ -16,7 +16,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-vue-next'
-import { api } from '@/lib/api'
+import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { prefs } from '@/lib/prefs'
 import { toast } from '@/lib/toast'
 
@@ -162,7 +162,7 @@ function parseTracks(raw?: string): Song[] {
     .filter((x) => ok(x.url))
 }
 
-async function fetchPlaylist(cfg: Record<string, string>) {
+async function fetchPlaylist(cfg: SiteConfig) {
   const tpl = cfg.music_api || DEFAULT_API
   const url = tpl
     .replace(':server', encodeURIComponent(cfg.music_server || 'netease'))
@@ -423,9 +423,9 @@ onMounted(() => {
 })
 
 async function start() {
-  let cfg: Record<string, string> = {}
+  let cfg: SiteConfig = {}
   try {
-    cfg = await api<Record<string, string>>('/api/site-config')
+    cfg = await loadSiteConfig()
   } catch {
     errText.value = '音乐配置加载失败'
     return

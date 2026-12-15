@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { live2dModelDisplayUrls, loadSiteConfig } from '@/lib/siteConfig'
+import { live2dModelDisplayUrls, loadSiteConfig, normalizeLive2dBase } from '@/lib/siteConfig'
+import { waitForTavernPreload } from '@/lib/postLoad'
 
 /**
  * 看板娘（pio）的按需加载。
  * 依赖顺序是写死的：补间 → cubism 核 → pixi → cubism4 → 皮肤 → 适配层 → 初始化脚本，
  * 乱序会让 Paul_Pio 拿不到构造函数，所以逐个 await 而不是并行注入。
  */
-const rawBase = (import.meta.env.VITE_LIVE2D_BASE ?? '').trim()
-const BASE = /^(https?:\/\/|\/(?!\/))/.test(rawBase) ? rawBase.replace(/\/?$/, '/') : ''
+const BUILD_BASE = normalizeLive2dBase(import.meta.env.VITE_LIVE2D_BASE)
 const ASSETS: { kind: 'css' | 'js'; file: string }[] = [
   { kind: 'css', file: 'pio.css' },
   { kind: 'js', file: 'TweenLite.js' },
@@ -34,9 +34,9 @@ interface Live2DModelLike {
 /** 单页应用切路由不会重新执行 index.html，这里保证整站只注入一次 */
 let booted = false
 
-function inject(a: { kind: 'css' | 'js'; file: string }) {
+function inject(a: { kind: 'css' | 'js'; file: string }, base: string) {
   return new Promise<void>((resolve, reject) => {
-    const url = BASE + a.file
+    const url = base + a.file
     if (a.kind === 'css') {
       const el = document.createElement('link')
       el.rel = 'stylesheet'
@@ -58,17 +58,22 @@ const route = useRoute()
 const router = useRouter()
 
 onMounted(async () => {
-  if (booted || !BASE) return
+  if (booted) return
   await router.isReady()
   // 酒馆和后台不显示看板娘，别让脚本链和 WebGL 抢 iframe/工作区的资源
   if (route.meta.shell === 'workspace' || route.meta.chrome === false) return
   const cfg = await loadSiteConfig()
   // 读不到配置时 cfg 是空对象，按「默认开」处理；只有显式 false 才不加载
   if (cfg.live2d_enabled === 'false') return
+  // 后台运行时配置优先（存 D1），未配置时回退构建变量
+  const base = normalizeLive2dBase(cfg.live2d_base) || BUILD_BASE
+  if (!base) return
+  await waitForTavernPreload()
+  if (booted) return
   booted = true
 
   try {
-    for (const a of ASSETS) await inject(a)
+    for (const a of ASSETS) await inject(a, base)
   } catch {
     // CDN 不通就别把后续脚本链下去，页面其余部分不受影响
     return

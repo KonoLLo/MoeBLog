@@ -11,6 +11,18 @@ export function normalizeAssetCdnBase(raw?: string | null): string {
   return s.replace(/\/+$/, '') + '/'
 }
 
+/**
+ * 把 jsDelivr 风格基址（`.../gh/<owner>/<repo>@<ref>/`）固定到指定 commit/tag。
+ * 实测 cdn.jsdmirror.cn 忽略查询串并按 4h 缓存 @main，只有换 ref 路径才能绕过旧缓存；
+ * 不是这种路径的 CDN 基址保持原样。
+ */
+export function pinAssetCdnBase(raw?: string | null, ref?: string | null): string {
+  const s = normalizeAssetCdnBase(raw)
+  const r = (ref ?? '').trim()
+  if (!s || !/^[A-Za-z0-9._-]{1,64}$/.test(r)) return s
+  return s.replace(/\/gh\/([^/]+)\/([^/@]+)@[^/]+\//i, (_, owner: string, repo: string) => `/gh/${owner}/${repo}@${r}/`)
+}
+
 export function mapRepoPublicAssetUrl(
   value: string,
   cdnBase: string,

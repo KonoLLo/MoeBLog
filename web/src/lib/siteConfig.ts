@@ -28,9 +28,19 @@ export interface SiteConfig {
   hitokoto_api?: string
   hitokoto_fallback_text?: string
   hitokoto_fallback_source?: string
+  music_server?: string
+  music_type?: string
+  music_id?: string
+  music_fixed?: string
+  music_autoplay?: string
+  music_play_mode?: string
+  music_volume?: string
+  music_api?: string
+  music_tracks?: string
   /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空用 load.js 内置的 Diana / Ava */
   live2d_model?: string
   live2d_enabled?: string
+  live2d_base?: string
   /**
    * 后台自定义 HLS 去广告规则：一段 JS，约定定义 `function run(m3u8) { return 改后的字符串 }`。
    * 空串用内置规则；执行报错或返回值不像播放列表也退回内置规则。
@@ -180,6 +190,30 @@ export function live2dModelUrls(raw?: string): string[] {
     .map(live2dModelUrl)
     .filter(Boolean)
     .slice(0, 8)
+}
+
+/** Live2D 脚本目录：http(s) 或站内根路径，统一补尾斜杠；拒绝伪协议、凭据与查询参数。 */
+export function normalizeLive2dBase(v?: string | null): string {
+  const s = (v || '').trim()
+  if (!s || /[\s"'<>`\\]/.test(s) || /[?#]/.test(s)) return ''
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s)
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+      if (u.username || u.password) return ''
+      return s.replace(/\/+$/, '') + '/'
+    } catch {
+      return ''
+    }
+  }
+  if (!s.startsWith('/') || s.startsWith('//')) return ''
+  try {
+    const u = new URL(s, 'http://local.invalid')
+    if (u.origin !== 'http://local.invalid') return ''
+    return s.replace(/\/+$/, '') + '/'
+  } catch {
+    return ''
+  }
 }
 
 /** 展示用地址：校验后再把仓库 public/ 文件映射到 CDN，后台保存仍保留用户填写的原路径 */

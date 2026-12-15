@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { prefs } from '@/lib/prefs'
 import { publicAssetUrl } from '@/lib/assets'
+import { waitForTavernPreload } from '@/lib/postLoad'
 import { SITE_DEFAULTS, assetDisplayUrl, isInternalLink, linkUrl, siteNumber, useSiteConfig } from '@/lib/siteConfig'
 
 const props = defineProps<{ mode: 'full' | 'slim' }>()
@@ -31,9 +32,26 @@ function ctaProps(item: { text: string; url: string }) {
 }
 
 const covers = ref<string[]>([])
+const loaded = ref<boolean[]>([])
 const cur = ref(0)
 const ready = ref(false)
 let timer: number | undefined
+let unmounted = false
+let nextCoverToken = 0
+
+function ensureCover(index: number) {
+  if (index < 0 || index >= covers.value.length || loaded.value[index]) return
+  loaded.value[index] = true
+}
+
+function scheduleNextCover() {
+  const token = ++nextCoverToken
+  void waitForTavernPreload().then(() => {
+    if (unmounted || token !== nextCoverToken) return
+    if (!prefs.carousel || covers.value.length <= 1) return
+    ensureCover((cur.value + 1) % covers.value.length)
+  })
+}
 
 /** 全屏壁纸：头图铺满视口并固定在底下，内容浮在它上面 */
 const fullscreen = computed(() => prefs.wallpaper === 'full' || prefs.wallpaper === 'transparent')
@@ -90,7 +108,12 @@ async function loadCovers() {
     const res = await fetch('/api/cover-list')
     if (!res.ok) return
     const data = await res.json()
-    covers.value = (data.urls || []).slice(0, 12).map(publicAssetUrl)
+    const urls = (data.urls || []).slice(0, 12).map(publicAssetUrl)
+    covers.value = urls
+    loaded.value = urls.map(() => false)
+    cur.value = 0
+    ensureCover(0)
+    scheduleNextCover()
   } catch {
     /* 没有配图就用默认渐变底 */
   } finally {
@@ -115,7 +138,20 @@ function startTimer() {
 
 watch(carouselSec, startTimer)
 
+watch(cur, (index) => {
+  ensureCover(index)
+  scheduleNextCover()
+})
+
+watch(
+  () => prefs.carousel,
+  (on) => {
+    if (on) scheduleNextCover()
+  },
+)
+
 onBeforeUnmount(() => {
+  unmounted = true
   clearInterval(timer)
   stopWave()
   document.removeEventListener('visibilitychange', onVisibility)
@@ -132,15 +168,17 @@ onBeforeUnmount(() => {
   >
     <!-- 底图：配了轮播图就用图，否则是粉蓝渐变 -->
     <div class="absolute inset-0 overflow-hidden">
-      <img
-        v-for="(u, i) in covers"
-        :key="u"
-        :src="u"
-        alt=""
-        referrerpolicy="no-referrer"
-        class="absolute inset-0 h-full w-full object-cover object-[50%_8%] transition-opacity duration-1000 ease-out"
-        :class="i === cur ? 'opacity-100' : 'opacity-0'"
-      />
+      <template v-for="(u, i) in covers" :key="u">
+        <img
+          v-if="loaded[i]"
+          :src="u"
+          alt=""
+          referrerpolicy="no-referrer"
+          :fetchpriority="i === cur ? 'high' : 'low'"
+          class="absolute inset-0 h-full w-full object-cover object-[50%_8%] transition-opacity duration-1000 ease-out"
+          :class="i === cur ? 'opacity-100' : 'opacity-0'"
+        />
+      </template>
       <div v-if="ready && !covers.length" class="hero-default absolute inset-0"></div>
     </div>
 

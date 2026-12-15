@@ -1,7 +1,9 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized, type RouteRecordRaw } from 'vue-router'
 import { watch } from 'vue'
-import { SITE_DEFAULTS, assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
-import { isTavernConfigured } from '@/lib/tavern'
+import { SITE_DEFAULTS, assetDisplayUrl, loadSiteConfig, useSiteConfig } from '@/lib/siteConfig'
+import { isTavernConfigured, warmTavernOrigin } from '@/lib/tavern'
+import { preloadAstralAssets } from '@/lib/astralAssets'
+import { markTavernPreloadDone, whenPageLoaded } from '@/lib/postLoad'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -225,29 +227,91 @@ watch(siteConfig, () => {
  * 表现就是「点了半天才进页面」。鼠标搭上导航项就先把 chunk 取回来，
  * 点击时已经在内存里了。
  */
-const preloading = new Set<string>()
+const preloading = new Map<string, Promise<void>>()
 
-export function preloadRoute(path: string) {
-  if (preloading.has(path)) return
+export function preloadRoute(path: string): Promise<void> {
+  const existing = preloading.get(path)
+  if (existing) return existing
   const rec = routes.find((r) => r.path === path)
   const loader = typeof rec?.component === 'function' ? (rec.component as () => Promise<unknown>) : null
-  if (!loader) return
-  preloading.add(path)
-  // 预取失败不算事，点击时路由自己会再试一次
-  loader().catch(() => preloading.delete(path))
+  if (!loader) return Promise.resolve()
+  const task = loader()
+    .then(() => undefined)
+    .catch(() => {
+      // 预取失败不算事，点击时路由自己会再试一次
+      preloading.delete(path)
+    })
+  preloading.set(path, task)
+  return task
 }
 
-/** 首屏画完之后闲时补齐其余页面；手机只预取酒馆小 chunk，避免几十个请求和 iframe 抢带宽 */
-export function preloadIdle() {
-  if (window.location.pathname.startsWith('/tavern') || window.location.pathname.startsWith('/admin')) return
-  const run = () => {
-    const current = router.currentRoute.value
-    if (current.meta.shell === 'workspace' || current.meta.chrome === false) return
-    const fine = window.matchMedia('(hover: hover) and (pointer: fine)').matches
-    const usable = routes.filter((r) => r.name !== 'tavern' || isTavernConfigured())
-    const list = fine ? usable : usable.filter((r) => r.name === 'tavern')
-    list.forEach((r) => r.path && preloadRoute(r.path))
+function scheduleIdle(fn: () => void, timeout = 1500) {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout })
+  else setTimeout(fn, 150)
+}
+
+function withTimeout(task: Promise<unknown>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, ms)
+  })
+  return Promise.race([task.then(() => undefined, () => undefined), limit]).finally(() => {
+    if (timer) clearTimeout(timer)
+  })
+}
+
+function preloadRemainingRoutes() {
+  if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return
+  const current = router.currentRoute.value
+  const list = routes.filter((r) => r.path && r.name !== 'tavern' && r.path !== current.path)
+  let index = 0
+  const next = () => {
+    if (index >= list.length) return
+    const batch = list.slice(index, index + 3)
+    index += batch.length
+    batch.forEach((r) => void preloadRoute(r.path))
+    if (index < list.length) scheduleIdle(next)
   }
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 4000 })
-  else setTimeout(run, 2500)
+  scheduleIdle(next)
+}
+
+async function runPostLoad() {
+  const current = router.currentRoute.value
+  if (
+    window.location.pathname.startsWith('/tavern') ||
+    window.location.pathname.startsWith('/admin') ||
+    current.meta.shell === 'workspace' ||
+    current.meta.chrome === false
+  ) {
+    markTavernPreloadDone()
+    return
+  }
+  try {
+    await withTimeout(loadSiteConfig(), 4000)
+    if (isTavernConfigured()) {
+      warmTavernOrigin()
+      // 页面 load 后先让酒馆 chunk 和过场/加载素材占满优先级，完成后再放行其余预取与看板娘
+      await withTimeout(
+        Promise.allSettled([preloadRoute('/tavern/'), preloadAstralAssets()]),
+        6000,
+      )
+    }
+  } finally {
+    markTavernPreloadDone()
+  }
+  preloadRemainingRoutes()
+}
+
+let preloadStarted = false
+
+/** 页面 load 完成并稳住首屏后再预取：先酒馆资源，其余路由分批低优先级补 */
+export function preloadIdle() {
+  if (preloadStarted) return
+  preloadStarted = true
+  const start = () => void runPostLoad()
+  if (document.readyState === 'complete') {
+    window.setTimeout(start, 0)
+  } else {
+    void whenPageLoaded().then(start)
+  }
 }
