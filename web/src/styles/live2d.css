@@ -63,6 +63,7 @@
   flex-direction: column;
   gap: 0.375em;
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 
@@ -71,9 +72,24 @@
   left: 0;
 }
 
-.pio-container:hover .pio-action,
-.pio-container:focus-within .pio-action {
+.pio-container.is-actions-open .pio-action {
   opacity: 1;
+}
+
+.pio-container.is-actions-open .pio-action button {
+  pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pio-container:hover .pio-action,
+  .pio-container:focus-within .pio-action {
+    opacity: 1;
+  }
+
+  .pio-container:hover .pio-action button,
+  .pio-container:focus-within .pio-action button {
+    pointer-events: auto;
+  }
 }
 
 .pio-action button {
@@ -87,7 +103,7 @@
   background: color-mix(in oklch, var(--surface) 88%, transparent);
   color: var(--color-text-muted);
   cursor: pointer;
-  pointer-events: auto;
+  pointer-events: none;
   box-shadow: var(--sh-1);
   backdrop-filter: blur(8px);
   transition:
@@ -195,12 +211,6 @@
     left: 0.4em;
     max-width: min(180px, calc(100vw - 16px));
     font-size: 10.5px;
-  }
-}
-
-@media (hover: none) {
-  .pio-container .pio-action {
-    opacity: 0.75;
   }
 }
 

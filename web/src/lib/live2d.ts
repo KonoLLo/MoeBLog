@@ -152,6 +152,7 @@ const MODEL_KEY = 'pioModelKey'
 const OUTFIT_KEY = 'pioOutfits'
 const MAX_RENDER_DPR = 2
 const MOBILE_MAX_WIDTH = 768
+const ACTIONS_AUTO_HIDE_MS = 4000
 
 const DEEPSEEK_FACE_PARAMS = [
   'key1',
@@ -690,6 +691,8 @@ export function mountLive2D(models: string[]): Live2dController {
   let resizeRaf = 0
   let dprMedia: MediaQueryList | null = null
   let dprHandler: (() => void) | null = null
+  let actionsTimer: number | undefined
+  let canvasPointerType = ''
 
   const container = document.createElement('div')
   container.className = 'pio-container left'
@@ -727,6 +730,39 @@ export function mountLive2D(models: string[]): Live2dController {
     dialog.classList.add('active')
     if (dialogTimer) window.clearTimeout(dialogTimer)
     dialogTimer = window.setTimeout(() => dialog.classList.remove('active'), 3000)
+  }
+
+  function clearActionsTimer() {
+    if (actionsTimer !== undefined) {
+      window.clearTimeout(actionsTimer)
+      actionsTimer = undefined
+    }
+  }
+
+  function hideActions() {
+    clearActionsTimer()
+    container.classList.remove('is-actions-open')
+  }
+
+  function showActions(autoHide: boolean) {
+    container.classList.add('is-actions-open')
+    clearActionsTimer()
+    if (autoHide) {
+      actionsTimer = window.setTimeout(() => {
+        actionsTimer = undefined
+        container.classList.remove('is-actions-open')
+      }, ACTIONS_AUTO_HIDE_MS)
+    }
+  }
+
+  function onDocumentPointerDown(ev: PointerEvent) {
+    if (!container.classList.contains('is-actions-open')) return
+    const target = ev.target
+    if (target instanceof Node && container.contains(target)) {
+      showActions(true)
+      return
+    }
+    hideActions()
   }
 
   function makeButton(className: string, label: string, paths: string): HTMLButtonElement {
@@ -857,6 +893,7 @@ export function mountLive2D(models: string[]): Live2dController {
   }
 
   function hide() {
+    hideActions()
     container.classList.add('is-hidden')
     dialog.classList.remove('active')
     writePosterGirl('0')
@@ -907,32 +944,44 @@ export function mountLive2D(models: string[]): Live2dController {
 
   function bindCanvasClick() {
     canvas.addEventListener('click', onCanvasClick)
+    canvas.addEventListener('pointerdown', onCanvasPointerDown)
+  }
+
+  function onCanvasPointerDown(ev: PointerEvent) {
+    canvasPointerType = ev.pointerType || ''
+  }
+
+  function toggleTouchActions() {
+    if (container.classList.contains('is-actions-open')) hideActions()
+    else showActions(true)
   }
 
   function onCanvasClick() {
+    const touch = canvasPointerType === 'touch' || canvasPointerType === 'pen'
+    canvasPointerType = ''
     if (!model || !currentProfile) return
     if (currentProfile.faceExpressions?.length) {
       cycleFaceExpression()
-      return
-    }
-    if (currentProfile.motionGroup && currentProfile.motionNames?.length) {
+    } else if (currentProfile.motionGroup && currentProfile.motionNames?.length) {
       playWhaleMotion()
-      return
+    } else {
+      const expressions = model.internalModel?.settings?.expressions ?? []
+      if (!expressions.length) {
+        render(['你好呀～', '今天也要开心呀～'])
+      } else {
+        expressionIndex = (expressionIndex + 1) % expressions.length
+        const name = expressions[expressionIndex]?.Name || ''
+        if (name) {
+          try {
+            model.expression?.(name)
+          } catch {
+            // 表情数据异常时仍保留提示，不让点击冒错
+          }
+          render('表情：' + name)
+        }
+      }
     }
-    const expressions = model.internalModel?.settings?.expressions ?? []
-    if (!expressions.length) {
-      render(['你好呀～', '今天也要开心呀～'])
-      return
-    }
-    expressionIndex = (expressionIndex + 1) % expressions.length
-    const name = expressions[expressionIndex]?.Name || ''
-    if (!name) return
-    try {
-      model.expression?.(name)
-    } catch {
-      // 表情数据异常时仍保留提示，不让点击冒错
-    }
-    render('表情：' + name)
+    if (touch) toggleTouchActions()
   }
 
   async function loadModel(target: number, greet: boolean): Promise<boolean> {
@@ -1051,6 +1100,7 @@ export function mountLive2D(models: string[]): Live2dController {
     if (destroyed) return
     destroyed = true
     loadSeq++
+    clearActionsTimer()
     if (dialogTimer) window.clearTimeout(dialogTimer)
     if (resizeRaf) window.cancelAnimationFrame(resizeRaf)
     resizeObserver?.disconnect()
@@ -1059,6 +1109,8 @@ export function mountLive2D(models: string[]): Live2dController {
     if (dprMedia && dprHandler) dprMedia.removeEventListener('change', dprHandler)
     dprMedia = null
     dprHandler = null
+    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+    canvas.removeEventListener('pointerdown', onCanvasPointerDown)
     canvas.removeEventListener('click', onCanvasClick)
     if (app) {
       try {
@@ -1131,6 +1183,7 @@ export function mountLive2D(models: string[]): Live2dController {
 
   showButton.addEventListener('click', show)
   bindCanvasClick()
+  document.addEventListener('pointerdown', onDocumentPointerDown, true)
 
   const saved = readPosterGirl()
   const startHidden = saved === '0' || (saved !== '1' && isMobileViewport())
