@@ -37,7 +37,7 @@ export interface SiteConfig {
   music_volume?: string
   music_api?: string
   music_tracks?: string
-  /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空使用内置默认 DeepSeek 模型 */
+  /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空使用内置默认 Whale + DeepSeek 双模型 */
   live2d_model?: string
   live2d_enabled?: string
   /** 旧版外部脚本目录字段，已废弃并会在服务端/前台自动忽略 */
@@ -187,10 +187,12 @@ export function live2dModelUrl(v?: string | null): string {
   }
 }
 
-/** 默认看板娘模型：随仓库 public/ 走固定 commit 的 CDN，无需后台填写 */
-export const DEFAULT_LIVE2D_MODEL = '/deco/DeepSeek/大肥鱼.model3.json'
-/** 第二个内置看板娘模型：小鲸鱼 Q 版（VTube 资源整理进仓库后随 CDN 分发） */
+/** 默认/首屏看板娘模型：小鲸鱼 Q 版，随仓库 public/ 走固定 commit 的 CDN，无需后台填写 */
 export const WHALE_LIVE2D_MODEL = '/deco/Whale/whale.model3.json'
+/** 内置第二个看板娘模型：大肥鱼 DeepSeek */
+export const DEEPSEEK_LIVE2D_MODEL = '/deco/DeepSeek/大肥鱼.model3.json'
+export const DEFAULT_LIVE2D_MODEL = WHALE_LIVE2D_MODEL
+export const BUILTIN_LIVE2D_MODELS = [WHALE_LIVE2D_MODEL, DEEPSEEK_LIVE2D_MODEL] as const
 
 function decodePathSafe(value: string): string {
   try {
@@ -279,17 +281,25 @@ export function siteCoverUrls(raw?: string, max = 24): string[] {
   return out
 }
 
-/** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN；空配置回退内置双模型 */
-export function live2dModelDisplayUrls(raw?: string): string[] {
+/**
+ * 配置归一：空配置、只填内置模型（含旧默认 DeepSeek 单行）统一为 Whale 优先的双内置角色；
+ * 自定义多模型保持填写顺序不变。
+ */
+export function live2dModelSelection(raw?: string): string[] {
   const urls = live2dModelUrls(raw)
-  const configured = urls.map(publicAssetUrl)
-  if (!configured.length) {
-    return [publicAssetUrl(DEFAULT_LIVE2D_MODEL), publicAssetUrl(WHALE_LIVE2D_MODEL)]
+  if (!urls.length) return [...BUILTIN_LIVE2D_MODELS]
+  if (
+    urls.length === 1 &&
+    (urls[0] === WHALE_LIVE2D_MODEL || urls[0] === DEEPSEEK_LIVE2D_MODEL)
+  ) {
+    return [...BUILTIN_LIVE2D_MODELS]
   }
-  if (urls.length === 1 && urls[0] === DEFAULT_LIVE2D_MODEL) {
-    return [configured[0], publicAssetUrl(WHALE_LIVE2D_MODEL)]
-  }
-  return configured
+  return urls
+}
+
+/** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN；默认 Whale 优先 */
+export function live2dModelDisplayUrls(raw?: string): string[] {
+  return live2dModelSelection(raw).map(publicAssetUrl)
 }
 
 /** 导航/按钮链接：允许站内路径、http(s)、mailto/tel 和页内锚点，其他协议一律丢弃。 */

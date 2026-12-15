@@ -16,8 +16,10 @@ import { toast } from '@/lib/toast'
 import {
   assetDisplayUrl,
   assetUrl,
+  DEEPSEEK_LIVE2D_MODEL,
   DEFAULT_LIVE2D_MODEL,
   linkUrl,
+  live2dModelSelection,
   live2dModelUrls,
   refreshSiteConfig,
   siteCoverUrls,
@@ -223,7 +225,23 @@ const coverPreview = computed(() =>
 )
 
 /** 和前台同一套口径：http(s) 或站内根路径，最多 8 个 */
-const modelPreview = computed(() => live2dModelUrls(modelText.value))
+const rawModels = computed(() => live2dModelUrls(modelText.value))
+const modelPreview = computed(() => live2dModelSelection(modelText.value))
+const modelHint = computed(() => {
+  const raw = rawModels.value
+  if (!raw.length) return '留空默认使用内置 Whale（小鲸鱼）+ DeepSeek（大肥鱼），Whale 排在首位'
+  if (
+    raw.length === 1 &&
+    (raw[0] === DEFAULT_LIVE2D_MODEL || raw[0] === DEEPSEEK_LIVE2D_MODEL)
+  ) {
+    return '会自动归一为 Whale（小鲸鱼）优先 + DeepSeek（大肥鱼）双角色'
+  }
+  if (raw.length === 1) return '只配了 1 个自定义模型，换角色按钮会提示仅一个角色'
+  if (raw.length === 2 && raw[0] === DEFAULT_LIVE2D_MODEL && raw[1] === DEEPSEEK_LIVE2D_MODEL) {
+    return '当前为内置默认双角色：Whale 优先，可切换 DeepSeek'
+  }
+  return '自定义多模型会按填写顺序加载'
+})
 
 /** 装饰插画的预览只在填了合法地址时挂 src，空串会让浏览器去请求一次当前页 */
 function hasAsset(v: string) {
@@ -708,23 +726,19 @@ onMounted(load)
           <textarea
             v-model="modelText"
             class="ta !min-h-[110px]"
-            placeholder="/deco/DeepSeek/大肥鱼.model3.json"
+            placeholder="/deco/Whale/whale.model3.json"
           ></textarea>
           <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            留空默认加载内置 DeepSeek 与小鲸鱼（Whale）两个模型；只保留默认 DeepSeek 地址时也会自动补上 Whale。支持站内根路径或完整
+            留空默认加载内置 Whale（小鲸鱼）与 DeepSeek（大肥鱼），Whale 排在首位；只填旧默认 DeepSeek 单行
+            （<code>/deco/DeepSeek/大肥鱼.model3.json</code>）或 Whale 单行会自动归一为 Whale 优先的双内置角色，自定义多模型配置保持填写顺序不变。支持站内根路径或完整
             http(s) 地址，填多个时点模型旁的换角色按钮可以轮流切换。仓库 <code>public/</code> 下的模型（含不进入构建产物的
-            <code>public/deco/DeepSeek</code>、<code>public/deco/Whale</code>）会自动映射到当前构建固定 commit 的 CDN，旧版看板娘模型地址会被自动过滤。
+            <code>public/deco/Whale</code>、<code>public/deco/DeepSeek</code>）会自动映射到当前构建固定 commit 的 CDN，旧版看板娘模型地址会被自动过滤。
           </p>
           <div v-if="modelPreview.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="(u, i) in modelPreview" :key="i" class="chip" :title="u">
               {{ u.replace(/^https?:\/\//, '').slice(0, 42) }}
             </span>
-            <span v-if="modelPreview.length === 1 && modelPreview[0] === DEFAULT_LIVE2D_MODEL" class="chip">
-              会自动补上内置 Whale，可切换双角色
-            </span>
-            <span v-else-if="modelPreview.length < 2" class="chip">
-              只配了 1 个自定义模型，换角色按钮会提示仅一个角色
-            </span>
+            <span v-if="modelHint" class="chip">{{ modelHint }}</span>
           </div>
         </div>
       </section>

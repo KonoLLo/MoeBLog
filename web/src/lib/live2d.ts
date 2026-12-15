@@ -49,6 +49,9 @@ interface Live2DModelLike {
 interface PixiRendererLike {
   resolution?: number
   resize?: (width: number, height: number) => void
+  plugins?: {
+    interaction?: { destroy?: () => void }
+  }
 }
 
 interface PixiApplicationLike {
@@ -145,6 +148,7 @@ let runtimePromise: Promise<void> | null = null
 let tickerRegistered = false
 
 const MODEL_INDEX_KEY = 'pioModelIndex'
+const MODEL_KEY = 'pioModelKey'
 const OUTFIT_KEY = 'pioOutfits'
 const MAX_RENDER_DPR = 2
 const MOBILE_MAX_WIDTH = 768
@@ -470,12 +474,32 @@ function writePosterGirl(value: '0' | '1') {
   }
 }
 
-function readModelIndex(count: number): number {
-  if (count <= 0) return 0
+function readModelIndex(urls: string[]): number {
+  if (!urls.length) return 0
+  try {
+    const savedKey = localStorage.getItem(MODEL_KEY)?.replace(/^\/+/, '')
+    if (savedKey) {
+      const matched = urls.findIndex((url) => modelIdentityKey(url) === savedKey)
+      if (matched >= 0) {
+        writeModelIndex(matched)
+        return matched
+      }
+    }
+  } catch {
+    // 忽略无法读取的本地存储
+  }
   try {
     const raw = localStorage.getItem(MODEL_INDEX_KEY)
     const n = raw === null ? NaN : Number.parseInt(raw, 10)
-    if (Number.isInteger(n) && n >= 0 && n < count) return n
+    if (Number.isInteger(n) && n >= 0 && n < urls.length) {
+      const builtinPair =
+        urls.length === 2 &&
+        modelIdentityKey(urls[0]) === 'deco/Whale/whale.model3.json' &&
+        modelIdentityKey(urls[1]) === 'deco/DeepSeek/大肥鱼.model3.json'
+      const index = builtinPair ? 1 - n : n
+      writeModelSelection(urls[index], index)
+      return index
+    }
   } catch {
     // 忽略无法读取的本地存储
   }
@@ -488,6 +512,19 @@ function writeModelIndex(index: number) {
   } catch {
     // 同上
   }
+}
+
+function writeModelSelection(url: string, index: number) {
+  try {
+    localStorage.setItem(MODEL_KEY, modelIdentityKey(url))
+  } catch {
+    // 同上
+  }
+  writeModelIndex(index)
+}
+
+function modelIdentityKey(url: string): string {
+  return modelStorageKey(url).replace(/^\/+/, '')
 }
 
 function modelStorageKey(url: string): string {
@@ -545,7 +582,7 @@ function greeting(): string {
 }
 
 function iconSvg(paths: string): string {
-  return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
+  return `<svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`
 }
 
 function hasParameter(core: Live2DCoreModelLike | undefined, id: string): boolean {
@@ -639,7 +676,7 @@ function resolveProfile(url: string, model: Live2DModelLike): ModelProfile {
  */
 export function mountLive2D(models: string[]): Live2dController {
   const urls = models.slice()
-  let index = readModelIndex(urls.length)
+  let index = readModelIndex(urls)
   let model: Live2DModelLike | null = null
   let app: PixiApplicationLike | null = null
   let destroyed = false
@@ -651,12 +688,8 @@ export function mountLive2D(models: string[]): Live2dController {
   let activeOutfitIndex = 0
   let resizeObserver: ResizeObserver | null = null
   let resizeRaf = 0
-  let focusRaf = 0
-  let pointerX = 0
-  let pointerY = 0
   let dprMedia: MediaQueryList | null = null
   let dprHandler: (() => void) | null = null
-  let pointerEnabled = false
 
   const container = document.createElement('div')
   container.className = 'pio-container left'
@@ -714,8 +747,8 @@ export function mountLive2D(models: string[]): Live2dController {
     const width = canvas.clientWidth
     const height = canvas.clientHeight
     if (width > 0 && height > 0) return { width, height }
-    if (window.innerWidth <= MOBILE_MAX_WIDTH) return { width: 190, height: 236 }
-    return { width: 300, height: 360 }
+    if (window.innerWidth <= MOBILE_MAX_WIDTH) return { width: 143, height: 177 }
+    return { width: 225, height: 270 }
   }
 
   function fitModel(target: Live2DModelLike) {
@@ -773,26 +806,7 @@ export function mountLive2D(models: string[]): Live2dController {
     }
   }
 
-  function applyFocus() {
-    focusRaf = 0
-    if (!model || destroyed) return
-    if (container.classList.contains('is-hidden')) return
-    if (typeof model.focus !== 'function') return
-    const rect = canvas.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) return
-    try {
-      model.focus(pointerX - rect.left, pointerY - rect.top)
-    } catch {
-      // 个别模型没有焦点控制器时忽略
-    }
-  }
-
-  function onPointerMove(ev: PointerEvent) {
-    if (ev.pointerType && ev.pointerType !== 'mouse') return
-    pointerX = ev.clientX
-    pointerY = ev.clientY
-    if (!focusRaf) focusRaf = window.requestAnimationFrame(applyFocus)
-  }
+  // 不监听 pointermove，也不调用 model.focus()：模型保持自身物理与待机动作，不跟随鼠标/触摸。
 
   function ensureApp(): PixiApplicationLike {
     if (app) return app
@@ -810,9 +824,11 @@ export function mountLive2D(models: string[]): Live2dController {
       autoDensity: false,
     })
     try {
-      if (instance.renderer) {
-        instance.renderer.resolution = dpr
-        instance.renderer.resize?.(width, height)
+      const renderer = instance.renderer
+      if (renderer) {
+        renderer.plugins?.interaction?.destroy?.()
+        renderer.resolution = dpr
+        renderer.resize?.(width, height)
       }
     } catch {
       // Application 初始化尺寸失败时后续 resize 会再修正
@@ -1009,7 +1025,7 @@ export function mountLive2D(models: string[]): Live2dController {
     void loadModel(nextIndex, false).then((ok) => {
       if (!ok || destroyed) return
       index = nextIndex
-      writeModelIndex(index)
+      writeModelSelection(urls[index], index)
       render('换好了：' + (currentProfile?.displayName || '新角色'))
     })
   }
@@ -1037,14 +1053,12 @@ export function mountLive2D(models: string[]): Live2dController {
     loadSeq++
     if (dialogTimer) window.clearTimeout(dialogTimer)
     if (resizeRaf) window.cancelAnimationFrame(resizeRaf)
-    if (focusRaf) window.cancelAnimationFrame(focusRaf)
     resizeObserver?.disconnect()
     resizeObserver = null
     window.removeEventListener('resize', scheduleLayout)
     if (dprMedia && dprHandler) dprMedia.removeEventListener('change', dprHandler)
     dprMedia = null
     dprHandler = null
-    if (pointerEnabled) window.removeEventListener('pointermove', onPointerMove)
     canvas.removeEventListener('click', onCanvasClick)
     if (app) {
       try {
@@ -1129,14 +1143,6 @@ export function mountLive2D(models: string[]): Live2dController {
   }
   window.addEventListener('resize', scheduleLayout, { passive: true })
   watchDpr()
-  if (
-    !isMobileViewport() &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(hover: hover) and (pointer: fine)').matches
-  ) {
-    pointerEnabled = true
-    window.addEventListener('pointermove', onPointerMove, { passive: true })
-  }
 
   if (!startHidden) void loadModel(index, true)
 
