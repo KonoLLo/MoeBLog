@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { api } from '@/lib/api'
-import { publicAssetUrl } from '@/lib/assets'
+import { isRepoPublicAsset, publicAssetUrl } from '@/lib/assets'
 
 export interface SiteConfig {
   site_name?: string
@@ -37,9 +37,10 @@ export interface SiteConfig {
   music_volume?: string
   music_api?: string
   music_tracks?: string
-  /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空用 load.js 内置的 Diana / Ava */
+  /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空使用内置默认 DeepSeek 模型 */
   live2d_model?: string
   live2d_enabled?: string
+  /** 旧版外部脚本目录字段，已废弃并会在服务端/前台自动忽略 */
   live2d_base?: string
   /**
    * 后台自定义 HLS 去广告规则：一段 JS，约定定义 `function run(m3u8) { return 改后的字符串 }`。
@@ -184,36 +185,70 @@ export function live2dModelUrl(v?: string | null): string {
   }
 }
 
-export function live2dModelUrls(raw?: string): string[] {
-  return (raw || '')
-    .split('\n')
-    .map(live2dModelUrl)
-    .filter(Boolean)
-    .slice(0, 8)
-}
+/** 默认看板娘模型：随仓库 public/ 走固定 commit 的 CDN，无需后台填写 */
+export const DEFAULT_LIVE2D_MODEL = '/deco/DeepSeek/大肥鱼.model3.json'
 
-/** Live2D 脚本目录：http(s) 或站内根路径，统一补尾斜杠；拒绝伪协议、凭据与查询参数。 */
-export function normalizeLive2dBase(v?: string | null): string {
-  const s = (v || '').trim()
-  if (!s || /[\s"'<>`\\]/.test(s) || /[?#]/.test(s)) return ''
-  if (/^https?:\/\//i.test(s)) {
-    try {
-      const u = new URL(s)
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
-      if (u.username || u.password) return ''
-      return s.replace(/\/+$/, '') + '/'
-    } catch {
-      return ''
-    }
-  }
-  if (!s.startsWith('/') || s.startsWith('//')) return ''
+function decodePathSafe(value: string): string {
   try {
-    const u = new URL(s, 'http://local.invalid')
-    if (u.origin !== 'http://local.invalid') return ''
-    return s.replace(/\/+$/, '') + '/'
+    return decodeURIComponent(value)
   } catch {
     return ''
   }
+}
+
+/** 旧版「圣嘉然」看板娘的默认模型地址，运行时已不再加载，配置里出现时直接丢弃 */
+export function isLegacyLive2dModelUrl(raw?: string | null): boolean {
+  const s = live2dModelUrl(raw)
+  if (!s) return false
+  let hostname = ''
+  let pathname = ''
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s)
+      hostname = u.hostname.toLowerCase()
+      pathname = decodePathSafe(u.pathname).toLowerCase()
+    } catch {
+      return false
+    }
+  } else {
+    const cut = s.search(/[?#]/)
+    pathname = decodePathSafe(cut >= 0 ? s.slice(0, cut) : s).toLowerCase()
+  }
+  if (hostname === 'dom.hidekk.cn') return true
+  return /(^|\/)live2d\/(diana|ava)\//.test(pathname)
+}
+
+/**
+ * 把本仓库 public/ 在 jsDelivr 系 CDN 上的模型地址还原成站内根路径，
+ * 例如 `https://cdn.jsdmirror.cn/gh/KonoLLo/MoeBLog@main/public/deco/...`
+ * → `/deco/...`，前台再统一映射到当前构建固定 commit 的 CDN，避免 @main 旧缓存。
+ */
+function normalizeRepoLive2dUrl(raw: string): string {
+  if (!/^https?:\/\//i.test(raw)) return raw
+  try {
+    const u = new URL(raw)
+    if (!/^(?:[^/]+\.)?(?:jsdmirror\.cn|jsdelivr\.net)$/i.test(u.hostname)) return raw
+    const m = /^\/gh\/KonoLLo\/MoeBLog@[^/]+\/(.+)$/i.exec(u.pathname)
+    if (!m) return raw
+    const decoded = decodePathSafe(m[1])
+    if (!decoded.startsWith('public/')) return raw
+    const rootPath = '/' + decoded.slice('public/'.length)
+    return isRepoPublicAsset(rootPath) ? rootPath : raw
+  } catch {
+    return raw
+  }
+}
+
+export function live2dModelUrls(raw?: string): string[] {
+  const out: string[] = []
+  for (const line of (raw || '').split(/\r?\n/)) {
+    const valid = live2dModelUrl(line)
+    if (!valid || isLegacyLive2dModelUrl(valid)) continue
+    const normalized = normalizeRepoLive2dUrl(valid)
+    if (!out.includes(normalized)) out.push(normalized)
+    if (out.length >= 8) break
+  }
+  return out
 }
 
 /** 展示用地址：校验后再把仓库 public/ 文件映射到 CDN，后台保存仍保留用户填写的原路径 */
@@ -221,9 +256,10 @@ export function assetDisplayUrl(v?: string | null): string {
   return publicAssetUrl(assetUrl(v))
 }
 
-/** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN */
+/** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN；空配置回退默认 DeepSeek */
 export function live2dModelDisplayUrls(raw?: string): string[] {
-  return live2dModelUrls(raw).map(publicAssetUrl)
+  const urls = live2dModelUrls(raw).map(publicAssetUrl)
+  return urls.length ? urls : [publicAssetUrl(DEFAULT_LIVE2D_MODEL)]
 }
 
 /** 导航/按钮链接：允许站内路径、http(s)、mailto/tel 和页内锚点，其他协议一律丢弃。 */

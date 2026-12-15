@@ -20,6 +20,7 @@
 @import "./components.css";
 @import "./reader.css";
 @import "./admin.css";
+@import "./live2d.css";
 
 /* 把语义令牌映射成 Tailwind 工具类。inline 让工具类直接引用变量，
    深色模式只需覆盖原始变量这一层，不必写 dark: 前缀 */

@@ -1,0 +1,192 @@
+/* =====================================================================
+   Live2D 看板娘
+   ---------------------------------------------------------------------
+   容器由 web/src/lib/live2d.ts 动态挂到 body 下，样式需要是全局层。
+   桌面默认显示，窄屏默认收起为左下角小按钮，点击后再按需加载模型。
+   ===================================================================== */
+
+.pio-container {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  z-index: 52;
+  max-width: min(500px, 100vw);
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  user-select: none;
+  pointer-events: none;
+}
+
+.pio-container.left {
+  left: 0;
+}
+
+.pio-container.right {
+  right: 0;
+  left: auto;
+}
+
+.pio-container #pio {
+  display: block;
+  width: auto;
+  height: 240px;
+  max-width: 46vw;
+  vertical-align: middle;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  filter: drop-shadow(0 10px 20px oklch(30% 0.03 var(--hue) / 0.16));
+}
+
+.pio-container:not(.pio-ready) #pio,
+.pio-container:not(.pio-ready) .pio-action,
+.pio-container:not(.pio-ready) .pio-dialog {
+  visibility: hidden;
+}
+
+.pio-container.is-hidden #pio,
+.pio-container.is-hidden .pio-action,
+.pio-container.is-hidden .pio-dialog {
+  display: none;
+}
+
+.pio-container .pio-action {
+  position: absolute;
+  top: 3em;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.pio-container.right .pio-action {
+  right: auto;
+  left: 0;
+}
+
+.pio-container:hover .pio-action,
+.pio-container:focus-within .pio-action {
+  opacity: 1;
+}
+
+.pio-action button {
+  display: inline-grid;
+  place-items: center;
+  width: 1.9em;
+  height: 1.9em;
+  padding: 0;
+  border: 1px solid color-mix(in oklch, var(--color-border) 85%, transparent);
+  border-radius: var(--r-full);
+  background: color-mix(in oklch, var(--surface) 88%, transparent);
+  color: var(--color-text-muted);
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: var(--sh-1);
+  backdrop-filter: blur(8px);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.pio-action button:hover {
+  border-color: var(--primary-line);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.pio-container .pio-dialog {
+  position: absolute;
+  top: -2.2em;
+  left: 1em;
+  z-index: 2;
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: color-mix(in oklch, var(--surface) 94%, transparent);
+  box-shadow: var(--sh-2);
+  color: var(--color-text);
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-word;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    visibility var(--dur-fast) var(--ease-out);
+  backdrop-filter: blur(10px);
+}
+
+.pio-container.right .pio-dialog {
+  right: 1em;
+  left: auto;
+}
+
+.pio-container .pio-dialog.active {
+  opacity: 1;
+  visibility: visible;
+}
+
+.pio-show {
+  display: none;
+  position: fixed;
+  bottom: 14px;
+  left: 14px;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-full);
+  background: color-mix(in oklch, var(--surface) 88%, transparent);
+  color: var(--primary);
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: var(--sh-2);
+  backdrop-filter: blur(10px);
+  transition:
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.pio-container.is-hidden .pio-show {
+  display: inline-flex;
+}
+
+.pio-show:hover {
+  border-color: var(--primary-line);
+  color: var(--primary-deep);
+  transform: translateY(-2px);
+}
+
+@media screen and (max-width: 768px) {
+  .pio-container #pio {
+    height: 200px;
+  }
+
+  .pio-container .pio-dialog {
+    top: -2em;
+    left: 0.5em;
+    font-size: 12px;
+  }
+}
+
+@media (hover: none) {
+  .pio-container .pio-action {
+    opacity: 0.75;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pio-container .pio-action,
+  .pio-container .pio-dialog,
+  .pio-show {
+    transition: none;
+  }
+}

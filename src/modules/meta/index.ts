@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { cached } from '../../lib/cache'
-import { PUBLIC_SITE_CONFIG_KEYS } from '../../lib/site'
+import { PUBLIC_SITE_CONFIG_KEYS, sanitizeSiteConfig } from '../../lib/site'
 
 const meta = new Hono<{ Bindings: Bindings }>()
 
@@ -68,20 +68,41 @@ meta.get('/cover-list', async (c) => {
  * 但它会随每个页面下发，后台填写时得控制在几 KB 内。
  */
 meta.get('/site-config', async (c) => {
-  const keysSql = PUBLIC_SITE_CONFIG_KEYS.map((k) => `'${k}'`).join(',')
+  const keys = [...PUBLIC_SITE_CONFIG_KEYS, 'live2d_base']
+  const keysSql = keys.map((k) => `'${k}'`).join(',')
   const cfg = await cached<Record<string, string>>(c.env, 'site-config', 600, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT key, value FROM site_config WHERE key IN (${keysSql})`,
     ).all<{ key: string; value: string }>()
 
-    const o: Record<string, string> = {}
-    for (const r of results ?? []) o[r.key] = r.value
-    return o
+    const raw: Record<string, string> = {}
+    for (const r of results ?? []) raw[r.key] = r.value
+    const clean = sanitizeSiteConfig(raw)
+    const cleanup: D1PreparedStatement[] = []
+    if ('live2d_base' in raw) {
+      cleanup.push(c.env.DB.prepare("DELETE FROM site_config WHERE key = 'live2d_base'"))
+    }
+    if ('live2d_model' in raw && raw.live2d_model !== clean.live2d_model) {
+      cleanup.push(
+        c.env.DB.prepare(
+          "UPDATE site_config SET value = ?, updated_at = ? WHERE key = 'live2d_model'",
+        ).bind(clean.live2d_model ?? '', Math.floor(Date.now() / 1000)),
+      )
+    }
+    if (cleanup.length) {
+      try {
+        await c.env.DB.batch(cleanup)
+      } catch {
+        // 旧配置清理失败不影响本次下发，读取时仍会持续清洗
+      }
+    }
+    return clean
   })
 
+  const safe = sanitizeSiteConfig(cfg)
   /** 每个页面都要这份配置，给 60 秒浏览器缓存；后台改了最迟一分钟生效，不至于卡在导航上 */
   c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=600')
-  return c.json(cfg)
+  return c.json(safe)
 })
 
 export default meta

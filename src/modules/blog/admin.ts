@@ -4,6 +4,7 @@ import { requireAdmin } from '../../lib/auth'
 import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, removeFts, shapePost, syncFts, type PostRow } from './post'
 import { autoGenerate } from '../ai/content'
 import { clearCaches, invalidate } from '../../lib/cache'
+import { sanitizeLive2dModelValue } from '../../lib/site'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
 
@@ -198,7 +199,9 @@ export function adminRoutes() {
 
   /** 站点配置读写：音乐、看板娘、随机图源、AI 上限都走这里 */
   admin.get('/config', async (c) => {
-    const { results } = await c.env.DB.prepare('SELECT key, value FROM site_config ORDER BY key').all()
+    const { results } = await c.env.DB.prepare(
+      "SELECT key, value FROM site_config WHERE key <> 'live2d_base' ORDER BY key",
+    ).all()
     return c.json({ config: results ?? [] })
   })
 
@@ -214,7 +217,7 @@ export function adminRoutes() {
       return c.json({ error: '请求格式错误' }, 400)
     }
 
-    const entries = Object.entries(body.values ?? {})
+    const entries = Object.entries(body.values ?? {}).filter(([k]) => k !== 'live2d_base')
     if (!entries.length) return c.json({ ok: true, count: 0 })
     if (entries.length > 120) return c.json({ error: '单次最多 120 项' }, 400)
 
@@ -223,7 +226,8 @@ export function adminRoutes() {
 
     const now = Math.floor(Date.now() / 1000)
     const stmts = entries.map(([k, v]) => {
-      const value = typeof v === 'string' ? v.slice(0, 20_000) : JSON.stringify(v ?? '')
+      let value = typeof v === 'string' ? v.slice(0, 20_000) : JSON.stringify(v ?? '')
+      if (k === 'live2d_model') value = sanitizeLive2dModelValue(value)
       return c.env.DB.prepare(
         `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
@@ -242,6 +246,7 @@ export function adminRoutes() {
 
   admin.put('/config/:key', async (c) => {
     const key = c.req.param('key')
+    if (key === 'live2d_base') return c.json({ ok: true })
     if (!/^[a-z0-9_]{2,40}$/.test(key)) return c.json({ error: '键名不合法' }, 400)
 
     let body: { value?: unknown }
@@ -251,8 +256,9 @@ export function adminRoutes() {
       return c.json({ error: '请求格式错误' }, 400)
     }
 
-    const value =
+    let value =
       typeof body.value === 'string' ? body.value.slice(0, 20_000) : JSON.stringify(body.value ?? '')
+    if (key === 'live2d_model') value = sanitizeLive2dModelValue(value)
 
     await c.env.DB.prepare(
       `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)

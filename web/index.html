@@ -13,7 +13,7 @@
 <div id="app"></div>
 <script type="module" src="/src/main.ts"></script>
 
-<!-- Live2D 看板娘（pio）的脚本和样式由 SiteExtras.vue 按后台开关注入，
-     写在这里会无条件加载并挂载，关掉开关时模型会先闪一下再消失 -->
+<!-- Live2D 看板娘由 SiteExtras.vue 按后台开关挂载，运行时脚本放在 public/live2d/
+     并按需经 CDN 加载，关掉开关时不会请求模型 -->
 </body>
 </html>

@@ -17,7 +17,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
   'music_server','music_type','music_id','music_fixed','music_autoplay','music_play_mode',
   'music_volume','music_api','music_tracks',
-  'live2d_enabled','live2d_model','live2d_base',
+  'live2d_enabled','live2d_model',
   'ad_filter_code',
   'deco_hero_url','deco_footer_url','deco_bg_url',
   'footer_copyright','footer_icp','footer_since',
@@ -66,5 +66,94 @@ export async function readSiteConfig(db: D1Database, keys: string[]): Promise<Re
     .all<{ key: string; value: string }>()
   const out: Record<string, string> = {}
   for (const r of results ?? []) out[r.key] = r.value
+  return out
+}
+
+/** 看板娘模型地址判定：http(s) 或站内根路径，拒绝 `//`、反斜杠和伪协议。 */
+function isLive2dModelUrl(raw: string): boolean {
+  const s = raw.trim()
+  if (!s || /[\u0000-\u001f\u007f\\]/.test(s)) return false
+  if (/^https?:\/\//i.test(s)) {
+    try {
+      const u = new URL(s)
+      return u.protocol === 'http:' || u.protocol === 'https:'
+    } catch {
+      return false
+    }
+  }
+  if (!s.startsWith('/') || s.startsWith('//')) return false
+  try {
+    const u = new URL(s, 'http://local.invalid')
+    return u.origin === 'http://local.invalid'
+  } catch {
+    return false
+  }
+}
+
+function decodePathSafe(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return ''
+  }
+}
+
+/** 旧版「圣嘉然」看板娘的默认模型地址，运行时已不再加载，配置里出现时直接丢弃。 */
+function isLegacyLive2dModelUrl(raw: string): boolean {
+  let hostname = ''
+  let pathname = ''
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw)
+      hostname = u.hostname.toLowerCase()
+      pathname = decodePathSafe(u.pathname).toLowerCase()
+    } catch {
+      return false
+    }
+  } else {
+    const cut = raw.search(/[?#]/)
+    pathname = decodePathSafe(cut >= 0 ? raw.slice(0, cut) : raw).toLowerCase()
+  }
+  if (hostname === 'dom.hidekk.cn') return true
+  return /(^|\/)live2d\/(diana|ava)\//.test(pathname)
+}
+
+/** 本仓库 public/ 文件在 jsDelivr 系 CDN 上的地址还原为站内根路径，再由前端固定到当前 commit。 */
+function normalizeRepoLive2dUrl(raw: string): string {
+  if (!/^https?:\/\//i.test(raw)) return raw
+  try {
+    const u = new URL(raw)
+    if (!/^(?:[^/]+\.)?(?:jsdmirror\.cn|jsdelivr\.net)$/i.test(u.hostname)) return raw
+    const m = /^\/gh\/KonoLLo\/MoeBLog@[^/]+\/(.+)$/i.exec(u.pathname)
+    if (!m) return raw
+    const decoded = decodePathSafe(m[1])
+    if (!decoded.startsWith('public/')) return raw
+    const rootPath = '/' + decoded.slice('public/'.length)
+    if (rootPath.includes('..') || rootPath.startsWith('//')) return raw
+    return rootPath
+  } catch {
+    return raw
+  }
+}
+
+export function sanitizeLive2dModelValue(raw?: string | null): string {
+  const out: string[] = []
+  for (const line of String(raw ?? '').split(/\r?\n/)) {
+    const s = line.trim()
+    if (!isLive2dModelUrl(s) || isLegacyLive2dModelUrl(s)) continue
+    const normalized = normalizeRepoLive2dUrl(s)
+    if (!out.includes(normalized)) out.push(normalized)
+    if (out.length >= 8) break
+  }
+  return out.join('\n')
+}
+
+/** 返回给前台的公开配置统一清洗：丢弃废弃字段，并迁移旧模型地址。 */
+export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(cfg ?? {})) {
+    if (k === 'live2d_base') continue
+    out[k] = k === 'live2d_model' ? sanitizeLive2dModelValue(v) : v
+  }
   return out
 }

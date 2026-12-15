@@ -20,3 +20,18 @@ const repoPublicAssets = new Set<string>(
 export function publicAssetUrl(path: string): string {
   return mapRepoPublicAssetUrl(path, ASSET_CDN_BASE, repoPublicAssets)
 }
+
+/** 判断站内根路径是否对应仓库 public/ 里实际存在的文件（用于识别本仓库 CDN 模型地址） */
+export function isRepoPublicAsset(path: string): boolean {
+  const s = (path || '').trim()
+  if (!s || !s.startsWith('/') || s.startsWith('//') || /[\u0000-\u001f\u007f\\]/.test(s)) return false
+  const cut = s.search(/[?#]/)
+  const pathname = cut >= 0 ? s.slice(0, cut) : s
+  let decoded = pathname
+  try {
+    decoded = decodeURI(pathname)
+  } catch {
+    return false
+  }
+  return repoPublicAssets.has('public' + decoded)
+}

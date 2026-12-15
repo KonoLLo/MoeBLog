@@ -140,7 +140,6 @@ const STATEMENTS: string[] = [
     ('music_type', 'playlist', 0),
     ('music_id', '', 0),
     ('live2d_enabled', 'true', 0),
-    ('live2d_base', '', 0),
     ('nav_menu', '', 0),
     ('hero_title', '', 0),
     ('hero_subtitle', '', 0),
