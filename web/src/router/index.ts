@@ -4,6 +4,7 @@ import { SITE_DEFAULTS, assetDisplayUrl, loadSiteConfig, useSiteConfig } from '@
 import { isTavernConfigured, warmTavernOrigin } from '@/lib/tavern'
 import { preloadAstralAssets } from '@/lib/astralAssets'
 import { markTavernPreloadDone, whenPageLoaded } from '@/lib/postLoad'
+import HomeView from '@/views/HomeView.vue'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -21,7 +22,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     name: 'home',
-    component: () => import('@/views/HomeView.vue'),
+    component: HomeView,
     meta: { hero: 'full', title: '首页' },
   },
   {

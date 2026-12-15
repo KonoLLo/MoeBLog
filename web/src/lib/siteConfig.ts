@@ -57,6 +57,8 @@ export interface SiteConfig {
   deco_hero_url?: string
   deco_footer_url?: string
   deco_bg_url?: string
+  /** JSON 字符串数组：首页头图轮播图源 */
+  cover_urls?: string
   site_description?: string
   site_keywords?: string
   site_url?: string
@@ -256,6 +258,25 @@ export function assetDisplayUrl(v?: string | null): string {
   return publicAssetUrl(assetUrl(v))
 }
 
+/** 解析 site-config.cover_urls（JSON 字符串数组），过滤非法地址并去重 */
+export function siteCoverUrls(raw?: string, max = 24): string[] {
+  const out: string[] = []
+  if (typeof raw !== 'string' || !raw.trim()) return out
+  try {
+    const list = JSON.parse(raw)
+    if (!Array.isArray(list)) return out
+    for (const item of list) {
+      const u = assetUrl(typeof item === 'string' ? item : '')
+      if (!u || out.includes(u)) continue
+      out.push(u)
+      if (out.length >= max) break
+    }
+  } catch {
+    return out
+  }
+  return out
+}
+
 /** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN；空配置回退默认 DeepSeek */
 export function live2dModelDisplayUrls(raw?: string): string[] {
   const urls = live2dModelUrls(raw).map(publicAssetUrl)
@@ -276,9 +297,8 @@ export function isInternalLink(v: string): boolean {
   return v.startsWith('/')
 }
 
-function fetchSiteConfig(): Promise<SiteConfig> {
-  // 后台保存会清掉服务端缓存，这里也绕过浏览器 HTTP 缓存，保存后刷新即可生效
-  return api<SiteConfig>('/api/site-config', { cache: 'no-store' })
+function fetchSiteConfig(force = false): Promise<SiteConfig> {
+  return api<SiteConfig>('/api/site-config', force ? { cache: 'no-store' } : undefined)
     .then((d) => {
       config.value = d || {}
       return config.value
@@ -298,7 +318,7 @@ export function loadSiteConfig(): Promise<SiteConfig> {
 
 /** 后台保存配置后强制重新拉取，避免内存里的旧配置让 SPA 导航还按旧值渲染 */
 export function refreshSiteConfig(): Promise<SiteConfig> {
-  pending = fetchSiteConfig()
+  pending = fetchSiteConfig(true)
   return pending
 }
 

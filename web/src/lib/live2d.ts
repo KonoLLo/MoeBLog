@@ -73,28 +73,60 @@ function live2dGlobals(): Live2DGlobals {
   return window as unknown as Live2DGlobals
 }
 
-function loadScript(url: string, ready: () => boolean): Promise<void> {
-  if (ready()) return Promise.resolve()
-  const cached = scriptPromises.get(url)
-  if (cached) return cached
+const CDN_SCRIPT_TIMEOUT_MS = 4000
+const FALLBACK_SCRIPT_TIMEOUT_MS = 8000
 
-  const promise = new Promise<void>((resolve, reject) => {
+function loadScriptOnce(url: string, ready: () => boolean, timeoutMs: number): Promise<void> {
+  if (ready()) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
     const el = document.createElement('script')
     el.src = url
     el.async = true
     el.dataset.live2dRuntime = '1'
-    el.onload = () => resolve()
-    el.onerror = () => {
-      el.remove()
-      reject(new Error('Live2D runtime unavailable'))
+    let settled = false
+    let timer = 0
+    const finish = (err?: Error) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      el.onload = null
+      el.onerror = null
+      if (err) {
+        el.remove()
+        reject(err)
+      } else {
+        resolve()
+      }
     }
+    el.onload = () => {
+      if (ready()) finish()
+      else finish(new Error('Live2D runtime unavailable'))
+    }
+    el.onerror = () => finish(new Error('Live2D runtime unavailable'))
+    timer = window.setTimeout(() => finish(new Error('Live2D runtime timeout')), timeoutMs)
     document.head.appendChild(el)
-  }).catch((err) => {
-    scriptPromises.delete(url)
-    throw err
   })
+}
 
-  scriptPromises.set(url, promise)
+function loadScript(url: string, fallbackUrl: string, ready: () => boolean): Promise<void> {
+  if (ready()) return Promise.resolve()
+  const cached = scriptPromises.get(fallbackUrl)
+  if (cached) return cached
+
+  const promise = loadScriptOnce(url, ready, CDN_SCRIPT_TIMEOUT_MS)
+    .catch(() => {
+      if (ready()) return
+      if (!fallbackUrl || fallbackUrl === url) {
+        throw new Error('Live2D runtime unavailable')
+      }
+      return loadScriptOnce(fallbackUrl, ready, FALLBACK_SCRIPT_TIMEOUT_MS)
+    })
+    .catch((err) => {
+      scriptPromises.delete(fallbackUrl)
+      throw err
+    })
+
+  scriptPromises.set(fallbackUrl, promise)
   return promise
 }
 
@@ -108,7 +140,8 @@ function ensureRuntime(): Promise<void> {
       () => !!w.PIXI?.live2d?.Live2DModel,
     ]
     for (let i = 0; i < RUNTIME_FILES.length; i++) {
-      await loadScript(publicAssetUrl(RUNTIME_FILES[i]), ready[i])
+      const path = RUNTIME_FILES[i]
+      await loadScript(publicAssetUrl(path), path, ready[i])
     }
     const modelApi = w.PIXI?.live2d?.Live2DModel
     if (!modelApi) throw new Error('Live2D runtime unavailable')

@@ -95,7 +95,14 @@ onMounted(load)
 
             <!-- 封面：有就右图，没有就不占位（不用大色块顶替） -->
             <span v-if="p.cover" class="e-cover">
-              <img :src="p.cover" :alt="p.title" loading="lazy" referrerpolicy="no-referrer" />
+              <img
+                :src="p.cover"
+                :alt="p.title"
+                loading="lazy"
+                decoding="async"
+                fetchpriority="low"
+                referrerpolicy="no-referrer"
+              />
             </span>
           </RouterLink>
         </template>

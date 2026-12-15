@@ -3,8 +3,17 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { prefs } from '@/lib/prefs'
 import { publicAssetUrl } from '@/lib/assets'
-import { waitForTavernPreload } from '@/lib/postLoad'
-import { SITE_DEFAULTS, assetDisplayUrl, isInternalLink, linkUrl, siteNumber, useSiteConfig } from '@/lib/siteConfig'
+import { waitForTavernPreload, whenPageLoaded } from '@/lib/postLoad'
+import {
+  SITE_DEFAULTS,
+  assetDisplayUrl,
+  isInternalLink,
+  linkUrl,
+  loadSiteConfig,
+  siteCoverUrls,
+  siteNumber,
+  useSiteConfig,
+} from '@/lib/siteConfig'
 
 const props = defineProps<{ mode: 'full' | 'slim' }>()
 
@@ -64,6 +73,7 @@ const waveEls = ref<(SVGSVGElement | null)[]>([])
 const WAVE_SPEEDS = [18, 12, 8]
 let raf = 0
 let waveRunning = false
+let waveStarted = false
 
 function stepWave() {
   const t = performance.now() / 1000
@@ -87,7 +97,7 @@ function stopWave() {
 function onVisibility() {
   // 页面切到后台就停掉，回来再续上
   if (document.hidden) stopWave()
-  else startWave()
+  else if (waveStarted) startWave()
 }
 
 const SPARKS = [
@@ -104,27 +114,38 @@ const BIRDS = [
 ]
 
 async function loadCovers() {
+  let urls: string[] = []
   try {
-    const res = await fetch('/api/cover-list')
-    if (!res.ok) return
-    const data = await res.json()
-    const urls = (data.urls || []).slice(0, 12).map(publicAssetUrl)
-    covers.value = urls
-    loaded.value = urls.map(() => false)
-    cur.value = 0
-    ensureCover(0)
-    scheduleNextCover()
+    const cfg = await loadSiteConfig()
+    if (typeof cfg.cover_urls === 'string') {
+      urls = siteCoverUrls(cfg.cover_urls, 12).map(publicAssetUrl)
+    } else {
+      const res = await fetch('/api/cover-list')
+      if (res.ok) {
+        const data = await res.json()
+        urls = (data.urls || []).slice(0, 12).map(publicAssetUrl)
+      }
+    }
   } catch {
     /* 没有配图就用默认渐变底 */
-  } finally {
-    ready.value = true
   }
+  if (unmounted) return
+  covers.value = urls
+  loaded.value = urls.map(() => false)
+  cur.value = 0
+  if (urls.length) ensureCover(0)
+  scheduleNextCover()
+  ready.value = true
 }
 
 onMounted(() => {
   loadCovers()
   startTimer()
-  startWave()
+  void whenPageLoaded().then(() => {
+    if (unmounted) return
+    waveStarted = true
+    if (!document.hidden) startWave()
+  })
   document.addEventListener('visibilitychange', onVisibility)
 })
 
@@ -174,6 +195,7 @@ onBeforeUnmount(() => {
           :src="u"
           alt=""
           referrerpolicy="no-referrer"
+          decoding="async"
           :fetchpriority="i === cur ? 'high' : 'low'"
           class="absolute inset-0 h-full w-full object-cover object-[50%_8%] transition-opacity duration-1000 ease-out"
           :class="i === cur ? 'opacity-100' : 'opacity-0'"

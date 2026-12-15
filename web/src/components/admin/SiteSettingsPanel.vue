@@ -19,6 +19,7 @@ import {
   linkUrl,
   live2dModelUrls,
   refreshSiteConfig,
+  siteCoverUrls,
   siteDark,
   siteFlag,
   SITE_DEFAULTS,
@@ -310,10 +311,14 @@ async function load() {
   loading.value = true
   err.value = ''
   try {
-    const [cfg, cover] = await Promise.all([
-      api<Record<string, string>>('/api/site-config', { cache: 'no-store' }),
-      api<{ urls: string[] }>('/api/cover-list'),
-    ])
+    const cfg = await api<Record<string, string>>('/api/site-config', { cache: 'no-store' })
+    let coverUrls: string[]
+    if (typeof cfg.cover_urls === 'string') {
+      coverUrls = siteCoverUrls(cfg.cover_urls, 24)
+    } else {
+      const cover = await api<{ urls: string[] }>('/api/cover-list')
+      coverUrls = cover.urls || []
+    }
     for (const f of ALL) form[f.key] = cfg[f.key] ?? ''
     live2d.value = cfg.live2d_enabled !== 'false'
     modelText.value = live2dModelUrls(cfg.live2d_model).join('\n')
@@ -327,7 +332,7 @@ async function load() {
     customCodeOn.value = siteFlag(cfg.custom_code_enabled, SITE_DEFAULTS.customCodeEnabled)
     maintenanceOn.value = siteFlag(cfg.maintenance_enabled, SITE_DEFAULTS.maintenanceEnabled)
     navItems.value = parseNavEntries(cfg.nav_menu)
-    coverText.value = (cover.urls || []).join('\n')
+    coverText.value = coverUrls.join('\n')
     snapshot = collectValues()
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
@@ -382,6 +387,7 @@ async function syncList() {
     const cover = await api<{ urls: string[] }>('/api/cover-list')
     coverText.value = (cover.urls || []).join('\n')
     listUrl.value = ''
+    void refreshSiteConfig()
     toast(`已同步 ${r.count} 张，记得点保存`, 'ok')
   } catch (e) {
     toast(e instanceof Error ? e.message : '同步失败', 'err')

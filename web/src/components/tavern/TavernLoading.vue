@@ -1134,7 +1134,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 760px) {
   .astral-loading__art {
     background-image: var(--astral-scene-mobile);
     background-position: center;

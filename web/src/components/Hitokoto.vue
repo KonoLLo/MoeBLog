@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RefreshCw } from 'lucide-vue-next'
+import { waitForTavernPreload } from '@/lib/postLoad'
 import { useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
@@ -66,6 +67,7 @@ async function refresh() {
   apply(d)
 }
 
+let unmounted = false
 onMounted(() => {
   const api = cfg.value.hitokoto_api || API
   let hit: { content: string; author: string } | null = null
@@ -75,8 +77,17 @@ onMounted(() => {
   } catch {
     hit = null
   }
-  if (hit && hit.content) apply(hit)
-  else refresh()
+  if (hit && hit.content) {
+    apply(hit)
+    return
+  }
+  void waitForTavernPreload().then(() => {
+    if (unmounted || loading.value || text.value !== '加载中...') return
+    void refresh()
+  })
+})
+onBeforeUnmount(() => {
+  unmounted = true
 })
 </script>
 

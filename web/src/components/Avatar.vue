@@ -11,6 +11,9 @@ const shape = () => (props.square ? 'rounded-[14px]' : 'rounded-full')
     :src="src"
     :class="[shape(), 'object-cover ring-2 ring-primary-line shadow-1']"
     alt=""
+    loading="lazy"
+    decoding="async"
+    fetchpriority="low"
     referrerpolicy="no-referrer"
   />
   <svg v-else viewBox="0 0 200 200" :class="[shape(), 'ring-2 ring-primary-line shadow-1']" aria-hidden="true">

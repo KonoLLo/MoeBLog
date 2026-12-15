@@ -70,12 +70,30 @@ export async function cacheJson<T>(
   return data
 }
 
-/** 数据变了就清掉对应缓存。key 传前缀，清掉所有以它开头的键。 */
+/** 数据变了就清掉对应缓存键。 */
 export async function invalidate(env: Bindings, key: string): Promise<void> {
   const kv = env.CACHE
   if (!kv) return
   try {
     await kv.delete(key)
+  } catch {
+    // 忽略
+  }
+}
+
+/** 清掉所有以 prefix 开头的缓存键（例如列表页的多个分页/筛选组合） */
+export async function invalidatePrefix(env: Bindings, prefix: string): Promise<void> {
+  const kv = env.CACHE
+  if (!kv || !prefix) return
+  try {
+    let cursor: string | undefined
+    do {
+      const page = await kv.list(prefix ? { prefix, cursor, limit: 1000 } : { limit: 1000 })
+      if (page.keys.length) {
+        await Promise.all(page.keys.map((key) => kv.delete(key.name).catch(() => undefined)))
+      }
+      cursor = page.list_complete ? undefined : page.cursor
+    } while (cursor)
   } catch {
     // 忽略
   }

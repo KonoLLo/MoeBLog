@@ -21,6 +21,7 @@ const src = computed(() => assetDisplayUrl(cfg.value.deco_bg_url))
     aria-hidden="true"
     loading="lazy"
     decoding="async"
+    fetchpriority="low"
     referrerpolicy="no-referrer"
     class="deco-bg"
   />

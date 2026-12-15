@@ -3,7 +3,7 @@ import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, removeFts, shapePost, syncFts, type PostRow } from './post'
 import { autoGenerate } from '../ai/content'
-import { clearCaches, invalidate } from '../../lib/cache'
+import { clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
 import { sanitizeLive2dModelValue } from '../../lib/site'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
@@ -104,7 +104,10 @@ export function adminRoutes() {
     const created = await c.env.DB.prepare('SELECT id FROM posts WHERE slug = ?').bind(slug).first<{ id: number }>()
     if (created) {
       await syncFts(c.env.DB, created.id, v.title, v.content)
-    await invalidate(c.env, 'blog-meta')
+      await Promise.all([
+        invalidate(c.env, 'blog-meta'),
+        invalidatePrefix(c.env, 'blog-posts:'),
+      ])
       // 发布时自动生成摘要，不阻塞响应；只在该文章还没有摘要时写
       if (v.status === 'published') {
         c.executionCtx.waitUntil(autoGenerate(c.env, created.id, v.title, v.content))
@@ -150,7 +153,10 @@ export function adminRoutes() {
     }
 
     await syncFts(c.env.DB, id, v.title, v.content)
-    await invalidate(c.env, 'blog-meta')
+    await Promise.all([
+      invalidate(c.env, 'blog-meta'),
+      invalidatePrefix(c.env, 'blog-posts:'),
+    ])
     if (v.status === 'published') {
       c.executionCtx.waitUntil(autoGenerate(c.env, id, v.title, v.content))
     }
@@ -165,7 +171,10 @@ export function adminRoutes() {
     await c.env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(id).run()
     await removeFts(c.env.DB, id)
     const res = await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run()
-    await invalidate(c.env, 'blog-meta')
+    await Promise.all([
+      invalidate(c.env, 'blog-meta'),
+      invalidatePrefix(c.env, 'blog-posts:'),
+    ])
     if (!res.meta.changes) return c.json({ error: '文章不存在' }, 404)
     return c.json({ ok: true })
   })
@@ -186,6 +195,7 @@ export function adminRoutes() {
     if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
     const res = await c.env.DB.prepare('UPDATE comments SET approved = 1 WHERE id = ?').bind(id).run()
     if (!res.meta.changes) return c.json({ error: '评论不存在' }, 404)
+    await invalidatePrefix(c.env, 'blog-posts:')
     return c.json({ ok: true })
   })
 
@@ -194,6 +204,7 @@ export function adminRoutes() {
     if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
     const res = await c.env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(id).run()
     if (!res.meta.changes) return c.json({ error: '评论不存在' }, 404)
+    await invalidatePrefix(c.env, 'blog-posts:')
     return c.json({ ok: true })
   })
 
@@ -235,7 +246,10 @@ export function adminRoutes() {
     })
 
     await c.env.DB.batch(stmts)
-    await invalidate(c.env, 'site-config')
+    await Promise.all([
+      invalidate(c.env, 'site-config'),
+      invalidatePrefix(c.env, 'blog-posts:'),
+    ])
     return c.json({ ok: true, count: entries.length })
   })
 
@@ -267,7 +281,10 @@ export function adminRoutes() {
       .bind(key, value, Math.floor(Date.now() / 1000))
       .run()
 
-    await invalidate(c.env, 'site-config')
+    await Promise.all([
+      invalidate(c.env, 'site-config'),
+      invalidatePrefix(c.env, 'blog-posts:'),
+    ])
     return c.json({ ok: true })
   })
 

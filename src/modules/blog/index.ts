@@ -3,7 +3,7 @@ import type { Bindings } from '../../lib/types'
 import { POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow } from './post'
 import { moderateComment } from '../ai/moderate'
 import { adminRoutes } from './admin'
-import { cached } from '../../lib/cache'
+import { cached, invalidatePrefix } from '../../lib/cache'
 import { SITE_DEFAULTS, readSiteConfig, siteEnabled, siteInt } from '../../lib/site'
 
 const blog = new Hono<{ Bindings: Bindings }>()
@@ -16,39 +16,49 @@ function clampInt(raw: string | undefined, def: number, min: number, max: number
 
 /** 文章列表：只返回已发布，置顶优先 */
 blog.get('/posts', async (c) => {
-  const cfg = await readSiteConfig(c.env.DB, ['posts_per_page'])
-  const perPage = siteInt(cfg.posts_per_page, SITE_DEFAULTS.posts_per_page, 1, 50)
-  // 现有调用方会用 size=6 / size=20 取相关文章或热门候选，兼容它们并允许配置更大的页面
-  const maxSize = Math.max(perPage, 20)
   const page = clampInt(c.req.query('page'), 1, 1, 1000)
-  const size = clampInt(c.req.query('size'), perPage, 1, maxSize)
-  const category = c.req.query('category')?.trim()
-  const offset = (page - 1) * size
+  const rawSize = (c.req.query('size') ?? '').trim().slice(0, 12)
+  const category = c.req.query('category')?.trim().slice(0, 60)
+  const sizeKey = rawSize || 'default'
+  const categoryKey = category ? encodeURIComponent(category) : '-'
+  const cacheKey = `blog-posts:v1:${page}:${sizeKey}:${categoryKey}`
 
-  let where = "status = 'published'"
-  const binds: unknown[] = []
-  if (category) {
-    where += ' AND category = ?'
-    binds.push(category)
-  }
+  const data = await cached(c.env, cacheKey, 300, async () => {
+    const cfg = await readSiteConfig(c.env.DB, ['posts_per_page'])
+    const perPage = siteInt(cfg.posts_per_page, SITE_DEFAULTS.posts_per_page, 1, 50)
+    // 现有调用方会用 size=6 / size=20 取相关文章或热门候选，兼容它们并允许配置更大的页面
+    const maxSize = Math.max(perPage, 20)
+    const size = clampInt(rawSize || undefined, perPage, 1, maxSize)
+    const offset = (page - 1) * size
 
-  const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
-  // content_head 只截正文开头：列表页要拿它找封面图，整篇正文没必要传
-  const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head,
-         (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.approved = 1) AS comment_count
-   FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC LIMIT ? OFFSET ?`
+    let where = "status = 'published'"
+    const binds: unknown[] = []
+    if (category) {
+      where += ' AND category = ?'
+      binds.push(category)
+    }
 
-  const [countRow, list] = await Promise.all([
-    c.env.DB.prepare(countSql).bind(...binds).first<{ n: number }>(),
-    c.env.DB.prepare(listSql).bind(...binds, size, offset).all<PostRow>(),
-  ])
+    const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
+    // content_head 只截正文开头：列表页要拿它找封面图，整篇正文没必要传
+    const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head,
+           (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.approved = 1) AS comment_count
+     FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC LIMIT ? OFFSET ?`
 
-  return c.json({
-    posts: (list.results ?? []).map(shapePost),
-    total: countRow?.n ?? 0,
-    page,
-    size,
+    const [countRow, list] = await Promise.all([
+      c.env.DB.prepare(countSql).bind(...binds).first<{ n: number }>(),
+      c.env.DB.prepare(listSql).bind(...binds, size, offset).all<PostRow>(),
+    ])
+
+    return {
+      posts: (list.results ?? []).map(shapePost),
+      total: countRow?.n ?? 0,
+      page,
+      size,
+    }
   })
+
+  c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+  return c.json(data)
 })
 
 /** 文章详情：按 slug 取，同时给浏览数 +1 */
@@ -185,6 +195,7 @@ blog.post('/posts/:slug/comments', async (c) => {
   )
     .bind(post.id, author, content, mod.verdict, mod.suspicious ? 0 : 1, Math.floor(Date.now() / 1000))
     .run()
+  if (!mod.suspicious) await invalidatePrefix(c.env, 'blog-posts:')
 
   return c.json(
     { ok: true, pending: mod.suspicious, message: mod.suspicious ? '已提交，等待审核' : '评论已发布' },

@@ -19,7 +19,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'music_volume','music_api','music_tracks',
   'live2d_enabled','live2d_model',
   'ad_filter_code',
-  'deco_hero_url','deco_footer_url','deco_bg_url',
+  'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls',
   'footer_copyright','footer_icp','footer_since',
   'default_hue','default_dark',
   'posts_per_page','rss_enabled','rss_limit','comments_enabled','comment_max_length','comment_author_max_length',
@@ -148,12 +148,42 @@ export function sanitizeLive2dModelValue(raw?: string | null): string {
   return out.join('\n')
 }
 
+function isAssetUrl(raw: string): boolean {
+  const s = raw.trim()
+  if (/^https?:\/\//i.test(s)) return true
+  return s.startsWith('/') && !s.startsWith('//')
+}
+
+function compactCoverUrls(raw: string): string {
+  const urls: string[] = []
+  try {
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item !== 'string') continue
+        const s = item.trim()
+        if (!isAssetUrl(s) || urls.includes(s)) continue
+        urls.push(s)
+        if (urls.length >= 24) break
+      }
+    }
+  } catch {
+    return '[]'
+  }
+  return JSON.stringify(urls)
+}
+
 /** 返回给前台的公开配置统一清洗：丢弃废弃字段，并迁移旧模型地址。 */
 export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(cfg ?? {})) {
     if (k === 'live2d_base') continue
-    out[k] = k === 'live2d_model' ? sanitizeLive2dModelValue(v) : v
+    out[k] =
+      k === 'live2d_model'
+        ? sanitizeLive2dModelValue(v)
+        : k === 'cover_urls'
+          ? compactCoverUrls(v)
+          : v
   }
   return out
 }

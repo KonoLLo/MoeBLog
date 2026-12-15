@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   Captions,
   CaptionsOff,
@@ -17,6 +17,7 @@ import {
   VolumeX,
 } from 'lucide-vue-next'
 import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
+import { waitForTavernPreload } from '@/lib/postLoad'
 import { prefs } from '@/lib/prefs'
 import { toast } from '@/lib/toast'
 
@@ -79,6 +80,12 @@ const drawer = ref<'' | 'lrc' | 'list'>('')
 const audio = ref<HTMLAudioElement>()
 const box = ref<HTMLElement>()
 const lrcBox = ref<HTMLElement>()
+
+let unmounted = false
+let started = false
+let lrcLoadedIdx = -1
+let io: IntersectionObserver | undefined
+let fallbackTimer = 0
 
 const progress = computed(() => (dur.value > 0 ? cur.value / dur.value : 0))
 const volPct = computed(() => (muted.value ? 0 : vol.value * 100))
@@ -184,7 +191,8 @@ async function fetchPlaylist(cfg: SiteConfig) {
     .filter((x: Song) => ok(x.url))
 }
 
-async function loadLrc(s: Song) {
+async function loadLrc(s: Song, index: number) {
+  lrcLoadedIdx = index
   lrc.value = []
   lrcIdx.value = -1
   if (!ok(s.lrc)) return
@@ -228,7 +236,7 @@ function markLrc(t: number) {
   }
 }
 
-function show(idx: number, autoplay: boolean) {
+function show(idx: number, autoplay: boolean, loadMedia = true) {
   const s = list.value[idx]
   if (!s) return
   cur.value = idx
@@ -238,13 +246,19 @@ function show(idx: number, autoplay: boolean) {
   coverShown.value = false
   errText.value = ''
   dur.value = 0
-  if (audio.value) {
-    audio.value.src = s.url
-    /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
-    audio.value.load()
-    if (autoplay) audio.value.play().catch(() => (playing.value = false))
+  if (loadMedia) {
+    if (audio.value) {
+      audio.value.src = s.url
+      /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
+      audio.value.load()
+      if (autoplay) audio.value.play().catch(() => (playing.value = false))
+    }
+    void loadLrc(s, idx)
+  } else {
+    lrcLoadedIdx = -1
+    lrc.value = []
+    lrcIdx.value = -1
   }
-  loadLrc(s)
 }
 
 /** 音频加载失败：同一首重试无意义，往下顺延最多两首，再失败就停住报错 */
@@ -310,6 +324,10 @@ function prev() {
 function toggle() {
   const a = audio.value
   if (!a) return
+  if (!a.getAttribute('src')) {
+    play(cur.value, true)
+    return
+  }
   if (a.paused) {
     a.play()
       .then(() => (playing.value = true))
@@ -373,7 +391,12 @@ function onProgKey(e: KeyboardEvent) {
 }
 
 function toggleDrawer(which: 'lrc' | 'list') {
-  drawer.value = drawer.value === which ? '' : which
+  const next = drawer.value === which ? '' : which
+  drawer.value = next
+  if (next === 'lrc' && lrcLoadedIdx !== cur.value) {
+    const s = list.value[cur.value]
+    if (s) void loadLrc(s, cur.value)
+  }
 }
 
 /** 访客手动翻歌词时暂停自动跟随，3 秒没动再回到当前行 */
@@ -393,20 +416,27 @@ function onTimeUpdate() {
 
 onMounted(() => {
   const el = box.value
+  const kick = () => {
+    if (unmounted || started) return
+    void waitForTavernPreload().then(() => {
+      if (!unmounted) void start()
+    })
+  }
   if (!el) {
-    start()
+    kick()
     return
   }
   /**
    * 歌单和音频都走第三方接口（实测 meting 一次要 1.7–3 秒）。
-   * 首屏就发请求会把首页拖慢，所以等卡片真正进入视口再拉。
+   * 首屏就发请求会把首页拖慢，所以等卡片真正进入视口、且酒馆素材预取完成后再拉。
    */
-  const io = new IntersectionObserver(
+  io = new IntersectionObserver(
     (entries) => {
       if (entries.some((e) => e.isIntersecting)) {
-        io.disconnect()
-        window.clearTimeout(fallback)
-        start()
+        io?.disconnect()
+        io = undefined
+        window.clearTimeout(fallbackTimer)
+        kick()
       }
     },
     { rootMargin: '120px' },
@@ -416,13 +446,23 @@ onMounted(() => {
    * 兜底：观察器因为任何原因没回调（祖先隐藏、打印、极老的 WebView）时，
    * 3 秒后照样加载。首屏已经画完，这时再拉不影响卡顿，但保证播放器不会出现不了。
    */
-  const fallback = window.setTimeout(() => {
-    io.disconnect()
-    start()
+  fallbackTimer = window.setTimeout(() => {
+    io?.disconnect()
+    io = undefined
+    kick()
   }, 3000)
 })
 
+onBeforeUnmount(() => {
+  unmounted = true
+  io?.disconnect()
+  io = undefined
+  window.clearTimeout(fallbackTimer)
+})
+
 async function start() {
+  if (started) return
+  started = true
   let cfg: SiteConfig = {}
   try {
     cfg = await loadSiteConfig()
@@ -457,7 +497,12 @@ async function start() {
       audio.value.muted = muted.value
     }
     failCount = 0
-    play(mode.value === 'random' ? Math.floor(Math.random() * list.value.length) : 0, autoplay.value)
+    const initial = mode.value === 'random' ? Math.floor(Math.random() * list.value.length) : 0
+    if (autoplay.value) {
+      play(initial, true)
+    } else {
+      show(initial, false, false)
+    }
   } catch {
     errText.value = '音乐加载失败'
   } finally {

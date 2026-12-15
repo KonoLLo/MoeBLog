@@ -5,12 +5,12 @@ const astralUrl = (file: string) => publicAssetUrl('/deco/astral/' + file)
 export const astralAssets = {
   sceneDesktop: astralUrl('astral-scene-desktop.webp'),
   sceneMobile: astralUrl('astral-scene-mobile.webp'),
-  stardust: astralUrl('stardust-overlay.png'),
-  ring: astralUrl('astrolabe-ring.png'),
-  gate: astralUrl('moon-gate.png'),
-  guide: astralUrl('guide-girl.png'),
-  emblem: astralUrl('astral-emblem.png'),
-  portalLight: astralUrl('portal-light.png'),
+  stardust: astralUrl('stardust-overlay.webp'),
+  ring: astralUrl('astrolabe-ring.webp'),
+  gate: astralUrl('moon-gate.webp'),
+  guide: astralUrl('guide-girl.webp'),
+  emblem: astralUrl('astral-emblem.webp'),
+  portalLight: astralUrl('portal-light.webp'),
 } as const
 
 export const astralBackgroundStyle = {
@@ -40,6 +40,17 @@ function preloadImage(url: string): Promise<void> {
 
 /** 与酒馆过场/加载界面共用同一组 URL，进酒馆时直接命中浏览器缓存 */
 export function preloadAstralAssets(): Promise<void> {
-  const urls = Array.from(new Set(Object.values(astralAssets)))
+  const mobile = window.matchMedia('(max-width: 760px)').matches
+  const urls = Array.from(
+    new Set([
+      mobile ? astralAssets.sceneMobile : astralAssets.sceneDesktop,
+      astralAssets.stardust,
+      astralAssets.ring,
+      astralAssets.gate,
+      astralAssets.guide,
+      astralAssets.emblem,
+      astralAssets.portalLight,
+    ]),
+  )
   return Promise.all(urls.map(preloadImage)).then(() => undefined)
 }

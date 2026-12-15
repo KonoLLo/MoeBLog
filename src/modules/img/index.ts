@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { activeBackend, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
+import { invalidate } from '../../lib/cache'
 
 const img = new Hono<{ Bindings: Bindings }>()
 
@@ -256,6 +257,7 @@ img.post('/cover-sync', requireAdmin(), async (c) => {
   )
     .bind(JSON.stringify(unique), Math.floor(Date.now() / 1000))
     .run()
+  await invalidate(c.env, 'site-config')
 
   return c.json({ ok: true, count: unique.length })
 })

@@ -30,7 +30,22 @@ import { immersive } from '@/lib/immersive'
 type Shell = 'public' | 'reader' | 'admin' | 'workspace' | 'workspace-immersive'
 
 const route = useRoute()
-const hero = computed(() => route.meta.hero ?? 'slim')
+
+/** 首屏路由解析前先按地址栏给出头图形态，避免 slim→full 切换把整页内容顶下去 */
+const pendingHydrationPath = window.location.pathname.replace(/\/+$/, '') || '/'
+const pendingHero: 'full' | 'slim' | 'none' =
+  pendingHydrationPath === '/'
+    ? 'full'
+    : pendingHydrationPath === '/blog/post' ||
+        pendingHydrationPath === '/tavern' ||
+        pendingHydrationPath.startsWith('/tavern/') ||
+        pendingHydrationPath === '/gba' ||
+        pendingHydrationPath === '/about' ||
+        pendingHydrationPath === '/admin' ||
+        pendingHydrationPath.startsWith('/admin/')
+      ? 'none'
+      : 'slim'
+const hero = computed(() => (route.name === undefined ? pendingHero : (route.meta.hero ?? 'slim')))
 
 /** 路由解析完成前先按地址栏判断外壳，避免直接进酒馆时先挂出头图和导航抢带宽 */
 const pendingShell: Shell = window.location.pathname.startsWith('/tavern')

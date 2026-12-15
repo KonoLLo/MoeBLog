@@ -1,4 +1,5 @@
 import type { Bindings } from '../../lib/types'
+import { invalidatePrefix } from '../../lib/cache'
 import { generate, parseJson } from './gemini'
 import { charge } from './usage'
 
@@ -70,11 +71,12 @@ export async function autoGenerate(env: Bindings, postId: number, title: string,
     const g = normalize(parsed)
     if (!g.summary) return
 
-    await env.DB.prepare(
+    const updated = await env.DB.prepare(
       'UPDATE posts SET ai_summary = ?, ai_seo = ?, ai_generated_at = ? WHERE id = ? AND ai_summary IS NULL',
     )
       .bind(g.summary, g.seo, Math.floor(Date.now() / 1000), postId)
       .run()
+    if (updated.meta.changes) await invalidatePrefix(env, 'blog-posts:')
   } catch {
     // 自动生成失败不影响文章发布
   }

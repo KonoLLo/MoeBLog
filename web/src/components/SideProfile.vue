@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   BookOpen,
   Cloud,
@@ -22,6 +22,7 @@ import Avatar from '@/components/Avatar.vue'
 import Hitokoto from '@/components/Hitokoto.vue'
 import MusicCard from '@/components/MusicCard.vue'
 import { api, put } from '@/lib/api'
+import { waitForTavernPreload } from '@/lib/postLoad'
 import { prefs } from '@/lib/prefs'
 import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 
@@ -98,13 +99,19 @@ async function cycleStatus() {
   }
 }
 
+let unmounted = false
 onMounted(async () => {
+  await waitForTavernPreload()
+  if (unmounted) return
   try {
     const me = await api<{ admin: boolean }>('/api/auth/me')
     admin.value = !!me.admin
   } catch {
     admin.value = false
   }
+})
+onBeforeUnmount(() => {
+  unmounted = true
 })
 </script>
 
