@@ -25,14 +25,14 @@ function preload(to: string) {
 }
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
-import { SITE_DEFAULTS, assetUrl, isInternalLink, useSiteConfig } from '@/lib/siteConfig'
+import { SITE_DEFAULTS, assetDisplayUrl, isInternalLink, useSiteConfig } from '@/lib/siteConfig'
 import PrefPanel from '@/components/PrefPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
 const cfg = useSiteConfig()
 const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
-const logoUrl = computed(() => assetUrl(cfg.value.site_logo_url))
+const logoUrl = computed(() => assetDisplayUrl(cfg.value.site_logo_url))
 const menu = computed(() => parseNavMenu(cfg.value.nav_menu))
 const navMain = computed(() => menu.value.main)
 const navMore = computed(() => menu.value.more)

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { astralAssets, astralBackgroundStyle } from '@/lib/astralAssets'
 
 const props = defineProps<{ slow?: boolean; revealing?: boolean }>()
 const emit = defineEmits<{ (event: 'retry'): void }>()
@@ -212,6 +213,7 @@ onBeforeUnmount(() => {
     data-testid="tavern-loading"
     :data-particles="particleCount"
     :data-revealing="revealing ? '1' : '0'"
+    :style="astralBackgroundStyle"
   >
     <div class="astral-loading__world" aria-hidden="true">
       <div class="astral-loading__art"></div>
@@ -221,24 +223,24 @@ onBeforeUnmount(() => {
       <div class="astral-loading__pulse"></div>
 
       <div class="astral-loading__rings">
-        <img class="astral-ring astral-ring--outer" src="/deco/astral/astrolabe-ring.png" alt="" draggable="false" />
-        <img class="astral-ring astral-ring--inner" src="/deco/astral/astrolabe-ring.png" alt="" draggable="false" />
+        <img class="astral-ring astral-ring--outer" :src="astralAssets.ring" alt="" draggable="false" />
+        <img class="astral-ring astral-ring--inner" :src="astralAssets.ring" alt="" draggable="false" />
       </div>
 
       <div class="astral-loading__gate">
-        <img src="/deco/astral/moon-gate.png" alt="" draggable="false" />
+        <img :src="astralAssets.gate" alt="" draggable="false" />
       </div>
 
       <div class="astral-loading__guide-stage">
         <span class="astral-loading__guide-rim"></span>
         <div class="astral-loading__guide-float">
-          <img class="astral-loading__guide" src="/deco/astral/guide-girl.png" alt="" draggable="false" />
+          <img class="astral-loading__guide" :src="astralAssets.guide" alt="" draggable="false" />
         </div>
       </div>
 
       <div class="astral-loading__stardust">
-        <img class="astral-loading__stardust-img" src="/deco/astral/stardust-overlay.png" alt="" draggable="false" />
-        <img class="astral-loading__stardust-img astral-loading__stardust-img--alt" src="/deco/astral/stardust-overlay.png" alt="" draggable="false" />
+        <img class="astral-loading__stardust-img" :src="astralAssets.stardust" alt="" draggable="false" />
+        <img class="astral-loading__stardust-img astral-loading__stardust-img--alt" :src="astralAssets.stardust" alt="" draggable="false" />
       </div>
 
       <canvas ref="canvasRef" class="astral-loading__canvas" data-testid="tavern-particles"></canvas>
@@ -251,7 +253,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="astral-loading__heading" aria-hidden="true">
-        <img class="astral-loading__emblem" src="/deco/astral/astral-emblem.png" alt="" draggable="false" />
+        <img class="astral-loading__emblem" :src="astralAssets.emblem" alt="" draggable="false" />
         <h2>星月秘境</h2>
         <p>ASTRAL SANCTUARY</p>
       </div>
@@ -260,7 +262,7 @@ onBeforeUnmount(() => {
         <div class="astral-loading__seal" aria-hidden="true">
           <span class="seal-ring seal-ring--one"></span>
           <span class="seal-ring seal-ring--two"></span>
-          <img class="seal-emblem" src="/deco/astral/astral-emblem.png" alt="" draggable="false" />
+          <img class="seal-emblem" :src="astralAssets.emblem" alt="" draggable="false" />
         </div>
 
         <div class="astral-loading__message" role="status" aria-live="polite" aria-atomic="true">
@@ -301,7 +303,7 @@ onBeforeUnmount(() => {
         <span v-for="n in 14" :key="n" :style="{ '--n': n }"></span>
       </div>
       <div class="reveal-light">
-        <img src="/deco/astral/portal-light.png" alt="" draggable="false" />
+        <img :src="astralAssets.portalLight" alt="" draggable="false" />
       </div>
       <div class="reveal-flash"></div>
     </div>
@@ -340,7 +342,7 @@ onBeforeUnmount(() => {
 .astral-loading__art {
   position: absolute;
   inset: -3%;
-  background-image: url('/deco/astral/astral-scene-desktop.webp');
+  background-image: var(--astral-scene-desktop);
   background-position: center;
   background-size: cover;
   transform: scale(1.045);
@@ -361,7 +363,7 @@ onBeforeUnmount(() => {
 .astral-loading__stars {
   position: absolute;
   inset: -6%;
-  background: url('/deco/astral/stardust-overlay.png') center / cover;
+  background: var(--astral-stardust) center / cover;
   mix-blend-mode: screen;
   opacity: 0.62;
   animation: star-pan 32s ease-in-out infinite alternate;
@@ -371,7 +373,7 @@ onBeforeUnmount(() => {
 .astral-loading__stars::after {
   position: absolute;
   inset: 5%;
-  background: url('/deco/astral/stardust-overlay.png') center / cover;
+  background: var(--astral-stardust) center / cover;
   content: '';
   mix-blend-mode: screen;
   opacity: 0.45;
@@ -1134,7 +1136,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 700px) {
   .astral-loading__art {
-    background-image: url('/deco/astral/astral-scene-mobile.webp');
+    background-image: var(--astral-scene-mobile);
     background-position: center;
   }
 

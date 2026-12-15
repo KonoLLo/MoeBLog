@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { assetUrl, useSiteConfig } from '@/lib/siteConfig'
+import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 
 /**
  * 背景插画：贴在视口右下角，是页面背景的一部分，不是一张卡片。
@@ -10,7 +10,7 @@ import { assetUrl, useSiteConfig } from '@/lib/siteConfig'
  * 后台留空就整个不渲染。
  */
 const cfg = useSiteConfig()
-const src = computed(() => assetUrl(cfg.value.deco_bg_url))
+const src = computed(() => assetDisplayUrl(cfg.value.deco_bg_url))
 </script>
 
 <template>

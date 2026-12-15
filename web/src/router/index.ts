@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized, type RouteRecordRaw } from 'vue-router'
 import { watch } from 'vue'
-import { SITE_DEFAULTS, assetUrl, useSiteConfig } from '@/lib/siteConfig'
+import { SITE_DEFAULTS, assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 import { isTavernConfigured } from '@/lib/tavern'
 
 declare module 'vue-router' {
@@ -207,7 +207,7 @@ function applyDocumentMeta(to: RouteLocationNormalized, updateTitle = true) {
   else removeMeta('keywords')
 
   setCanonical(buildCanonical(cfg.site_url, to.fullPath))
-  setFavicon(assetUrl(cfg.site_favicon_url) || '/favicon.svg')
+  setFavicon(assetDisplayUrl(cfg.site_favicon_url) || assetDisplayUrl('/favicon.svg'))
 }
 
 router.afterEach((to) => applyDocumentMeta(to))

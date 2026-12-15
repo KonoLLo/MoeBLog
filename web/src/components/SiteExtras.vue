@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { live2dModelUrls, loadSiteConfig } from '@/lib/siteConfig'
+import { live2dModelDisplayUrls, loadSiteConfig } from '@/lib/siteConfig'
 
 /**
  * 看板娘（pio）的按需加载。
@@ -122,7 +122,7 @@ onMounted(async () => {
    * 在全局作用域里改它的配置。不改 model 时完全沿用脚本内置的 Diana / Ava；
    * 同时把默认外链（B 站引流视频、脚本作者站点）换成本站，避免留着旧模型站点的按钮行为。
    */
-  const models = live2dModelUrls(cfg.live2d_model)
+  const models = live2dModelDisplayUrls(cfg.live2d_model)
   w.__pioModels = models
   w.__pioOnModelLoad = attachModelActions
   try {

@@ -19,7 +19,7 @@ import {
 } from 'lucide-vue-next'
 import Avatar from '@/components/Avatar.vue'
 import { toast } from '@/lib/toast'
-import { useSiteConfig } from '@/lib/siteConfig'
+import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
 
@@ -55,7 +55,7 @@ const STACK = [
     <!-- 个人卡 -->
     <section class="profile">
       <div class="relative z-10 flex flex-col items-center text-center">
-        <Avatar class="size-24 ring-4 ring-white/40" :src="cfg.avatar_url" />
+        <Avatar class="size-24 ring-4 ring-white/40" :src="assetDisplayUrl(cfg.avatar_url)" />
         <h1 class="mt-4 text-[26px] font-black text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.3)]">
           {{ cfg.profile_name || '博主' }}
         </h1>

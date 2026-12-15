@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { api } from '@/lib/api'
+import { publicAssetUrl } from '@/lib/assets'
 
 export interface SiteConfig {
   site_name?: string
@@ -179,6 +180,16 @@ export function live2dModelUrls(raw?: string): string[] {
     .map(live2dModelUrl)
     .filter(Boolean)
     .slice(0, 8)
+}
+
+/** 展示用地址：校验后再把仓库 public/ 文件映射到 CDN，后台保存仍保留用户填写的原路径 */
+export function assetDisplayUrl(v?: string | null): string {
+  return publicAssetUrl(assetUrl(v))
+}
+
+/** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN */
+export function live2dModelDisplayUrls(raw?: string): string[] {
+  return live2dModelUrls(raw).map(publicAssetUrl)
 }
 
 /** 导航/按钮链接：允许站内路径、http(s)、mailto/tel 和页内锚点，其他协议一律丢弃。 */

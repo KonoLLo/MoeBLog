@@ -2,12 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { prefs } from '@/lib/prefs'
-import { SITE_DEFAULTS, assetUrl, isInternalLink, linkUrl, siteNumber, useSiteConfig } from '@/lib/siteConfig'
+import { publicAssetUrl } from '@/lib/assets'
+import { SITE_DEFAULTS, assetDisplayUrl, isInternalLink, linkUrl, siteNumber, useSiteConfig } from '@/lib/siteConfig'
 
 const props = defineProps<{ mode: 'full' | 'slim' }>()
 
 const cfg = useSiteConfig()
-const decoHero = computed(() => assetUrl(cfg.value.deco_hero_url))
+const decoHero = computed(() => assetDisplayUrl(cfg.value.deco_hero_url))
 const heroCopy = computed(() => {
   if (props.mode !== 'full') return null
   const title = (cfg.value.hero_title || '').trim()
@@ -89,7 +90,7 @@ async function loadCovers() {
     const res = await fetch('/api/cover-list')
     if (!res.ok) return
     const data = await res.json()
-    covers.value = (data.urls || []).slice(0, 12)
+    covers.value = (data.urls || []).slice(0, 12).map(publicAssetUrl)
   } catch {
     /* 没有配图就用默认渐变底 */
   } finally {

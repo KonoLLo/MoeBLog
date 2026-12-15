@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearTavernSource, rememberTavernSource, warmTavernOrigin } from '@/lib/tavern'
+import { astralAssets, astralBackgroundStyle } from '@/lib/astralAssets'
 
 type Phase = 'enter' | 'leave'
 
@@ -92,6 +93,7 @@ onBeforeUnmount(() => {
     :data-phase="phase"
     data-testid="tavern-portal"
     aria-hidden="true"
+    :style="astralBackgroundStyle"
   >
     <div class="portal-veil"></div>
 
@@ -103,12 +105,12 @@ onBeforeUnmount(() => {
     <div class="portal-stardust"></div>
 
     <div class="portal-gate-stage">
-      <img src="/deco/astral/moon-gate.png" alt="" draggable="false" />
+      <img :src="astralAssets.gate" alt="" draggable="false" />
     </div>
 
     <div class="portal-rings">
-      <img class="portal-ring portal-ring--outer" src="/deco/astral/astrolabe-ring.png" alt="" draggable="false" />
-      <img class="portal-ring portal-ring--inner" src="/deco/astral/astrolabe-ring.png" alt="" draggable="false" />
+      <img class="portal-ring portal-ring--outer" :src="astralAssets.ring" alt="" draggable="false" />
+      <img class="portal-ring portal-ring--inner" :src="astralAssets.ring" alt="" draggable="false" />
     </div>
 
     <div class="portal-runes">
@@ -117,18 +119,18 @@ onBeforeUnmount(() => {
 
     <div class="portal-guide-stage">
       <div class="portal-guide-float">
-        <img class="portal-guide" src="/deco/astral/guide-girl.png" alt="" draggable="false" />
+        <img class="portal-guide" :src="astralAssets.guide" alt="" draggable="false" />
       </div>
     </div>
 
     <div class="portal-light">
-      <img src="/deco/astral/portal-light.png" alt="" draggable="false" />
+      <img :src="astralAssets.portalLight" alt="" draggable="false" />
     </div>
 
     <span class="portal-star">✦</span>
 
     <div class="portal-copy">
-      <img class="portal-copy__emblem" src="/deco/astral/astral-emblem.png" alt="" draggable="false" />
+      <img class="portal-copy__emblem" :src="astralAssets.emblem" alt="" draggable="false" />
       <strong>{{ phase === 'enter' ? 'ASTRAL SANCTUARY' : 'UNTIL WE MEET AGAIN' }}</strong>
       <span class="portal-copy__cn">{{ phase === 'enter' ? '星月秘境' : '星门正在关闭' }}</span>
       <p>{{ phase === 'enter' ? '引导者正在唤醒星门……' : '愿星光指引下一次相逢。' }}</p>
@@ -180,7 +182,7 @@ onBeforeUnmount(() => {
 .portal-scene__art {
   position: absolute;
   inset: 0;
-  background-image: url('/deco/astral/astral-scene-desktop.webp');
+  background-image: var(--astral-scene-desktop);
   background-position: center;
   background-size: cover;
 }
@@ -197,7 +199,7 @@ onBeforeUnmount(() => {
 .portal-stardust {
   position: absolute;
   inset: -6%;
-  background: url('/deco/astral/stardust-overlay.png') center / cover;
+  background: var(--astral-stardust) center / cover;
   mix-blend-mode: screen;
   opacity: 0;
   will-change: transform, opacity;
@@ -938,7 +940,7 @@ onBeforeUnmount(() => {
 
 @media (max-width: 760px) {
   .portal-scene__art {
-    background-image: url('/deco/astral/astral-scene-mobile.webp');
+    background-image: var(--astral-scene-mobile);
   }
 
   .portal-scene__shade {

@@ -14,6 +14,7 @@ import {
 import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import {
+  assetDisplayUrl,
   assetUrl,
   linkUrl,
   live2dModelUrls,
@@ -655,7 +656,7 @@ onMounted(load)
           <img
             v-for="(u, i) in coverPreview"
             :key="i"
-            :src="u"
+            :src="assetDisplayUrl(u)"
             alt=""
             referrerpolicy="no-referrer"
             class="aspect-video w-full rounded-md border border-line object-cover"
@@ -707,7 +708,7 @@ onMounted(load)
             placeholder="/deco/你的模型/xxx.model3.json&#10;https://你的存储/live2d/Diana/Diana.model3.json"
           ></textarea>
           <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            支持站内根路径（如 <code>/deco/.../xxx.model3.json</code>）或完整 http(s) 地址；留空则用看板娘脚本里内置的模型。填多个时，点模型旁的换肤按钮可以轮流切。大体积目录（如 <code>public/deco/DeepSeek</code>）不会进入构建产物，线上请填独立静态托管地址。
+            支持站内根路径（如 <code>/deco/.../xxx.model3.json</code>）或完整 http(s) 地址；留空则用看板娘脚本里内置的模型。填多个时，点模型旁的换肤按钮可以轮流切。仓库 <code>public/</code> 下的文件（含不进入构建产物的 <code>public/deco/DeepSeek</code>）生产环境会自动走 CDN，也可填独立静态托管地址。
           </p>
           <div v-if="modelPreview.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="(u, i) in modelPreview" :key="i" class="chip" :title="u">
@@ -736,7 +737,7 @@ onMounted(load)
             v-for="f in DECOS"
             :key="f.key + '-pv'"
             v-show="hasAsset(form[f.key])"
-            :src="form[f.key]"
+            :src="assetDisplayUrl(form[f.key])"
             :alt="f.label"
             referrerpolicy="no-referrer"
             class="h-16 rounded-md border border-line bg-surface-2 object-contain"

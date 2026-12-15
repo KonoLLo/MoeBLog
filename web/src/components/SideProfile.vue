@@ -23,7 +23,7 @@ import Hitokoto from '@/components/Hitokoto.vue'
 import MusicCard from '@/components/MusicCard.vue'
 import { api, put } from '@/lib/api'
 import { prefs } from '@/lib/prefs'
-import { useSiteConfig } from '@/lib/siteConfig'
+import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
 
@@ -149,7 +149,7 @@ onMounted(async () => {
           />
         </span>
         <span class="relative mx-auto block aspect-square overflow-hidden lg:w-full">
-          <Avatar square :src="cfg.avatar_url" class="h-full w-full object-cover" />
+          <Avatar square :src="assetDisplayUrl(cfg.avatar_url)" class="h-full w-full object-cover" />
         </span>
       </RouterLink>
 
