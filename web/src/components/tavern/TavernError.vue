@@ -20,10 +20,10 @@ const emit = defineEmits<{
     <template v-if="kind === 'config'">
       <h2>还没有连接酒馆</h2>
       <p>
-        在构建环境中配置 <code>VITE_TAVERN_URL</code>，填入自托管 SillyTavern 的 HTTPS 地址；留空时不显示酒馆入口。
+        在后台「站点设置 → 酒馆」填写自托管 SillyTavern 的地址并保存；留空时不显示酒馆入口，也不嵌入 iframe。
       </p>
-      <pre><code>VITE_TAVERN_URL=https://tavern.example.com/</code></pre>
-      <p class="tavern-error__hint">只允许 https，本地开发可用 localhost。这里只放公开地址，不要写密码或 Token。</p>
+      <pre><code>酒馆地址：https://tavern.example.com/</code></pre>
+      <p class="tavern-error__hint">支持 http(s) 地址，建议使用 HTTPS；地址里不要写用户名、密码或 Token。</p>
     </template>
 
     <template v-else>

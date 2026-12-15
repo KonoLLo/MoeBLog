@@ -62,6 +62,7 @@ export interface SiteConfig {
   comment_max_length?: string
   comment_author_max_length?: string
   nav_menu?: string
+  tavern_url?: string
   hero_title?: string
   hero_subtitle?: string
   hero_primary_text?: string
@@ -165,20 +166,29 @@ export function isInternalLink(v: string): boolean {
   return v.startsWith('/')
 }
 
+function fetchSiteConfig(): Promise<SiteConfig> {
+  // 后台保存会清掉服务端缓存，这里也绕过浏览器 HTTP 缓存，保存后刷新即可生效
+  return api<SiteConfig>('/api/site-config', { cache: 'no-store' })
+    .then((d) => {
+      config.value = d || {}
+      return config.value
+    })
+    .catch(() => {
+      // 失败就下次再试，不卡渲染
+      pending = null
+      return config.value
+    })
+}
+
 /** 需要「等配置到手再决定做什么」的调用方用这个；只读展示用 useSiteConfig */
 export function loadSiteConfig(): Promise<SiteConfig> {
-  if (!pending) {
-    pending = api<SiteConfig>('/api/site-config')
-      .then((d) => {
-        config.value = d || {}
-        return config.value
-      })
-      .catch(() => {
-        // 失败就下次再试，不卡渲染
-        pending = null
-        return config.value
-      })
-  }
+  if (!pending) pending = fetchSiteConfig()
+  return pending
+}
+
+/** 后台保存配置后强制重新拉取，避免内存里的旧配置让 SPA 导航还按旧值渲染 */
+export function refreshSiteConfig(): Promise<SiteConfig> {
+  pending = fetchSiteConfig()
   return pending
 }
 

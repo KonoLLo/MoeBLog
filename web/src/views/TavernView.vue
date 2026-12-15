@@ -3,14 +3,17 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import TavernError from '@/components/tavern/TavernError.vue'
 import TavernFrame from '@/components/tavern/TavernFrame.vue'
+import TavernLoading from '@/components/tavern/TavernLoading.vue'
 import TavernToolbar from '@/components/tavern/TavernToolbar.vue'
 import { getTavernUrl, takeTavernSource, type TavernLoadState, type TavernStatus } from '@/lib/tavern'
+import { loadSiteConfig } from '@/lib/siteConfig'
 import { immersive } from '@/lib/immersive'
 
 type LayoutMode = 'normal' | 'immersive'
 
 const router = useRouter()
-const tavernUrl = getTavernUrl()
+const tavernUrl = computed(() => getTavernUrl())
+const configReady = ref(false)
 const mode = ref<LayoutMode>('normal')
 const loadState = ref<TavernLoadState>('loading')
 const isFullscreen = ref(false)
@@ -19,7 +22,9 @@ const pageRef = ref<HTMLElement | null>(null)
 const frameRef = ref<InstanceType<typeof TavernFrame> | null>(null)
 
 const isImmersive = computed(() => mode.value === 'immersive')
-const status = computed<TavernStatus>(() => (tavernUrl ? loadState.value : 'unconfigured'))
+const status = computed<TavernStatus>(() =>
+  tavernUrl.value ? loadState.value : configReady.value ? 'unconfigured' : 'loading',
+)
 
 // 酒馆是独立外壳：进入时先复位全局阅读态，离开时也必须复位，避免把导航藏到其他页面
 immersive.value = false
@@ -32,7 +37,7 @@ function toggleLayout() {
 }
 
 function reloadTavern() {
-  if (tavernUrl) frameRef.value?.reload()
+  if (tavernUrl.value) frameRef.value?.reload()
 }
 
 /** 退出按钮回到进入酒馆前的站内页面，路由变化会触发全局离场过渡。 */
@@ -72,6 +77,9 @@ function onKeydown(event: KeyboardEvent) {
 onMounted(() => {
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('keydown', onKeydown)
+  loadSiteConfig().then(() => {
+    configReady.value = true
+  })
 })
 
 onBeforeUnmount(() => {
@@ -112,7 +120,8 @@ onBeforeUnmount(() => {
           :src="tavernUrl"
           @state="onFrameState"
         />
-        <TavernError v-else kind="config" />
+        <TavernError v-else-if="configReady" kind="config" />
+        <TavernLoading v-else />
       </div>
     </div>
   </section>

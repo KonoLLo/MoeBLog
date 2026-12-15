@@ -13,7 +13,7 @@ import {
 } from 'lucide-vue-next'
 import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
-import { assetUrl, linkUrl, siteDark, siteFlag, SITE_DEFAULTS } from '@/lib/siteConfig'
+import { assetUrl, linkUrl, refreshSiteConfig, siteDark, siteFlag, SITE_DEFAULTS } from '@/lib/siteConfig'
 import { DEFAULT_NAV_MENU, parseNavEntries, type NavMenuEntry } from '@/lib/nav'
 import SelectMenu from '@/components/SelectMenu.vue'
 
@@ -91,6 +91,15 @@ const BLOG_FIELDS = [
 
 const RSS_FIELDS = [{ key: 'rss_limit', label: 'RSS 输出篇数', placeholder: '50（0–200，0 等同关闭）', maxlength: 4 }]
 
+const TAVERN_FIELDS = [
+  {
+    key: 'tavern_url',
+    label: '酒馆地址',
+    placeholder: 'https://tavern.example.com/（留空不显示酒馆入口和页面）',
+    maxlength: 500,
+  },
+]
+
 const HERO_FIELDS = [
   { key: 'hero_title', label: '主标题', placeholder: '留空不显示，例如：欢迎来到 MoeBLog', maxlength: 80 },
   { key: 'hero_subtitle', label: '副标题', placeholder: '显示在主标题下方，留空不显示', maxlength: 160 },
@@ -152,6 +161,7 @@ const ALL = [
   ...APPEARANCE_FIELDS,
   ...BLOG_FIELDS,
   ...RSS_FIELDS,
+  ...TAVERN_FIELDS,
   ...HERO_FIELDS,
   { key: 'hero_carousel_seconds' },
   ...VERIFY_FIELDS,
@@ -241,6 +251,7 @@ function collectValues(): Record<string, string> {
       }))
       .filter((i) => i.label && i.url),
   )
+  values.tavern_url = (form.tavern_url || '').trim()
   return values
 }
 
@@ -264,6 +275,19 @@ function resetNav() {
   navItems.value = DEFAULT_NAV_MENU.map((item) => ({ ...item }))
 }
 
+function validateTavern(): string {
+  const raw = (form.tavern_url || '').trim()
+  if (!raw) return ''
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '酒馆地址只支持 http(s) 链接'
+    if (u.username || u.password) return '酒馆地址不能包含用户名或密码'
+  } catch {
+    return '酒馆地址格式不正确'
+  }
+  return ''
+}
+
 function validateNav(): string {
   let count = 0
   for (const item of navItems.value) {
@@ -284,7 +308,7 @@ async function load() {
   err.value = ''
   try {
     const [cfg, cover] = await Promise.all([
-      api<Record<string, string>>('/api/site-config'),
+      api<Record<string, string>>('/api/site-config', { cache: 'no-store' }),
       api<{ urls: string[] }>('/api/cover-list'),
     ])
     for (const f of ALL) form[f.key] = cfg[f.key] ?? ''
@@ -314,6 +338,8 @@ async function save() {
   if (saving.value) return
   const navErr = validateNav()
   if (navErr) return toast(navErr, 'err')
+  const tavernErr = validateTavern()
+  if (tavernErr) return toast(tavernErr, 'err')
   saving.value = true
   const urls = coverPreview.value
   const models = modelPreview.value.join('\n')
@@ -333,6 +359,7 @@ async function save() {
     coverText.value = urls.join('\n')
     modelText.value = models
     snapshot = { ...snapshot, ...values }
+    void refreshSiteConfig()
     toast('已保存，刷新页面就能看到', 'ok')
   } catch (e) {
     toast(e instanceof Error ? e.message : '保存失败', 'err')
@@ -564,6 +591,22 @@ onMounted(load)
           主菜单显示在导航栏，更多菜单收进「更多」下拉；最多 30 项。链接支持站内路径（如 /about/）、完整
           http(s) 地址以及 mailto/tel，勾选「新窗口」后外链在新标签页打开。调整后点击右上角保存，前台导航立即更新。
           未配置酒馆地址时，前台不会显示酒馆入口。
+        </p>
+      </section>
+
+      <section class="card mb-4 p-5">
+        <h3 class="h-sec mb-4">酒馆</h3>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div v-for="f in TAVERN_FIELDS" :key="f.key" class="field !mb-0">
+            <label>{{ f.label }}</label>
+            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+          </div>
+        </div>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">
+          填自托管 SillyTavern 的地址并保存后，前台导航出现「酒馆」入口，<code>/tavern/</code> 用 iframe
+          嵌入该地址；留空则不显示入口，直接访问只显示未配置提示。支持 http(s)，建议使用 HTTPS（HTTPS
+          站点嵌入 http 地址会被浏览器拦截）；保存后无需重新构建，刷新页面即可生效。酒馆反代需允许本站作为父页面
+          （不要返回 <code>X-Frame-Options: DENY/SAMEORIGIN</code>，并让 CSP frame-ancestors 包含本站域名）。
         </p>
       </section>
 

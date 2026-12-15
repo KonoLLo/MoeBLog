@@ -159,7 +159,8 @@ const STATEMENTS: string[] = [
     ('site_verify_baidu', '', 0),
     ('maintenance_enabled', 'false', 0),
     ('maintenance_title', '站点维护中', 0),
-    ('maintenance_message', '站点正在维护升级，请稍后再来。', 0)`,
+    ('maintenance_message', '站点正在维护升级，请稍后再来。', 0),
+    ('tavern_url', '', 0)`,
 
   /* ---------- 图床与相册 ---------- */
   `CREATE TABLE IF NOT EXISTS images (

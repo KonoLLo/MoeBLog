@@ -20,7 +20,7 @@
 - **博客**：Markdown 写作，后台编辑器用 md-editor-v3，支持分类、标签、中文全文搜索、评论和 RSS（`/rss.xml`）；评论经 AI 预审后展示，文章可生成 AI 摘要。
 - **视频**：聚合苹果 CMS 协议采集站搜索，多站并发，单站失败不影响其他站；播放用 ArtPlayer + HLS.js，地址优先直连，被拦才走签名代理；支持跨设备续播和 TVBox 订阅批量导入，代理可配域名白名单。
 - **漫画**：兼容 Venera `.js` 书源，导入后即可使用；脚本在访客浏览器的 Web Worker 里执行，封面和正文图片走同一套图片管线，支持直连和代理两种策略，书源登录的账号密码存在服务端；分类平铺展示，超过 40 个可展开全部。
-- **酒馆**：可选功能，通过 iframe 嵌入独立部署的 SillyTavern，保留站点导航，可切换沉浸模式和浏览器全屏；不代理模型请求，不存酒馆凭据，配置 `VITE_TAVERN_URL` 后才会显示入口并启用。
+- **酒馆**：可选功能，通过 iframe 嵌入独立部署的 SillyTavern，保留站点导航，可切换沉浸模式和浏览器全屏；不代理模型请求，不存酒馆凭据，在后台「站点设置 → 酒馆」填好地址后才会显示入口并启用。
 - **小说**：兼容「阅读」App 格式的书源 JSON，支持 CSS 选择器、JSON 路径和正则替换；正文只保留白名单标签，目录可按源反转或按章节序号排序，阅读器能调字号、行距和背景。
 - **网盘**：对接 OpenList，可以挂多个网盘，列目录后用 302 跳转直链，文件字节不经过本站。
 - **相册 / 图床**：相册和图床共用上传入口，图床后端可选 WebDAV、Telegram 或 R2，元数据入库，按文件夹展示；图床后端要自己配。
@@ -85,8 +85,9 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 | 名称 | 说明 |
 | --- | --- |
-| `VITE_TAVERN_URL` | 自托管 SillyTavern 的公开地址，只接受 https，本地开发可用 localhost / 127.0.0.1；留空则不启用酒馆，前台不显示入口也不嵌入 iframe |
 | `VITE_LIVE2D_BASE` | Live2D 看板娘脚本目录（需包含 `pio.css`、`pio.js` 等静态文件，以 `/` 结尾）；留空则不加载看板娘 |
+
+酒馆地址在后台「站点设置 → 酒馆」里配置，存进 D1 的 `site_config`，运行时由 `/api/site-config` 下发，保存后不用重新构建。
 
 `VITE_` 变量会进入浏览器构建产物，只能放公开地址，不能写密码、Token 或模型密钥。示例见 `web/.env.example`。
 
@@ -133,7 +134,9 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
    Content-Security-Policy: frame-ancestors 'self' https://blog.example.com
    ```
 
-3. 构建时设置 `VITE_TAVERN_URL=https://tavern.example.com/` 并重新部署；未配置时前台不显示酒馆入口，直接访问酒馆页只显示未配置提示。
+3. 在后台「站点设置 → 酒馆」填入酒馆地址（如 `https://tavern.example.com/`）并保存；留空时前台不显示酒馆入口，直接访问酒馆页只显示未配置提示。地址支持 http(s)，建议使用 HTTPS；保存后无需重新构建即可生效。
+
+站点自身不输出 CSP 或 `X-Frame-Options` 限制 iframe。如果在前方 CDN/Nginx 额外加了 CSP，需要让 `frame-src` 允许后台配置的酒馆地址（例如 `frame-src https://tavern.example.com` 或 `frame-src https:`）。
 
 推荐博客和酒馆使用同一注册域名下的不同子域名，Cookie 行为仍需在目标浏览器实测。酒馆的访问认证、数据备份和安全策略都由酒馆自己负责，MoeBLog 不代理也不保存这些凭据。
 

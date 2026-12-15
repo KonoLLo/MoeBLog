@@ -24,6 +24,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'default_hue','default_dark',
   'posts_per_page','rss_enabled','rss_limit','comments_enabled','comment_max_length','comment_author_max_length',
   'nav_menu',
+  'tavern_url',
   'hero_title','hero_subtitle','hero_primary_text','hero_primary_url','hero_secondary_text','hero_secondary_url',
   'hero_carousel_seconds',
   'analytics_enabled','analytics_head','analytics_body',

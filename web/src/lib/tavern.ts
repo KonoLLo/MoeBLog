@@ -1,25 +1,31 @@
+import { useSiteConfig } from '@/lib/siteConfig'
+
 /** iframe 载入事件只能说明浏览器收到了页面，不代表酒馆服务可用，所以状态里刻意没有「在线」 */
 export type TavernLoadState = 'loading' | 'loaded' | 'slow' | 'error'
 export type TavernStatus = TavernLoadState | 'unconfigured'
 
-const rawUrl = (import.meta.env.VITE_TAVERN_URL ?? '').trim()
+const cfg = useSiteConfig()
 
 /**
- * 酒馆地址是构建期的公开配置：只接受 https，本地回环地址例外。
- * 带用户名或密码的 URL 一律拒绝，凭据不能进浏览器构建产物。
+ * 酒馆地址来自后台「站点设置 → 酒馆」的运行时配置，留空表示未启用。
+ * 只接受 http(s) 地址，拒绝 javascript:/data: 等协议和带用户名密码的 URL，
+ * 避免后台配置被写成脚本或把凭据带进 iframe 地址。
  */
-export function getTavernUrl(): string {
-  if (!rawUrl) return ''
-
+export function normalizeTavernUrl(raw?: string | null): string {
+  const s = (raw ?? '').trim()
+  if (!s) return ''
   try {
-    const url = new URL(rawUrl)
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-    if (url.protocol !== 'https:' && !local) return ''
+    const url = new URL(s)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return ''
     if (url.username || url.password) return ''
     return url.toString()
   } catch {
     return ''
   }
+}
+
+export function getTavernUrl(): string {
+  return normalizeTavernUrl(cfg.value.tavern_url)
 }
 
 export function isTavernConfigured(): boolean {
