@@ -3,6 +3,7 @@ import { useSiteConfig } from '@/lib/siteConfig'
 /** iframe 载入事件只能说明浏览器收到了页面，不代表酒馆服务可用，所以状态里刻意没有「在线」 */
 export type TavernLoadState = 'loading' | 'loaded' | 'slow' | 'error'
 export type TavernStatus = TavernLoadState | 'unconfigured'
+export type TavernAnimationState = 'idle' | 'entering' | 'waiting' | 'revealing' | 'ready' | 'leaving'
 
 const cfg = useSiteConfig()
 
