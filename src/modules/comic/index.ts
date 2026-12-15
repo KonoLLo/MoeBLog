@@ -10,6 +10,7 @@ import {
   hasAccountLoginMethod,
   isHostAllowed,
   parseConfigUpdate,
+  invalidateSourceConfig,
   type ConfigField,
 } from '../../lib/sourceConfig'
 
@@ -127,6 +128,7 @@ admin.put('/sources/:id/config', async (c) => {
     await c.env.DB.prepare(`UPDATE comic_sources SET ${sets} WHERE id = ?`)
       .bind(...binds, id)
       .run()
+    await invalidateSourceConfig(c.env, 'comic', id)
   }
 
   const next = { ...cur }
@@ -160,6 +162,7 @@ admin.post('/sources/:id/login-result', async (c) => {
     await c.env.DB.prepare(`UPDATE comic_sources SET ${sets} WHERE id = ?`)
       .bind(...entries.map(([, value]) => value), id)
       .run()
+    await invalidateSourceConfig(c.env, 'comic', id)
   }
   return c.json({
     ok: true,
@@ -206,6 +209,9 @@ admin.post('/sources/batch', async (c) => {
       : c.env.DB.prepare('UPDATE comic_sources SET enabled = ? WHERE id = ?').bind(action === 'enable' ? 1 : 0, id),
   )
   await c.env.DB.batch(stmts)
+  if (action === 'delete') {
+    await Promise.all(ids.map((id) => invalidateSourceConfig(c.env, 'comic', id)))
+  }
   return c.json({ ok: true, count: ids.length })
 })
 
@@ -228,6 +234,7 @@ admin.put('/sources/:id/credentials', async (c) => {
     .bind(account || null, password || null, id)
     .run()
   if (!res.meta.changes) return c.json({ error: '书源不存在' }, 404)
+  await invalidateSourceConfig(c.env, 'comic', id)
   return c.json({ ok: true })
 })
 
@@ -404,6 +411,7 @@ admin.delete('/sources/:id', async (c) => {
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
   const res = await c.env.DB.prepare('DELETE FROM comic_sources WHERE id = ?').bind(id).run()
   if (!res.meta.changes) return c.json({ error: '书源不存在' }, 404)
+  await invalidateSourceConfig(c.env, 'comic', id)
   return c.json({ ok: true })
 })
 

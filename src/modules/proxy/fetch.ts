@@ -184,7 +184,7 @@ export async function handleFetch(c: Context<Env>) {
   let finalUrl = target.toString()
   let finalBody = reqBody
   if (parsed.scope) {
-    const cfg = await loadSourceConfig(c.env.DB, parsed.scope.kind, parsed.scope.id)
+    const cfg = await loadSourceConfig(c.env, parsed.scope.kind, parsed.scope.id)
     if (cfg) {
       const applied = applySourceConfig({ url: finalUrl, headers, body: finalBody }, cfg)
       finalUrl = applied.url

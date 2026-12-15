@@ -1,3 +1,6 @@
+import type { Bindings } from './types'
+import { cached, invalidate } from './cache'
+
 export type SourceKind = 'comic' | 'book'
 
 /** 客户端 Worker 不会拿到真实凭据，只用这些占位符；代理转发时替换成服务端保存的值 */
@@ -360,13 +363,34 @@ export function applySourceConfig(input: ApplyConfigInput, row: SourceSecretColu
   return { url, body }
 }
 
-export async function loadSourceConfig(db: D1Database, kind: SourceKind, id: number): Promise<SourceSecretColumns | null> {
+function sourceConfigCacheKey(kind: SourceKind, id: number): string {
+  return `source-config:${kind}:${id}`
+}
+
+/**
+ * 源配置（含凭据）只缓存在私有 KV binding 里，仅代理层在服务端读取，绝不进入 HTTP 响应或公开缓存。
+ * 后台修改凭据/登录结果保存后会立刻删对应键，下一次代理请求即可读到新值。
+ */
+export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<SourceSecretColumns | null> {
   const table = kind === 'comic' ? 'comic_sources' : 'book_sources'
-  const row = await db
-    .prepare(`SELECT headers, cookie, token, account, password FROM ${table} WHERE id = ?`)
-    .bind(id)
-    .first<SourceSecretColumns>()
-  return row ?? null
+  const data = await cached<{ row: SourceSecretColumns | null }>(
+    env,
+    sourceConfigCacheKey(kind, id),
+    3600,
+    async () => {
+      const row = await env.DB.prepare(
+        `SELECT headers, cookie, token, account, password FROM ${table} WHERE id = ?`,
+      )
+        .bind(id)
+        .first<SourceSecretColumns>()
+      return { row: row ?? null }
+    },
+  )
+  return data.row
+}
+
+export async function invalidateSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<void> {
+  await invalidate(env, sourceConfigCacheKey(kind, id))
 }
 
 function extractHostsFromText(text: string, hosts: Set<string>): void {

@@ -248,6 +248,9 @@ export function adminRoutes() {
     await c.env.DB.batch(stmts)
     await Promise.all([
       invalidate(c.env, 'site-config'),
+      invalidate(c.env, 'cover-urls'),
+      invalidate(c.env, 'extra-config'),
+      invalidate(c.env, 'img-config'),
       invalidatePrefix(c.env, 'blog-posts:'),
     ])
     return c.json({ ok: true, count: entries.length })
@@ -283,6 +286,9 @@ export function adminRoutes() {
 
     await Promise.all([
       invalidate(c.env, 'site-config'),
+      invalidate(c.env, 'cover-urls'),
+      invalidate(c.env, 'extra-config'),
+      invalidate(c.env, 'img-config'),
       invalidatePrefix(c.env, 'blog-posts:'),
     ])
     return c.json({ ok: true })

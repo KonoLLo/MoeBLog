@@ -1,5 +1,5 @@
 import type { Bindings } from './types'
-import { SITE_DEFAULTS, readSiteConfig, siteEnabled } from './site'
+import { SITE_DEFAULTS, getPublicSiteConfig, siteEnabled } from './site'
 
 export interface MaintenanceConfig {
   enabled: boolean
@@ -18,22 +18,7 @@ function escapeHtml(s: string): string {
 }
 
 export async function readMaintenance(env: Bindings): Promise<MaintenanceConfig> {
-  let raw: Record<string, string> | null = null
-  if (env.CACHE) {
-    try {
-      raw = await env.CACHE.get<Record<string, string>>('site-config', 'json')
-    } catch {
-      raw = null
-    }
-  }
-  if (!raw) {
-    raw = await readSiteConfig(env.DB, [
-      'site_name',
-      'maintenance_enabled',
-      'maintenance_title',
-      'maintenance_message',
-    ])
-  }
+  const raw = await getPublicSiteConfig(env)
   const title = (raw?.maintenance_title || SITE_DEFAULTS.maintenance_title).trim() || SITE_DEFAULTS.maintenance_title
   const message =
     (raw?.maintenance_message || SITE_DEFAULTS.maintenance_message).trim() || SITE_DEFAULTS.maintenance_message

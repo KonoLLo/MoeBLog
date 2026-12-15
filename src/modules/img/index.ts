@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { activeBackend, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
-import { invalidate } from '../../lib/cache'
+import { cacheJson, invalidate } from '../../lib/cache'
 
 const img = new Hono<{ Bindings: Bindings }>()
 
@@ -65,6 +65,7 @@ img.put('/config', requireAdmin(), async (c) => {
       .bind(k, v, now)
       .run()
   }
+  await invalidate(c.env, 'img-config')
 
   return c.json({ ok: true })
 })
@@ -187,9 +188,13 @@ img.get('/tg/:fileId', async (c) => {
     // 直接打开链接会被当成文件下载而不是显示图片
     const upstream = file.headers.get('Content-Type') || ''
     // 上传时按文件头嗅探过真实类型，存在库里；file_path 不一定带扩展名，别只靠它
-    const stored = (
-      await c.env.DB.prepare('SELECT mime FROM images WHERE url = ?').bind('/api/img/tg/' + fileId).first<{ mime: string }>()
-    )?.mime
+    const mimeInfo = await cacheJson<{ mime: string | null }>(c.executionCtx, `img-mime:tg:${fileId}`, 86400, async () => {
+      const row = await c.env.DB.prepare('SELECT mime FROM images WHERE url = ?')
+        .bind('/api/img/tg/' + fileId)
+        .first<{ mime: string }>()
+      return { mime: row?.mime ?? null }
+    })
+    const stored = mimeInfo.mime
 
     return new Response(file.body, {
       headers: {
@@ -257,7 +262,7 @@ img.post('/cover-sync', requireAdmin(), async (c) => {
   )
     .bind(JSON.stringify(unique), Math.floor(Date.now() / 1000))
     .run()
-  await invalidate(c.env, 'site-config')
+  await Promise.all([invalidate(c.env, 'site-config'), invalidate(c.env, 'cover-urls')])
 
   return c.json({ ok: true, count: unique.length })
 })

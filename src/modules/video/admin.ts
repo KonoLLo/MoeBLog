@@ -34,6 +34,14 @@ export function adminRoutes() {
     if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'proxy-rules')
   })
 
+  /** 采集站列表也进了 KV，后台增删改站点后立刻清掉，保存马上生效。 */
+  admin.use('/sites*', async (c, next) => {
+    await next()
+    if (c.req.method !== 'GET' && c.res.status < 400) {
+      await Promise.all([invalidate(c.env, 'video-sites'), invalidate(c.env, 'video-home')])
+    }
+  })
+
   admin.get('/sites', async (c) => {
     const { results } = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites ORDER BY COALESCE(sort_order, id), id`).all()
     return c.json({ sites: results ?? [] })

@@ -1,32 +1,65 @@
 import type { Bindings } from './types'
 
+interface MemEntry {
+  value: unknown
+  exp: number
+}
+
+/**
+ * KV 出错时的短暂内存兜底，避免每个请求都回源 D1。
+ * 正常路径仍以 KV 为准，后台清键后能立即读到新值。
+ */
+const memFallback = new Map<string, MemEntry>()
+const inflight = new Map<string, Promise<unknown>>()
+const MAX_MEM_ENTRIES = 64
+
+function remember(key: string, value: unknown, ttlSec: number): void {
+  if (memFallback.size >= MAX_MEM_ENTRIES && !memFallback.has(key)) memFallback.clear()
+  memFallback.set(key, { value, exp: Date.now() + Math.min(ttlSec, 60) * 1000 })
+}
+
 /**
  * 读缓存优先。
  * KV 写额度只有 1000/天，所以只用在「读多写少、变化慢」的地方：
  * 站点配置、分类标签这类。写入失败不影响返回。
+ * 同一 isolate 内并发未命中只回源一次，避免一页并发请求重复查 D1、重复写 KV。
  */
 export async function cached<T>(env: Bindings, key: string, ttlSec: number, load: () => Promise<T>): Promise<T> {
   const kv = env.CACHE
   if (kv) {
     try {
       const hit = await kv.get(key, 'json')
-      if (hit != null) return hit as T
+      if (hit != null) {
+        remember(key, hit, ttlSec)
+        return hit as T
+      }
     } catch {
-      // 缓存读失败就当没有
+      const fallback = memFallback.get(key)
+      if (fallback && Date.now() < fallback.exp) return fallback.value as T
     }
   }
 
-  const value = await load()
+  const pending = inflight.get(key)
+  if (pending) return pending as Promise<T>
 
-  if (kv) {
-    try {
-      await kv.put(key, JSON.stringify(value), { expirationTtl: ttlSec })
-    } catch {
-      // 写失败不影响本次返回
+  const task = (async () => {
+    const value = await load()
+    remember(key, value, ttlSec)
+    if (kv) {
+      try {
+        await kv.put(key, JSON.stringify(value), { expirationTtl: ttlSec })
+      } catch {
+        // 写失败不影响本次返回
+      }
     }
+    return value
+  })()
+  inflight.set(key, task)
+  try {
+    return (await task) as T
+  } finally {
+    inflight.delete(key)
   }
-
-  return value
 }
 
 /**
@@ -72,6 +105,7 @@ export async function cacheJson<T>(
 
 /** 数据变了就清掉对应缓存键。 */
 export async function invalidate(env: Bindings, key: string): Promise<void> {
+  memFallback.delete(key)
   const kv = env.CACHE
   if (!kv) return
   try {
@@ -83,8 +117,12 @@ export async function invalidate(env: Bindings, key: string): Promise<void> {
 
 /** 清掉所有以 prefix 开头的缓存键（例如列表页的多个分页/筛选组合） */
 export async function invalidatePrefix(env: Bindings, prefix: string): Promise<void> {
+  if (!prefix) return
+  for (const key of memFallback.keys()) {
+    if (key.startsWith(prefix)) memFallback.delete(key)
+  }
   const kv = env.CACHE
-  if (!kv || !prefix) return
+  if (!kv) return
   try {
     let cursor: string | undefined
     do {
@@ -101,6 +139,7 @@ export async function invalidatePrefix(env: Bindings, prefix: string): Promise<v
 
 /** 后台一键清缓存：清空 KV 里的站点配置、源清单、首页/豆瓣等全部缓存键。 */
 export async function clearCaches(env: Bindings): Promise<string[]> {
+  memFallback.clear()
   const kv = env.CACHE
   if (!kv) return []
 
@@ -112,6 +151,10 @@ export async function clearCaches(env: Bindings): Promise<string[]> {
     'proxy-rules',
     'openlist-token',
     'video-home',
+    'video-sites',
+    'img-config',
+    'cover-urls',
+    'extra-config',
   ])
 
   try {

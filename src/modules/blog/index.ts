@@ -4,7 +4,7 @@ import { POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow }
 import { moderateComment } from '../ai/moderate'
 import { adminRoutes } from './admin'
 import { cached, invalidatePrefix } from '../../lib/cache'
-import { SITE_DEFAULTS, readSiteConfig, siteEnabled, siteInt } from '../../lib/site'
+import { SITE_DEFAULTS, getPublicSiteConfig, readSiteConfig, siteEnabled, siteInt } from '../../lib/site'
 
 const blog = new Hono<{ Bindings: Bindings }>()
 
@@ -139,22 +139,27 @@ blog.get('/meta', async (c) => {
 /** 评论列表：只返回已通过审核的 */
 blog.get('/posts/:slug/comments', async (c) => {
   const slug = c.req.param('slug')
-  const [post, cfg] = await Promise.all([
-    c.env.DB.prepare('SELECT id FROM posts WHERE slug = ? AND status = ?')
+  type CommentData =
+    | { missing: true }
+    | { missing: false; comments: { id: number; author: string; content: string; created_at: number }[] }
+  // 前缀沿用 blog-posts:，后台改文章/审核评论时现有 invalidatePrefix 会顺带清掉评论缓存
+  const data = await cached<CommentData>(c.env, `blog-posts:comments:${slug}`, 300, async () => {
+    const post = await c.env.DB.prepare('SELECT id FROM posts WHERE slug = ? AND status = ?')
       .bind(slug, 'published')
-      .first<{ id: number }>(),
-    readSiteConfig(c.env.DB, ['comments_enabled']),
-  ])
-  if (!post) return c.json({ error: '文章不存在' }, 404)
+      .first<{ id: number }>()
+    if (!post) return { missing: true }
+    const { results } = await c.env.DB.prepare(
+      'SELECT id, author, content, created_at FROM comments WHERE post_id = ? AND approved = 1 ORDER BY created_at DESC LIMIT 50',
+    )
+      .bind(post.id)
+      .all<{ id: number; author: string; content: string; created_at: number }>()
+    return { missing: false, comments: results ?? [] }
+  })
+  if (data.missing) return c.json({ error: '文章不存在' }, 404)
+  const cfg = await getPublicSiteConfig(c.env)
   if (!siteEnabled(cfg.comments_enabled, true)) return c.json({ comments: [] })
 
-  const { results } = await c.env.DB.prepare(
-    'SELECT id, author, content, created_at FROM comments WHERE post_id = ? AND approved = 1 ORDER BY created_at DESC LIMIT 50',
-  )
-    .bind(post.id)
-    .all<{ id: number; author: string; content: string; created_at: number }>()
-
-  return c.json({ comments: results ?? [] })
+  return c.json({ comments: data.comments })
 })
 
 /** 发表评论：由 AI 预判，疑似垃圾进待审队列 */
@@ -165,11 +170,7 @@ blog.post('/posts/:slug/comments', async (c) => {
     .first<{ id: number }>()
   if (!post) return c.json({ error: '文章不存在' }, 404)
 
-  const cfg = await readSiteConfig(c.env.DB, [
-    'comments_enabled',
-    'comment_max_length',
-    'comment_author_max_length',
-  ])
+  const cfg = await getPublicSiteConfig(c.env)
   if (!siteEnabled(cfg.comments_enabled, true)) return c.json({ error: '评论已关闭' }, 403)
   const maxAuthor = siteInt(cfg.comment_author_max_length, SITE_DEFAULTS.comment_author_max_length, 1, 50)
   const maxContent = siteInt(cfg.comment_max_length, SITE_DEFAULTS.comment_max_length, 1, 5000)

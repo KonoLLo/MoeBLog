@@ -1,3 +1,4 @@
+import { cached } from '../../lib/cache'
 import type { Bindings } from '../../lib/types'
 
 /**
@@ -61,23 +62,25 @@ const CONFIG_KEYS = [
 ]
 
 export async function loadImgConfig(env: Bindings, db: D1Database): Promise<ImgConfig> {
-  const { results } = await db
-    .prepare(`SELECT key, value FROM site_config WHERE key IN (${CONFIG_KEYS.map(() => '?').join(',')})`)
-    .bind(...CONFIG_KEYS)
-    .all<{ key: string; value: string }>()
+  return cached<ImgConfig>(env, 'img-config', 3600, async () => {
+    const { results } = await db
+      .prepare(`SELECT key, value FROM site_config WHERE key IN (${CONFIG_KEYS.map(() => '?').join(',')})`)
+      .bind(...CONFIG_KEYS)
+      .all<{ key: string; value: string }>()
 
-  const m = new Map((results ?? []).map((r) => [r.key, r.value]))
-  const pick = (k: string, envVal?: string) => (m.get(k) ?? envVal ?? '').trim()
+    const m = new Map((results ?? []).map((r) => [r.key, r.value]))
+    const pick = (k: string, envVal?: string) => (m.get(k) ?? envVal ?? '').trim()
 
-  return {
-    backend: pick('img_backend', env.IMG_BACKEND).toLowerCase(),
-    webdavUrl: pick('img_webdav_url', env.IMG_WEBDAV_URL).replace(/\/+$/, ''),
-    webdavUser: pick('img_webdav_user', env.IMG_WEBDAV_USER),
-    webdavPass: m.get('img_webdav_pass') ?? env.IMG_WEBDAV_PASS ?? '',
-    publicBase: pick('img_public_base', env.IMG_PUBLIC_BASE).replace(/\/+$/, ''),
-    tgToken: pick('img_tg_token', env.IMG_TG_TOKEN),
-    tgChat: pick('img_tg_chat', env.IMG_TG_CHAT),
-  }
+    return {
+      backend: pick('img_backend', env.IMG_BACKEND).toLowerCase(),
+      webdavUrl: pick('img_webdav_url', env.IMG_WEBDAV_URL).replace(/\/+$/, ''),
+      webdavUser: pick('img_webdav_user', env.IMG_WEBDAV_USER),
+      webdavPass: m.get('img_webdav_pass') ?? env.IMG_WEBDAV_PASS ?? '',
+      publicBase: pick('img_public_base', env.IMG_PUBLIC_BASE).replace(/\/+$/, ''),
+      tgToken: pick('img_tg_token', env.IMG_TG_TOKEN),
+      tgChat: pick('img_tg_chat', env.IMG_TG_CHAT),
+    }
+  })
 }
 
 /** WebDAV：标准协议，自建服务器最可控 */

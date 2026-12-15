@@ -23,7 +23,16 @@ const app = new Hono<{ Bindings: Bindings }>()
 
 app.onError((err, c) => {
   console.error('[moehub]', err)
-  return c.json({ error: '服务器内部错误' }, 500)
+  return c.json({ error: '服务器内部错误' }, 500, { 'Content-Type': 'application/json; charset=utf-8' })
+})
+
+/** 统一给 JSON 响应补 charset，避免部分手机 WebView 把 UTF-8 错误信息解成乱码。 */
+app.use('*', async (c, next) => {
+  await next()
+  const ct = c.res?.headers.get('content-type')
+  if (ct && /^application\/json(?:\s*;|$)/i.test(ct) && !/charset=/i.test(ct)) {
+    c.res.headers.set('Content-Type', `${ct}; charset=utf-8`)
+  }
 })
 
 app.use('/api/*', rateLimit())

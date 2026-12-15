@@ -1,3 +1,6 @@
+import type { Bindings } from './types'
+import { cached } from './cache'
+
 export const SITE_DEFAULTS = {
   posts_per_page: 10,
   rss_limit: 50,
@@ -196,4 +199,38 @@ export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, 
           : v
   }
   return out
+}
+
+/** 公开站点配置：整份进 KV 缓存 10 分钟，后台保存时清 site-config 键。 */
+export async function getPublicSiteConfig(env: Bindings): Promise<Record<string, string>> {
+  const keys = [...PUBLIC_SITE_CONFIG_KEYS, 'live2d_base']
+  const keysSql = keys.map((k) => `'${k}'`).join(',')
+  return cached<Record<string, string>>(env, 'site-config', 600, async () => {
+    const { results } = await env.DB.prepare(
+      `SELECT key, value FROM site_config WHERE key IN (${keysSql})`,
+    ).all<{ key: string; value: string }>()
+
+    const raw: Record<string, string> = {}
+    for (const r of results ?? []) raw[r.key] = r.value
+    const clean = sanitizeSiteConfig(raw)
+    const cleanup: D1PreparedStatement[] = []
+    if ('live2d_base' in raw) {
+      cleanup.push(env.DB.prepare("DELETE FROM site_config WHERE key = 'live2d_base'"))
+    }
+    if ('live2d_model' in raw && raw.live2d_model !== clean.live2d_model) {
+      cleanup.push(
+        env.DB.prepare(
+          "UPDATE site_config SET value = ?, updated_at = ? WHERE key = 'live2d_model'",
+        ).bind(clean.live2d_model ?? '', Math.floor(Date.now() / 1000)),
+      )
+    }
+    if (cleanup.length) {
+      try {
+        await env.DB.batch(cleanup)
+      } catch {
+        // 旧配置清理失败不影响本次下发，读取时仍会持续清洗
+      }
+    }
+    return clean
+  })
 }

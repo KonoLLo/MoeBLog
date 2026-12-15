@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
-import { cached } from '../../lib/cache'
+import { cached, invalidatePrefix } from '../../lib/cache'
 import { fetchAniList, fetchBangumi, SCHEDULE_SOURCES } from './schedule'
 
 const extra = new Hono<{ Bindings: Bindings }>()
@@ -13,13 +13,19 @@ extra.get('/schedule', async (c) => {
 
   // 封面和数据都可以走自建代理。Bangumi 在部分网络下直连不通，
   // 代理地址可在后台改（site_config 的 image_proxy / bangumi_api）。
-  const cfgRows = await c.env.DB.prepare(
-    "SELECT key, value FROM site_config WHERE key IN ('image_proxy', 'bangumi_api')",
-  ).all<{ key: string; value: string }>()
-  const cfg = new Map((cfgRows.results ?? []).map((r) => [r.key, r.value]))
+  const cfg = await cached(c.env, 'extra-config', 600, async () => {
+    const cfgRows = await c.env.DB.prepare(
+      "SELECT key, value FROM site_config WHERE key IN ('image_proxy', 'bangumi_api')",
+    ).all<{ key: string; value: string }>()
+    const m = new Map((cfgRows.results ?? []).map((r) => [r.key, r.value]))
+    return {
+      image_proxy: m.get('image_proxy') ?? '',
+      bangumi_api: m.has('bangumi_api') ? (m.get('bangumi_api') as string) : 'https://api.bgm.tv',
+    }
+  })
 
-  const proxy = (cfg.get('image_proxy') ?? '').trim().replace(/\/+$/, '')
-  const apiBase = (cfg.get('bangumi_api') ?? 'https://api.bgm.tv').trim()
+  const proxy = cfg.image_proxy.trim().replace(/\/+$/, '')
+  const apiBase = cfg.bangumi_api.trim()
 
   try {
     const days = await cached(c.env, `anime-schedule-${source}-${apiBase}`, 6 * 3600, () =>
@@ -45,26 +51,33 @@ extra.get('/schedule', async (c) => {
 /* ---------- 相册 ---------- */
 extra.get('/albums', async (c) => {
   const name = c.req.query('name')
-  const where = name ? 'WHERE a.name = ?' : ''
-  const binds = name ? [name] : []
+  const data = await cached(c.env, `albums:${name || '*'}`, 300, async () => {
+    const where = name ? 'WHERE a.name = ?' : ''
+    const binds = name ? [name] : []
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
-     FROM albums a JOIN images i ON i.id = a.image_id
-     ${where} ORDER BY a.created_at DESC LIMIT 120`,
-  )
-    .bind(...binds)
-    .all()
+    const { results } = await c.env.DB.prepare(
+      `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
+       FROM albums a JOIN images i ON i.id = a.image_id
+       ${where} ORDER BY a.created_at DESC LIMIT 120`,
+    )
+      .bind(...binds)
+      .all()
 
-  const names = await c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC').all()
+    const names = await c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC').all()
+    return { images: results ?? [], folders: names.results ?? [] }
+  })
 
   /** 相册只在后台增删，前台给 5 分钟缓存；后台读的是 /admin/albums，不受影响 */
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
-  return c.json({ images: results ?? [], folders: names.results ?? [] })
+  return c.json(data)
 })
 
 const admin = new Hono<{ Bindings: Bindings }>()
 admin.use('*', requireAdmin())
+admin.use('*', async (c, next) => {
+  await next()
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidatePrefix(c.env, 'albums:')
+})
 
 /** 把图床里的图片加进相册 */
 admin.post('/albums', async (c) => {

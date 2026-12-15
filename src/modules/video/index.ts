@@ -13,6 +13,16 @@ const MAX_EPISODES = 60
 // 采集站全给前台用，不再截到 6 个：分批并发，慢的源超时跳过
 const SITE_LIMIT = 30
 
+/** 启用的采集站列表进 KV，后台站点增删改后清键。 */
+async function loadPublicSites(env: Bindings): Promise<SiteRow[]> {
+  return cached<SiteRow[]>(env, 'video-sites', 600, async () => {
+    const { results } = await env.DB.prepare(
+      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id`,
+    ).all<SiteRow>()
+    return results ?? []
+  })
+}
+
 /**
  * 首页分区：拉一次采集站的最新列表，按类型分组。
  * 采集站普遍慢，所以和搜索一样分批并发（免费档同时外部连接上限 6），
@@ -20,11 +30,7 @@ const SITE_LIMIT = 30
  */
 video.get('/home', async (c) => {
   const payload = await cached(c.env, 'video-home', 600, async () => {
-    const { results: rows } = await c.env.DB.prepare(
-      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id LIMIT ${SITE_LIMIT}`,
-    ).all<SiteRow>()
-
-    const sites = rows ?? []
+    const sites = (await loadPublicSites(c.env)).slice(0, SITE_LIMIT)
     if (!sites.length) return { sections: [], sites: [] }
 
     const settled: PromiseSettledResult<VideoItem[]>[] = []
@@ -131,14 +137,8 @@ video.get('/search', async (c) => {
 
   // 采集站普遍要几秒才响应，结果缓存 5 分钟，重复搜同一个词不用再等一遍
   const payload = await cacheJson(c.executionCtx, `video-search:${q}:${ids.join('.')}`, 300, async () => {
-    const marks = ids.map(() => '?').join(',')
-    const { results: rows } = await c.env.DB.prepare(
-      `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 AND id IN (${marks})`,
-    )
-      .bind(...ids)
-      .all<SiteRow>()
-
-    const sites = rows ?? []
+    const wanted = new Set(ids)
+    const sites = (await loadPublicSites(c.env)).filter((s) => wanted.has(s.id))
     const settled = await Promise.allSettled(sites.map((s) => searchSite(s, q)))
 
     const items: VideoItem[] = []
@@ -164,9 +164,7 @@ video.get('/detail', async (c) => {
   const vodId = (c.req.query('id') ?? '').trim().slice(0, 40)
   if (!Number.isInteger(siteId) || !vodId) return c.json({ error: '参数不完整' }, 400)
 
-  const site = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites WHERE id = ? AND enabled = 1`)
-    .bind(siteId)
-    .first<SiteRow>()
+  const site = (await loadPublicSites(c.env)).find((s) => s.id === siteId)
   if (!site) return c.json({ error: '采集站不可用' }, 404)
 
   let detail
@@ -204,9 +202,7 @@ video.get('/resolve', async (c) => {
   const url = (c.req.query('url') ?? '').trim().slice(0, 600)
   if (!Number.isInteger(siteId) || !/^https?:\/\//i.test(url)) return c.json({ error: '参数不完整' }, 400)
 
-  const site = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites WHERE id = ? AND enabled = 1`)
-    .bind(siteId)
-    .first<SiteRow>()
+  const site = (await loadPublicSites(c.env)).find((s) => s.id === siteId)
   if (!site) return c.json({ error: '采集站不可用' }, 404)
 
   let referer = ''
@@ -234,21 +230,8 @@ video.get('/browse', async (c) => {
     `video-browse:${siteId || 'all'}:${page}`,
     600,
     async () => {
-      const rows = siteId
-        ? (
-            await c.env.DB.prepare(
-              `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 AND id = ?`,
-            )
-              .bind(siteId)
-              .all<SiteRow>()
-          ).results
-        : (
-            await c.env.DB.prepare(
-              `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id LIMIT ${SITE_LIMIT}`,
-            ).all<SiteRow>()
-          ).results
-
-      const sites = rows ?? []
+      const all = await loadPublicSites(c.env)
+      const sites = siteId ? all.filter((s) => s.id === siteId) : all.slice(0, SITE_LIMIT)
       if (!sites.length) return { items: [] as VideoItem[], page, hasNext: false }
 
       const items: VideoItem[] = []
@@ -274,9 +257,9 @@ video.get('/browse', async (c) => {
 
 /** 启用的采集站（公开，只给名称，前端用来显示来源） */
 video.get('/sites', async (c) => {
-  const { results } = await c.env.DB.prepare('SELECT id, name FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id').all()
+  const sites = (await loadPublicSites(c.env)).map((s) => ({ id: s.id, name: s.name }))
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
-  return c.json({ sites: results ?? [] })
+  return c.json({ sites })
 })
 
 /** 播放记录列表 */
