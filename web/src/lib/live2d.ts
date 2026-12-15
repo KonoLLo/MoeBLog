@@ -114,6 +114,32 @@ const RUNTIME_FILES = [
   '/live2d/cubism4.min.js',
 ] as const
 
+const MODEL_CDN_FALLBACK_HOSTS = ['testingcf.jsdelivr.net', 'gcore.jsdelivr.net'] as const
+
+function modelLoadUrls(url: string): string[] {
+  const out = [url]
+  try {
+    const parsed = new URL(url)
+    const host = parsed.hostname.toLowerCase()
+    if (
+      !/^(?:[^/]+\.)?(?:jsdmirror\.cn|jsdelivr\.net)$/i.test(host) ||
+      !/^\/gh\/[^/]+\/[^/@]+@[^/]+\//.test(parsed.pathname)
+    ) {
+      return out
+    }
+    for (const fallbackHost of MODEL_CDN_FALLBACK_HOSTS) {
+      if (host === fallbackHost) continue
+      const mirror = new URL(url)
+      mirror.hostname = fallbackHost
+      const candidate = mirror.toString()
+      if (!out.includes(candidate)) out.push(candidate)
+    }
+  } catch {
+    // 非标准 URL 时只尝试原地址
+  }
+  return out
+}
+
 const scriptPromises = new Map<string, Promise<void>>()
 let runtimePromise: Promise<void> | null = null
 let tickerRegistered = false
@@ -854,15 +880,27 @@ export function mountLive2D(models: string[]): Live2dController {
       const Live2DModel = PIXI?.live2d?.Live2DModel
       if (!PIXI || !Live2DModel) throw new Error('Live2D runtime unavailable')
       const currentApp = ensureApp()
-      const next = await Live2DModel.from(urls[target], { autoInteract: false })
-      if (destroyed || seq !== loadSeq) {
+      let next: Live2DModelLike | null = null
+      let lastError: unknown = null
+      for (const candidate of modelLoadUrls(urls[target])) {
+        if (destroyed || seq !== loadSeq) return false
         try {
-          next.destroy?.()
-        } catch {
-          // 丢弃过期模型
+          const loaded = await Live2DModel.from(candidate, { autoInteract: false })
+          if (destroyed || seq !== loadSeq) {
+            try {
+              loaded.destroy?.()
+            } catch {
+              // 丢弃过期模型
+            }
+            return false
+          }
+          next = loaded
+          break
+        } catch (err) {
+          lastError = err
         }
-        return false
       }
+      if (!next) throw lastError || new Error('Live2D model unavailable')
       const previous = model
       if (previous) {
         try {
