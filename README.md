@@ -8,8 +8,6 @@
     <img src="./docs/screenshots/home-light.webp" alt="首页亮色模式" width="48%">
     <img src="./docs/screenshots/home-dark.webp" alt="首页暗色模式" width="48%">
   </p>
-  <p><img src="./docs/screenshots/home-mobile.webp" alt="手机首页" width="280"></p>
-</div>
 
 ## 目录
 
