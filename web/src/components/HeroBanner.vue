@@ -242,25 +242,33 @@ onBeforeUnmount(() => {
       style="background: linear-gradient(to top, var(--color-page), transparent)"
     ></div>
 
-    <!-- 三层波浪。后两层用自上而下的透明度渐变填充，边缘是渐隐的，不会出现硬边 -->
+    <!-- 三层波浪。全部用自上而下的透明度渐变填充，边缘渐隐、能透出头图内容，
+         只在最贴底的位置加深到页面底色，和下方内容衔接不出硬边 -->
     <!-- 波浪只是效果层：横幅和全屏壁纸都画，位置贴各自容器的底边 -->
     <div v-if="prefs.wave" class="wave" aria-hidden="true">
       <svg :ref="(el) => (waveEls[0] = el as SVGSVGElement)" viewBox="0 0 1440 200" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="wave-g1" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.05" />
+            <stop offset="60%" style="stop-color: var(--color-page); stop-opacity: 0.38" />
+            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.92" />
+          </linearGradient>
+        </defs>
         <path
           d="M0,120 Q360,160 720,120 T1440,120 T2160,120 T2880,120 T3600,120 T4320,120 L4320,200 L0,200 Z"
-          fill="var(--color-page)"
+          fill="url(#wave-g1)"
         />
       </svg>
       <svg
         :ref="(el) => (waveEls[1] = el as SVGSVGElement)"
         viewBox="0 0 1440 200"
         preserveAspectRatio="none"
-        style="opacity: 0.75"
+        style="opacity: 0.7"
       >
         <defs>
           <linearGradient id="wave-g2" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.15" />
-            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.75" />
+            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.08" />
+            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.55" />
           </linearGradient>
         </defs>
         <path
@@ -272,12 +280,12 @@ onBeforeUnmount(() => {
         :ref="(el) => (waveEls[2] = el as SVGSVGElement)"
         viewBox="0 0 1440 200"
         preserveAspectRatio="none"
-        style="opacity: 0.6"
+        style="opacity: 0.55"
       >
         <defs>
           <linearGradient id="wave-g3" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.12" />
-            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.65" />
+            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.06" />
+            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.45" />
           </linearGradient>
         </defs>
         <path
@@ -318,11 +326,6 @@ onBeforeUnmount(() => {
   .hero.is-slim {
     height: 104px;
   }
-  /* 波浪层不跟着压的话，120px 里有近一半是实心 surface，
-     会把 body::before 的点状底纹整段盖掉，看着像头图和内容之间空了一条 */
-  .wave {
-    height: 56px;
-  }
 }
 
 /* 三层波浪叠在头图底部，SVG 各自铺满容器。
@@ -337,12 +340,24 @@ onBeforeUnmount(() => {
   overflow: hidden;
   pointer-events: none;
 }
+.hero.is-slim .wave {
+  height: 80px;
+}
 .wave svg {
   position: absolute;
   left: 0;
   bottom: 0;
   width: 100%;
   height: 100%;
+}
+/* 手机上头图和波浪同步压矮，避免 120px 的大波浪盖住整张头图 */
+@media (max-width: 640px) {
+  .wave {
+    height: 56px;
+  }
+  .hero.is-slim .wave {
+    height: 36px;
+  }
 }
 
 /* 没配轮播图时的默认底：改成上深下浅的天空向渐变。
