@@ -1,0 +1,157 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>book source sandbox</title>
+<script>
+(function () {
+  'use strict'
+  var FLAG = 'moe-book-source-sandbox'
+
+  // 这段函数会被序列化进 Blob Worker；它必须自包含，不能引用外部变量。
+  // 除了独立线程，还锁掉 Worker 里的网络/存储全局，避免规则代码绕过消息接口访问站点接口。
+  function createRunner(env) {
+    'use strict'
+    var FLAG = 'moe-book-source-sandbox'
+    var BLOCKED = [
+      'fetch', 'XMLHttpRequest', 'WebSocket', 'WebTransport', 'EventSource',
+      'importScripts', 'Worker', 'SharedWorker', 'caches', 'indexedDB',
+      'localStorage', 'sessionStorage', 'BroadcastChannel', 'navigator',
+      'document', 'window', 'parent', 'top', 'frames', 'location', 'Image', 'postMessage',
+    ]
+    try {
+      if (self.navigator) {
+        Object.defineProperty(self.navigator, 'sendBeacon', {
+          value: undefined,
+          writable: false,
+          configurable: false,
+        })
+      }
+    } catch (_) {}
+    for (var i = 0; i < BLOCKED.length; i++) {
+      var name = BLOCKED[i]
+      try {
+        Object.defineProperty(self, name, {
+          value: undefined,
+          writable: false,
+          configurable: false,
+        })
+      } catch (_) {
+        try {
+          self[name] = undefined
+        } catch (_) {}
+      }
+    }
+
+    var JS_BLOCKED_GLOBALS = [
+      'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon', 'importScripts',
+      'Worker', 'SharedWorker', 'caches', 'indexedDB', 'localStorage', 'sessionStorage',
+      'document', 'window', 'self', 'globalThis', 'parent', 'top', 'frames', 'navigator',
+      'location', 'Image', 'WebTransport', 'BroadcastChannel', 'postMessage',
+    ]
+
+    function runJsExpr(code, result, baseUrl) {
+      if (!code) return ''
+      function make(body) {
+        var fn = new Function('result', 'baseUrl', ...JS_BLOCKED_GLOBALS, body)
+        return fn.apply(null, [result, baseUrl].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })))
+      }
+      var attempts = [
+        function () { return make('return (' + code + ')') },
+        function () { return make(code) },
+        function () { return make('return eval(' + JSON.stringify(code) + ')') },
+      ]
+      for (var i = 0; i < attempts.length; i++) {
+        var v
+        try {
+          v = attempts[i]()
+        } catch (_) {
+          continue
+        }
+        try {
+          if (v != null && String(v) !== '') return String(v)
+        } catch (_) {}
+      }
+      return ''
+    }
+
+    env.onMessage(function (msg) {
+      if (!msg || msg.flag !== FLAG || msg.kind !== 'eval') return
+      var id = msg.id
+      var value = ''
+      var error = ''
+      try {
+        value = runJsExpr(
+          String(msg.code == null ? '' : msg.code),
+          String(msg.result == null ? '' : msg.result),
+          String(msg.baseUrl == null ? '' : msg.baseUrl),
+        )
+      } catch (err) {
+        error = String((err && err.message) || err || '书源规则执行失败')
+      }
+      if (error) {
+        env.post({ flag: FLAG, kind: 'result', id: id, ok: false, error: error })
+      } else {
+        env.post({ flag: FLAG, kind: 'result', id: id, ok: true, value: value })
+      }
+    })
+    env.post({ flag: FLAG, kind: 'ready' })
+  }
+
+  var hostWindow = window
+  var hostParent = window.parent
+  var workerSource =
+    '(function () {' +
+    'var scope = self;' +
+    'var rawPost = scope.postMessage.bind(scope);' +
+    '(' + createRunner.toString() + ')({' +
+    'post: function (data) { rawPost(data) },' +
+    'onMessage: function (fn) { scope.onmessage = function (e) { fn(e.data) } }' +
+    '});' +
+    '})()'
+
+  function postToParent(data) {
+    hostParent.postMessage(data, '*')
+  }
+
+  function startFallback() {
+    createRunner({
+      post: postToParent,
+      onMessage: function (fn) {
+        hostWindow.addEventListener('message', function (e) {
+          if (e.source === hostParent) fn(e.data)
+        })
+      },
+    })
+  }
+
+  try {
+    var workerUrl = URL.createObjectURL(new Blob([workerSource], { type: 'text/javascript' }))
+    var worker = new Worker(workerUrl)
+    worker.onmessage = function (e) {
+      postToParent(e.data)
+    }
+    worker.onerror = function (e) {
+      postToParent({
+        flag: FLAG,
+        kind: 'fatal',
+        error: (e && e.message) || '书源执行环境异常',
+      })
+    }
+    hostWindow.addEventListener('message', function (e) {
+      if (e.source !== hostParent) return
+      var msg = e.data
+      if (!msg || msg.flag !== FLAG || msg.kind !== 'eval') return
+      try {
+        worker.postMessage(msg)
+      } catch (_) {
+        postToParent({ flag: FLAG, kind: 'result', id: msg.id, ok: false, error: '书源规则发送失败' })
+      }
+    })
+  } catch (_) {
+    try {
+      startFallback()
+    } catch (_) {
+      postToParent({ flag: FLAG, kind: 'fatal', error: '书源执行环境初始化失败' })
+    }
+  }
+})()
+</script>

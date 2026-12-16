@@ -1,0 +1,309 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import { test } from 'node:test'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const html = readFileSync(root + 'public/workers/book-source-sandbox.html', 'utf8')
+const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/)
+assert.ok(scriptMatch, 'sandbox html should contain the bootstrap script')
+const bootstrapSource = scriptMatch[1]
+const FLAG = 'moe-book-source-sandbox'
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+function clone(value) {
+  return value === undefined ? undefined : structuredClone(value)
+}
+
+function createHarness({ workerWorks = true } = {}) {
+  const messages = []
+  const listener = new Set()
+  const blobs = new Map()
+  const hits = []
+  let blobSeq = 0
+  let idSeq = 0
+
+  const hostParent = {
+    postMessage(data) {
+      messages.push(clone(data))
+    },
+  }
+
+  function createWorkerGlobal(worker) {
+    const ctx = {
+      console,
+      setTimeout,
+      clearTimeout,
+      queueMicrotask,
+      URL,
+      URLSearchParams,
+      TextEncoder,
+      TextDecoder,
+      atob,
+      btoa,
+      structuredClone,
+      fetch() {
+        hits.push('fetch')
+        return Promise.resolve()
+      },
+      XMLHttpRequest: function () {
+        hits.push('XMLHttpRequest')
+      },
+      WebSocket: function () {
+        hits.push('WebSocket')
+      },
+      WebTransport: function () {
+        hits.push('WebTransport')
+      },
+      EventSource: function () {
+        hits.push('EventSource')
+      },
+      importScripts() {
+        hits.push('importScripts')
+      },
+      Worker: function () {
+        hits.push('Worker')
+      },
+      SharedWorker: function () {
+        hits.push('SharedWorker')
+      },
+      caches: { open: () => hits.push('caches') },
+      indexedDB: { open: () => hits.push('indexedDB') },
+      localStorage: { getItem: () => hits.push('localStorage') },
+      sessionStorage: { getItem: () => hits.push('sessionStorage') },
+      BroadcastChannel: function () {
+        hits.push('BroadcastChannel')
+      },
+      navigator: {
+        sendBeacon() {
+          hits.push('sendBeacon')
+        },
+      },
+      document: {
+        get cookie() {
+          hits.push('cookie')
+          return 'secret'
+        },
+      },
+      window: { fetch: () => hits.push('window.fetch') },
+      parent: { fetch: () => hits.push('parent.fetch') },
+      top: { fetch: () => hits.push('top.fetch') },
+      frames: [],
+      location: { href: 'https://example.test/admin' },
+      Image: function () {
+        hits.push('Image')
+      },
+      postMessage(data) {
+        const payload = clone(data)
+        queueMicrotask(() => worker._deliver(payload))
+      },
+    }
+    ctx.self = ctx
+    vm.createContext(ctx)
+    return ctx
+  }
+
+  class FakeWorker {
+    constructor(url) {
+      if (!workerWorks) throw new Error('Worker disabled in test')
+      this._source = blobs.get(url)
+      this._onmessage = null
+      this._onerror = null
+      this._ctx = null
+      queueMicrotask(() => {
+        try {
+          this._ctx = createWorkerGlobal(this)
+          vm.runInContext(this._source, this._ctx)
+        } catch (err) {
+          this._onerror?.({ message: String(err?.message ?? err) })
+        }
+      })
+    }
+    set onmessage(fn) {
+      this._onmessage = fn
+    }
+    get onmessage() {
+      return this._onmessage
+    }
+    set onerror(fn) {
+      this._onerror = fn
+    }
+    get onerror() {
+      return this._onerror
+    }
+    _deliver(data) {
+      this._onmessage?.({ data })
+    }
+    postMessage(data) {
+      const payload = clone(data)
+      queueMicrotask(() => {
+        try {
+          this._ctx?.onmessage?.({ data: payload })
+        } catch (err) {
+          this._onerror?.({ message: String(err?.message ?? err) })
+        }
+      })
+    }
+  }
+
+  const iframeWindow = {
+    parent: hostParent,
+    addEventListener(type, fn) {
+      if (type === 'message') listener.add(fn)
+    },
+  }
+  iframeWindow.window = iframeWindow
+  iframeWindow.self = iframeWindow
+  // 给 fallback 模式也准备一份“危险”全局，方便断言直接访问被遮蔽
+  iframeWindow.fetch = () => hits.push('iframe.fetch')
+  iframeWindow.document = {
+    get cookie() {
+      hits.push('iframe.cookie')
+      return 'secret'
+    },
+  }
+
+  const iframeContext = {
+    window: iframeWindow,
+    self: iframeWindow,
+    parent: hostParent,
+    console,
+    setTimeout,
+    clearTimeout,
+    queueMicrotask,
+    structuredClone,
+    URL: {
+      createObjectURL(blob) {
+        const url = `blob:test/${++blobSeq}`
+        blobs.set(url, blob.parts.join(''))
+        return url
+      },
+    },
+    Blob: class FakeBlob {
+      constructor(parts) {
+        this.parts = parts
+      }
+    },
+    Worker: FakeWorker,
+    fetch: iframeWindow.fetch,
+    document: iframeWindow.document,
+  }
+  vm.createContext(iframeContext)
+  vm.runInContext(bootstrapSource, iframeContext)
+
+  function postFromHost(data) {
+    const payload = clone(data)
+    for (const fn of listener) fn({ source: hostParent, data: payload })
+  }
+
+  async function waitFor(predicate) {
+    for (let i = 0; i < 200; i++) {
+      const idx = messages.findIndex(predicate)
+      if (idx >= 0) return messages.splice(idx, 1)[0]
+      await tick()
+    }
+    throw new Error('timed out waiting for sandbox message')
+  }
+
+  async function ready() {
+    return waitFor((m) => m?.flag === FLAG && m.kind === 'ready')
+  }
+
+  async function evaluate(code, result = '', baseUrl = 'https://example.test/') {
+    await ready().catch(() => undefined)
+    const id = ++idSeq
+    postFromHost({ flag: FLAG, kind: 'eval', id, code, result, baseUrl })
+    return waitFor((m) => m?.flag === FLAG && m.kind === 'result' && m.id === id)
+  }
+
+  return { evaluate, ready, messages, hits, postFromHost }
+}
+
+test('书源 JS 在沙箱 Worker 中执行并保持三种规则写法', async () => {
+  const h = createHarness()
+  assert.equal((await h.ready()).kind, 'ready')
+
+  const expr = await h.evaluate('result.toUpperCase()', 'abc')
+  assert.deepEqual({ ok: expr.ok, value: expr.value }, { ok: true, value: 'ABC' })
+
+  const stmt = await h.evaluate('return baseUrl + "/" + result', 'x', 'https://book.test')
+  assert.equal(stmt.value, 'https://book.test/x')
+
+  const completion = await h.evaluate('var v = result + "!"; v', 'abc')
+  assert.equal(completion.value, 'abc!')
+
+  const bad = await h.evaluate('throw new Error("boom")', 'abc')
+  assert.deepEqual({ ok: bad.ok, value: bad.value }, { ok: true, value: '' })
+
+  const empty = await h.evaluate('', 'abc')
+  assert.equal(empty.value, '')
+  assert.equal(h.hits.length, 0)
+})
+
+test('规则代码拿不到 window、Cookie、网络与存储能力', async () => {
+  const h = createHarness()
+  await h.ready()
+
+  const direct = await h.evaluate(
+    [
+      'typeof fetch', 'typeof XMLHttpRequest', 'typeof WebSocket', 'typeof EventSource',
+      'typeof importScripts', 'typeof Worker', 'typeof caches', 'typeof indexedDB',
+      'typeof localStorage', 'typeof sessionStorage', 'typeof document', 'typeof window',
+      'typeof parent', 'typeof navigator', 'typeof location', 'typeof Image', 'typeof postMessage',
+    ].join(' + "," + '),
+  )
+  assert.equal(direct.value, new Array(17).fill('undefined').join(','))
+
+  const escaped = await h.evaluate(
+    `new Function('return [' +
+      'typeof fetch, typeof XMLHttpRequest, typeof WebSocket, typeof EventSource, typeof importScripts,' +
+      'typeof Worker, typeof caches, typeof indexedDB, typeof localStorage, typeof sessionStorage,' +
+      'typeof document, typeof window, typeof parent, typeof navigator, typeof location,' +
+      'typeof self.fetch, typeof self.document, typeof self.localStorage, typeof self.navigator,' +
+      'typeof postMessage' +
+      '].join(",")')()`,
+  )
+  assert.equal(escaped.value, new Array(20).fill('undefined').join(','))
+
+  const tryFetch = await h.evaluate('fetch("https://example.test/api/auth/me")')
+  assert.equal(tryFetch.value, '')
+  const tryCookie = await h.evaluate('new Function("return self.document.cookie")()')
+  assert.equal(tryCookie.value, '')
+  assert.equal(h.hits.length, 0, 'dangerous globals must not be invoked')
+})
+
+test('Blob Worker 不可用时退回 sandbox iframe 内执行', async () => {
+  const h = createHarness({ workerWorks: false })
+  await h.ready()
+  const res = await h.evaluate('result + ":" + baseUrl', 'ok', 'https://fallback.test')
+  assert.equal(res.ok, true)
+  assert.equal(res.value, 'ok:https://fallback.test')
+
+  const blocked = await h.evaluate('typeof fetch + "," + typeof document + "," + typeof window')
+  assert.equal(blocked.value, 'undefined,undefined,undefined')
+  assert.equal(h.hits.length, 0)
+})
+
+test('主线程不再执行书源 JS，沙箱具备独立源与网络封锁', () => {
+  const bookSource = readFileSync(root + 'web/src/lib/bookSource.ts', 'utf8')
+  assert.equal(/\bnew Function\b/.test(bookSource), false, 'bookSource.ts must not use new Function')
+  assert.equal(/\beval\s*\(/.test(bookSource), false, 'bookSource.ts must not eval rules')
+  assert.match(bookSource, /evalBookSourceJs/)
+
+  const host = readFileSync(root + 'web/src/lib/bookSourceSandbox.ts', 'utf8')
+  const sandboxAttr = host.match(/setAttribute\('sandbox',\s*'([^']*)'\)/)
+  assert.equal(sandboxAttr?.[1], 'allow-scripts', 'sandbox iframe must stay in an opaque origin')
+  assert.match(host, /postMessage\(/)
+
+  const headers = readFileSync(root + 'public/_headers', 'utf8')
+  for (const path of ['/workers/book-source-sandbox.html', '/workers/book-source-sandbox']) {
+    const re = new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\n(?:  .*\\n)+')
+    const block = headers.match(re)?.[0] ?? ''
+    assert.match(block, /Content-Security-Policy:[\s\S]*default-src 'none'/, `${path} needs CSP`)
+    assert.match(block, /connect-src 'none'/, `${path} must block network`)
+    assert.match(block, /worker-src blob:/, `${path} must allow blob worker`)
+    assert.match(block, /X-Content-Type-Options: nosniff/, `${path} needs nosniff`)
+  }
+})

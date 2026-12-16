@@ -1,5 +1,8 @@
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 // 不支持 XPath（边缘运行时没有原生实现）。请求支持 GET/POST 和书源自带的请求头，但没有 cookie 罐。
+// 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
+
+import { evalBookSourceJs } from './bookSourceSandbox'
 
 export interface BookSource {
   /** 服务端书源 ID，用于申请带源身份的转发密钥（代理据此注入配置） */
@@ -97,7 +100,7 @@ interface ReqOptions {
   headers: Record<string, string>
 }
 
-/** 书源的 header 字段是 JSON 字符串；`<js>` 写法的没法在浏览器里安全执行，直接忽略 */
+/** 书源的 header 字段是 JSON 字符串；`<js>` 写法不是 JSON，直接忽略 */
 function sourceHeaders(src: BookSource): Record<string, string> {
   const raw = String(src.header ?? '').trim()
   if (!raw || raw.startsWith('<js>') || raw.startsWith('@js:')) return {}
@@ -234,43 +237,16 @@ function jsInput(root: any): string {
 
 /**
  * 跑书源里的一段 JS，返回它算出的文本。result 是上游取到的值，baseUrl 是当前页面/书源地址。
- *
- * ⚠ 这是在主线程上跑书源里的代码：它能访问 window，也可能在死循环里卡住页面。
- * 书源由用户在后台导入，是否信任由用户判断；返回值后面照样过 sanitize 白名单。
+ * 代码只发往独立的沙箱 Worker，不接触 window、Cookie、DOM 或后台接口；主线程只收字符串结果。
  * 三种写法依次尝试：单个表达式（`return (code)`）、带顶层 return 的语句块、
  * 以及「最后一个表达式的值就是结果」（阅读的规则常常不写 return，用 eval 取完成值）。
  */
-const JS_BLOCKED_GLOBALS = [
-  'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon', 'importScripts',
-  'Worker', 'SharedWorker', 'caches', 'indexedDB', 'localStorage', 'sessionStorage',
-  'document', 'window', 'self', 'globalThis', 'parent', 'top', 'frames', 'navigator',
-  'location', 'Image',
-]
-
-function runJsExpr(code: string, result: string, baseUrl: string): string {
+async function runJsExpr(code: string, result: string, baseUrl: string): Promise<string> {
   if (!code) return ''
-  const make = (body: string) => {
-    const fn = new Function('result', 'baseUrl', ...JS_BLOCKED_GLOBALS, body)
-    return fn(result, baseUrl, ...JS_BLOCKED_GLOBALS.map(() => undefined))
-  }
-  const attempts: (() => unknown)[] = [
-    () => make('return (' + code + ')'),
-    () => make(code),
-    () => make('return eval(' + JSON.stringify(code) + ')'),
-  ]
-  for (const run of attempts) {
-    let v: unknown
-    try {
-      v = run()
-    } catch {
-      continue
-    }
-    if (v != null && String(v) !== '') return String(v)
-  }
-  return ''
+  return evalBookSourceJs(code, result, baseUrl)
 }
 
-function runJsRule(root: any, code: string, baseUrl = ''): string {
+async function runJsRule(root: any, code: string, baseUrl = ''): Promise<string> {
   return runJsExpr(code, jsInput(root), baseUrl)
 }
 
@@ -383,8 +359,21 @@ function pickListRead(root: any, rule: string): any[] {
   return []
 }
 
+async function interpolate(root: any, text: string, baseUrl: string): Promise<string> {
+  const re = /\{\{([^}]+)\}\}/g
+  let out = ''
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    out += text.slice(last, m.index)
+    out += String((await pick(root, m[1].trim(), baseUrl)) ?? '')
+    last = m.index + m[0].length
+  }
+  return out + text.slice(last)
+}
+
 /** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等；末尾可以挂 ##正则##替换 */
-function pick(root: any, rule: string | undefined, baseUrl: string): string {
+async function pick(root: any, rule: string | undefined, baseUrl: string): Promise<string> {
   if (!rule) return ''
   const raw = String(rule).trim()
 
@@ -400,8 +389,8 @@ function pick(root: any, rule: string | undefined, baseUrl: string): string {
   if (jsAt >= 0) {
     const head = raw.slice(0, jsAt).trim()
     const expr = raw.slice(jsAt + 4).trim()
-    const got = head ? pick(root, head, baseUrl) : ''
-    return runJsExpr(expr, got, baseUrl) || got
+    const got = head ? await pick(root, head, baseUrl) : ''
+    return (await runJsExpr(expr, got, baseUrl)) || got
   }
 
   const r = stripJs(raw)
@@ -417,7 +406,7 @@ function pick(root: any, rule: string | undefined, baseUrl: string): string {
   // 带 {{}} 的规则不是选择器，是拼字符串：每个占位符换成它自己那条规则算出来的值
   // （酷我小说的书籍/章节地址就是这么拼的：/novels/api/book/{{$.book_id}}/chapters/{{$.chapter_id}}）
   if (clean.includes('{{')) {
-    const joined = clean.replace(/\{\{([^}]+)\}\}/g, (_, expr: string) => String(pick(root, expr.trim(), baseUrl) ?? ''))
+    const joined = await interpolate(root, clean, baseUrl)
     return applyRegex(joined, re, rep)
   }
 
@@ -535,6 +524,21 @@ const HAS_KEY_SLOT = /\{\{\s*(key|keyword|searchKey)\s*\}\}/
 
 /* ---------- 书源操作 ---------- */
 
+function pickBooks(
+  list: any[],
+  rules: { name?: string; author?: string; bookUrl?: string; coverUrl?: string },
+  baseUrl: string,
+): Promise<BookItem[]> {
+  return Promise.all(
+    list.map(async (item) => ({
+      name: await pick(item, rules.name, baseUrl),
+      author: await pick(item, rules.author, baseUrl),
+      url: await pick(item, rules.bookUrl, baseUrl),
+      cover: await pick(item, rules.coverUrl, baseUrl),
+    })),
+  )
+}
+
 export async function search(src: BookSource, key: string, page = 1): Promise<BookItem[]> {
   const rs = src.ruleSearch || {}
   const re = src.ruleExplore || {}
@@ -547,7 +551,7 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
 
   // 「阅读」的 JS 规则里最常见的一种是拿 baseUrl 拼路径：
   //   @js:url=baseUrl+"/so/{{key}}.html,{'method':'GET',...}
-  // 真正的 JS 函数（function getUrl(key){...}）没法在浏览器里安全执行，那种仍然不支持。
+  // 真正的 JS 函数（function getUrl(key){...}）不在当前规则解析范围，仍然不支持。
   const { url: tpl, opts } = splitUrlOptions(urlTpl)
   const simple = tpl.match(/^@js:\s*url\s*=\s*baseUrl\s*\+\s*["']([^"']+)["']/i)
 
@@ -586,21 +590,11 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
     } catch {
       throw new Error('源站返回的 JSON 解析不了')
     }
-    return pickList(data, bookList, src.bookSourceUrl).map((item) => ({
-      name: String(pick(item, nameRule, src.bookSourceUrl) || ''),
-      author: String(pick(item, authorRule, src.bookSourceUrl) || ''),
-      url: String(pick(item, bookUrlRule, src.bookSourceUrl) || ''),
-      cover: String(pick(item, coverRule, src.bookSourceUrl) || ''),
-    }))
+    return pickBooks(pickList(data, bookList, src.bookSourceUrl), { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule }, src.bookSourceUrl)
   }
 
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return pickList(doc, bookList, src.bookSourceUrl).map((el) => ({
-    name: pick(el, nameRule, src.bookSourceUrl),
-    author: pick(el, authorRule, src.bookSourceUrl),
-    url: pick(el, bookUrlRule, src.bookSourceUrl),
-    cover: pick(el, coverRule, src.bookSourceUrl),
-  }))
+  return pickBooks(pickList(doc, bookList, src.bookSourceUrl), { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule }, src.bookSourceUrl)
 }
 
 export interface ExploreCategory {
@@ -660,21 +654,11 @@ export async function explore(src: BookSource, categoryUrl: string, page = 1): P
     } catch {
       throw new Error('源站返回的 JSON 解析不了')
     }
-    return pickList(data, re.bookList, src.bookSourceUrl).map((item) => ({
-      name: String(pick(item, re.name, src.bookSourceUrl) || ''),
-      author: String(pick(item, re.author, src.bookSourceUrl) || ''),
-      url: String(pick(item, re.bookUrl, src.bookSourceUrl) || ''),
-      cover: String(pick(item, re.coverUrl, src.bookSourceUrl) || ''),
-    }))
+    return pickBooks(pickList(data, re.bookList, src.bookSourceUrl), { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl }, src.bookSourceUrl)
   }
 
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return pickList(doc, re.bookList, src.bookSourceUrl).map((el) => ({
-    name: pick(el, re.name, src.bookSourceUrl),
-    author: pick(el, re.author, src.bookSourceUrl),
-    url: pick(el, re.bookUrl, src.bookSourceUrl),
-    cover: pick(el, re.coverUrl, src.bookSourceUrl),
-  }))
+  return pickBooks(pickList(doc, re.bookList, src.bookSourceUrl), { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl }, src.bookSourceUrl)
 }
 
 /** 有些站把完整目录单独放一页，书籍页只留一个入口。阅友写的是「查看目录」，最初没进名单 ⇒ 只显示试读 3 章 */
@@ -693,14 +677,18 @@ function chapterLabel(el: any, raw: string): string {
   return own || raw
 }
 
-function readChapters(src: BookSource, doc: Document): Chapter[] {
+async function readChapters(src: BookSource, doc: Document): Promise<Chapter[]> {
   const rt = src.ruleToc || {}
-  return pickList(doc, rt.chapterList, src.bookSourceUrl)
-    .map((el) => {
-      const raw = pick(el, rt.chapterName, src.bookSourceUrl)
-      return { name: chapterLabel(el, raw), url: pick(el, rt.chapterUrl, src.bookSourceUrl) }
-    })
-    .filter((c) => c.name && c.url)
+  const list = await Promise.all(
+    pickList(doc, rt.chapterList, src.bookSourceUrl).map(async (el) => {
+      const raw = await pick(el, rt.chapterName, src.bookSourceUrl)
+      return {
+        name: chapterLabel(el, raw),
+        url: await pick(el, rt.chapterUrl, src.bookSourceUrl),
+      }
+    }),
+  )
+  return list.filter((c) => c.name && c.url)
 }
 
 export async function toc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
@@ -728,25 +716,27 @@ const chapterNo = (name: string) => {
 /** 目录翻页上限：规则写错时别把源站抓爆 */
 const MAX_TOC_PAGES = 20
 
-function chaptersOf(src: BookSource, text: string): { list: Chapter[]; next: string } {
+async function chaptersOf(src: BookSource, text: string): Promise<{ list: Chapter[]; next: string }> {
   const rt = src.ruleToc || {}
   if (looksLikeJson(text)) {
     const data = JSON.parse(text)
-    const list = pickList(data, rt.chapterList, src.bookSourceUrl).map((item) => ({
-      name: String(pick(item, rt.chapterName, src.bookSourceUrl) || ''),
-      url: String(pick(item, rt.chapterUrl, src.bookSourceUrl) || ''),
-    }))
-    return { list, next: pick(data, rt.nextTocUrl, src.bookSourceUrl) }
+    const list = await Promise.all(
+      pickList(data, rt.chapterList, src.bookSourceUrl).map(async (item) => ({
+        name: await pick(item, rt.chapterName, src.bookSourceUrl),
+        url: await pick(item, rt.chapterUrl, src.bookSourceUrl),
+      })),
+    )
+    return { list, next: await pick(data, rt.nextTocUrl, src.bookSourceUrl) }
   }
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return { list: readChapters(src, doc), next: pick(doc, rt.nextTocUrl, src.bookSourceUrl) }
+  return { list: await readChapters(src, doc), next: await pick(doc, rt.nextTocUrl, src.bookSourceUrl) }
 }
 
 async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
   const headers = sourceHeaders(src)
   const text = await getText(bookUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
 
-  const first = chaptersOf(src, text)
+  const first = await chaptersOf(src, text)
   let list = first.list
   let next = first.next
 
@@ -760,7 +750,7 @@ async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
     const entryUrl = entry ? abs(entry.getAttribute('href') || '', bookUrl) : ''
     if (entryUrl) {
       try {
-        const more = chaptersOf(
+        const more = await chaptersOf(
           src,
           await getText(entryUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl),
         )
@@ -787,7 +777,7 @@ async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
     } catch {
       break
     }
-    const more = chaptersOf(src, pageText)
+    const more = await chaptersOf(src, pageText)
     if (!more.list.length) break
     list = list.concat(more.list)
     next = more.next
@@ -845,12 +835,12 @@ export async function content(src: BookSource, chapterUrl: string): Promise<stri
     let next = ''
     if (looksLikeJson(text)) {
       const data = JSON.parse(text)
-      html = String(pick(data, rc.content, src.bookSourceUrl) || '')
-      next = pick(data, rc.nextContentUrl, src.bookSourceUrl)
+      html = String((await pick(data, rc.content, src.bookSourceUrl)) || '')
+      next = await pick(data, rc.nextContentUrl, src.bookSourceUrl)
     } else {
       const doc = new DOMParser().parseFromString(text, 'text/html')
-      html = pick(doc, rc.content, src.bookSourceUrl)
-      next = pick(doc, rc.nextContentUrl, src.bookSourceUrl)
+      html = await pick(doc, rc.content, src.bookSourceUrl)
+      next = await pick(doc, rc.nextContentUrl, src.bookSourceUrl)
     }
     if (html) parts.push(html)
     url = next ? abs(next, src.bookSourceUrl) : ''

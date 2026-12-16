@@ -18,5 +18,13 @@
 /workers/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
+/workers/book-source-sandbox.html
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff
+
+/workers/book-source-sandbox
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'
+  X-Content-Type-Options: nosniff
+
 /sources/*
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
