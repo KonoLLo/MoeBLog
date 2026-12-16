@@ -187,7 +187,7 @@ export async function clearCaches(env: Bindings): Promise<string[]> {
     'video-sites',
     'img-config',
     'cover-urls',
-    'extra-config',
+    'extra-config-v2',
   ])
 
   try {

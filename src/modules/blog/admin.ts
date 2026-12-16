@@ -56,7 +56,7 @@ async function invalidateForConfigKeys(env: Bindings, keys: string[]): Promise<v
   if (site) tasks.push(invalidate(env, 'site-config'))
   if (cover) tasks.push(invalidate(env, 'cover-urls'))
   if (extra) {
-    tasks.push(invalidate(env, 'extra-config'))
+    tasks.push(invalidate(env, 'extra-config-v2'))
     tasks.push(invalidatePrefix(env, 'anime-schedule-'))
   }
   if (img) tasks.push(invalidate(env, 'img-config'))

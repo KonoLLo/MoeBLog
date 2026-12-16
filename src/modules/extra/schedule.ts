@@ -22,18 +22,39 @@ export interface ScheduleDay {
 
 const WEEK = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
+/** 默认 Bangumi 代理：浏览器直连 lain.bgm.tv 经常不通，/calendar 和图片路径都兼容 */
+export const DEFAULT_BANGUMI_PROXY = 'https://livechart.hidekk.cn'
+
+/** 官方 CDN 域可能换成 r.bgm.tv / 子域，只有 Bangumi 系图片才交给代理 */
+const BANGUMI_IMAGE_HOST = /(^|\.)(bgm\.tv|bangumi\.tv|chii\.in)$/i
+
 /** Bangumi 的图片 CDN 是 http，换成 https 避免混合内容被拦 */
 function https(u: unknown): string | null {
   if (typeof u !== 'string' || !u) return null
   return u.replace(/^http:\/\//i, 'https://')
 }
 
+/** 把 Bangumi 图片拼到代理的 /<原图地址> 路径上；其他站点图片保持直连 */
+export function proxyBangumiCover(cover: string | null, proxyBase: string): string | null {
+  if (!cover) return null
+  const base = proxyBase.trim().replace(/\/+$/, '')
+  if (!base) return cover
+  try {
+    const u = new URL(cover)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return cover
+    if (!BANGUMI_IMAGE_HOST.test(u.hostname)) return cover
+  } catch {
+    return cover
+  }
+  return `${base}/${cover}`
+}
+
 /**
  * @param apiBase 数据源地址。可以是官方 api.bgm.tv，也可以是自建代理
  *                （代理会把 /calendar 转发到 api.bgm.tv/calendar）
  */
-export async function fetchBangumi(apiBase = 'https://api.bgm.tv'): Promise<ScheduleDay[]> {
-  const base = apiBase.trim().replace(/\/+$/, '')
+export async function fetchBangumi(apiBase = DEFAULT_BANGUMI_PROXY): Promise<ScheduleDay[]> {
+  const base = apiBase.trim().replace(/\/+$/, '') || DEFAULT_BANGUMI_PROXY
   const res = await fetch(`${base}/calendar`, {
     headers: { Accept: 'application/json', 'User-Agent': 'MoeBLog/1.0' },
     signal: AbortSignal.timeout(12_000),
