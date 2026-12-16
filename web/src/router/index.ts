@@ -213,7 +213,15 @@ function applyDocumentMeta(to: RouteLocationNormalized, updateTitle = true) {
   setFavicon(assetDisplayUrl(cfg.site_favicon_url) || assetDisplayUrl('/favicon.svg'))
 }
 
-router.afterEach((to) => applyDocumentMeta(to))
+router.afterEach((to, _from, failure) => {
+  applyDocumentMeta(to)
+  if (failure) return
+  try {
+    sessionStorage.removeItem('moe_boot_reload')
+  } catch {
+    // 忽略隐私模式下的存储异常
+  }
+})
 
 watch(siteConfig, () => {
   const to = router.currentRoute.value

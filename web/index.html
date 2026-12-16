@@ -8,6 +8,56 @@
 <meta name="theme-color" content="#7c6cf0">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="alternate" type="application/rss+xml" title="MoeBLog RSS" href="/rss.xml">
+  <script>
+    // 入口资源加载失败（常见于发布后仍持有旧 index.html）时自动刷新一次，仍失败则给出提示
+    ;(function () {
+      var KEY = 'moe_boot_reload'
+      function showFallback() {
+        var render = function () {
+          var app = document.getElementById('app')
+          if (!app || app.children.length > 0) return
+          app.innerHTML =
+            '<div style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font:15px/1.6 system-ui,sans-serif;color:#666">' +
+            '<div>页面资源加载失败，可能是站点刚刚更新。</div>' +
+            '<button type="button" onclick="location.reload()" style="padding:8px 18px;border:1px solid #ccc;border-radius:8px;background:#fff;color:#333;font:inherit;cursor:pointer">刷新重试</button>' +
+            '</div>'
+        }
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render, { once: true })
+        else render()
+      }
+      function recover() {
+        var seen = true
+        try {
+          seen = sessionStorage.getItem(KEY) === '1'
+          if (!seen) sessionStorage.setItem(KEY, '1')
+        } catch (e) {
+          showFallback()
+          return
+        }
+        if (seen) {
+          showFallback()
+          return
+        }
+        location.reload()
+      }
+      window.addEventListener(
+        'error',
+        function (e) {
+          var t = e.target
+          if (!t || !t.tagName || t.tagName !== 'SCRIPT' || !t.src) return
+          try {
+            var u = new URL(t.src, location.href)
+            if (u.origin === location.origin && /^\/assets\//.test(u.pathname)) recover()
+          } catch (err) {}
+        },
+        true,
+      )
+      window.addEventListener('unhandledrejection', function (e) {
+        var msg = String((e.reason && e.reason.message) || e.reason || '')
+        if (/dynamically imported module|module script/i.test(msg)) recover()
+      })
+    })()
+  </script>
 </head>
 <body>
 <div id="app"></div>

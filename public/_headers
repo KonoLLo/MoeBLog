@@ -3,8 +3,11 @@
   Cross-Origin-Embedder-Policy: credentialless
   Cache-Control: public, max-age=0, must-revalidate
 
+# index.html 引用的内容 hash 资源会在下次部署时被移除；HTML 一旦被缓存，
+# 旧页面会去加载已经不存在的 JS 入口，整页白屏。
 /index.html
-  Cache-Control: public, max-age=0, must-revalidate
+  Cache-Control: no-store
+  CDN-Cache-Control: no-store
 
 # Vite 给 dist/assets 下每个文件都编进了内容 hash，内容一变文件名就变，
 # 所以永久缓存不会造成「改了看不到」。Cloudflare 静态资源默认发

@@ -271,7 +271,11 @@ app.notFound(async (c) => {
   }
 
   const res = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)))
-  return new Response(res.body, { status: spaStatus(path), headers: res.headers })
+  const headers = new Headers(res.headers)
+  // 旧 index.html 会指向本次构建已经删除的 /assets/* 入口，缓存旧 HTML 会直接白屏
+  headers.set('Cache-Control', 'no-store')
+  headers.set('CDN-Cache-Control', 'no-store')
+  return new Response(res.body, { status: spaStatus(path), headers })
 })
 
 export default app
