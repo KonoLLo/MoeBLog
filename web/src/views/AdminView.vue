@@ -72,7 +72,7 @@ const MENU: MenuGroup[] = [
   {
     group: '站点设置',
     items: [
-      { id: 'site', label: '基本资料', icon: Settings },
+      { id: 'site', label: '站点设置', icon: Settings },
       { id: 'img', label: '图床', icon: ImageIcon },
       { id: 'drive', label: '网盘对接', icon: Cloud },
       { id: 'ai', label: 'AI 接入', icon: Bot },

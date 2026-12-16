@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 import { api } from '@/lib/api'
-import { isRepoPublicAsset, publicAssetUrl } from '@/lib/assets'
+import { isRepoPublicAsset, publicAssetUrl, setAssetCdnBase } from '@/lib/assets'
 
 export interface SiteConfig {
   site_name?: string
@@ -77,6 +77,12 @@ export interface SiteConfig {
   comment_author_max_length?: string
   nav_menu?: string
   tavern_url?: string
+  /** 可选图片代理基址；留空直连原图 */
+  image_proxy?: string
+  /** 可选 Bangumi 接口基址；留空直连官方 api.bgm.tv */
+  bangumi_api?: string
+  /** 可选仓库 public/ 静态资源 CDN 基址；留空走站内路径 */
+  asset_cdn_base?: string
   hero_title?: string
   hero_subtitle?: string
   hero_primary_text?: string
@@ -206,12 +212,10 @@ function decodePathSafe(value: string): string {
 export function isLegacyLive2dModelUrl(raw?: string | null): boolean {
   const s = live2dModelUrl(raw)
   if (!s) return false
-  let hostname = ''
   let pathname = ''
   if (/^https?:\/\//i.test(s)) {
     try {
       const u = new URL(s)
-      hostname = u.hostname.toLowerCase()
       pathname = decodePathSafe(u.pathname).toLowerCase()
     } catch {
       return false
@@ -220,21 +224,20 @@ export function isLegacyLive2dModelUrl(raw?: string | null): boolean {
     const cut = s.search(/[?#]/)
     pathname = decodePathSafe(cut >= 0 ? s.slice(0, cut) : s).toLowerCase()
   }
-  if (hostname === 'dom.hidekk.cn') return true
   return /(^|\/)live2d\/(diana|ava)\//.test(pathname)
 }
 
 /**
- * 把本仓库 public/ 在 jsDelivr 系 CDN 上的模型地址还原成站内根路径，
- * 例如 `https://cdn.jsdmirror.cn/gh/KonoLLo/MoeBLog@main/public/deco/...`
- * → `/deco/...`，前台再统一映射到当前构建固定 commit 的 CDN，避免 @main 旧缓存。
+ * 把仓库 public/ 在 jsDelivr 系 CDN 上的模型地址还原成站内根路径，
+ * 例如 `https://cdn.example.com/gh/owner/repo@main/public/deco/...`
+ * → `/deco/...`，前台再统一映射到后台配置的资源 CDN。
  */
 function normalizeRepoLive2dUrl(raw: string): string {
   if (!/^https?:\/\//i.test(raw)) return raw
   try {
     const u = new URL(raw)
     if (!/^(?:[^/]+\.)?(?:jsdmirror\.cn|jsdelivr\.net)$/i.test(u.hostname)) return raw
-    const m = /^\/gh\/KonoLLo\/MoeBLog@[^/]+\/(.+)$/i.exec(u.pathname)
+    const m = /^\/gh\/[^/]+\/[^/@]+@[^/]+\/(.+)$/i.exec(u.pathname)
     if (!m) return raw
     const decoded = decodePathSafe(m[1])
     if (!decoded.startsWith('public/')) return raw
@@ -319,7 +322,9 @@ export function isInternalLink(v: string): boolean {
 function fetchSiteConfig(force = false): Promise<SiteConfig> {
   return api<SiteConfig>('/api/site-config', force ? { cache: 'no-store' } : undefined)
     .then((d) => {
-      config.value = d || {}
+      const next = d || {}
+      setAssetCdnBase(next.asset_cdn_base)
+      config.value = next
       return config.value
     })
     .catch(() => {

@@ -48,7 +48,9 @@ body.is-reader *::after {
    ===================================================================== */
 body.is-tavern .back-top,
 body.is-tavern .pio-container,
-body.is-tavern #pio {
+body.is-tavern #pio,
+body.is-admin .pio-container,
+body.is-admin #pio {
   display: none;
 }
 

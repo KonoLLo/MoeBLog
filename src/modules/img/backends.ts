@@ -69,13 +69,13 @@ export async function loadImgConfig(env: Bindings, db: D1Database): Promise<ImgC
       .all<{ key: string; value: string }>()
 
     const m = new Map((results ?? []).map((r) => [r.key, r.value]))
-    const pick = (k: string, envVal?: string) => (m.get(k) ?? envVal ?? '').trim()
+    const pick = (k: string, envVal?: string) => (m.get(k) ?? '').trim() || (envVal ?? '').trim()
 
     return {
       backend: pick('img_backend', env.IMG_BACKEND).toLowerCase(),
       webdavUrl: pick('img_webdav_url', env.IMG_WEBDAV_URL).replace(/\/+$/, ''),
       webdavUser: pick('img_webdav_user', env.IMG_WEBDAV_USER),
-      webdavPass: m.get('img_webdav_pass') ?? env.IMG_WEBDAV_PASS ?? '',
+      webdavPass: (m.get('img_webdav_pass') ?? '').trim() || (env.IMG_WEBDAV_PASS ?? '').trim(),
       publicBase: pick('img_public_base', env.IMG_PUBLIC_BASE).replace(/\/+$/, ''),
       tgToken: pick('img_tg_token', env.IMG_TG_TOKEN),
       tgChat: pick('img_tg_chat', env.IMG_TG_CHAT),

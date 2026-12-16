@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearTavernSource, rememberTavernSource, warmTavernOrigin } from '@/lib/tavern'
-import { astralAssets, astralBackgroundStyle } from '@/lib/astralAssets'
+import { useAstralAssets } from '@/lib/astralAssets'
 
 type Phase = 'enter' | 'leave'
 
@@ -13,6 +13,7 @@ const run = ref(0)
 const rootEl = ref<HTMLElement | null>(null)
 const route = useRoute()
 const router = useRouter()
+const { astralAssets, astralBackgroundStyle } = useAstralAssets()
 const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
 let playToken = 0
 

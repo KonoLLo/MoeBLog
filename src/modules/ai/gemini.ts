@@ -29,7 +29,7 @@ async function aiCfg(env: Bindings): Promise<AiConfig> {
       "SELECT key, value FROM site_config WHERE key IN ('gemini_key','gemini_base','ai_model')",
     ).all<{ key: string; value: string }>()
     const m = new Map((results ?? []).map((r) => [r.key, r.value]))
-    const pick = (k: string, fromEnv?: string) => (m.get(k) ?? fromEnv ?? '').trim()
+    const pick = (k: string, fromEnv?: string) => ((m.get(k) ?? '').trim() || (fromEnv ?? '').trim())
     const value = {
       key: pick('gemini_key', env.GEMINI_API_KEY),
       base: pick('gemini_base', env.GEMINI_BASE),

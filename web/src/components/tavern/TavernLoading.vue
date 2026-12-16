@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { astralAssets, astralBackgroundStyle } from '@/lib/astralAssets'
+import { useAstralAssets } from '@/lib/astralAssets'
 
 const props = defineProps<{ slow?: boolean; revealing?: boolean }>()
+const { astralAssets, astralBackgroundStyle } = useAstralAssets()
 const emit = defineEmits<{ (event: 'retry'): void }>()
 
 const rootRef = ref<HTMLElement | null>(null)

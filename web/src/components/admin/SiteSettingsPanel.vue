@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
@@ -32,9 +32,28 @@ import SelectMenu from '@/components/SelectMenu.vue'
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
-const FIELDS = [
-  { key: 'site_name', label: '站点名', placeholder: 'MoeBLog' },
-  { key: 'site_slogan', label: '一句话介绍', placeholder: '一个人的二次元小站' },
+const TABS = [
+  { id: 'basic', label: '基本设置' },
+  { id: 'profile', label: '个人资料' },
+  { id: 'nav', label: '导航与页脚' },
+  { id: 'home', label: '首页设置' },
+  { id: 'appearance', label: '外观设置' },
+  { id: 'seo', label: 'SEO 与验证' },
+  { id: 'content', label: '内容与评论' },
+  { id: 'code', label: '代码注入' },
+  { id: 'integrations', label: '集成与代理' },
+  { id: 'maintenance', label: '维护与缓存' },
+] as const
+type TabId = (typeof TABS)[number]['id']
+
+const BASIC_FIELDS = [
+  { key: 'site_name', label: '站点名', placeholder: 'MoeBLog', maxlength: 300 },
+  { key: 'site_slogan', label: '一句话介绍', placeholder: '一个人的二次元小站', maxlength: 300 },
+  { key: 'site_logo_url', label: '站点 Logo', placeholder: 'https://… 或 /logo.png（留空用默认图标）', maxlength: 500 },
+  { key: 'site_favicon_url', label: 'Favicon', placeholder: 'https://… 或 /favicon.svg（留空用默认）', maxlength: 500 },
+]
+
+const PROFILE_FIELDS = [
   { key: 'profile_name', label: '昵称', placeholder: '你的昵称' },
   { key: 'profile_bio', label: '个性签名', placeholder: '你的个性签名' },
   { key: 'profile_url', label: '头像点击跳转', placeholder: '/about（站内路径或完整链接）' },
@@ -82,8 +101,6 @@ const SEO_FIELDS = [
   { key: 'site_description', label: '站点描述', placeholder: '用于 meta description，留空回退一句话介绍', maxlength: 300 },
   { key: 'site_keywords', label: '站点关键词', placeholder: '二次元, 博客, 个人站（留空不输出）', maxlength: 300 },
   { key: 'site_url', label: '站点地址', placeholder: 'https://example.com（用于 canonical / sitemap / robots）', maxlength: 300 },
-  { key: 'site_logo_url', label: '站点 Logo', placeholder: 'https://… 或 /logo.png（留空用默认图标）', maxlength: 500 },
-  { key: 'site_favicon_url', label: 'Favicon', placeholder: 'https://… 或 /favicon.svg（留空用默认）', maxlength: 500 },
 ]
 
 const FOOTER_FIELDS = [
@@ -103,15 +120,6 @@ const BLOG_FIELDS = [
 ]
 
 const RSS_FIELDS = [{ key: 'rss_limit', label: 'RSS 输出篇数', placeholder: '50（0–200，0 等同关闭）', maxlength: 4 }]
-
-const TAVERN_FIELDS = [
-  {
-    key: 'tavern_url',
-    label: '酒馆地址',
-    placeholder: 'https://tavern.example.com/（留空不显示酒馆入口和页面）',
-    maxlength: 500,
-  },
-]
 
 const HERO_FIELDS = [
   { key: 'hero_title', label: '主标题', placeholder: '留空不显示，例如：欢迎来到 MoeBLog', maxlength: 80 },
@@ -158,13 +166,44 @@ const CUSTOM_FIELDS = [
   },
 ]
 
+const INTEGRATION_FIELDS = [
+  {
+    key: 'tavern_url',
+    label: '酒馆地址',
+    placeholder: 'https://tavern.example.com/（留空不显示酒馆入口和页面）',
+    maxlength: 500,
+  },
+  {
+    key: 'image_proxy',
+    label: '图片代理地址',
+    placeholder: 'https://img-proxy.example.com（留空直连原图）',
+    maxlength: 500,
+    hint: '可选。填写后 Bangumi 系封面图会拼接为「代理地址/原图地址」，用于改善图片加载；留空则图片直连原地址。',
+  },
+  {
+    key: 'bangumi_api',
+    label: 'Bangumi 接口地址',
+    placeholder: 'https://api.bgm.tv（留空直连官方接口）',
+    maxlength: 500,
+    hint: '可选。番剧时刻表的 /calendar 接口基址；留空直连官方 https://api.bgm.tv，也可填自建代理（需把 /calendar 转发到官方）。',
+  },
+  {
+    key: 'asset_cdn_base',
+    label: '资源 CDN 基址',
+    placeholder: 'https://cdn.example.com/gh/owner/repo@main/（留空走站内资源）',
+    maxlength: 500,
+    hint: '可选。用于 public/ 下的 Live2D 运行时与模型、装饰插画、酒馆过场素材等，按仓库路径拼接 public/...；留空走站内路径，保存后刷新页面生效。',
+  },
+]
+
 const MAINT_FIELDS = [
   { key: 'maintenance_title', label: '维护页标题', placeholder: '站点维护中', maxlength: 60 },
   { key: 'maintenance_message', label: '维护提示文案', placeholder: '站点正在维护升级，请稍后再来。', maxlength: 300 },
 ]
 
 const ALL = [
-  ...FIELDS,
+  ...BASIC_FIELDS,
+  ...PROFILE_FIELDS,
   ...SOCIALS,
   ...STATUSES.map((s) => ({ key: s.key })),
   ...HITOKOTO,
@@ -174,7 +213,7 @@ const ALL = [
   ...APPEARANCE_FIELDS,
   ...BLOG_FIELDS,
   ...RSS_FIELDS,
-  ...TAVERN_FIELDS,
+  ...INTEGRATION_FIELDS,
   ...HERO_FIELDS,
   { key: 'hero_carousel_seconds' },
   ...VERIFY_FIELDS,
@@ -182,6 +221,38 @@ const ALL = [
   ...CUSTOM_FIELDS,
   ...MAINT_FIELDS,
 ]
+
+const TAB_KEYS: Record<TabId, readonly string[]> = {
+  basic: BASIC_FIELDS.map((f) => f.key),
+  profile: [
+    ...PROFILE_FIELDS.map((f) => f.key),
+    ...SOCIALS.map((f) => f.key),
+    'status_enable',
+    'status_current',
+    ...STATUSES.map((s) => s.key),
+    ...HITOKOTO.map((f) => f.key),
+  ],
+  nav: ['nav_menu', ...FOOTER_FIELDS.map((f) => f.key)],
+  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls'],
+  appearance: [
+    'live2d_enabled',
+    'live2d_model',
+    ...DECOS.map((f) => f.key),
+    'default_dark',
+    'default_hue',
+  ],
+  seo: [...SEO_FIELDS.map((f) => f.key), ...VERIFY_FIELDS.map((f) => f.key)],
+  content: [...BLOG_FIELDS.map((f) => f.key), 'comments_enabled', 'rss_enabled', 'rss_limit'],
+  code: [
+    'analytics_enabled',
+    ...ANALYTICS_FIELDS.map((f) => f.key),
+    'custom_code_enabled',
+    ...CUSTOM_FIELDS.map((f) => f.key),
+    'ad_filter_code',
+  ],
+  integrations: INTEGRATION_FIELDS.map((f) => f.key),
+  maintenance: ['maintenance_enabled', ...MAINT_FIELDS.map((f) => f.key)],
+}
 
 const NAV_GROUP_OPTIONS = [
   { value: 'main', label: '主菜单' },
@@ -194,8 +265,11 @@ const saving = ref(false)
 const syncing = ref(false)
 const clearing = ref(false)
 const err = ref('')
-/** 上次加载或保存成功后的表单快照，保存时只提交改动过的键 */
-let snapshot: Record<string, string> = {}
+const activeTab = ref<TabId>('basic')
+const tabListEl = ref<HTMLElement | null>(null)
+/** 上次加载或保存成功后的表单快照（响应式，用于计算未保存状态与分组圆点） */
+const snapshot = ref<Record<string, string>>({})
+const lastSavedAt = ref('')
 
 const navItems = ref<NavMenuEntry[]>([])
 const analyticsOn = ref(SITE_DEFAULTS.analyticsEnabled)
@@ -275,7 +349,76 @@ function collectValues(): Record<string, string> {
       .filter((i) => i.label && i.url),
   )
   values.tavern_url = (form.tavern_url || '').trim()
+  for (const key of ['image_proxy', 'bangumi_api', 'asset_cdn_base']) {
+    values[key] = (form[key] || '').trim()
+  }
   return values
+}
+
+const currentValues = computed<Record<string, string>>(() => collectValues())
+const changedValues = computed<Record<string, string>>(() => {
+  const out: Record<string, string> = {}
+  const cur = currentValues.value
+  const snap = snapshot.value
+  for (const [k, v] of Object.entries(cur)) {
+    if ((snap[k] ?? '') !== v) out[k] = v
+  }
+  return out
+})
+const dirtyCount = computed(() => Object.keys(changedValues.value).length)
+const dirtyTabs = computed<Record<TabId, boolean>>(() => {
+  const out = {} as Record<TabId, boolean>
+  for (const tab of TABS) {
+    out[tab.id] = TAB_KEYS[tab.id].some((key) => key in changedValues.value)
+  }
+  return out
+})
+const saveHint = computed(() => {
+  if (dirtyCount.value > 0) return `有 ${dirtyCount.value} 项未保存`
+  if (lastSavedAt.value) return `已保存 · ${lastSavedAt.value}`
+  return '已同步当前配置'
+})
+
+function nowLabel(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+function tabButton(id: TabId): HTMLButtonElement | null {
+  return tabListEl.value?.querySelector<HTMLButtonElement>(`[data-tab="${id}"]`) ?? null
+}
+
+function scrollTabIntoView(id: TabId, focus = false) {
+  void nextTick(() => {
+    const el = tabButton(id)
+    if (!el) return
+    if (focus) el.focus()
+    el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
+  })
+}
+
+function selectTab(id: TabId) {
+  activeTab.value = id
+  scrollTabIntoView(id)
+}
+
+function focusTab(id: TabId) {
+  activeTab.value = id
+  scrollTabIntoView(id, true)
+}
+
+function onTabKeydown(e: KeyboardEvent, index: number) {
+  let next = -1
+  if (e.key === 'ArrowRight') next = (index + 1) % TABS.length
+  else if (e.key === 'ArrowLeft') next = (index - 1 + TABS.length) % TABS.length
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = TABS.length - 1
+  if (next < 0) return
+  e.preventDefault()
+  const id = TABS[next].id
+  activeTab.value = id
+  scrollTabIntoView(id, true)
 }
 
 function addNavItem() {
@@ -307,6 +450,18 @@ function validateTavern(): string {
     if (u.username || u.password) return '酒馆地址不能包含用户名或密码'
   } catch {
     return '酒馆地址格式不正确'
+  }
+  return ''
+}
+
+function validateOptionalHttp(key: 'image_proxy' | 'bangumi_api' | 'asset_cdn_base', label: string): string {
+  const raw = (form[key] || '').trim()
+  if (!raw) return ''
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return `${label}只支持 http(s) 链接`
+  } catch {
+    return `${label}格式不正确`
   }
   return ''
 }
@@ -352,7 +507,8 @@ async function load() {
     maintenanceOn.value = siteFlag(cfg.maintenance_enabled, SITE_DEFAULTS.maintenanceEnabled)
     navItems.value = parseNavEntries(cfg.nav_menu)
     coverText.value = coverUrls.join('\n')
-    snapshot = collectValues()
+    snapshot.value = collectValues()
+    lastSavedAt.value = ''
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -364,16 +520,33 @@ async function load() {
 async function save() {
   if (saving.value) return
   const navErr = validateNav()
-  if (navErr) return toast(navErr, 'err')
+  if (navErr) {
+    focusTab('nav')
+    return toast(navErr, 'err')
+  }
   const tavernErr = validateTavern()
-  if (tavernErr) return toast(tavernErr, 'err')
+  if (tavernErr) {
+    focusTab('integrations')
+    return toast(tavernErr, 'err')
+  }
+  for (const [key, label] of [
+    ['image_proxy', '图片代理地址'],
+    ['bangumi_api', 'Bangumi 接口地址'],
+    ['asset_cdn_base', '资源 CDN 基址'],
+  ] as const) {
+    const urlErr = validateOptionalHttp(key, label)
+    if (urlErr) {
+      focusTab('integrations')
+      return toast(urlErr, 'err')
+    }
+  }
   saving.value = true
   const urls = coverPreview.value
   const models = modelPreview.value.join('\n')
-  const values = collectValues()
+  const values = currentValues.value
   const changed: Record<string, string> = {}
   for (const [k, v] of Object.entries(values)) {
-    if (snapshot[k] !== v) changed[k] = v
+    if ((snapshot.value[k] ?? '') !== v) changed[k] = v
   }
   if (!Object.keys(changed).length) {
     toast('没有改动需要保存', 'info')
@@ -385,7 +558,8 @@ async function save() {
     await put('/api/blog/admin/config', { values: changed })
     coverText.value = urls.join('\n')
     modelText.value = models
-    snapshot = { ...snapshot, ...values }
+    snapshot.value = collectValues()
+    lastSavedAt.value = nowLabel()
     void refreshSiteConfig()
     toast('已保存，刷新页面就能看到', 'ok')
   } catch (e) {
@@ -434,14 +608,15 @@ onMounted(load)
 </script>
 
 <template>
-  <div>
+  <div class="site-settings">
     <div class="adm-head">
       <div>
         <h2>站点设置</h2>
-        <p>侧栏个人卡、关于页、页脚和首页头图显示的内容</p>
+        <p>按分组管理站点信息、首页外观、内容评论、代码注入与外部集成</p>
       </div>
       <div class="adm-tools">
-        <button class="btn btn-sm" :disabled="saving" @click="save">
+        <span class="st-status" :class="{ dirty: dirtyCount > 0 }" data-testid="settings-status">{{ saveHint }}</span>
+        <button class="btn btn-sm" type="button" :disabled="saving" data-testid="settings-save-top" @click="save">
           <Loader2 v-if="saving" class="size-4 animate-spin" />
           <Save v-else class="size-4" />
           保存
@@ -455,494 +630,911 @@ onMounted(load)
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <template v-else>
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">基本资料</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" maxlength="300" />
-          </div>
-        </div>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">站点基础 / SEO</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in SEO_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
-          </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          站点地址用于 canonical、robots.txt 和 sitemap.xml；留空时不输出 canonical，robots/sitemap
-          使用当前请求域名兜底。Logo 显示在导航栏，Favicon 留空用默认图标。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">站点验证</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div v-for="f in VERIFY_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
-          </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          留空不输出；填写后会在前台页面 <code>&lt;head&gt;</code> 输出对应的验证 meta，后台页面不输出。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">社交链接</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in SOCIALS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" maxlength="300" />
-          </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          留空的那个图标不会显示在个人卡上。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">在线状态</h3>
-        <div class="kv">
-          <span>显示状态徽章</span>
-          <button class="sw" :class="{ on: statusOn }" @click="statusOn = !statusOn"><i></i></button>
-        </div>
-        <template v-if="statusOn">
-          <div class="field mt-4">
-            <label>当前状态</label>
-            <SelectMenu v-model="statusCur" block :options="STATUS_OPTIONS" />
-          </div>
-          <div class="field">
-            <label>{{ curStatus.n }}的文案</label>
-            <input
-              v-model="form[curStatus.key]"
-              class="inp"
-              :placeholder="curStatus.n"
-              maxlength="10"
-            />
-          </div>
-        </template>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          徽章显示在侧栏昵称右侧，鼠标悬停能看到文案。登录后台后在侧栏直接点徽章也能切换。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">一言</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in HITOKOTO" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" maxlength="300" />
-          </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          接口不通或超时就用「获取失败文案」顶上，侧栏不会出现空白块。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">页脚</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in FOOTER_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
-          </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          版权文案留空时自动按「© 建站年份–当前年 站点名」生成；ICP 备案号显示在页脚并链接到工信部备案系统。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">导航菜单</h3>
-        <div class="nav-editor">
-          <div v-for="(item, i) in navItems" :key="i" class="nav-row">
-            <div class="nav-group">
-              <SelectMenu v-model="item.group" block :options="NAV_GROUP_OPTIONS" />
-            </div>
-            <input
-              v-model="item.label"
-              class="inp nav-label"
-              placeholder="菜单名称"
-              maxlength="24"
-              aria-label="菜单名称"
-            />
-            <input
-              v-model="item.url"
-              class="inp nav-url"
-              placeholder="/about/ 或 https://…"
-              maxlength="300"
-              aria-label="菜单链接"
-            />
-            <label class="nav-newtab">
-              <input v-model="item.newTab" type="checkbox" class="adm-cb" />
-              新窗口
-            </label>
-            <div class="nav-ops">
-              <button
-                class="nav-op"
-                type="button"
-                title="上移"
-                :disabled="i === 0"
-                @click="moveNavItem(i, -1)"
-              >
-                <ArrowUp class="size-4" />
-              </button>
-              <button
-                class="nav-op"
-                type="button"
-                title="下移"
-                :disabled="i === navItems.length - 1"
-                @click="moveNavItem(i, 1)"
-              >
-                <ArrowDown class="size-4" />
-              </button>
-              <button class="nav-op danger" type="button" title="删除" @click="removeNavItem(i)">
-                <Trash2 class="size-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-        <div class="mt-3 flex flex-wrap items-center gap-2">
-          <button class="btn btn-sm" type="button" @click="addNavItem">
-            <Plus class="size-4" />添加菜单项
-          </button>
-          <button class="btn btn-sm btn-ghost" type="button" @click="resetNav">
-            <RotateCcw class="size-4" />恢复默认
+      <div class="st-tabs-wrap">
+        <div ref="tabListEl" class="st-tabs" role="tablist" aria-label="站点设置分组">
+          <button
+            v-for="(tab, i) in TABS"
+            :key="tab.id"
+            :id="`st-tab-${tab.id}`"
+            :data-tab="tab.id"
+            class="st-tab"
+            :class="{ 'is-active': activeTab === tab.id }"
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === tab.id"
+            :aria-controls="`st-panel-${tab.id}`"
+            :tabindex="activeTab === tab.id ? 0 : -1"
+            @click="selectTab(tab.id)"
+            @keydown="onTabKeydown($event, i)"
+          >
+            <span>{{ tab.label }}</span>
+            <i v-if="dirtyTabs[tab.id]" class="st-tab-dot" aria-label="有未保存修改"></i>
           </button>
         </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          主菜单显示在导航栏，更多菜单收进「更多」下拉；最多 30 项。链接支持站内路径（如 /about/）、完整
-          http(s) 地址以及 mailto/tel，勾选「新窗口」后外链在新标签页打开。调整后点击右上角保存，前台导航立即更新。
-          酒馆入口固定在顶部导航的 ✨ 图标，不在菜单中配置。
-        </p>
-      </section>
+      </div>
 
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">酒馆</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in TAVERN_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
-          </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          填自托管 SillyTavern 的地址并保存后，顶部导航的 ✨ 图标会进入酒馆，<code>/tavern/</code> 用 iframe
-          嵌入该地址；留空则不显示该入口，直接访问只显示未配置提示。支持 http(s)，建议使用 HTTPS（HTTPS
-          站点嵌入 http 地址会被浏览器拦截）；保存后无需重新构建，刷新页面即可生效。酒馆反代需允许本站作为父页面
-          （不要返回 <code>X-Frame-Options: DENY/SAMEORIGIN</code>，并让 CSP frame-ancestors 包含本站域名）。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">首页文案</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in HERO_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
-          </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          只在首页大横幅显示；标题、副标题、按钮文案全部留空时不渲染任何额外节点，保持原有头图效果。
-          按钮必须同时填写文案和合法链接才会显示，链接支持站内路径或 http(s) 地址。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">首页轮播图</h3>
-        <div class="field">
-          <label>图片地址，一行一个</label>
-          <textarea
-            v-model="coverText"
-            class="ta !min-h-[180px]"
-            placeholder="https://example.com/banner-1.jpg&#10;https://example.com/banner-2.jpg"
-          ></textarea>
-        </div>
-        <div class="field max-w-[240px]">
-          <label>轮播间隔（秒）</label>
-          <input
-            v-model="form.hero_carousel_seconds"
-            class="inp"
-            placeholder="6.5（2–60）"
-            maxlength="4"
-          />
-        </div>
-        <p class="mt-2 text-[12px] leading-relaxed text-faint">
-          留空则用默认的渐变底；多于一张时轮播，间隔默认 6.5 秒，可在上方调整（范围 2–60 秒）。
-          图片建议 16:9 或更宽的横图。
-        </p>
-
-        <div v-if="coverPreview.length" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <img
-            v-for="(u, i) in coverPreview"
-            :key="i"
-            :src="assetDisplayUrl(u)"
-            alt=""
-            referrerpolicy="no-referrer"
-            class="aspect-video w-full rounded-md border border-line object-cover"
-          />
-        </div>
-
-        <div class="mt-5 border-t border-line pt-4">
-          <div class="field">
-            <label>从 GitHub 清单同步（会覆盖上面的地址）</label>
-            <div class="flex flex-col gap-2 sm:flex-row">
+      <!-- 基本设置 -->
+      <div
+        v-if="activeTab === 'basic'"
+        id="st-panel-basic"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-basic"
+        tabindex="0"
+      >
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">站点基础</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="f in BASIC_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
               <input
-                v-model="listUrl"
-                class="inp flex-1"
-                placeholder="https://raw.githubusercontent.com/…/list.json"
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
               />
-              <button class="btn btn-sm shrink-0" :disabled="syncing" @click="syncList">
-                <Loader2 v-if="syncing" class="size-4 animate-spin" />
-                <RefreshCw v-else class="size-4" />
-                同步清单
-              </button>
             </div>
           </div>
-          <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            清单支持纯数组、<code>{images:[...]}</code>、按分类分组三种格式。同步后首页随机图
-            <code>/api/random-cover</code> 也从这份清单里挑，加图只改 GitHub 仓库、不用重新部署。
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            站点名用于导航栏、页脚、浏览器标题兜底；Logo 显示在导航栏，Favicon 留空用默认图标，两者都支持完整
+            http(s) 地址或站内根路径。
           </p>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">外观</h3>
-        <div class="kv">
-          <span>看板娘</span>
-          <button class="sw" :class="{ on: live2d }" @click="live2d = !live2d"><i></i></button>
-        </div>
-        <p class="mt-2 text-[12px] leading-relaxed text-faint">
-          关掉后前台不再加载 Live2D 的运行时脚本和模型，手机端默认隐藏并可按需展开。运行时已内置于仓库
-          <code>public/live2d/</code> 并自动走 CDN，无需再配置脚本目录；旧的脚本目录配置会被自动忽略。
-        </p>
-
-        <div v-if="live2d" class="field mt-4">
-          <label>看板娘模型，一行一个 model3.json 地址</label>
-          <textarea
-            v-model="modelText"
-            class="ta !min-h-[110px]"
-            placeholder="/deco/Whale/whale.model3.json"
-          ></textarea>
-          <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            留空默认加载内置 Whale（小鲸鱼）与 DeepSeek（大肥鱼），Whale 排在首位；只填旧默认 DeepSeek 单行
-            （<code>/deco/DeepSeek/大肥鱼.model3.json</code>）或 Whale 单行会自动归一为 Whale 优先的双内置角色，自定义多模型配置保持填写顺序不变。支持站内根路径或完整
-            http(s) 地址，填多个时点模型旁的换角色按钮可以轮流切换。仓库 <code>public/</code> 下的模型（含不进入构建产物的
-            <code>public/deco/Whale</code>、<code>public/deco/DeepSeek</code>）会自动映射到当前构建固定 commit 的 CDN，旧版看板娘模型地址会被自动过滤。
+      <!-- 个人资料 -->
+      <div
+        v-if="activeTab === 'profile'"
+        id="st-panel-profile"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-profile"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">个人资料</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="f in PROFILE_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                maxlength="300"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            显示在侧栏个人卡和关于页；头像地址留空用默认头像，「头像点击跳转」支持站内路径或完整链接。
           </p>
-          <div v-if="modelPreview.length" class="mt-2 flex flex-wrap gap-1.5">
-            <span v-for="(u, i) in modelPreview" :key="i" class="chip" :title="u">
-              {{ u.replace(/^https?:\/\//, '').slice(0, 42) }}
-            </span>
-            <span v-if="modelHint" class="chip">{{ modelHint }}</span>
+        </section>
+
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">社交链接</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="f in SOCIALS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                maxlength="300"
+              />
+            </div>
           </div>
-        </div>
-      </section>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            留空的那个图标不会显示在个人卡上；GitHub 链接同时用于页脚的 GitHub 入口。
+          </p>
+        </section>
 
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">装饰插画</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in DECOS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" maxlength="500" />
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">在线状态</h3>
+          <div class="kv">
+            <span>显示状态徽章</span>
+            <button
+              class="sw"
+              :class="{ on: statusOn }"
+              type="button"
+              role="switch"
+              :aria-checked="statusOn"
+              @click="statusOn = !statusOn"
+            >
+              <i></i>
+            </button>
           </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          三格留空就完全不渲染，不会给你留空框。头图立绘建议竖构图、透明底，最高显示 200px；
-          背景插画贴在视口右下角、压在内容层下面，属于背景的一部分，不可点击也不会动，
-          建议透明底 PNG、宽 280px 以内，窄于 820px 不显示；页脚剪影用透明底 PNG，最高 64px。
-        </p>
-        <div class="mt-3 flex flex-wrap gap-3">
-          <img
-            v-for="f in DECOS"
-            :key="f.key + '-pv'"
-            v-show="hasAsset(form[f.key])"
-            :src="assetDisplayUrl(form[f.key])"
-            :alt="f.label"
-            referrerpolicy="no-referrer"
-            class="h-16 rounded-md border border-line bg-surface-2 object-contain"
-          />
-        </div>
-      </section>
+          <template v-if="statusOn">
+            <div class="field mt-4">
+              <label>当前状态</label>
+              <SelectMenu v-model="statusCur" block :options="STATUS_OPTIONS" />
+            </div>
+            <div class="field">
+              <label>{{ curStatus.n }}的文案</label>
+              <input
+                v-model="form[curStatus.key]"
+                class="inp"
+                :placeholder="curStatus.n"
+                maxlength="10"
+              />
+            </div>
+          </template>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            徽章显示在侧栏昵称右侧，鼠标悬停能看到文案；每种状态的文案都随配置保存，登录后台后在侧栏直接点徽章也能切换。
+          </p>
+        </section>
 
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">默认外观</h3>
-        <div class="kv">
-          <span>默认暗色模式</span>
-          <button class="sw" :class="{ on: defaultDark }" @click="defaultDark = !defaultDark"><i></i></button>
-        </div>
-        <div class="field mt-4">
-          <label>默认主题色相</label>
-          <input v-model="form.default_hue" class="inp" placeholder="345（0–360，留空用 345）" maxlength="4" />
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          仅影响没有本地外观偏好的首次访问，已有访客自己保存的主题色和亮暗模式不会被覆盖。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">博客与评论</h3>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div v-for="f in BLOG_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">一言</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="f in HITOKOTO" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                maxlength="300"
+              />
+            </div>
           </div>
-        </div>
-        <div class="kv mt-4">
-          <span>开启评论</span>
-          <button class="sw" :class="{ on: commentsOn }" @click="commentsOn = !commentsOn"><i></i></button>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          关闭评论后前台隐藏评论区，评论接口也会拒绝新评论；字数限制前后端同时生效。
-        </p>
-      </section>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            接口不通或超时就用「获取失败文案」顶上，侧栏不会出现空白块。
+          </p>
+        </section>
+      </div>
 
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">RSS</h3>
-        <div class="kv">
-          <span>开启 RSS 订阅</span>
-          <button class="sw" :class="{ on: rssOn }" @click="rssOn = !rssOn"><i></i></button>
-        </div>
-        <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div v-for="f in RSS_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <input v-model="form[f.key]" class="inp" :placeholder="f.placeholder" :maxlength="f.maxlength" />
+      <!-- 导航与页脚 -->
+      <div
+        v-if="activeTab === 'nav'"
+        id="st-panel-nav"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-nav"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">导航菜单</h3>
+          <div class="nav-editor">
+            <div v-for="(item, i) in navItems" :key="i" class="nav-row">
+              <div class="nav-group">
+                <SelectMenu v-model="item.group" block :options="NAV_GROUP_OPTIONS" />
+              </div>
+              <input
+                v-model="item.label"
+                class="inp nav-label"
+                placeholder="菜单名称"
+                maxlength="24"
+                aria-label="菜单名称"
+              />
+              <input
+                v-model="item.url"
+                class="inp nav-url"
+                placeholder="/about/ 或 https://…"
+                maxlength="300"
+                aria-label="菜单链接"
+              />
+              <label class="nav-newtab">
+                <input v-model="item.newTab" type="checkbox" class="adm-cb" />
+                新窗口
+              </label>
+              <div class="nav-ops">
+                <button
+                  class="nav-op"
+                  type="button"
+                  title="上移"
+                  :disabled="i === 0"
+                  @click="moveNavItem(i, -1)"
+                >
+                  <ArrowUp class="size-4" />
+                </button>
+                <button
+                  class="nav-op"
+                  type="button"
+                  title="下移"
+                  :disabled="i === navItems.length - 1"
+                  @click="moveNavItem(i, 1)"
+                >
+                  <ArrowDown class="size-4" />
+                </button>
+                <button class="nav-op danger" type="button" title="删除" @click="removeNavItem(i)">
+                  <Trash2 class="size-4" />
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          /rss.xml 输出最新已发布文章；关闭开关或篇数填 0 时返回 404，默认输出 50 篇。
-        </p>
-      </section>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button class="btn btn-sm" type="button" @click="addNavItem">
+              <Plus class="size-4" />添加菜单项
+            </button>
+            <button class="btn btn-sm btn-ghost" type="button" @click="resetNav">
+              <RotateCcw class="size-4" />恢复默认
+            </button>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            主菜单显示在导航栏，更多菜单收进「更多」下拉；最多 30 项。链接支持站内路径（如
+            /about/）、完整 http(s) 地址以及 mailto/tel，勾选「新窗口」后外链在新标签页打开。调整后点击保存，前台导航立即更新。
+            酒馆入口固定在顶部导航的 ✨ 图标，不在菜单中配置。
+          </p>
+        </section>
 
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">统计代码</h3>
-        <div class="kv">
-          <span>在前台注入统计代码</span>
-          <button class="sw" :class="{ on: analyticsOn }" @click="analyticsOn = !analyticsOn"><i></i></button>
-        </div>
-        <div class="mt-4 grid grid-cols-1 gap-4">
-          <div v-for="f in ANALYTICS_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">页脚</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="f in FOOTER_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            版权文案留空时自动按「© 建站年份–当前年 站点名」生成；ICP 备案号显示在页脚并链接到工信部备案系统。
+          </p>
+        </section>
+      </div>
+
+      <!-- 首页设置 -->
+      <div
+        v-if="activeTab === 'home'"
+        id="st-panel-home"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-home"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">首页文案</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="f in HERO_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            只在首页大横幅显示；标题、副标题、按钮文案全部留空时不渲染任何额外节点，保持原有头图效果。
+            按钮必须同时填写文案和合法链接才会显示，链接支持站内路径或 http(s) 地址。
+          </p>
+        </section>
+
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">首页轮播图</h3>
+          <div class="field">
+            <label>图片地址，一行一个</label>
             <textarea
-              v-model="form[f.key]"
-              class="ta !min-h-[120px] font-mono text-[12.5px]"
-              :placeholder="f.placeholder"
-              maxlength="20000"
+              v-model="coverText"
+              class="ta !min-h-[180px]"
+              placeholder="https://example.com/banner-1.jpg&#10;https://example.com/banner-2.jpg"
             ></textarea>
-            <p class="mt-1 text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
           </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          仅在开关开启且访问前台页面时注入；后台页面、酒馆工作区和关闭开关时都不会输出。保存后最迟一分钟生效，
-          可点底部「一键清理缓存」加速。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">自定义 CSS / JS</h3>
-        <div class="kv">
-          <span>在前台注入自定义样式和脚本</span>
-          <button class="sw" :class="{ on: customCodeOn }" @click="customCodeOn = !customCodeOn"><i></i></button>
-        </div>
-        <div class="mt-4 grid grid-cols-1 gap-4">
-          <div v-for="f in CUSTOM_FIELDS" :key="f.key" class="field !mb-0">
-            <label>{{ f.label }}</label>
-            <textarea
-              v-model="form[f.key]"
-              class="ta !min-h-[120px] font-mono text-[12.5px]"
-              :placeholder="f.placeholder"
-              maxlength="20000"
-            ></textarea>
-            <p class="mt-1 text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
-          </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          与统计代码独立开关；只在开关开启且访问前台页面时注入，后台页面不会加载。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">维护模式</h3>
-        <div class="kv">
-          <span>开启维护模式</span>
-          <button class="sw" :class="{ on: maintenanceOn }" @click="maintenanceOn = !maintenanceOn"><i></i></button>
-        </div>
-        <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div v-for="f in MAINT_FIELDS" :key="f.key" class="field !mb-0" :class="{ 'md:col-span-2': f.key === 'maintenance_message' }">
-            <label>{{ f.label }}</label>
-            <textarea
-              v-if="f.key === 'maintenance_message'"
-              v-model="form[f.key]"
-              class="ta !min-h-[92px]"
-              :placeholder="f.placeholder"
-              :maxlength="f.maxlength"
-            ></textarea>
+          <div class="field max-w-[240px]">
+            <label>轮播间隔（秒）</label>
             <input
-              v-else
-              v-model="form[f.key]"
+              v-model="form.hero_carousel_seconds"
               class="inp"
-              :placeholder="f.placeholder"
-              :maxlength="f.maxlength"
+              placeholder="6.5（2–60）"
+              maxlength="4"
             />
           </div>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          开启后非管理员访问前台会看到维护提示页（HTTP 503），前台接口返回维护提示；后台
-          <code>/admin/</code>、登录接口和已登录管理员不受限。关闭并保存后恢复。
-        </p>
-      </section>
+          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+            留空则用默认的渐变底；多于一张时轮播，间隔默认 6.5 秒，可在上方调整（范围 2–60 秒）。
+            图片建议 16:9 或更宽的横图。
+          </p>
 
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">播放去广告</h3>
-        <p class="mb-3 text-[12.5px] leading-relaxed text-faint">
-          内置规则已经在用：丢掉地址含广告关键字（sponsor、/ad/、/ads/、advert、advertisement、/adjump、redtraffic）的分段，
-          并跳过 #EXT-X-DISCONTINUITY。填了这里就以你的代码为准，内置规则不再介入。
-        </p>
+          <div v-if="coverPreview.length" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <img
+              v-for="(u, i) in coverPreview"
+              :key="i"
+              :src="assetDisplayUrl(u)"
+              alt=""
+              referrerpolicy="no-referrer"
+              class="aspect-video w-full rounded-md border border-line object-cover"
+            />
+          </div>
 
-        <div class="field">
-          <label>自定义规则（可选）</label>
-          <textarea
-            v-model="adFilterCode"
-            class="ta !min-h-[130px] font-mono text-[12.5px]"
-            placeholder="function run(m3u8) {
+          <div class="mt-5 border-t border-line pt-4">
+            <div class="field">
+              <label>从 GitHub 清单同步（会覆盖上面的地址）</label>
+              <div class="flex flex-col gap-2 sm:flex-row">
+                <input
+                  v-model="listUrl"
+                  class="inp flex-1"
+                  placeholder="https://raw.githubusercontent.com/…/list.json"
+                />
+                <button class="btn btn-sm shrink-0" type="button" :disabled="syncing" @click="syncList">
+                  <Loader2 v-if="syncing" class="size-4 animate-spin" />
+                  <RefreshCw v-else class="size-4" />
+                  同步清单
+                </button>
+              </div>
+            </div>
+            <p class="mt-2 text-[12px] leading-relaxed text-faint">
+              清单支持纯数组、<code>{images:[...]}</code>、按分类分组三种格式。同步后首页随机图
+              <code>/api/random-cover</code> 也从这份清单里挑，加图只改 GitHub 仓库、不用重新部署。
+            </p>
+          </div>
+        </section>
+      </div>
+
+      <!-- 外观设置 -->
+      <div
+        v-if="activeTab === 'appearance'"
+        id="st-panel-appearance"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-appearance"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">看板娘</h3>
+          <div class="kv">
+            <span>看板娘</span>
+            <button
+              class="sw"
+              :class="{ on: live2d }"
+              type="button"
+              role="switch"
+              :aria-checked="live2d"
+              @click="live2d = !live2d"
+            >
+              <i></i>
+            </button>
+          </div>
+          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+            关掉后前台不再加载 Live2D 的运行时脚本和模型，手机端默认隐藏并可按需展开；后台页面始终不显示看板娘。运行时已内置于仓库
+            <code>public/live2d/</code>，无需配置脚本目录；旧的脚本目录配置会被自动忽略。
+          </p>
+
+          <div v-if="live2d" class="field mt-4">
+            <label>看板娘模型，一行一个 model3.json 地址</label>
+            <textarea
+              v-model="modelText"
+              class="ta !min-h-[110px]"
+              placeholder="/deco/Whale/whale.model3.json"
+            ></textarea>
+            <p class="mt-2 text-[12px] leading-relaxed text-faint">
+              留空默认加载内置 Whale（小鲸鱼）与 DeepSeek（大肥鱼），Whale 排在首位；只填旧默认 DeepSeek 单行
+              （<code>/deco/DeepSeek/大肥鱼.model3.json</code>）或 Whale
+              单行会自动归一为 Whale 优先的双内置角色，自定义多模型配置保持填写顺序不变。支持站内根路径或完整
+              http(s) 地址，填多个时点模型旁的换角色按钮可以轮流切换。仓库 <code>public/</code>
+              下的模型会自动映射到「集成与代理」里配置的资源 CDN 基址，未配置时走站内路径；旧版看板娘模型地址会被自动过滤。
+            </p>
+            <div v-if="modelPreview.length" class="mt-2 flex flex-wrap gap-1.5">
+              <span v-for="(u, i) in modelPreview" :key="i" class="chip" :title="u">
+                {{ u.replace(/^https?:\/\//, '').slice(0, 42) }}
+              </span>
+              <span v-if="modelHint" class="chip">{{ modelHint }}</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">装饰插画</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="f in DECOS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                maxlength="500"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            三格留空就完全不渲染，不会给你留空框。头图立绘建议竖构图、透明底，最高显示 200px；
+            背景插画贴在视口右下角、压在内容层下面，属于背景的一部分，不可点击也不会动，
+            建议透明底 PNG、宽 280px 以内，窄于 820px 不显示；页脚剪影用透明底 PNG，最高 64px。
+          </p>
+          <div class="mt-3 flex flex-wrap gap-3">
+            <img
+              v-for="f in DECOS"
+              :key="f.key + '-pv'"
+              v-show="hasAsset(form[f.key])"
+              :src="assetDisplayUrl(form[f.key])"
+              :alt="f.label"
+              referrerpolicy="no-referrer"
+              class="h-16 rounded-md border border-line bg-surface-2 object-contain"
+            />
+          </div>
+        </section>
+
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">默认外观</h3>
+          <div class="kv">
+            <span>默认暗色模式</span>
+            <button
+              class="sw"
+              :class="{ on: defaultDark }"
+              type="button"
+              role="switch"
+              :aria-checked="defaultDark"
+              @click="defaultDark = !defaultDark"
+            >
+              <i></i>
+            </button>
+          </div>
+          <div class="field mt-4">
+            <label for="st-default_hue">默认主题色相</label>
+            <input id="st-default_hue" v-model="form.default_hue" class="inp" placeholder="345（0–360，留空用 345）" maxlength="4" />
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            仅影响没有本地外观偏好的首次访问，已有访客自己保存的主题色和亮暗模式不会被覆盖。
+          </p>
+        </section>
+      </div>
+
+      <!-- SEO 与验证 -->
+      <div
+        v-if="activeTab === 'seo'"
+        id="st-panel-seo"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-seo"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">SEO</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div v-for="f in SEO_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            站点地址用于 canonical、robots.txt 和 sitemap.xml；留空时不输出 canonical，robots/sitemap
+            使用当前请求域名兜底。站点 Logo 和 Favicon 在「基本设置」中配置。
+          </p>
+        </section>
+
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">站点验证</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div v-for="f in VERIFY_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            留空不输出；填写后会在前台页面 <code>&lt;head&gt;</code> 输出对应的验证 meta，后台页面不输出。
+          </p>
+        </section>
+      </div>
+
+      <!-- 内容与评论 -->
+      <div
+        v-if="activeTab === 'content'"
+        id="st-panel-content"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-content"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">博客与评论</h3>
+          <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div v-for="f in BLOG_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              />
+            </div>
+          </div>
+          <div class="kv mt-4">
+            <span>开启评论</span>
+            <button
+              class="sw"
+              :class="{ on: commentsOn }"
+              type="button"
+              role="switch"
+              :aria-checked="commentsOn"
+              @click="commentsOn = !commentsOn"
+            >
+              <i></i>
+            </button>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            关闭评论后前台隐藏评论区，评论接口也会拒绝新评论；字数限制前后端同时生效。
+          </p>
+        </section>
+
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">RSS</h3>
+          <div class="kv">
+            <span>开启 RSS 订阅</span>
+            <button
+              class="sw"
+              :class="{ on: rssOn }"
+              type="button"
+              role="switch"
+              :aria-checked="rssOn"
+              @click="rssOn = !rssOn"
+            >
+              <i></i>
+            </button>
+          </div>
+          <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div v-for="f in RSS_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            /rss.xml 输出最新已发布文章；关闭开关或篇数填 0 时返回 404，默认输出 50 篇。
+          </p>
+        </section>
+      </div>
+
+      <!-- 代码注入 -->
+      <div
+        v-if="activeTab === 'code'"
+        id="st-panel-code"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-code"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">统计代码</h3>
+          <div class="kv">
+            <span>在前台注入统计代码</span>
+            <button
+              class="sw"
+              :class="{ on: analyticsOn }"
+              type="button"
+              role="switch"
+              :aria-checked="analyticsOn"
+              @click="analyticsOn = !analyticsOn"
+            >
+              <i></i>
+            </button>
+          </div>
+          <div class="mt-4 grid grid-cols-1 gap-4">
+            <div v-for="f in ANALYTICS_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <textarea
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="ta !min-h-[120px] font-mono text-[12.5px]"
+                :placeholder="f.placeholder"
+                maxlength="20000"
+              ></textarea>
+              <p class="mt-1 text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            仅在开关开启且访问前台页面时注入；后台页面、酒馆工作区和关闭开关时都不会输出。保存后最迟一分钟生效，
+            可到「维护与缓存」一键清理缓存加速。
+          </p>
+        </section>
+
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">自定义 CSS / JS</h3>
+          <div class="kv">
+            <span>在前台注入自定义样式和脚本</span>
+            <button
+              class="sw"
+              :class="{ on: customCodeOn }"
+              type="button"
+              role="switch"
+              :aria-checked="customCodeOn"
+              @click="customCodeOn = !customCodeOn"
+            >
+              <i></i>
+            </button>
+          </div>
+          <div class="mt-4 grid grid-cols-1 gap-4">
+            <div v-for="f in CUSTOM_FIELDS" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <textarea
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="ta !min-h-[120px] font-mono text-[12.5px]"
+                :placeholder="f.placeholder"
+                maxlength="20000"
+              ></textarea>
+              <p class="mt-1 text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            与统计代码独立开关；只在开关开启且访问前台页面时注入，后台页面不会加载。
+          </p>
+        </section>
+
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">播放去广告</h3>
+          <p class="mb-3 text-[12.5px] leading-relaxed text-faint">
+            内置规则已经在用：丢掉地址含广告关键字（sponsor、/ad/、/ads/、advert、advertisement、/adjump、redtraffic）的分段，
+            并跳过 #EXT-X-DISCONTINUITY。填了这里就以你的代码为准，内置规则不再介入。
+          </p>
+
+          <div class="field">
+            <label :for="'st-ad-filter-code'">自定义规则（可选）</label>
+            <textarea
+              id="st-ad-filter-code"
+              v-model="adFilterCode"
+              class="ta !min-h-[130px] font-mono text-[12.5px]"
+              placeholder="function run(m3u8) {
   return m3u8.split('\n').filter(function (l) {
     return !/xxx\.ts/.test(l)
   }).join('\n')
 }"
-          ></textarea>
-          <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            要定义 <code>function run(m3u8)</code>，返回处理后的播放列表字符串。留空、执行报错、或者返回值不像播放列表，
-            都会自动退回内置规则，不会把流清空。
-          </p>
-          <p class="mt-1 text-[12px] leading-relaxed text-faint">
-            这段代码会随站点配置下发给每个访客，控制在几 KB 内；改完最迟一分钟生效。
-          </p>
-        </div>
-      </section>
+            ></textarea>
+            <p class="mt-2 text-[12px] leading-relaxed text-faint">
+              要定义 <code>function run(m3u8)</code>，返回处理后的播放列表字符串。留空、执行报错、或者返回值不像播放列表，
+              都会自动退回内置规则，不会把流清空。
+            </p>
+            <p class="mt-1 text-[12px] leading-relaxed text-faint">
+              这段代码会随站点配置下发给每个访客，控制在几 KB 内；改完最迟一分钟生效。
+            </p>
+          </div>
+        </section>
+      </div>
 
-      <section class="card p-5">
-        <h3 class="h-sec mb-4">缓存维护</h3>
-        <p class="text-[12.5px] leading-relaxed text-faint">
-          清空服务端 KV 缓存：站点配置、文章元信息、漫画/小说源清单、代理规则、播放地址解析、
-          首页/豆瓣/搜索缓存等。清完后下一次请求会重新从数据库读取最新配置。
-        </p>
-        <div class="mt-4 flex flex-wrap items-center gap-2">
-          <button class="btn btn-sm btn-ghost" type="button" :disabled="clearing" @click="clearCache">
-            <Loader2 v-if="clearing" class="size-4 animate-spin" />
-            <Eraser v-else class="size-4" />
-            一键清理缓存
-          </button>
-        </div>
-      </section>
+      <!-- 集成与代理 -->
+      <div
+        v-if="activeTab === 'integrations'"
+        id="st-panel-integrations"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-integrations"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">酒馆</h3>
+          <div class="field">
+            <label for="st-tavern_url">酒馆地址</label>
+            <input
+              id="st-tavern_url"
+              v-model="form.tavern_url"
+              class="inp"
+              :placeholder="INTEGRATION_FIELDS[0].placeholder"
+              :maxlength="INTEGRATION_FIELDS[0].maxlength"
+            />
+          </div>
+          <p class="text-[12px] leading-relaxed text-faint">
+            填自托管 SillyTavern 的地址并保存后，顶部导航的 ✨ 图标会进入酒馆，<code>/tavern/</code> 用 iframe
+            嵌入该地址；留空则不显示该入口，直接访问只显示未配置提示。支持 http(s)，建议使用 HTTPS（HTTPS
+            站点嵌入 http 地址会被浏览器拦截）；保存后无需重新构建，刷新页面即可生效。酒馆反代需允许本站作为父页面
+            （不要返回 <code>X-Frame-Options: DENY/SAMEORIGIN</code>，并让 CSP frame-ancestors 包含本站域名）。
+          </p>
+        </section>
+
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">代理与资源 CDN</h3>
+          <div class="grid grid-cols-1 gap-4">
+            <div v-for="f in INTEGRATION_FIELDS.slice(1)" :key="f.key" class="field !mb-0">
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <input
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              />
+              <p class="mt-1 text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            以上均可不填：图片代理留空直连原图，Bangumi 接口留空直连官方接口，资源 CDN
+            留空走站内路径。保存后刷新页面生效，无需重新构建。
+          </p>
+        </section>
+      </div>
+
+      <!-- 维护与缓存 -->
+      <div
+        v-if="activeTab === 'maintenance'"
+        id="st-panel-maintenance"
+        class="st-panel"
+        role="tabpanel"
+        aria-labelledby="st-tab-maintenance"
+        tabindex="0"
+      >
+        <section class="card mb-4 p-5">
+          <h3 class="h-sec mb-4">维护模式</h3>
+          <div class="kv">
+            <span>开启维护模式</span>
+            <button
+              class="sw"
+              :class="{ on: maintenanceOn }"
+              type="button"
+              role="switch"
+              :aria-checked="maintenanceOn"
+              @click="maintenanceOn = !maintenanceOn"
+            >
+              <i></i>
+            </button>
+          </div>
+          <div class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div
+              v-for="f in MAINT_FIELDS"
+              :key="f.key"
+              class="field !mb-0"
+              :class="{ 'md:col-span-2': f.key === 'maintenance_message' }"
+            >
+              <label :for="`st-${f.key}`">{{ f.label }}</label>
+              <textarea
+                v-if="f.key === 'maintenance_message'"
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="ta !min-h-[92px]"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              ></textarea>
+              <input
+                v-else
+                :id="`st-${f.key}`"
+                v-model="form[f.key]"
+                class="inp"
+                :placeholder="f.placeholder"
+                :maxlength="f.maxlength"
+              />
+            </div>
+          </div>
+          <p class="mt-3 text-[12px] leading-relaxed text-faint">
+            开启后非管理员访问前台会看到维护提示页（HTTP 503），前台接口返回维护提示；后台
+            <code>/admin/</code>、登录接口和已登录管理员不受限。关闭并保存后恢复。
+          </p>
+        </section>
+
+        <section class="card p-5">
+          <h3 class="h-sec mb-4">缓存维护</h3>
+          <p class="text-[12.5px] leading-relaxed text-faint">
+            清空服务端 KV 缓存：站点配置、文章元信息、漫画/小说源清单、代理规则、播放地址解析、
+            首页/豆瓣/搜索缓存等。清完后下一次请求会重新从数据库读取最新配置。
+          </p>
+          <div class="mt-4 flex flex-wrap items-center gap-2">
+            <button class="btn btn-sm btn-ghost" type="button" :disabled="clearing" @click="clearCache">
+              <Loader2 v-if="clearing" class="size-4 animate-spin" />
+              <Eraser v-else class="size-4" />
+              一键清理缓存
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <div class="st-savebar">
+        <span class="st-status" :class="{ dirty: dirtyCount > 0 }">{{ saveHint }}</span>
+        <button class="btn btn-sm" type="button" :disabled="saving" data-testid="settings-save-bottom" @click="save">
+          <Loader2 v-if="saving" class="size-4 animate-spin" />
+          <Save v-else class="size-4" />
+          保存设置
+        </button>
+      </div>
     </template>
   </div>
 </template>
 
 <style scoped>
+.st-tabs-wrap {
+  position: sticky;
+  top: 56px;
+  z-index: 5;
+  margin: 0 -2px 16px;
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in oklch, var(--color-page) 92%, transparent);
+  backdrop-filter: blur(10px);
+}
+.st-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px;
+}
+.st-tabs::-webkit-scrollbar {
+  display: none;
+}
+.st-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--color-text-muted);
+  background: transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+.st-tab:hover {
+  color: var(--color-text);
+  background: color-mix(in oklch, var(--color-surface) 70%, transparent);
+}
+.st-tab.is-active {
+  border-color: var(--color-border);
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: var(--sh-1);
+}
+.st-tab:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.st-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-primary) 20%, transparent);
+}
+.st-panel {
+  min-width: 0;
+}
+.st-panel:focus-visible {
+  outline: none;
+}
+.st-status {
+  font-size: 12.5px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+.st-status.dirty {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+.st-savebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+}
+
 .nav-editor {
   display: flex;
   flex-direction: column;
@@ -995,7 +1587,21 @@ onMounted(load)
   opacity: 0.4;
   cursor: not-allowed;
 }
+
 @media (max-width: 760px) {
+  .st-tabs-wrap {
+    top: 56px;
+    margin-inline: -6px;
+    padding-inline: 6px;
+  }
+  .st-tab {
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  .adm-tools .st-status {
+    display: none;
+  }
   .nav-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     padding: 10px;

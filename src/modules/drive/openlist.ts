@@ -22,7 +22,7 @@ export interface DriveFile {
 }
 
 /**
- * 地址、令牌、账号密码都能从后台配（存 site_config），环境变量优先。
+ * 地址、令牌、账号密码都能从后台配（存 site_config），后台配置优先、环境变量兜底。
  * 只填了账号密码时先登录换 token，结果缓存 10 分钟——OpenList 重启会作废 token，
  * 缓存太久会一直报未授权。
  * 失败不抛异常：调用点都在 try 外面，抛出去会变成裸 500。
@@ -33,10 +33,10 @@ export async function resolveConfig(env: Bindings, db: D1Database): Promise<Open
     .all<{ key: string; value: string }>()
   const m = new Map((results ?? []).map((r) => [r.key, (r.value ?? '').trim()]))
 
-  const url = ((env.OPENLIST_URL ?? '').trim() || m.get('openlist_url') || '').replace(/\/+$/, '')
+  const url = (m.get('openlist_url') || (env.OPENLIST_URL ?? '').trim()).replace(/\/+$/, '')
   if (!url) return { cfg: null, error: '还没有填 OpenList 地址' }
 
-  const token = (env.OPENLIST_TOKEN ?? '').trim() || m.get('openlist_token') || ''
+  const token = m.get('openlist_token') || (env.OPENLIST_TOKEN ?? '').trim()
   if (token) return { cfg: { url, token }, error: '' }
 
   const user = m.get('openlist_user') || ''

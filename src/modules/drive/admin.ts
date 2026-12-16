@@ -22,13 +22,18 @@ export function adminRoutes() {
       .all<{ key: string; value: string }>()
     const m = new Map((results ?? []).map((r) => [r.key, (r.value ?? '').trim()]))
 
+    const dbUrl = m.get('openlist_url') || ''
+    const dbToken = m.get('openlist_token') || ''
+    const envUrl = (c.env.OPENLIST_URL ?? '').trim()
+    const envToken = (c.env.OPENLIST_TOKEN ?? '').trim()
+
     return c.json({
-      url: (c.env.OPENLIST_URL ?? '').trim() || m.get('openlist_url') || '',
+      url: dbUrl || envUrl,
       user: m.get('openlist_user') || '',
-      tokenConfigured: !!(c.env.OPENLIST_TOKEN || m.get('openlist_token')),
+      tokenConfigured: !!(dbToken || envToken),
       passConfigured: !!m.get('openlist_pass'),
-      urlFromEnv: !!c.env.OPENLIST_URL,
-      tokenFromEnv: !!c.env.OPENLIST_TOKEN,
+      urlFromEnv: !dbUrl && !!envUrl,
+      tokenFromEnv: !dbToken && !!envToken,
     })
   })
 

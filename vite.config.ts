@@ -1,16 +1,10 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { execSync } from 'node:child_process'
 import { readdirSync, rmSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
-import {
-  DEFAULT_ASSET_CDN_BASE,
-  mapRepoPublicAssetUrl,
-  normalizeAssetCdnBase,
-  pinAssetCdnBase,
-} from './web/src/lib/publicAssetCdn'
 
 /**
  * `public/deco/DeepSeek`、`public/deco/Whale` 的模型资源体积较大，留在仓库里方便本地调试，
@@ -35,12 +29,10 @@ function excludeHeavyDeco(): Plugin {
 }
 
 /**
- * 解析仓库当前版本 ref：优先显式 VITE_ASSET_CDN_REF，其次 Workers Builds / Pages / CI
- * 注入的 commit，最后本地 git HEAD；没有 git 也不在 CI 时退回 main。
+ * 解析当前构建版本 rev：优先 Workers Builds / Pages / CI 注入的 commit，
+ * 其次本地 git HEAD；没有 git 也不在 CI 时留空，由调用方退回时间戳。
  */
-function resolveRepoRef(env: Record<string, string>): string {
-  const explicit = (env.VITE_ASSET_CDN_REF ?? '').trim()
-  if (explicit) return /^[A-Za-z0-9._-]{1,64}$/.test(explicit) ? explicit : ''
+function resolveBuildRev(): string {
   for (const key of ['WORKERS_CI_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA']) {
     const v = (process.env[key] ?? '').trim()
     if (/^[0-9a-f]{7,40}$/i.test(v)) return v
@@ -61,39 +53,6 @@ function resolveRepoRef(env: Record<string, string>): string {
     if (/^[0-9a-f]{7,40}$/i.test(v)) return v
   }
   return ''
-}
-
-function resolveRepoSlug(): string | null {
-  try {
-    const raw = execSync('git remote get-url origin', {
-      cwd: fileURLToPath(new URL('.', import.meta.url)),
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-      .toString()
-      .trim()
-      .replace(/\/+$/, '')
-    const m = raw.match(/(?:github\.com[:/])([^/]+)\/([^/]+?)(?:\.git)?$/i)
-    if (!m) return null
-    const owner = m[1]
-    const repo = m[2].replace(/\.git$/i, '')
-    if (
-      !/^[A-Za-z0-9_.-]+$/.test(owner) ||
-      !/^[A-Za-z0-9_.-]+$/.test(repo) ||
-      owner.includes('..') ||
-      repo.includes('..')
-    ) {
-      return null
-    }
-    return `${owner}/${repo}`
-  } catch {
-    return null
-  }
-}
-
-function defaultAssetCdnBase(): string {
-  const slug = resolveRepoSlug()
-  if (!slug) return DEFAULT_ASSET_CDN_BASE
-  return DEFAULT_ASSET_CDN_BASE.replace(/\/gh\/[^/]+\/[^/@]+\//i, `/gh/${slug}/`)
 }
 
 function listRepoPublicAssets(publicDir: string): string[] {
@@ -117,62 +76,20 @@ function listRepoPublicAssets(publicDir: string): string[] {
   return assets.sort()
 }
 
-function repoPublicAssetCdnPlugin(cdnBase: string, repoPublicAssets: ReadonlySet<string>): Plugin {
-  return {
-    name: 'repo-public-asset-cdn',
-    apply: 'build',
-    transformIndexHtml(html) {
-      if (!cdnBase) return html
-      let out = html.replace(/\b(href|src)="([^"]*)"/g, (match, attr: string, value: string) => {
-        const mapped = mapRepoPublicAssetUrl(value, cdnBase, repoPublicAssets)
-        return mapped === value ? match : `${attr}="${mapped}"`
-      })
-      try {
-        const origin = new URL(cdnBase).origin
-          .replace(/&/g, '&amp;')
-          .replace(/"/g, '&quot;')
-          .replace(/</g, '&lt;')
-        const hints = `\n<link rel="preconnect" href="${origin}">\n<link rel="dns-prefetch" href="${origin}">`
-        out = /<meta\s+charset[^>]*>/i.test(out)
-          ? out.replace(/<meta\s+charset[^>]*>/i, (tag) => tag + hints)
-          : out.replace(/<head>/i, (tag) => tag + hints)
-      } catch {
-        // 非法 CDN 地址已在 normalizeAssetCdnBase 拦截；这里只兜底异常输入
-      }
-      return out
-    },
-  }
-}
-
 // 前端源码在 web/，构建产物在 dist/（wrangler 的 assets 目录）。
 // public/ 只放原样拷贝的静态文件（模拟器页、书源 Worker、游戏）。
-export default defineConfig(({ command, mode }) => {
-  const webDir = fileURLToPath(new URL('./web', import.meta.url))
+export default defineConfig(() => {
   const publicDir = fileURLToPath(new URL('./public', import.meta.url))
-  const env = loadEnv(mode, webDir, '')
-  const configuredCdnBase = env.VITE_ASSET_CDN_BASE
-  const defaultCdnBase = pinAssetCdnBase(defaultAssetCdnBase(), resolveRepoRef(env))
-  const cdnBase =
-    command === 'build'
-      ? normalizeAssetCdnBase(configuredCdnBase === undefined ? defaultCdnBase : configuredCdnBase)
-      : ''
   const repoPublicAssets = listRepoPublicAssets(publicDir)
-  const repoPublicAssetSet = new Set(repoPublicAssets)
-  const buildRev = resolveRepoRef(env) || Date.now().toString(36)
+  const buildRev = resolveBuildRev() || Date.now().toString(36)
 
   return {
     root: 'web',
     base: '/',
     publicDir: '../public',
-    plugins: [
-      vue(),
-      tailwindcss(),
-      excludeHeavyDeco(),
-      repoPublicAssetCdnPlugin(cdnBase, repoPublicAssetSet),
-    ],
+    plugins: [vue(), tailwindcss(), excludeHeavyDeco()],
     define: {
       __REPO_PUBLIC_ASSETS__: JSON.stringify(repoPublicAssets),
-      __PUBLIC_ASSET_CDN_BASE__: JSON.stringify(cdnBase),
       __BUILD_REV__: JSON.stringify(buildRev),
     },
     resolve: {

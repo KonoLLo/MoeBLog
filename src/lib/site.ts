@@ -28,6 +28,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'posts_per_page','rss_enabled','rss_limit','comments_enabled','comment_max_length','comment_author_max_length',
   'nav_menu',
   'tavern_url',
+  'image_proxy','bangumi_api','asset_cdn_base',
   'hero_title','hero_subtitle','hero_primary_text','hero_primary_url','hero_secondary_text','hero_secondary_url',
   'hero_carousel_seconds',
   'analytics_enabled','analytics_head','analytics_body',
@@ -103,12 +104,10 @@ function decodePathSafe(value: string): string {
 
 /** 旧版「圣嘉然」看板娘的默认模型地址，运行时已不再加载，配置里出现时直接丢弃。 */
 function isLegacyLive2dModelUrl(raw: string): boolean {
-  let hostname = ''
   let pathname = ''
   if (/^https?:\/\//i.test(raw)) {
     try {
       const u = new URL(raw)
-      hostname = u.hostname.toLowerCase()
       pathname = decodePathSafe(u.pathname).toLowerCase()
     } catch {
       return false
@@ -117,11 +116,10 @@ function isLegacyLive2dModelUrl(raw: string): boolean {
     const cut = raw.search(/[?#]/)
     pathname = decodePathSafe(cut >= 0 ? raw.slice(0, cut) : raw).toLowerCase()
   }
-  if (hostname === 'dom.hidekk.cn') return true
   return /(^|\/)live2d\/(diana|ava)\//.test(pathname)
 }
 
-/** 本仓库 public/ 文件在 jsDelivr 系 CDN 上的地址还原为站内根路径，再由前端固定到当前 commit。 */
+/** 仓库 public/ 文件在 jsDelivr 系 CDN 上的地址还原为站内根路径，再由前端映射到后台配置的资源 CDN。 */
 function normalizeRepoLive2dUrl(raw: string): string {
   if (!/^https?:\/\//i.test(raw)) return raw
   try {

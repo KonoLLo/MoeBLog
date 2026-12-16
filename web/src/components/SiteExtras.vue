@@ -1,37 +1,101 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { live2dModelDisplayUrls, loadSiteConfig } from '@/lib/siteConfig'
-import { mountLive2D } from '@/lib/live2d'
+import { mountLive2D, type Live2dController } from '@/lib/live2d'
 import { waitForTavernPreload } from '@/lib/postLoad'
-
-/** 单页应用切路由不会重新执行 index.html，这里保证整站只初始化一次 */
-let booted = false
 
 const route = useRoute()
 const router = useRouter()
 
-onMounted(async () => {
-  if (booted) return
-  await router.isReady()
-  // 酒馆和后台不显示看板娘，别让运行时和 WebGL 抢 iframe/工作区的资源
-  if (route.meta.shell === 'workspace' || route.meta.chrome === false) return
-  const cfg = await loadSiteConfig()
-  // 读不到配置时 cfg 是空对象，按「默认开」处理；只有显式 false 才不加载
-  if (cfg.live2d_enabled === 'false') return
-  await waitForTavernPreload()
-  if (booted) return
-  if (route.meta.shell === 'workspace' || route.meta.chrome === false) return
-  booted = true
+let started = false
+let pending = false
+let initToken = 0
+let controller: Live2dController | null = null
 
-  const models = live2dModelDisplayUrls(cfg.live2d_model)
+function isSuppressed(): boolean {
+  return (
+    route.meta.shell === 'workspace' ||
+    route.meta.chrome === false ||
+    route.path === '/admin' ||
+    route.path.startsWith('/admin/')
+  )
+}
+
+function destroyLive2D() {
+  initToken += 1
+  pending = false
   const w = window as unknown as Record<string, unknown>
-  w.__pioModels = models
-  try {
-    w.pio_instance = mountLive2D(models)
-  } catch {
-    booted = false
+  const inst = w.pio_instance as { destroy?: () => void } | undefined
+  if (controller) {
+    try {
+      controller.destroy()
+    } catch {
+      // 销毁失败不阻塞页面
+    }
+    controller = null
   }
+  if (inst && inst.destroy) {
+    try {
+      inst.destroy()
+    } catch {
+      // 销毁失败不阻塞页面
+    }
+  }
+  w.pio_instance = undefined
+  document.getElementById('pio-container')?.remove()
+}
+
+async function bootLive2D() {
+  if (pending || controller) return
+  pending = true
+  const token = ++initToken
+  try {
+    await waitForTavernPreload()
+    if (token !== initToken || isSuppressed()) return
+    const cfg = await loadSiteConfig()
+    if (token !== initToken || isSuppressed()) return
+    // 读不到配置时 cfg 是空对象，按「默认开」处理；只有显式 false 才不加载
+    if (cfg.live2d_enabled === 'false') return
+    if (controller) return
+
+    const models = live2dModelDisplayUrls(cfg.live2d_model)
+    const w = window as unknown as Record<string, unknown>
+    w.__pioModels = models
+    try {
+      controller = mountLive2D(models)
+      w.pio_instance = controller
+    } catch {
+      controller = null
+    }
+  } finally {
+    if (token === initToken) pending = false
+  }
+}
+
+function sync() {
+  if (!started) return
+  if (isSuppressed()) {
+    destroyLive2D()
+    return
+  }
+  void bootLive2D()
+}
+
+watch(
+  () => [route.path, route.meta.chrome, route.meta.shell] as const,
+  () => sync(),
+)
+
+onMounted(async () => {
+  started = true
+  await router.isReady()
+  sync()
+})
+
+onBeforeUnmount(() => {
+  started = false
+  destroyLive2D()
 })
 </script>
 

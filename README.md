@@ -43,24 +43,22 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 ## 环境变量和密钥
 
-本地写入根目录 `.dev.vars`（已忽略），线上配置在 Cloudflare 环境变量/Secret；均可留空，签名密钥未设置时自动生成。
+所有站点配置（含资源 CDN、图片代理、Bangumi 接口、Live2D、酒馆地址等）都在后台「站点设置」中修改，默认留空即可运行，不需要任何前端构建时环境变量。以下环境变量仅作可选的兜底/引导；本地可写入根目录 `.dev.vars`（已忽略），线上配置在 Cloudflare 环境变量/Secret，签名密钥未设置时自动生成。
 
 | 名称 | 说明 |
 | --- | --- |
 | `ADMIN_PASSWORD` | 后台初始密码，默认 `admin`；后台修改后以加盐哈希存 D1 |
 | `SESSION_SECRET` / `STREAM_SECRET` | 会话与播放/转发代理的签名密钥；未设或为 `change-me` 时自动生成并存入 D1 |
-| `OPENLIST_URL` / `OPENLIST_TOKEN` | OpenList 网盘对接 |
-| `GEMINI_API_KEY` / `GEMINI_BASE` | AI 密钥与接口基址（后台设置优先） |
-| `IMG_BACKEND` / `IMG_PUBLIC_BASE` | 图床后端（`webdav` / `telegram` / `r2`）与对外访问前缀 |
-| `IMG_WEBDAV_URL` / `IMG_WEBDAV_USER` / `IMG_WEBDAV_PASS` | WebDAV 图床 |
-| `IMG_TG_TOKEN` / `IMG_TG_CHAT` | Telegram 图床 |
+| `OPENLIST_URL` / `OPENLIST_TOKEN` | OpenList 网盘对接兜底（后台「网盘对接」填写优先） |
+| `GEMINI_API_KEY` / `GEMINI_BASE` | AI 密钥与接口基址兜底（后台「AI 接入」填写优先） |
+| `IMG_BACKEND` / `IMG_PUBLIC_BASE` | 图床后端（`webdav` / `telegram` / `r2`）与对外访问前缀兜底（后台「图床」填写优先） |
+| `IMG_WEBDAV_URL` / `IMG_WEBDAV_USER` / `IMG_WEBDAV_PASS` | WebDAV 图床兜底 |
+| `IMG_TG_TOKEN` / `IMG_TG_CHAT` | Telegram 图床兜底 |
 | `IMG_BUCKET` | R2 绑定（图床选 `r2` 时） |
 
-前端构建变量见 `web/.env.example`（`VITE_ASSET_CDN_BASE` / `VITE_ASSET_CDN_REF`），只填公开地址。Live2D 运行时在 `public/live2d/`，无需 `VITE_LIVE2D_BASE`；内置 Whale 与 DeepSeek 双模型（默认 Whale 优先，可切换），`public/deco/DeepSeek`、`public/deco/Whale` 构建时不进 `dist/`，默认走固定 commit 的 CDN；显式设置 `VITE_ASSET_CDN_BASE=` 可关闭 CDN 并回退站内资源，此时需自行托管模型文件。
+Live2D 运行时在 `public/live2d/`，内置 Whale 与 DeepSeek 双模型（默认 Whale 优先，可切换）。`public/deco/DeepSeek`、`public/deco/Whale` 构建时不进 `dist/`：在后台「站点设置 → 集成与代理」填入资源 CDN 基址（如 `https://cdn.example.com/gh/<owner>/<repo>@main/`）后，`public/` 下的静态资源会按仓库路径走 CDN；留空则走站内路径，此时内置模型需自行托管到可访问地址并在「外观设置」里填写模型地址。图片代理留空直连原图，Bangumi 接口留空直连官方 `https://api.bgm.tv`。
 
 ## 部署
-
-[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
 
 Workers Builds 连接仓库后按 `wrangler.toml` 自动执行 `npm run build`，绑定 D1 `DB` 与 KV `CACHE`（R2 `IMG_BUCKET` 可选）即可。手动部署：创建资源并将 ID 填回 `wrangler.toml`，按需设置密钥后执行 `npm run deploy`。
 
@@ -74,7 +72,7 @@ npm run deploy
 
 ## 酒馆（可选）
 
-在后台「站点设置 → 酒馆」填入地址后启用入口，留空不显示。SillyTavern 需独立部署并配置 HTTPS 反代，允许本站 iframe 嵌入（去掉 `X-Frame-Options`，CSP 放行本站即可）。
+在后台「站点设置 → 集成与代理」填入酒馆地址后启用入口，留空不显示。SillyTavern 需独立部署并配置 HTTPS 反代，允许本站 iframe 嵌入（去掉 `X-Frame-Options`，CSP 放行本站即可）。
 
 ## 注意
 

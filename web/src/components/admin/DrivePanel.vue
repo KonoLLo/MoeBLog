@@ -121,14 +121,14 @@ onMounted(load)
           <div class="mt-4 flex flex-wrap items-center gap-3">
             <button class="btn btn-sm" @click="save">保存</button>
             <span class="text-[12.5px] text-faint">
-              {{ cfg.urlFromEnv ? '地址来自环境变量，保存后会覆盖为后台值' : '' }}
+              {{ cfg.urlFromEnv ? '当前地址来自环境变量兜底，保存后以后台填写值为准' : '' }}
             </span>
           </div>
 
           <p class="mt-3 text-[12px] leading-relaxed text-faint">
             只填账号密码就够：本站自己登录换令牌，令牌缓存 10 分钟，改完配置会立刻作废重取。
-            密码和令牌只存在数据库里，前台公开接口不返回；环境变量里已有
-            <code>OPENLIST_TOKEN</code> 的话它优先。
+            密码和令牌只存在数据库里，前台公开接口不返回；后台填写的配置优先，环境变量
+            <code>OPENLIST_URL</code> / <code>OPENLIST_TOKEN</code> 仅作兜底。
           </p>
         </section>
 
@@ -150,9 +150,10 @@ onMounted(load)
 cd OpenList-Worker && npm i
 npx wrangler dev --port 8788
 
-# 然后在 MoeBLog 的 .dev.vars 里写：
-OPENLIST_URL=http://127.0.0.1:8788
-OPENLIST_TOKEN=你的令牌</div>
+# 然后在 MoeBLog 后台「网盘对接」填入：
+#   服务地址 http://127.0.0.1:8788
+#   访问令牌（或用户名 + 密码）
+# 环境变量 OPENLIST_URL / OPENLIST_TOKEN 仅作兜底，可留空</div>
         <p class="mt-3 text-[12px] text-faint">
           网盘账号（夸克、百度、S3、WebDAV）在 OpenList 自己的后台里挂载，MoeBLog 不碰凭证。
         </p>

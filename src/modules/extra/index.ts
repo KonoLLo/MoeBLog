@@ -2,13 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidatePrefix } from '../../lib/cache'
-import {
-  DEFAULT_BANGUMI_PROXY,
-  fetchAniList,
-  fetchBangumi,
-  proxyBangumiCover,
-  SCHEDULE_SOURCES,
-} from './schedule'
+import { fetchAniList, fetchBangumi, proxyBangumiCover, SCHEDULE_SOURCES } from './schedule'
 
 const extra = new Hono<{ Bindings: Bindings }>()
 
@@ -17,22 +11,22 @@ const extra = new Hono<{ Bindings: Bindings }>()
 extra.get('/schedule', async (c) => {
   const source = c.req.query('source') === 'anilist' ? 'anilist' : 'bangumi'
 
-  // 封面和数据默认都走自建代理，Bangumi 在部分网络下直连不通；
-  // 留空用默认代理，也可用 site_config 的 image_proxy / bangumi_api 覆盖。
+  // 图片代理和 Bangumi 接口都来自后台站点设置，默认留空：
+  // 图片直连原地址，接口直连官方 api.bgm.tv。
   const cfg = await cached(c.env, 'extra-config-v2', 600, async () => {
     const cfgRows = await c.env.DB.prepare(
       "SELECT key, value FROM site_config WHERE key IN ('image_proxy', 'bangumi_api')",
     ).all<{ key: string; value: string }>()
     const m = new Map((cfgRows.results ?? []).map((r) => [r.key, r.value]))
-    const pick = (key: string) => (m.get(key) ?? '').trim() || DEFAULT_BANGUMI_PROXY
+    const pick = (key: string) => (m.get(key) ?? '').trim()
     return {
       image_proxy: pick('image_proxy'),
       bangumi_api: pick('bangumi_api'),
     }
   })
 
-  const proxy = cfg.image_proxy.trim().replace(/\/+$/, '') || DEFAULT_BANGUMI_PROXY
-  const apiBase = cfg.bangumi_api.trim().replace(/\/+$/, '') || DEFAULT_BANGUMI_PROXY
+  const proxy = cfg.image_proxy.trim().replace(/\/+$/, '')
+  const apiBase = cfg.bangumi_api.trim().replace(/\/+$/, '')
 
   try {
     const days = await cached(c.env, `anime-schedule-${source}-${apiBase}`, 6 * 3600, () =>

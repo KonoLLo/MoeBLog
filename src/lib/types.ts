@@ -11,8 +11,9 @@ export type Bindings = {
   SESSION_SECRET?: string
   /** 播放地址签名密钥，上线用 wrangler secret 设置 */
   STREAM_SECRET?: string
+  /** 环境变量兜底；后台「AI 接入」填写后以后台配置优先 */
   GEMINI_API_KEY?: string
-  /** 仅本地测试用：把 Gemini 接口指到模拟服务 */
+  /** 环境变量兜底（也可用于本地测试指向模拟服务）；后台配置优先 */
   GEMINI_BASE?: string
   /** 图床后端：webdav | telegram | r2（未绑定 R2 时会自动跳过 R2 驱动） */
   IMG_BACKEND?: string
@@ -22,6 +23,7 @@ export type Bindings = {
   IMG_PUBLIC_BASE?: string
   IMG_TG_TOKEN?: string
   IMG_TG_CHAT?: string
+  /** 环境变量兜底；后台「网盘对接」填写后以后台配置优先 */
   OPENLIST_URL?: string
   OPENLIST_TOKEN?: string
 }

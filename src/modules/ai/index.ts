@@ -100,7 +100,7 @@ ai.get('/usage', requireAdmin(), async (c) => {
     ai: {
       keyConfigured: !!m.get('gemini_key') || !!(c.env.GEMINI_API_KEY ?? '').trim(),
       keyInDb: !!m.get('gemini_key'),
-      base: m.get('gemini_base') ?? c.env.GEMINI_BASE ?? '',
+      base: m.get('gemini_base') || c.env.GEMINI_BASE || '',
       model: m.get('ai_model') ?? '',
       dailyLimit: m.get('ai_daily_limit') ?? '',
     },
