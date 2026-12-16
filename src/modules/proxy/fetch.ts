@@ -25,6 +25,7 @@ import {
   parsePublicHttpUrl,
   safeEqual,
 } from '../../lib/net'
+import { isImageLikeUrl, looksLikeChallengeHtml } from './guards'
 
 type Env = { Bindings: Bindings }
 
@@ -196,16 +197,6 @@ function hasSensitiveHeaders(headers: Headers): boolean {
     if (SENSITIVE_HEADERS.has(name.toLowerCase())) return true
   }
   return false
-}
-
-/** 源站返回的盾页/验证页/空页不是真正内容，不能写进共享缓存 */
-function looksLikeChallengeHtml(buf: ArrayBuffer, contentType: string): boolean {
-  if (!/text\/html/i.test(contentType)) return false
-  if (buf.byteLength < 128) return true
-  const head = new TextDecoder('utf-8').decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 24576)))
-  return /cf-browser-verification|cf-chl-|challenge-platform|__cf_chl|<title>\s*(?:Just a moment|Attention Required|请稍候|安全验证|Access denied)|Enable JavaScript and cookies to continue|Checking your browser before accessing/i.test(
-    head,
-  )
 }
 
 async function readLimitedText(req: Request, maxBytes: number): Promise<string | null> {
@@ -461,10 +452,34 @@ export async function handleFetch(c: Context<Env>) {
       try {
         const hit = await cache.match(cacheReq)
         if (hit) {
-          const out = new Headers()
-          out.set('Content-Type', hit.headers.get('Content-Type') || 'text/html; charset=utf-8')
-          out.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
-          return new Response(hit.body, { status: hit.status, headers: out })
+          const hitCt = hit.headers.get('Content-Type') || 'text/html; charset=utf-8'
+          const imageUrl = isImageLikeUrl(prepared.initial.toString())
+          let valid = true
+          if (/text\/html/i.test(hitCt)) {
+            if (imageUrl) {
+              valid = false
+            } else {
+              try {
+                const hitBuf = await hit.clone().arrayBuffer()
+                if (looksLikeChallengeHtml(hitBuf, hitCt)) valid = false
+              } catch {
+                valid = false
+              }
+            }
+          }
+          if (valid) {
+            const out = new Headers()
+            out.set('Content-Type', hitCt)
+            out.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
+            return new Response(hit.body, { status: hit.status, headers: out })
+          }
+          // 以前可能把盾页/异常页缓存下来，命中后校验失败就删掉并回源重拉
+          hit.body?.cancel().catch(() => undefined)
+          try {
+            await cache.delete(cacheReq)
+          } catch {
+            // 删除失败时继续回源，本次响应同样不会写缓存
+          }
         }
       } catch {
         // 缓存不可用时按正常转发处理
@@ -539,22 +554,34 @@ export async function handleFetch(c: Context<Env>) {
   let ct = upstream.headers.get('Content-Type') ?? ''
   let body: BodyInit | null = upstream.body
   let buffered: ArrayBuffer | null = null
+  const imageUrl = isImageLikeUrl(prepared.initial.toString())
 
-  if (/text\/html/i.test(ct) && !/charset\s*=/i.test(ct)) {
+  if (/text\/html/i.test(ct) && (method === 'GET' || !/charset\s*=/i.test(ct))) {
     const buf = await upstream.arrayBuffer()
     buffered = buf
-    const head = new TextDecoder('latin1').decode(buf.slice(0, 2048))
-    const m = head.match(/<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i)
-    if (m) ct = `${ct}; charset=${m[1]}`
+    if (!/charset\s*=/i.test(ct)) {
+      const head = new TextDecoder('latin1').decode(buf.slice(0, 2048))
+      const m = head.match(/<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i)
+      if (m) ct = `${ct}; charset=${m[1]}`
+    }
     body = buf
   }
 
   const ok = upstream.status >= 200 && upstream.status < 300
   const isJson = /application\/json/i.test(ct)
-  out.set('Cache-Control', !ok || isJson ? 'no-store' : `public, max-age=${CACHE_TTL_SECONDS}`)
+  const htmlMismatch = imageUrl && /text\/html/i.test(ct)
+  const challenge = !!buffered && /text\/html/i.test(ct) && looksLikeChallengeHtml(buffered, ct)
+  const suspicious = challenge || htmlMismatch
+  const retryAfter = upstream.headers.get('Retry-After')
+  if (retryAfter) out.set('Retry-After', retryAfter.slice(0, 32))
+  if (ok && suspicious && !out.has('Retry-After')) out.set('Retry-After', '2')
+  out.set(
+    'Cache-Control',
+    !ok || isJson || suspicious ? 'no-store' : `public, max-age=${CACHE_TTL_SECONDS}`,
+  )
   out.set('Content-Type', ct || 'text/html; charset=utf-8')
 
-  if (cache && cacheReq && ok && !isJson) {
+  if (cache && cacheReq && ok && !isJson && !suspicious) {
     const len = Number(upstream.headers.get('content-length') ?? '')
     const fits = !Number.isFinite(len) || len <= MAX_CACHE_BYTES
     if (fits) {
@@ -584,5 +611,7 @@ export async function handleFetch(c: Context<Env>) {
     }
   }
 
-  return new Response(body, { status: upstream.status, headers: out })
+  // 盾页或「图片地址返回 HTML」统一转成可重试的网关错误，客户端退避后会再试
+  const status = ok && suspicious ? (challenge ? 503 : 502) : upstream.status
+  return new Response(body, { status, headers: out })
 }

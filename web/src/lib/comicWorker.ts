@@ -118,6 +118,38 @@ function cancelWorkerCall(id: number) {
   }
 }
 
+function checkWorkerAlive(w: Worker, timeoutMs = 4000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const id = ++seq
+    let done = false
+    const cleanup = () => {
+      window.clearTimeout(timer)
+      w.removeEventListener('message', onMessage)
+    }
+    const timer = window.setTimeout(() => {
+      if (done) return
+      done = true
+      cleanup()
+      reject(new Error('Worker 无响应'))
+    }, timeoutMs)
+    const onMessage = (e: MessageEvent) => {
+      if (done || e.data?.id !== id) return
+      done = true
+      cleanup()
+      if (e.data?.ok) resolve()
+      else reject(new Error('Worker 无响应'))
+    }
+    w.addEventListener('message', onMessage)
+    try {
+      w.postMessage({ cmd: 'ping', id })
+    } catch (e) {
+      done = true
+      cleanup()
+      reject(e instanceof Error ? e : new Error('Worker 无响应'))
+    }
+  })
+}
+
 function postRaw<T>(
   msg: Record<string, unknown>,
   timeoutMs: number,
@@ -139,8 +171,13 @@ function postRaw<T>(
       if (!p) return
       pending.delete(id)
       p.cleanup()
+      cancelWorkerCall(id)
       p.reject(new Error(timeoutMessage))
-      failWorker('书源 Worker 超时已重启，请重试')
+      // 单个请求慢只取消它；只有 Worker 真的卡死（ping 也不回）才整体重启，
+      // 避免预取下一话超时把正在加载的正文图片一起打断。
+      void checkWorkerAlive(w).catch(() => {
+        if (worker === w) failWorker('书源 Worker 超时已重启，请重试')
+      })
     }, timeoutMs)
     const cleanup = () => {
       removeAbort()
@@ -357,7 +394,7 @@ function hasComicContent(value: unknown): boolean {
   if (Array.isArray(v.parts)) {
     return v.parts.some((p) => Array.isArray((p as { comics?: unknown })?.comics) && ((p as { comics: unknown[] }).comics.length > 0))
   }
-  return true
+  return false
 }
 
 function callTtl(method: string): number {
@@ -397,11 +434,8 @@ export async function callSource<T>(
     return runShared(rawPending, key, (sharedSignal) => run(sharedSignal), signal)
   }
   const shouldCache =
-    method === '__loadExplore' || method === '__categoryComics' || method === '__explorePages' || method === '__categoryParts'
-      ? (v: T) => {
-          if (method === '__explorePages' || method === '__categoryParts' || method === '__imagePipeline') return true
-          return hasComicContent(v)
-        }
+    method === '__loadExplore' || method === '__categoryComics' || method === 'search'
+      ? (v: T) => hasComicContent(v)
       : undefined
   return cached<T>(key, ttl, run, signal, shouldCache)
 }

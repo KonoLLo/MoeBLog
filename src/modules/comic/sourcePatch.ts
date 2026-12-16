@@ -1,0 +1,114 @@
+/**
+ * 线上漫画书源脚本保存在数据库里，仓库发版不会改到它。
+ * 这里对已入库的 WEBTOON 脚本做两处必要的兼容修正，读取 / 签名时统一套用：
+ *  - 详情封面优先用 og:image / twitter:image 海报，别拿装饰性标题横条 -cha.png；
+ *  - 限流 / 盾页 / 空列表不写入书源内部 5 分钟列表缓存，避免分区被脏缓存清空。
+ */
+const WEBTOON_COVER_OLD = `  const coverImg = doc.querySelector('.detail_header .thmb img')
+  const cover =
+    (coverImg ? absUrl(coverImg.attributes.src) : '') ||
+    metaContent(doc, 'meta[property="og:image"]') ||
+    ''`
+
+const WEBTOON_COVER_NEW = `  const cleanCover = (u) => absUrl(String(u || '').replace(/\\?type=crop\\d+_\\d+(?:&.*)?$/i, ''))
+  const ogCover = cleanCover(metaContent(doc, 'meta[property="og:image"]'))
+  const twitterCover = cleanCover(metaContent(doc, 'meta[name="twitter:image"]'))
+  const coverImg = doc.querySelector('.detail_header .thmb img')
+  const headerCover = coverImg
+    ? absUrl(
+        coverImg.attributes['data-url'] ||
+          coverImg.attributes['data-src'] ||
+          coverImg.attributes.src,
+      )
+    : ''
+  const cover =
+    ogCover ||
+    twitterCover ||
+    (/-cha\\.(?:png|jpe?g|webp)(?:\\?|$)/i.test(headerCover) ? '' : headerCover) ||
+    ''`
+
+const WEBTOON_FETCH_OLD = `  if (body.length < 8000 && /停止响应|停止回應|无法显示此网页|無法顯示此網頁/.test(body)) {
+    throw new Error('WEBTOON 当前出口被地区限制，请通过 MoeBLog 的 Cloudflare 代理访问')
+  }
+  return new HtmlDocument(body)`
+
+const WEBTOON_FETCH_NEW = `  if (body.length < 8000 && /停止响应|停止回應|无法显示此网页|無法顯示此網頁/.test(body)) {
+    throw new Error('WEBTOON 当前出口被地区限制，请通过 MoeBLog 的 Cloudflare 代理访问')
+  }
+  const head = body.slice(0, 8000)
+  if (
+    (body.length < 60000 &&
+      /<title[^>]*>[^<]*(?:Just a moment|Attention Required|Too Many Requests|Access Denied|請稍候|请稍候|安全验证|安全驗證|429)[^<]*<\\/title>/i.test(
+        head,
+      )) ||
+    (body.length < 8000 &&
+      /cf-browser-verification|cf-chl-|__cf_chl_/i.test(head))
+  ) {
+    throw new Error('WEBTOON 请求被限流或拦截，请稍后重试')
+  }
+  return new HtmlDocument(body)`
+
+const WEBTOON_LIST_CACHE_OLD = `    entry = { at: Date.now(), comics: comics }
+    cacheSet(url, entry)
+  }
+  const step = size || PAGE_SIZE`
+
+const WEBTOON_LIST_CACHE_NEW = `    if (!comics.length) {
+      if (p > 1) return { comics: [], maxPage: p }
+      throw new Error('WEBTOON 列表为空，可能被限流，请稍后重试')
+    }
+    entry = { at: Date.now(), comics: comics }
+    cacheSet(url, entry)
+  }
+  const step = size || PAGE_SIZE`
+
+const WEBTOON_IMAGE_HEADERS_OLD = `    onImageLoad: (url, comicId, epId) => ({
+      headers: { Referer: REFERER },
+    }),
+
+    onThumbnailLoad: (url) => ({
+      headers: { Referer: REFERER },
+    }),`
+
+const WEBTOON_IMAGE_HEADERS_NEW = `    onImageLoad: (url, comicId, epId) => ({
+      headers: {
+        Referer: REFERER,
+        'User-Agent': UA,
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      },
+    }),
+
+    onThumbnailLoad: (url) => ({
+      headers: {
+        Referer: REFERER,
+        'User-Agent': UA,
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      },
+    }),`
+
+const WEBTOON_HOST_COMMENT_OLD = `// 图片域名 webtoon-phinf.pstatic.net 不带 Referer 会返回 403，`
+const WEBTOON_HOST_COMMENT_NEW = `// 图片域名 webtoon-phinf.pstatic.net、swebtoon-phinf.pstatic.net 不带 Referer 会返回 403，`
+
+function replaceOnce(script: string, from: string, to: string): string {
+  if (!script.includes(from)) return script
+  return script.replace(from, to)
+}
+
+export function patchComicSourceScript(script: string): string {
+  const src = String(script ?? '')
+  if (!/WEBTOON|webtoons\.com|webtoon-phinf/i.test(src)) return src
+  const looksWebtoon =
+    src.includes('parseDetail') &&
+    (src.includes('detail_header .thmb img') || src.includes('detail_header'))
+  if (!looksWebtoon) return src
+
+  let out = src
+  out = replaceOnce(out, WEBTOON_HOST_COMMENT_OLD, WEBTOON_HOST_COMMENT_NEW)
+  out = replaceOnce(out, WEBTOON_COVER_OLD, WEBTOON_COVER_NEW)
+  out = replaceOnce(out, WEBTOON_FETCH_OLD, WEBTOON_FETCH_NEW)
+  if (!out.includes('WEBTOON 列表为空')) {
+    out = replaceOnce(out, WEBTOON_LIST_CACHE_OLD, WEBTOON_LIST_CACHE_NEW)
+  }
+  out = replaceOnce(out, WEBTOON_IMAGE_HEADERS_OLD, WEBTOON_IMAGE_HEADERS_NEW)
+  return out
+}

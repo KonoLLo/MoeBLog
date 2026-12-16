@@ -4,6 +4,7 @@ import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
+import { patchComicSourceScript } from './sourcePatch'
 import {
   CONFIG_SUMMARY_COLUMNS,
   allowedHostsForSource,
@@ -40,7 +41,11 @@ comic.get('/sources', async (c) => {
    * stale-while-revalidate 让 5 分钟内再进来直接吃本地缓存，后台静默更新。
    */
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
-  return c.json({ sources })
+  const patched = (sources as { script?: unknown }[]).map((s) => ({
+    ...s,
+    script: patchComicSourceScript(String(s.script ?? '')),
+  }))
+  return c.json({ sources: patched })
 })
 
 /**
@@ -74,7 +79,7 @@ comic.post('/sign', async (c) => {
       .bind(sourceKey)
       .first<{ id: number; script: string }>()
     if (!row) return c.json({ error: '书源不可用' }, 403)
-    if (isHostAllowed(base, allowedHostsForSource('comic', { script: row.script }))) {
+    if (isHostAllowed(base, allowedHostsForSource('comic', { script: patchComicSourceScript(row.script) }))) {
       scope = { kind: 'comic', id: row.id }
       ttl = 3600
     }

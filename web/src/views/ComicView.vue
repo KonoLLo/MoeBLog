@@ -165,6 +165,7 @@ interface SectionRow {
 
 const sections = ref<SectionRow[]>([])
 const loadingHome = ref(false)
+const homeErr = ref('')
 
 /** 两行标题固定，内容按分区标题的语义从源里挑，见 pickRowJobs */
 const ROW_TITLES = ['热门榜单', '最近更新']
@@ -246,10 +247,11 @@ async function pickRowJobs(
 }
 
 /** 某一行各源的第 N 页聚合起来；maxPage 取各源里最大的，anyMore 表示还有源能往后翻 */
-async function fetchRow(jobs: RowJob[], page: number, signal?: AbortSignal) {
+async function fetchRow(jobs: RowJob[], page: number, signal?: AbortSignal, fresh = false) {
   const items: (Comic & { sourceKey: string })[] = []
   let maxPage = 0
   let anyMore = false
+  let lastError = ''
 
   for (let i = 0; i < jobs.length; i += 6) {
     throwIfAborted(signal)
@@ -266,12 +268,18 @@ async function fetchRow(jobs: RowJob[], page: number, signal?: AbortSignal) {
           j.cat ? [j.cat.category, j.cat.param, page] : [j.index, page],
           undefined,
           signal,
+          fresh ? { fresh: true } : undefined,
         ),
       ),
     )
     throwIfAborted(signal)
     settled.forEach((r, k) => {
-      if (r.status !== 'fulfilled') return
+      if (r.status !== 'fulfilled') {
+        if (!isAbortError(r.reason)) {
+          lastError = r.reason instanceof Error ? r.reason.message : '分区加载失败'
+        }
+        return
+      }
       // page 类型直接给 comics；multiPartPage 类型是 parts，每部分各有标题和一批漫画
       const list = r.value?.comics ?? (r.value?.parts ?? []).flatMap((x) => x.comics ?? [])
       const got = list.filter((c) => c.id)
@@ -284,44 +292,55 @@ async function fetchRow(jobs: RowJob[], page: number, signal?: AbortSignal) {
     })
   }
 
+  if (!items.length && lastError) throw new Error(lastError)
   return { items, maxPage, anyMore }
 }
 
 let homeSeq = 0
 
-async function loadHome(catsReady?: Promise<void>) {
+async function loadHome(catsReady?: Promise<void>, fresh = false) {
   if (!sources.value.length) return
   const seq = ++homeSeq
   const signal = homeScope.next()
   loadingHome.value = true
+  homeErr.value = ''
   try {
     const { upd, hot } = await pickRowJobs(catsReady, signal)
     throwIfAborted(signal)
-    // 两行并行拉，行内再分批；串行两轮首屏要多等十几秒
-    const rows = await Promise.all([
-      hot.length
-        ? fetchRow(hot, 1, signal).then(({ items }) =>
-            items.length
-              ? { key: 'slot-0', slot: 0, title: ROW_TITLES[0], items: items.slice(0, ROW_SIZE), jobs: hot }
-              : null,
-          )
-        : Promise.resolve(null),
-      upd.length
-        ? fetchRow(upd, 1, signal).then(({ items }) =>
-            items.length
-              ? { key: 'slot-1', slot: 1, title: ROW_TITLES[1], items: items.slice(0, ROW_SIZE), jobs: upd }
-              : null,
-          )
-        : Promise.resolve(null),
-    ])
+    const makeRow = async (jobs: RowJob[], slot: number): Promise<SectionRow | null> => {
+      if (!jobs.length) return null
+      const { items } = await fetchRow(jobs, 1, signal, fresh)
+      if (!items.length) return null
+      return { key: `slot-${slot}`, slot, title: ROW_TITLES[slot], items: items.slice(0, ROW_SIZE), jobs }
+    }
+    // 两行并行拉，行内再分批；一行失败不拖垮另一行，串行两轮首屏要多等十几秒
+    const settled = await Promise.allSettled([makeRow(hot, 0), makeRow(upd, 1)])
+    throwIfAborted(signal)
     if (seq !== homeSeq || signal.aborted) return
-    sections.value = rows.filter((r): r is SectionRow => r !== null)
+    const rows: SectionRow[] = []
+    let firstError = ''
+    for (const r of settled) {
+      if (r.status === 'fulfilled') {
+        if (r.value) rows.push(r.value)
+      } else if (!isAbortError(r.reason) && !firstError) {
+        firstError = r.reason instanceof Error ? r.reason.message : '分区加载失败'
+      }
+    }
+    sections.value = rows
+    homeErr.value = firstError
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
-    if (seq === homeSeq) sections.value = []
+    if (seq === homeSeq) {
+      sections.value = []
+      homeErr.value = e instanceof Error ? e.message : '分区加载失败'
+    }
   } finally {
     if (seq === homeSeq && !signal.aborted) loadingHome.value = false
   }
+}
+
+function retryHome() {
+  void reloadHome(true)
 }
 /* ---------- 分区页：点「查看全部」进来，网格 + 翻页 ---------- */
 
@@ -793,23 +812,26 @@ function gotoSearchPage(page: number) {
 
 let openToken = 0
 
-async function openComic(sourceKey: string, comicId: string) {
+async function openComic(sourceKey: string, comicId: string, retry = false) {
   // 从分区页/结果页/浏览页点进来的，返回时还回原列表，不把人丢回首页
   const token = ++openToken
   const signal = detailScope.next()
   readerScope.abort()
   prefetchScope.abort()
-  fromStage.value =
-    stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
-  stage.value = 'detail'
+  if (!retry) {
+    fromStage.value =
+      stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
+    stage.value = 'detail'
+  }
   detail.value = null
   episodes.value = []
   err.value = ''
   curComic.value = { sourceKey, comicId }
   try {
+    const callOpts = retry ? { fresh: true } : undefined
     const [d, eps] = await Promise.all([
-      callSource<Comic>(sourceKey, 'loadComicDetails', [comicId], undefined, signal),
-      callSource<{ episodes: Chapter[] }>(sourceKey, 'loadEpisodes', [comicId], undefined, signal),
+      callSource<Comic>(sourceKey, 'loadComicDetails', [comicId], undefined, signal, callOpts),
+      callSource<{ episodes: Chapter[] }>(sourceKey, 'loadEpisodes', [comicId], undefined, signal, callOpts),
     ])
     if (
       token !== openToken ||
@@ -824,6 +846,11 @@ async function openComic(sourceKey: string, comicId: string) {
     if (isAbortError(e) || signal.aborted || token !== openToken) return
     err.value = e instanceof Error ? e.message : '加载详情失败'
   }
+}
+
+function retryDetail() {
+  const c = curComic.value
+  if (c) void openComic(c.sourceKey, c.comicId, true)
 }
 
 let readerSeq = 0
@@ -867,6 +894,10 @@ async function openReader(ep: Chapter) {
   } finally {
     if (seq === readerSeq && !signal.aborted) loadingEp.value = false
   }
+}
+
+function retryEpisode() {
+  if (curEp.value) void openReader(curEp.value)
 }
 
 /**
@@ -1039,7 +1070,7 @@ function scrollTop() {
 // 换源后首页分区和分类都跟着换；旧源的在途请求一并中止
 let reloadSeq = 0
 
-async function reloadHome() {
+async function reloadHome(fresh = false) {
   const seq = ++reloadSeq
   homeScope.abort()
   catsScope.abort()
@@ -1053,8 +1084,9 @@ async function reloadHome() {
   loadingCat.value = false
   searching.value = false
   sections.value = []
+  homeErr.value = ''
   const cats = loadCategories()
-  await Promise.allSettled([cats, loadHome(cats)])
+  await Promise.allSettled([cats, loadHome(cats, fresh)])
   if (seq !== reloadSeq) return
 }
 
@@ -1161,7 +1193,13 @@ onMounted(async () => {
         </MediaCard>
       </MediaRow>
 
-      <div v-if="!loadingHome && !sections.length && !flatCats.length" class="empty">这些书源没有可用的分区</div>
+      <div v-if="homeErr && !loadingHome" class="card empty flex flex-col items-center gap-3">
+        <span>{{ homeErr }}</span>
+        <button class="btn btn-soft btn-sm" type="button" @click="retryHome">重新加载</button>
+      </div>
+      <div v-if="!loadingHome && !sections.length && !flatCats.length && !homeErr" class="empty">
+        这些书源没有可用的分区
+      </div>
     </div>
   </div>
 
@@ -1361,7 +1399,10 @@ onMounted(async () => {
   <div v-else-if="stage === 'detail'" class="c-detail">
     <button class="btn btn-ghost btn-sm self-start" @click="backHome"><ArrowLeft class="size-4" />返回</button>
 
-    <div v-if="err" class="card empty">{{ err }}</div>
+    <div v-if="err" class="card empty flex flex-col items-center gap-3">
+      <span>{{ err }}</span>
+      <button v-if="curComic" class="btn btn-soft btn-sm" type="button" @click="retryDetail">重试</button>
+    </div>
 
     <section v-else-if="detail" class="card c-info">
       <ComicImage
@@ -1474,7 +1515,10 @@ onMounted(async () => {
     <div v-if="loadingEp" class="c-state">
       <Loader2 class="size-5 animate-spin" />加载图片…
     </div>
-    <div v-else-if="err" class="c-state">{{ err }}</div>
+    <div v-else-if="err" class="c-state">
+      <span>{{ err }}</span>
+      <button class="btn btn-soft btn-sm" type="button" @click="retryEpisode">重试</button>
+    </div>
     <div v-else-if="!images.length" class="c-state">这一话没有图片</div>
 
     <div v-else class="c-pages" :style="{ gap: rprefs.gap + 'px' }">
@@ -1541,12 +1585,16 @@ onMounted(async () => {
 }
 .c-info-cover-box {
   width: 152px;
-  min-height: 180px;
+  aspect-ratio: 3 / 4;
   flex: none;
   align-self: flex-start;
+  overflow: hidden;
+  border-radius: var(--radius-image);
 }
-.c-info-cover {
+.c-info-cover-box :deep(.c-info-cover) {
+  display: block;
   width: 100%;
+  height: 100%;
   border-radius: var(--radius-image);
   object-fit: cover;
 }

@@ -45,6 +45,24 @@ function b64ToBuf(s) {
   return out.buffer
 }
 
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, Math.max(0, ms))
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 /* ---------------- MD5（SubtleCrypto 不支持，自己实现） ---------------- */
 function md5(buf) {
   const s = new Uint8Array(toBuf(buf))
@@ -506,6 +524,22 @@ class HtmlDocument {
 /* ---------------- Network：走本站转发 ---------------- */
 const keyCache = new Map()
 const keyPending = new Map()
+const hostCooldownUntil = new Map()
+
+async function waitHostCooldown(host, signal) {
+  const until = hostCooldownUntil.get(host) || 0
+  const wait = until - Date.now()
+  if (wait > 0) await sleep(wait, signal)
+}
+
+function markHostThrottled(host, status, attempt) {
+  if (!host) return
+  if (status !== 403 && status !== 429 && status !== 503) return
+  const base = status === 429 ? 1200 : 600
+  const delay = Math.min(8000, base * Math.pow(2, attempt))
+  const next = Date.now() + delay
+  if (next > (hostCooldownUntil.get(host) || 0)) hostCooldownUntil.set(host, next)
+}
 
 async function fetchKey(url, referer, sourceKey) {
   let host
@@ -523,15 +557,50 @@ async function fetchKey(url, referer, sourceKey) {
   let p = keyPending.get(cacheKey)
   if (!p) {
     p = (async () => {
-      const r = await nativeFetch('/api/comic/sign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ base: url, referer: referer || '', sourceKey: sourceKey || '' }),
-      })
-      if (!r.ok) throw new Error('申请转发密钥失败')
-      const d = await r.json()
-      keyCache.set(cacheKey, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
-      return d.key
+      let lastError = null
+      for (let attempt = 0; attempt < 3; attempt++) {
+        let r
+        try {
+          r = await nativeFetch('/api/comic/sign', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ base: url, referer: referer || '', sourceKey: sourceKey || '' }),
+          })
+        } catch (e) {
+          lastError = e
+          if (attempt < 2) {
+            await sleep(350 * (attempt + 1))
+            continue
+          }
+          break
+        }
+        if (!r.ok) {
+          lastError = new Error(`申请转发密钥失败（${r.status}）`)
+          const retryable = r.status === 429 || r.status >= 500
+          if (!retryable || attempt >= 2) throw lastError
+          const ra = Number(r.headers.get('retry-after') || '')
+          await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(2500, ra * 1000) : 400 * (attempt + 1))
+          continue
+        }
+        let d = null
+        try {
+          d = await r.json()
+        } catch {
+          d = null
+        }
+        if (!d || typeof d.key !== 'string' || !d.key) {
+          lastError = new Error('申请转发密钥失败')
+          if (attempt < 2) {
+            await sleep(400 * (attempt + 1))
+            continue
+          }
+          break
+        }
+        const ttl = Number(d.ttl) > 0 ? Number(d.ttl) : 600
+        keyCache.set(cacheKey, { key: d.key, exp: Date.now() + Math.max(30, ttl - 60) * 1000 })
+        return d.key
+      }
+      throw lastError || new Error('申请转发密钥失败')
     })().finally(() => keyPending.delete(cacheKey))
     keyPending.set(cacheKey, p)
   }
@@ -644,14 +713,15 @@ function createNetwork(sourceKey) {
   async function netFetch(method, url, headers = {}, data, signalOverride) {
     const signal = signalOverride || callSignal || undefined
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    let host = ''
+    try {
+      host = new URL(url).host
+    } catch {
+      throw new Error('地址无效')
+    }
     const referer = headers?.Referer || headers?.referer || currentReferer
-    const key = await fetchKey(url, referer, sourceKey)
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-
     const isPost = String(method).toUpperCase() === 'POST'
-    const init = { method: isPost ? 'POST' : 'GET' }
-    if (signal) init.signal = signal
-    if (isPost && data != null) init.body = typeof data === 'string' ? data : JSON.stringify(data)
+    const body = isPost && data != null ? (typeof data === 'string' ? data : JSON.stringify(data)) : undefined
 
     // 书源的签名头（x-auth-signature、api-key 之类）要原样带到源站，
     // 走 x-proxy-* 前缀传给代理，由代理白名单校验后还原。
@@ -668,14 +738,53 @@ function createNetwork(sourceKey) {
       const jar = cookieHeader(url)
       if (jar) forward['x-proxy-cookie'] = jar
     }
-    if (Object.keys(forward).length) init.headers = forward
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
-    const res = await nativeFetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
-
-    const outHeaders = {}
-    res.headers.forEach((v, k) => (outHeaders[k] = v))
-    return { status: res.status, headers: outHeaders, res }
+    // GET 请求遇到限流 / 临时网关错误 / 403 时退避重试；重试带 no-cache 绕过边缘缓存。
+    const maxAttempts = isPost ? 1 : 3
+    let lastError = null
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      await waitHostCooldown(host, signal)
+      const key = await fetchKey(url, referer, sourceKey)
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      const init = { method: isPost ? 'POST' : 'GET' }
+      if (signal) init.signal = signal
+      if (body !== undefined) init.body = body
+      if (Object.keys(forward).length || attempt > 0) {
+        init.headers = { ...forward }
+        if (attempt > 0) init.headers['x-moe-nocache'] = '1'
+      }
+      let res
+      try {
+        res = await nativeFetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') throw err
+        lastError = err
+        if (attempt + 1 < maxAttempts) {
+          await sleep(350 * (attempt + 1), signal)
+          continue
+        }
+        throw err
+      }
+      const status = res.status
+      const retryable = status === 403 || status === 408 || status === 425 || status === 429 || status >= 500
+      if (retryable && attempt + 1 < maxAttempts) {
+        try {
+          await res.arrayBuffer()
+        } catch {
+          /* 丢弃失败响应体 */
+        }
+        markHostThrottled(host, status, attempt)
+        const ra = Number(res.headers.get('retry-after') || '')
+        const wait = Number.isFinite(ra) && ra > 0 ? Math.min(2500, ra * 1000) : 450 * (attempt + 1)
+        await sleep(wait, signal)
+        continue
+      }
+      const outHeaders = {}
+      res.headers.forEach((v, k) => (outHeaders[k] = v))
+      return { status, headers: outHeaders, res }
+    }
+    throw lastError || new Error('网络请求失败')
   }
 
   const network = {
@@ -807,9 +916,17 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
   let target = cfg?.url || url
   let headers = baseHeaders
   let activeCfg = cfg
+  let emptyRetries = 0
   for (let attempt = 0; attempt < MAX_IMAGE_ATTEMPTS; attempt++) {
     const r = await net.network.fetchBytes('GET', target, headers, undefined, signal)
-    if (r.status >= 200 && r.status < 300) return finishImage(r.body, activeCfg)
+    const okStatus = r.status >= 200 && r.status < 300
+    const badBody = okStatus && looksLikeImageErrorBody(r.body, r.headers?.['content-type'])
+    if (okStatus && !badBody) return finishImage(r.body, activeCfg)
+    if (okStatus && badBody && !onLoadFailed && emptyRetries < 2) {
+      emptyRetries += 1
+      await sleep(450 * emptyRetries, signal)
+      continue
+    }
     // 备用 CDN 可能不止一个（禁漫天堂前三个 jmapiproxy 域名都会被 Cloudflare 拦），
     // onLoadFailed 每次返回下一个候选地址，一直换到可用线路或返回空为止
     let retry = null
@@ -818,12 +935,29 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
     } catch {
       retry = null
     }
-    if (!retry?.url) throw new Error(`图片请求失败（${r.status}）`)
+    if (!retry?.url) throw new Error(badBody ? '图片响应不是有效图片' : `图片请求失败（${r.status}）`)
     target = retry.url
     if (retry.headers) headers = { ...baseHeaders, ...retry.headers }
     activeCfg = { ...activeCfg, ...retry }
   }
   throw new Error('图片请求失败（备用线路都不可用）')
+}
+
+function looksLikeImageErrorBody(buf, contentType) {
+  const ct = String(contentType || '').toLowerCase()
+  if (/^(?:image\/|application\/octet-stream|binary\/)/.test(ct)) return false
+  if (/^(?:text\/|application\/(?:json|problem\+json|xml|xhtml))/i.test(ct)) return true
+  if (!buf || buf.byteLength < 8) return true
+  const head = new TextDecoder('utf-8')
+    .decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 256)))
+    .trimStart()
+    .toLowerCase()
+  return (
+    head.startsWith('<!doctype html') ||
+    head.startsWith('<html') ||
+    head.startsWith('{"error') ||
+    head.startsWith('{ "error')
+  )
 }
 
 async function finishImage(bytes, cfg) {
@@ -1391,6 +1525,10 @@ async function handleMessage(msg, callSignal) {
 
 self.onmessage = async (e) => {
   const msg = e.data || {}
+  if (msg.cmd === 'ping') {
+    self.postMessage({ id: msg.id, ok: true })
+    return
+  }
   if (msg.cmd === 'cancel') {
     const target = activeCalls.get(Number(msg.targetId))
     if (target) target.controller.abort()

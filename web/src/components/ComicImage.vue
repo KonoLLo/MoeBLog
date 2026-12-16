@@ -46,6 +46,9 @@ let controller: AbortController | null = null
 let releaseFn: (() => void) | null = null
 let observer: IntersectionObserver | null = null
 let usingProxy = false
+let attempt = 0
+let retryTimer: number | null = null
+const MAX_AUTO_RETRIES = 2
 
 /** Worker 只回字节、不带 content-type，按魔数认格式，类型错了浏览器不显示 */
 function sniffType(buf: ArrayBuffer): string {
@@ -56,6 +59,12 @@ function sniffType(buf: ArrayBuffer): string {
   if (b[0] === 0x42 && b[1] === 0x4d) return 'image/bmp'
   if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) return 'image/webp'
   return 'image/webp'
+}
+
+function clearRetryTimer() {
+  if (retryTimer == null) return
+  window.clearTimeout(retryTimer)
+  retryTimer = null
 }
 
 function dropBlob() {
@@ -78,22 +87,48 @@ function abortCurrent() {
 
 function resetState() {
   token += 1
+  clearRetryTimer()
   abortCurrent()
   dropBlob()
   broken.value = false
   loaded.value = false
   real.value = ''
   usingProxy = false
+  attempt = 0
 }
 
-function failCurrent(current: number) {
+function scheduleRetry(current: number) {
   if (current !== token) return
   releaseSlot()
-  broken.value = true
+  if (attempt >= MAX_AUTO_RETRIES) {
+    broken.value = true
+    return
+  }
+  attempt += 1
+  retryTimer = window.setTimeout(() => {
+    retryTimer = null
+    if (current !== token) return
+    start(true)
+  }, 700 * attempt)
 }
 
-function start() {
-  resetState()
+function retryNow() {
+  start(false)
+}
+
+function start(keepAttempt = false) {
+  if (!keepAttempt) {
+    resetState()
+  } else {
+    token += 1
+    clearRetryTimer()
+    abortCurrent()
+    dropBlob()
+    broken.value = false
+    loaded.value = false
+    real.value = ''
+    usingProxy = false
+  }
   const current = token
   const src = props.src
   if (!src) return
@@ -119,7 +154,7 @@ function start() {
           })
           .catch((err) => {
             if (current !== token || isAbortError(err)) return
-            failCurrent(current)
+            scheduleRetry(current)
           })
       } else {
         real.value = src
@@ -127,7 +162,7 @@ function start() {
     })
     .catch((err) => {
       if (current !== token || isAbortError(err)) return
-      failCurrent(current)
+      scheduleRetry(current)
     })
 }
 
@@ -207,11 +242,11 @@ async function viaProxy() {
       })
       .catch((err) => {
         if (current !== token || isAbortError(err)) return
-        failCurrent(current)
+        scheduleRetry(current)
       })
   } catch (err) {
     if (current !== token || isAbortError(err)) return
-    failCurrent(current)
+    scheduleRetry(current)
   }
 }
 
@@ -219,11 +254,11 @@ async function viaProxy() {
 function onError() {
   if (currentImageMissing()) return
   if (props.worker) {
-    failCurrent(token)
+    scheduleRetry(token)
     return
   }
   if (usingProxy || real.value !== props.src) {
-    failCurrent(token)
+    scheduleRetry(token)
     return
   }
   releaseSlot()
@@ -258,9 +293,15 @@ function onLoad() {
       @error="onError"
     />
 
-    <div v-else-if="broken" class="grid place-items-center gap-2 py-10 text-[13px] text-faint">
+    <button
+      v-else-if="broken"
+      type="button"
+      class="flex min-h-[120px] w-full flex-col items-center justify-center gap-1.5 px-2 py-6 text-[13px] text-faint transition-colors hover:text-dim"
+      @click="retryNow"
+    >
       <ImageOff class="size-6" />
-      图片加载失败
-    </div>
+      <span>图片加载失败</span>
+      <span class="text-[11.5px] underline underline-offset-2">点击重试</span>
+    </button>
   </div>
 </template>
