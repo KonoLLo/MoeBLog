@@ -285,7 +285,6 @@ function onLoad() {
       :src="real"
       alt=""
       referrerpolicy="no-referrer"
-      loading="lazy"
       decoding="async"
       :class="[props.imgClass || 'mx-auto block w-full', 'transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0']"
       :style="props.imgClass ? undefined : { maxWidth: props.maxWidth + 'px' }"
