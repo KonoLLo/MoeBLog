@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
-import { parsePublicHttpUrl } from '../../lib/net'
+import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
   CONFIG_SUMMARY_COLUMNS,
@@ -56,12 +56,16 @@ comic.post('/sign', async (c) => {
   }
 
   const base = String(body.base ?? '').trim()
-  const referer = String(body.referer ?? '').trim()
+  let referer = String(body.referer ?? '').trim()
   const sourceKey = String(body.sourceKey ?? '').trim()
 
   const parsedBase = parsePublicHttpUrl(base)
   if (!parsedBase) return c.json({ error: '主地址不合法' }, 400)
-  if (referer && !parsePublicHttpUrl(referer)) return c.json({ error: 'Referer 不合法' }, 400)
+  if (referer) {
+    const parsedReferer = parseHttpReferer(referer)
+    if (!parsedReferer) return c.json({ error: 'Referer 不合法' }, 400)
+    referer = parsedReferer.toString()
+  }
 
   let scope: FetchScope | undefined
   let ttl = 600

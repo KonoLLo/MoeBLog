@@ -126,6 +126,24 @@ export function parsePublicHttpUrl(raw: string): URL | null {
   }
 }
 
+/**
+ * Referer 只作为请求头转发，不是被抓取的目标地址。
+ * 部分书源会写死 https://localhost/ 之类的来源，不能套用公网地址校验；
+ * 但必须是合法的 http(s) 地址且不含换行/控制字符，避免头注入。
+ */
+export function parseHttpReferer(raw: string): URL | null {
+  if (!raw || raw.length > 4096) return null
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return null
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    if (u.username || u.password) return null
+    return u
+  } catch {
+    return null
+  }
+}
+
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit = {},

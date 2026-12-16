@@ -6,6 +6,7 @@ import {
   b64urlDecode,
   b64urlEncode,
   fetchWithTimeout,
+  parseHttpReferer,
   parsePublicHttpUrl,
   safeEqual,
 } from '../../lib/net'
@@ -45,7 +46,11 @@ export async function makeFetchKey(
 ): Promise<string> {
   const parsedBase = parsePublicHttpUrl(base)
   if (!parsedBase) throw new Error('主地址不合法')
-  if (referer && !parsePublicHttpUrl(referer)) throw new Error('Referer 不合法')
+  if (referer) {
+    const parsedReferer = parseHttpReferer(referer)
+    if (!parsedReferer) throw new Error('Referer 不合法')
+    referer = parsedReferer.toString()
+  }
   base = parsedBase.toString()
   const exp = Math.floor(Date.now() / 1000) + ttlSec
   const scopePart = scope ? `${scope.kind}:${scope.id}` : ''
@@ -83,10 +88,7 @@ export async function parseFetchKey(env: Bindings, db: D1Database, key: string):
 
     const base = parsePublicHttpUrl(o.b)
     if (!base) return null
-    if (referer) {
-      const ref = parsePublicHttpUrl(referer)
-      if (!ref) return null
-    }
+    if (referer && !parseHttpReferer(referer)) return null
     return { base: o.b, referer, scope }
   } catch {
     return null
