@@ -1,4 +1,5 @@
 // 书源在 Web Worker 里执行，页面只发消息。HTML 解析用 linkedom，Worker 里没有 DOMParser。
+import { versionedAssetUrl } from '@/lib/assets'
 
 export interface WorkerSource {
   key: string
@@ -73,7 +74,7 @@ function failWorker(message: string) {
 
 function ensureWorker(): Worker {
   if (worker) return worker
-  const w = new Worker('/workers/venera-worker.js', { type: 'module' })
+  const w = new Worker(versionedAssetUrl('/workers/venera-worker.js'), { type: 'module' })
   w.onmessage = (e) => {
     if (worker !== w) return
     const p = pending.get(e.data?.id)

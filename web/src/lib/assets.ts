@@ -2,6 +2,7 @@ import { DEFAULT_ASSET_CDN_BASE, mapRepoPublicAssetUrl, normalizeAssetCdnBase } 
 
 declare const __REPO_PUBLIC_ASSETS__: readonly string[]
 declare const __PUBLIC_ASSET_CDN_BASE__: string | undefined
+declare const __BUILD_REV__: string
 
 const configuredBase = import.meta.env.VITE_ASSET_CDN_BASE
 const bakedBase = typeof __PUBLIC_ASSET_CDN_BASE__ === 'string' ? __PUBLIC_ASSET_CDN_BASE__ : null
@@ -19,6 +20,14 @@ const repoPublicAssets = new Set<string>(
 /** 只把仓库 public/ 里存在的文件改写到 CDN，其余（dist /assets、Worker 等）原样返回 */
 export function publicAssetUrl(path: string): string {
   return mapRepoPublicAssetUrl(path, ASSET_CDN_BASE, repoPublicAssets)
+}
+
+const buildRev = typeof __BUILD_REV__ === 'string' ? __BUILD_REV__ : ''
+
+/** 给同源且文件名不带内容 hash 的资源追加构建版本，配合长缓存并让部署后立即命中断版本 */
+export function versionedAssetUrl(path: string): string {
+  if (!buildRev) return path
+  return path + (path.includes('?') ? '&' : '?') + 'v=' + encodeURIComponent(buildRev)
 }
 
 /** 判断站内根路径是否对应仓库 public/ 里实际存在的文件（用于识别本仓库 CDN 模型地址） */

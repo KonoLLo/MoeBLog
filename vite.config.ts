@@ -158,6 +158,7 @@ export default defineConfig(({ command, mode }) => {
       : ''
   const repoPublicAssets = listRepoPublicAssets(publicDir)
   const repoPublicAssetSet = new Set(repoPublicAssets)
+  const buildRev = resolveRepoRef(env) || Date.now().toString(36)
 
   return {
     root: 'web',
@@ -172,6 +173,7 @@ export default defineConfig(({ command, mode }) => {
     define: {
       __REPO_PUBLIC_ASSETS__: JSON.stringify(repoPublicAssets),
       __PUBLIC_ASSET_CDN_BASE__: JSON.stringify(cdnBase),
+      __BUILD_REV__: JSON.stringify(buildRev),
     },
     resolve: {
       alias: {

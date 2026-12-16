@@ -2,7 +2,9 @@
 // iframe 不开启 allow-same-origin，处在不透明源里；父页面不向它暴露 Cookie、DOM 或后台接口，
 // 只通过 postMessage 传入规则代码、result、baseUrl，并接收字符串结果。
 
-const SANDBOX_URL = '/workers/book-source-sandbox.html'
+import { versionedAssetUrl } from '@/lib/assets'
+
+const SANDBOX_URL = versionedAssetUrl('/workers/book-source-sandbox.html')
 const SANDBOX_FLAG = 'moe-book-source-sandbox'
 const READY_TIMEOUT = 5_000
 const EVAL_TIMEOUT = 3_000
