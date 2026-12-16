@@ -17,7 +17,7 @@ import {
   VolumeX,
 } from 'lucide-vue-next'
 import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
-import { waitForTavernPreload } from '@/lib/postLoad'
+import { whenPageLoaded } from '@/lib/postLoad'
 import { prefs } from '@/lib/prefs'
 import { toast } from '@/lib/toast'
 
@@ -418,7 +418,7 @@ onMounted(() => {
   const el = box.value
   const kick = () => {
     if (unmounted || started) return
-    void waitForTavernPreload().then(() => {
+    void whenPageLoaded().then(() => {
       if (!unmounted) void start()
     })
   }
@@ -428,7 +428,7 @@ onMounted(() => {
   }
   /**
    * 歌单和音频都走第三方接口（实测 meting 一次要 1.7–3 秒）。
-   * 首屏就发请求会把首页拖慢，所以等卡片真正进入视口、且酒馆素材预取完成后再拉。
+   * 首屏就发请求会把首页拖慢，所以等卡片真正进入视口、且页面加载完成后再拉。
    */
   io = new IntersectionObserver(
     (entries) => {

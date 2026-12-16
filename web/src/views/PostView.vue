@@ -197,8 +197,17 @@ watch(
   { immediate: true },
 )
 
-onMounted(() => addEventListener('scroll', onScroll, { passive: true }))
+// 与 .side 的隐藏断点一致，小屏无需为不可见的侧栏请求统计数据。
+const narrow = window.matchMedia('(max-width: 1180px)')
+const showStats = ref(!narrow.matches)
+function syncStats() { showStats.value = !narrow.matches }
+
+onMounted(() => {
+  addEventListener('scroll', onScroll, { passive: true })
+  narrow.addEventListener?.('change', syncStats)
+})
 onBeforeUnmount(() => {
+  narrow.removeEventListener?.('change', syncStats)
   removeEventListener('scroll', onScroll)
   postScope.abort()
   commentsScope.abort()
@@ -319,7 +328,7 @@ onBeforeUnmount(() => {
           </a>
         </nav>
       </section>
-      <SideStats />
+      <SideStats v-if="showStats" />
     </aside>
 
     <!-- 移动端：目录收成浮动按钮 + 抽屉 -->

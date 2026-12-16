@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { preloadRoute } from '@/router'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CalendarDays, FileText, Folder, Hash, History, PenTool } from 'lucide-vue-next'
 import { api } from '@/lib/api'
@@ -11,6 +12,7 @@ interface Post {
   views: number
 }
 interface Meta {
+  hot?: Post[]
   categories: { category: string; n: number }[]
   tags: { name: string }[]
   stats: { posts: number; chars: number; lastActive: number | null; since: number | null }
@@ -43,13 +45,10 @@ const statsScope = new RequestScope()
 onMounted(async () => {
   const signal = statsScope.next()
   try {
-    const [m, all] = await Promise.all([
-      api<Meta>('/api/blog/meta', { signal }),
-      api<{ posts: Post[] }>('/api/blog/posts?size=20', { signal }),
-    ])
+    const m = await api<Meta>('/api/blog/meta', { signal })
     if (signal.aborted) return
     meta.value = m
-    hot.value = [...all.posts].sort((a, b) => b.views - a.views).slice(0, 5)
+    hot.value = m.hot ?? []
   } catch {
     /* 侧栏失败不影响正文 */
   }
@@ -66,6 +65,9 @@ onBeforeUnmount(() => statsScope.abort())
           v-for="(p, i) in hot"
           :key="p.slug"
           :to="{ path: '/blog/post', query: { slug: p.slug } }"
+          @mouseenter="preloadRoute('/blog/post')"
+          @focus="preloadRoute('/blog/post')"
+          @pointerdown="preloadRoute('/blog/post')"
           class="hot"
         >
           <span class="num" :class="{ top: i < 3 }">{{ i + 1 }}</span>

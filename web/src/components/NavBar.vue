@@ -14,19 +14,24 @@ import {
   LayoutGrid,
 } from 'lucide-vue-next'
 import { parseNavMenu, type NavItem } from '@/lib/nav'
+import { preloadAstralAssets } from '@/lib/astralAssets'
 import { preloadRoute } from '@/router'
 import { isTavernConfigured, warmTavernOrigin } from '@/lib/tavern'
 
-/** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
-function preload(to: string) {
-  if (!isInternalLink(to)) return
-  if (to === '/tavern/') warmTavernOrigin()
-  preloadRoute(to)
-}
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
 import { SITE_DEFAULTS, assetDisplayUrl, isInternalLink, useSiteConfig } from '@/lib/siteConfig'
 import PrefPanel from '@/components/PrefPanel.vue'
+
+/** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
+function preload(to: string) {
+  if (!isInternalLink(to)) return
+  if (to === '/tavern/') {
+    warmTavernOrigin()
+    void preloadAstralAssets(true)
+  }
+  preloadRoute(to)
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -37,6 +42,17 @@ const menu = computed(() => parseNavMenu(cfg.value.nav_menu))
 const navMain = computed(() => menu.value.main)
 const navMore = computed(() => menu.value.more)
 const showTavern = computed(() => isTavernConfigured())
+
+// 移动端没有悬停。头图发起请求后立即预热酒馆，不等慢图片触发 window.load。
+watch([showTavern, () => cfg.value.asset_cdn_base], ([shown], _, cleanup) => {
+  if (!shown) return
+  const frame = requestAnimationFrame(() => {
+    warmTavernOrigin()
+    void preloadAstralAssets()
+    void preloadRoute('/tavern/')
+  })
+  cleanup(() => cancelAnimationFrame(frame))
+}, { immediate: true, flush: 'post' })
 
 const q = ref('')
 const moreOpen = ref(false)
@@ -123,6 +139,8 @@ onBeforeUnmount(() => {
           class="navitem"
           :class="{ on: route.path === n.to }"
           @mouseenter="preload(n.to)"
+          @focus="preload(n.to)"
+          @pointerdown="preload(n.to)"
         >
           <component :is="n.icon" class="size-4" />
           {{ n.label }}
@@ -146,6 +164,9 @@ onBeforeUnmount(() => {
                   v-for="m in navMore"
                   :key="m.to + m.label"
                   v-bind="navProps(m)"
+                  @mouseenter="preload(m.to)"
+                  @focus="preload(m.to)"
+                  @pointerdown="preload(m.to)"
                   class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-[14px] font-medium text-dim transition-colors hover:bg-primary-soft hover:text-primary-deep"
                   :class="{ 'bg-primary-soft text-primary-deep': route.path === m.to }"
                 >
@@ -186,6 +207,7 @@ onBeforeUnmount(() => {
           title="酒馆"
           aria-label="酒馆"
           @mouseenter="preload('/tavern/')"
+          @focus="preload('/tavern/')"
           @pointerdown="preload('/tavern/')"
         >
           <Sparkles class="size-[18px]" />

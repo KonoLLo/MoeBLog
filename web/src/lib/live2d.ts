@@ -433,10 +433,10 @@ function ensureRuntime(): Promise<void> {
       () => !!w.PIXI,
       () => !!w.PIXI?.live2d?.Live2DModel,
     ]
-    for (let i = 0; i < RUNTIME_FILES.length; i++) {
-      const path = RUNTIME_FILES[i]
-      await loadScript(publicAssetUrl(path), path, ready[i])
-    }
+    // Core 与 PIXI 互不依赖，桥接脚本要等两者都就绪。
+    const load = (i: number) => loadScript(publicAssetUrl(RUNTIME_FILES[i]), RUNTIME_FILES[i], ready[i])
+    await Promise.all([load(0), load(1)])
+    await load(2)
     const modelApi = w.PIXI?.live2d?.Live2DModel
     if (!modelApi) throw new Error('Live2D runtime unavailable')
     if (!tickerRegistered && w.PIXI?.Ticker) {

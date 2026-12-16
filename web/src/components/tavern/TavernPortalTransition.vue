@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { clearTavernSource, rememberTavernSource, warmTavernOrigin } from '@/lib/tavern'
-import { useAstralAssets } from '@/lib/astralAssets'
+import { preloadAstralAssets, useAstralAssets } from '@/lib/astralAssets'
 
 type Phase = 'enter' | 'leave'
 
 const phase = ref<Phase>('enter')
 const visible = ref(false)
+const preparing = ref(false)
+const simple = ref(false)
+const withArtwork = computed(() => !preparing.value && !simple.value)
 const compact = ref(false)
 const run = ref(0)
 const rootEl = ref<HTMLElement | null>(null)
@@ -33,7 +36,18 @@ async function play(next: Phase) {
   compact.value = isCompactViewport()
   phase.value = next
   run.value += 1
+  // 不阻塞路由和 iframe。慢网先显示纯 CSS 星光，超时则整段使用轻量过场。
+  preparing.value = true
   visible.value = true
+  let timer: number | undefined
+  const ready = await Promise.race([
+    preloadAstralAssets(true),
+    new Promise<boolean>((resolve) => { timer = window.setTimeout(() => resolve(false), 800) }),
+  ])
+  window.clearTimeout(timer)
+  if (token !== playToken) return
+  simple.value = !ready
+  preparing.value = false
   await nextTick()
   if (token !== playToken || !rootEl.value) return
   const root = rootEl.value
@@ -90,7 +104,7 @@ onBeforeUnmount(() => {
     :key="run"
     ref="rootEl"
     class="tavern-portal"
-    :class="[`is-${phase}`, { 'is-compact': compact }]"
+    :class="[preparing ? 'is-preparing' : `is-${phase}`, { 'is-compact': compact, 'is-simple': simple }]"
     :data-phase="phase"
     data-testid="tavern-portal"
     aria-hidden="true"
@@ -98,18 +112,18 @@ onBeforeUnmount(() => {
   >
     <div class="portal-veil"></div>
 
-    <div class="portal-scene">
+    <div v-if="withArtwork" class="portal-scene">
       <div class="portal-scene__art"></div>
       <div class="portal-scene__shade"></div>
     </div>
 
-    <div class="portal-stardust"></div>
+    <div v-if="withArtwork" class="portal-stardust"></div>
 
-    <div class="portal-gate-stage">
+    <div v-if="withArtwork" class="portal-gate-stage">
       <img :src="astralAssets.gate" alt="" draggable="false" />
     </div>
 
-    <div class="portal-rings">
+    <div v-if="withArtwork" class="portal-rings">
       <img class="portal-ring portal-ring--outer" :src="astralAssets.ring" alt="" draggable="false" />
       <img class="portal-ring portal-ring--inner" :src="astralAssets.ring" alt="" draggable="false" />
     </div>
@@ -118,20 +132,20 @@ onBeforeUnmount(() => {
       <span v-for="n in 12" :key="n" :style="{ '--n': n }"></span>
     </div>
 
-    <div class="portal-guide-stage">
+    <div v-if="withArtwork" class="portal-guide-stage">
       <div class="portal-guide-float">
         <img class="portal-guide" :src="astralAssets.guide" alt="" draggable="false" />
       </div>
     </div>
 
-    <div class="portal-light">
+    <div v-if="withArtwork" class="portal-light">
       <img :src="astralAssets.portalLight" alt="" draggable="false" />
     </div>
 
     <span class="portal-star">✦</span>
 
     <div class="portal-copy">
-      <img class="portal-copy__emblem" :src="astralAssets.emblem" alt="" draggable="false" />
+      <img v-if="withArtwork" class="portal-copy__emblem" :src="astralAssets.emblem" alt="" draggable="false" />
       <strong>{{ phase === 'enter' ? 'ASTRAL SANCTUARY' : 'UNTIL WE MEET AGAIN' }}</strong>
       <span class="portal-copy__cn">{{ phase === 'enter' ? '星月秘境' : '星门正在关闭' }}</span>
       <p>{{ phase === 'enter' ? '引导者正在唤醒星门……' : '愿星光指引下一次相逢。' }}</p>
@@ -349,6 +363,27 @@ onBeforeUnmount(() => {
     0 0 42px #d9b978,
     0 0 70px #bca0ff;
   transform: translate(-50%, -50%) scale(0.2);
+}
+
+.is-preparing .portal-veil {
+  opacity: 1;
+}
+.is-preparing .portal-star,
+.is-simple.is-enter .portal-star {
+  animation: portal-glow 1.5s ease-in-out both;
+}
+.is-simple .portal-star::before {
+  content: '';
+  position: absolute;
+  inset: -12vmin;
+  border-radius: 50%;
+  border: 1px solid #d9b978;
+  box-shadow: 0 0 40px #8d79c9, inset 0 0 40px #8d79c9;
+}
+@keyframes portal-glow {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(.6); }
+  45% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1.4); }
 }
 
 .portal-copy {

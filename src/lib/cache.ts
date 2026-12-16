@@ -35,6 +35,7 @@ function staleValue(key: string): { hit: true; value: unknown } | { hit: false }
 
 export interface CacheOptions<T> {
   shouldCache?: (value: T) => boolean
+  memoryOnly?: boolean
 }
 
 /**
@@ -53,24 +54,24 @@ export async function cached<T>(
   const mem = memCache.get(key)
   if (mem && Date.now() < mem.freshUntil) return mem.value as T
 
-  const kv = env.CACHE
-  if (kv) {
-    try {
-      const hit = await kv.get(key, 'json')
-      if (hit != null) {
-        remember(key, hit, ttlSec)
-        return hit as T
-      }
-    } catch {
-      const fallback = staleValue(key)
-      if (fallback.hit) return fallback.value as T
-    }
-  }
-
   const pending = inflight.get(key)
   if (pending) return pending as Promise<T>
 
   const task = (async () => {
+    const kv = opts?.memoryOnly ? undefined : env.CACHE
+    if (kv) {
+      try {
+        const hit = await kv.get(key, 'json')
+        if (hit != null) {
+          remember(key, hit, ttlSec)
+          return hit as T
+        }
+      } catch {
+        const fallback = staleValue(key)
+        if (fallback.hit) return fallback.value as T
+      }
+    }
+
     const value = await load()
     const shouldStore = !opts?.shouldCache || opts.shouldCache(value)
     if (shouldStore) {
@@ -127,7 +128,7 @@ export async function cacheJson<T>(
         new Response(JSON.stringify(data), {
           headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttlSec}` },
         }),
-      ),
+      ).catch(() => undefined),
     )
   } catch {
     // 写失败不影响本次返回
@@ -157,11 +158,14 @@ export async function invalidatePrefix(env: Bindings, prefix: string): Promise<v
   const kv = env.CACHE
   if (!kv) return
   try {
+    // 新写入的版本号可能尚未出现在列表中，优先直接删除。
+    if (prefix === 'blog-posts:') await kv.delete('blog-posts:revision').catch(() => undefined)
     let cursor: string | undefined
     do {
       const page = await kv.list(prefix ? { prefix, cursor, limit: 1000 } : { limit: 1000 })
-      if (page.keys.length) {
-        await Promise.all(page.keys.map((key) => kv.delete(key.name).catch(() => undefined)))
+      const keys = page.keys.filter((key) => prefix !== 'blog-posts:' || key.name !== 'blog-posts:revision')
+      if (keys.length) {
+        await Promise.all(keys.map((key) => kv.delete(key.name).catch(() => undefined)))
       }
       cursor = page.list_complete ? undefined : page.cursor
     } while (cursor)
@@ -178,7 +182,8 @@ export async function clearCaches(env: Bindings): Promise<string[]> {
 
   const names = new Set<string>([
     'site-config',
-    'blog-meta',
+    'blog-meta:v2',
+    'blog-posts:revision',
     'comic-sources-v2',
     'read-sources',
     'proxy-rules',
@@ -187,7 +192,6 @@ export async function clearCaches(env: Bindings): Promise<string[]> {
     'video-sites',
     'img-config',
     'cover-urls',
-    'extra-config-v2',
   ])
 
   try {

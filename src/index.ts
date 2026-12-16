@@ -25,7 +25,14 @@ import { handleStream } from './modules/video/proxy'
 import { handleFetch } from './modules/proxy/fetch'
 import extra from './modules/extra'
 import monitor from './modules/monitor'
+import { siteBootstrap } from './lib/bootstrap'
 import { readMaintenance, renderMaintenanceHtml } from './lib/maintenance'
+
+declare module 'hono' {
+  interface ContextVariableMap {
+    publicConfig?: Record<string, string>
+  }
+}
 
 const app = new Hono<{ Bindings: Bindings }>()
 
@@ -99,6 +106,7 @@ app.use('*', async (c, next) => {
   }
 
   const cfg = await readMaintenance(c.env)
+  if (cfg.publicConfig) c.set('publicConfig', cfg.publicConfig)
   if (!cfg.enabled) return next()
   if (await isAdmin(c)) return next()
 
@@ -275,7 +283,19 @@ app.notFound(async (c) => {
   // 旧 index.html 会指向本次构建已经删除的 /assets/* 入口，缓存旧 HTML 会直接白屏
   headers.set('Cache-Control', 'no-store')
   headers.set('CDN-Cache-Control', 'no-store')
-  return new Response(res.body, { status: spaStatus(path), headers })
+  const status = spaStatus(path)
+  const config = c.get('publicConfig')
+  const html = new Response(res.body, { status, headers })
+  if (!config || status !== 200 || !res.ok || c.req.method !== 'GET') return html
+
+  // 复用维护模式检查读过的公开配置。只在首页默认页提前请求列表，和入口 JS 并行。
+  const head = siteBootstrap(config, path === '/' && !c.req.query('page'))
+  if (!head) return html
+  html.headers.delete('ETag')
+  html.headers.delete('Content-Length')
+  return new HTMLRewriter()
+    .on('head', { element(el) { el.append(head, { html: true }) } })
+    .transform(html)
 })
 
 export default app

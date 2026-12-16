@@ -267,8 +267,16 @@ const NEED_INDEXES: [string, string][] = [
  * 冷 isolate 首请求要付 5 次 D1 往返（约 100–300ms）。现在压成一次探测查询，
  * 只在真缺列/缺索引时才发写请求。
  */
+let initializing: Promise<void> | undefined
+
 export async function ensureSchema(db: D1Database): Promise<void> {
   if (ready) return
+  // 首屏多个 API 同时到达时，共用一次探测；失败后允许重试。
+  initializing ??= initialize(db).finally(() => { initializing = undefined })
+  return initializing
+}
+
+async function initialize(db: D1Database): Promise<void> {
 
   const cols = NEED_COLUMNS.map(
     ([t, c]) => `(SELECT COUNT(*) FROM pragma_table_info('${t}') WHERE name = '${c}') AS "c_${t}_${c}"`,

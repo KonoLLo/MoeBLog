@@ -1,9 +1,6 @@
 import { createRouter, createWebHistory, type RouteLocationNormalized, type RouteRecordRaw } from 'vue-router'
 import { watch } from 'vue'
-import { SITE_DEFAULTS, assetDisplayUrl, loadSiteConfig, useSiteConfig } from '@/lib/siteConfig'
-import { isTavernConfigured, warmTavernOrigin } from '@/lib/tavern'
-import { preloadAstralAssets } from '@/lib/astralAssets'
-import { markTavernPreloadDone, whenPageLoaded } from '@/lib/postLoad'
+import { SITE_DEFAULTS, assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 import HomeView from '@/views/HomeView.vue'
 
 declare module 'vue-router' {
@@ -252,82 +249,4 @@ export function preloadRoute(path: string): Promise<void> {
     })
   preloading.set(path, task)
   return task
-}
-
-function scheduleIdle(fn: () => void, timeout = 1500) {
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout })
-  else setTimeout(fn, 150)
-}
-
-function withTimeout(task: Promise<unknown>, ms: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const limit = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, ms)
-  })
-  return Promise.race([task.then(() => undefined, () => undefined), limit]).finally(() => {
-    if (timer) clearTimeout(timer)
-  })
-}
-
-function preloadRemainingRoutes() {
-  if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return
-  const current = router.currentRoute.value
-  const list = routes.filter(
-    (r) =>
-      r.path &&
-      r.name !== 'tavern' &&
-      r.name !== 'admin' &&
-      r.name !== 'notfound' &&
-      r.path !== current.path,
-  )
-  let index = 0
-  const next = () => {
-    if (index >= list.length) return
-    const batch = list.slice(index, index + 3)
-    index += batch.length
-    batch.forEach((r) => void preloadRoute(r.path))
-    if (index < list.length) scheduleIdle(next)
-  }
-  scheduleIdle(next)
-}
-
-async function runPostLoad() {
-  const current = router.currentRoute.value
-  if (
-    window.location.pathname.startsWith('/tavern') ||
-    window.location.pathname.startsWith('/admin') ||
-    current.meta.shell === 'workspace' ||
-    current.meta.chrome === false
-  ) {
-    markTavernPreloadDone()
-    return
-  }
-  try {
-    await withTimeout(loadSiteConfig(), 4000)
-    if (isTavernConfigured()) {
-      warmTavernOrigin()
-      // 页面 load 后先让酒馆 chunk 和过场/加载素材占满优先级，完成后再放行其余预取与看板娘
-      await withTimeout(
-        Promise.allSettled([preloadRoute('/tavern/'), preloadAstralAssets()]),
-        6000,
-      )
-    }
-  } finally {
-    markTavernPreloadDone()
-  }
-  preloadRemainingRoutes()
-}
-
-let preloadStarted = false
-
-/** 页面 load 完成并稳住首屏后再预取：先酒馆资源，其余路由分批低优先级补 */
-export function preloadIdle() {
-  if (preloadStarted) return
-  preloadStarted = true
-  const start = () => void runPostLoad()
-  if (document.readyState === 'complete') {
-    window.setTimeout(start, 0)
-  } else {
-    void whenPageLoaded().then(start)
-  }
 }

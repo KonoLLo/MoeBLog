@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { RefreshCw } from 'lucide-vue-next'
-import { waitForTavernPreload } from '@/lib/postLoad'
+import { whenPageLoaded } from '@/lib/postLoad'
 import { useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
@@ -81,7 +81,7 @@ onMounted(() => {
     apply(hit)
     return
   }
-  void waitForTavernPreload().then(() => {
+  void whenPageLoaded().then(() => {
     if (unmounted || loading.value || text.value !== '加载中...') return
     void refresh()
   })

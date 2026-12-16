@@ -155,8 +155,24 @@ export function siteDark(raw: string | undefined): boolean {
   return siteFlag(raw, SITE_DEFAULTS.defaultDark)
 }
 
-const config = ref<SiteConfig>({})
-let pending: Promise<SiteConfig> | null = null
+function initialSiteConfig(): SiteConfig | null {
+  if (typeof document === 'undefined') return null
+  const el = document.getElementById('moe-site-config')
+  if (!el) return null
+  try {
+    const value = JSON.parse(el.textContent || '')
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+  } catch {
+    return null
+  } finally {
+    el.remove()
+  }
+}
+
+const initial = initialSiteConfig()
+const config = ref<SiteConfig>(initial || {})
+if (initial) setAssetCdnBase(initial.asset_cdn_base)
+let pending: Promise<SiteConfig> | null = initial ? Promise.resolve(config.value) : null
 
 /**
  * 素材地址判定：完整 http(s) 或站内根相对路径都算有效。

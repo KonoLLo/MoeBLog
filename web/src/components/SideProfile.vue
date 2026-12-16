@@ -23,7 +23,7 @@ import Hitokoto from '@/components/Hitokoto.vue'
 import MusicCard from '@/components/MusicCard.vue'
 import { api, put } from '@/lib/api'
 import { RequestScope } from '@/lib/abort'
-import { waitForTavernPreload } from '@/lib/postLoad'
+import { whenPageLoaded } from '@/lib/postLoad'
 import { prefs } from '@/lib/prefs'
 import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 
@@ -103,7 +103,7 @@ async function cycleStatus() {
 let unmounted = false
 const meScope = new RequestScope()
 onMounted(async () => {
-  await waitForTavernPreload()
+  await whenPageLoaded()
   if (unmounted) return
   const signal = meScope.next()
   try {

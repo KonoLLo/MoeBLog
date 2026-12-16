@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../', import.meta.url))
 
 test('入口 HTML 不被缓存，避免部署后旧页面引用已删除的 hash 资源', () => {
-  const headers = readFileSync(root + 'public/_headers', 'utf8')
+  const headers = readFileSync(root + 'public/_headers', 'utf8').replaceAll('\r\n', '\n')
   const block = headers.match(/\/index\.html\n(?:  .*\n)+/)?.[0] ?? ''
   assert.match(block, /Cache-Control: no-store/)
   assert.match(block, /CDN-Cache-Control: no-store/)

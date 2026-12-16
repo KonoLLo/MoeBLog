@@ -591,7 +591,6 @@ watch(epIndex, async () => {
 
 onMounted(() => {
   loadHistory(mountSignal)
-  loadSites(mountSignal)
   loadAnime(mountSignal)
   loadDouban(mountSignal)
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
@@ -599,6 +598,8 @@ onMounted(() => {
   if (kw) {
     q.value = kw
     search()
+  } else {
+    loadSites(mountSignal)
   }
 })
 

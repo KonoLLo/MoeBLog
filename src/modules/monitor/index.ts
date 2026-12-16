@@ -58,9 +58,9 @@ monitor.post('/report', async (c) => {
 
   await c.env.DB.prepare('UPDATE monitor_nodes SET last_seen = ? WHERE id = ?').bind(now, node.id).run()
 
-  // 顺手清掉 7 天前的记录，不让它无限涨
+  // 按节点走 (node_id, ts) 索引，离线节点也清理，避免每次上报扫描全部历史
   c.executionCtx.waitUntil(
-    c.env.DB.prepare('DELETE FROM monitor_records WHERE ts < ?')
+    c.env.DB.prepare('DELETE FROM monitor_records WHERE node_id IN (SELECT id FROM monitor_nodes) AND ts < ?')
       .bind(now - 7 * 86400)
       .run(),
   )

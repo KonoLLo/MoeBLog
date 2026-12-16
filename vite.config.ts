@@ -76,6 +76,52 @@ function listRepoPublicAssets(publicDir: string): string[] {
   return assets.sort()
 }
 
+/**
+ * 深链接首次访问时，在入口执行前就请求当前路由的 JS、CSS 和静态依赖。
+ * 文件名直接取自这次构建，静态资源仍由浏览器和 Cloudflare 直出。
+ */
+function routeHints(): Plugin {
+  const aliases: Record<string, string> = { post: 'blog/post', book: 'read', games: 'play' }
+  return {
+    name: 'route-hints',
+    apply: 'build',
+    transformIndexHtml(html, { bundle }) {
+      if (!bundle) return html
+      const routes: Record<string, string[]> = {}
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk' || !chunk.isDynamicEntry) continue
+        const view = chunk.facadeModuleId?.match(/\/views\/(\w+)View\.vue$/)?.[1]?.toLowerCase()
+        if (!view) continue
+        const files = new Set<string>()
+        function collect(file: string) {
+          const item = bundle?.[file]
+          if (!item || item.type !== 'chunk' || item.isEntry || files.has(file)) return
+          files.add(file)
+          item.viteMetadata?.importedCss.forEach((css) => files.add(css))
+          item.imports.forEach(collect)
+        }
+        collect(chunk.fileName)
+        routes['/' + (aliases[view] ?? view)] = [...files]
+      }
+      const script = `(function () {
+        const files = ${JSON.stringify(routes)}[location.pathname.replace(/\\/+$/, '')]
+        for (const file of files || []) {
+          const link = document.createElement('link')
+          link.href = '/' + file
+          if (file.endsWith('.css')) {
+            link.rel = 'preload'
+            link.as = 'style'
+          } else {
+            link.rel = 'modulepreload'
+          }
+          document.head.appendChild(link)
+        }
+      })()`
+      return [{ tag: 'script', children: script, injectTo: 'head' }]
+    },
+  }
+}
+
 // 前端源码在 web/，构建产物在 dist/（wrangler 的 assets 目录）。
 // public/ 只放原样拷贝的静态文件（模拟器页、书源 Worker、游戏）。
 export default defineConfig(() => {
@@ -87,7 +133,7 @@ export default defineConfig(() => {
     root: 'web',
     base: '/',
     publicDir: '../public',
-    plugins: [vue(), tailwindcss(), excludeHeavyDeco()],
+    plugins: [vue(), tailwindcss(), routeHints(), excludeHeavyDeco()],
     define: {
       __REPO_PUBLIC_ASSETS__: JSON.stringify(repoPublicAssets),
       __BUILD_REV__: JSON.stringify(buildRev),

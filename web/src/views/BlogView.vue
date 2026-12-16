@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { preloadRoute } from '@/router'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { RequestScope } from '@/lib/abort'
@@ -228,6 +229,9 @@ onBeforeUnmount(() => {
         v-for="p in posts"
         :key="p.slug"
         :to="{ path: '/blog/post', query: { slug: p.slug } }"
+        @mouseenter="preloadRoute('/blog/post')"
+        @focus="preloadRoute('/blog/post')"
+        @pointerdown="preloadRoute('/blog/post')"
         class="row"
       >
         <div class="r-top">
@@ -253,6 +257,9 @@ onBeforeUnmount(() => {
         v-for="p in posts"
         :key="p.slug"
         :to="{ path: '/blog/post', query: { slug: p.slug } }"
+        @mouseenter="preloadRoute('/blog/post')"
+        @focus="preloadRoute('/blog/post')"
+        @pointerdown="preloadRoute('/blog/post')"
         class="card cell"
       >
         <span v-if="p.cover" class="c-cover">

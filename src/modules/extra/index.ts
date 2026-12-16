@@ -1,5 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
+import { getPublicSiteConfig } from '../../lib/site'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidatePrefix } from '../../lib/cache'
 import { fetchAniList, fetchBangumi, proxyBangumiCover, SCHEDULE_SOURCES } from './schedule'
@@ -13,20 +14,9 @@ extra.get('/schedule', async (c) => {
 
   // 图片代理和 Bangumi 接口都来自后台站点设置，默认留空：
   // 图片直连原地址，接口直连官方 api.bgm.tv。
-  const cfg = await cached(c.env, 'extra-config-v2', 600, async () => {
-    const cfgRows = await c.env.DB.prepare(
-      "SELECT key, value FROM site_config WHERE key IN ('image_proxy', 'bangumi_api')",
-    ).all<{ key: string; value: string }>()
-    const m = new Map((cfgRows.results ?? []).map((r) => [r.key, r.value]))
-    const pick = (key: string) => (m.get(key) ?? '').trim()
-    return {
-      image_proxy: pick('image_proxy'),
-      bangumi_api: pick('bangumi_api'),
-    }
-  })
-
-  const proxy = cfg.image_proxy.trim().replace(/\/+$/, '')
-  const apiBase = cfg.bangumi_api.trim().replace(/\/+$/, '')
+  const cfg = c.get('publicConfig') ?? (await getPublicSiteConfig(c.env))
+  const proxy = (cfg.image_proxy ?? '').trim().replace(/\/+$/, '')
+  const apiBase = (cfg.bangumi_api ?? '').trim().replace(/\/+$/, '')
 
   try {
     const days = await cached(c.env, `anime-schedule-${source}-${apiBase}`, 6 * 3600, () =>
@@ -42,6 +32,7 @@ extra.get('/schedule', async (c) => {
       })),
     }))
 
+    c.header('Cache-Control', 'public, max-age=300')
     return c.json({ source, days: out, sources: SCHEDULE_SOURCES })
   } catch (e) {
     const msg = e instanceof Error ? e.message : '拉取失败'
@@ -61,16 +52,15 @@ extra.get('/albums', async (c) => {
       const where = name ? 'WHERE a.name = ?' : ''
       const binds = name ? [name] : []
 
-      const { results } = await c.env.DB.prepare(
-        `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
-       FROM albums a JOIN images i ON i.id = a.image_id
-       ${where} ORDER BY a.created_at DESC LIMIT 120`,
-      )
-        .bind(...binds)
-        .all()
-
-      const names = await c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC').all()
-      return { images: results ?? [], folders: names.results ?? [] }
+      const [images, names] = await c.env.DB.batch([
+        c.env.DB.prepare(
+          `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
+           FROM albums a JOIN images i ON i.id = a.image_id
+           ${where} ORDER BY a.created_at DESC LIMIT 120`,
+        ).bind(...binds),
+        c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC'),
+      ])
+      return { images: images.results ?? [], folders: names.results ?? [] }
     },
     { shouldCache: (value) => !name || value.images.length > 0 },
   )

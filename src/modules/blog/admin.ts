@@ -56,7 +56,6 @@ async function invalidateForConfigKeys(env: Bindings, keys: string[]): Promise<v
   if (site) tasks.push(invalidate(env, 'site-config'))
   if (cover) tasks.push(invalidate(env, 'cover-urls'))
   if (extra) {
-    tasks.push(invalidate(env, 'extra-config-v2'))
     tasks.push(invalidatePrefix(env, 'anime-schedule-'))
   }
   if (img) tasks.push(invalidate(env, 'img-config'))
@@ -162,7 +161,7 @@ export function adminRoutes() {
     if (created) {
       await syncFts(c.env.DB, created.id, v.title, v.content)
       await Promise.all([
-        invalidate(c.env, 'blog-meta'),
+        invalidate(c.env, 'blog-meta:v2'),
         invalidatePrefix(c.env, 'blog-posts:'),
       ])
       // 发布时自动生成摘要，不阻塞响应；只在该文章还没有摘要时写
@@ -211,7 +210,7 @@ export function adminRoutes() {
 
     await syncFts(c.env.DB, id, v.title, v.content)
     await Promise.all([
-      invalidate(c.env, 'blog-meta'),
+      invalidate(c.env, 'blog-meta:v2'),
       invalidatePrefix(c.env, 'blog-posts:'),
     ])
     if (v.status === 'published') {
@@ -229,7 +228,7 @@ export function adminRoutes() {
     await removeFts(c.env.DB, id)
     const res = await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run()
     await Promise.all([
-      invalidate(c.env, 'blog-meta'),
+      invalidate(c.env, 'blog-meta:v2'),
       invalidatePrefix(c.env, 'blog-posts:'),
     ])
     if (!res.meta.changes) return c.json({ error: '文章不存在' }, 404)

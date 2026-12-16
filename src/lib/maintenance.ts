@@ -6,6 +6,7 @@ export interface MaintenanceConfig {
   title: string
   message: string
   siteName: string
+  publicConfig?: Record<string, string>
 }
 
 function escapeHtml(s: string): string {
@@ -18,16 +19,13 @@ function escapeHtml(s: string): string {
 }
 
 export async function readMaintenance(env: Bindings): Promise<MaintenanceConfig> {
-  let raw: Record<string, string> = {}
-  try {
-    raw = await getPublicSiteConfig(env)
-  } catch {
-    raw = {}
-  }
+  const publicConfig = await getPublicSiteConfig(env).catch(() => undefined)
+  const raw = publicConfig ?? {}
   const title = (raw?.maintenance_title || SITE_DEFAULTS.maintenance_title).trim() || SITE_DEFAULTS.maintenance_title
   const message =
     (raw?.maintenance_message || SITE_DEFAULTS.maintenance_message).trim() || SITE_DEFAULTS.maintenance_message
   return {
+    publicConfig,
     enabled: siteEnabled(raw?.maintenance_enabled, false),
     title,
     message,

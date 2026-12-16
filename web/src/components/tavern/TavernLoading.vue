@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useAstralAssets } from '@/lib/astralAssets'
+import { preloadAstralAssets, useAstralAssets } from '@/lib/astralAssets'
 
 const props = defineProps<{ slow?: boolean; revealing?: boolean }>()
 const { astralAssets, astralBackgroundStyle } = useAstralAssets()
@@ -38,6 +38,7 @@ function syncElapsed() {
 }
 
 function restart() {
+  void preloadAstralAssets(true)
   startedAt = Date.now()
   elapsed.value = 0
 }
@@ -192,7 +193,7 @@ function onMotionChange() {
 }
 
 onMounted(() => {
-  startedAt = Date.now()
+  restart()
   ticker = window.setInterval(syncElapsed, 500)
   motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
   motionQuery.addEventListener?.('change', onMotionChange)

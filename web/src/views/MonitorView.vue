@@ -155,14 +155,23 @@ function open(n: Node) {
   active.value = active.value?.id === n.id ? null : n
 }
 
-watch([active, hours], loadRecords)
+// 节点列表会创建新对象，只有采样时间或查询范围变化才需要更新图表。
+watch([() => active.value?.id, () => active.value?.last_seen, hours], loadRecords)
+
+function syncPolling() {
+  clearInterval(timer)
+  if (document.hidden) return
+  void loadNodes()
+  timer = window.setInterval(loadNodes, 45_000)
+}
 
 onMounted(() => {
-  loadNodes()
-  timer = window.setInterval(loadNodes, 30_000)
+  document.addEventListener('visibilitychange', syncPolling)
+  syncPolling()
 })
 
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', syncPolling)
   clearInterval(timer)
   nodesScope.abort()
   recordsScope.abort()

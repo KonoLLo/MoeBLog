@@ -4,7 +4,7 @@ import { RouterLink } from 'vue-router'
 import { prefs } from '@/lib/prefs'
 import { RequestScope } from '@/lib/abort'
 import { publicAssetUrl } from '@/lib/assets'
-import { waitForTavernPreload, whenPageLoaded } from '@/lib/postLoad'
+import { whenPageLoaded } from '@/lib/postLoad'
 import {
   SITE_DEFAULTS,
   assetDisplayUrl,
@@ -56,7 +56,7 @@ function ensureCover(index: number) {
 
 function scheduleNextCover() {
   const token = ++nextCoverToken
-  void waitForTavernPreload().then(() => {
+  void whenPageLoaded().then(() => {
     if (unmounted || token !== nextCoverToken) return
     if (!prefs.carousel || covers.value.length <= 1) return
     ensureCover((cur.value + 1) % covers.value.length)
@@ -75,6 +75,9 @@ const WAVE_SPEEDS = [18, 12, 8]
 let raf = 0
 let waveRunning = false
 let waveStarted = false
+let inView = true
+const heroEl = ref<HTMLElement | null>(null)
+let observer: IntersectionObserver | undefined
 
 function stepWave() {
   const t = performance.now() / 1000
@@ -97,7 +100,7 @@ function stopWave() {
 
 function onVisibility() {
   // 页面切到后台就停掉，回来再续上
-  if (document.hidden) stopWave()
+  if (document.hidden || !inView || !prefs.wave) stopWave()
   else if (waveStarted) startWave()
 }
 
@@ -145,10 +148,17 @@ async function loadCovers() {
 onMounted(() => {
   loadCovers()
   startTimer()
+  if (heroEl.value && typeof IntersectionObserver !== 'undefined') {
+    observer = new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting
+      onVisibility()
+    })
+    observer.observe(heroEl.value)
+  }
   void whenPageLoaded().then(() => {
     if (unmounted) return
     waveStarted = true
-    if (!document.hidden) startWave()
+    onVisibility()
   })
   document.addEventListener('visibilitychange', onVisibility)
 })
@@ -156,12 +166,13 @@ onMounted(() => {
 function startTimer() {
   clearInterval(timer)
   timer = window.setInterval(() => {
-    if (!covers.value.length || !prefs.carousel) return
+    if (document.hidden || !covers.value.length || !prefs.carousel) return
     cur.value = (cur.value + 1) % covers.value.length
   }, Math.round(carouselSec.value * 1000))
 }
 
 watch(carouselSec, startTimer)
+watch(() => prefs.wave, onVisibility)
 
 watch(cur, (index) => {
   ensureCover(index)
@@ -177,6 +188,7 @@ watch(
 
 onBeforeUnmount(() => {
   unmounted = true
+  observer?.disconnect()
   coverScope.abort()
   clearInterval(timer)
   stopWave()
@@ -186,6 +198,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section
+    ref="heroEl"
     class="hero"
     :class="[
       fullscreen ? 'is-bg' : props.mode === 'full' ? 'is-full' : 'is-slim',

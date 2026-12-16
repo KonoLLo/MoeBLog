@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { preloadRoute } from '@/router'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { RequestScope } from '@/lib/abort'
@@ -77,9 +78,12 @@ onBeforeUnmount(() => loadScope.abort())
 
         <template v-else>
           <RouterLink
-            v-for="p in posts"
+            v-for="(p, index) in posts"
             :key="p.slug"
             :to="{ path: '/blog/post', query: { slug: p.slug } }"
+            @mouseenter="preloadRoute('/blog/post')"
+            @focus="preloadRoute('/blog/post')"
+            @pointerdown="preloadRoute('/blog/post')"
             class="entry"
           >
             <div class="e-text">
@@ -105,9 +109,9 @@ onBeforeUnmount(() => loadScope.abort())
               <img
                 :src="p.cover"
                 :alt="p.title"
-                loading="lazy"
+                :loading="index === 0 ? 'eager' : 'lazy'"
                 decoding="async"
-                fetchpriority="low"
+                :fetchpriority="index === 0 ? 'auto' : 'low'"
                 referrerpolicy="no-referrer"
               />
             </span>

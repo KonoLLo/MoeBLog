@@ -2,8 +2,8 @@
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { live2dModelDisplayUrls, loadSiteConfig } from '@/lib/siteConfig'
-import { mountLive2D, type Live2dController } from '@/lib/live2d'
-import { waitForTavernPreload, whenIdle } from '@/lib/postLoad'
+import type { Live2dController } from '@/lib/live2d'
+import { whenIdle } from '@/lib/postLoad'
 
 const route = useRoute()
 const router = useRouter()
@@ -51,8 +51,6 @@ async function bootLive2D() {
   pending = true
   const token = ++initToken
   try {
-    await waitForTavernPreload()
-    if (token !== initToken || isSuppressed()) return
     await whenIdle(3000)
     if (token !== initToken || isSuppressed()) return
     const cfg = await loadSiteConfig()
@@ -65,6 +63,8 @@ async function bootLive2D() {
     const w = window as unknown as Record<string, unknown>
     w.__pioModels = models
     try {
+      const { mountLive2D } = await import('@/lib/live2d')
+      if (token !== initToken || isSuppressed()) return
       controller = mountLive2D(models)
       w.pio_instance = controller
     } catch {
