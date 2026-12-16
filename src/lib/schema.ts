@@ -225,16 +225,12 @@ const STATEMENTS: string[] = [
     PRIMARY KEY (node_id, ts)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_monitor_records_node_ts ON monitor_records(node_id, ts DESC)`,
-
-  /* ---------- 老库补列 ---------- */
-  // 早期的库没有 cover 列。SQLite 不支持 ADD COLUMN IF NOT EXISTS，
-  // 重复执行会报 duplicate column，下面统一吞掉。
-  `ALTER TABLE posts ADD COLUMN cover TEXT`,
 ]
 
 let ready = false
 /** 老库升级要补的列：表名、列名、类型 */
 const NEED_COLUMNS: [string, string, string][] = [
+  ['posts', 'cover', 'TEXT'],
   ['comic_sources', 'account', 'TEXT'],
   ['comic_sources', 'password', 'TEXT'],
   ['comic_sources', 'headers', 'TEXT'],

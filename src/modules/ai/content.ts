@@ -1,7 +1,7 @@
 import type { Bindings } from '../../lib/types'
 import { invalidatePrefix } from '../../lib/cache'
 import { generate, parseJson } from './gemini'
-import { charge } from './usage'
+import { charge, refund } from './usage'
 
 const MAX_INPUT = 2000
 
@@ -48,11 +48,15 @@ export async function generateContent(
   const usage = await charge(env, 'generate')
   if (!usage.ok) throw new Error(`今日内容生成额度已用完（${usage.used}/${usage.limit}）`)
 
-  const raw = await generate(env, buildPrompt(title, content), { temperature: 0.5, maxTokens: 600 })
-  const parsed = parseJson<{ summary?: string; tags?: string[]; seo?: string }>(raw)
-  if (!parsed) throw new Error('模型返回的格式不对，请重试')
-
-  return { data: normalize(parsed), used: usage.used, limit: usage.limit }
+  try {
+    const raw = await generate(env, buildPrompt(title, content), { temperature: 0.5, maxTokens: 600 })
+    const parsed = parseJson<{ summary?: string; tags?: string[]; seo?: string }>(raw)
+    if (!parsed) throw new Error('模型返回的格式不对，请重试')
+    return { data: normalize(parsed), used: usage.used, limit: usage.limit }
+  } catch (err) {
+    await refund(env, 'generate')
+    throw err
+  }
 }
 
 /**
@@ -66,10 +70,16 @@ export async function autoGenerate(env: Bindings, postId: number, title: string,
   try {
     const raw = await generate(env, buildPrompt(title, content), { temperature: 0.5, maxTokens: 600 })
     const parsed = parseJson<{ summary?: string; tags?: string[]; seo?: string }>(raw)
-    if (!parsed) return
+    if (!parsed) {
+      await refund(env, 'generate')
+      return
+    }
 
     const g = normalize(parsed)
-    if (!g.summary) return
+    if (!g.summary) {
+      await refund(env, 'generate')
+      return
+    }
 
     const updated = await env.DB.prepare(
       'UPDATE posts SET ai_summary = ?, ai_seo = ?, ai_generated_at = ? WHERE id = ? AND ai_summary IS NULL',
@@ -78,6 +88,6 @@ export async function autoGenerate(env: Bindings, postId: number, title: string,
       .run()
     if (updated.meta.changes) await invalidatePrefix(env, 'blog-posts:')
   } catch {
-    // 自动生成失败不影响文章发布
+    await refund(env, 'generate')
   }
 }

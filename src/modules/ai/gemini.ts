@@ -11,17 +11,35 @@ export interface GenOptions {
   model?: string
 }
 
+type AiConfig = { key: string; base: string; model: string }
+let cfgCache: { value: AiConfig; exp: number } | null = null
+const CFG_TTL_MS = 30_000
+
+export function invalidateAiConfig(): void {
+  cfgCache = null
+}
+
 /** 后台填的优先，环境变量兜底：Cloudflare 上加 secret 要进控制台，不该卡住配置 */
-async function aiCfg(env: Bindings): Promise<{ key: string; base: string; model: string }> {
-  const { results } = await env.DB.prepare(
-    "SELECT key, value FROM site_config WHERE key IN ('gemini_key','gemini_base','ai_model')",
-  ).all<{ key: string; value: string }>()
-  const m = new Map((results ?? []).map((r) => [r.key, r.value]))
-  const pick = (k: string, fromEnv?: string) => (m.get(k) ?? fromEnv ?? '').trim()
-  return {
-    key: pick('gemini_key', env.GEMINI_API_KEY),
-    base: pick('gemini_base', env.GEMINI_BASE),
-    model: pick('ai_model'),
+async function aiCfg(env: Bindings): Promise<AiConfig> {
+  const now = Date.now()
+  if (cfgCache && now < cfgCache.exp) return cfgCache.value
+
+  try {
+    const { results } = await env.DB.prepare(
+      "SELECT key, value FROM site_config WHERE key IN ('gemini_key','gemini_base','ai_model')",
+    ).all<{ key: string; value: string }>()
+    const m = new Map((results ?? []).map((r) => [r.key, r.value]))
+    const pick = (k: string, fromEnv?: string) => (m.get(k) ?? fromEnv ?? '').trim()
+    const value = {
+      key: pick('gemini_key', env.GEMINI_API_KEY),
+      base: pick('gemini_base', env.GEMINI_BASE),
+      model: pick('ai_model'),
+    }
+    cfgCache = { value, exp: now + CFG_TTL_MS }
+    return value
+  } catch (err) {
+    if (cfgCache) return cfgCache.value
+    throw err
   }
 }
 
@@ -42,6 +60,7 @@ export async function generate(env: Bindings, prompt: string, opts: GenOptions =
         maxOutputTokens: opts.maxTokens ?? 1024,
       },
     }),
+    signal: AbortSignal.timeout(30_000),
   })
 
   if (!res.ok) {

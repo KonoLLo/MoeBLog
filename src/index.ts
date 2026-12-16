@@ -2,7 +2,15 @@ import { Hono } from 'hono'
 import type { Bindings } from './lib/types'
 import { rateLimit } from './lib/ratelimit'
 import { ensureSchema } from './lib/schema'
-import { clearSessionCookie, isAdmin, issueSession, setPassword, setSessionCookie, verifyPassword } from './lib/auth'
+import {
+  bumpSessionEpoch,
+  clearSessionCookie,
+  isAdmin,
+  issueSession,
+  setPassword,
+  setSessionCookie,
+  verifyPassword,
+} from './lib/auth'
 import blog from './modules/blog'
 import rss from './modules/blog/rss'
 import seo from './modules/blog/seo'
@@ -21,9 +29,21 @@ import { readMaintenance, renderMaintenanceHtml } from './lib/maintenance'
 
 const app = new Hono<{ Bindings: Bindings }>()
 
+function logError(message: string, err: unknown, extra: Record<string, unknown> = {}): void {
+  const detail = err instanceof Error ? { error: err.message, stack: err.stack?.slice(0, 1200) } : { error: String(err) }
+  console.error('[moehub]', JSON.stringify({ level: 'error', message, ...extra, ...detail }))
+}
+
 app.onError((err, c) => {
-  console.error('[moehub]', err)
-  return c.json({ error: '服务器内部错误' }, 500, { 'Content-Type': 'application/json; charset=utf-8' })
+  const requestId = crypto.randomUUID()
+  logError('unhandled error', err, {
+    requestId,
+    method: c.req.method,
+    path: c.req.path,
+  })
+  const res = c.json({ error: '服务器内部错误' }, 500, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.headers.set('X-Request-Id', requestId)
+  return res
 })
 
 /** 统一给 JSON 响应补 charset，避免部分手机 WebView 把 UTF-8 错误信息解成乱码。 */
@@ -41,9 +61,24 @@ app.use('/api/*', rateLimit())
 app.use('/proxy/*', rateLimit(600))
 
 // 一键部署时平台不会替我们跑 migrations，所以第一次有请求进来时把表补齐。
-// 建好之后每个实例只查一次，之后直接放行
+// 建好之后每个实例只查一次，之后直接放行。
+let schemaRetryAt = 0
 app.use('*', async (c, next) => {
-  await ensureSchema(c.env.DB)
+  const path = c.req.path
+  const needsDb =
+    (path.startsWith('/api/') && path !== '/api/health') ||
+    path.startsWith('/proxy/') ||
+    path === '/rss.xml' ||
+    path === '/sitemap.xml' ||
+    path === '/robots.txt'
+  if (needsDb && Date.now() >= schemaRetryAt) {
+    try {
+      await ensureSchema(c.env.DB)
+    } catch (err) {
+      schemaRetryAt = Date.now() + 30_000
+      logError('schema check failed', err, { path })
+    }
+  }
   await next()
 })
 
@@ -91,10 +126,26 @@ app.get('/api/health', (c) => c.json({ ok: true }))
 const loginFails = new Map<string, { count: number; reset: number }>()
 const LOGIN_WINDOW = 60_000
 const LOGIN_MAX_FAILS = 5
+let loginSweepAt = 0
+
+function sweepLoginFails(now: number): void {
+  if (now - loginSweepAt < LOGIN_WINDOW && loginFails.size < 5000) return
+  loginSweepAt = now
+  for (const [ip, bucket] of loginFails) {
+    if (now >= bucket.reset) loginFails.delete(ip)
+  }
+  if (loginFails.size > 5000) {
+    for (const ip of loginFails.keys()) {
+      if (loginFails.size <= 4000) break
+      loginFails.delete(ip)
+    }
+  }
+}
 
 app.post('/api/auth/login', async (c) => {
   const ip = c.req.header('CF-Connecting-IP') ?? 'local'
   const now = Date.now()
+  sweepLoginFails(now)
   const bucket = loginFails.get(ip)
 
   if (bucket && now < bucket.reset && bucket.count >= LOGIN_MAX_FAILS) {
@@ -110,7 +161,7 @@ app.post('/api/auth/login', async (c) => {
   }
 
   const password = String(body.password ?? '')
-  if (!(await verifyPassword(c.env, c.env.DB, password))) {
+  if (password.length > 512 || !(await verifyPassword(c.env, c.env.DB, password))) {
     const b = bucket && now < bucket.reset ? bucket : { count: 0, reset: now + LOGIN_WINDOW }
     b.count++
     loginFails.set(ip, b)
@@ -122,7 +173,12 @@ app.post('/api/auth/login', async (c) => {
   return c.json({ ok: true })
 })
 
-app.post('/api/auth/logout', (c) => {
+app.post('/api/auth/logout', async (c) => {
+  try {
+    if (await isAdmin(c)) await bumpSessionEpoch(c.env.DB)
+  } catch {
+    // 登出始终清 Cookie
+  }
   clearSessionCookie(c)
   return c.json({ ok: true })
 })
@@ -141,13 +197,15 @@ app.post('/api/auth/password', async (c) => {
   }
 
   const next = String(body.next ?? '')
-  if (next.length < 4) return c.json({ error: '新密码至少 4 位' }, 400)
+  if (next.length < 8 || next.length > 512) return c.json({ error: '新密码需要 8–512 位' }, 400)
 
   if (!(await verifyPassword(c.env, c.env.DB, String(body.current ?? '')))) {
     return c.json({ error: '当前密码不对' }, 401)
   }
 
   await setPassword(c.env.DB, next)
+  await bumpSessionEpoch(c.env.DB)
+  setSessionCookie(c, await issueSession(c.env, c.env.DB))
   return c.json({ ok: true })
 })
 
@@ -173,6 +231,30 @@ app.all('/proxy/fetch', handleFetch)
 app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404))
 app.all('/proxy/*', (c) => c.json({ error: '代理路径不存在' }, 404))
 
+const SPA_ROUTES = new Set([
+  '',
+  'index.html',
+  'blog',
+  'blog/post',
+  'video',
+  'drive',
+  'comic',
+  'tavern',
+  'read',
+  'gallery',
+  'monitor',
+  'play',
+  'gba',
+  'links',
+  'about',
+  'admin',
+])
+
+function spaStatus(path: string): number {
+  const clean = path.replace(/^\/+|\/+$/g, '')
+  return SPA_ROUTES.has(clean) ? 200 : 404
+}
+
 // 单页应用：非接口路径一律返回 index.html，由前端路由接管。
 // 注意 assets 的 not_found_handling 必须保持 none，
 // 否则 /api/* 找不到静态文件时会直接返回 404.html，走不到 Worker 路由。
@@ -189,7 +271,7 @@ app.notFound(async (c) => {
   }
 
   const res = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)))
-  return new Response(res.body, { status: 200, headers: res.headers })
+  return new Response(res.body, { status: spaStatus(path), headers: res.headers })
 })
 
 export default app

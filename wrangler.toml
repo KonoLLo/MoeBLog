@@ -41,7 +41,8 @@ binding = "CACHE"
 # bucket_name = "moeblog-img"
 
 [vars]
-# 会话与播放地址的签名密钥。这里只是占位，部署后必须换成随机串：
+# 会话与播放地址的签名密钥。change-me / 未设置时 Worker 会自动生成随机密钥并存进 D1；
+# 线上仍建议用 wrangler secret 设置为固定的随机值，避免重建数据库或清空配置后旧会话/播放链接失效：
 #   wrangler secret put STREAM_SECRET
 #   wrangler secret put SESSION_SECRET
 STREAM_SECRET = "change-me"

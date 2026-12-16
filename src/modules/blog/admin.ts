@@ -3,10 +3,67 @@ import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, removeFts, shapePost, syncFts, type PostRow } from './post'
 import { autoGenerate } from '../ai/content'
+import { invalidateAiConfig } from '../ai/gemini'
 import { clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
-import { sanitizeLive2dModelValue } from '../../lib/site'
+import { PUBLIC_SITE_CONFIG_KEYS, sanitizeLive2dModelValue } from '../../lib/site'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
+
+const REDACTED_CONFIG_KEYS = new Set([
+  'admin_password_hash',
+  'session_epoch',
+  'session_secret',
+  'stream_secret',
+  'gemini_key',
+  'img_webdav_pass',
+  'img_tg_token',
+  'openlist_token',
+  'openlist_pass',
+])
+
+const BLOCKED_CONFIG_KEYS = new Set(
+  [...REDACTED_CONFIG_KEYS].filter((key) => key !== 'gemini_key'),
+)
+
+const PUBLIC_CONFIG_KEYS = new Set<string>(PUBLIC_SITE_CONFIG_KEYS as readonly string[])
+
+async function invalidateForConfigKeys(env: Bindings, keys: string[]): Promise<void> {
+  let site = false
+  let cover = false
+  let extra = false
+  let img = false
+  let ai = false
+  let postsList = false
+  let rss = false
+
+  for (const key of keys) {
+    if (PUBLIC_CONFIG_KEYS.has(key)) site = true
+    if (key === 'cover_urls') {
+      site = true
+      cover = true
+    }
+    if (key === 'image_proxy' || key === 'bangumi_api') extra = true
+    if (key.startsWith('img_')) img = true
+    if (key === 'gemini_key' || key === 'gemini_base' || key === 'ai_model' || key === 'ai_daily_limit' || key.startsWith('ai_limit_')) {
+      ai = true
+    }
+    if (key === 'posts_per_page') postsList = true
+    if (['site_name', 'site_slogan', 'site_url', 'rss_enabled', 'rss_limit'].includes(key)) rss = true
+  }
+
+  if (ai) invalidateAiConfig()
+  const tasks: Promise<unknown>[] = []
+  if (site) tasks.push(invalidate(env, 'site-config'))
+  if (cover) tasks.push(invalidate(env, 'cover-urls'))
+  if (extra) {
+    tasks.push(invalidate(env, 'extra-config'))
+    tasks.push(invalidatePrefix(env, 'anime-schedule-'))
+  }
+  if (img) tasks.push(invalidate(env, 'img-config'))
+  if (postsList) tasks.push(invalidatePrefix(env, 'blog-posts:v1:'))
+  if (rss) tasks.push(invalidatePrefix(env, 'blog-posts:rss:'))
+  await Promise.all(tasks)
+}
 
 interface PostInput {
   title?: unknown
@@ -212,8 +269,13 @@ export function adminRoutes() {
   admin.get('/config', async (c) => {
     const { results } = await c.env.DB.prepare(
       "SELECT key, value FROM site_config WHERE key <> 'live2d_base' ORDER BY key",
-    ).all()
-    return c.json({ config: results ?? [] })
+    ).all<{ key: string; value: string }>()
+    const config = (results ?? []).map((row) =>
+      REDACTED_CONFIG_KEYS.has(row.key)
+        ? { ...row, value: row.value ? '********' : '' }
+        : row,
+    )
+    return c.json({ config })
   })
 
   /**
@@ -234,6 +296,8 @@ export function adminRoutes() {
 
     const bad = entries.find(([k]) => !/^[a-z0-9_]{2,40}$/.test(k))
     if (bad) return c.json({ error: '键名不合法：' + bad[0] }, 400)
+    const blocked = entries.find(([k]) => BLOCKED_CONFIG_KEYS.has(k))
+    if (blocked) return c.json({ error: '不允许通过此接口修改配置项：' + blocked[0] }, 400)
 
     const now = Math.floor(Date.now() / 1000)
     const stmts = entries.map(([k, v]) => {
@@ -246,13 +310,7 @@ export function adminRoutes() {
     })
 
     await c.env.DB.batch(stmts)
-    await Promise.all([
-      invalidate(c.env, 'site-config'),
-      invalidate(c.env, 'cover-urls'),
-      invalidate(c.env, 'extra-config'),
-      invalidate(c.env, 'img-config'),
-      invalidatePrefix(c.env, 'blog-posts:'),
-    ])
+    await invalidateForConfigKeys(c.env, entries.map(([k]) => k))
     return c.json({ ok: true, count: entries.length })
   })
 
@@ -265,6 +323,7 @@ export function adminRoutes() {
     const key = c.req.param('key')
     if (key === 'live2d_base') return c.json({ ok: true })
     if (!/^[a-z0-9_]{2,40}$/.test(key)) return c.json({ error: '键名不合法' }, 400)
+    if (BLOCKED_CONFIG_KEYS.has(key)) return c.json({ error: '不允许修改该配置项' }, 400)
 
     let body: { value?: unknown }
     try {
@@ -284,13 +343,7 @@ export function adminRoutes() {
       .bind(key, value, Math.floor(Date.now() / 1000))
       .run()
 
-    await Promise.all([
-      invalidate(c.env, 'site-config'),
-      invalidate(c.env, 'cover-urls'),
-      invalidate(c.env, 'extra-config'),
-      invalidate(c.env, 'img-config'),
-      invalidatePrefix(c.env, 'blog-posts:'),
-    ])
+    await invalidateForConfigKeys(c.env, [key])
     return c.json({ ok: true })
   })
 

@@ -240,12 +240,23 @@ function jsInput(root: any): string {
  * 三种写法依次尝试：单个表达式（`return (code)`）、带顶层 return 的语句块、
  * 以及「最后一个表达式的值就是结果」（阅读的规则常常不写 return，用 eval 取完成值）。
  */
+const JS_BLOCKED_GLOBALS = [
+  'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'sendBeacon', 'importScripts',
+  'Worker', 'SharedWorker', 'caches', 'indexedDB', 'localStorage', 'sessionStorage',
+  'document', 'window', 'self', 'globalThis', 'parent', 'top', 'frames', 'navigator',
+  'location', 'Image',
+]
+
 function runJsExpr(code: string, result: string, baseUrl: string): string {
   if (!code) return ''
+  const make = (body: string) => {
+    const fn = new Function('result', 'baseUrl', ...JS_BLOCKED_GLOBALS, body)
+    return fn(result, baseUrl, ...JS_BLOCKED_GLOBALS.map(() => undefined))
+  }
   const attempts: (() => unknown)[] = [
-    () => new Function('result', 'baseUrl', 'return (' + code + ')')(result, baseUrl),
-    () => new Function('result', 'baseUrl', code)(result, baseUrl),
-    () => new Function('result', 'baseUrl', 'return eval(' + JSON.stringify(code) + ')')(result, baseUrl),
+    () => make('return (' + code + ')'),
+    () => make(code),
+    () => make('return eval(' + JSON.stringify(code) + ')'),
   ]
   for (const run of attempts) {
     let v: unknown
@@ -486,6 +497,13 @@ const ALLOWED_TAGS = new Set([
 ])
 const ALLOWED_ATTRS = new Set(['src', 'alt', 'href', 'class'])
 
+function isSafeContentUrl(raw: string): boolean {
+  const s = String(raw ?? '').trim()
+  if (!s || /[\u0000-\u001f\u007f\\]/.test(s)) return false
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return /^(https?:\/\/|mailto:)/i.test(s)
+  return !s.startsWith('//')
+}
+
 export function sanitize(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html')
   doc.querySelectorAll('script,style,iframe,object,embed,link,meta').forEach((e) => e.remove())
@@ -499,7 +517,7 @@ export function sanitize(html: string): string {
     }
     for (const a of [...el.attributes]) {
       if (!ALLOWED_ATTRS.has(a.name)) el.removeAttribute(a.name)
-      else if ((a.name === 'src' || a.name === 'href') && /^\s*javascript:/i.test(a.value))
+      else if ((a.name === 'src' || a.name === 'href') && !isSafeContentUrl(a.value))
         el.removeAttribute(a.name)
     }
   }

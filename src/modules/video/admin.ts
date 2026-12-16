@@ -2,9 +2,38 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { invalidate } from '../../lib/cache'
+import { fetchWithTimeout, parsePublicHttpUrl } from '../../lib/net'
 import { searchSite, type SiteRow } from './sites'
 
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, last_checked_at, last_latency_ms'
+
+async function fetchSubscription(initial: URL): Promise<Response> {
+  let current = initial
+  for (let hop = 0; hop <= 4; hop++) {
+    const res = await fetchWithTimeout(
+      current.toString(),
+      { headers: { Accept: 'application/json' }, redirect: 'manual' },
+      15_000,
+    )
+    const location = res.headers.get('location')
+    if ([301, 302, 303, 307, 308].includes(res.status) && location) {
+      res.body?.cancel().catch(() => undefined)
+      if (hop === 4) throw new Error('重定向过多')
+      let next: URL
+      try {
+        next = new URL(location, current)
+      } catch {
+        throw new Error('重定向地址无效')
+      }
+      const safe = parsePublicHttpUrl(next.toString())
+      if (!safe) throw new Error('重定向地址不是公开地址')
+      current = safe
+      continue
+    }
+    return res
+  }
+  throw new Error('重定向过多')
+}
 
 function readSite(body: Record<string, unknown>) {
   const name = String(body.name ?? '').trim().slice(0, 40)
@@ -122,14 +151,12 @@ export function adminRoutes() {
     }
 
     const url = String(body.url ?? '').trim()
-    if (!/^https?:\/\//i.test(url)) return c.json({ error: '订阅地址必须是 http/https 完整地址' }, 400)
+    const safeUrl = parsePublicHttpUrl(url)
+    if (!safeUrl) return c.json({ error: '订阅地址必须是公开的 http/https 完整地址' }, 400)
 
     let data: { api_site?: unknown }
     try {
-      const res = await fetch(url, {
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(15_000),
-      })
+      const res = await fetchSubscription(safeUrl)
       if (!res.ok) return c.json({ error: `订阅返回 ${res.status}` }, 502)
       data = (await res.json()) as { api_site?: unknown }
     } catch (e) {
@@ -159,7 +186,7 @@ export function adminRoutes() {
 
     for (const s of list) {
       const apiUrl = String(s?.api ?? s?.url ?? '').trim()
-      if (!/^https?:\/\//i.test(apiUrl) || existing.has(apiUrl)) {
+      if (!parsePublicHttpUrl(apiUrl) || existing.has(apiUrl)) {
         skipped++
         continue
       }

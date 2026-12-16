@@ -2,20 +2,39 @@ import type { Bindings } from './types'
 
 interface MemEntry {
   value: unknown
-  exp: number
+  freshUntil: number
+  staleUntil: number
 }
 
 /**
- * KV 出错时的短暂内存兜底，避免每个请求都回源 D1。
- * 正常路径仍以 KV 为准，后台清键后能立即读到新值。
+ * isolate 内短缓存：先挡住高频重复读取，KV 失败时还能用旧值兜底。
+ * fresh 只有十几秒，跨 isolate 的后台更新最多延迟这么久生效。
  */
-const memFallback = new Map<string, MemEntry>()
+const memCache = new Map<string, MemEntry>()
 const inflight = new Map<string, Promise<unknown>>()
-const MAX_MEM_ENTRIES = 64
+const MAX_MEM_ENTRIES = 256
+const MEM_FRESH_MS = 15_000
+const MEM_STALE_MS = 120_000
 
 function remember(key: string, value: unknown, ttlSec: number): void {
-  if (memFallback.size >= MAX_MEM_ENTRIES && !memFallback.has(key)) memFallback.clear()
-  memFallback.set(key, { value, exp: Date.now() + Math.min(ttlSec, 60) * 1000 })
+  if (memCache.size >= MAX_MEM_ENTRIES && !memCache.has(key)) memCache.clear()
+  const now = Date.now()
+  const ttlMs = Math.max(0, ttlSec * 1000)
+  memCache.set(key, {
+    value,
+    freshUntil: now + Math.min(ttlMs, MEM_FRESH_MS),
+    staleUntil: now + Math.min(ttlMs, MEM_STALE_MS),
+  })
+}
+
+function staleValue(key: string): { hit: true; value: unknown } | { hit: false } {
+  const entry = memCache.get(key)
+  if (entry && Date.now() < entry.staleUntil) return { hit: true, value: entry.value }
+  return { hit: false }
+}
+
+export interface CacheOptions<T> {
+  shouldCache?: (value: T) => boolean
 }
 
 /**
@@ -24,7 +43,16 @@ function remember(key: string, value: unknown, ttlSec: number): void {
  * 站点配置、分类标签这类。写入失败不影响返回。
  * 同一 isolate 内并发未命中只回源一次，避免一页并发请求重复查 D1、重复写 KV。
  */
-export async function cached<T>(env: Bindings, key: string, ttlSec: number, load: () => Promise<T>): Promise<T> {
+export async function cached<T>(
+  env: Bindings,
+  key: string,
+  ttlSec: number,
+  load: () => Promise<T>,
+  opts?: CacheOptions<T>,
+): Promise<T> {
+  const mem = memCache.get(key)
+  if (mem && Date.now() < mem.freshUntil) return mem.value as T
+
   const kv = env.CACHE
   if (kv) {
     try {
@@ -34,8 +62,8 @@ export async function cached<T>(env: Bindings, key: string, ttlSec: number, load
         return hit as T
       }
     } catch {
-      const fallback = memFallback.get(key)
-      if (fallback && Date.now() < fallback.exp) return fallback.value as T
+      const fallback = staleValue(key)
+      if (fallback.hit) return fallback.value as T
     }
   }
 
@@ -44,12 +72,15 @@ export async function cached<T>(env: Bindings, key: string, ttlSec: number, load
 
   const task = (async () => {
     const value = await load()
-    remember(key, value, ttlSec)
-    if (kv) {
-      try {
-        await kv.put(key, JSON.stringify(value), { expirationTtl: ttlSec })
-      } catch {
-        // 写失败不影响本次返回
+    const shouldStore = !opts?.shouldCache || opts.shouldCache(value)
+    if (shouldStore) {
+      remember(key, value, ttlSec)
+      if (kv) {
+        try {
+          await kv.put(key, JSON.stringify(value), { expirationTtl: ttlSec })
+        } catch {
+          // 写失败不影响本次返回
+        }
       }
     }
     return value
@@ -75,6 +106,7 @@ export async function cacheJson<T>(
   key: string,
   ttlSec: number,
   load: () => Promise<T>,
+  opts?: CacheOptions<T>,
 ): Promise<T> {
   const req = new Request('https://moehub-cache.internal/' + encodeURIComponent(key))
 
@@ -86,6 +118,7 @@ export async function cacheJson<T>(
   }
 
   const data = await load()
+  if (opts?.shouldCache && !opts.shouldCache(data)) return data
 
   try {
     ctx.waitUntil(
@@ -105,7 +138,7 @@ export async function cacheJson<T>(
 
 /** 数据变了就清掉对应缓存键。 */
 export async function invalidate(env: Bindings, key: string): Promise<void> {
-  memFallback.delete(key)
+  memCache.delete(key)
   const kv = env.CACHE
   if (!kv) return
   try {
@@ -118,8 +151,8 @@ export async function invalidate(env: Bindings, key: string): Promise<void> {
 /** 清掉所有以 prefix 开头的缓存键（例如列表页的多个分页/筛选组合） */
 export async function invalidatePrefix(env: Bindings, prefix: string): Promise<void> {
   if (!prefix) return
-  for (const key of memFallback.keys()) {
-    if (key.startsWith(prefix)) memFallback.delete(key)
+  for (const key of memCache.keys()) {
+    if (key.startsWith(prefix)) memCache.delete(key)
   }
   const kv = env.CACHE
   if (!kv) return
@@ -139,7 +172,7 @@ export async function invalidatePrefix(env: Bindings, prefix: string): Promise<v
 
 /** 后台一键清缓存：清空 KV 里的站点配置、源清单、首页/豆瓣等全部缓存键。 */
 export async function clearCaches(env: Bindings): Promise<string[]> {
-  memFallback.clear()
+  memCache.clear()
   const kv = env.CACHE
   if (!kv) return []
 

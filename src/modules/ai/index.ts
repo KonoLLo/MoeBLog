@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { generate } from './gemini'
-import { charge, readUsage } from './usage'
+import { charge, readUsage, refund } from './usage'
 import { generateContent } from './content'
 import { toMatchQuery, shapePost, type PostRow } from '../blog/post'
 
@@ -48,6 +48,7 @@ ai.post('/write', requireAdmin(), async (c) => {
     const out = await generate(c.env, prompt, { temperature: 0.7, maxTokens: 1200 })
     return c.json({ result: out, used: usage.used, limit: usage.limit })
   } catch (e) {
+    await refund(c.env, 'write')
     const msg = e instanceof Error ? e.message : '生成失败'
     return c.json({ error: msg.slice(0, 160) }, 502)
   }
@@ -122,6 +123,7 @@ ${list}
     const answer = await generate(c.env, prompt, { temperature: 0.3, maxTokens: 400 })
     return c.json({ answer, posts: candidates, used: usage.used, limit: usage.limit })
   } catch (e) {
+    await refund(c.env, 'search')
     const msg = e instanceof Error ? e.message : '生成失败'
     return c.json({ error: msg.slice(0, 160), posts: candidates }, 502)
   }

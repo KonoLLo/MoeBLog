@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { invalidate } from '../../lib/cache'
 import { listDir, resolveConfig } from './openlist'
 
 const CFG_KEYS = ['openlist_url', 'openlist_token', 'openlist_user', 'openlist_pass']
@@ -51,7 +52,7 @@ export function adminRoutes() {
     }
 
     const items: [string, string][] = []
-    if (url) items.push(['openlist_url', url])
+    if (body.url !== undefined) items.push(['openlist_url', url])
     if (body.user !== undefined) items.push(['openlist_user', String(body.user).trim().slice(0, 80)])
     if (body.pass) items.push(['openlist_pass', String(body.pass).slice(0, 200)])
     if (body.token) items.push(['openlist_token', String(body.token).trim().slice(0, 400)])
@@ -67,7 +68,7 @@ export function adminRoutes() {
     }
 
     // 换地址或换账号后旧 token 就废了，清掉缓存，别等它自己过期
-    if (items.length) await c.env.CACHE?.delete('openlist-token')
+    if (items.length) await invalidate(c.env, 'openlist-token')
 
     return c.json({ ok: true })
   })

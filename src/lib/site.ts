@@ -127,7 +127,7 @@ function normalizeRepoLive2dUrl(raw: string): string {
   try {
     const u = new URL(raw)
     if (!/^(?:[^/]+\.)?(?:jsdmirror\.cn|jsdelivr\.net)$/i.test(u.hostname)) return raw
-    const m = /^\/gh\/KonoLLo\/MoeBLog@[^/]+\/(.+)$/i.exec(u.pathname)
+    const m = /^\/gh\/[^/]+\/[^/@]+@[^/]+\/(.+)$/i.exec(u.pathname)
     if (!m) return raw
     const decoded = decodePathSafe(m[1])
     if (!decoded.startsWith('public/')) return raw
@@ -139,10 +139,6 @@ function normalizeRepoLive2dUrl(raw: string): string {
   }
 }
 
-const WHALE_LIVE2D_MODEL = '/deco/Whale/whale.model3.json'
-const DEEPSEEK_LIVE2D_MODEL = '/deco/DeepSeek/大肥鱼.model3.json'
-const BUILTIN_LIVE2D_MODELS = [WHALE_LIVE2D_MODEL, DEEPSEEK_LIVE2D_MODEL] as const
-
 export function sanitizeLive2dModelValue(raw?: string | null): string {
   const out: string[] = []
   for (const line of String(raw ?? '').split(/\r?\n/)) {
@@ -151,12 +147,6 @@ export function sanitizeLive2dModelValue(raw?: string | null): string {
     const normalized = normalizeRepoLive2dUrl(s)
     if (!out.includes(normalized)) out.push(normalized)
     if (out.length >= 8) break
-  }
-  if (
-    out.length === 1 &&
-    (out[0] === WHALE_LIVE2D_MODEL || out[0] === DEEPSEEK_LIVE2D_MODEL)
-  ) {
-    return BUILTIN_LIVE2D_MODELS.join('\n')
   }
   return out.join('\n')
 }

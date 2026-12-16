@@ -50,22 +50,29 @@ extra.get('/schedule', async (c) => {
 
 /* ---------- 相册 ---------- */
 extra.get('/albums', async (c) => {
-  const name = c.req.query('name')
-  const data = await cached(c.env, `albums:${name || '*'}`, 300, async () => {
-    const where = name ? 'WHERE a.name = ?' : ''
-    const binds = name ? [name] : []
+  const name = (c.req.query('name') ?? '').trim().slice(0, 24)
+  const cacheKey = `albums:${name ? 'n:' + encodeURIComponent(name) : '*'}`
+  const data = await cached(
+    c.env,
+    cacheKey,
+    300,
+    async () => {
+      const where = name ? 'WHERE a.name = ?' : ''
+      const binds = name ? [name] : []
 
-    const { results } = await c.env.DB.prepare(
-      `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
+      const { results } = await c.env.DB.prepare(
+        `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
        FROM albums a JOIN images i ON i.id = a.image_id
        ${where} ORDER BY a.created_at DESC LIMIT 120`,
-    )
-      .bind(...binds)
-      .all()
+      )
+        .bind(...binds)
+        .all()
 
-    const names = await c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC').all()
-    return { images: results ?? [], folders: names.results ?? [] }
-  })
+      const names = await c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC').all()
+      return { images: results ?? [], folders: names.results ?? [] }
+    },
+    { shouldCache: (value) => !name || value.images.length > 0 },
+  )
 
   /** 相册只在后台增删，前台给 5 分钟缓存；后台读的是 /admin/albums，不受影响 */
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')

@@ -27,7 +27,11 @@ onMounted(async () => {
   const models = live2dModelDisplayUrls(cfg.live2d_model)
   const w = window as unknown as Record<string, unknown>
   w.__pioModels = models
-  w.pio_instance = mountLive2D(models)
+  try {
+    w.pio_instance = mountLive2D(models)
+  } catch {
+    booted = false
+  }
 })
 </script>
 

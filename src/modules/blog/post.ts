@@ -117,13 +117,14 @@ export function toMatchQuery(raw: string): string {
   return tokens.map((t) => `"${t}"`).join(' AND ')
 }
 
-/** 同步全文索引：先删后插，避免残留旧内容 */
+/** 同步全文索引：同一批原子替换，避免先删后插失败时丢索引 */
 export async function syncFts(db: D1Database, postId: number, title: string, content: string): Promise<void> {
-  await db.prepare('DELETE FROM posts_fts WHERE post_id = ?').bind(postId).run()
-  await db
-    .prepare('INSERT INTO posts_fts (post_id, title_seg, content_seg) VALUES (?, ?, ?)')
-    .bind(postId, segment(title), segment(content))
-    .run()
+  await db.batch([
+    db.prepare('DELETE FROM posts_fts WHERE post_id = ?').bind(postId),
+    db
+      .prepare('INSERT INTO posts_fts (post_id, title_seg, content_seg) VALUES (?, ?, ?)')
+      .bind(postId, segment(title), segment(content)),
+  ])
 }
 
 export async function removeFts(db: D1Database, postId: number): Promise<void> {

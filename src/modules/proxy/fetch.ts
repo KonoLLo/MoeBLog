@@ -2,31 +2,26 @@ import type { Context } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { getSecret } from '../../lib/secret'
 import { applySourceConfig, loadSourceConfig, type SourceKind } from '../../lib/sourceConfig'
+import {
+  b64urlDecode,
+  b64urlEncode,
+  fetchWithTimeout,
+  parsePublicHttpUrl,
+  safeEqual,
+} from '../../lib/net'
 
 type Env = { Bindings: Bindings }
 
 const enc = new TextEncoder()
+const MAX_BODY_BYTES = 256 * 1024
+const MAX_REDIRECTS = 4
 
-function bytesToB64url(bytes: Uint8Array): string {
-  let bin = ''
-  for (const b of bytes) bin += String.fromCharCode(b)
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-function b64urlEncode(str: string): string {
-  return bytesToB64url(enc.encode(str))
-}
-
-function b64urlDecode(s: string): string {
-  const b = s.replace(/-/g, '+').replace(/_/g, '/')
-  const pad = b + '='.repeat((4 - (b.length % 4)) % 4)
-  const bin = atob(pad)
-  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))
-}
-
-async function hmac(secret: string, payload: string): Promise<string> {
+async function hmacB64(secret: string, payload: string): Promise<string> {
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  return bytesToB64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payload))))
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payload)))
+  let bin = ''
+  for (const b of sig) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 /**
@@ -48,10 +43,14 @@ export async function makeFetchKey(
   ttlSec = 3600,
   scope?: FetchScope,
 ): Promise<string> {
+  const parsedBase = parsePublicHttpUrl(base)
+  if (!parsedBase) throw new Error('主地址不合法')
+  if (referer && !parsePublicHttpUrl(referer)) throw new Error('Referer 不合法')
+  base = parsedBase.toString()
   const exp = Math.floor(Date.now() / 1000) + ttlSec
   const scopePart = scope ? `${scope.kind}:${scope.id}` : ''
   const payload = scope ? `${base}|${referer}|${exp}|${scopePart}` : `${base}|${referer}|${exp}`
-  const sig = await hmac(await getSecret(env, db, 'stream'), payload)
+  const sig = await hmacB64(await getSecret(env, db, 'stream'), payload)
   const data: Record<string, unknown> = { b: base, r: referer, e: exp, s: sig }
   if (scope) data.sc = [scope.kind, scope.id]
   return b64urlEncode(JSON.stringify(data))
@@ -79,11 +78,15 @@ export async function parseFetchKey(env: Bindings, db: D1Database, key: string):
       }
     }
     const payload = scope ? `${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `${o.b}|${referer}|${o.e}`
-    const expect = await hmac(await getSecret(env, db, 'stream'), payload)
-    if (expect !== o.s) return null
+    const expect = await hmacB64(await getSecret(env, db, 'stream'), payload)
+    if (!safeEqual(expect, o.s)) return null
 
-    const u = new URL(o.b)
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    const base = parsePublicHttpUrl(o.b)
+    if (!base) return null
+    if (referer) {
+      const ref = parsePublicHttpUrl(referer)
+      if (!ref) return null
+    }
     return { base: o.b, referer, scope }
   } catch {
     return null
@@ -95,11 +98,6 @@ function sameHost(target: URL, base: URL): boolean {
   return target.host === base.host
 }
 
-/**
- * 允许书源透传给源站的请求头。
- * 有些站要签名（x-auth-signature）、设备信息（deviceinfo）或 API key，
- * 不放行的话书源只能拿到未授权的响应。
- */
 const FORWARDABLE = new Set([
   'accept',
   'accept-language',
@@ -129,7 +127,6 @@ const FORWARDABLE = new Set([
   'app-uuid',
   'app-platform',
   'app-build-version',
-  // 禁漫天堂（recode-jm）用 token + tokenparam 做接口鉴权，缺了源站只回非加密结构
   'token',
   'tokenparam',
   'sec-fetch-dest',
@@ -140,6 +137,45 @@ const FORWARDABLE = new Set([
   'cookie',
 ])
 
+async function readLimitedText(req: Request, maxBytes: number): Promise<string | null> {
+  const len = Number(req.headers.get('content-length') ?? '')
+  if (Number.isFinite(len) && len > maxBytes) return null
+  if (!req.body) return ''
+  const reader = req.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        return null
+      }
+      chunks.push(value)
+    }
+  } catch {
+    return null
+  }
+  const buf = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    buf.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(buf)
+}
+
+function minimalHeaders(headers: Headers): Headers {
+  const out = new Headers()
+  for (const name of ['accept', 'accept-language', 'user-agent', 'content-type']) {
+    const value = headers.get(name)
+    if (value) out.set(name, value)
+  }
+  return out
+}
+
 export async function handleFetch(c: Context<Env>) {
   const key = c.req.query('k') ?? ''
   const raw = c.req.query('u') ?? ''
@@ -148,14 +184,17 @@ export async function handleFetch(c: Context<Env>) {
   const parsed = await parseFetchKey(c.env, c.env.DB, key)
   if (!parsed) return c.json({ error: '密钥无效或已过期' }, 403)
 
-  let target: URL
-  try {
-    target = new URL(raw)
-  } catch {
-    return c.json({ error: '地址无效' }, 400)
-  }
-  if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-    return c.json({ error: '只支持 http/https' }, 400)
+  const target = parsePublicHttpUrl(raw)
+  if (!target) {
+    const invalid = (() => {
+      try {
+        new URL(raw)
+        return false
+      } catch {
+        return true
+      }
+    })()
+    return c.json({ error: invalid ? '地址无效' : '不允许代理内网地址' }, invalid ? 400 : 403)
   }
 
   const base = new URL(parsed.base)
@@ -170,17 +209,23 @@ export async function handleFetch(c: Context<Env>) {
   headers.set('Accept', '*/*')
   if (parsed.referer) headers.set('Referer', parsed.referer)
 
-  // 书源自己的头走 x-proxy-* 前缀进来，校验后还原成真实头名
   for (const [k, v] of Object.entries(c.req.header())) {
     const m = k.match(/^x-proxy-(.+)$/i)
     if (!m || !FORWARDABLE.has(m[1].toLowerCase())) continue
-    headers.set(m[1].toLowerCase(), v)
+    try {
+      headers.set(m[1].toLowerCase(), v)
+    } catch {
+      // 非法头值直接丢弃
+    }
   }
 
-  // 登录之类要 POST，请求体原样转给源站
-  const reqBody = method === 'POST' ? await c.req.text() : undefined
+  let reqBody: string | undefined
+  if (method === 'POST') {
+    const text = await readLimitedText(c.req.raw, MAX_BODY_BYTES)
+    if (text === null) return c.json({ error: '请求体太大' }, 413)
+    reqBody = text
+  }
 
-  // 源配置里的凭据只在这里注入，客户端始终拿不到原值
   let finalUrl = target.toString()
   let finalBody = reqBody
   if (parsed.scope) {
@@ -192,22 +237,73 @@ export async function handleFetch(c: Context<Env>) {
     }
   }
 
-  let upstream: Response
-  try {
-    upstream = await fetch(finalUrl, { method, headers, body: finalBody, redirect: 'follow' })
-  } catch {
-    return c.json({ error: '源站连不上' }, 502)
+  const initial = parsePublicHttpUrl(finalUrl)
+  if (!initial || !sameHost(initial, base)) {
+    return c.json({ error: '地址超出授权范围' }, 403)
   }
 
-  const out = new Headers()
-  out.set('Access-Control-Allow-Origin', '*')
+  let current = initial
+  let currentMethod = method
+  let currentBody = finalBody
+  let currentHeaders = headers
+  let upstream: Response | null = null
 
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    let res: Response
+    try {
+      res = await fetchWithTimeout(
+        current.toString(),
+        { method: currentMethod, headers: currentHeaders, body: currentBody, redirect: 'manual' },
+        20_000,
+      )
+    } catch {
+      return c.json({ error: '源站连不上' }, 502)
+    }
+
+    if (![301, 302, 303, 307, 308].includes(res.status)) {
+      upstream = res
+      break
+    }
+    const location = res.headers.get('location')
+    if (!location) {
+      upstream = res
+      break
+    }
+    if (hop === MAX_REDIRECTS) {
+      res.body?.cancel().catch(() => undefined)
+      return c.json({ error: '重定向次数过多' }, 502)
+    }
+    let next: URL
+    try {
+      next = new URL(location, current)
+    } catch {
+      res.body?.cancel().catch(() => undefined)
+      return c.json({ error: '重定向地址无效' }, 502)
+    }
+    const checked = parsePublicHttpUrl(next.toString())
+    if (!checked) {
+      res.body?.cancel().catch(() => undefined)
+      return c.json({ error: '重定向目标不允许访问' }, 403)
+    }
+    if (checked.host !== current.host) {
+      currentHeaders = minimalHeaders(currentHeaders)
+      currentHeaders.set('Referer', checked.toString())
+    }
+    if ([301, 302, 303].includes(res.status) && currentMethod === 'POST') {
+      currentMethod = 'GET'
+      currentBody = undefined
+      currentHeaders.delete('content-type')
+    }
+    res.body?.cancel().catch(() => undefined)
+    current = checked
+  }
+
+  if (!upstream) return c.json({ error: '源站连不上' }, 502)
+
+  const out = new Headers()
   let ct = upstream.headers.get('Content-Type') ?? ''
   let body: BodyInit | null = upstream.body
 
-  // 不少老书站是 GBK 编码但响应头不带 charset，浏览器只能按 UTF-8 解，结果整页乱码。
-  // 这里从 HTML 头部把 charset 找出来补进响应头，解码仍然交给浏览器。
-  // 只对 HTML 做，图片之类照旧走流，不占内存。
   if (/text\/html/i.test(ct) && !/charset\s*=/i.test(ct)) {
     const buf = await upstream.arrayBuffer()
     const head = new TextDecoder('latin1').decode(buf.slice(0, 2048))
@@ -216,9 +312,6 @@ export async function handleFetch(c: Context<Env>) {
     body = buf
   }
 
-  // JSON 接口不能缓存：有的站（禁漫天堂）用请求那一刻的时间戳加密响应，
-  // 缓存下来的旧响应拿新的时间戳去解必然是乱码。HTML 和图片照旧缓存十分钟。
-  // 出错的响应也不能缓存，不然 Cloudflare 403 验证页会被边缘节点反复发给后续请求。
   const cacheable = upstream.status >= 200 && upstream.status < 300
   out.set('Cache-Control', !cacheable || /application\/json/i.test(ct) ? 'no-store' : 'public, max-age=600')
   out.set('Content-Type', ct || 'text/html; charset=utf-8')

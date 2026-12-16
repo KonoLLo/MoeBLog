@@ -63,6 +63,39 @@ function resolveRepoRef(env: Record<string, string>): string {
   return ''
 }
 
+function resolveRepoSlug(): string | null {
+  try {
+    const raw = execSync('git remote get-url origin', {
+      cwd: fileURLToPath(new URL('.', import.meta.url)),
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim()
+      .replace(/\/+$/, '')
+    const m = raw.match(/(?:github\.com[:/])([^/]+)\/([^/]+?)(?:\.git)?$/i)
+    if (!m) return null
+    const owner = m[1]
+    const repo = m[2].replace(/\.git$/i, '')
+    if (
+      !/^[A-Za-z0-9_.-]+$/.test(owner) ||
+      !/^[A-Za-z0-9_.-]+$/.test(repo) ||
+      owner.includes('..') ||
+      repo.includes('..')
+    ) {
+      return null
+    }
+    return `${owner}/${repo}`
+  } catch {
+    return null
+  }
+}
+
+function defaultAssetCdnBase(): string {
+  const slug = resolveRepoSlug()
+  if (!slug) return DEFAULT_ASSET_CDN_BASE
+  return DEFAULT_ASSET_CDN_BASE.replace(/\/gh\/[^/]+\/[^/@]+\//i, `/gh/${slug}/`)
+}
+
 function listRepoPublicAssets(publicDir: string): string[] {
   const assets: string[] = []
   const walk = (dir: string) => {
@@ -118,7 +151,7 @@ export default defineConfig(({ command, mode }) => {
   const publicDir = fileURLToPath(new URL('./public', import.meta.url))
   const env = loadEnv(mode, webDir, '')
   const configuredCdnBase = env.VITE_ASSET_CDN_BASE
-  const defaultCdnBase = pinAssetCdnBase(DEFAULT_ASSET_CDN_BASE, resolveRepoRef(env))
+  const defaultCdnBase = pinAssetCdnBase(defaultAssetCdnBase(), resolveRepoRef(env))
   const cdnBase =
     command === 'build'
       ? normalizeAssetCdnBase(configuredCdnBase === undefined ? defaultCdnBase : configuredCdnBase)

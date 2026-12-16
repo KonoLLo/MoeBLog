@@ -56,7 +56,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 | `IMG_TG_TOKEN` / `IMG_TG_CHAT` | Telegram 图床 |
 | `IMG_BUCKET` | R2 绑定（图床选 `r2` 时） |
 
-前端构建变量见 `web/.env.example`（`VITE_ASSET_CDN_BASE` / `VITE_ASSET_CDN_REF`），只填公开地址。Live2D 运行时在 `public/live2d/`，无需 `VITE_LIVE2D_BASE`；默认 Whale、可切 DeepSeek，`public/deco/` 模型构建时不进 `dist/`（默认走固定 commit 的 CDN）。
+前端构建变量见 `web/.env.example`（`VITE_ASSET_CDN_BASE` / `VITE_ASSET_CDN_REF`），只填公开地址。Live2D 运行时在 `public/live2d/`，无需 `VITE_LIVE2D_BASE`；内置 Whale 与 DeepSeek 双模型（默认 Whale 优先，可切换），`public/deco/DeepSeek`、`public/deco/Whale` 构建时不进 `dist/`，默认走固定 commit 的 CDN；显式设置 `VITE_ASSET_CDN_BASE=` 可关闭 CDN 并回退站内资源，此时需自行托管模型文件。
 
 ## 部署
 

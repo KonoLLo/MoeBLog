@@ -18,7 +18,12 @@ function escapeHtml(s: string): string {
 }
 
 export async function readMaintenance(env: Bindings): Promise<MaintenanceConfig> {
-  const raw = await getPublicSiteConfig(env)
+  let raw: Record<string, string> = {}
+  try {
+    raw = await getPublicSiteConfig(env)
+  } catch {
+    raw = {}
+  }
   const title = (raw?.maintenance_title || SITE_DEFAULTS.maintenance_title).trim() || SITE_DEFAULTS.maintenance_title
   const message =
     (raw?.maintenance_message || SITE_DEFAULTS.maintenance_message).trim() || SITE_DEFAULTS.maintenance_message

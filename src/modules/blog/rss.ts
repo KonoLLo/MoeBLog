@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { cached } from '../../lib/cache'
-import { SITE_DEFAULTS, getPublicSiteConfig, siteEnabled, siteInt } from '../../lib/site'
+import { SITE_DEFAULTS, getPublicSiteConfig, normalizeSiteUrl, siteEnabled, siteInt } from '../../lib/site'
 import { makeExcerpt, parseTags } from './post'
 
 export interface RssPostRow {
@@ -104,7 +104,7 @@ rss.get('/rss.xml', async (c) => {
     })
   }
 
-  const origin = new URL(c.req.url).origin
+  const origin = normalizeSiteUrl(cfg.site_url) || new URL(c.req.url).origin
   const xml = await cached<string>(c.env, `blog-posts:rss:${limit}:${encodeURIComponent(origin)}`, 300, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT slug, title, excerpt, substr(content, 1, 4000) AS content, category, tags,

@@ -101,6 +101,7 @@ function webdav(cfg: ImgConfig): ImageBackend | null {
         method: 'PUT',
         headers: headers({ 'Content-Type': mime }),
         body,
+        signal: AbortSignal.timeout(45_000),
       })
       if (!res.ok && res.status !== 201 && res.status !== 204) {
         throw new Error(`WebDAV 上传失败：${res.status}`)
@@ -108,7 +109,11 @@ function webdav(cfg: ImgConfig): ImageBackend | null {
       return { url: `${publicBase}/${key}` }
     },
     async remove(key) {
-      await fetch(`${base}/${key}`, { method: 'DELETE', headers: headers() })
+      await fetch(`${base}/${key}`, {
+        method: 'DELETE',
+        headers: headers(),
+        signal: AbortSignal.timeout(20_000),
+      })
     },
   }
 }
@@ -126,7 +131,11 @@ function telegram(cfg: ImgConfig): ImageBackend | null {
       form.append('chat_id', chatId)
       form.append('document', new Blob([body], { type: mime }), key.split('/').pop() ?? 'image')
 
-      const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, { method: 'POST', body: form })
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(45_000),
+      })
       if (!res.ok) throw new Error(`Telegram 上传失败：${res.status}`)
 
       const data = (await res.json()) as { ok?: boolean; result?: { document?: { file_id?: string } } }

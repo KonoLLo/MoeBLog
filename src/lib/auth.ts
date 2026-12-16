@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import type { Bindings } from './types'
 import { getSecret } from './secret'
+import { safeEqual } from './net'
 
 type Env = { Bindings: Bindings }
 
@@ -10,38 +11,93 @@ const SESSION_TTL = 7 * 24 * 3600
 
 const enc = new TextEncoder()
 
-async function hmac(secret: string, payload: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload))
+function bytesToB64url(bytes: Uint8Array): string {
   let bin = ''
-  for (const b of new Uint8Array(sig)) bin += String.fromCharCode(b)
+  for (const b of bytes) bin += String.fromCharCode(b)
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-/** 常量时间比较，避免通过响应时间猜密码 */
-function safeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  let diff = 0
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
-  return diff === 0
+function b64urlToBytes(s: string): Uint8Array {
+  const b = s.replace(/-/g, '+').replace(/_/g, '/')
+  const pad = b + '='.repeat((4 - (b.length % 4)) % 4)
+  const bin = atob(pad)
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0))
+}
+
+async function hmac(secret: string, payload: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload))
+  return bytesToB64url(new Uint8Array(sig))
+}
+
+const SESSION_EPOCH_KEY = 'session_epoch'
+
+async function readEpoch(db: D1Database): Promise<number> {
+  const row = await db
+    .prepare("SELECT value FROM site_config WHERE key = 'session_epoch'")
+    .first<{ value: string }>()
+  const n = Number(row?.value ?? 0)
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : 0
+}
+
+export async function bumpSessionEpoch(db: D1Database): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO site_config (key, value, updated_at) VALUES (?, '1', ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = CAST(COALESCE(CAST(value AS INTEGER), 0) + 1 AS TEXT),
+         updated_at = excluded.updated_at`,
+    )
+    .bind(SESSION_EPOCH_KEY, Math.floor(Date.now() / 1000))
+    .run()
 }
 
 export async function issueSession(env: Bindings, db: D1Database): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL
+  const epoch = await readEpoch(db)
   const secret = await getSecret(env, db, 'session')
-  return `${exp}.${await hmac(secret, String(exp))}`
+  const sig = await hmac(secret, `v2.${exp}.${epoch}`)
+  return `v2.${exp}.${epoch}.${sig}`
 }
 
 export async function validSession(env: Bindings, db: D1Database, token: string | undefined): Promise<boolean> {
   if (!token) return false
-  const dot = token.indexOf('.')
-  if (dot < 1) return false
-
-  const exp = Number(token.slice(0, dot))
-  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false
-
+  const parts = token.split('.')
+  const now = Math.floor(Date.now() / 1000)
   const secret = await getSecret(env, db, 'session')
-  return safeEqual(token.slice(dot + 1), await hmac(secret, String(exp)))
+
+  let exp: number
+  let epoch: number
+  let sig: string
+
+  if (parts.length === 4 && parts[0] === 'v2') {
+    exp = Number(parts[1])
+    epoch = Number(parts[2])
+    sig = parts[3]
+    if (!Number.isInteger(exp) || !Number.isInteger(epoch) || epoch < 0 || exp < now) return false
+    const expect = await hmac(secret, `v2.${exp}.${epoch}`)
+    if (!safeEqual(sig, expect)) return false
+    try {
+      return epoch === (await readEpoch(db))
+    } catch {
+      return false
+    }
+  }
+
+  if (parts.length === 2) {
+    exp = Number(parts[0])
+    sig = parts[1]
+    if (!Number.isInteger(exp) || exp < now) return false
+    const expect = await hmac(secret, String(exp))
+    if (!safeEqual(sig, expect)) return false
+    try {
+      return (await readEpoch(db)) === 0
+    } catch {
+      return false
+    }
+  }
+
+  return false
 }
 
 /** 首次部署的默认密码。登录后可以在后台改，改完存哈希，之后默认密码就不再生效 */
@@ -54,9 +110,22 @@ async function sha256(text: string): Promise<string> {
   return out
 }
 
+const PBKDF2_PREFIX = 'pbkdf2-sha256$'
+const PBKDF2_ITERATIONS = 100_000
+
+async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
+    key,
+    256,
+  )
+  return new Uint8Array(bits)
+}
+
 /**
  * 密码来源按优先级：后台改过的（数据库里存的是加盐哈希）> 环境变量 ADMIN_PASSWORD > 默认 admin。
- * 这样一键部署不用先配密钥也能登录，登录后再自己改。
+ * 兼容旧版 salt:sha256 和现行 pbkdf2-sha256$... 两种格式。
  */
 export async function verifyPassword(env: Bindings, db: D1Database, input: string): Promise<boolean> {
   const row = await db
@@ -64,8 +133,24 @@ export async function verifyPassword(env: Bindings, db: D1Database, input: strin
     .first<{ value: string }>()
 
   if (row?.value) {
-    const [salt, hash] = row.value.split(':')
-    if (!salt || !hash) return false
+    const stored = row.value
+    if (stored.startsWith(PBKDF2_PREFIX)) {
+      const parts = stored.split('$')
+      if (parts.length !== 4) return false
+      const iterations = Number(parts[1])
+      if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 1_000_000) return false
+      try {
+        const salt = b64urlToBytes(parts[2])
+        const hash = bytesToB64url(await pbkdf2(input, salt, iterations))
+        return safeEqual(hash, parts[3])
+      } catch {
+        return false
+      }
+    }
+    const colon = stored.indexOf(':')
+    if (colon <= 0) return false
+    const salt = stored.slice(0, colon)
+    const hash = stored.slice(colon + 1)
     return safeEqual(await sha256(salt + input), hash)
   }
 
@@ -73,14 +158,15 @@ export async function verifyPassword(env: Bindings, db: D1Database, input: strin
 }
 
 export async function setPassword(db: D1Database, next: string): Promise<void> {
-  const salt = crypto.randomUUID()
-  const hash = await sha256(salt + next)
+  const salt = crypto.getRandomValues(new Uint8Array(16))
+  const hash = await pbkdf2(next, salt, PBKDF2_ITERATIONS)
+  const value = `${PBKDF2_PREFIX}${PBKDF2_ITERATIONS}$${bytesToB64url(salt)}$${bytesToB64url(hash)}`
   await db
     .prepare(
       `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
     )
-    .bind('admin_password_hash', `${salt}:${hash}`, Math.floor(Date.now() / 1000))
+    .bind('admin_password_hash', value, Math.floor(Date.now() / 1000))
     .run()
 }
 

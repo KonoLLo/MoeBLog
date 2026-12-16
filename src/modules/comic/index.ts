@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
+import { parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
   CONFIG_SUMMARY_COLUMNS,
@@ -58,27 +59,25 @@ comic.post('/sign', async (c) => {
   const referer = String(body.referer ?? '').trim()
   const sourceKey = String(body.sourceKey ?? '').trim()
 
-  let ok = false
-  try {
-    const u = new URL(base)
-    ok = u.protocol === 'http:' || u.protocol === 'https:'
-  } catch {}
-  if (!ok) return c.json({ error: '主地址不合法' }, 400)
+  const parsedBase = parsePublicHttpUrl(base)
+  if (!parsedBase) return c.json({ error: '主地址不合法' }, 400)
+  if (referer && !parsePublicHttpUrl(referer)) return c.json({ error: 'Referer 不合法' }, 400)
 
   let scope: FetchScope | undefined
+  let ttl = 600
   if (sourceKey) {
-    const row = await c.env.DB.prepare('SELECT id, script FROM comic_sources WHERE source_key = ?')
+    const row = await c.env.DB.prepare('SELECT id, script FROM comic_sources WHERE source_key = ? AND enabled = 1')
       .bind(sourceKey)
       .first<{ id: number; script: string }>()
-    // 只有目标域名确实出现在该源脚本里才绑定源身份并注入凭据，
-    // 避免拿源 key 去任意域名套取配置的 Cookie/Token。
-    if (row && isHostAllowed(base, allowedHostsForSource('comic', { script: row.script }))) {
+    if (!row) return c.json({ error: '书源不可用' }, 403)
+    if (isHostAllowed(base, allowedHostsForSource('comic', { script: row.script }))) {
       scope = { kind: 'comic', id: row.id }
+      ttl = 3600
     }
   }
 
-  const key = await makeFetchKey(c.env, c.env.DB, base, referer, 3600, scope)
-  return c.json({ key, ttl: 3600 })
+  const key = await makeFetchKey(c.env, c.env.DB, parsedBase.toString(), referer, ttl, scope)
+  return c.json({ key, ttl })
 })
 
 const admin = new Hono<{ Bindings: Bindings }>()

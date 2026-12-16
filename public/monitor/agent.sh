@@ -28,6 +28,10 @@ done
   exit 1
 }
 URL="${URL%/}"
+case "$INTERVAL" in
+  ''|*[!0-9]*) echo "interval 必须是正整数" >&2; exit 1 ;;
+esac
+[ "$INTERVAL" -ge 1 ] || { echo "interval 必须大于 0" >&2; exit 1; }
 
 # ---------- 采集 ----------
 
@@ -120,9 +124,9 @@ if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1; then
   # 不能靠 $0 读回脚本本身：curl | bash 时 $0 是 bash，不是脚本文件，读不到内容。
   {
     echo '#!/usr/bin/env bash'
-    echo "URL='$URL'"
-    echo "TOKEN='$TOKEN'"
-    echo "INTERVAL=$INTERVAL"
+    printf 'URL=%q\n' "$URL"
+    printf 'TOKEN=%q\n' "$TOKEN"
+    printf 'INTERVAL=%q\n' "$INTERVAL"
     declare -f cpu_usage mem_info disk_info net_total net_rate report
     echo 'while true; do report || true; sleep "$INTERVAL"; done'
   } >/usr/local/bin/moehub-agent
@@ -144,7 +148,10 @@ WantedBy=multi-user.target
 EOF
 
   systemctl daemon-reload
-  systemctl enable --now moehub-agent >/dev/null 2>&1 || true
+  if ! systemctl enable --now moehub-agent; then
+    echo "启用并启动 moehub-agent 服务失败" >&2
+    exit 1
+  fi
 
   echo "已装成 systemd 服务（moehub-agent），开机自启。"
   echo "看状态：systemctl status moehub-agent"

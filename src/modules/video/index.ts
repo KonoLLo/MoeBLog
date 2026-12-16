@@ -4,6 +4,7 @@ import { detailSite, latestSite, resolvePlayUrl, searchSite, type SiteRow, type 
 import { makeStreamKey } from './proxy'
 import { adminRoutes } from './admin'
 import { cacheJson, cached } from '../../lib/cache'
+import { parsePublicHttpUrl } from '../../lib/net'
 import { doubanTags } from './douban'
 
 const video = new Hono<{ Bindings: Bindings }>()
@@ -72,13 +73,19 @@ video.get('/home', async (c) => {
 /** 豆瓣榜单。首页的热门分区用，结果缓存 1 小时 */
 video.get('/douban', async (c) => {
   const type = c.req.query('type') === 'tv' ? 'tv' : 'movie'
-  const tag = c.req.query('tag') ?? '热门'
-  const limit = Math.min(40, Math.max(1, Number(c.req.query('limit') || 20)))
-  const start = Math.max(0, Number(c.req.query('start') || 0))
+  const tag = (c.req.query('tag') ?? '').trim().slice(0, 30) || '热门'
+  const rawLimit = Number(c.req.query('limit') || 20)
+  const limit = Number.isFinite(rawLimit) ? Math.min(40, Math.max(1, Math.trunc(rawLimit))) : 20
+  const rawStart = Number(c.req.query('start') || 0)
+  const start = Number.isFinite(rawStart) ? Math.min(10000, Math.max(0, Math.trunc(rawStart))) : 0
 
   try {
-    const list = await cached(c.env, `douban:${type}:${tag}:${start}`, 3600, () =>
-      doubanTags(type, tag, limit, start),
+    const list = await cacheJson(
+      c.executionCtx,
+      `douban:${type}:${encodeURIComponent(tag)}:${start}:${limit}`,
+      3600,
+      () => doubanTags(type, tag, limit, start),
+      { shouldCache: (list) => Array.isArray(list) && list.length > 0 },
     )
     return c.json({ list })
   } catch (e) {
@@ -176,21 +183,41 @@ video.get('/detail', async (c) => {
   }
   if (!detail) return c.json({ error: '没找到这个影片' }, 404)
 
-  const eps = detail.episodes.slice(0, MAX_EPISODES)
-  const episodes = await Promise.all(
-    eps.map(async (e) => ({
-      name: e.name,
-      // 直连地址：源站允许跨域时前端先用它，不消耗本站请求额度
-      direct: e.url,
-      /**
-       * 代理地址：被拦时用。referer 传空串，让代理层按播放地址自己填 Referer——
-       * CDN 校验的是媒体域名，签 api_url 的 origin 过去等于没带。
-       */
-      proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, e.url, '')}`,
-    })),
-  )
+  const cleanEpisodes = (list: typeof detail.episodes) => list.filter((e) => !!parsePublicHttpUrl(e.url))
+  const cleanSources = detail.sources
+    .map((s) => ({ ...s, episodes: cleanEpisodes(s.episodes) }))
+    .filter((s) => s.episodes.length > 0)
+  const allEps = cleanEpisodes(detail.episodes)
+  const eps = allEps.slice(0, MAX_EPISODES)
+  const episodes = (
+    await Promise.all(
+      eps.map(async (e) => {
+        try {
+          return {
+            name: e.name,
+            // 直连地址：源站允许跨域时前端先用它，不消耗本站请求额度
+            direct: e.url,
+            /**
+             * 代理地址：被拦时用。referer 传空串，让代理层按播放地址自己填 Referer——
+             * CDN 校验的是媒体域名，签 api_url 的 origin 过去等于没带。
+             */
+            proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, e.url, '')}`,
+          }
+        } catch {
+          return null
+        }
+      }),
+    )
+  ).filter((e): e is NonNullable<typeof e> => e !== null)
 
-  return c.json({ detail: { ...detail, episodes, truncated: detail.episodes.length > eps.length } })
+  return c.json({
+    detail: {
+      ...detail,
+      episodes,
+      sources: cleanSources,
+      truncated: allEps.length > eps.length,
+    },
+  })
 })
 
 /**
@@ -200,21 +227,55 @@ video.get('/detail', async (c) => {
 video.get('/resolve', async (c) => {
   const siteId = Number(c.req.query('site'))
   const url = (c.req.query('url') ?? '').trim().slice(0, 600)
-  if (!Number.isInteger(siteId) || !/^https?:\/\//i.test(url)) return c.json({ error: '参数不完整' }, 400)
+  const target = parsePublicHttpUrl(url)
+  if (!Number.isInteger(siteId) || !target) return c.json({ error: '参数不完整' }, 400)
 
   const site = (await loadPublicSites(c.env)).find((s) => s.id === siteId)
   if (!site) return c.json({ error: '采集站不可用' }, 404)
+
+  const scopes = new Set<string>()
+  const addScope = (raw: string) => {
+    const u = parsePublicHttpUrl(raw)
+    if (u) scopes.add(u.hostname.toLowerCase().replace(/^www\./, ''))
+  }
+  addScope(site.api_url)
+  try {
+    const inner = new URL(site.api_url).searchParams.get('url')
+    if (inner) addScope(inner)
+  } catch {
+    // api_url 无效时没有可用范围
+  }
+  const host = target.hostname.toLowerCase().replace(/\.+$/, '')
+  const twoPartTlds = new Set(['com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'com.hk', 'com.tw', 'co.uk', 'co.jp', 'com.au', 'co.kr', 'com.sg'])
+  const rootDomain = (h: string): string => {
+    if (/^[\d.]+$/.test(h) || h.includes(':')) return h
+    const parts = h.split('.')
+    if (parts.length <= 2) return h
+    const last2 = parts.slice(-2).join('.')
+    return twoPartTlds.has(last2) ? parts.slice(-3).join('.') : last2
+  }
+  const hostRoot = rootDomain(host)
+  const inScope = [...scopes].some(
+    (scope) => host === scope || host.endsWith('.' + scope) || (!/^[\d.]+$/.test(host) && rootDomain(scope) === hostRoot),
+  )
+  if (!inScope) return c.json({ error: '地址不属于该采集站' }, 403)
 
   let referer = ''
   try {
     referer = new URL(site.api_url).origin
   } catch {}
 
-  const real = await resolvePlayUrl(url, referer)
-  return c.json({
-    direct: real,
-    proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, real, '')}`,
-  })
+  try {
+    const real = await resolvePlayUrl(url, referer)
+    if (!parsePublicHttpUrl(real)) return c.json({ error: '解析结果不合法' }, 502)
+    return c.json({
+      direct: real,
+      proxy: `/proxy/stream/${await makeStreamKey(c.env, c.env.DB, real, '')}`,
+    })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '解析失败'
+    return c.json({ error: msg.slice(0, 120) }, 502)
+  }
 })
 
 /**

@@ -36,6 +36,7 @@ export async function fetchBangumi(apiBase = 'https://api.bgm.tv'): Promise<Sche
   const base = apiBase.trim().replace(/\/+$/, '')
   const res = await fetch(`${base}/calendar`, {
     headers: { Accept: 'application/json', 'User-Agent': 'MoeBLog/1.0' },
+    signal: AbortSignal.timeout(12_000),
   })
   if (!res.ok) throw new Error(`Bangumi 返回 ${res.status}`)
 
@@ -95,6 +96,7 @@ export async function fetchAniList(): Promise<ScheduleDay[]> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ query: ANILIST_QUERY, variables: { season, year } }),
+    signal: AbortSignal.timeout(12_000),
   })
   if (!res.ok) throw new Error(`AniList 返回 ${res.status}`)
 

@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
+import { parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
   CONFIG_SUMMARY_COLUMNS,
@@ -42,32 +43,29 @@ read.post('/sign', async (c) => {
   const sourceId = Number(body.sourceId)
   const sourceKey = String(body.sourceKey ?? '').trim()
 
-  let ok = false
-  try {
-    const u = new URL(base)
-    ok = u.protocol === 'http:' || u.protocol === 'https:'
-  } catch {}
-  if (!ok) return c.json({ error: '主地址不合法' }, 400)
+  const parsedBase = parsePublicHttpUrl(base)
+  if (!parsedBase) return c.json({ error: '主地址不合法' }, 400)
+  if (referer && !parsePublicHttpUrl(referer)) return c.json({ error: 'Referer 不合法' }, 400)
 
   let scope: FetchScope | undefined
+  let ttl = 600
   if (Number.isInteger(sourceId) || sourceKey) {
     const row = Number.isInteger(sourceId)
-      ? await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE id = ?')
+      ? await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE id = ? AND enabled = 1')
           .bind(sourceId)
           .first<{ id: number; source_url: string; rule_json: string }>()
-      : await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE source_url = ?')
+      : await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE source_url = ? AND enabled = 1')
           .bind(sourceKey)
           .first<{ id: number; source_url: string; rule_json: string }>()
-    if (
-      row &&
-      isHostAllowed(base, allowedHostsForSource('book', { source_url: row.source_url, rule_json: row.rule_json }))
-    ) {
+    if (!row) return c.json({ error: '书源不可用' }, 403)
+    if (isHostAllowed(base, allowedHostsForSource('book', { source_url: row.source_url, rule_json: row.rule_json }))) {
       scope = { kind: 'book', id: row.id }
+      ttl = 3600
     }
   }
 
-  const key = await makeFetchKey(c.env, c.env.DB, base, referer, 3600, scope)
-  return c.json({ key, ttl: 3600 })
+  const key = await makeFetchKey(c.env, c.env.DB, parsedBase.toString(), referer, ttl, scope)
+  return c.json({ key, ttl })
 })
 
 const admin = new Hono<{ Bindings: Bindings }>()

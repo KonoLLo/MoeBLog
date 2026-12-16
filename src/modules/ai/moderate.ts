@@ -1,6 +1,6 @@
 import type { Bindings } from '../../lib/types'
 import { generate } from './gemini'
-import { charge } from './usage'
+import { charge, refund } from './usage'
 
 const SPAM = /(微信|加我|日入|兼职|博彩|裸聊|代刷|免费领)/
 
@@ -31,6 +31,7 @@ export async function moderateComment(
     const suspicious = out.includes('垃圾') || ruleCheck(content)
     return { suspicious, verdict: suspicious ? '疑似垃圾' : '正常' }
   } catch {
+    await refund(env, 'comment')
     return { suspicious: ruleCheck(content), verdict: '判定失败' }
   }
 }

@@ -90,6 +90,7 @@ async function call<T>(cfg: OpenListConfig, endpoint: string, body: unknown): Pr
       'User-Agent': 'Mozilla/5.0 (compatible; MoeBLog/1.0)',
     },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   })
 
   if (!res.ok) throw new Error(`OpenList 返回 ${res.status}`)

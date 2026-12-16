@@ -112,7 +112,8 @@ img.post('/upload', requireAdmin(), async (c) => {
 })
 
 img.get('/list', requireAdmin(), async (c) => {
-  const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? 60)))
+  const rawLimit = Number(c.req.query('limit') ?? 60)
+  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.trunc(rawLimit))) : 60
   const { results } = await c.env.DB.prepare(
     'SELECT id, name, backend, url, size, mime, created_at FROM images ORDER BY created_at DESC LIMIT ?',
   )
@@ -164,13 +165,22 @@ img.get('/r2/*', async (c) => {
   })
 })
 
-/** Telegram 后端的图片读取：302 跳到 Telegram 文件地址 */
+/** Telegram 后端的图片读取：按 fileId 缓存转发结果，每个文件一小时只回源一次 */
 img.get('/tg/:fileId', async (c) => {
+  const fileId = c.req.param('fileId')
+  const cache = caches.default
+  const cacheKey = new Request(`https://moehub-cache.internal/img-tg/${encodeURIComponent(fileId)}`)
+  try {
+    const hit = await cache.match(cacheKey)
+    if (hit) return hit
+  } catch {
+    // 缓存不可用就回源
+  }
+
   // token 必须和上传时同源：后台表单把它写进 site_config，只读环境变量会拿不到
   const token = (await loadImgConfig(c.env, c.env.DB)).tgToken
   if (!token) return c.json({ error: '没有配置 Telegram' }, 503)
 
-  const fileId = c.req.param('fileId')
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`, {
       signal: AbortSignal.timeout(10_000),
@@ -181,7 +191,9 @@ img.get('/tg/:fileId', async (c) => {
     if (!d.ok || !path) return c.json({ error: 'Telegram：' + String(d.description || '文件不存在').slice(0, 90) }, 404)
 
     // 不能 302 到 api.telegram.org/file/bot<token>/... ：那等于把 Bot Token 发给每个看图的人
-    const file = await fetch(`https://api.telegram.org/file/bot${token}/${path}`)
+    const file = await fetch(`https://api.telegram.org/file/bot${token}/${path}`, {
+      signal: AbortSignal.timeout(20_000),
+    })
     if (!file.ok) return c.json({ error: `Telegram 返回 ${file.status}` }, 502)
 
     // Telegram 的下载地址恒给 application/octet-stream，照抄过去，站外引用和
@@ -196,13 +208,20 @@ img.get('/tg/:fileId', async (c) => {
     })
     const stored = mimeInfo.mime
 
-    return new Response(file.body, {
+    const response = new Response(file.body, {
       headers: {
         'Content-Type': stored || (upstream.startsWith('image/') ? upstream : mimeOf(path)),
         // getFile 给的地址一小时就换，缓存只开一小时，别拿过期地址喂用户
         'Cache-Control': 'public, max-age=3600',
       },
     })
+    try {
+      const put = cache.put(cacheKey, response.clone()).catch(() => undefined)
+      c.executionCtx.waitUntil(put)
+    } catch {
+      // waitUntil/缓存写失败不影响当前响应
+    }
+    return response
   } catch {
     return c.json({ error: 'Telegram 连不上' }, 502)
   }
@@ -233,7 +252,10 @@ img.post('/cover-sync', requireAdmin(), async (c) => {
 
   let data: unknown
   try {
-    const res = await fetch(target.toString(), { headers: { Accept: 'application/json' } })
+    const res = await fetch(target.toString(), {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+    })
     if (!res.ok) return c.json({ error: `清单地址返回 ${res.status}` }, 502)
     data = await res.json()
   } catch {

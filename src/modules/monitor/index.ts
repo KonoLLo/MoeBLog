@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { cacheJson } from '../../lib/cache'
 
 /**
  * 服务器监控。探针脚本在服务器上定时采集并 POST /report，数据落 D1。
@@ -70,8 +71,9 @@ monitor.post('/report', async (c) => {
 /* ---------- 公开读取 ---------- */
 /** 节点列表，每台带上最新一条上报 */
 monitor.get('/nodes', async (c) => {
-  const { results } = await c.env.DB.prepare(
-    `SELECT n.id, n.name, n.note, n.last_seen, n.created_at,
+  const data = await cacheJson(c.executionCtx, 'monitor-nodes', 45, async () => {
+    const { results } = await c.env.DB.prepare(
+      `SELECT n.id, n.name, n.note, n.last_seen, n.created_at,
             r.ts, r.cpu, r.load1, r.load5, r.load15,
             r.mem_used, r.mem_total, r.swap_used, r.swap_total,
             r.disk_used, r.disk_total, r.net_in, r.net_out, r.uptime
@@ -80,28 +82,33 @@ monitor.get('/nodes', async (c) => {
        ON r.node_id = n.id
       AND r.ts = (SELECT MAX(ts) FROM monitor_records WHERE node_id = n.id)
      ORDER BY n.id`,
-  ).all()
-
-  return c.json({ nodes: results ?? [] })
+    ).all()
+    return { nodes: results ?? [] }
+  })
+  return c.json(data)
 })
 
 /** 某节点的历史记录，画趋势图用 */
 monitor.get('/records', async (c) => {
   const id = Number(c.req.query('id'))
-  const hours = Math.min(168, Math.max(1, Number(c.req.query('hours') || 1)))
-  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+  if (!Number.isInteger(id) || id <= 0) return c.json({ error: 'ID 无效' }, 400)
+  const rawHours = Number(c.req.query('hours') || 1)
+  const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.trunc(rawHours))) : 1
 
-  const since = Math.floor(Date.now() / 1000) - hours * 3600
-  const { results } = await c.env.DB.prepare(
-    `SELECT ts, cpu, load1, mem_used, mem_total, swap_used, swap_total,
+  const data = await cacheJson(c.executionCtx, `monitor-records:${id}:${hours}`, 30, async () => {
+    const since = Math.floor(Date.now() / 1000) - hours * 3600
+    const { results } = await c.env.DB.prepare(
+      `SELECT ts, cpu, load1, mem_used, mem_total, swap_used, swap_total,
             disk_used, disk_total, net_in, net_out
      FROM monitor_records WHERE node_id = ? AND ts >= ?
      ORDER BY ts ASC LIMIT 5000`,
-  )
-    .bind(id, since)
-    .all()
+    )
+      .bind(id, since)
+      .all()
+    return { records: results ?? [] }
+  })
 
-  return c.json({ records: results ?? [] })
+  return c.json(data)
 })
 
 /* ---------- 后台：节点管理 ---------- */

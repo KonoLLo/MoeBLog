@@ -36,42 +36,127 @@ export interface Chapter {
 
 let worker: Worker | null = null
 let seq = 0
-const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>()
+let workerReady = false
+let lastSources: WorkerSource[] | null = null
+let reloadPromise: Promise<unknown> | null = null
 
-function ensure(): Worker {
+interface PendingCall {
+  resolve: (v: any) => void
+  reject: (e: Error) => void
+  timer: number
+}
+
+const pending = new Map<number, PendingCall>()
+
+const LOAD_TIMEOUT = 45_000
+const LOGIN_TIMEOUT = 45_000
+const CALL_TIMEOUT = 25_000
+const IMAGE_TIMEOUT = 45_000
+
+function failWorker(message: string) {
+  const old = worker
+  worker = null
+  workerReady = false
+  if (old) {
+    try {
+      old.terminate()
+    } catch {
+      /* 已经终止 */
+    }
+  }
+  for (const p of pending.values()) {
+    window.clearTimeout(p.timer)
+    p.reject(new Error(message))
+  }
+  pending.clear()
+}
+
+function ensureWorker(): Worker {
   if (worker) return worker
-  worker = new Worker('/workers/venera-worker.js', { type: 'module' })
-  worker.onmessage = (e) => {
-    const p = pending.get(e.data.id)
+  const w = new Worker('/workers/venera-worker.js', { type: 'module' })
+  w.onmessage = (e) => {
+    if (worker !== w) return
+    const p = pending.get(e.data?.id)
     if (!p) return
     pending.delete(e.data.id)
+    window.clearTimeout(p.timer)
     if (e.data.ok) p.resolve(e.data)
     else p.reject(new Error(e.data.error || '书源执行失败'))
   }
-  worker.onerror = (e) => {
-    for (const p of pending.values()) p.reject(new Error(e.message || '书源 Worker 崩了'))
-    pending.clear()
+  w.onerror = (e) => {
+    if (worker === w) failWorker(e.message || '书源 Worker 崩了')
   }
-  return worker
+  w.onmessageerror = () => {
+    if (worker === w) failWorker('书源 Worker 消息解析失败')
+  }
+  worker = w
+  return w
 }
 
-function send<T>(msg: Record<string, unknown>): Promise<T> {
-  return new Promise((resolve, reject) => {
+function postRaw<T>(msg: Record<string, unknown>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  const w = ensureWorker()
+  return new Promise<T>((resolve, reject) => {
     const id = ++seq
-    pending.set(id, { resolve, reject })
-    ensure().postMessage({ ...msg, id })
+    const timer = window.setTimeout(() => {
+      const p = pending.get(id)
+      if (!p) return
+      pending.delete(id)
+      p.reject(new Error(timeoutMessage))
+      failWorker('书源 Worker 超时已重启，请重试')
+    }, timeoutMs)
+    pending.set(id, { resolve, reject, timer })
+    try {
+      w.postMessage({ ...msg, id })
+    } catch (e) {
+      pending.delete(id)
+      window.clearTimeout(timer)
+      reject(e instanceof Error ? e : new Error('书源 Worker 发送失败'))
+    }
   })
+}
+
+async function ensureLoaded(): Promise<void> {
+  if (workerReady || !lastSources) return
+  if (!reloadPromise) {
+    const sources = lastSources
+    reloadPromise = postRaw({ cmd: 'load', sources }, LOAD_TIMEOUT, '书源加载超时')
+      .then(() => {
+        if (lastSources === sources) workerReady = true
+      })
+      .finally(() => {
+        reloadPromise = null
+      })
+  }
+  await reloadPromise
+}
+
+function send<T>(msg: Record<string, unknown>, timeoutMs: number, timeoutMessage: string): Promise<T> {
+  return ensureLoaded().then(() => postRaw<T>(msg, timeoutMs, timeoutMessage))
 }
 
 export async function loadSources(sources: WorkerSource[]) {
-  const res = await send<{
+  lastSources = sources
+  if (reloadPromise) {
+    try {
+      await reloadPromise
+    } catch {
+      /* 重启失败时直接往新 Worker 重新加载 */
+    }
+  }
+  workerReady = false
+  const res = await postRaw<{
     loaded: LoadedSource[]
     failed: { key: string; error: string }[]
     loginErrors?: { key: string; error: string }[]
-  }>({
-    cmd: 'load',
-    sources,
-  })
+  }>(
+    {
+      cmd: 'load',
+      sources,
+    },
+    LOAD_TIMEOUT,
+    '书源加载超时',
+  )
+  if (lastSources === sources) workerReady = true
   return res
 }
 
@@ -83,23 +168,21 @@ export async function loginSource(
   password: string,
   saveUrl: string,
 ): Promise<LoginResult> {
-  let timer: number | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => reject(new Error('登录超时')), 45_000)
-  })
-  try {
-    const res = await Promise.race([
-      send<LoginResult>({ cmd: 'login', sourceKey, script, account, password, saveUrl }),
-      timeout,
-    ])
-    return { savedToken: !!res.savedToken, savedCookie: !!res.savedCookie, dataKeys: res.dataKeys }
-  } finally {
-    clearTimeout(timer)
-  }
+  const res = await send<LoginResult>(
+    { cmd: 'login', sourceKey, script, account, password, saveUrl },
+    LOGIN_TIMEOUT,
+    '登录超时',
+  )
+  return { savedToken: !!res.savedToken, savedCookie: !!res.savedCookie, dataKeys: res.dataKeys }
 }
 
 /** 这个源正文图 / 封面要不要走 Worker 图片管线（有 onImageLoad / onThumbnailLoad 的才要） */
-export async function imagePipeline(sourceKey: string): Promise<{ image: boolean; thumb: boolean }> {  const res = await send<{ image: boolean; thumb: boolean }>({ cmd: 'call', sourceKey, method: '__imagePipeline', args: [] })
+export async function imagePipeline(sourceKey: string): Promise<{ image: boolean; thumb: boolean }> {
+  const res = await send<{ result: { image: boolean; thumb: boolean } }>(
+    { cmd: 'call', sourceKey, method: '__imagePipeline', args: [] },
+    CALL_TIMEOUT,
+    '书源响应超时',
+  )
   return { image: !!res.result?.image, thumb: !!res.result?.thumb }
 }
 
@@ -114,17 +197,18 @@ export async function loadImage(
   epId: string,
   isThumb = false,
 ): Promise<ArrayBuffer> {
-  const res = await send<{ buffer: ArrayBuffer }>({
-    cmd: 'call',
-    sourceKey,
-    method: '__loadImage',
-    args: [url, comicId, epId, isThumb],
-  })
+  const res = await send<{ result: { buffer: ArrayBuffer } }>(
+    {
+      cmd: 'call',
+      sourceKey,
+      method: '__loadImage',
+      args: [url, comicId, epId, isThumb],
+    },
+    IMAGE_TIMEOUT,
+    '书源图片加载超时',
+  )
   return res.result.buffer
 }
-
-/** 书源脚本可能卡住（源站不响应之类），不加上限的话界面会一直转 */
-const CALL_TIMEOUT = 25_000
 
 /** 源站给的标题常带换行和成片制表符（wnacg 就是），压成单空格再交给界面 */
 function cleanText(v: unknown): unknown {
@@ -155,19 +239,11 @@ export async function callSource<T>(
   args: unknown[] = [],
   referer?: string,
 ): Promise<T> {
-  let timer: number | undefined
-  const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => reject(new Error('书源响应超时')), CALL_TIMEOUT)
-  })
-
-  try {
-    const res = await Promise.race([
-      send<{ result: T }>({ cmd: 'call', sourceKey, method, args, referer }),
-      timeout,
-    ])
-    cleanTitles(res.result)
-    return res.result
-  } finally {
-    clearTimeout(timer)
-  }
+  const res = await send<{ result: T }>(
+    { cmd: 'call', sourceKey, method, args, referer },
+    CALL_TIMEOUT,
+    '书源响应超时',
+  )
+  cleanTitles(res.result)
+  return res.result
 }

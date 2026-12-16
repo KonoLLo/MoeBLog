@@ -3,10 +3,11 @@ import type { Bindings } from '../../lib/types'
 import { POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow } from './post'
 import { moderateComment } from '../ai/moderate'
 import { adminRoutes } from './admin'
-import { cached, invalidatePrefix } from '../../lib/cache'
-import { SITE_DEFAULTS, getPublicSiteConfig, readSiteConfig, siteEnabled, siteInt } from '../../lib/site'
+import { cacheJson, cached, invalidatePrefix } from '../../lib/cache'
+import { SITE_DEFAULTS, getPublicSiteConfig, siteEnabled, siteInt } from '../../lib/site'
 
 const blog = new Hono<{ Bindings: Bindings }>()
+const viewBumps = new Map<string, number>()
 
 function clampInt(raw: string | undefined, def: number, min: number, max: number): number {
   const n = Number(raw)
@@ -19,43 +20,48 @@ blog.get('/posts', async (c) => {
   const page = clampInt(c.req.query('page'), 1, 1, 1000)
   const rawSize = (c.req.query('size') ?? '').trim().slice(0, 12)
   const category = c.req.query('category')?.trim().slice(0, 60)
-  const sizeKey = rawSize || 'default'
+  const cfg = await getPublicSiteConfig(c.env)
+  const perPage = siteInt(cfg.posts_per_page, SITE_DEFAULTS.posts_per_page, 1, 50)
+  // 现有调用方会用 size=6 / size=20 取相关文章或热门候选，兼容它们并允许配置更大的页面
+  const maxSize = Math.max(perPage, 20)
+  const size = clampInt(rawSize || undefined, perPage, 1, maxSize)
   const categoryKey = category ? encodeURIComponent(category) : '-'
-  const cacheKey = `blog-posts:v1:${page}:${sizeKey}:${categoryKey}`
+  const cacheKey = `blog-posts:v1:${page}:${size}:${categoryKey}`
 
-  const data = await cached(c.env, cacheKey, 300, async () => {
-    const cfg = await readSiteConfig(c.env.DB, ['posts_per_page'])
-    const perPage = siteInt(cfg.posts_per_page, SITE_DEFAULTS.posts_per_page, 1, 50)
-    // 现有调用方会用 size=6 / size=20 取相关文章或热门候选，兼容它们并允许配置更大的页面
-    const maxSize = Math.max(perPage, 20)
-    const size = clampInt(rawSize || undefined, perPage, 1, maxSize)
-    const offset = (page - 1) * size
+  const data = await cached(
+    c.env,
+    cacheKey,
+    300,
+    async () => {
+      const offset = (page - 1) * size
 
-    let where = "status = 'published'"
-    const binds: unknown[] = []
-    if (category) {
-      where += ' AND category = ?'
-      binds.push(category)
-    }
+      let where = "status = 'published'"
+      const binds: unknown[] = []
+      if (category) {
+        where += ' AND category = ?'
+        binds.push(category)
+      }
 
-    const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
-    // content_head 只截正文开头：列表页要拿它找封面图，整篇正文没必要传
-    const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head,
+      const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
+      // content_head 只截正文开头：列表页要拿它找封面图，整篇正文没必要传
+      const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head,
            (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.approved = 1) AS comment_count
      FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC LIMIT ? OFFSET ?`
 
-    const [countRow, list] = await Promise.all([
-      c.env.DB.prepare(countSql).bind(...binds).first<{ n: number }>(),
-      c.env.DB.prepare(listSql).bind(...binds, size, offset).all<PostRow>(),
-    ])
+      const [countRow, list] = await Promise.all([
+        c.env.DB.prepare(countSql).bind(...binds).first<{ n: number }>(),
+        c.env.DB.prepare(listSql).bind(...binds, size, offset).all<PostRow>(),
+      ])
 
-    return {
-      posts: (list.results ?? []).map(shapePost),
-      total: countRow?.n ?? 0,
-      page,
-      size,
-    }
-  })
+      return {
+        posts: (list.results ?? []).map(shapePost),
+        total: countRow?.n ?? 0,
+        page,
+        size,
+      }
+    },
+    { shouldCache: (data) => data.posts.length > 0 },
+  )
 
   c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
   return c.json(data)
@@ -63,21 +69,46 @@ blog.get('/posts', async (c) => {
 
 /** 文章详情：按 slug 取，同时给浏览数 +1 */
 blog.get('/posts/:slug', async (c) => {
-  const slug = c.req.param('slug')
-  const row = await c.env.DB.prepare(
-    `SELECT ${POST_PUBLIC_COLUMNS}, content, updated_at FROM posts WHERE slug = ? AND status = 'published'`,
+  const rawSlug = c.req.param('slug')
+  if (!rawSlug || rawSlug.length > 120) return c.json({ error: '文章不存在' }, 404)
+  const slug = rawSlug
+  type DetailData =
+    | { missing: true }
+    | {
+        missing: false
+        post: ReturnType<typeof shapePost> & { content: string; updatedAt: number }
+      }
+  const data = await cached<DetailData>(
+    c.env,
+    `blog-posts:detail:${slug}`,
+    300,
+    async () => {
+      const row = await c.env.DB.prepare(
+        `SELECT ${POST_PUBLIC_COLUMNS}, content, updated_at FROM posts WHERE slug = ? AND status = 'published'`,
+      )
+        .bind(slug)
+        .first<PostRow>()
+      if (!row) return { missing: true }
+      return {
+        missing: false,
+        post: { ...shapePost(row), content: row.content, updatedAt: row.updated_at },
+      }
+    },
+    { shouldCache: (value) => !value.missing },
   )
-    .bind(slug)
-    .first<PostRow>()
+  if (data.missing) return c.json({ error: '文章不存在' }, 404)
 
-  if (!row) return c.json({ error: '文章不存在' }, 404)
+  // 浏览计数按 slug 做 isolate 内节流，不阻塞响应
+  const now = Date.now()
+  if (now - (viewBumps.get(slug) ?? 0) >= 60_000) {
+    if (viewBumps.size >= 2000) viewBumps.clear()
+    viewBumps.set(slug, now)
+    c.executionCtx.waitUntil(
+      c.env.DB.prepare('UPDATE posts SET views = views + 1 WHERE id = ?').bind(data.post.id).run(),
+    )
+  }
 
-  // 浏览计数不阻塞响应
-  c.executionCtx.waitUntil(
-    c.env.DB.prepare('UPDATE posts SET views = views + 1 WHERE id = ?').bind(row.id).run(),
-  )
-
-  return c.json({ post: { ...shapePost(row), content: row.content, updatedAt: row.updated_at } })
+  return c.json({ post: data.post })
 })
 
 /** 全文搜索（FTS5）。查询串逐字分词后 AND 匹配 */
@@ -88,18 +119,28 @@ blog.get('/search', async (c) => {
   const match = toMatchQuery(q)
   if (!match) return c.json({ posts: [], query: q })
 
-  const { results } = await c.env.DB.prepare(
-    `SELECT p.${POST_PUBLIC_COLUMNS.split(', ').join(', p.')}, substr(p.content, 1, 4000) AS content_head
-     FROM posts_fts f
-     JOIN posts p ON p.id = f.post_id
-     WHERE posts_fts MATCH ? AND p.status = 'published'
-     ORDER BY rank
-     LIMIT 20`,
-  )
-    .bind(match)
-    .all<PostRow>()
+  const data = await cacheJson(
+    c.executionCtx,
+    `blog-posts:search:${encodeURIComponent(q)}`,
+    300,
+    async () => {
+      const { results } = await c.env.DB.prepare(
+        `SELECT p.${POST_PUBLIC_COLUMNS.split(', ').join(', p.')}, substr(p.content, 1, 4000) AS content_head
+         FROM posts_fts f
+         JOIN posts p ON p.id = f.post_id
+         WHERE posts_fts MATCH ? AND p.status = 'published'
+         ORDER BY rank
+         LIMIT 20`,
+      )
+        .bind(match)
+        .all<PostRow>()
 
-  return c.json({ posts: (results ?? []).map(shapePost), query: q })
+      return { posts: (results ?? []).map(shapePost), query: q }
+    },
+    { shouldCache: (value) => value.posts.length > 0 },
+  )
+
+  return c.json(data)
 })
 
 /** 分类、标签和站点统计。走 KV 缓存 5 分钟，文章变更时由后台清掉 */
@@ -154,7 +195,7 @@ blog.get('/posts/:slug/comments', async (c) => {
       .bind(post.id)
       .all<{ id: number; author: string; content: string; created_at: number }>()
     return { missing: false, comments: results ?? [] }
-  })
+  }, { shouldCache: (value) => !value.missing })
   if (data.missing) return c.json({ error: '文章不存在' }, 404)
   const cfg = await getPublicSiteConfig(c.env)
   if (!siteEnabled(cfg.comments_enabled, true)) return c.json({ comments: [] })

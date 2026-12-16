@@ -3,6 +3,24 @@
 // 加密用 SubtleCrypto。
 import { DOMParser } from '/vendor/linkedom-worker.js'
 
+// 内部请求先拿到原生 fetch，再封锁书源脚本对全局网络能力的直接访问。
+// 合法书源的网络请求仍然通过注入的 fetch / createNetwork 走本站代理。
+const nativeFetch = self.fetch.bind(self)
+for (const name of [
+  'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts',
+  'Worker', 'SharedWorker', 'caches', 'indexedDB',
+]) {
+  try {
+    Object.defineProperty(self, name, { value: undefined, writable: false, configurable: false })
+  } catch {
+    try {
+      self[name] = undefined
+    } catch {
+      /* 某些运行时不支持覆盖，忽略 */
+    }
+  }
+}
+
 /* ---------------- 工具 ---------------- */
 const enc = new TextEncoder()
 const dec = new TextDecoder()
@@ -505,7 +523,7 @@ async function fetchKey(url, referer, sourceKey) {
   let p = keyPending.get(cacheKey)
   if (!p) {
     p = (async () => {
-      const r = await fetch('/api/comic/sign', {
+      const r = await nativeFetch('/api/comic/sign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ base: url, referer: referer || '', sourceKey: sourceKey || '' }),
@@ -647,7 +665,7 @@ function createNetwork(sourceKey) {
     }
     if (Object.keys(forward).length) init.headers = forward
 
-    const res = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
+    const res = await nativeFetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
 
     const outHeaders = {}
     res.headers.forEach((v, k) => (outHeaders[k] = v))
@@ -1166,8 +1184,24 @@ self.onmessage = async (e) => {
       let savedToken = false
       let savedCookie = false
       if (Object.keys(body).length) {
-        if (!msg.saveUrl) throw new Error('缺少保存登录结果的地址')
-        const r = await fetch(msg.saveUrl, {
+        let saveUrl = ''
+        try {
+          const u = new URL(String(msg.saveUrl ?? ''), self.location.origin)
+          if (
+            u.origin === self.location.origin &&
+            !u.username &&
+            !u.password &&
+            !u.search &&
+            !u.hash &&
+            /^\/api\/comic\/admin\/sources\/\d+\/login-result$/.test(u.pathname)
+          ) {
+            saveUrl = u.href
+          }
+        } catch {
+          saveUrl = ''
+        }
+        if (!saveUrl) throw new Error('保存登录结果的地址无效')
+        const r = await nativeFetch(saveUrl, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },

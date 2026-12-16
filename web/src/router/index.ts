@@ -264,7 +264,14 @@ function withTimeout(task: Promise<unknown>, ms: number): Promise<void> {
 function preloadRemainingRoutes() {
   if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return
   const current = router.currentRoute.value
-  const list = routes.filter((r) => r.path && r.name !== 'tavern' && r.path !== current.path)
+  const list = routes.filter(
+    (r) =>
+      r.path &&
+      r.name !== 'tavern' &&
+      r.name !== 'admin' &&
+      r.name !== 'notfound' &&
+      r.path !== current.path,
+  )
   let index = 0
   const next = () => {
     if (index >= list.length) return

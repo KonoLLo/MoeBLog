@@ -10,7 +10,7 @@ const again = ref('')
 const saving = ref(false)
 
 async function save() {
-  if (next.value.length < 4) return toast('新密码至少 4 位', 'err')
+  if (next.value.length < 8) return toast('新密码至少 8 位', 'err')
   if (next.value !== again.value) return toast('两次输入的新密码不一致', 'err')
 
   saving.value = true
@@ -45,7 +45,7 @@ async function save() {
         </div>
         <div class="field !mb-0">
           <label>新密码</label>
-          <input v-model="next" class="inp" type="password" autocomplete="new-password" placeholder="至少 4 位" />
+          <input v-model="next" class="inp" type="password" autocomplete="new-password" placeholder="至少 8 位" />
         </div>
         <div class="field !mb-0">
           <label>再输一遍新密码</label>

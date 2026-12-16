@@ -82,7 +82,11 @@ onBeforeUnmount(dropBlob)
 
 async function viaProxy() {
   try {
-    const d = await post<{ key: string }>('/api/comic/sign', { base: props.src, referer: props.referer })
+    const d = await post<{ key: string }>('/api/comic/sign', {
+      base: props.src,
+      referer: props.referer,
+      sourceKey: props.sourceKey,
+    })
     real.value = `/proxy/fetch?k=${encodeURIComponent(d.key)}&u=${encodeURIComponent(props.src)}`
   } catch {
     broken.value = true

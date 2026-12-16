@@ -692,6 +692,8 @@ export function mountLive2D(models: string[]): Live2dController {
   let dprMedia: MediaQueryList | null = null
   let dprHandler: (() => void) | null = null
   let actionsTimer: number | undefined
+  let retryTimer: number | undefined
+  let retryDelay = 4000
   let canvasPointerType = ''
 
   const container = document.createElement('div')
@@ -1038,11 +1040,25 @@ export function mountLive2D(models: string[]): Live2dController {
       expressionIndex = -1
       fitModel(next)
       container.classList.add('pio-ready')
+      retryDelay = 4000
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer)
+        retryTimer = undefined
+      }
       if (greet) render(greeting())
       return true
     } catch {
-      if (!model) {
-        destroy()
+      container.classList.remove('pio-ready')
+      if (!model) controller.model = null
+      if (!destroyed && retryTimer === undefined) {
+        const delay = retryDelay
+        retryDelay = Math.min(60_000, Math.round(retryDelay * 1.6))
+        retryTimer = window.setTimeout(() => {
+          retryTimer = undefined
+          if (destroyed || model) return
+          if (container.classList.contains('is-hidden')) return
+          void loadModel(index, false)
+        }, delay)
       }
       return false
     }
@@ -1101,6 +1117,10 @@ export function mountLive2D(models: string[]): Live2dController {
     destroyed = true
     loadSeq++
     clearActionsTimer()
+    if (retryTimer !== undefined) {
+      window.clearTimeout(retryTimer)
+      retryTimer = undefined
+    }
     if (dialogTimer) window.clearTimeout(dialogTimer)
     if (resizeRaf) window.cancelAnimationFrame(resizeRaf)
     resizeObserver?.disconnect()

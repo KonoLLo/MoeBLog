@@ -4,10 +4,11 @@ const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"
 
 export const escapeHtml = (s: unknown): string => String(s).replace(/[&<>"']/g, (c) => ESC[c])
 
-/** 只放行 http(s)、站内路径、锚点、邮件；javascript: 之类一律作废 */
+/** 只放行 http(s)、站内路径、锚点、邮件；javascript:、// 协议相对等一律作废 */
 export function safeUrl(u: string): string {
   const s = String(u).trim()
-  if (/^(https?:\/\/|\/|#|mailto:)/i.test(s)) return s.replace(/"/g, '%22')
+  if (/[\u0000-\u001f\u007f]/.test(s) || /^(?:\/\/|\\|\/\\|\\\/)/.test(s)) return '#'
+  if (/^(https?:\/\/|\/(?!\/)|#|mailto:)/i.test(s)) return s.replace(/"/g, '%22')
   return '#'
 }
 

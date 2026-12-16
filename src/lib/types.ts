@@ -5,7 +5,7 @@ export type Bindings = {
   CACHE?: KVNamespace
   /** 图床可选后端。注意 R2 在大陆访问同样慢，图片要快得走国内 CDN */
   IMG_BUCKET?: R2Bucket
-  /** 管理员密码。不设就没法登录，后台完全锁死。 */
+  /** 管理员初始密码；未设置时默认 admin，建议线上用 wrangler secret 设置强密码并在后台修改。 */
   ADMIN_PASSWORD?: string
   /** 登录会话签名密钥 */
   SESSION_SECRET?: string
@@ -14,7 +14,7 @@ export type Bindings = {
   GEMINI_API_KEY?: string
   /** 仅本地测试用：把 Gemini 接口指到模拟服务 */
   GEMINI_BASE?: string
-  /** 图床后端：webdav | telegram。驱动列表里没有 R2，是刻意的 */
+  /** 图床后端：webdav | telegram | r2（未绑定 R2 时会自动跳过 R2 驱动） */
   IMG_BACKEND?: string
   IMG_WEBDAV_URL?: string
   IMG_WEBDAV_USER?: string

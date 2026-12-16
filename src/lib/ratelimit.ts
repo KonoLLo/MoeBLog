@@ -18,8 +18,10 @@ export function rateLimit(limit = 60, windowMs = 60_000): MiddlewareHandler<{ Bi
     if (buckets.size > MAX_BUCKETS / 2) sweep(now)
 
     const ip = c.req.header('CF-Connecting-IP') ?? 'local'
-    const seg = new URL(c.req.url).pathname.split('/')[1] ?? ''
-    const key = `${seg}:${ip}`
+    const pathname = new URL(c.req.url).pathname
+    const parts = pathname.split('/').filter(Boolean)
+    const scope = parts[0] === 'api' && parts[1] ? `api/${parts[1]}` : parts[0] || 'root'
+    const key = `${scope}:${ip}`
 
     let b = buckets.get(key)
     if (!b || now > b.reset) {

@@ -1,3 +1,5 @@
+import { fetchWithTimeout, parsePublicHttpUrl } from '../../lib/net'
+
 export interface SiteRow {
   id: number
   name: string
@@ -244,50 +246,96 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
  *      只匹配 http(s):// 的话这类源会退化成下面的拼接地址，必 403/404。
  * 都抓不到才按最常见的模板补 /index.m3u8 兜一下。
  */
+async function fetchPlayPage(url: string, referer: string): Promise<{ html: string; finalUrl: string }> {
+  let current = parsePublicHttpUrl(url)
+  if (!current) throw new Error('播放地址不合法')
+
+  for (let hop = 0; hop <= 3; hop++) {
+    const res = await fetchWithTimeout(
+      current.toString(),
+      {
+        headers: {
+          Accept: 'text/html,application/xhtml+xml',
+          'User-Agent': CHROME_UA,
+          ...(referer ? { Referer: referer } : {}),
+        },
+        redirect: 'manual',
+      },
+      9000,
+    )
+    const location = res.headers.get('location')
+    if ([301, 302, 303, 307, 308].includes(res.status) && location) {
+      res.body?.cancel().catch(() => undefined)
+      if (hop === 3) throw new Error('播放页重定向过多')
+      let next: URL
+      try {
+        next = new URL(location, current)
+      } catch {
+        throw new Error('播放页重定向地址无效')
+      }
+      const safeNext = parsePublicHttpUrl(next.toString())
+      if (!safeNext) throw new Error('播放页地址不合法')
+      current = safeNext
+      continue
+    }
+    const html = (await res.text()).slice(0, 200_000)
+    return { html, finalUrl: current.toString() }
+  }
+  throw new Error('播放页地址不合法')
+}
+
 export async function resolvePlayUrl(url: string, referer: string): Promise<string> {
-  const base = String(url || '').split('?')[0].replace(/\/+$/, '')
-  if (/\.(m3u8|mp4|webm|flv|ts|m4v)$/i.test(base)) return url
+  const initial = parsePublicHttpUrl(url)
+  if (!initial) throw new Error('播放地址不合法')
+  const baseUrl = initial.toString()
+  const base = baseUrl.split('?')[0].replace(/\/+$/, '')
+  if (/\.(m3u8|mp4|webm|flv|ts|m4v)$/i.test(base)) return baseUrl
 
   let html = ''
+  let finalUrl = baseUrl
   try {
-    const res = await fetch(url, {
-      headers: {
-        Accept: 'text/html,application/xhtml+xml',
-        'User-Agent': CHROME_UA,
-        ...(referer ? { Referer: referer } : {}),
-      },
-      signal: AbortSignal.timeout(9000),
-    })
-    html = (await res.text()).slice(0, 200_000)
+    const page = await fetchPlayPage(baseUrl, referer)
+    html = page.html
+    finalUrl = page.finalUrl
   } catch {
     /* 拿不到页面就走拼接 */
+  }
+
+  const accept = (raw: string): string | null => {
+    const safe = parsePublicHttpUrl(raw)
+    return safe ? safe.toString() : null
   }
 
   const hit =
     html.match(/["'](https?:\/\/[^"'\s]+\.m3u8(?:\?[^"'\s]+)?)["']/) ||
     html.match(/["'](https?:\/\/[^"'\s]+\.(?:mp4|webm|flv)(?:\?[^"'\s]+)?)["']/)
-  if (hit) return hit[1]
+  if (hit) {
+    const safe = accept(hit[1])
+    if (safe) return safe
+  }
 
-  // 相对写法：优先 player 的 main（当前清晰度），退而取任意以 / 开头的媒体路径
+  // 相对写法：取页面上第一个以 / 开头的媒体路径，按最终播放页 origin 补成绝对地址
   let origin = ''
   try {
-    origin = new URL(url).origin
+    origin = new URL(finalUrl).origin
   } catch {
-    /* url 本身不合法，下面拼接也会失败 */
+    /* finalUrl 本身不合法，下面拼接也会失败 */
   }
-  // 相对写法：取页面上第一个以 / 开头的媒体路径，按播放页 origin 补成绝对地址
   if (origin) {
     const rel =
       html.match(/["'](\/[^"'\s]*?\.m3u8(?:\?[^"'\s]*)?)["']/) ||
       html.match(/["'](\/[^"'\s]*?\.(?:mp4|flv|webm)(?:\?[^"'\s]*)?)["']/)
     if (rel?.[1]) {
       try {
-        return new URL(rel[1], origin).toString()
+        const safe = accept(new URL(rel[1], origin).toString())
+        if (safe) return safe
       } catch {
         /* 拼不出合法地址就走兜底 */
       }
     }
   }
 
-  return base + '/index.m3u8'
+  const fallback = accept(base + '/index.m3u8')
+  if (!fallback) throw new Error('播放地址不合法')
+  return fallback
 }
