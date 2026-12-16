@@ -50,10 +50,15 @@ export function useVideoPlayer(opts: {
   let art: any = null
   let hls: any = null
   let reportTimer: number | undefined
+  let playback = 0
+  let flushProgress: (() => void) | undefined
   /** 已经试过并放不了的采集站，换源时跳过 */
   let triedSites = new Set<number>()
 
   function destroy() {
+    flushProgress?.()
+    flushProgress = undefined
+    playback++
     clearInterval(reportTimer)
     reportTimer = undefined
     try {
@@ -90,16 +95,21 @@ export function useVideoPlayer(opts: {
   const resolveMemo = new Map<string, Promise<Episode>>()
 
   function resolveEp(raw: Episode): Promise<Episode> {
-    if (!/\.(m3u8|mp4|webm|flv|ts|m4v)(\?|$)/i.test(String(raw.direct).split('#')[0])) {
-      const hit = resolveMemo.get(raw.direct)
+    if (!/\.(m3u8|mp4|webm|flv|ts|m4v|mov|ogg)(\?|$)/i.test(String(raw.direct).split('#')[0])) {
+      const key = JSON.stringify([opts.detail.value?.siteId, raw.direct, raw.proxy])
+      const hit = resolveMemo.get(key)
       if (hit) return hit
       const siteId = opts.detail.value?.siteId
       const p = api<{ direct: string; proxy: string }>(
         '/api/video/resolve?site=' + siteId + '&url=' + encodeURIComponent(raw.direct),
       )
         .then((r) => ({ ...raw, direct: r.direct, proxy: r.proxy }))
-        .catch(() => raw)
-      resolveMemo.set(raw.direct, p)
+        .catch(() => {
+          resolveMemo.delete(key)
+          return raw
+        })
+      if (resolveMemo.size >= 32) resolveMemo.clear()
+      resolveMemo.set(key, p)
       return p
     }
     return Promise.resolve(raw)
@@ -119,10 +129,15 @@ export function useVideoPlayer(opts: {
     if (!keepTried) triedSites = new Set()
     destroy()
 
-    /** 播放器 chunk 上百 KB，和解析并行拉，别串在那 2.5 秒后面 */
-    const libs = Promise.all([import('artplayer'), import('hls.js')])
-    const ep = await resolveEp(raw)
-    const [{ default: Artplayer }, { default: Hls }] = await libs
+    const token = playback
+    const current = opts.detail.value!
+    // 明确的普通视频无需 HLS。未知播放页和 m3u8 仍并行准备解析器。
+    const plain = /\.(mp4|webm|mov|m4v|ogg)([?#]|$)/i.test(raw.direct)
+    const [ep, { default: Artplayer }, hlsModule] = await Promise.all([
+      resolveEp(raw), import('artplayer'), plain ? null : import('hls.js'),
+    ])
+    if (token !== playback || !playerBox.value) return
+    const Hls = hlsModule?.default
 
     /**
      * 苹果 CMS 给的不止 m3u8，还有 mp4 和浏览器根本放不了的 flv/rmvb。
@@ -130,7 +145,7 @@ export function useVideoPlayer(opts: {
      * 格式按直链地址判断——代理地址是没有后缀的签名路径，不能拿它猜。
      */
     const fmt = (() => {
-      const p = String(ep.direct || '').split('?')[0].toLowerCase()
+      const p = String(ep.direct || '').split(/[?#]/)[0].toLowerCase()
       if (p.endsWith('.m3u8')) return 'm3u8'
       if (/\.(mp4|webm|mov|m4v|ogg)$/.test(p)) return 'video'
       return 'unknown'
@@ -157,6 +172,7 @@ export function useVideoPlayer(opts: {
     }
 
     const build = (src: string, kind: 'direct' | 'proxy') => {
+      if (token !== playback || !playerBox.value) return
       const player = new Artplayer({
         container: playerBox.value!,
         url: src,
@@ -186,7 +202,7 @@ export function useVideoPlayer(opts: {
         airplay: true,
         customType: {
           m3u8: (video: HTMLVideoElement, url: string) => {
-            if (!Hls.isSupported()) {
+            if (!Hls || !Hls.isSupported()) {
               video.src = url
               return
             }
@@ -199,7 +215,7 @@ export function useVideoPlayer(opts: {
             instance.attachMedia(video)
             hls = instance
             instance.on(Hls.Events.ERROR, (_: unknown, data: any) => {
-              if (!data.fatal) return
+              if (!data.fatal || token !== playback || instance !== hls) return
               if (kind === 'direct') {
                 // 直连被拦，自动切到代理
                 instance.destroy()
@@ -213,16 +229,25 @@ export function useVideoPlayer(opts: {
         },
       })
 
-      applyInline(player.video as HTMLVideoElement)
+      const video = player.video as HTMLVideoElement
+      applyInline(video)
+      if (startAt > 0) {
+        video.addEventListener('loadedmetadata', () => (video.currentTime = startAt), { once: true })
+      }
+      player.on('video:pause', () => { if (art === player) report() })
       player.on('ready', () => {
+        if (token !== playback || art !== player) return
         applyInline(player.video as HTMLVideoElement)
         mode.value = kind
       })
       /** 首帧就绪就自动播：点选集和点换源都是用户手势，浏览器不会拦下来 */
-      player.on('video:loadeddata', () => player.video.play().catch(() => {}))
+      player.on('video:loadeddata', () => {
+        if (token === playback && art === player) player.video.play().catch(() => {})
+      })
 
       /** 播完自动接下一集；挂在每个实例上，直连失败退回代理后照样生效 */
       player.on('video:ended', () => {
+        if (token !== playback || art !== player) return
         report()
         const next = opts.detail.value?.episodes[i + 1]
         if (!next) return toast('本片播完', 'ok')
@@ -232,6 +257,7 @@ export function useVideoPlayer(opts: {
       // mp4 直连被源站按 Referer 拦掉时不会触发 hls 事件，只能听 video 的 error
       if (fmt === 'video') {
         player.on('video:error', () => {
+          if (token !== playback || art !== player) return
           player.destroy()
           if (kind === 'direct') build(ep.proxy, 'proxy')
           else giveUp('源站拒绝播放')
@@ -241,31 +267,30 @@ export function useVideoPlayer(opts: {
       return player
     }
 
-    // 直连优先：源站允许跨域时浏览器直接请求，不经过本站服务器
-    const player = build(ep.direct, 'direct')
-    const video = player.video as HTMLVideoElement
-
-    // 续播：等元数据加载完再跳，不然 currentTime 会被重置
-    if (startAt > 0) {
-      video.addEventListener('loadedmetadata', () => (video.currentTime = startAt), { once: true })
-    }
-
+    // 代理回退会替换播放器。始终从当前实例取进度，切源时按原视频身份保存。
+    let lastPosition = -1
     const report = () => {
-      const d = opts.detail.value
-      if (!video.duration || !d) return
+      const video = art?.video as HTMLVideoElement | undefined
+      if (token !== playback || !video || !Number.isFinite(video.duration) || !video.duration) return
+      const position = Math.floor(video.currentTime)
+      if (position === lastPosition || position <= 0) return
+      lastPosition = position
       post('/api/video/progress', {
         key: userKey(),
-        siteName: d.siteName,
-        videoId: d.vodId,
-        title: d.name,
-        episode: ep.name,
-        position: Math.floor(video.currentTime),
+        siteName: current.siteName,
+        videoId: current.vodId,
+        title: current.name,
+        episode: raw.name,
+        position,
         duration: Math.floor(video.duration),
-      }).catch(() => {})
+      }, { keepalive: true }).catch(() => {
+        if (lastPosition === position) lastPosition = -1
+      })
     }
 
-    reportTimer = window.setInterval(report, 10_000)
-    player.on('pause', report)
+    build(ep.direct, 'direct')
+    flushProgress = report
+    reportTimer = window.setInterval(report, 30_000)
   }
 
   /** 换源时用它把当前进度带过去 */
@@ -295,7 +320,12 @@ export function useVideoPlayer(opts: {
     else el?.requestFullscreen?.()
   }
 
-  onBeforeUnmount(destroy)
+  const flush = () => flushProgress?.()
+  window.addEventListener('pagehide', flush)
+  onBeforeUnmount(() => {
+    window.removeEventListener('pagehide', flush)
+    destroy()
+  })
 
   return { mode, playerBox, play, warm, currentTime, destroy, isTried, copyLink, togglePip, toggleFull }
 }

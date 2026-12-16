@@ -1,0 +1,162 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { NextChapter, runSources } from '../web/src/lib/mediaTasks.ts'
+
+test('slow sources do not block the next queue slot or first visible result', async () => {
+  const slow = Promise.withResolvers()
+  const seen = []
+  let active = 0, peak = 0
+  const work = runSources([0,1,2,3,4,5,6], new AbortController().signal, async i => {
+    peak = Math.max(peak, ++active)
+    try {
+      if (!i) await slow.promise
+      await Promise.resolve()
+      if (i === 2) throw Error('offline')
+      return i
+    } finally { active-- }
+  }, i => seen.push(i))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(peak, 6)
+  assert.deepEqual(seen, [1,3,4,5,6])
+  slow.resolve()
+  await work
+  assert.equal(seen.at(-1), 0)
+})
+
+test('abort stops queued work and suppresses stale results', async () => {
+  const scope = new AbortController()
+  let started = 0
+  const work = runSources(Array(12), scope.signal, async () => ++started, assert.fail)
+  scope.abort()
+  await work
+  assert.equal(started, 6)
+})
+
+test('prefetch transfers in-flight or completed chapter exactly once', async () => {
+  for (const ready of [true, false]) {
+    const next = new NextChapter()
+    const signal = new AbortController().signal
+    const pending = Promise.withResolvers()
+    next.prepare('a', () => pending.promise)
+    if (ready) { pending.resolve('cached'); await pending.promise }
+    const current = next.take('a', signal, assert.fail)
+    pending.resolve('cached')
+    assert.equal(await current, 'cached')
+    assert.equal(await next.take('a', signal, async () => 'new'), 'new')
+  }
+})
+
+test('prefetch failures, mismatches and expired links fall back to normal loading', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1 })
+  const next = new NextChapter()
+  const signal = new AbortController().signal
+  for (const reason of ['failed','different','expired']) {
+    next.prepare('a', async () => {
+      if (reason === 'failed') throw Error('offline')
+      return 'old'
+    })
+    if (reason === 'expired') t.mock.timers.tick(61000)
+    assert.equal(await next.take(reason === 'different' ? 'b' : 'a', signal, async () => 'fresh'), 'fresh')
+  }
+})
+
+test('closing the reader cancels transferred work without retrying', async () => {
+  const next = new NextChapter()
+  const scope = new AbortController()
+  next.prepare('a', signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))))
+  const work = next.take('a', scope.signal, assert.fail)
+  scope.abort()
+  await assert.rejects(work, { name: 'AbortError' })
+})
+
+test('rapid switching, MP4 proxy fallback and pause save only the active episode', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { default: ts } = await import('typescript')
+  const { runInNewContext } = await import('node:vm')
+  const source = readFileSync(new URL('../web/src/composables/useVideoPlayer.ts', import.meta.url), 'utf8')
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  })
+  const players = [], saved = []
+  let tick, teardown, hlsImports = 0
+  class Player {
+    video = { duration: 80, currentTime: 0, setAttribute() {} }
+    handlers = {}
+    constructor({ url }) { this.url = url; players.push(this) }
+    on(name, fn) { this.handlers[name] = fn }
+    destroy() {}
+  }
+  const modules = {
+    vue: { ref: value => ({ value }), onBeforeUnmount: fn => { teardown = fn } },
+    '@/lib/api': { post: async (_, body) => saved.push([body.episode, body.position]) },
+    '@/lib/siteConfig': { useSiteConfig: () => ({ value: {} }) },
+    artplayer: { default: Player },
+  }
+  const exports = {}
+  runInNewContext(outputText, {
+    exports,
+    require(name) {
+      if (name === 'hls.js') hlsImports++
+      return modules[name] ?? {}
+    },
+    window: { addEventListener() {}, removeEventListener() {}, setInterval(fn) { tick = fn } },
+    document: {}, getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    clearInterval() {}, localStorage: { getItem: () => 'test' },
+  })
+  const episodes = ['one', 'two'].map(name => ({ name, direct: name + '.mp4', proxy: '/' + name }))
+  const video = exports.useVideoPlayer({ detail: { value: { episodes } }, epIndex: { value: -1 } })
+  video.playerBox.value = {}
+  await Promise.all([video.play(0), video.play(1)])
+  assert.equal(hlsImports, 0)
+  assert.deepEqual(players.map(p => p.url), ['two.mp4'])
+  players[0].handlers['video:error']()
+  assert.equal(players[1].url, '/two')
+  players[1].video.currentTime = 12
+  players[1].handlers['video:pause']()
+  assert.deepEqual(saved, [['two', 12]])
+  tick()
+  players[1].video.currentTime = 16
+  teardown()
+  assert.deepEqual(saved, [['two', 12], ['two', 16]])
+})
+
+test('video browse stops at a full ordered page and keeps single-site results', async t => {
+  const { registerHooks } = await import('node:module')
+  const hook = registerHooks({
+    resolve(name, context, next) {
+      if (context.parentURL?.endsWith('.ts') && name.startsWith('.') && !name.endsWith('.ts')) {
+        return next(name + '.ts', context)
+      }
+      return next(name, context)
+    },
+  })
+  const { default: video } = await import('../src/modules/video/index.ts').finally(() => hook.deregister())
+  const sites = Array.from({ length: 30 }, (_, i) => ({
+    id: i + 1, name: String(i + 1), api_url: 'https://example.org/' + (i + 1),
+  }))
+  const env = { CACHE: { get: async () => sites } }
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    const u = new URL(url)
+    const id = Number(u.pathname.slice(1))
+    calls.push(id)
+    if (u.searchParams.get('pg') === '2' && id <= 6) throw Error('offline')
+    return Response.json({ list: Array.from({ length: 15 }, (_, i) => ({ vod_id: i, vod_name: String(i) })) })
+  })
+  async function browse(query) {
+    calls.length = 0
+    const res = await video.request('/browse?' + query, {}, env, { waitUntil() {} })
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=60')
+    return (await res.json()).items
+  }
+  const page = await browse('page=1')
+  assert.equal(calls.length, 6)
+  assert.deepEqual(page.map(x => x.siteId), Array.from({ length: 60 }, (_, i) => 1 + Math.floor(i / 15)))
+  const next = await browse('page=2')
+  assert.equal(calls.length, 12)
+  assert.equal(next[0].siteId, 7)
+  const single = await browse('site=29')
+  assert.deepEqual(calls, [29])
+  assert.equal(single.length, 15)
+})

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Compass, Loader2, Minus, Plus, Search, Settings2, Trash2, X } from 'lucide-vue-next'
@@ -69,7 +70,7 @@ const categoryScope = new RequestScope()
 const searchScope = new RequestScope()
 const detailScope = new RequestScope()
 const readerScope = new RequestScope()
-const prefetchScope = new RequestScope()
+const prefetchScope = new NextChapter<string>()
 
 onBeforeUnmount(() => {
   bootScope.abort()
@@ -294,7 +295,7 @@ async function pickCatSource() {
   searchSeq += 1
   loadingSection.value = false
   loadingCat.value = false
-  loadingSections.value = false
+  loadingSections.value = true
   searching.value = false
   const list = srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
   catSources.value = []
@@ -410,7 +411,13 @@ async function loadSections() {
       return one(cat, size, true)
     }
 
-    const [hRaw, uRaw] = await Promise.all([oneRetry(h ?? null, ROW_SIZE), oneRetry(homeCat, ROW_SIZE)])
+    const hotTask = oneRetry(h ?? null, ROW_SIZE).then((items) => {
+      if (h && items.length && seq === sectionsSeq && !signal.aborted) {
+        sections.value = [{ key: `${idx}-hot`, srcIndex: idx, sourceName: name, title: ROW_TITLES[0], cat: h, items: wrap(items) }]
+      }
+      return items
+    })
+    const [hRaw, uRaw] = await Promise.all([hotTask, homeCat === h ? hotTask : oneRetry(homeCat, ROW_SIZE)])
     if (seq !== sectionsSeq || signal.aborted) return
 
     let updCat: ExploreCategory | null = homeCat !== h && homeCat !== null ? homeCat : null
@@ -546,7 +553,7 @@ async function boot() {
     const list = await loadSourceList(signal)
     if (signal.aborted) return
     sources.value = list
-    await pickCatSource()
+    void pickCatSource()
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
     err.value = e instanceof Error ? e.message : '书源加载失败'
@@ -568,6 +575,8 @@ async function search(page = 1) {
   const signal = searchScope.next()
   searching.value = true
   if (page === 1) {
+    searchPage.value = 1
+    searchHasNext.value = false
     resultSrcFilter.value = -1
     stage.value = 'results'
     err.value = ''
@@ -579,20 +588,13 @@ async function search(page = 1) {
     srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
 
   try {
-    const settled: PromiseSettledResult<BookItem[]>[] = []
-    for (let i = 0; i < targets.length; i += 6) {
-      if (signal.aborted) return
-      const batch = targets.slice(i, i + 6)
-      settled.push(...(await Promise.allSettled(batch.map((s) => searchBooks(s, kw, page, { signal })))))
-    }
-    if (seq !== searchSeq || signal.aborted) return
-
     const list: (BookItem & { srcIndex: number })[] = []
-    settled.forEach((r, i) => {
-      if (r.status !== 'fulfilled') return
-      const idx = sources.value.indexOf(targets[i])
-      for (const b of r.value) if (b.name) list.push({ ...b, srcIndex: idx })
+    await runSources(targets, signal, (src) => searchBooks(src, kw, page, { signal }), (books, src) => {
+      const idx = sources.value.indexOf(src)
+      for (const item of books) if (item.name) list.push({ ...item, srcIndex: idx })
+      if (page === 1 && list.length) results.value = list.slice()
     })
+    if (seq !== searchSeq || signal.aborted) return
 
     // 翻过头了：结果留着，只是不再给下一页
     if (!list.length && page > 1) {
@@ -603,7 +605,7 @@ async function search(page = 1) {
     results.value = list
     searchPage.value = page
     searchHasNext.value = list.length > 0
-    err.value = list.length ? '' : '这些书源都没搜到相关内容'
+    if (stage.value === 'results') err.value = list.length ? '' : '这些书源都没搜到相关内容'
   } finally {
     if (seq === searchSeq) searching.value = false
   }
@@ -923,13 +925,14 @@ async function openBook(idx: number, bookUrl: string, title: string) {
     : loadToc(src, bookUrl, undefined, { signal })
 
   try {
-    const [bi, list] = await Promise.all([infoTask, tocTask])
+    const [bi] = await Promise.all([infoTask, tocTask.then((list) => {
+      if (seq === detailSeq && !signal.aborted) chapters.value = list
+    })])
     if (seq !== detailSeq || signal.aborted) return
     if (bi) {
       info.value = bi
       if (bi.name && book.value) book.value = { ...book.value, name: bi.name }
     }
-    chapters.value = list
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== detailSeq) return
     err.value = e instanceof Error ? e.message : '目录加载失败'
@@ -946,14 +949,13 @@ async function read(chapter: Chapter) {
   if (!src || !b) return
   const seq = ++readSeq
   const signal = readerScope.next()
-  prefetchScope.next()
   loadingChapter.value = true
   stage.value = 'reader'
   html.value = ''
   err.value = ''
   curChapter.value = chapter
   try {
-    const text = await content(src, chapter.url, { signal })
+    const text = await prefetchScope.take(chapter.url, signal, (active) => content(src, chapter.url, { signal: active }))
     if (seq !== readSeq || signal.aborted) return
     html.value = text
     saveProgress(b.url, { srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name })
@@ -966,20 +968,14 @@ async function read(chapter: Chapter) {
   }
 }
 
-/**
- * 读完这章就悄悄把下一章取回来。正文走 /api/proxy/fetch，HTML 响应带
- * max-age=600，预取一次之后点「下一章」直接命中本地缓存，不用再等
- * 浏览器→Worker→书站 这两跳。只往前预取一章，不去刷人家的站。
- */
+/** 只预取一章，快速翻页时接手还没完成的任务。 */
 function prefetchNext(chapter: Chapter) {
   const src = curSource.value
   if (!src) return
-  const next = chapters.value[chapters.value.indexOf(chapter) + 1]
+  const index = chapters.value.findIndex((item) => item.url === chapter.url)
+  const next = index >= 0 ? chapters.value[index + 1] : undefined
   if (!next || next.url === chapter.url) return
-  const signal = prefetchScope.next()
-  content(src, next.url, { signal }).catch(() => {
-    /* 预取失败不算事，真点的时候再走正常报错 */
-  })
+  prefetchScope.prepare(next.url, (signal) => content(src, next.url, { signal }))
 }
 
 /** 目录页的「继续阅读」：按阅读记录里的章节名找回那一章 */
@@ -1156,7 +1152,7 @@ onMounted(() => {
     </RecentList>
 
     <!-- 分区行：热门榜单、最近更新，点「查看全部」进网格页 -->
-    <div v-if="loadingSections" class="flex flex-col gap-7">
+    <div v-if="loadingSections && !sections.length" class="flex flex-col gap-7">
       <div v-for="r in 2" :key="r" class="flex flex-col gap-4">
         <div class="skel h-8 w-40"></div>
         <MediaGrid loading :skeleton="6" />
@@ -1187,7 +1183,7 @@ onMounted(() => {
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
-      <span class="text-[12.5px] text-faint">共 {{ resultItems.length }} 本</span>
+      <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 本</span>
       <span v-if="q.trim()" class="chip on">{{ q.trim() }}</span>
       <span class="text-[12.5px] text-faint">
         已选 {{ srcIndex === -1 ? '全部书源' : sourceName(srcIndex) }}
@@ -1216,7 +1212,7 @@ onMounted(() => {
       </template>
 
       <MediaGrid
-        :loading="searching"
+        :loading="searching && !resultItems.length"
         :empty="!resultItems.length ? err || '这些书源都没搜到相关内容' : ''"
       >
         <MediaCard

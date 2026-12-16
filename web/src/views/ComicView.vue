@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
@@ -59,7 +60,7 @@ const categoryScope = new RequestScope()
 const searchScope = new RequestScope()
 const detailScope = new RequestScope()
 const readerScope = new RequestScope()
-const prefetchScope = new RequestScope()
+const prefetchScope = new NextChapter<{ images: string[] }>()
 
 const sources = ref<LoadedSource[]>([])
 /** 空字符串表示不限定书源，全部一起搜 */
@@ -311,7 +312,11 @@ async function loadHome(catsReady?: Promise<void>, fresh = false) {
       if (!jobs.length) return null
       const { items } = await fetchRow(jobs, 1, signal, fresh)
       if (!items.length) return null
-      return { key: `slot-${slot}`, slot, title: ROW_TITLES[slot], items: items.slice(0, ROW_SIZE), jobs }
+      const row = { key: `slot-${slot}`, slot, title: ROW_TITLES[slot], items: items.slice(0, ROW_SIZE), jobs }
+      if (seq === homeSeq && !signal.aborted) {
+        sections.value = [...sections.value.filter((s) => s.slot !== slot), row].sort((a, b) => a.slot - b.slot)
+      }
+      return row
     }
     // 两行并行拉，行内再分批；一行失败不拖垮另一行，串行两轮首屏要多等十几秒
     const settled = await Promise.allSettled([makeRow(hot, 0), makeRow(upd, 1)])
@@ -752,6 +757,9 @@ async function search(page = 1) {
   const signal = searchScope.next()
   searching.value = true
   if (page === 1) {
+    searchPage.value = 1
+    searchHasNext.value = false
+    searchMaxPage.value = 0
     resultSrcFilter.value = ''
     stage.value = 'results'
     err.value = ''
@@ -763,31 +771,20 @@ async function search(page = 1) {
 
   type SearchOut = { comics?: Comic[]; maxPage?: number | null }
   try {
-    const settled: PromiseSettledResult<SearchOut>[] = []
-    for (let i = 0; i < targets.length; i += 6) {
-      if (signal.aborted) return
-      const batch = targets.slice(i, i + 6)
-      settled.push(
-        ...(await Promise.allSettled(
-          batch.map((s) => callSource<SearchOut>(s.key, 'search', [kw, [], page], undefined, signal)),
-        )),
-      )
-    }
-    if (seq !== searchSeq || signal.aborted) return
-
     const list: (Comic & { sourceKey: string })[] = []
     let maxPage = 0
     let anyMore = false
-    settled.forEach((r, i) => {
-      if (r.status !== 'fulfilled') return
-      const got = (r.value?.comics ?? []).filter((c) => c.id)
-      for (const c of got) list.push({ ...c, sourceKey: targets[i].key })
-
-      // 每个源的总页数不一样，取最大的那个给页码导航
-      const mp = r.value?.maxPage
-      if (typeof mp === 'number' && mp > maxPage) maxPage = mp
+    await runSources(targets, signal, (src) =>
+      callSource<SearchOut>(src.key, 'search', [kw, [], page], undefined, signal),
+    (value, src) => {
+      const got = (value?.comics ?? []).filter((item) => item.id)
+      for (const item of got) list.push({ ...item, sourceKey: src.key })
+      const mp = value?.maxPage
+      if (typeof mp === 'number') maxPage = Math.max(mp, maxPage)
       if (got.length && (mp == null || page < mp)) anyMore = true
+      if (page === 1 && got.length) results.value = list.slice()
     })
+    if (seq !== searchSeq || signal.aborted) return
 
     // 翻过头了：结果留着，只是不再给下一页
     if (!list.length && page > 1) {
@@ -799,7 +796,7 @@ async function search(page = 1) {
     searchPage.value = page
     searchMaxPage.value = maxPage
     searchHasNext.value = page < 50 && anyMore
-    err.value = list.length ? '' : '这些书源都没搜到相关内容'
+    if (stage.value === 'results') err.value = list.length ? '' : '这些书源都没搜到相关内容'
   } finally {
     if (seq === searchSeq) searching.value = false
   }
@@ -860,7 +857,6 @@ async function openReader(ep: Chapter) {
   if (!ctx) return
   const seq = ++readerSeq
   const signal = readerScope.next()
-  prefetchScope.next()
   loadingEp.value = true
   stage.value = 'reader'
   images.value = []
@@ -868,18 +864,12 @@ async function openReader(ep: Chapter) {
   setOpen.value = false
   err.value = ''
   try {
-    const r = await callSource<{ images: string[] }>(
-      ctx.sourceKey,
-      'loadImages',
-      [ctx.comicId, ep.id ?? ep.url ?? ep.title],
-      undefined,
-      signal,
-    )
+    const [r, pipelineReady] = await Promise.all([
+      prefetchScope.take(episodeKey(ctx, ep), signal, (active) => fetchEpisode(ctx, ep, active)),
+      imagePipelineFor(ctx.sourceKey, signal),
+    ])
     if (seq !== readerSeq || signal.aborted) return
     images.value = r?.images ?? []
-    // 有的源图是加密的或要重组（onImageLoad），那种必须走 Worker 管线，不能直接 <img src>
-    const pipelineReady = await imagePipelineFor(ctx.sourceKey, signal)
-    if (seq !== readerSeq || signal.aborted) return
     imageWorker.value = pipelineReady
     saveProgress(ctx.comicId, {
       title: detail.value?.title || ctx.comicId,
@@ -909,25 +899,28 @@ async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
   return r.image
 }
 
-/**
- * 预取下一话的图片地址列表。列表接口是 JSON，代理层对 JSON 发的是 no-store
- * （有的源用请求时刻的时间戳加密响应，缓存下来必然乱码），所以只能靠
- * 提前取一次来省掉点击时的那一趟往返。只往前取一话，不去刷源站。
- */
+type ReaderContext = { sourceKey: string; comicId: string }
+
+function episodeKey(ctx: ReaderContext, ep: Chapter) {
+  return JSON.stringify([ctx.sourceKey, ctx.comicId, ep.id ?? ep.url ?? ep.title])
+}
+
+function fetchEpisode(ctx: ReaderContext, ep: Chapter, signal: AbortSignal) {
+  return callSource<{ images: string[] }>(
+    ctx.sourceKey, 'loadImages', [ctx.comicId, ep.id ?? ep.url ?? ep.title], undefined, signal,
+  )
+}
+
 function prefetchNextEp(ep: Chapter) {
   const ctx = curComic.value
-  if (!ctx) return
-  const next = episodes.value[episodes.value.indexOf(ep) + 1]
+  if (!ctx || !images.value.length) return
+  const index = episodes.value.findIndex((item) => episodeKey(ctx, item) === episodeKey(ctx, ep))
+  const next = index >= 0 ? episodes.value[index + 1] : undefined
   if (!next) return
-  const signal = prefetchScope.next()
-  callSource<{ images: string[] }>(
-    ctx.sourceKey,
-    'loadImages',
-    [ctx.comicId, next.id ?? next.url ?? next.title],
-    undefined,
-    signal,
-  ).catch(() => {
-    /* 预取失败不算事，真点开时再走正常报错 */
+  prefetchScope.prepare(episodeKey(ctx, next), async (signal) => {
+    const result = await fetchEpisode(ctx, next, signal)
+    if (!result?.images?.length) throw new Error('空章节')
+    return result
   })
 }
 
@@ -1162,7 +1155,7 @@ onMounted(async () => {
 
     <!-- 分区行：热门榜单、最近更新，点「查看全部」进网格页 -->
     <div class="flex flex-col gap-7">
-      <div v-if="loadingHome" class="flex flex-col gap-7">
+      <div v-if="loadingHome && !sections.length" class="flex flex-col gap-7">
         <div v-for="r in 2" :key="r" class="flex flex-col gap-4">
           <div class="skel h-8 w-40"></div>
           <MediaGrid loading :skeleton="6" />
@@ -1206,7 +1199,7 @@ onMounted(async () => {
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
-      <span class="text-[12.5px] text-faint">共 {{ resultItems.length }} 部</span>
+      <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 部</span>
       <span v-if="q.trim()" class="chip on">{{ q.trim() }}</span>
       <span class="text-[12.5px] text-faint">
         已选 {{ srcKey ? sourceName(srcKey) : '全部书源' }}
@@ -1235,7 +1228,7 @@ onMounted(async () => {
       </template>
 
       <MediaGrid
-        :loading="searching"
+        :loading="searching && !resultItems.length"
         :empty="!resultItems.length ? err || '这些书源都没搜到相关内容' : ''"
       >
         <MediaCard

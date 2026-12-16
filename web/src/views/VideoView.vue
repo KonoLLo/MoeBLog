@@ -17,6 +17,7 @@ import {
   Tv,
   X,
 } from 'lucide-vue-next'
+import { runSources } from '@/lib/mediaTasks'
 import { api, del } from '@/lib/api'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
@@ -189,24 +190,14 @@ const DOUBAN_SECTIONS = [
 
 const douban = ref<{ title: string; items: DoubanItem[] }[]>([])
 
-async function loadDouban(signal?: AbortSignal) {
-  try {
-    const settled = await Promise.allSettled(
-      DOUBAN_SECTIONS.map((s) =>
-        api<{ list: DoubanItem[] }>(
-          `/api/video/douban?type=${s.type}&tag=${encodeURIComponent(s.tag)}&limit=18`,
-          { signal },
-        ),
-      ),
+async function loadDouban(signal: AbortSignal) {
+  await Promise.allSettled(DOUBAN_SECTIONS.map(async (s) => {
+    const { list } = await api<{ list: DoubanItem[] }>(
+      `/api/video/douban?type=${s.type}&tag=${encodeURIComponent(s.tag)}&limit=18`,
+      { signal },
     )
-    if (signal?.aborted) return
-    douban.value = DOUBAN_SECTIONS.map((s, i) => ({
-      title: s.title,
-      items: settled[i].status === 'fulfilled' ? settled[i].value.list : [],
-    })).filter((s) => s.items.length)
-  } finally {
-    if (!signal?.aborted) loading.value = false
-  }
+    if (!signal.aborted && list.length) douban.value.push({ title: s.title, items: list })
+  }))
 }
 
 /** 豆瓣条目没有采集站的 vodId，只能拿片名去搜 */
@@ -224,7 +215,12 @@ async function loadHistory(signal?: AbortSignal) {
   }
 }
 
-async function loadSites(signal?: AbortSignal) {
+let pendingSites: Promise<void> | undefined
+function loadSites() {
+  return pendingSites ??= fetchSites(mountSignal).finally(() => { pendingSites = undefined })
+}
+
+async function fetchSites(signal: AbortSignal) {
   try {
     const r = await api<{ sites: { id: number; name: string }[] }>('/api/video/sites', { signal })
     if (!signal?.aborted) siteList.value = r.sites || []
@@ -294,7 +290,7 @@ async function search() {
   searchTotal.value = 0
 
   try {
-    if (!siteList.value.length) await loadSites(signal)
+    if (!siteList.value.length) await loadSites()
     if (seq !== searchSeq || signal.aborted) return
     const ids = siteList.value.map((s) => s.id)
     if (!ids.length) {
@@ -311,7 +307,7 @@ async function search() {
         searchDone.value = done
         searchTotal.value = total
         // 第一批回来就撤骨架屏：剩下的源在下面那行进度里补
-        if (done >= 1) searching.value = false
+        if (merged.length || done === total) searching.value = false
       },
       signal,
     )
@@ -368,6 +364,7 @@ let detailSeq = 0
 async function openDetail(
   sources: { siteId: number; siteName: string; vodId: string }[],
   back: Stage = 'home',
+  warmFirst = true,
 ) {
   const seq = ++detailSeq
   const signal = detailScope.next()
@@ -387,33 +384,31 @@ async function openDetail(
   probed = []
   destroy()
 
-  await Promise.allSettled(
-    sources.map(async (s) => {
-      const t0 = performance.now()
-      try {
-        const r = await api<{ detail: VideoDetail }>(
-          `/api/video/detail?site=${s.siteId}&id=${encodeURIComponent(s.vodId)}`,
-          { signal },
-        )
-        if (seq !== detailSeq || signal.aborted) return
-        if (!r.detail?.episodes?.length) return
+  await runSources(sources, signal, async (s) => {
+    const t0 = performance.now()
+    try {
+      const r = await api<{ detail: VideoDetail }>(
+        `/api/video/detail?site=${s.siteId}&id=${encodeURIComponent(s.vodId)}`,
+        { signal },
+      )
+      if (seq !== detailSeq || signal.aborted) return
+      if (!r.detail?.episodes?.length) return
 
-        const item = { detail: r.detail, latency: Math.round(performance.now() - t0) }
-        probed.push(item)
+      const item = { detail: r.detail, latency: Math.round(performance.now() - t0) }
+      probed.push(item)
 
-        if (!detail.value || (epIndex.value === -1 && item.latency < latency.value)) {
-          detail.value = item.detail
-          latency.value = item.latency
-          picking.value = false
-          /** 首集解析要跨洋抓播放页，趁人还在看选集先解掉 */
-          warm(0)
-        }
-        syncAlternatives()
-      } catch {
-        /* 单个源挂了不影响其余源继续补进来；中止时也不回写 */
+      if (!detail.value || (epIndex.value === -1 && item.latency < latency.value)) {
+        detail.value = item.detail
+        latency.value = item.latency
+        picking.value = false
+        /** 首集解析要跨洋抓播放页，趁人还在看选集先解掉 */
+        if (warmFirst) warm(0)
       }
-    }),
-  )
+      syncAlternatives()
+    } catch {
+      /* 单个源挂了不影响其余源继续补进来；中止时也不回写 */
+    }
+  })
 
   if (seq !== detailSeq || signal.aborted) return
   picking.value = false
@@ -463,12 +458,19 @@ const bareName = (s: string) => String(s || '').toLowerCase().replace(/[^\p{L}\p
 
 /** 继续观看：按记录里的站点和片名重新拉详情，找到那一集，从上次的位置接着播 */
 async function resume(it: ProgressItem) {
+  const isHome = () => stage.value === 'home'
+  const before = detailSeq
+  if (!siteList.value.length) await loadSites()
+  if (mountSignal.aborted || before !== detailSeq || !isHome()) return
   const want = bareName(it.site_name)
   const site = siteList.value.find((s) => bareName(s.name) === want)
   if (!site) return toast('这个源已经不在了', 'err')
 
-  await openDetail([{ siteId: site.id, siteName: site.name, vodId: it.video_id }])
-  if (!detail.value) return
+  const seq = detailSeq + 1
+  await openDetail([{ siteId: site.id, siteName: site.name, vodId: it.video_id }], 'home', false)
+  if (seq !== detailSeq || stage.value !== 'play' || !detail.value) return
+  await nextTick()
+  if (seq !== detailSeq || stage.value !== 'play' || !detail.value) return
 
   const idx = detail.value.episodes.findIndex((e) => e.name === it.episode)
   if (idx < 0) return toast('没找到这一集，可能已经下架', 'err')
@@ -535,7 +537,7 @@ async function openAnime(it: AnimeItem) {
   if (signal?.aborted) return
   toast('在采集站里找这部…', 'info')
   try {
-    if (!siteList.value.length) await loadSites(signal)
+    if (!siteList.value.length) await loadSites()
     if (signal?.aborted) return
     const found = await aggregateSearch(it.title, siteList.value.map((s) => s.id), undefined, signal)
     if (signal?.aborted) return
@@ -574,6 +576,7 @@ function fmtPos(sec: number) {
 // 影院模式借用沉浸外壳隐藏导航和头图；离开播放页或离开页面都要复位
 watch(cinema, (on) => (immersive.value = on && stage.value === 'play'))
 watch(stage, (s) => {
+  if (s === 'home') loadHomeFeeds()
   if (s !== 'play') {
     cinema.value = false
     immersive.value = false
@@ -589,17 +592,25 @@ watch(epIndex, async () => {
   epList.value?.querySelector('.ep.on')?.scrollIntoView({ block: 'nearest' })
 })
 
+let feedsStarted = false
+function loadHomeFeeds() {
+  if (feedsStarted) return
+  feedsStarted = true
+  void Promise.allSettled([loadAnime(mountSignal), loadDouban(mountSignal)]).then(() => {
+    if (!mountSignal.aborted) loading.value = false
+  })
+}
+
 onMounted(() => {
   loadHistory(mountSignal)
-  loadAnime(mountSignal)
-  loadDouban(mountSignal)
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
   const kw = new URLSearchParams(location.search).get('q')
   if (kw) {
     q.value = kw
     search()
   } else {
-    loadSites(mountSignal)
+    loadSites()
+    loadHomeFeeds()
   }
 })
 
@@ -645,7 +656,7 @@ onBeforeUnmount(() => {
       </template>
     </RecentList>
 
-    <div v-if="loading" class="flex flex-col gap-7">
+    <div v-if="loading && !anime.length && !douban.length" class="flex flex-col gap-7">
       <div v-for="r in 3" :key="r" class="flex flex-col gap-4">
         <div class="skel h-8 w-40"></div>
         <MediaGrid loading :skeleton="6" />

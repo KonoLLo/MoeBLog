@@ -13,6 +13,7 @@ const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms'
 const MAX_EPISODES = 60
 // 采集站全给前台用，不再截到 6 个：分批并发，慢的源超时跳过
 const SITE_LIMIT = 30
+const BROWSE_SIZE = 60
 
 /** 启用的采集站列表进 KV，后台站点增删改后清键。 */
 async function loadPublicSites(env: Bindings): Promise<SiteRow[]> {
@@ -87,6 +88,7 @@ video.get('/douban', async (c) => {
       () => doubanTags(type, tag, limit, start),
       { shouldCache: (list) => Array.isArray(list) && list.length > 0 },
     )
+    if (list.length) c.header('Cache-Control', 'public, max-age=300')
     return c.json({ list })
   } catch (e) {
     const msg = e instanceof Error ? e.message : '获取失败'
@@ -306,13 +308,17 @@ video.get('/browse', async (c) => {
           got += r.value.length
           items.push(...r.value)
         }
+        // 聚合结果按站点配置顺序截断，后续批次不会改变这一页。
+        if (!siteId && got >= BROWSE_SIZE) break
       }
 
       /** 单站浏览保留源给的一整页；聚合页最多 60 条，避免一个响应塞进上千部 */
-      return { items: siteId ? items : items.slice(0, 60), page, hasNext: got > 0 && page < 50 }
+      return { items: siteId ? items : items.slice(0, BROWSE_SIZE), page, hasNext: got > 0 && page < 50 }
     },
+    { shouldCache: (result) => result.items.length > 0 },
   )
 
+  if (payload.items.length) c.header('Cache-Control', 'public, max-age=60')
   return c.json(payload)
 })
 
