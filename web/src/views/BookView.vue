@@ -281,10 +281,16 @@ const ROW_SIZE = 18
 const UPDATE_RE = /更新|最新|近期|连载|上架|完本/
 const HOT_RE = /热门|人气|排行|榜|必看|最热|点击|推荐/
 
+let sectionsSeq = 0
+
 async function loadSections() {
   const src = catSource.value
+  const seq = ++sectionsSeq
   sections.value = []
-  if (!src || loadingSections.value) return
+  if (!src) {
+    loadingSections.value = false
+    return
+  }
   loadingSections.value = true
   try {
     const idx = sources.value.indexOf(src)
@@ -309,6 +315,7 @@ async function loadSections() {
     }
 
     const [hRaw, uRaw] = await Promise.all([one(h ?? null, ROW_SIZE), one(homeCat, ROW_SIZE)])
+    if (seq !== sectionsSeq) return
     const out: BookSection[] = []
     if (h && hRaw.length) {
       out.push({ key: `${idx}-hot`, srcIndex: idx, sourceName: name, title: ROW_TITLES[0], cat: h, items: wrap(hRaw) })
@@ -319,7 +326,7 @@ async function loadSections() {
 
     sections.value = out
   } finally {
-    loadingSections.value = false
+    if (seq === sectionsSeq) loadingSections.value = false
   }
 }
 
