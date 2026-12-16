@@ -22,7 +22,6 @@ const emit = defineEmits<{ unauthorized: [] }>()
 const LABELS: Record<string, string> = {
   write: '写作助手',
   generate: '内容生成',
-  search: 'AI 检索',
   comment: '评论审核',
 }
 
@@ -222,7 +221,6 @@ onMounted(load)
         <h3 class="h-sec mb-4">能力一览</h3>
         <div class="kv"><span>写作助手</span><b class="text-[13px] text-dim">续写、润色、缩写、扩写、改语气、标题建议、错别字检查</b></div>
         <div class="kv"><span>内容生成</span><b class="text-[13px] text-dim">摘要、标签、搜索描述（发布时自动生成一次，结果缓存）</b></div>
-        <div class="kv"><span>AI 检索</span><b class="text-[13px] text-dim">前台自然语言找文章：全文检索召回 + 模型重排</b></div>
         <div class="kv"><span>评论审核</span><b class="text-[13px] text-dim">新评论入库时预判，疑似垃圾进待审队列</b></div>
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
           只有文章正文和评论内容会发送给模型。后台数据、访问凭证、私人信息都不会外发。

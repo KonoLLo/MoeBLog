@@ -4,7 +4,6 @@ import { requireAdmin } from '../../lib/auth'
 import { generate } from './gemini'
 import { charge, readUsage, refund } from './usage'
 import { generateContent } from './content'
-import { toMatchQuery, shapePost, type PostRow } from '../blog/post'
 
 const ai = new Hono<{ Bindings: Bindings }>()
 
@@ -74,58 +73,6 @@ ai.post('/generate', requireAdmin(), async (c) => {
     const msg = e instanceof Error ? e.message : '生成失败'
     const status = msg.includes('额度') ? 429 : 502
     return c.json({ error: msg.slice(0, 160) }, status)
-  }
-})
-
-/** 前台问答：先用 FTS5 召回候选，再让模型判断哪篇最相关并说明理由 */
-ai.post('/ask', async (c) => {
-  let body: { question?: unknown }
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-
-  const question = String(body.question ?? '').trim().slice(0, 120)
-  if (!question) return c.json({ error: '问题不能为空' }, 400)
-
-  const match = toMatchQuery(question)
-  if (!match) return c.json({ error: '问题太短了' }, 400)
-
-  const { results } = await c.env.DB.prepare(
-    `SELECT p.id, p.slug, p.title, p.excerpt, p.category, p.tags, p.pinned, p.views, p.ai_summary, p.created_at
-     FROM posts_fts f JOIN posts p ON p.id = f.post_id
-     WHERE posts_fts MATCH ? AND p.status = 'published'
-     ORDER BY rank LIMIT 6`,
-  )
-    .bind(match)
-    .all<PostRow>()
-
-  const candidates = (results ?? []).map(shapePost)
-  if (!candidates.length) {
-    return c.json({ answer: '站内没有找到相关的文章。', posts: [] })
-  }
-
-  const usage = await charge(c.env, 'search')
-  if (!usage.ok) return c.json({ error: `今日问答额度已用完（${usage.used}/${usage.limit}）`, posts: candidates }, 429)
-
-  const list = candidates.map((p, i) => `${i + 1}. 《${p.title}》\n   ${p.excerpt ?? ''}`).join('\n')
-  const prompt = `你是站内助手。用户问了一个问题，下面是站内可能相关的文章列表。
-
-用户问题：${question}
-
-候选文章：
-${list}
-
-请用一到两句话回答用户的问题，并指出哪几篇最相关（用文章标题引用）。如果这些文章都答不上来，就说「站内没有找到相关内容」。不要编造文章里没有的信息。`
-
-  try {
-    const answer = await generate(c.env, prompt, { temperature: 0.3, maxTokens: 400 })
-    return c.json({ answer, posts: candidates, used: usage.used, limit: usage.limit })
-  } catch (e) {
-    await refund(c.env, 'search')
-    const msg = e instanceof Error ? e.message : '生成失败'
-    return c.json({ error: msg.slice(0, 160), posts: candidates }, 502)
   }
 })
 

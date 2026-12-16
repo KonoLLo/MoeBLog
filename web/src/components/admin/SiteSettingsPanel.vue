@@ -618,7 +618,7 @@ onMounted(load)
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
           主菜单显示在导航栏，更多菜单收进「更多」下拉；最多 30 项。链接支持站内路径（如 /about/）、完整
           http(s) 地址以及 mailto/tel，勾选「新窗口」后外链在新标签页打开。调整后点击右上角保存，前台导航立即更新。
-          未配置酒馆地址时，前台不会显示酒馆入口。
+          酒馆入口固定在顶部导航的 ✨ 图标，不在菜单中配置。
         </p>
       </section>
 
@@ -631,8 +631,8 @@ onMounted(load)
           </div>
         </div>
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          填自托管 SillyTavern 的地址并保存后，前台导航出现「酒馆」入口，<code>/tavern/</code> 用 iframe
-          嵌入该地址；留空则不显示入口，直接访问只显示未配置提示。支持 http(s)，建议使用 HTTPS（HTTPS
+          填自托管 SillyTavern 的地址并保存后，顶部导航的 ✨ 图标会进入酒馆，<code>/tavern/</code> 用 iframe
+          嵌入该地址；留空则不显示该入口，直接访问只显示未配置提示。支持 http(s)，建议使用 HTTPS（HTTPS
           站点嵌入 http 地址会被浏览器拦截）；保存后无需重新构建，刷新页面即可生效。酒馆反代需允许本站作为父页面
           （不要返回 <code>X-Frame-Options: DENY/SAMEORIGIN</code>，并让 CSP frame-ancestors 包含本站域名）。
         </p>

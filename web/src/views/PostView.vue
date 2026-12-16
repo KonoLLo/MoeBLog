@@ -42,7 +42,6 @@ const authorMax = computed(() =>
 
 const article = ref<Post | null>(null)
 const comments = ref<Comment[]>([])
-const related = ref<{ slug: string; title: string; createdAt: number }[]>([])
 const loading = ref(true)
 const err = ref('')
 
@@ -81,22 +80,6 @@ async function loadPost() {
   // 必须等骨架屏撤掉、正文渲染出来之后才能注入
   await nextTick()
   mountCodeBlocks()
-  loadRelated()
-}
-
-/** 相关文章：复用现有列表接口按分类取，不新增后端契约 */
-async function loadRelated() {
-  related.value = []
-  const cat = article.value?.category
-  if (!cat) return
-  try {
-    const r = await api<{ posts: { slug: string; title: string; createdAt: number }[] }>(
-      '/api/blog/posts?category=' + encodeURIComponent(cat) + '&size=6',
-    )
-    related.value = r.posts.filter((p) => p.slug !== slug.value).slice(0, 3)
-  } catch {
-    /* 相关文章读不到不影响正文 */
-  }
 }
 
 /** 正文是 v-html 渲染的，语法高亮和工具条只能在渲染后补 */
@@ -266,20 +249,6 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
           </RouterLink>
         </div>
       </article>
-
-      <!-- 相关文章：同分类的其他文章，没有就不显示 -->
-      <section v-if="related.length" class="card related">
-        <h2 class="h-sec">相关文章</h2>
-        <RouterLink
-          v-for="r in related"
-          :key="r.slug"
-          :to="{ path: '/blog/post', query: { slug: r.slug } }"
-          class="rel"
-        >
-          <b>{{ r.title }}</b>
-          <span>{{ fmtDate(r.createdAt) }}</span>
-        </RouterLink>
-      </section>
 
       <!-- 评论 -->
       <section v-if="commentsEnabled" class="card comments">
@@ -497,34 +466,9 @@ onBeforeUnmount(() => removeEventListener('scroll', onScroll))
   border-top: 1px solid var(--color-border);
 }
 
-.related,
 .comments {
   margin-top: 20px;
   padding: 24px clamp(20px, 4vw, 44px);
-}
-.rel {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 0;
-  border-top: 1px solid var(--color-border);
-  transition: color var(--dur-fast) var(--ease-out);
-}
-.rel:first-of-type {
-  margin-top: 12px;
-}
-.rel b {
-  font-size: 15px;
-  font-weight: 600;
-}
-.rel span {
-  flex: none;
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-}
-.rel:hover b {
-  color: var(--color-primary);
 }
 
 .cmt {

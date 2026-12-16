@@ -1,12 +1,11 @@
 import type { Bindings } from '../../lib/types'
 import type { AiCategory } from './gemini'
 
-const CATEGORIES: AiCategory[] = ['write', 'generate', 'search', 'comment']
+const CATEGORIES: AiCategory[] = ['write', 'generate', 'comment']
 
 const DEFAULT_LIMITS: Record<AiCategory, number> = {
   write: 100,
   generate: 30,
-  search: 40,
   comment: 30,
 }
 const DEFAULT_DAILY_LIMIT = 200

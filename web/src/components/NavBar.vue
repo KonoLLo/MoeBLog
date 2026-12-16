@@ -15,7 +15,7 @@ import {
 } from 'lucide-vue-next'
 import { parseNavMenu, type NavItem } from '@/lib/nav'
 import { preloadRoute } from '@/router'
-import { warmTavernOrigin } from '@/lib/tavern'
+import { isTavernConfigured, warmTavernOrigin } from '@/lib/tavern'
 
 /** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
 function preload(to: string) {
@@ -36,6 +36,7 @@ const logoUrl = computed(() => assetDisplayUrl(cfg.value.site_logo_url))
 const menu = computed(() => parseNavMenu(cfg.value.nav_menu))
 const navMain = computed(() => menu.value.main)
 const navMore = computed(() => menu.value.more)
+const showTavern = computed(() => isTavernConfigured())
 
 const q = ref('')
 const moreOpen = ref(false)
@@ -178,9 +179,17 @@ onBeforeUnmount(() => {
         <button class="ico sm:hidden" title="搜索" @click="ui.search = true">
           <Search class="size-[18px]" />
         </button>
-        <button class="ico" title="AI 帮我找" @click="ui.ai = true">
+        <RouterLink
+          v-if="showTavern"
+          to="/tavern/"
+          class="ico"
+          title="酒馆"
+          aria-label="酒馆"
+          @mouseenter="preload('/tavern/')"
+          @pointerdown="preload('/tavern/')"
+        >
           <Sparkles class="size-[18px]" />
-        </button>
+        </RouterLink>
         <div class="relative" data-pref-wrap>
           <button
             class="ico"

@@ -1,6 +1,6 @@
 import type { Bindings } from '../../lib/types'
 
-export type AiCategory = 'write' | 'generate' | 'search' | 'comment'
+export type AiCategory = 'write' | 'generate' | 'comment'
 
 const DEFAULT_MODEL = 'gemini-2.0-flash'
 const DEFAULT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'

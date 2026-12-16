@@ -7,7 +7,6 @@ import {
   BookOpen,
   BookText,
   Gamepad2,
-  Martini,
   Tv,
   Link2,
   Sparkles,
@@ -15,7 +14,6 @@ import {
 } from 'lucide-vue-next'
 import type { Component } from 'vue'
 import { linkUrl } from '@/lib/siteConfig'
-import { isTavernConfigured } from '@/lib/tavern'
 
 export type NavGroup = 'main' | 'more'
 
@@ -35,7 +33,6 @@ export interface NavMenuEntry {
 
 export const DEFAULT_NAV_MENU: NavMenuEntry[] = [
   { label: '首页', url: '/', group: 'main', newTab: false },
-  { label: '酒馆', url: '/tavern/', group: 'main', newTab: false },
   { label: '视频', url: '/video/', group: 'main', newTab: false },
   { label: '小说', url: '/read/', group: 'main', newTab: false },
   { label: '漫画', url: '/comic/', group: 'main', newTab: false },
@@ -51,7 +48,6 @@ export const DEFAULT_NAV_MENU: NavMenuEntry[] = [
 
 const ICONS: Record<string, Component> = {
   '/': Home,
-  '/tavern/': Martini,
   '/video/': Film,
   '/read/': BookText,
   '/comic/': BookOpen,
@@ -69,6 +65,11 @@ export function resolveNavIcon(url: string): Component {
   return ICONS[url] ?? Link2
 }
 
+/** 酒馆固定在顶部导航的 ✨ 图标，菜单配置里的旧酒馆项统一忽略 */
+function isTavernEntry(url: string): boolean {
+  return /^\/tavern(?:\/|[?#]|$)/.test(url)
+}
+
 export function parseNavEntries(raw?: string): NavMenuEntry[] {
   const fallback = () => DEFAULT_NAV_MENU.map((e) => ({ ...e }))
   if (!raw || !raw.trim()) return fallback()
@@ -80,7 +81,7 @@ export function parseNavEntries(raw?: string): NavMenuEntry[] {
       if (!item || typeof item !== 'object') continue
       const label = String((item as Record<string, unknown>).label ?? '').trim().slice(0, 24)
       const url = linkUrl(String((item as Record<string, unknown>).url ?? ''))
-      if (!label || !url) continue
+      if (!label || !url || isTavernEntry(url)) continue
       out.push({
         label,
         url,
@@ -95,16 +96,10 @@ export function parseNavEntries(raw?: string): NavMenuEntry[] {
   }
 }
 
-function isTavernEntry(url: string): boolean {
-  return /^\/tavern(?:\/|[?#]|$)/.test(url)
-}
-
 export function parseNavMenu(raw?: string): { main: NavItem[]; more: NavItem[] } {
   const main: NavItem[] = []
   const more: NavItem[] = []
-  const showTavern = isTavernConfigured()
   for (const entry of parseNavEntries(raw)) {
-    if (!showTavern && isTavernEntry(entry.url)) continue
     const item: NavItem = {
       to: entry.url,
       label: entry.label,

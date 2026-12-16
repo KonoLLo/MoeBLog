@@ -8,7 +8,6 @@ import SiteFooter from '@/components/SiteFooter.vue'
 import ToastHost from '@/components/ToastHost.vue'
 import ConfirmHost from '@/components/ConfirmHost.vue'
 import BackTop from '@/components/BackTop.vue'
-import AiPanel from '@/components/AiPanel.vue'
 import SearchOverlay from '@/components/SearchOverlay.vue'
 import SiteExtras from '@/components/SiteExtras.vue'
 import SiteCodeInjector from '@/components/SiteCodeInjector.vue'
@@ -122,7 +121,6 @@ onMounted(preloadIdle)
 
   <TavernPortalTransition />
   <BackTop />
-  <AiPanel />
   <SearchOverlay />
   <ToastHost />
   <ConfirmHost />

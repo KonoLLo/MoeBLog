@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ImagePlus, Loader2, Sparkles } from 'lucide-vue-next'
+import { ChevronDown, ImagePlus, Loader2, Sparkles } from 'lucide-vue-next'
 import { MdEditor } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
 import { api, post, put } from '@/lib/api'
@@ -38,6 +38,18 @@ function activeTextarea(): HTMLTextAreaElement | null {
 const coverUp = ref(false)
 /** 助手收起后编辑器占满整条工作区 */
 const showAi = ref(true)
+
+const metaPreview = computed(() => {
+  const bits: string[] = []
+  const cat = category.value.trim()
+  if (cat) bits.push(cat)
+  const tagCount = tagsText.value.split(',').map((t) => t.trim()).filter(Boolean).length
+  if (tagCount) bits.push(`${tagCount} 个标签`)
+  if (slug.value.trim()) bits.push('自定义链接')
+  if (cover.value.trim()) bits.push('已设封面')
+  return bits.join(' · ')
+})
+const excerptPreview = computed(() => excerpt.value.trim() || '留空自动生成')
 
 /** 封面直接传到后台配的图床，省掉「先传图再复制地址」两步 */
 async function pickCover(e: Event) {
@@ -156,7 +168,7 @@ onMounted(() => {
     <div class="adm-head">
       <div>
         <h2>{{ id ? '编辑文章' : '写文章' }}</h2>
-        <p>左边写 Markdown 并实时预览，右边是 AI 写作助手；助手可以收起，编辑器会占满整条工作区</p>
+        <p>元信息默认收起，点条目展开；左边写 Markdown 并实时预览，右边是 AI 写作助手，助手也可收起</p>
       </div>
       <div class="adm-tools">
         <button class="btn btn-ghost btn-sm" @click="showAi = !showAi">
@@ -171,67 +183,95 @@ onMounted(() => {
       </div>
     </div>
 
-    <section class="card mb-3 p-4">
-      <div class="flex flex-wrap items-end gap-3">
-        <div class="field !mb-0 min-w-[240px] flex-1">
-          <label>标题</label>
-          <input v-model="title" class="inp" maxlength="160" placeholder="输入标题…" />
-        </div>
-        <div class="field !mb-0">
-          <label>置顶</label>
-          <button type="button" class="sw" :class="{ on: pinned }" @click="pinned = !pinned"><i></i></button>
-        </div>
-      </div>
-
-      <div class="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[1fr_1.4fr_1fr_2fr]">
-        <div class="field !mb-0">
-          <label>分类</label>
-          <input v-model="category" class="inp" maxlength="24" placeholder="如：架构" />
-        </div>
-        <div class="field !mb-0">
-          <label>标签（逗号分隔）</label>
-          <input v-model="tagsText" class="inp" placeholder="如：架构, 边缘计算" />
-        </div>
-        <div class="field !mb-0">
-          <label>自定义链接（可空）</label>
-          <input v-model="slug" class="inp" placeholder="留空自动生成" />
-        </div>
-        <div class="field !mb-0">
-          <label>封面图（可空）</label>
-          <div class="flex items-center gap-2">
-            <input v-model="cover" class="inp min-w-0 flex-1" maxlength="500" placeholder="图片地址，或点右边上传到图床" />
-            <label
-              class="btn btn-sm shrink-0 cursor-pointer select-none"
-              :class="{ 'pointer-events-none opacity-60': coverUp }"
-            >
-              <Loader2 v-if="coverUp" class="size-4 animate-spin" />
-              <ImagePlus v-else class="size-4" />
-              {{ coverUp ? '上传中…' : '上传' }}
-              <input type="file" accept="image/*" class="hidden" @change="pickCover" />
-            </label>
-            <img
-              v-if="cover"
-              :src="cover"
-              alt=""
-              referrerpolicy="no-referrer"
-              class="h-10 w-16 shrink-0 rounded-xs border border-line object-cover"
-            />
+    <section class="card meta-panel mb-3">
+      <details class="meta-item">
+        <summary>
+          <span class="meta-label">标题与置顶</span>
+          <span class="meta-preview" :class="{ 'is-empty': !title.trim() }">{{ title.trim() || '未填写标题' }}</span>
+          <span v-if="pinned" class="meta-flag">已置顶</span>
+          <ChevronDown class="meta-chev size-4" />
+        </summary>
+        <div class="meta-body">
+          <div class="flex flex-wrap items-end gap-3">
+            <div class="field !mb-0 min-w-[240px] flex-1">
+              <label>标题</label>
+              <input v-model="title" class="inp" maxlength="160" placeholder="输入标题…" />
+            </div>
+            <div class="field !mb-0">
+              <label>置顶</label>
+              <button type="button" class="sw" :class="{ on: pinned }" @click="pinned = !pinned"><i></i></button>
+            </div>
           </div>
         </div>
-      </div>
+      </details>
 
-      <div class="field mt-3 !mb-0">
-        <label>简介（可空，{{ excerpt.length }}/300）</label>
-        <textarea
-          v-model="excerpt"
-          class="inp !h-auto min-h-[72px] resize-y !rounded-[var(--radius-input)] py-2.5 leading-relaxed"
-          maxlength="300"
-          rows="2"
-          placeholder="留空时自动从正文生成，用于首页、文章列表、详情页与 RSS 摘要"
-        ></textarea>
-      </div>
+      <details class="meta-item">
+        <summary>
+          <span class="meta-label">分类、标签与封面</span>
+          <span class="meta-preview" :class="{ 'is-empty': !metaPreview }">{{ metaPreview || '未填写' }}</span>
+          <ChevronDown class="meta-chev size-4" />
+        </summary>
+        <div class="meta-body">
+          <div class="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_1.4fr_1fr_2fr]">
+            <div class="field !mb-0">
+              <label>分类</label>
+              <input v-model="category" class="inp" maxlength="24" placeholder="如：架构" />
+            </div>
+            <div class="field !mb-0">
+              <label>标签（逗号分隔）</label>
+              <input v-model="tagsText" class="inp" placeholder="如：架构, 边缘计算" />
+            </div>
+            <div class="field !mb-0">
+              <label>自定义链接（可空）</label>
+              <input v-model="slug" class="inp" placeholder="留空自动生成" />
+            </div>
+            <div class="field !mb-0">
+              <label>封面图（可空）</label>
+              <div class="flex items-center gap-2">
+                <input v-model="cover" class="inp min-w-0 flex-1" maxlength="500" placeholder="图片地址，或点右边上传到图床" />
+                <label
+                  class="btn btn-sm shrink-0 cursor-pointer select-none"
+                  :class="{ 'pointer-events-none opacity-60': coverUp }"
+                >
+                  <Loader2 v-if="coverUp" class="size-4 animate-spin" />
+                  <ImagePlus v-else class="size-4" />
+                  {{ coverUp ? '上传中…' : '上传' }}
+                  <input type="file" accept="image/*" class="hidden" @change="pickCover" />
+                </label>
+                <img
+                  v-if="cover"
+                  :src="cover"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  class="h-10 w-16 shrink-0 rounded-xs border border-line object-cover"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
 
-      <p class="mt-2 text-[12px] text-faint">简介留空时，会自动从正文截取一段作为摘要；封面留空时，列表页自动用正文里的第一张图。</p>
+      <details class="meta-item">
+        <summary>
+          <span class="meta-label">简介</span>
+          <span class="meta-preview" :class="{ 'is-empty': !excerpt.trim() }">{{ excerptPreview }}</span>
+          <span class="meta-count">{{ excerpt.length }}/300</span>
+          <ChevronDown class="meta-chev size-4" />
+        </summary>
+        <div class="meta-body">
+          <div class="field !mb-0">
+            <label>简介（可空）</label>
+            <textarea
+              v-model="excerpt"
+              class="inp !h-auto min-h-[72px] resize-y !rounded-[var(--radius-input)] py-2.5 leading-relaxed"
+              maxlength="300"
+              rows="2"
+              placeholder="留空时自动从正文生成，用于首页、文章列表、详情页与 RSS 摘要"
+            ></textarea>
+          </div>
+          <p class="mt-2 text-[12px] text-faint">简介留空时，会自动从正文截取一段作为摘要；封面留空时，列表页自动用正文里的第一张图。</p>
+        </div>
+      </details>
     </section>
 
     <div class="wp-body">
@@ -285,6 +325,78 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.meta-panel {
+  overflow: hidden;
+}
+.meta-item + .meta-item {
+  border-top: 1px solid var(--color-border);
+}
+.meta-item > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 8px 16px;
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--dur-fast) var(--ease-out);
+}
+.meta-item > summary::-webkit-details-marker {
+  display: none;
+}
+.meta-item > summary:hover {
+  background: color-mix(in oklch, var(--color-primary) 6%, transparent);
+}
+.meta-item > summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+.meta-label {
+  flex: none;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+.meta-preview {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.meta-preview.is-empty {
+  font-weight: 400;
+  color: var(--color-text-subtle);
+}
+.meta-flag,
+.meta-count {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-surface-muted);
+  color: var(--color-text-subtle);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.meta-flag {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+.meta-chev {
+  flex: none;
+  color: var(--color-text-subtle);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.meta-item[open] .meta-chev {
+  transform: rotate(180deg);
+}
+.meta-body {
+  padding: 0 16px 16px;
+}
+
 /* 宽屏把整屏高度吃满：头部和表单固定，编辑器拿走剩下的全部，页面本身不再整条滚动 */
 @media (min-width: 1280px) {
   .wp {
@@ -294,11 +406,18 @@ onMounted(() => {
     height: calc(100dvh - 125px);
     min-height: 520px;
   }
+  .wp:has(.meta-item[open]) {
+    height: auto;
+  }
   .wp-body {
     display: flex;
     gap: 16px;
     flex: 1;
     min-height: 0;
+  }
+  .wp:has(.meta-item[open]) .wp-body {
+    height: min(68dvh, 760px);
+    min-height: 480px;
   }
   .wp-editor {
     flex: 1;

@@ -22,7 +22,7 @@ blog.get('/posts', async (c) => {
   const category = c.req.query('category')?.trim().slice(0, 60)
   const cfg = await getPublicSiteConfig(c.env)
   const perPage = siteInt(cfg.posts_per_page, SITE_DEFAULTS.posts_per_page, 1, 50)
-  // 现有调用方会用 size=6 / size=20 取相关文章或热门候选，兼容它们并允许配置更大的页面
+  // 现有调用方会用 size=20 取热门候选，兼容它们并允许配置更大的页面
   const maxSize = Math.max(perPage, 20)
   const size = clampInt(rawSize || undefined, perPage, 1, maxSize)
   const categoryKey = category ? encodeURIComponent(category) : '-'
