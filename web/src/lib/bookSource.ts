@@ -278,8 +278,24 @@ async function request(
   sourceKey?: string,
 ): Promise<string> {
   const res = await requestRaw(rawUrl, referer, opts, sourceId, sourceKey)
-  if (res.status < 200 || res.status >= 300) throw new Error('源站返回 ' + res.status)
+  if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
   return res.text
+}
+
+function errorFromBody(status: number, text: string): Error {
+  const trimmed = text.trim()
+  if (trimmed.startsWith('{')) {
+    try {
+      const j = JSON.parse(trimmed) as { code?: unknown; message?: unknown; error?: unknown }
+      const code = typeof j?.code === 'string' ? j.code : ''
+      const msg =
+        typeof j?.message === 'string' ? j.message : typeof j?.error === 'string' ? j.error : ''
+      if (code.startsWith('MOE_SOURCE_') && msg.trim()) return new Error(msg.trim())
+    } catch {
+      // 非 JSON 错误响应按原状态码处理
+    }
+  }
+  return new Error('源站返回 ' + status)
 }
 
 /* ---------- 沙箱上下文与网络桥 ---------- */
@@ -568,7 +584,7 @@ async function fetchChapterText(
       // 非 JSON 或结构变化
     }
   }
-  if (res.status < 200 || res.status >= 300) throw new Error('源站返回 ' + res.status)
+  if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
   return res.text
 }
 

@@ -1,5 +1,12 @@
 import type { Bindings } from './types'
 import { cached, invalidate } from './cache'
+import {
+  BOOK_AUTH_ERROR_RELOGIN,
+  BOOK_RELOGIN_MESSAGE,
+  BOOK_REFRESH_FAILED_MESSAGE,
+  aliceRefresh,
+  bookAuthBase,
+} from './bookAuth'
 
 export type SourceKind = 'comic' | 'book'
 
@@ -17,6 +24,10 @@ export interface SourceSecretColumns {
   token: string | null
   account: string | null
   password: string | null
+  refresh_token?: string | null
+  token_expires_at?: number | null
+  auth_error?: string | null
+  source_url?: string | null
 }
 
 export interface SourceConfigSummary {
@@ -25,6 +36,12 @@ export interface SourceConfigSummary {
   token_configured: number
   account_configured: number
   password_configured: number
+}
+
+export interface BookConfigSummary extends SourceConfigSummary {
+  refresh_token_configured: number
+  token_expires_at: number | null
+  relogin_required: number
 }
 
 export const CONFIG_FIELDS = ['headers', 'cookie', 'token', 'account', 'password'] as const
@@ -36,6 +53,13 @@ export const CONFIG_SUMMARY_COLUMNS = `
   CASE WHEN token IS NOT NULL AND TRIM(token) <> '' THEN 1 ELSE 0 END AS token_configured,
   CASE WHEN account IS NOT NULL AND TRIM(account) <> '' THEN 1 ELSE 0 END AS account_configured,
   CASE WHEN password IS NOT NULL AND TRIM(password) <> '' THEN 1 ELSE 0 END AS password_configured
+`
+
+export const BOOK_CONFIG_SUMMARY_COLUMNS = `
+  ${CONFIG_SUMMARY_COLUMNS},
+  CASE WHEN refresh_token IS NOT NULL AND TRIM(refresh_token) <> '' THEN 1 ELSE 0 END AS refresh_token_configured,
+  token_expires_at AS token_expires_at,
+  CASE WHEN auth_error IS NOT NULL AND TRIM(auth_error) <> '' THEN 1 ELSE 0 END AS relogin_required
 `
 
 const MAX_HEADERS_RAW = 16_384
@@ -225,6 +249,15 @@ export function configSummary(row: Partial<SourceSecretColumns>): SourceConfigSu
   }
 }
 
+export function bookConfigSummary(row: Partial<SourceSecretColumns>): BookConfigSummary {
+  return {
+    ...configSummary(row),
+    refresh_token_configured: typeof row.refresh_token === 'string' && row.refresh_token.trim() !== '' ? 1 : 0,
+    token_expires_at: typeof row.token_expires_at === 'number' ? row.token_expires_at : null,
+    relogin_required: typeof row.auth_error === 'string' && row.auth_error.trim() !== '' ? 1 : 0,
+  }
+}
+
 function parseHeadersColumn(raw: string | null): Record<string, string> {
   if (!raw) return {}
   try {
@@ -364,8 +397,21 @@ export function applySourceConfig(input: ApplyConfigInput, row: SourceSecretColu
 }
 
 function sourceConfigCacheKey(kind: SourceKind, id: number): string {
-  return `source-config:${kind}:${id}`
+  return `source-config:v2:${kind}:${id}`
 }
+
+interface BookAuthRow extends SourceSecretColumns {
+  refresh_token: string | null
+  token_expires_at: number | null
+  auth_error: string | null
+  source_url: string | null
+}
+
+export type BookRefreshResult =
+  | { ok: true; row: BookAuthRow }
+  | { ok: false; reloginRequired: boolean; message: string }
+
+const bookRefreshInflight = new Map<number, Promise<BookRefreshResult>>()
 
 /**
  * 源配置（含凭据）只缓存在私有 KV binding 里，仅代理层在服务端读取，绝不进入 HTTP 响应或公开缓存。
@@ -373,14 +419,16 @@ function sourceConfigCacheKey(kind: SourceKind, id: number): string {
  */
 export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<SourceSecretColumns | null> {
   const table = kind === 'comic' ? 'comic_sources' : 'book_sources'
+  const columns =
+    kind === 'book'
+      ? 'headers, cookie, token, account, password, refresh_token, token_expires_at, auth_error, source_url'
+      : 'headers, cookie, token, account, password'
   const data = await cached<{ row: SourceSecretColumns | null }>(
     env,
     sourceConfigCacheKey(kind, id),
     3600,
     async () => {
-      const row = await env.DB.prepare(
-        `SELECT headers, cookie, token, account, password FROM ${table} WHERE id = ?`,
-      )
+      const row = await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ?`)
         .bind(id)
         .first<SourceSecretColumns>()
       return { row: row ?? null }
@@ -391,6 +439,86 @@ export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: numb
 
 export async function invalidateSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<void> {
   await invalidate(env, sourceConfigCacheKey(kind, id))
+}
+
+export async function markBookReloginRequired(env: Bindings, id: number): Promise<void> {
+  await env.DB.prepare(
+    `UPDATE book_sources SET token = NULL, refresh_token = NULL, token_expires_at = NULL, auth_error = ? WHERE id = ?`,
+  )
+    .bind(BOOK_AUTH_ERROR_RELOGIN, id)
+    .run()
+  await invalidateSourceConfig(env, 'book', id)
+}
+
+/**
+ * 用 refresh_token 换新的 access_token。每次先读 D1 最新行，避免其他边缘节点已经续期后
+ * 又拿旧 refresh_token 去轮换；同一 isolate 内并发请求共享一次续期。
+ */
+export async function refreshBookSourceConfig(
+  env: Bindings,
+  id: number,
+  opts: { failedToken?: string | null; nowSec?: number } = {},
+): Promise<BookRefreshResult> {
+  const pending = bookRefreshInflight.get(id)
+  if (pending) return pending
+
+  const failedToken = opts.failedToken ?? null
+  const now = opts.nowSec ?? Math.floor(Date.now() / 1000)
+  const task = (async (): Promise<BookRefreshResult> => {
+    const row = await env.DB.prepare(
+      `SELECT headers, cookie, token, account, password, refresh_token, token_expires_at, auth_error, source_url
+       FROM book_sources WHERE id = ?`,
+    )
+      .bind(id)
+      .first<BookAuthRow>()
+    if (!row) return { ok: false, reloginRequired: false, message: '书源配置不存在' }
+    if (row.auth_error === BOOK_AUTH_ERROR_RELOGIN) {
+      return { ok: false, reloginRequired: true, message: BOOK_RELOGIN_MESSAGE }
+    }
+    if (failedToken) {
+      if (row.token && row.token !== failedToken) return { ok: true, row }
+    } else if (typeof row.token_expires_at === 'number' && row.token_expires_at > now + 60) {
+      return { ok: true, row }
+    }
+
+    const base = bookAuthBase(row.source_url ?? '')
+    if (!base) return { ok: false, reloginRequired: false, message: '书源地址无效，无法续期' }
+
+    const refreshToken = (row.refresh_token ?? '').trim()
+    if (!refreshToken) {
+      if (!row.token) return { ok: true, row }
+      await markBookReloginRequired(env, id)
+      return { ok: false, reloginRequired: true, message: BOOK_RELOGIN_MESSAGE }
+    }
+
+    const res = await aliceRefresh(base, refreshToken)
+    if (res.ok) {
+      const expiresAt = now + res.expiresIn
+      const nextRefresh = res.refreshToken || refreshToken
+      await env.DB.prepare(
+        `UPDATE book_sources SET token = ?, refresh_token = ?, token_expires_at = ?, auth_error = NULL WHERE id = ?`,
+      )
+        .bind(res.token, nextRefresh, expiresAt, id)
+        .run()
+      await invalidateSourceConfig(env, 'book', id)
+      return {
+        ok: true,
+        row: { ...row, token: res.token, refresh_token: nextRefresh, token_expires_at: expiresAt, auth_error: null },
+      }
+    }
+    if (res.kind === 'auth') {
+      await markBookReloginRequired(env, id)
+      return { ok: false, reloginRequired: true, message: BOOK_RELOGIN_MESSAGE }
+    }
+    return { ok: false, reloginRequired: false, message: res.error || BOOK_REFRESH_FAILED_MESSAGE }
+  })()
+
+  bookRefreshInflight.set(id, task)
+  try {
+    return await task
+  } finally {
+    if (bookRefreshInflight.get(id) === task) bookRefreshInflight.delete(id)
+  }
 }
 
 function extractHostsFromText(text: string, hosts: Set<string>): void {

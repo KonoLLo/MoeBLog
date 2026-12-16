@@ -112,9 +112,13 @@ const STATEMENTS: string[] = [
     token TEXT,
     account TEXT,
     password TEXT,
+    refresh_token TEXT,
+    token_expires_at INTEGER,
+    auth_error TEXT,
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_book_sources_enabled ON book_sources(enabled)`,
+  `CREATE INDEX IF NOT EXISTS idx_book_sources_auth ON book_sources(auth_error)`,
 
   /* ---------- AI 额度 ---------- */
   `CREATE TABLE IF NOT EXISTS ai_usage (
@@ -244,12 +248,16 @@ const NEED_COLUMNS: [string, string, string][] = [
   ['book_sources', 'token', 'TEXT'],
   ['book_sources', 'account', 'TEXT'],
   ['book_sources', 'password', 'TEXT'],
+  ['book_sources', 'refresh_token', 'TEXT'],
+  ['book_sources', 'token_expires_at', 'INTEGER'],
+  ['book_sources', 'auth_error', 'TEXT'],
   ['video_sites', 'sort_order', 'INTEGER'],
 ]
 
 /** 老库要补的索引：名字、建索引语句。STATEMENTS 里的 CREATE TABLE 不会动已存在的表 */
 const NEED_INDEXES: [string, string][] = [
   ['idx_video_sites_enabled', 'CREATE INDEX IF NOT EXISTS idx_video_sites_enabled ON video_sites(enabled)'],
+  ['idx_book_sources_auth', 'CREATE INDEX IF NOT EXISTS idx_book_sources_auth ON book_sources(auth_error)'],
 ]
 
 /**

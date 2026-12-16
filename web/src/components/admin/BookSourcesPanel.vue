@@ -18,6 +18,10 @@ interface BookSourceRow {
   token_configured: number
   account_configured: number
   password_configured: number
+  refresh_token_configured?: number
+  token_expires_at?: number | null
+  relogin_required?: number
+  has_account_login?: number
 }
 
 interface BookSourceDetail extends BookSourceRow {
@@ -205,6 +209,11 @@ onMounted(load)
               <td>
                 <b class="font-bold">{{ s.name }}</b>
                 <div class="text-[12px] text-faint">{{ s.source_url }}</div>
+                <div v-if="s.has_account_login || s.relogin_required" class="mt-1 flex flex-wrap items-center gap-1">
+                  <span v-if="s.has_account_login" class="chip text-faint">账号登录</span>
+                  <span v-if="s.relogin_required" class="chip text-err">需要重新登录</span>
+                  <span v-else-if="s.refresh_token_configured" class="chip text-ok">自动续期</span>
+                </div>
               </td>
               <td class="hidden text-[13px] text-dim md:table-cell">{{ (s.rule_size / 1024).toFixed(1) }} KB</td>
               <td><button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button></td>
@@ -246,6 +255,7 @@ onMounted(load)
       :source-id="configTarget.id"
       :source-name="configTarget.name"
       :initial="configTarget"
+      :captcha-login="!!configTarget.has_account_login"
       @close="configTarget = null"
       @saved="load"
     />

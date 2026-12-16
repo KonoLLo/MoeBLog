@@ -5,14 +5,16 @@ import { cached, invalidate } from '../../lib/cache'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
-  CONFIG_SUMMARY_COLUMNS,
+  BOOK_CONFIG_SUMMARY_COLUMNS,
   allowedHostsForSource,
-  configSummary,
+  bookConfigSummary,
   isHostAllowed,
   parseConfigUpdate,
   invalidateSourceConfig,
   type ConfigField,
+  type SourceSecretColumns,
 } from '../../lib/sourceConfig'
+import { aliceLogin, bookAuthBase, fetchAliceCaptcha, hasBookAccountLogin } from '../../lib/bookAuth'
 
 const read = new Hono<{ Bindings: Bindings }>()
 
@@ -80,10 +82,33 @@ admin.use('*', async (c, next) => {
   if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'read-sources')
 })
 
+const BOOK_HAS_ACCOUNT_LOGIN_COLUMN = `CASE WHEN instr(rule_json, '/api/v1/auth/captcha') > 0 AND instr(rule_json, '/api/v1/auth/login') > 0 THEN 1 ELSE 0 END AS has_account_login`
+const BOOK_CONFIG_SELECT_COLUMNS = 'headers, cookie, token, account, password, refresh_token, token_expires_at, auth_error'
+
+const LOGIN_CONTROL_RE = /[\u0000-\u001f\u007f]/
+
+function parseBookLoginInput(body: Record<string, unknown>):
+  | { ok: true; value: { account: string; password: string; captchaId: string; captchaAnswer: string } }
+  | { ok: false; error: string } {
+  const account = typeof body.account === 'string' ? body.account.trim() : ''
+  const password = typeof body.password === 'string' ? body.password : ''
+  const captchaId = typeof body.captcha_id === 'string' ? body.captcha_id.trim() : ''
+  const captchaAnswer = typeof body.captcha_answer === 'string' ? body.captcha_answer.trim() : ''
+  if (!account) return { ok: false, error: '请输入邮箱' }
+  if (account.length > 256 || LOGIN_CONTROL_RE.test(account)) return { ok: false, error: '邮箱格式不合法' }
+  if (!password.trim()) return { ok: false, error: '请输入密码' }
+  if (password.length > 512 || LOGIN_CONTROL_RE.test(password)) return { ok: false, error: '密码格式不合法' }
+  if (!captchaId) return { ok: false, error: '缺少验证码标识，请重新获取验证码' }
+  if (captchaId.length > 256 || LOGIN_CONTROL_RE.test(captchaId)) return { ok: false, error: '验证码标识不合法' }
+  if (!captchaAnswer) return { ok: false, error: '请输入图片验证码' }
+  if (captchaAnswer.length > 64 || LOGIN_CONTROL_RE.test(captchaAnswer)) return { ok: false, error: '验证码格式不合法' }
+  return { ok: true, value: { account, password, captchaId, captchaAnswer } }
+}
+
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT id, name, source_url, enabled, length(rule_json) AS rule_size,
-      ${CONFIG_SUMMARY_COLUMNS}, last_checked_at, last_latency_ms
+      ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_HAS_ACCOUNT_LOGIN_COLUMN}, last_checked_at, last_latency_ms
      FROM book_sources ORDER BY COALESCE(sort_order, id), id`,
   ).all()
   return c.json({ sources: results ?? [] })
@@ -104,23 +129,87 @@ admin.put('/sources/:id/config', async (c) => {
   const parsed = parseConfigUpdate(body)
   if (!parsed.ok) return c.json({ error: parsed.error }, 400)
 
-  const cur = await c.env.DB.prepare('SELECT headers, cookie, token, account, password FROM book_sources WHERE id = ?')
+  const cur = await c.env.DB.prepare(`SELECT ${BOOK_CONFIG_SELECT_COLUMNS} FROM book_sources WHERE id = ?`)
     .bind(id)
-    .first<Record<ConfigField, string | null>>()
+    .first<Record<string, string | number | null>>()
   if (!cur) return c.json({ error: '书源不存在' }, 404)
 
   const entries = Object.entries(parsed.update) as [ConfigField, string | null][]
-  if (entries.length) {
-    const sets = entries.map(([field]) => `${field} = ?`).join(', ')
+  const updates: [string, string | number | null][] = entries.map(([field, value]) => [field, value])
+  if ('token' in parsed.update) {
+    // 手动填写/清除 Token 时重置账号登录态，避免旧 refresh_token 再续期覆盖手动 Token
+    updates.push(['refresh_token', null], ['token_expires_at', null], ['auth_error', null])
+  }
+  if (updates.length) {
+    const sets = updates.map(([field]) => `${field} = ?`).join(', ')
     await c.env.DB.prepare(`UPDATE book_sources SET ${sets} WHERE id = ?`)
-      .bind(...entries.map(([, value]) => value), id)
+      .bind(...updates.map(([, value]) => value), id)
       .run()
     await invalidateSourceConfig(c.env, 'book', id)
   }
 
-  const next = { ...cur }
-  for (const [field, value] of entries) next[field] = value
-  return c.json({ ok: true, config: configSummary(next) })
+  const next: Record<string, string | number | null> = { ...cur }
+  for (const [field, value] of updates) next[field] = value
+  return c.json({ ok: true, config: bookConfigSummary(next as Partial<SourceSecretColumns>) })
+})
+
+/** 账号密码登录：先取图片验证码，返回给管理员识别 */
+admin.post('/sources/:id/login/captcha', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+  const row = await c.env.DB.prepare('SELECT source_url, rule_json FROM book_sources WHERE id = ?')
+    .bind(id)
+    .first<{ source_url: string; rule_json: string }>()
+  if (!row) return c.json({ error: '书源不存在' }, 404)
+  if (!hasBookAccountLogin(row.rule_json)) return c.json({ error: '该书源不支持账号密码登录' }, 400)
+  const base = bookAuthBase(row.source_url)
+  if (!base) return c.json({ error: '书源地址无效' }, 400)
+
+  const res = await fetchAliceCaptcha(base)
+  if (!res.ok) return c.json({ error: res.error }, res.kind === 'transient' ? 502 : 400)
+  c.header('Cache-Control', 'no-store')
+  return c.json({ captcha_id: res.captchaId, image: res.image })
+})
+
+/** 提交邮箱、密码、验证码登录；成功后仅保存 Token/refresh_token，响应只返回配置状态 */
+admin.post('/sources/:id/login', async (c) => {
+  const id = Number(c.req.param('id'))
+  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
+
+  let body: Record<string, unknown>
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: '请求格式错误' }, 400)
+  }
+  const input = parseBookLoginInput(body)
+  if (!input.ok) return c.json({ error: input.error }, 400)
+
+  const row = await c.env.DB.prepare('SELECT source_url, rule_json FROM book_sources WHERE id = ?')
+    .bind(id)
+    .first<{ source_url: string; rule_json: string }>()
+  if (!row) return c.json({ error: '书源不存在' }, 404)
+  if (!hasBookAccountLogin(row.rule_json)) return c.json({ error: '该书源不支持账号密码登录' }, 400)
+  const base = bookAuthBase(row.source_url)
+  if (!base) return c.json({ error: '书源地址无效' }, 400)
+
+  const res = await aliceLogin(base, input.value)
+  if (!res.ok) return c.json({ error: res.error }, res.kind === 'transient' ? 502 : 400)
+
+  const expiresAt = Math.floor(Date.now() / 1000) + res.expiresIn
+  const refreshToken = res.refreshToken || null
+  await c.env.DB.prepare(
+    `UPDATE book_sources SET token = ?, refresh_token = ?, token_expires_at = ?, auth_error = NULL WHERE id = ?`,
+  )
+    .bind(res.token, refreshToken, expiresAt, id)
+    .run()
+  await invalidateSourceConfig(c.env, 'book', id)
+
+  const updated = await c.env.DB.prepare(`SELECT ${BOOK_CONFIG_SELECT_COLUMNS} FROM book_sources WHERE id = ?`)
+    .bind(id)
+    .first<Record<string, string | number | null>>()
+  c.header('Cache-Control', 'no-store')
+  return c.json({ ok: true, config: bookConfigSummary((updated ?? {}) as Partial<SourceSecretColumns>) })
 })
 
 /** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
@@ -171,7 +260,7 @@ admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
   const row = await c.env.DB.prepare(
-    `SELECT id, name, source_url, rule_json, enabled, ${CONFIG_SUMMARY_COLUMNS}
+    `SELECT id, name, source_url, rule_json, enabled, ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_HAS_ACCOUNT_LOGIN_COLUMN}
      FROM book_sources WHERE id = ?`,
   )
     .bind(id)

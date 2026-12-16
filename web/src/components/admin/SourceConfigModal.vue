@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import { Loader2, X } from 'lucide-vue-next'
-import { put } from '@/lib/api'
+import { post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 
 interface ConfigFlags {
@@ -10,6 +10,9 @@ interface ConfigFlags {
   token_configured: number | boolean
   account_configured: number | boolean
   password_configured: number | boolean
+  refresh_token_configured?: number | boolean
+  token_expires_at?: number | null
+  relogin_required?: number | boolean
 }
 
 interface LoginOutcome {
@@ -61,6 +64,7 @@ const props = defineProps<{
   supportsLogin?: boolean
   hasAccountLogin?: boolean
   login?: (account: string, password: string) => Promise<LoginOutcome>
+  captchaLogin?: boolean
 }>()
 
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -81,12 +85,37 @@ const form = reactive<Record<Field, string>>({
   password: '',
 })
 
+const visibilityFields = computed(() =>
+  props.captchaLogin ? FIELDS.filter((f) => f.key !== 'account' && f.key !== 'password') : FIELDS,
+)
+
 const saving = ref(false)
 const clearing = ref<Field | null>(null)
 const loggingIn = ref(false)
-const busy = computed(() => saving.value || loggingIn.value || clearing.value !== null)
+const fetchingCaptcha = ref(false)
+const busy = computed(() => saving.value || loggingIn.value || clearing.value !== null || fetchingCaptcha.value)
 const errMsg = ref('')
 const canLogin = computed(() => !!(props.supportsLogin && props.hasAccountLogin && props.login))
+const canCaptchaLogin = computed(() => !!props.captchaLogin)
+
+const refreshConfigured = ref(!!props.initial.refresh_token_configured)
+const reloginRequired = ref(!!props.initial.relogin_required)
+const tokenExpiresAt = ref<number | null>(
+  typeof props.initial.token_expires_at === 'number' ? props.initial.token_expires_at : null,
+)
+const captcha = ref<{ id: string; image: string } | null>(null)
+const captchaAnswer = ref('')
+const loginAccount = ref('')
+const loginPassword = ref('')
+
+const tokenExpiresLabel = computed(() => {
+  const ts = tokenExpiresAt.value
+  if (!ts) return ''
+  const d = new Date(ts * 1000)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+})
 
 function placeholderOf(f: FieldDef) {
   return flags[f.key] ? '已配置，留空不修改；填写则覆盖' : f.placeholder
@@ -98,6 +127,9 @@ function applyConfig(cfg: ConfigFlags) {
   flags.token = !!cfg.token_configured
   flags.account = !!cfg.account_configured
   flags.password = !!cfg.password_configured
+  refreshConfigured.value = !!cfg.refresh_token_configured
+  reloginRequired.value = !!cfg.relogin_required
+  tokenExpiresAt.value = typeof cfg.token_expires_at === 'number' ? cfg.token_expires_at : null
 }
 
 function buildPayload(): Record<string, string> | null {
@@ -210,6 +242,79 @@ async function saveAndLogin() {
     loggingIn.value = false
   }
 }
+
+async function requestCaptcha() {
+  if (busy.value || !props.captchaLogin) return
+  errMsg.value = ''
+  const account = loginAccount.value.trim()
+  const password = loginPassword.value
+  if (!account || !password) {
+    errMsg.value = '请先填写邮箱和密码'
+    return
+  }
+  fetchingCaptcha.value = true
+  try {
+    const r = await post<{ captcha_id: string; image: string }>(
+      `${props.apiBase}/sources/${props.sourceId}/login/captcha`,
+      {},
+    )
+    captcha.value = { id: r.captcha_id, image: r.image }
+    captchaAnswer.value = ''
+  } catch (e) {
+    captcha.value = null
+    captchaAnswer.value = ''
+    errMsg.value = e instanceof Error ? e.message : '获取验证码失败'
+    toast(errMsg.value, 'err')
+  } finally {
+    fetchingCaptcha.value = false
+  }
+}
+
+async function submitCaptchaLogin() {
+  if (busy.value || !captcha.value || !props.captchaLogin) return
+  errMsg.value = ''
+  const account = loginAccount.value.trim()
+  const password = loginPassword.value
+  const answer = captchaAnswer.value.trim()
+  if (!account || !password) {
+    errMsg.value = '请先填写邮箱和密码'
+    return
+  }
+  if (!answer) {
+    errMsg.value = '请输入图片验证码'
+    return
+  }
+  loggingIn.value = true
+  try {
+    const r = await post<{ ok: true; config: ConfigFlags }>(
+      `${props.apiBase}/sources/${props.sourceId}/login`,
+      {
+        account,
+        password,
+        captcha_id: captcha.value.id,
+        captcha_answer: answer,
+      },
+    )
+    applyConfig(r.config)
+    loginPassword.value = ''
+    captcha.value = null
+    captchaAnswer.value = ''
+    toast('登录成功，Token 已保存', 'ok')
+    emit('saved')
+  } catch (e) {
+    errMsg.value = e instanceof Error ? e.message : '登录失败'
+    toast(errMsg.value, 'err')
+    captcha.value = null
+    captchaAnswer.value = ''
+  } finally {
+    loggingIn.value = false
+  }
+}
+
+function handleCaptchaLoginClick() {
+  if (captcha.value) void submitCaptchaLogin()
+  else void requestCaptcha()
+}
 </script>
 
 <template>
@@ -231,7 +336,7 @@ async function saveAndLogin() {
       </div>
 
       <div class="mt-4 space-y-4">
-        <div v-for="f in FIELDS" :key="f.key" class="field !mb-0">
+        <div v-for="f in visibilityFields" :key="f.key" class="field !mb-0">
           <div class="flex flex-wrap items-center gap-2">
             <label :for="'src-cfg-' + f.key" class="text-[12.5px] font-bold text-dim">{{ f.label }}</label>
             <span class="chip" :class="flags[f.key] ? 'text-ok' : 'text-faint'">
@@ -268,6 +373,70 @@ async function saveAndLogin() {
             spellcheck="false"
           />
           <p v-if="f.hint" class="text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
+        </div>
+      </div>
+
+      <div v-if="canCaptchaLogin" class="mt-4 rounded-[var(--r-s)] border border-line p-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <b class="text-[13px]">账号密码登录</b>
+          <span class="chip text-faint">图片验证码</span>
+          <span v-if="refreshConfigured" class="chip text-ok">自动续期已配置</span>
+          <span v-if="reloginRequired" class="chip text-err">需要重新登录</span>
+        </div>
+        <p v-if="reloginRequired" class="mt-2 text-[12px] leading-relaxed text-err">
+          书源登录已失效或 refresh_token 已被清除，请输入邮箱和密码重新登录；也可在下方手动填写 Token。
+        </p>
+        <p v-else class="mt-1.5 text-[12px] leading-relaxed text-faint">
+          输入邮箱和密码后点击「登录」获取图片验证码，再填写验证码完成登录。登录成功后会保存
+          access_token 和 refresh_token 到服务端并自动续期，浏览器和访客不会拿到 Token。
+        </p>
+        <p v-if="refreshConfigured && tokenExpiresLabel && !reloginRequired" class="mt-1 text-[12px] text-faint">
+          当前 access_token 有效期至约 {{ tokenExpiresLabel }}，过期或遇到 401 会自动续期。
+        </p>
+        <div class="mt-2 grid gap-2 sm:grid-cols-2">
+          <input
+            v-model="loginAccount"
+            type="email"
+            class="inp w-full"
+            placeholder="邮箱"
+            autocomplete="username"
+            spellcheck="false"
+          />
+          <input
+            v-model="loginPassword"
+            type="password"
+            class="inp w-full"
+            placeholder="密码"
+            autocomplete="current-password"
+          />
+        </div>
+        <div v-if="captcha" class="mt-2 rounded border border-line p-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[12px] text-faint">请输入图片中的验证码</span>
+            <button type="button" class="btn btn-ghost btn-sm ml-auto" :disabled="busy" @click="requestCaptcha">
+              <Loader2 v-if="fetchingCaptcha" class="size-3.5 animate-spin" />换一张
+            </button>
+          </div>
+          <img :src="captcha.image" alt="图片验证码" class="mt-2 max-h-24 rounded border border-line bg-white p-1" />
+          <input
+            v-model="captchaAnswer"
+            type="text"
+            class="inp mt-2 w-full"
+            placeholder="图片验证码"
+            autocomplete="off"
+            spellcheck="false"
+            @keydown.enter="submitCaptchaLogin"
+          />
+        </div>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            class="btn btn-sm"
+            :disabled="busy || !loginAccount.trim() || !loginPassword || (!!captcha && !captchaAnswer.trim())"
+            @click="handleCaptchaLoginClick"
+          >
+            <Loader2 v-if="fetchingCaptcha || loggingIn" class="size-3.5 animate-spin" />
+            {{ fetchingCaptcha ? '获取验证码…' : loggingIn ? '登录中…' : '登录' }}
+          </button>
         </div>
       </div>
 

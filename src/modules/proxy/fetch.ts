@@ -1,7 +1,22 @@
 import type { Context } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { getSecret } from '../../lib/secret'
-import { applySourceConfig, loadSourceConfig, type SourceKind } from '../../lib/sourceConfig'
+import {
+  applySourceConfig,
+  loadSourceConfig,
+  markBookReloginRequired,
+  refreshBookSourceConfig,
+  type SourceKind,
+  type SourceSecretColumns,
+} from '../../lib/sourceConfig'
+import {
+  BOOK_AUTH_ERROR_RELOGIN,
+  BOOK_REFRESH_FAILED_CODE,
+  BOOK_REFRESH_FAILED_MESSAGE,
+  BOOK_RELOGIN_CODE,
+  BOOK_RELOGIN_MESSAGE,
+  isBookAuthFailure,
+} from '../../lib/bookAuth'
 import {
   b64urlDecode,
   b64urlEncode,
@@ -222,6 +237,85 @@ function minimalHeaders(headers: Headers): Headers {
   return out
 }
 
+function sourceAuthErrorResponse(code: string, message: string, status: 401 | 502): Response {
+  return new Response(JSON.stringify({ code, error: message, message }), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  })
+}
+
+interface UpstreamFetchResult {
+  ok: boolean
+  upstream?: Response
+  error?: string
+  status?: number
+}
+
+async function fetchWithRedirects(
+  initial: URL,
+  method: 'GET' | 'POST',
+  headers: Headers,
+  body: string | undefined,
+): Promise<UpstreamFetchResult> {
+  let current = initial
+  let currentMethod: 'GET' | 'POST' = method
+  let currentBody = body
+  let currentHeaders = headers
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    let res: Response
+    try {
+      res = await fetchWithTimeout(
+        current.toString(),
+        { method: currentMethod, headers: currentHeaders, body: currentBody, redirect: 'manual' },
+        20_000,
+      )
+    } catch {
+      return { ok: false, error: '源站连不上', status: 502 }
+    }
+
+    if (![301, 302, 303, 307, 308].includes(res.status)) {
+      return { ok: true, upstream: res }
+    }
+    const location = res.headers.get('location')
+    if (!location) {
+      return { ok: true, upstream: res }
+    }
+    if (hop === MAX_REDIRECTS) {
+      res.body?.cancel().catch(() => undefined)
+      return { ok: false, error: '重定向次数过多', status: 502 }
+    }
+    let next: URL
+    try {
+      next = new URL(location, current)
+    } catch {
+      res.body?.cancel().catch(() => undefined)
+      return { ok: false, error: '重定向地址无效', status: 502 }
+    }
+    const checked = parsePublicHttpUrl(next.toString())
+    if (!checked) {
+      res.body?.cancel().catch(() => undefined)
+      return { ok: false, error: '重定向目标不允许访问', status: 403 }
+    }
+    if (checked.host !== current.host) {
+      currentHeaders = minimalHeaders(currentHeaders)
+      currentHeaders.set('Referer', checked.toString())
+    }
+    if ([301, 302, 303].includes(res.status) && currentMethod === 'POST') {
+      currentMethod = 'GET'
+      currentBody = undefined
+      currentHeaders.delete('content-type')
+    }
+    res.body?.cancel().catch(() => undefined)
+    current = checked
+  }
+
+  return { ok: false, error: '源站连不上', status: 502 }
+}
+
 export async function handleFetch(c: Context<Env>) {
   const key = c.req.query('k') ?? ''
   const raw = c.req.query('u') ?? ''
@@ -248,18 +342,18 @@ export async function handleFetch(c: Context<Env>) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
 
-  const method = c.req.method === 'POST' ? 'POST' : 'GET'
+  const method: 'GET' | 'POST' = c.req.method === 'POST' ? 'POST' : 'GET'
 
-  const headers = new Headers()
-  headers.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36')
-  headers.set('Accept', '*/*')
-  if (parsed.referer) headers.set('Referer', parsed.referer)
+  const baseHeaders = new Headers()
+  baseHeaders.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36')
+  baseHeaders.set('Accept', '*/*')
+  if (parsed.referer) baseHeaders.set('Referer', parsed.referer)
 
   for (const [k, v] of Object.entries(c.req.header())) {
     const m = k.match(/^x-proxy-(.+)$/i)
     if (!m || !FORWARDABLE.has(m[1].toLowerCase())) continue
     try {
-      headers.set(m[1].toLowerCase(), v)
+      baseHeaders.set(m[1].toLowerCase(), v)
     } catch {
       // 非法头值直接丢弃
     }
@@ -272,94 +366,159 @@ export async function handleFetch(c: Context<Env>) {
     reqBody = text
   }
 
-  let finalUrl = target.toString()
-  let finalBody = reqBody
+  let scopeCfg: SourceSecretColumns | null = null
   if (parsed.scope) {
-    const cfg = await loadSourceConfig(c.env, parsed.scope.kind, parsed.scope.id)
+    scopeCfg = await loadSourceConfig(c.env, parsed.scope.kind, parsed.scope.id)
+  }
+
+  const bookScopeId = parsed.scope?.kind === 'book' ? parsed.scope.id : null
+  let reloginRequired = false
+  let refreshFailure: string | null = null
+  if (bookScopeId !== null && scopeCfg) {
+    const now = Math.floor(Date.now() / 1000)
+    reloginRequired = scopeCfg.auth_error === BOOK_AUTH_ERROR_RELOGIN
+    const expiresAt = typeof scopeCfg.token_expires_at === 'number' ? scopeCfg.token_expires_at : null
+    const expiresSoon = expiresAt !== null && expiresAt <= now + 60
+    if (!reloginRequired && scopeCfg.refresh_token && expiresSoon) {
+      const r = await refreshBookSourceConfig(c.env, bookScopeId, {
+        failedToken: scopeCfg.token ?? null,
+        nowSec: now,
+      })
+      if (r.ok) {
+        scopeCfg = r.row
+      } else if (r.reloginRequired) {
+        reloginRequired = true
+        scopeCfg = {
+          ...scopeCfg,
+          token: null,
+          refresh_token: null,
+          token_expires_at: null,
+          auth_error: BOOK_AUTH_ERROR_RELOGIN,
+        }
+      } else {
+        refreshFailure = r.message || BOOK_REFRESH_FAILED_MESSAGE
+        if (expiresAt !== null && expiresAt <= now) scopeCfg = { ...scopeCfg, token: null }
+      }
+    }
+    if (reloginRequired) scopeCfg = { ...scopeCfg, token: null }
+  }
+
+  const bookAuthManaged =
+    bookScopeId !== null &&
+    !!scopeCfg &&
+    !!(
+      scopeCfg.token ||
+      scopeCfg.refresh_token ||
+      scopeCfg.token_expires_at ||
+      scopeCfg.auth_error ||
+      reloginRequired
+    )
+
+  const buildPrepared = (
+    cfg: SourceSecretColumns | null,
+  ): { headers: Headers; initial: URL; body?: string } | null => {
+    const headers = new Headers(baseHeaders)
+    let finalUrl = target.toString()
+    let finalBody = reqBody
     if (cfg) {
       const applied = applySourceConfig({ url: finalUrl, headers, body: finalBody }, cfg)
       finalUrl = applied.url
       finalBody = applied.body
     }
+    const initial = parsePublicHttpUrl(finalUrl)
+    if (!initial || !sameHost(initial, base)) return null
+    return { headers, initial, body: finalBody }
   }
 
-  const initial = parsePublicHttpUrl(finalUrl)
-  if (!initial || !sameHost(initial, base)) {
+  let prepared = buildPrepared(scopeCfg)
+  if (!prepared) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
 
-  // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
-  // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
-  const cache = method === 'GET' && !hasSensitiveHeaders(headers) ? edgeCache() : null
-  const cacheReq = cache ? cacheKeyFor(initial.toString(), parsed.referer) : null
-  if (cache && cacheReq) {
-    try {
-      const hit = await cache.match(cacheReq)
-      if (hit) {
-        const out = new Headers()
-        out.set('Content-Type', hit.headers.get('Content-Type') || 'text/html; charset=utf-8')
-        out.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
-        return new Response(hit.body, { status: hit.status, headers: out })
-      }
-    } catch {
-      // 缓存不可用时按正常转发处理
-    }
-  }
-
-  let current = initial
-  let currentMethod = method
-  let currentBody = finalBody
-  let currentHeaders = headers
   let upstream: Response | null = null
+  let cache: Cache | null = null
+  let cacheReq: Request | null = null
+  let authRetries = 0
 
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    let res: Response
-    try {
-      res = await fetchWithTimeout(
-        current.toString(),
-        { method: currentMethod, headers: currentHeaders, body: currentBody, redirect: 'manual' },
-        20_000,
+  while (true) {
+    // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
+    // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
+    cache = method === 'GET' && !hasSensitiveHeaders(prepared.headers) ? edgeCache() : null
+    cacheReq = cache ? cacheKeyFor(prepared.initial.toString(), parsed.referer) : null
+    if (cache && cacheReq) {
+      try {
+        const hit = await cache.match(cacheReq)
+        if (hit) {
+          const out = new Headers()
+          out.set('Content-Type', hit.headers.get('Content-Type') || 'text/html; charset=utf-8')
+          out.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
+          return new Response(hit.body, { status: hit.status, headers: out })
+        }
+      } catch {
+        // 缓存不可用时按正常转发处理
+      }
+    }
+
+    const fetched = await fetchWithRedirects(prepared.initial, method, prepared.headers, prepared.body)
+    if (!fetched.ok || !fetched.upstream) {
+      return c.json({ error: fetched.error ?? '源站连不上' }, (fetched.status ?? 502) as 403 | 502)
+    }
+    upstream = fetched.upstream
+
+    let authFailure = false
+    if (bookAuthManaged && (upstream.status === 401 || upstream.status === 403)) {
+      const buf = await upstream.arrayBuffer()
+      const sample = new TextDecoder().decode(buf.slice(0, 8192))
+      authFailure = isBookAuthFailure(upstream.status, sample)
+      if (!authFailure) {
+        const rebuilt = new Headers()
+        const ct = upstream.headers.get('Content-Type')
+        if (ct) rebuilt.set('Content-Type', ct)
+        upstream = new Response(buf, { status: upstream.status, headers: rebuilt })
+      }
+    }
+    if (!authFailure) break
+
+    if (reloginRequired) {
+      return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
+    }
+    if (refreshFailure) {
+      return sourceAuthErrorResponse(
+        BOOK_REFRESH_FAILED_CODE,
+        refreshFailure || BOOK_REFRESH_FAILED_MESSAGE,
+        502,
       )
-    } catch {
-      return c.json({ error: '源站连不上' }, 502)
+    }
+    if (authRetries >= 1) {
+      if (bookScopeId !== null) await markBookReloginRequired(c.env, bookScopeId)
+      return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
     }
 
-    if (![301, 302, 303, 307, 308].includes(res.status)) {
-      upstream = res
-      break
+    const refreshToken = (scopeCfg?.refresh_token ?? '').trim()
+    if (bookScopeId !== null && scopeCfg && refreshToken) {
+      const r = await refreshBookSourceConfig(c.env, bookScopeId, { failedToken: scopeCfg.token ?? null })
+      if (r.ok) {
+        scopeCfg = r.row
+        authRetries++
+        const nextPrepared = buildPrepared(scopeCfg)
+        if (!nextPrepared) return c.json({ error: '地址超出授权范围' }, 403)
+        prepared = nextPrepared
+        continue
+      }
+      if (r.reloginRequired) {
+        return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
+      }
+      return sourceAuthErrorResponse(
+        BOOK_REFRESH_FAILED_CODE,
+        r.message || BOOK_REFRESH_FAILED_MESSAGE,
+        502,
+      )
     }
-    const location = res.headers.get('location')
-    if (!location) {
-      upstream = res
-      break
+
+    if (bookScopeId !== null && scopeCfg?.token) {
+      await markBookReloginRequired(c.env, bookScopeId)
     }
-    if (hop === MAX_REDIRECTS) {
-      res.body?.cancel().catch(() => undefined)
-      return c.json({ error: '重定向次数过多' }, 502)
-    }
-    let next: URL
-    try {
-      next = new URL(location, current)
-    } catch {
-      res.body?.cancel().catch(() => undefined)
-      return c.json({ error: '重定向地址无效' }, 502)
-    }
-    const checked = parsePublicHttpUrl(next.toString())
-    if (!checked) {
-      res.body?.cancel().catch(() => undefined)
-      return c.json({ error: '重定向目标不允许访问' }, 403)
-    }
-    if (checked.host !== current.host) {
-      currentHeaders = minimalHeaders(currentHeaders)
-      currentHeaders.set('Referer', checked.toString())
-    }
-    if ([301, 302, 303].includes(res.status) && currentMethod === 'POST') {
-      currentMethod = 'GET'
-      currentBody = undefined
-      currentHeaders.delete('content-type')
-    }
-    res.body?.cancel().catch(() => undefined)
-    current = checked
+    return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
   }
 
   if (!upstream) return c.json({ error: '源站连不上' }, 502)
