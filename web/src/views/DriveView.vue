@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch, type Component } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { RequestScope } from '@/lib/abort'
 import {
   ArrowUp,
   ChevronRight,
@@ -98,19 +99,24 @@ function fmtTime(s: string | null): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
+const loadScope = new RequestScope()
+
 async function load(p: string) {
+  const signal = loadScope.next()
   path.value = p || '/'
   loading.value = true
   err.value = ''
   try {
-    const d = await api<ListResult>('/api/drive/list?path=' + encodeURIComponent(path.value))
+    const d = await api<ListResult>('/api/drive/list?path=' + encodeURIComponent(path.value), { signal })
+    if (signal.aborted) return
     files.value = d.files || []
     provider.value = d.provider || ''
   } catch (e) {
+    if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '读取失败'
     files.value = []
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
@@ -130,6 +136,7 @@ watch(
   (v) => load(String(v || '/')),
   { immediate: true },
 )
+onBeforeUnmount(() => loadScope.abort())
 </script>
 
 <template>

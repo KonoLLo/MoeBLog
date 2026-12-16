@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronLeft, ChevronRight, Folder, Loader2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
+import { RequestScope } from '@/lib/abort'
 import { fmtDate, fmtSize } from '@/lib/format'
 
 interface AlbumImage {
@@ -33,7 +34,10 @@ const visible = computed(() => images.value.slice(0, shown.value))
 const moreBox = ref<HTMLElement>()
 let moreIO: IntersectionObserver | undefined
 
+const loadScope = new RequestScope()
+
 async function load(name = cur.value) {
+  const signal = loadScope.next()
   cur.value = name
   idx.value = -1
   shown.value = PAGE
@@ -42,16 +46,20 @@ async function load(name = cur.value) {
   try {
     const d = await api<{ images: AlbumImage[]; folders: FolderRow[] }>(
       '/api/extra/albums' + (name ? '?name=' + encodeURIComponent(name) : ''),
+      { signal },
     )
+    if (signal.aborted) return
     images.value = d.images || []
     folders.value = d.folders || []
     await nextTick()
+    if (signal.aborted) return
     watchMore()
   } catch (e) {
+    if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '读取失败'
     images.value = []
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
@@ -85,6 +93,7 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => {
+  loadScope.abort()
   window.removeEventListener('keydown', onKey)
   moreIO?.disconnect()
 })

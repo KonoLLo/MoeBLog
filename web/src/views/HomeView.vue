@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { RequestScope } from '@/lib/abort'
 import { Calendar, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtCount, fmtDate } from '@/lib/format'
@@ -32,24 +33,30 @@ const page = () => Math.max(1, Number(route.query.page || 1))
 const pages = () => Math.ceil(total.value / size.value)
 const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } : {} })
 
+const loadScope = new RequestScope()
+
 async function load() {
+  const signal = loadScope.next()
   loading.value = true
   err.value = ''
   try {
-    const r = await api<{ posts: Post[]; total: number; size: number }>('/api/blog/posts?page=' + page())
+    const r = await api<{ posts: Post[]; total: number; size: number }>('/api/blog/posts?page=' + page(), { signal })
+    if (signal.aborted) return
     posts.value = r.posts
     total.value = r.total
     size.value = r.size
   } catch (e) {
+    if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '加载失败'
     posts.value = []
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
 watch(() => route.query.page, load)
 onMounted(load)
+onBeforeUnmount(() => loadScope.abort())
 </script>
 
 <template>

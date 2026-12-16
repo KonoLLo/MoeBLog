@@ -1,0 +1,102 @@
+import { abortError, runShared, type SharedEntry } from './abort'
+
+interface CacheEntry {
+  value: unknown
+  exp: number
+}
+
+const MAX_ENTRIES = 500
+const store = new Map<string, CacheEntry>()
+const inflight = new Map<string, SharedEntry>()
+
+function prune() {
+  while (store.size > MAX_ENTRIES) {
+    const oldest = store.keys().next().value
+    if (oldest === undefined) break
+    store.delete(oldest)
+  }
+}
+
+export function cacheGet<T>(key: string): T | undefined {
+  const hit = store.get(key)
+  if (!hit) return undefined
+  if (hit.exp <= Date.now()) {
+    store.delete(key)
+    return undefined
+  }
+  return hit.value as T
+}
+
+export function cacheSet<T>(key: string, value: T, ttlMs: number): void {
+  if (!(ttlMs > 0)) return
+  if (store.has(key)) store.delete(key)
+  store.set(key, { value, exp: Date.now() + ttlMs })
+  prune()
+}
+
+export function cacheDelete(key: string): void {
+  store.delete(key)
+}
+
+export function cacheDeletePrefix(prefix: string): void {
+  for (const key of [...store.keys()]) {
+    if (key.startsWith(prefix)) store.delete(key)
+  }
+}
+
+export function cacheClear(): void {
+  store.clear()
+}
+
+export function cacheResolved<T>(key: string, value: T, ttlMs: number): Promise<T> {
+  cacheSet(key, value, ttlMs)
+  return Promise.resolve(value)
+}
+
+/**
+ * 带会话内存缓存和并发去重的取数：
+ * 命中缓存立即返回；并发请求共用一次源站调用；全部调用者取消时中止底层请求；
+ * 失败不写入缓存。
+ */
+export function cached<T>(
+  key: string,
+  ttlMs: number,
+  loader: (signal: AbortSignal) => Promise<T>,
+  signal?: AbortSignal,
+  shouldCache?: (value: T) => boolean,
+): Promise<T> {
+  if (signal?.aborted) return Promise.reject(abortError())
+  const hit = cacheGet<T>(key)
+  if (hit !== undefined) return Promise.resolve(hit)
+  return runShared<T>(
+    inflight,
+    key,
+    async (sharedSignal) => {
+      const value = await loader(sharedSignal)
+      if (shouldCache ? shouldCache(value) : value !== undefined) cacheSet(key, value, ttlMs)
+      return value
+    },
+    signal,
+  )
+}
+
+export function hashText(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i) & 0xff
+    hash = Math.imul(hash, 0x1000193) >>> 0
+  }
+  return hash.toString(36)
+}
+
+/** 用户主动刷新或切换源时清掉对应范围，正常路由切换则复用 */
+export const TTL = {
+  sources: 5 * 60_000,
+  explore: 5 * 60_000,
+  categories: 15 * 60_000,
+  search: 2 * 60_000,
+  detail: 10 * 60_000,
+  content: 15 * 60_000,
+  images: 10 * 60_000,
+  static: 30 * 60_000,
+} as const

@@ -4,6 +4,7 @@
 // 规则里的 java.* 网络调用不会真的从沙箱发请求：沙箱把缺的请求报回来，由宿主走签名代理取回后重放。
 
 import { versionedAssetUrl } from '@/lib/assets'
+import { abortError, isAbortError, throwIfAborted } from '@/lib/abort'
 
 const SANDBOX_URL = versionedAssetUrl('/workers/book-source-sandbox.html')
 const SANDBOX_FLAG = 'moe-book-source-sandbox'
@@ -34,7 +35,8 @@ export interface EvalOptions {
   /** 书源自带的 jsLib，在每条规则执行前注入同一作用域 */
   lib?: string
   state?: SandboxState
-  net?: (req: SandboxNetRequest) => Promise<SandboxNetResponse>
+  net?: (req: SandboxNetRequest, signal?: AbortSignal) => Promise<SandboxNetResponse>
+  signal?: AbortSignal
 }
 
 interface SandboxMessage {
@@ -213,7 +215,11 @@ function ensureFrame(): Promise<void> {
   return createFrame()
 }
 
-async function evalOnceWithDetails(payload: Record<string, unknown>): Promise<RawResult> {
+async function evalOnceWithDetails(
+  payload: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<RawResult> {
+  if (signal?.aborted) throw abortError()
   const target = frame?.contentWindow
   if (!target) throw new Error('书源执行环境未就绪')
   return new Promise<RawResult>((resolve, reject) => {
@@ -222,7 +228,34 @@ async function evalOnceWithDetails(payload: Record<string, unknown>): Promise<Ra
       if (!pending.has(id)) return
       teardown(new Error('书源规则执行超时'))
     }, EVAL_TIMEOUT)
-    pending.set(id, { resolve, reject, timer })
+    let onAbort: (() => void) | null = null
+    const entry: PendingEval = {
+      resolve: (v) => {
+        if (onAbort && signal) signal.removeEventListener('abort', onAbort)
+        resolve(v)
+      },
+      reject: (e) => {
+        if (onAbort && signal) signal.removeEventListener('abort', onAbort)
+        reject(e)
+      },
+      timer,
+    }
+    if (signal) {
+      onAbort = () => {
+        const p = pending.get(id)
+        if (!p) return
+        pending.delete(id)
+        window.clearTimeout(timer)
+        p.reject(abortError())
+      }
+      if (signal.aborted) {
+        window.clearTimeout(timer)
+        reject(abortError())
+        return
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    pending.set(id, entry)
     try {
       target.postMessage({ ...payload, flag: SANDBOX_FLAG, kind: 'eval', id }, '*')
     } catch (e) {
@@ -244,23 +277,30 @@ export async function evalBookSourceJs(
   options?: EvalOptions,
 ): Promise<string> {
   if (!code) return ''
+  const signal = options?.signal
+  throwIfAborted(signal)
   await ensureFrame()
+  throwIfAborted(signal)
   const state: SandboxState = options?.state ?? { variable: '', loginHeader: '', loginInfo: {} }
   const lib = String(options?.lib ?? '')
   const netCache: Record<string, SandboxNetResponse> = {}
   const seen = new Set<string>()
 
   for (let round = 0; round < MAX_NET_ROUNDS; round++) {
-    const outcome = await evalOnceWithDetails({
-      code: String(code),
-      result: String(result ?? ''),
-      baseUrl: String(baseUrl ?? ''),
-      lib,
-      variable: state.variable,
-      loginHeader: state.loginHeader,
-      loginInfo: state.loginInfo,
-      net: netCache,
-    })
+    throwIfAborted(signal)
+    const outcome = await evalOnceWithDetails(
+      {
+        code: String(code),
+        result: String(result ?? ''),
+        baseUrl: String(baseUrl ?? ''),
+        lib,
+        variable: state.variable,
+        loginHeader: state.loginHeader,
+        loginInfo: state.loginInfo,
+        net: netCache,
+      },
+      signal,
+    )
     if (outcome.variable !== undefined) state.variable = outcome.variable
     if (outcome.loginHeader !== undefined) state.loginHeader = outcome.loginHeader
 
@@ -271,6 +311,7 @@ export async function evalBookSourceJs(
 
     let fetched = 0
     for (const req of missing) {
+      throwIfAborted(signal)
       const key = netKey(req)
       if (Object.prototype.hasOwnProperty.call(netCache, key)) continue
       if (fetched >= MAX_NET_REQUESTS) break
@@ -281,8 +322,9 @@ export async function evalBookSourceJs(
       }
       seen.add(key)
       try {
-        netCache[key] = await options.net(req)
-      } catch {
+        netCache[key] = await options.net(req, signal)
+      } catch (e) {
+        if (isAbortError(e) || signal?.aborted) throw abortError()
         netCache[key] = { status: 0, body: '' }
       }
     }

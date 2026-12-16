@@ -5,6 +5,8 @@ import { ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
+import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
+import { cached, TTL } from '@/lib/sessionCache'
 import {
   bookInfo as loadBookInfo,
   content,
@@ -28,6 +30,7 @@ import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
+import LazyImage from '@/components/LazyImage.vue'
 
 interface SourceRow {
   id: number
@@ -50,9 +53,34 @@ type Stage = 'home' | 'browse' | 'section' | 'detail' | 'reader' | 'results'
 const stage = ref<Stage>('home')
 
 // 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
-watch(stage, (s) => (immersive.value = s === 'reader'))
+watch(stage, (s) => {
+  immersive.value = s === 'reader'
+  if (s !== 'reader') {
+    readerScope.abort()
+    prefetchScope.abort()
+  }
+})
+
+const bootScope = new RequestScope()
+const pickScope = new RequestScope()
+const sectionsScope = new RequestScope()
+const sectionScope = new RequestScope()
+const categoryScope = new RequestScope()
+const searchScope = new RequestScope()
+const detailScope = new RequestScope()
+const readerScope = new RequestScope()
+const prefetchScope = new RequestScope()
 
 onBeforeUnmount(() => {
+  bootScope.abort()
+  pickScope.abort()
+  sectionsScope.abort()
+  sectionScope.abort()
+  categoryScope.abort()
+  searchScope.abort()
+  detailScope.abort()
+  readerScope.abort()
+  prefetchScope.abort()
   immersive.value = false
   document.body.style.removeProperty('--reader-bg')
   document.body.style.removeProperty('--reader-scheme')
@@ -227,8 +255,47 @@ const sourceOptions = computed(() => [
 /** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
 let pickSeq = 0
 
+/** 小说书源列表走会话缓存，切页回来不再重复请求和解析 */
+function loadSourceList(signal?: AbortSignal) {
+  return cached<BookSource[]>(
+    'book:sources',
+    TTL.sources,
+    async (runSignal) => {
+      const d = await api<{ sources: SourceRow[] }>('/api/read/sources', { signal: runSignal })
+      return (d.sources || []).map((s) => {
+        let rule: Record<string, unknown> = {}
+        try {
+          rule = JSON.parse(s.rule_json) as Record<string, unknown>
+        } catch {
+          /* 规则损坏就当空规则 */
+        }
+        return {
+          ...rule,
+          bookSourceName: (rule.bookSourceName as string) || s.name,
+          bookSourceUrl: String(rule.bookSourceUrl || s.source_url || ''),
+          sourceId: s.id,
+        } as BookSource
+      })
+    },
+    signal,
+    (list) => list.length > 0,
+  )
+}
+
 async function pickCatSource() {
   const seq = ++pickSeq
+  const signal = pickScope.next()
+  sectionScope.abort()
+  categoryScope.abort()
+  searchScope.abort()
+  sectionsScope.abort()
+  sectionSeq += 1
+  catSeq += 1
+  searchSeq += 1
+  loadingSection.value = false
+  loadingCat.value = false
+  loadingSections.value = false
+  searching.value = false
   const list = srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
   catSources.value = []
   catItems.value = []
@@ -244,8 +311,9 @@ async function pickCatSource() {
         // 解析不出分类也先留着：整站首页还能当「最近更新」用
         let cats: ExploreCategory[] = []
         try {
-          cats = await parseExploreUrl(s)
-        } catch {
+          cats = await parseExploreUrl(s, { signal })
+        } catch (e) {
+          if (isAbortError(e) || signal.aborted) return null
           cats = []
         }
         return { src: s, cats }
@@ -253,8 +321,8 @@ async function pickCatSource() {
   )
 
   // 期间切换了书源/重新进入，丢弃旧结果
-  if (seq !== pickSeq) return
-  catSources.value = parsed
+  if (seq !== pickSeq || signal.aborted) return
+  catSources.value = parsed.filter((x): x is { src: BookSource; cats: ExploreCategory[] } => !!x)
   catSource.value = catSources.value[0]?.src ?? null
   categories.value = catSources.value[0]?.cats ?? []
   loadSections()
@@ -282,11 +350,31 @@ const UPDATE_RE = /更新|最新|近期|连载|上架|完本/
 const HOT_RE = /热门|人气|排行|榜|必看|最热|点击|推荐/
 
 let sectionsSeq = 0
+const sectionsErr = ref('')
+
+/** 同一分类在不同源站只是路径别名，或者干脆返回同一批书时，用来判重 */
+function listSignature(list: BookItem[]): string {
+  return list
+    .filter((b) => b.name)
+    .map((b) => `${b.name}|${b.url}`)
+    .join('\n')
+}
+
+function urlFamily(url: string): string {
+  try {
+    const u = new URL(url, 'https://placeholder.local')
+    return u.pathname.split('/').filter(Boolean)[0] || ''
+  } catch {
+    return ''
+  }
+}
 
 async function loadSections() {
   const src = catSource.value
   const seq = ++sectionsSeq
+  const signal = sectionsScope.next()
   sections.value = []
+  sectionsErr.value = ''
   if (!src) {
     loadingSections.value = false
     return
@@ -305,31 +393,74 @@ async function loadSections() {
     /** 完全没配分类的源，用源站首页当「最近更新」，不然整页一行都没有 */
     const homeCat: ExploreCategory = u ?? h ?? { name: '首页', url: '' }
 
-    const one = async (cat: ExploreCategory | null, size: number) => {
+    const one = async (cat: ExploreCategory | null, size: number, fresh = false) => {
       if (!cat) return []
       try {
-        return (await exploreCategory(src, cat.url, 1)).slice(0, size)
-      } catch {
+        return (await exploreCategory(src, cat.url, 1, { signal, fresh })).filter((b) => b.name).slice(0, size)
+      } catch (e) {
+        if (isAbortError(e) || signal.aborted) throw e
         return []
       }
     }
+    /** 空结果也绕缓存重试一次：代理边缘缓存可能把源站的挑战页当成正常响应缓存过 */
+    const oneRetry = async (cat: ExploreCategory | null, size: number) => {
+      if (!cat) return []
+      const first = await one(cat, size, false)
+      if (first.length || signal.aborted) return first
+      return one(cat, size, true)
+    }
 
-    const [hRaw, uRaw] = await Promise.all([one(h ?? null, ROW_SIZE), one(homeCat, ROW_SIZE)])
-    if (seq !== sectionsSeq) return
+    const [hRaw, uRaw] = await Promise.all([oneRetry(h ?? null, ROW_SIZE), oneRetry(homeCat, ROW_SIZE)])
+    if (seq !== sectionsSeq || signal.aborted) return
+
+    let updCat: ExploreCategory | null = homeCat !== h && homeCat !== null ? homeCat : null
+    let updItems = uRaw
+    let updTitle = ROW_TITLES[1]
+    const hotSig = listSignature(hRaw)
+    if (updCat && uRaw.length && hotSig && listSignature(uRaw) === hotSig) {
+      // 源站两个榜单常返回同一批书；换一个不同路径族的分类，找不到就宁可不显示重复行
+      updItems = []
+      updCat = null
+      const hotFamily = urlFamily(h?.url || '')
+      const candidates = cats
+        .filter((c) => c !== h && c !== homeCat && c.url !== h?.url)
+        .sort((a, b) => {
+          const da = urlFamily(a.url) === hotFamily ? 1 : 0
+          const db = urlFamily(b.url) === hotFamily ? 1 : 0
+          return da - db
+        })
+        .slice(0, 8)
+      for (const c of candidates) {
+        throwIfAborted(signal)
+        const list = await oneRetry(c, ROW_SIZE)
+        if (seq !== sectionsSeq || signal.aborted) return
+        const sig = listSignature(list)
+        if (list.length && sig && sig !== hotSig) {
+          updCat = c
+          updItems = list
+          updTitle = c.name || ROW_TITLES[1]
+          break
+        }
+      }
+    }
+
     const out: BookSection[] = []
     if (h && hRaw.length) {
       out.push({ key: `${idx}-hot`, srcIndex: idx, sourceName: name, title: ROW_TITLES[0], cat: h, items: wrap(hRaw) })
     }
-    if (homeCat !== h && uRaw.length) {
-      out.push({ key: `${idx}-upd`, srcIndex: idx, sourceName: name, title: ROW_TITLES[1], cat: homeCat, items: wrap(uRaw) })
+    if (updCat && updItems.length) {
+      out.push({ key: `${idx}-upd`, srcIndex: idx, sourceName: name, title: updTitle, cat: updCat, items: wrap(updItems) })
     }
 
+    if (!out.length) sectionsErr.value = '分区内容加载失败或暂时为空，可能是源站拦截或网络波动'
     sections.value = out
+  } catch (e) {
+    if (isAbortError(e) || signal.aborted) return
+    if (seq === sectionsSeq) sectionsErr.value = e instanceof Error ? e.message : '分区加载失败'
   } finally {
-    if (seq === sectionsSeq) loadingSections.value = false
+    if (seq === sectionsSeq && !signal.aborted) loadingSections.value = false
   }
 }
-
 function onMore(sec: BookSection) {
   openSection(sec)
 }
@@ -354,9 +485,13 @@ const sectionShown = computed(() =>
 /** 详情是从分区页/结果页进来的，返回时回原列表 */
 const fromStage = ref<Stage>('home')
 
+let sectionSeq = 0
+
 async function openSection(sec: BookSection, page = 1) {
   const src = sources.value[sec.srcIndex]
-  if (!src || loadingSection.value) return
+  if (!src) return
+  const seq = ++sectionSeq
+  const signal = sectionScope.next()
   if (page === 1) {
     stage.value = 'section'
     sectionView.value = { srcIndex: sec.srcIndex, sourceName: sec.sourceName, title: sec.title, cat: sec.cat }
@@ -364,7 +499,19 @@ async function openSection(sec: BookSection, page = 1) {
   }
   loadingSection.value = true
   try {
-    const list = (await exploreCategory(src, sec.cat.url, page)).filter((b) => b.name)
+    const load = (fresh: boolean) => exploreCategory(src, sec.cat.url, page, { signal, fresh })
+    let raw = await load(false).catch((e) => {
+      if (isAbortError(e) || signal.aborted) throw e
+      return [] as BookItem[]
+    })
+    if (!raw.length && page === 1 && !signal.aborted) {
+      raw = await load(true).catch((e) => {
+        if (isAbortError(e) || signal.aborted) throw e
+        return [] as BookItem[]
+      })
+    }
+    if (seq !== sectionSeq || signal.aborted) return
+    const list = raw.filter((b) => b.name)
     // 「阅读」书源不告诉我们总页数，翻页只能靠探：翻到空页就是到底了
     if (page > 1 && !list.length) {
       sectionHasNext.value = false
@@ -374,9 +521,10 @@ async function openSection(sec: BookSection, page = 1) {
     sectionPage.value = page
     sectionHasNext.value = list.length > 0
   } catch (e) {
-    toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
+    if (isAbortError(e) || signal.aborted) return
+    if (seq === sectionSeq) toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
   } finally {
-    loadingSection.value = false
+    if (seq === sectionSeq && !signal.aborted) loadingSection.value = false
   }
 }
 
@@ -393,28 +541,17 @@ function gotoSectionPage(page: number) {
 async function boot() {
   booting.value = true
   err.value = ''
+  const signal = bootScope.next()
   try {
-    const d = await api<{ sources: SourceRow[] }>('/api/read/sources')
-    sources.value = (d.sources || []).map((s) => {
-      let rule: Record<string, unknown> = {}
-      try {
-        rule = JSON.parse(s.rule_json) as Record<string, unknown>
-      } catch {
-        /* 规则损坏就当空规则 */
-      }
-      return {
-        ...rule,
-        bookSourceName: (rule.bookSourceName as string) || s.name,
-        bookSourceUrl: String(rule.bookSourceUrl || s.source_url || ''),
-        sourceId: s.id,
-      } as BookSource
-    })
-
+    const list = await loadSourceList(signal)
+    if (signal.aborted) return
+    sources.value = list
     await pickCatSource()
   } catch (e) {
+    if (isAbortError(e) || signal.aborted) return
     err.value = e instanceof Error ? e.message : '书源加载失败'
   } finally {
-    booting.value = false
+    if (!signal.aborted) booting.value = false
   }
 }
 
@@ -422,9 +559,13 @@ async function boot() {
  * 搜索。默认所有书源一起搜——不少书源压根没实现 search，或者搜索规则是 JS，
  * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
  */
+let searchSeq = 0
+
 async function search(page = 1) {
   const kw = q.value.trim()
-  if (!kw || searching.value || !sources.value.length) return
+  if (!kw || !sources.value.length) return
+  const seq = ++searchSeq
+  const signal = searchScope.next()
   searching.value = true
   if (page === 1) {
     resultSrcFilter.value = -1
@@ -437,31 +578,35 @@ async function search(page = 1) {
   const targets =
     srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
 
-  const settled: PromiseSettledResult<BookItem[]>[] = []
-  for (let i = 0; i < targets.length; i += 6) {
-    const batch = targets.slice(i, i + 6)
-    settled.push(...(await Promise.allSettled(batch.map((s) => searchBooks(s, kw, page)))))
+  try {
+    const settled: PromiseSettledResult<BookItem[]>[] = []
+    for (let i = 0; i < targets.length; i += 6) {
+      if (signal.aborted) return
+      const batch = targets.slice(i, i + 6)
+      settled.push(...(await Promise.allSettled(batch.map((s) => searchBooks(s, kw, page, { signal })))))
+    }
+    if (seq !== searchSeq || signal.aborted) return
+
+    const list: (BookItem & { srcIndex: number })[] = []
+    settled.forEach((r, i) => {
+      if (r.status !== 'fulfilled') return
+      const idx = sources.value.indexOf(targets[i])
+      for (const b of r.value) if (b.name) list.push({ ...b, srcIndex: idx })
+    })
+
+    // 翻过头了：结果留着，只是不再给下一页
+    if (!list.length && page > 1) {
+      searchHasNext.value = false
+      return
+    }
+
+    results.value = list
+    searchPage.value = page
+    searchHasNext.value = list.length > 0
+    err.value = list.length ? '' : '这些书源都没搜到相关内容'
+  } finally {
+    if (seq === searchSeq) searching.value = false
   }
-
-  const list: (BookItem & { srcIndex: number })[] = []
-  settled.forEach((r, i) => {
-    if (r.status !== 'fulfilled') return
-    const idx = sources.value.indexOf(targets[i])
-    for (const b of r.value) if (b.name) list.push({ ...b, srcIndex: idx })
-  })
-
-  // 翻过头了：结果留着，只是不再给下一页
-  if (!list.length && page > 1) {
-    searchHasNext.value = false
-    searching.value = false
-    return
-  }
-
-  results.value = list
-  searchPage.value = page
-  searchHasNext.value = list.length > 0
-  err.value = list.length ? '' : '这些书源都没搜到相关内容'
-  searching.value = false
 }
 
 function gotoSearchPage(page: number) {
@@ -475,61 +620,184 @@ function gotoSearchPage(page: number) {
  * 不少书站对服务器 IP 有挑战页，只试一个源的话整块分类就永远是空的。
  * 翻页时认准当前这个源，不再换。
  */
-async function loadCategory(cat: ExploreCategory, page = 1) {
-  if (loadingCat.value || !catSources.value.length) return
+const BROWSE_PAGE_SIZE = 12
+const MAX_SOURCE_PAGES = 50
+
+/** 浏览全部按本地每页 12 本切；源站一页可能给 20~60 本，攒够 12 本再切，多出来的留给下一页 */
+let catAccum: (BookItem & { srcIndex: number })[] = []
+let catSeen = new Set<string>()
+let catNextSourcePage = 1
+let catSourceDone = false
+let catPoolSrc: BookSource | null = null
+let catPoolCat: ExploreCategory | null = null
+let catPoolCats: ExploreCategory[] = []
+let catPoolIdx = 0
+let catSeq = 0
+
+function resetCatPool() {
+  catAccum = []
+  catSeen = new Set<string>()
+  catNextSourcePage = 1
+  catSourceDone = false
+  catPoolSrc = null
+  catPoolCat = null
+  catPoolCats = []
+  catPoolIdx = 0
+}
+
+function itemKey(b: BookItem): string {
+  return b.url || `${b.name}|${b.author}`
+}
+
+async function fillCatPool(
+  src: BookSource,
+  idx: number,
+  cat: ExploreCategory,
+  cats: ExploreCategory[],
+  need: number,
+  signal: AbortSignal,
+  seq: number,
+): Promise<{ ok: boolean; aborted: boolean }> {
+  const fetchPage = (page: number, fresh: boolean) =>
+    exploreCategory(src, cat.url, page, { signal, fresh }).catch((e) => {
+      if (isAbortError(e) || signal.aborted) throw e
+      return null
+    })
+  while (catAccum.length < need && !catSourceDone && catNextSourcePage <= MAX_SOURCE_PAGES) {
+    throwIfAborted(signal)
+    const sourcePage = catNextSourcePage
+    let list = await fetchPage(sourcePage, false)
+    if (seq !== catSeq || signal.aborted) return { ok: false, aborted: true }
+    if ((!list || !list.length) && sourcePage === 1 && !signal.aborted) {
+      list = await fetchPage(sourcePage, true)
+      if (seq !== catSeq || signal.aborted) return { ok: false, aborted: true }
+    }
+    if (!list || !list.length) {
+      catSourceDone = true
+      break
+    }
+    const items = list.filter((b) => b.name)
+    let added = 0
+    for (const b of items) {
+      const k = itemKey(b)
+      if (!k || catSeen.has(k)) continue
+      catSeen.add(k)
+      catAccum.push({ ...b, srcIndex: idx })
+      added += 1
+    }
+    catNextSourcePage += 1
+    if (!added) {
+      // 源站忽略页码反复返回同一页，别在原地死循环
+      catSourceDone = true
+      break
+    }
+  }
+  if (seq !== catSeq || signal.aborted) return { ok: false, aborted: true }
+  if (catNextSourcePage > MAX_SOURCE_PAGES) catSourceDone = true
+  catPoolSrc = src
+  catPoolCat = cat
+  catPoolCats = cats
+  catPoolIdx = idx
+  return { ok: catAccum.length > 0, aborted: false }
+}
+
+/**
+ * 分类浏览：地址用分类里给的，解析规则走那个书源的 ruleExplore。
+ * 当前源被源站拦了、或者规则解析不出东西时，顺着备选源往下试。
+ * 翻页时认准当前这个源，不再换；本地每页固定 12 本。
+ */
+async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: boolean }) {
+  if (!catSources.value.length) return
+  const seq = ++catSeq
+  const signal = categoryScope.next()
+  const keepPool =
+    !!opts?.keepPool &&
+    !!catPoolSrc &&
+    !!catPoolCat &&
+    catPoolCat.url === cat.url
+
   curCat.value = cat.name
-  if (page === 1) {
+  const reset = !keepPool && page === 1
+  if (reset) {
     stage.value = 'browse'
     window.scrollTo({ top: 0, behavior: 'smooth' })
+    resetCatPool()
+  } else if (!keepPool) {
+    resetCatPool()
   }
   loadingCat.value = true
-  if (page === 1) catItems.value = []
+  if (reset) catItems.value = []
 
-  const primary = catSource.value
+  const primary = catPoolSrc || catSource.value
   const order =
-    page === 1
+    reset || (page === 1 && !keepPool)
       ? [
           ...catSources.value.filter((c) => c.src === primary),
           ...catSources.value.filter((c) => c.src !== primary),
         ]
       : catSources.value.filter((c) => c.src === primary)
+  const need = page * BROWSE_PAGE_SIZE
+  const start = (page - 1) * BROWSE_PAGE_SIZE
 
   try {
+    let matched = false
     for (const { src, cats } of order) {
-      const target = src === primary ? cat : cats[0]
-      try {
-        const list = await exploreCategory(src, target.url, page)
-        const items = list.filter((b) => b.name)
-        if (!items.length) continue
-
-        catSource.value = src
-        categories.value = cats
-        curCat.value = target.name
-        catItems.value = items.map((b) => ({ ...b, srcIndex: sources.value.indexOf(src) }))
-        catPage.value = page
-        catHasNext.value = true
+      throwIfAborted(signal)
+      const target =
+        keepPool && catPoolCat
+          ? catPoolCat
+          : src === primary
+            ? cat
+            : cats[0]
+      if (!target) continue
+      const idx = sources.value.indexOf(src)
+      if (idx < 0) continue
+      if (!keepPool) {
+        // 换备选源时从第一页重新攒
+        catAccum = []
+        catSeen = new Set<string>()
+        catNextSourcePage = 1
+        catSourceDone = false
+          }
+      const res = await fillCatPool(src, idx, target, cats, need, signal, seq)
+      if (res.aborted || seq !== catSeq) return
+      if (!res.ok) continue
+      matched = true
+      catSource.value = src
+      categories.value = cats
+      curCat.value = target.name
+      const slice = catAccum.slice(start, start + BROWSE_PAGE_SIZE)
+      if (!slice.length && page > 1) {
+        // 翻过头了：内容留着，只是不再给下一页
+        catHasNext.value = false
+        catPage.value = page - 1
         return
-      } catch {
-        /* 这个源不行，换下一个 */
       }
+      catItems.value = slice
+      catPage.value = page
+      catHasNext.value = catAccum.length > start + BROWSE_PAGE_SIZE || !catSourceDone
+      return
     }
 
-    // 翻过头了：内容留着，只是不再给下一页
     if (page > 1) {
       catHasNext.value = false
       return
     }
+    catItems.value = []
+    catHasNext.value = false
     toast('这些书源的分类都没内容，可能被源站拦了', 'err')
+  } catch (e) {
+    if (isAbortError(e) || signal.aborted) return
+    if (seq === catSeq) toast(e instanceof Error ? e.message : '分类加载失败', 'err')
   } finally {
-    loadingCat.value = false
+    if (seq === catSeq && !signal.aborted) loadingCat.value = false
   }
 }
-
 /** 翻页后把这一块滚回视野顶部，不然人还停在上一页的位置 */
 function gotoCatPage(page: number) {
   if (!curCat.value) return
   const cat = categories.value.find((c) => c.name === curCat.value)
-  if (cat) loadCategory(cat, page)
+  if (cat) void loadCategory(cat, page, { keepPool: true })
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
@@ -587,6 +855,10 @@ function sourceName(idx: number) {
 
 /** 清除搜索筛选，回到原来的首页内容 */
 function clearResults() {
+  searchScope.abort()
+  searchSeq += 1
+  searching.value = false
+  categoryScope.abort()
   stage.value = 'home'
   q.value = ''
   results.value = []
@@ -615,6 +887,9 @@ const kindTags = computed(() =>
 
 async function openBook(idx: number, bookUrl: string, title: string) {
   const seq = ++detailSeq
+  const signal = detailScope.next()
+  readerScope.abort()
+  prefetchScope.abort()
   fromStage.value =
     stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
   stage.value = 'detail'
@@ -633,44 +908,61 @@ async function openBook(idx: number, bookUrl: string, title: string) {
 
   const hasInfo = !!src.ruleBookInfo
   infoLoading.value = hasInfo
-  const infoTask = hasInfo ? loadBookInfo(src, bookUrl).catch(() => null) : Promise.resolve(null)
+  const infoTask = hasInfo
+    ? loadBookInfo(src, bookUrl, { signal }).catch((e) => {
+        if (isAbortError(e) || signal.aborted) throw e
+        return null
+      })
+    : Promise.resolve(null)
   // 详情规则里带 tocUrl 时目录地址依赖详情结果；否则目录与详情并行拉，同 URL 请求会复用
   const tocTask = hasInfo && src.ruleBookInfo?.tocUrl
-    ? infoTask.then((bi) => loadToc(src, bookUrl, bi?.tocUrl || undefined))
-    : loadToc(src, bookUrl)
+    ? infoTask.then((bi) => {
+        throwIfAborted(signal)
+        return loadToc(src, bookUrl, bi?.tocUrl || undefined, { signal })
+      })
+    : loadToc(src, bookUrl, undefined, { signal })
 
   try {
     const [bi, list] = await Promise.all([infoTask, tocTask])
-    if (seq !== detailSeq) return
+    if (seq !== detailSeq || signal.aborted) return
     if (bi) {
       info.value = bi
       if (bi.name && book.value) book.value = { ...book.value, name: bi.name }
     }
     chapters.value = list
   } catch (e) {
-    if (seq !== detailSeq) return
+    if (isAbortError(e) || signal.aborted || seq !== detailSeq) return
     err.value = e instanceof Error ? e.message : '目录加载失败'
   } finally {
-    if (seq === detailSeq) infoLoading.value = false
+    if (seq === detailSeq && !signal.aborted) infoLoading.value = false
   }
 }
+
+let readSeq = 0
 
 async function read(chapter: Chapter) {
   const src = curSource.value
   const b = book.value
-  if (!src || !b || loadingChapter.value) return
+  if (!src || !b) return
+  const seq = ++readSeq
+  const signal = readerScope.next()
+  prefetchScope.next()
   loadingChapter.value = true
   stage.value = 'reader'
   html.value = ''
+  err.value = ''
   curChapter.value = chapter
   try {
-    html.value = await content(src, chapter.url)
+    const text = await content(src, chapter.url, { signal })
+    if (seq !== readSeq || signal.aborted) return
+    html.value = text
     saveProgress(b.url, { srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name })
     prefetchNext(chapter)
   } catch (e) {
-    err.value = e instanceof Error ? e.message : '正文加载失败'
+    if (isAbortError(e) || signal.aborted || seq !== readSeq) return
+    if (seq === readSeq) err.value = e instanceof Error ? e.message : '正文加载失败'
   } finally {
-    loadingChapter.value = false
+    if (seq === readSeq && !signal.aborted) loadingChapter.value = false
   }
 }
 
@@ -684,7 +976,8 @@ function prefetchNext(chapter: Chapter) {
   if (!src) return
   const next = chapters.value[chapters.value.indexOf(chapter) + 1]
   if (!next || next.url === chapter.url) return
-  content(src, next.url).catch(() => {
+  const signal = prefetchScope.next()
+  content(src, next.url, { signal }).catch(() => {
     /* 预取失败不算事，真点的时候再走正常报错 */
   })
 }
@@ -717,9 +1010,23 @@ function stepChapter(delta: number) {
   read(chapters.value[i])
 }
 
+function stopPageRequests() {
+  sectionScope.abort()
+  categoryScope.abort()
+  detailScope.abort()
+  readerScope.abort()
+  prefetchScope.abort()
+}
+
 function backHome() {
   detailSeq += 1
+  sectionSeq += 1
+  catSeq += 1
+  stopPageRequests()
+  loadingSection.value = false
+  loadingCat.value = false
   infoLoading.value = false
+  loadingChapter.value = false
   stage.value = 'home'
   book.value = null
   info.value = null
@@ -731,6 +1038,10 @@ function backHome() {
 /** 详情页返回：回搜索/分类结果或分区页，保留原来的列表状态 */
 function backFromBook() {
   detailSeq += 1
+  detailScope.abort()
+  readerScope.abort()
+  prefetchScope.abort()
+  readingSeqReset()
   infoLoading.value = false
   stage.value = fromStage.value
   fromStage.value = 'home'
@@ -739,6 +1050,19 @@ function backFromBook() {
   chapters.value = []
   html.value = ''
   err.value = ''
+}
+
+function readingSeqReset() {
+  readSeq += 1
+  loadingChapter.value = false
+}
+
+/** 阅读器返回目录：中止在途正文与预取 */
+function backToDetail() {
+  readerScope.abort()
+  prefetchScope.abort()
+  readingSeqReset()
+  stage.value = 'detail'
 }
 
 watch(srcIndex, () => {
@@ -849,6 +1173,14 @@ onMounted(() => {
           @click="openBook(b.srcIndex, b.url, b.name)"
         />
       </MediaRow>
+      <div v-if="sectionsErr" class="flex items-center gap-3 text-[12.5px] text-faint">
+        <span>{{ sectionsErr }}</span>
+        <button class="btn btn-ghost btn-sm" type="button" @click="loadSections()">重新加载</button>
+      </div>
+    </div>
+    <div v-else-if="sources.length && !loadingSections" class="card empty flex flex-col items-center gap-3 !py-10">
+      <p>{{ sectionsErr || '暂时没有可展示的分区内容' }}</p>
+      <button class="btn btn-soft btn-sm" type="button" @click="loadSections()">重新加载</button>
     </div>
   </div>
 
@@ -1014,12 +1346,9 @@ onMounted(() => {
           v-if="info?.cover && !coverBroken"
           class="h-[136px] w-[96px] shrink-0 overflow-hidden rounded-[var(--r-s)] border border-line bg-surface-2"
         >
-          <img
+          <LazyImage
             :src="info.cover"
             alt=""
-            loading="lazy"
-            decoding="async"
-            referrerpolicy="no-referrer"
             class="h-full w-full object-cover"
             @error="coverBroken = true"
           />
@@ -1093,7 +1422,7 @@ onMounted(() => {
   <!-- ===== 阅读器 ===== -->
   <div v-else class="space-y-4">
     <header class="b-top" :class="{ dim: barDim }">
-      <button class="b-top-btn" @click="stage = 'detail'"><ArrowLeft class="size-4" />目录</button>
+      <button class="b-top-btn" @click="backToDetail"><ArrowLeft class="size-4" />目录</button>
       <span class="b-top-title">
         {{ book?.name }}<template v-if="curChapter?.name"> · {{ curChapter.name }}</template>
       </span>
@@ -1179,7 +1508,7 @@ onMounted(() => {
         <button class="b-nav" :disabled="chIndex <= 0" @click="stepChapter(-1)">
           <ChevronLeft class="size-4" />上一章
         </button>
-        <button class="b-nav" @click="stage = 'detail'">目录</button>
+        <button class="b-nav" @click="backToDetail">目录</button>
         <button class="b-nav" :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="stepChapter(1)">
           下一章<ChevronRight class="size-4" />
         </button>

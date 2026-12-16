@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { Star } from 'lucide-vue-next'
+import LazyImage from '@/components/LazyImage.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -32,12 +33,10 @@ watch(
   <button class="mcard group text-left" :class="{ square }" @click="$emit('click')">
     <div class="mcover">
       <slot name="cover" :cover="cover" :title="title">
-        <img
+        <LazyImage
           v-if="cover && !broken"
           :src="cover"
           :alt="title"
-          loading="lazy"
-          referrerpolicy="no-referrer"
           class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
           @error="broken = true"
         />

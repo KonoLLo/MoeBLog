@@ -1,4 +1,5 @@
 import { api } from '@/lib/api'
+import { isAbortError } from '@/lib/abort'
 
 /** 采集站返回的原始条目，一个站一条 */
 export interface RawVideoItem {
@@ -82,6 +83,7 @@ export async function aggregateSearch(
   q: string,
   siteIds: number[],
   onBatch?: (merged: GroupedVideo[], doneBatches: number, totalBatches: number) => void,
+  signal?: AbortSignal,
 ): Promise<GroupedVideo[]> {
   const chunks: number[][] = []
   for (let i = 0; i < siteIds.length; i += BATCH) chunks.push(siteIds.slice(i, i + BATCH))
@@ -94,11 +96,15 @@ export async function aggregateSearch(
       try {
         const r = await api<{ items: RawVideoItem[] }>(
           '/api/video/search?q=' + encodeURIComponent(q) + '&ids=' + ids.join(','),
+          { signal },
         )
+        if (signal?.aborted) throw new DOMException('请求已取消', 'AbortError')
         acc.push(...(r.items || []))
-      } catch {
+      } catch (e) {
+        if (signal?.aborted || isAbortError(e)) throw e
         /* 这批站全挂了也照常回调，剩下的批不受影响 */
       }
+      if (signal?.aborted) return
       onBatch?.(groupResults(acc), ++done, chunks.length)
     }),
   )

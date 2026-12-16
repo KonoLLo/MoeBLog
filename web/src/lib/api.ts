@@ -26,22 +26,24 @@ export function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   return request<T>(path, init)
 }
 
-export function post<T = any>(path: string, body?: unknown): Promise<T> {
+export function post<T = any>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
   return request<T>(path, {
+    ...init,
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     body: JSON.stringify(body ?? {}),
   })
 }
 
-export function del<T = any>(path: string): Promise<T> {
-  return request<T>(path, { method: 'DELETE' })
+export function del<T = any>(path: string, init?: RequestInit): Promise<T> {
+  return request<T>(path, { ...init, method: 'DELETE' })
 }
 
-export function put<T = any>(path: string, body?: unknown): Promise<T> {
+export function put<T = any>(path: string, body?: unknown, init?: RequestInit): Promise<T> {
   return request<T>(path, {
+    ...init,
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     body: JSON.stringify(body ?? {}),
   })
 }

@@ -2,7 +2,9 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff } from 'lucide-vue-next'
 import { post } from '@/lib/api'
-import { loadImageQueued } from '@/lib/comicWorker'
+import { loadImage } from '@/lib/comicWorker'
+import { acquireImageSlot } from '@/lib/imageQueue'
+import { isAbortError } from '@/lib/abort'
 
 const props = withDefaults(
   defineProps<{
@@ -40,8 +42,10 @@ const loaded = ref(false)
 let blobUrl = ''
 let visible = false
 let token = 0
-let cancelQueued: (() => void) | null = null
+let controller: AbortController | null = null
+let releaseFn: (() => void) | null = null
 let observer: IntersectionObserver | null = null
+let usingProxy = false
 
 /** Worker 只回字节、不带 content-type，按魔数认格式，类型错了浏览器不显示 */
 function sniffType(buf: ArrayBuffer): string {
@@ -60,100 +64,109 @@ function dropBlob() {
   blobUrl = ''
 }
 
-function nearViewport(): boolean {
-  const el = wrap.value
-  if (!el) return false
-  const rect = el.getBoundingClientRect()
-  return rect.bottom > -200 && rect.top < window.innerHeight + 200
+function releaseSlot() {
+  if (!releaseFn) return
+  releaseFn()
+  releaseFn = null
+}
+
+function abortCurrent() {
+  controller?.abort()
+  controller = null
+  releaseSlot()
 }
 
 function resetState() {
   token += 1
-  if (cancelQueued) {
-    cancelQueued()
-    cancelQueued = null
-  }
+  abortCurrent()
   dropBlob()
   broken.value = false
   loaded.value = false
+  real.value = ''
+  usingProxy = false
+}
+
+function failCurrent(current: number) {
+  if (current !== token) return
+  releaseSlot()
+  broken.value = true
 }
 
 function start() {
-  const src = props.src
   resetState()
   const current = token
-  if (!src) {
-    real.value = ''
-    return
-  }
-  if (!props.worker || !props.sourceKey) {
-    real.value = src
-    return
-  }
-  real.value = ''
-  const job = loadImageQueued(
-    props.sourceKey,
-    src,
-    props.comicId,
-    props.epId,
-    props.thumb,
-    nearViewport() ? 1 : 0,
-  )
-  cancelQueued = job.cancel
-  job.promise
-    .then((buf) => {
-      if (current !== token) return
-      cancelQueued = null
-      dropBlob()
-      blobUrl = URL.createObjectURL(new Blob([buf], { type: sniffType(buf) }))
-      real.value = blobUrl
+  const src = props.src
+  if (!src) return
+
+  const ctrl = new AbortController()
+  controller = ctrl
+  const priority = props.thumb ? 1 : 2
+  acquireImageSlot(priority, ctrl.signal)
+    .then((release) => {
+      if (current !== token) {
+        release()
+        return
+      }
+      releaseFn = release
+      if (props.worker && props.sourceKey) {
+        loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal)
+          .then((buf) => {
+            if (current !== token) return
+            releaseSlot()
+            dropBlob()
+            blobUrl = URL.createObjectURL(new Blob([buf], { type: sniffType(buf) }))
+            real.value = blobUrl
+          })
+          .catch((err) => {
+            if (current !== token || isAbortError(err)) return
+            failCurrent(current)
+          })
+      } else {
+        real.value = src
+      }
     })
-    .catch(() => {
-      if (current !== token) return
-      cancelQueued = null
-      broken.value = true
+    .catch((err) => {
+      if (current !== token || isAbortError(err)) return
+      failCurrent(current)
     })
 }
 
 function scheduleLoad() {
   if (!props.src) {
     resetState()
-    real.value = ''
     return
   }
-  if (!props.worker || !props.sourceKey) {
-    resetState()
-    real.value = props.src
-    return
-  }
-  if (visible) start()
+  if (!visible) return
+  start()
 }
 
 watch(
   () => [props.src, props.worker, props.thumb] as const,
   () => {
-    scheduleLoad()
+    if (visible || !wrap.value) scheduleLoad()
+    else {
+      resetState()
+    }
   },
-  { immediate: true },
 )
 
 onMounted(() => {
   const el = wrap.value
-  if (!props.worker || !props.sourceKey || !el || typeof IntersectionObserver === 'undefined') {
+  if (!props.src) return
+  if (!el || typeof IntersectionObserver === 'undefined') {
     visible = true
-    scheduleLoad()
+    start()
     return
   }
   observer = new IntersectionObserver(
     (entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        visible = true
-        observer?.disconnect()
-        observer = null
-        start()
-      }
+      if (!entries.some((e) => e.isIntersecting)) return
+      visible = true
+      observer?.disconnect()
+      observer = null
+      start()
     },
-    { rootMargin: '900px 0px' },
+    { rootMargin: props.thumb ? '320px 0px' : '900px 0px' },
   )
   observer.observe(el)
 })
@@ -162,31 +175,69 @@ onBeforeUnmount(() => {
   token += 1
   observer?.disconnect()
   observer = null
-  if (cancelQueued) {
-    cancelQueued()
-    cancelQueued = null
-  }
+  abortCurrent()
   dropBlob()
 })
 
 async function viaProxy() {
+  const current = token
+  if (!controller) {
+    controller = new AbortController()
+  }
   try {
-    const d = await post<{ key: string }>('/api/comic/sign', {
-      base: props.src,
-      referer: props.referer,
-      sourceKey: props.sourceKey,
-    })
-    real.value = `/proxy/fetch?k=${encodeURIComponent(d.key)}&u=${encodeURIComponent(props.src)}`
-  } catch {
-    broken.value = true
+    const d = await post<{ key: string }>(
+      '/api/comic/sign',
+      {
+        base: props.src,
+        referer: props.referer,
+        sourceKey: props.sourceKey,
+      },
+      { signal: controller.signal },
+    )
+    if (current !== token) return
+    acquireImageSlot(props.thumb ? 1 : 2, controller.signal)
+      .then((release) => {
+        if (current !== token) {
+          release()
+          return
+        }
+        releaseFn = release
+        usingProxy = true
+        real.value = `/proxy/fetch?k=${encodeURIComponent(d.key)}&u=${encodeURIComponent(props.src)}`
+      })
+      .catch((err) => {
+        if (current !== token || isAbortError(err)) return
+        failCurrent(current)
+      })
+  } catch (err) {
+    if (current !== token || isAbortError(err)) return
+    failCurrent(current)
   }
 }
 
 // 多数图床防盗链只查 Referer，no-referrer 能直接绕过；被拦了才申请签名走代理
 function onError() {
-  if (props.worker) broken.value = true
-  else if (real.value !== props.src) broken.value = true
-  else viaProxy()
+  if (currentImageMissing()) return
+  if (props.worker) {
+    failCurrent(token)
+    return
+  }
+  if (usingProxy || real.value !== props.src) {
+    failCurrent(token)
+    return
+  }
+  releaseSlot()
+  void viaProxy()
+}
+
+function currentImageMissing(): boolean {
+  return broken.value || !real.value
+}
+
+function onLoad() {
+  if (!real.value) return
+  releaseSlot()
+  loaded.value = true
 }
 </script>
 
@@ -200,9 +251,10 @@ function onError() {
       alt=""
       referrerpolicy="no-referrer"
       loading="lazy"
+      decoding="async"
       :class="[props.imgClass || 'mx-auto block w-full', 'transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0']"
       :style="props.imgClass ? undefined : { maxWidth: props.maxWidth + 'px' }"
-      @load="loaded = true"
+      @load="onLoad"
       @error="onError"
     />
 

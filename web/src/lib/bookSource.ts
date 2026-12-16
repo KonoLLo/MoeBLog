@@ -8,6 +8,14 @@ import {
   type SandboxNetResponse,
   type SandboxState,
 } from './bookSourceSandbox'
+import { abortError, isAbortError, raceAbort, runShared, throwIfAborted, type SharedEntry } from './abort'
+import { cached, cacheDelete, hashText, TTL } from './sessionCache'
+
+export interface BookFetchOptions {
+  signal?: AbortSignal
+  /** 绕过会话缓存与代理边缘缓存重新向源站取一次 */
+  fresh?: boolean
+}
 
 export interface BookSource {
   /** 服务端书源 ID，用于申请带源身份的转发密钥（代理据此注入配置） */
@@ -92,35 +100,40 @@ export interface Chapter {
 /* ---------- 网络：走本站转发 ---------- */
 
 const keyCache = new Map<string, { key: string; exp: number }>()
-const keyPending = new Map<string, Promise<string>>()
+const keyPending = new Map<string, SharedEntry>()
 
-async function fetchKey(url: string, referer: string, sourceId?: number, sourceKey?: string): Promise<string> {
+async function fetchKey(
+  url: string,
+  referer: string,
+  sourceId?: number,
+  sourceKey?: string,
+  signal?: AbortSignal,
+): Promise<string> {
   const host = new URL(url).host
   const cacheKey = `${sourceId ?? ''}|${sourceKey ?? ''}|${host}`
-  const cached = keyCache.get(cacheKey)
-  if (cached && cached.exp > Date.now()) return cached.key
+  const cachedKey = keyCache.get(cacheKey)
+  if (cachedKey && cachedKey.exp > Date.now()) return cachedKey.key
 
-  const pending = keyPending.get(cacheKey)
-  if (pending) return pending
-
-  const task = (async () => {
-    const body: Record<string, unknown> = { base: url, referer: referer || '' }
-    if (sourceId != null) body.sourceId = sourceId
-    if (sourceKey) body.sourceKey = sourceKey
-    const r = await fetch('/api/read/sign', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    const d = await r.json()
-    if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
-    keyCache.set(cacheKey, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
-    return String(d.key)
-  })().finally(() => {
-    if (keyPending.get(cacheKey) === task) keyPending.delete(cacheKey)
-  })
-  keyPending.set(cacheKey, task)
-  return task
+  return runShared(
+    keyPending,
+    cacheKey,
+    async (sharedSignal) => {
+      const body: Record<string, unknown> = { base: url, referer: referer || '' }
+      if (sourceId != null) body.sourceId = sourceId
+      if (sourceKey) body.sourceKey = sourceKey
+      const r = await fetch('/api/read/sign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: sharedSignal,
+      })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
+      keyCache.set(cacheKey, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
+      return String(d.key)
+    },
+    signal,
+  )
 }
 
 /** fetch 的 text() 永远按 UTF-8 解，不看响应头的 charset，源站是 GBK 就整页乱码 */
@@ -140,8 +153,10 @@ async function getText(
   headers: Record<string, string> = {},
   sourceId?: number,
   sourceKey?: string,
+  signal?: AbortSignal,
+  fresh = false,
 ): Promise<string> {
-  return request(url, referer, { method: 'GET', headers }, sourceId, sourceKey)
+  return request(url, referer, { method: 'GET', headers }, sourceId, sourceKey, signal, fresh)
 }
 
 interface ReqOptions {
@@ -165,11 +180,14 @@ function parseHeaderJson(raw: string): Record<string, string> {
 const headerCache = new WeakMap<BookSource, { raw: string; at: number; promise: Promise<Record<string, string>> }>()
 
 /** 书源的 header 字段是 JSON 字符串，也可能是 @js: / <js> 脚本；按源缓存一小段时间 */
-async function resolveHeaders(src: BookSource): Promise<Record<string, string>> {
+async function resolveHeaders(src: BookSource, signal?: AbortSignal): Promise<Record<string, string>> {
+  throwIfAborted(signal)
   const raw = String(src.header ?? '').trim()
   if (!raw) return {}
   const hit = headerCache.get(src)
-  if (hit && hit.raw === raw && Date.now() - hit.at < 15_000) return hit.promise
+  if (hit && hit.raw === raw && Date.now() - hit.at < 15_000) {
+    return raceAbort(hit.promise, signal)
+  }
   let promise: Promise<Record<string, string>>
   if (raw.startsWith('@js:') || raw.startsWith('<js>')) {
     const code =
@@ -179,14 +197,21 @@ async function resolveHeaders(src: BookSource): Promise<Record<string, string>> 
     promise = evalBookSourceJs(code, '', src.bookSourceUrl, {
       lib: src.jsLib || '',
       state: runtimeOf(src).state,
+      signal,
     })
       .then((text) => parseHeaderJson(text))
-      .catch(() => ({}))
+      .catch((e) => {
+        if (isAbortError(e)) {
+          if (headerCache.get(src)?.promise === promise) headerCache.delete(src)
+          throw e
+        }
+        return {}
+      })
   } else {
     promise = Promise.resolve(parseHeaderJson(raw))
   }
   headerCache.set(src, { raw, at: Date.now(), promise })
-  return promise
+  return raceAbort(promise, signal)
 }
 
 /**
@@ -223,7 +248,7 @@ function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
   }
 }
 
-const getPending = new Map<string, Promise<{ status: number; text: string }>>()
+const getPending = new Map<string, SharedEntry>()
 
 async function requestRaw(
   rawUrl: string,
@@ -231,7 +256,10 @@ async function requestRaw(
   opts: ReqOptions,
   sourceId?: number,
   sourceKey?: string,
+  signal?: AbortSignal,
+  fresh = false,
 ): Promise<{ status: number; text: string }> {
+  throwIfAborted(signal)
   /** JS 规则拼出来的地址经常是相对的（阅友小说的书本地址就是 /b/xxx），在这里统一补齐，省得每个调用点各补一遍 */
   const url = abs(rawUrl, referer || '')
   if (!/^https?:\/\//i.test(url)) throw new Error('书源没解析出可用地址，这条规则暂不支持')
@@ -241,32 +269,28 @@ async function requestRaw(
   if (opts.body != null && !headers['x-proxy-content-type']) {
     headers['x-proxy-content-type'] = 'application/x-www-form-urlencoded'
   }
+  if (fresh) headers['x-moe-nocache'] = '1'
 
   const dedupeKey =
     opts.method === 'GET' && opts.body == null
       ? `${sourceId ?? ''}|${sourceKey ?? ''}|${url}|${JSON.stringify(Object.keys(headers).sort().map((k) => [k, headers[k]]))}`
       : ''
-  if (dedupeKey) {
-    const waiting = getPending.get(dedupeKey)
-    if (waiting) return waiting
-  }
 
-  const task = (async () => {
-    const key = await fetchKey(url, referer, sourceId, sourceKey)
+  const run = async (runSignal?: AbortSignal) => {
+    const key = await fetchKey(url, referer, sourceId, sourceKey, runSignal)
     const init: RequestInit = { method: opts.method }
+    if (runSignal) init.signal = runSignal
     if (opts.body != null) init.body = opts.body
     if (Object.keys(headers).length) init.headers = headers
     const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
     const text = await decodeBody(r)
     return { status: r.status, text }
-  })()
-  if (dedupeKey) {
-    getPending.set(dedupeKey, task)
-    task.finally(() => {
-      if (getPending.get(dedupeKey) === task) getPending.delete(dedupeKey)
-    }).catch(() => undefined)
   }
-  return task
+
+  if (dedupeKey) {
+    return runShared(getPending, dedupeKey, (sharedSignal) => run(sharedSignal), signal)
+  }
+  return run(signal)
 }
 
 /** 源站请求一律走本站转发；书源自己的头用 x-proxy-* 前缀带过去，由代理白名单校验 */
@@ -276,8 +300,10 @@ async function request(
   opts: ReqOptions,
   sourceId?: number,
   sourceKey?: string,
+  signal?: AbortSignal,
+  fresh = false,
 ): Promise<string> {
-  const res = await requestRaw(rawUrl, referer, opts, sourceId, sourceKey)
+  const res = await requestRaw(rawUrl, referer, opts, sourceId, sourceKey, signal, fresh)
   if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
   return res.text
 }
@@ -318,17 +344,25 @@ function runtimeOf(src: BookSource): SourceRuntime {
 interface RuleCtx {
   src: BookSource
   rt: SourceRuntime
+  signal?: AbortSignal
+  fresh?: boolean
 }
 
-function ctxOf(src: BookSource): RuleCtx {
-  return { src, rt: runtimeOf(src) }
+function ctxOf(src: BookSource, opts?: BookFetchOptions): RuleCtx {
+  return { src, rt: runtimeOf(src), signal: opts?.signal, fresh: opts?.fresh }
 }
 
-async function bridgeNet(ctx: RuleCtx, req: SandboxNetRequest): Promise<SandboxNetResponse> {
+async function bridgeNet(
+  ctx: RuleCtx,
+  req: SandboxNetRequest,
+  signal?: AbortSignal,
+): Promise<SandboxNetResponse> {
+  const runSignal = signal ?? ctx.signal
+  throwIfAborted(runSignal)
   const url = abs(req.url, req.url && /^https?:\/\//i.test(req.url) ? '' : ctx.src.bookSourceUrl)
   if (!/^https?:\/\//i.test(url)) return { status: 0, body: '' }
   try {
-    const baseHeaders = await resolveHeaders(ctx.src)
+    const baseHeaders = await resolveHeaders(ctx.src, runSignal)
     const headers: Record<string, string> = { ...baseHeaders }
     for (const [k, v] of Object.entries(req.headers || {})) headers[k.toLowerCase()] = String(v)
     const res = await requestRaw(
@@ -341,9 +375,12 @@ async function bridgeNet(ctx: RuleCtx, req: SandboxNetRequest): Promise<SandboxN
       },
       ctx.src.sourceId,
       ctx.src.bookSourceUrl,
+      runSignal,
+      !!ctx.fresh,
     )
     return { status: res.status, body: res.text }
-  } catch {
+  } catch (e) {
+    if (isAbortError(e) || runSignal?.aborted) throw abortError()
     return { status: 0, body: '' }
   }
 }
@@ -437,13 +474,15 @@ async function ensureReaderTicket(
   chapterUrl: string,
   src: BookSource,
   headers: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<string> {
   const prefix = readerApiPrefix(chapterUrl)
   const hit = readerTickets.get(prefix)
   if (hit && hit.exp - 60_000 > Date.now()) return hit.token
   let pending = readerTicketPending.get(prefix)
-  if (pending) return pending
+  if (pending) return raceAbort(pending, signal)
   const task = (async () => {
+    throwIfAborted(signal)
     const ts = Math.floor(Date.now() / 1000)
     const nonce = randomNonceHex()
     const sig = readerProof(READER_CLIENT, ts, nonce)
@@ -459,6 +498,7 @@ async function ensureReaderTicket(
       { method: 'POST', body: JSON.stringify({ ts, nonce, sig }), headers: ticketHeaders },
       src.sourceId,
       src.bookSourceUrl,
+      signal,
     )
     if (res.status < 200 || res.status >= 300) return ''
     let data: any
@@ -477,7 +517,7 @@ async function ensureReaderTicket(
     if (readerTicketPending.get(prefix) === task) readerTicketPending.delete(prefix)
   })
   readerTicketPending.set(prefix, task)
-  return task
+  return raceAbort(task, signal)
 }
 
 const looksLikeJson = (t: string) => /^[\s]*[[{]/.test(t)
@@ -487,7 +527,10 @@ async function fetchChapterText(
   url: string,
   src: BookSource,
   headers: Record<string, string>,
+  signal?: AbortSignal,
+  fresh = false,
 ): Promise<string> {
+  throwIfAborted(signal)
   let readerToken = cachedReaderTicket(url)
   const withReader = (token: string): Record<string, string> => ({
     ...headers,
@@ -500,6 +543,8 @@ async function fetchChapterText(
     { method: 'GET', headers: readerToken ? withReader(readerToken) : headers },
     src.sourceId,
     src.bookSourceUrl,
+    signal,
+    fresh,
   )
   if (res.status === 403 && looksLikeJson(res.text)) {
     let ticketRequired = false
@@ -513,7 +558,7 @@ async function fetchChapterText(
       try {
         // 缓存的票据可能刚失效；先清掉再取一张新的
         readerTickets.delete(readerApiPrefix(url))
-        const token = await ensureReaderTicket(url, src, headers)
+        const token = await ensureReaderTicket(url, src, headers, signal)
         if (token) {
           readerToken = token
           res = await requestRaw(
@@ -522,9 +567,12 @@ async function fetchChapterText(
             { method: 'GET', headers: withReader(token) },
             src.sourceId,
             src.bookSourceUrl,
+            signal,
+            fresh,
           )
         }
-      } catch {
+      } catch (e) {
+        if (isAbortError(e) || signal?.aborted) throw abortError()
         // 取票失败时继续按原始响应处理
       }
     }
@@ -538,7 +586,7 @@ async function fetchChapterText(
     /"can_read"\s*:\s*true/.test(res.text)
   ) {
     try {
-      const token = await ensureReaderTicket(url, src, headers)
+      const token = await ensureReaderTicket(url, src, headers, signal)
       if (token) {
         readerToken = token
         res = await requestRaw(
@@ -547,9 +595,12 @@ async function fetchChapterText(
           { method: 'GET', headers: withReader(token) },
           src.sourceId,
           src.bookSourceUrl,
+          signal,
+          fresh,
         )
       }
-    } catch {
+    } catch (e) {
+      if (isAbortError(e) || signal?.aborted) throw abortError()
       // 取票失败时保留原始响应
     }
   }
@@ -690,10 +741,12 @@ function jsInput(root: any): string {
  */
 async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: string): Promise<string> {
   if (!code) return ''
+  throwIfAborted(ctx.signal)
   return evalBookSourceJs(code, result, baseUrl, {
     lib: ctx.src.jsLib || '',
     state: ctx.rt.state,
-    net: (req) => bridgeNet(ctx, req),
+    net: (req, signal) => bridgeNet(ctx, req, signal),
+    signal: ctx.signal,
   })
 }
 
@@ -1052,8 +1105,14 @@ function pickBooks(
   )
 }
 
-export async function search(src: BookSource, key: string, page = 1): Promise<BookItem[]> {
-  const ctx = ctxOf(src)
+async function searchRaw(
+  src: BookSource,
+  key: string,
+  page: number,
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<BookItem[]> {
+  const ctx = ctxOf(src, { signal, fresh })
   const rs = src.ruleSearch || {}
   const re = src.ruleExplore || {}
 
@@ -1085,7 +1144,7 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
   const bookUrlRule = rs.bookUrl || re.bookUrl
   const coverRule = rs.coverUrl || re.coverUrl
 
-  const headers = await resolveHeaders(src)
+  const headers = await resolveHeaders(src, signal)
   const text = await request(
     url,
     src.bookSourceUrl,
@@ -1096,6 +1155,8 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
     },
     src.sourceId,
     src.bookSourceUrl,
+    signal,
+    fresh,
   )
 
   const baseUrl = url
@@ -1120,6 +1181,24 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
     await pickList(ctx, doc, bookList, baseUrl),
     { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule },
     baseUrl,
+  )
+}
+
+export async function search(
+  src: BookSource,
+  key: string,
+  page = 1,
+  opts?: BookFetchOptions,
+): Promise<BookItem[]> {
+  const id = src.sourceId ?? src.bookSourceUrl
+  const cacheKey = `book:search:${id}:${hashText(`${key}|${page}`)}`
+  if (opts?.fresh) cacheDelete(cacheKey)
+  return cached(
+    cacheKey,
+    TTL.search,
+    (signal) => searchRaw(src, key, page, signal, !!opts?.fresh),
+    opts?.signal,
+    (list) => list.length > 0,
   )
 }
 
@@ -1159,8 +1238,6 @@ function parseExploreText(raw: string): ExploreCategory[] {
     .filter((x): x is ExploreCategory => x !== null)
 }
 
-const exploreCache = new WeakMap<BookSource, { raw: string; promise: Promise<ExploreCategory[]> }>()
-
 /**
  * 解析 exploreUrl。书源里有三种写法：
  *   文本：「分类名::地址」一行一个
@@ -1168,34 +1245,50 @@ const exploreCache = new WeakMap<BookSource, { raw: string; promise: Promise<Exp
  *   @js: 脚本（可调 java.ajax 取分类接口后返回 JSON 数组）
  * 只有地址的分类会被留下——地址为空的那些要配合 ruleExplore.url 再拼，这里不处理。
  */
-export async function parseExploreUrl(src: BookSource): Promise<ExploreCategory[]> {
+export async function parseExploreUrl(
+  src: BookSource,
+  opts?: BookFetchOptions,
+): Promise<ExploreCategory[]> {
   const raw = String(src.exploreUrl ?? '').trim()
   if (!raw) return []
-  const hit = exploreCache.get(src)
-  if (hit && hit.raw === raw) return hit.promise
-  let promise: Promise<ExploreCategory[]>
-  if (raw.startsWith('@js:') || raw.startsWith('<js>')) {
-    const code =
-      raw.startsWith('@js:')
-        ? raw.slice(4).trim()
-        : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
-    promise = runJsExpr(ctxOf(src), code, '', src.bookSourceUrl)
-      .then(parseExploreText)
-      .catch(() => [])
-  } else {
-    promise = Promise.resolve(parseExploreText(raw))
-  }
-  exploreCache.set(src, { raw, promise })
-  return promise
+  if (!raw.startsWith('@js:') && !raw.startsWith('<js>')) return parseExploreText(raw)
+  const id = src.sourceId ?? src.bookSourceUrl
+  const cacheKey = `book:categ:${id}:${hashText(raw)}`
+  if (opts?.fresh) cacheDelete(cacheKey)
+  return cached(
+    cacheKey,
+    TTL.static,
+    async (signal) => {
+      const code =
+        raw.startsWith('@js:')
+          ? raw.slice(4).trim()
+          : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
+      try {
+        return parseExploreText(
+          await runJsExpr(ctxOf(src, { signal, fresh: opts?.fresh }), code, '', src.bookSourceUrl),
+        )
+      } catch (e) {
+        if (isAbortError(e)) throw e
+        return []
+      }
+    },
+    opts?.signal,
+    (list) => list.length > 0,
+  )
 }
 
-/** 分类浏览：地址用分类里给的，解析规则走 ruleExplore。翻页靠分类地址里的 {{page}} */
-export async function explore(src: BookSource, categoryUrl: string, page = 1): Promise<BookItem[]> {
-  const ctx = ctxOf(src)
+async function exploreRaw(
+  src: BookSource,
+  categoryUrl: string,
+  page: number,
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<BookItem[]> {
+  const ctx = ctxOf(src, { signal, fresh })
   const re = src.ruleExplore || {}
   const url = abs(fillUrl(categoryUrl, '', page), src.bookSourceUrl)
-  const headers = await resolveHeaders(src)
-  const text = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
+  const headers = await resolveHeaders(src, signal)
+  const text = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
 
   if (looksLikeJson(text)) {
     let data: any
@@ -1221,8 +1314,32 @@ export async function explore(src: BookSource, categoryUrl: string, page = 1): P
   )
 }
 
+/** 分类浏览：地址用分类里给的，解析规则走 ruleExplore。翻页靠分类地址里的 {{page}} */
+export async function explore(
+  src: BookSource,
+  categoryUrl: string,
+  page = 1,
+  opts?: BookFetchOptions,
+): Promise<BookItem[]> {
+  const id = src.sourceId ?? src.bookSourceUrl
+  const cacheKey = `book:explore:${id}:${hashText(categoryUrl)}:${page}`
+  if (opts?.fresh) cacheDelete(cacheKey)
+  return cached(
+    cacheKey,
+    TTL.explore,
+    (signal) => exploreRaw(src, categoryUrl, page, signal, !!opts?.fresh),
+    opts?.signal,
+    (list) => list.length > 0,
+  )
+}
+
 /** 书籍详情：按 ruleBookInfo 解析，包含 tocUrl 供目录请求使用 */
-export async function bookInfo(src: BookSource, bookUrl: string): Promise<BookInfo> {
+async function bookInfoRaw(
+  src: BookSource,
+  bookUrl: string,
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<BookInfo> {
   const empty: BookInfo = {
     name: '',
     author: '',
@@ -1236,9 +1353,9 @@ export async function bookInfo(src: BookSource, bookUrl: string): Promise<BookIn
   }
   const ri = src.ruleBookInfo
   if (!ri) return empty
-  const ctx = ctxOf(src)
-  const headers = await resolveHeaders(src)
-  const text = await getText(bookUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
+  const ctx = ctxOf(src, { signal, fresh })
+  const headers = await resolveHeaders(src, signal)
+  const text = await getText(bookUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
   let root: any
   if (looksLikeJson(text)) {
     try {
@@ -1273,6 +1390,23 @@ export async function bookInfo(src: BookSource, bookUrl: string): Promise<BookIn
     wordCount,
     tocUrl: tocUrl ? abs(tocUrl, bookUrl) : '',
   }
+}
+
+export async function bookInfo(
+  src: BookSource,
+  bookUrl: string,
+  opts?: BookFetchOptions,
+): Promise<BookInfo> {
+  const id = src.sourceId ?? src.bookSourceUrl
+  const cacheKey = `book:info:${id}:${hashText(bookUrl)}`
+  if (opts?.fresh) cacheDelete(cacheKey)
+  return cached(
+    cacheKey,
+    TTL.detail,
+    (signal) => bookInfoRaw(src, bookUrl, signal, !!opts?.fresh),
+    opts?.signal,
+    (info) => !!(info.name || info.intro || info.cover || info.tocUrl || info.author),
+  )
 }
 
 /** 有些站把完整目录单独放一页，书籍页只留一个入口。阅友写的是「查看目录」，最初没进名单 ⇒ 只显示试读 3 章 */
@@ -1314,8 +1448,14 @@ const chapterNo = (name: string) => {
   return Number.isFinite(n) ? n : Number.NaN
 }
 
-export async function toc(src: BookSource, bookUrl: string, tocUrl?: string): Promise<Chapter[]> {
-  const list = await readToc(src, bookUrl, tocUrl)
+async function tocRaw(
+  src: BookSource,
+  bookUrl: string,
+  tocUrl: string | undefined,
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<Chapter[]> {
+  const list = await readToc(src, bookUrl, tocUrl, signal, fresh)
   /**
    * 站点给的目录顺序并不统一：同一个站在不同书上都能一个倒序一个正序，
    * 靠一个 reverse 开关治不了。章节名里带序号的直接按序号排最稳；
@@ -1345,6 +1485,24 @@ export async function toc(src: BookSource, bookUrl: string, tocUrl?: string): Pr
   return src.ruleToc?.reverse ? list.slice().reverse() : list
 }
 
+export async function toc(
+  src: BookSource,
+  bookUrl: string,
+  tocUrl?: string,
+  opts?: BookFetchOptions,
+): Promise<Chapter[]> {
+  const id = src.sourceId ?? src.bookSourceUrl
+  const cacheKey = `book:toc:${id}:${hashText(`${bookUrl}|${tocUrl || ''}`)}`
+  if (opts?.fresh) cacheDelete(cacheKey)
+  return cached(
+    cacheKey,
+    TTL.detail,
+    (signal) => tocRaw(src, bookUrl, tocUrl, signal, !!opts?.fresh),
+    opts?.signal,
+    (list) => list.length > 0,
+  )
+}
+
 /** 目录翻页上限：规则写错时别把源站抓爆 */
 const MAX_TOC_PAGES = 20
 
@@ -1352,8 +1510,10 @@ async function chaptersOf(
   src: BookSource,
   text: string,
   pageUrl: string,
+  signal?: AbortSignal,
+  fresh = false,
 ): Promise<{ list: Chapter[]; next: string }> {
-  const ctx = ctxOf(src)
+  const ctx = ctxOf(src, { signal, fresh })
   const rt = src.ruleToc || {}
   if (looksLikeJson(text)) {
     let data: any
@@ -1381,12 +1541,19 @@ async function chaptersOf(
   }
 }
 
-async function readToc(src: BookSource, bookUrl: string, tocUrl?: string): Promise<Chapter[]> {
-  const headers = await resolveHeaders(src)
+async function readToc(
+  src: BookSource,
+  bookUrl: string,
+  tocUrl?: string,
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<Chapter[]> {
+  throwIfAborted(signal)
+  const headers = await resolveHeaders(src, signal)
   const firstUrl = tocUrl ? abs(tocUrl, bookUrl) : bookUrl
-  const text = await getText(firstUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
+  const text = await getText(firstUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
 
-  const first = await chaptersOf(src, text, firstUrl)
+  const first = await chaptersOf(src, text, firstUrl, signal, fresh)
   let list = first.list
   let next = first.next
 
@@ -1402,14 +1569,17 @@ async function readToc(src: BookSource, bookUrl: string, tocUrl?: string): Promi
       try {
         const more = await chaptersOf(
           src,
-          await getText(entryUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl),
+          await getText(entryUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh),
           entryUrl,
+          signal,
+          fresh,
         )
         if (more.list.length > list.length) {
           list = more.list
           next = more.next
         }
-      } catch {
+      } catch (e) {
+        if (isAbortError(e) || signal?.aborted) throw abortError()
         /* 入口页抓不到就用书籍页上那几条 */
       }
     }
@@ -1419,6 +1589,7 @@ async function readToc(src: BookSource, bookUrl: string, tocUrl?: string): Promi
   const seen = new Set<string>([bookUrl, firstUrl])
   let lastUrl = firstUrl
   for (let page = 1; next && page < MAX_TOC_PAGES; page++) {
+    throwIfAborted(signal)
     const url = abs(next, lastUrl || src.bookSourceUrl)
     if (!url || seen.has(url)) break
     seen.add(url)
@@ -1426,11 +1597,12 @@ async function readToc(src: BookSource, bookUrl: string, tocUrl?: string): Promi
 
     let pageText: string
     try {
-      pageText = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
-    } catch {
+      pageText = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
+    } catch (e) {
+      if (isAbortError(e) || signal?.aborted) throw abortError()
       break
     }
-    const more = await chaptersOf(src, pageText, url)
+    const more = await chaptersOf(src, pageText, url, signal, fresh)
     if (!more.list.length) break
     list = list.concat(more.list)
     next = more.next
@@ -1472,19 +1644,26 @@ function paragraphs(text: string): string {
 /** 正文翻页上限：一章被站点拆成几十屏时也别无休止地抓 */
 const MAX_CONTENT_PAGES = 20
 
-export async function content(src: BookSource, chapterUrl: string): Promise<string> {
-  const ctx = ctxOf(src)
+async function contentRaw(
+  src: BookSource,
+  chapterUrl: string,
+  signal?: AbortSignal,
+  fresh = false,
+): Promise<string> {
+  throwIfAborted(signal)
+  const ctx = ctxOf(src, { signal, fresh })
   const rc = src.ruleContent || {}
-  const headers = await resolveHeaders(src)
+  const headers = await resolveHeaders(src, signal)
   const parts: string[] = []
   const seen = new Set<string>()
   let url = chapterUrl
 
   for (let page = 0; url && page < MAX_CONTENT_PAGES; page++) {
+    throwIfAborted(signal)
     if (seen.has(url)) break
     seen.add(url)
 
-    const text = await fetchChapterText(url, src, headers)
+    const text = await fetchChapterText(url, src, headers, signal, fresh)
     let html = ''
     let next = ''
     const baseUrl = url
@@ -1506,5 +1685,23 @@ export async function content(src: BookSource, chapterUrl: string): Promise<stri
     url = next ? abs(next, baseUrl) : ''
   }
 
+  throwIfAborted(signal)
   return sanitize(paragraphs(purify(parts.join('\n'), rc.replaceRegex)))
+}
+
+export async function content(
+  src: BookSource,
+  chapterUrl: string,
+  opts?: BookFetchOptions,
+): Promise<string> {
+  const id = src.sourceId ?? src.bookSourceUrl
+  const cacheKey = `book:content:${id}:${hashText(chapterUrl)}`
+  if (opts?.fresh) cacheDelete(cacheKey)
+  return cached(
+    cacheKey,
+    TTL.content,
+    (signal) => contentRaw(src, chapterUrl, signal, !!opts?.fresh),
+    opts?.signal,
+    (html) => !!html && html.trim().length > 0,
+  )
 }

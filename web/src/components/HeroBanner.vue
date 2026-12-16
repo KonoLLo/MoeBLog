@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { prefs } from '@/lib/prefs'
+import { RequestScope } from '@/lib/abort'
 import { publicAssetUrl } from '@/lib/assets'
 import { waitForTavernPreload, whenPageLoaded } from '@/lib/postLoad'
 import {
@@ -113,14 +114,17 @@ const BIRDS = [
   { style: { top: '17%', width: '13px', animationDuration: '44s', animationDelay: '-29s' } },
 ]
 
+const coverScope = new RequestScope()
 async function loadCovers() {
+  const signal = coverScope.next()
   let urls: string[] = []
   try {
     const cfg = await loadSiteConfig()
+    if (signal.aborted) return
     if (typeof cfg.cover_urls === 'string') {
       urls = siteCoverUrls(cfg.cover_urls, 12).map(publicAssetUrl)
     } else {
-      const res = await fetch('/api/cover-list')
+      const res = await fetch('/api/cover-list', { signal })
       if (res.ok) {
         const data = await res.json()
         urls = (data.urls || []).slice(0, 12).map(publicAssetUrl)
@@ -129,7 +133,7 @@ async function loadCovers() {
   } catch {
     /* 没有配图就用默认渐变底 */
   }
-  if (unmounted) return
+  if (unmounted || signal.aborted) return
   covers.value = urls
   loaded.value = urls.map(() => false)
   cur.value = 0
@@ -173,6 +177,7 @@ watch(
 
 onBeforeUnmount(() => {
   unmounted = true
+  coverScope.abort()
   clearInterval(timer)
   stopWave()
   document.removeEventListener('visibilitychange', onVisibility)

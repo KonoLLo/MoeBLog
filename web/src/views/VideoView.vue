@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { api, del } from '@/lib/api'
+import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVideoPlayer'
@@ -62,6 +63,11 @@ interface AnimeItem {
 type Stage = 'home' | 'search' | 'browse' | 'play'
 
 const stage = ref<Stage>('home')
+const mountScope = new RequestScope()
+const mountSignal = mountScope.next()
+const browseScope = new RequestScope()
+const searchScope = new RequestScope()
+const detailScope = new RequestScope()
 const q = ref('')
 const loading = ref(true)
 const searching = ref(false)
@@ -183,22 +189,23 @@ const DOUBAN_SECTIONS = [
 
 const douban = ref<{ title: string; items: DoubanItem[] }[]>([])
 
-async function loadDouban() {
+async function loadDouban(signal?: AbortSignal) {
   try {
     const settled = await Promise.allSettled(
       DOUBAN_SECTIONS.map((s) =>
         api<{ list: DoubanItem[] }>(
           `/api/video/douban?type=${s.type}&tag=${encodeURIComponent(s.tag)}&limit=18`,
+          { signal },
         ),
       ),
     )
-
+    if (signal?.aborted) return
     douban.value = DOUBAN_SECTIONS.map((s, i) => ({
       title: s.title,
       items: settled[i].status === 'fulfilled' ? settled[i].value.list : [],
     })).filter((s) => s.items.length)
   } finally {
-    loading.value = false
+    if (!signal?.aborted) loading.value = false
   }
 }
 
@@ -208,26 +215,30 @@ function searchByName(name: string) {
   search()
 }
 
-async function loadHistory() {
+async function loadHistory(signal?: AbortSignal) {
   try {
-    const r = await api<{ items: ProgressItem[] }>('/api/video/progress?key=' + encodeURIComponent(userKey()))
-    history.value = r.items || []
+    const r = await api<{ items: ProgressItem[] }>('/api/video/progress?key=' + encodeURIComponent(userKey()), { signal })
+    if (!signal?.aborted) history.value = r.items || []
   } catch {
-    history.value = []
+    if (!signal?.aborted) history.value = []
   }
 }
 
-async function loadSites() {
+async function loadSites(signal?: AbortSignal) {
   try {
-    const r = await api<{ sites: { id: number; name: string }[] }>('/api/video/sites')
-    siteList.value = r.sites || []
+    const r = await api<{ sites: { id: number; name: string }[] }>('/api/video/sites', { signal })
+    if (!signal?.aborted) siteList.value = r.sites || []
   } catch {
-    siteList.value = []
+    if (!signal?.aborted) siteList.value = []
   }
 }
 
 /** 不搜索也能找片：按采集站翻最新列表，全部站聚合时每页 60 条 */
+let browseSeq = 0
+
 async function openBrowse(site: 'all' | number = 'all', page = 1) {
+  const seq = ++browseSeq
+  const signal = browseScope.next()
   stage.value = 'browse'
   browseSite.value = site
   browsePage.value = page
@@ -236,15 +247,18 @@ async function openBrowse(site: 'all' | number = 'all', page = 1) {
   if (page === 1) browseItems.value = []
   try {
     const qs = 'page=' + page + (site === 'all' ? '' : '&site=' + site)
-    const r = await api<{ items: VideoItem[]; hasNext: boolean }>('/api/video/browse?' + qs)
+    const r = await api<{ items: VideoItem[]; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
+    if (seq !== browseSeq || signal.aborted) return
     browseItems.value = r.items || []
     browseHasNext.value = !!r.hasNext
   } catch (e) {
+    if (isAbortError(e) || signal.aborted) return
+    if (seq !== browseSeq) return
     browseErr.value = e instanceof Error ? e.message : '加载失败'
     browseItems.value = []
     browseHasNext.value = false
   } finally {
-    browseLoading.value = false
+    if (seq === browseSeq && !signal.aborted) browseLoading.value = false
   }
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
@@ -265,9 +279,13 @@ function clearBrowseFilters() {
   browseYear.value = ''
 }
 
+let searchSeq = 0
+
 async function search() {
   const kw = q.value.trim()
-  if (!kw || searching.value) return
+  if (!kw) return
+  const seq = ++searchSeq
+  const signal = searchScope.next()
   searching.value = true
   stage.value = 'search'
   err.value = ''
@@ -275,27 +293,35 @@ async function search() {
   searchDone.value = 0
   searchTotal.value = 0
 
-  if (!siteList.value.length) await loadSites()
-  const ids = siteList.value.map((s) => s.id)
-  if (!ids.length) {
-    searching.value = false
-    err.value = '还没有启用任何采集站，去后台「视频源」里加几个'
-    return
-  }
-
   try {
-    await aggregateSearch(kw, ids, (merged, done, total) => {
-      results.value = merged
-      searchDone.value = done
-      searchTotal.value = total
-      // 第一批回来就撤骨架屏：剩下的源在下面那行进度里补
-      if (done >= 1) searching.value = false
-    })
+    if (!siteList.value.length) await loadSites(signal)
+    if (seq !== searchSeq || signal.aborted) return
+    const ids = siteList.value.map((s) => s.id)
+    if (!ids.length) {
+      err.value = '还没有启用任何采集站，去后台「视频源」里加几个'
+      return
+    }
+
+    await aggregateSearch(
+      kw,
+      ids,
+      (merged, done, total) => {
+        if (seq !== searchSeq || signal.aborted) return
+        results.value = merged
+        searchDone.value = done
+        searchTotal.value = total
+        // 第一批回来就撤骨架屏：剩下的源在下面那行进度里补
+        if (done >= 1) searching.value = false
+      },
+      signal,
+    )
+    if (seq !== searchSeq || signal.aborted) return
     if (!results.value.length) err.value = '没搜到，换个片名试试'
   } catch (e) {
-    err.value = e instanceof Error ? e.message : '搜索失败'
+    if (isAbortError(e) || signal.aborted) return
+    if (seq === searchSeq) err.value = e instanceof Error ? e.message : '搜索失败'
   } finally {
-    searching.value = false
+    if (seq === searchSeq) searching.value = false
   }
 }
 
@@ -337,10 +363,14 @@ watch(sideTab, () => (epsMenu.value = false))
  * 所以谁先回来谁先上屏，其余源在后台陆续补进播放源列表——先上屏的那个通常也就是
  * 响应最快的；只有在用户还没选集时遇到更快的，才换下来，避免打断已经在播的东西。
  */
+let detailSeq = 0
+
 async function openDetail(
   sources: { siteId: number; siteName: string; vodId: string }[],
   back: Stage = 'home',
 ) {
+  const seq = ++detailSeq
+  const signal = detailScope.next()
   stage.value = 'play'
   playBack.value = back === 'play' ? 'home' : back
   detail.value = null
@@ -363,7 +393,9 @@ async function openDetail(
       try {
         const r = await api<{ detail: VideoDetail }>(
           `/api/video/detail?site=${s.siteId}&id=${encodeURIComponent(s.vodId)}`,
+          { signal },
         )
+        if (seq !== detailSeq || signal.aborted) return
         if (!r.detail?.episodes?.length) return
 
         const item = { detail: r.detail, latency: Math.round(performance.now() - t0) }
@@ -378,11 +410,12 @@ async function openDetail(
         }
         syncAlternatives()
       } catch {
-        /* 单个源挂了不影响其余源继续补进来 */
+        /* 单个源挂了不影响其余源继续补进来；中止时也不回写 */
       }
     }),
   )
 
+  if (seq !== detailSeq || signal.aborted) return
   picking.value = false
   probing.value = false
   syncAlternatives()
@@ -460,6 +493,9 @@ async function clearHistory() {
 }
 
 function backHome() {
+  browseScope.abort()
+  searchScope.abort()
+  detailScope.abort()
   destroy()
   detail.value = null
   stage.value = 'home'
@@ -467,23 +503,26 @@ function backHome() {
 
 /** 从播放页返回：搜索来的回搜索页，浏览来的回浏览页，其余回首页 */
 function backFromPlay() {
+  detailScope.abort()
   destroy()
   detail.value = null
   stage.value = playBack.value === 'search' || playBack.value === 'browse' ? playBack.value : 'home'
 }
 
 /** 今日番剧时刻表。和视频分区各拉各的，不互相等 */
-async function loadAnime() {
+async function loadAnime(signal?: AbortSignal) {
   try {
     const src = localStorage.getItem('moehub_anime_src') || 'bangumi'
     const d = await api<{ days: { weekday: number; items: AnimeItem[] }[] }>(
       '/api/extra/schedule?source=' + src,
+      { signal },
     )
+    if (signal?.aborted) return
     const wd = ((new Date().getDay() + 6) % 7) + 1
     const today = (d.days || []).find((x) => x.weekday === wd)
     anime.value = today?.items ?? []
   } catch {
-    anime.value = []
+    if (!signal?.aborted) anime.value = []
   }
 }
 
@@ -492,10 +531,14 @@ async function loadAnime() {
  * 命中就进站内播放页。确实一部都没有才退回 Bangumi 条目页。
  */
 async function openAnime(it: AnimeItem) {
+  const signal = mountScope.signal
+  if (signal?.aborted) return
   toast('在采集站里找这部…', 'info')
   try {
-    if (!siteList.value.length) await loadSites()
-    const found = await aggregateSearch(it.title, siteList.value.map((s) => s.id))
+    if (!siteList.value.length) await loadSites(signal)
+    if (signal?.aborted) return
+    const found = await aggregateSearch(it.title, siteList.value.map((s) => s.id), undefined, signal)
+    if (signal?.aborted) return
     const want = bareName(it.title)
     // 采集站是模糊匹配，搜「一觉醒来…」能返回「美少女战士」。只认对得上的，
     // 宁可退回 Bangumi 也别把不相干的片子当这部播。
@@ -513,6 +556,7 @@ async function openAnime(it: AnimeItem) {
     }
     await openDetail(hit.sources)
   } catch (e) {
+    if (isAbortError(e) || signal?.aborted) return
     toast(e instanceof Error ? e.message : '找播放源失败', 'err')
   }
 }
@@ -533,7 +577,10 @@ watch(stage, (s) => {
   if (s !== 'play') {
     cinema.value = false
     immersive.value = false
+    detailScope.abort()
   }
+  if (s !== 'browse') browseScope.abort()
+  if (s !== 'search') searchScope.abort()
 })
 
 // 当前集自动滚进可视区域，长集数列表不用手动找
@@ -543,10 +590,10 @@ watch(epIndex, async () => {
 })
 
 onMounted(() => {
-  loadHistory()
-  loadSites()
-  loadAnime()
-  loadDouban()
+  loadHistory(mountSignal)
+  loadSites(mountSignal)
+  loadAnime(mountSignal)
+  loadDouban(mountSignal)
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
   const kw = new URLSearchParams(location.search).get('q')
   if (kw) {
@@ -555,7 +602,13 @@ onMounted(() => {
   }
 })
 
-onBeforeUnmount(() => (immersive.value = false))
+onBeforeUnmount(() => {
+  mountScope.abort()
+  browseScope.abort()
+  searchScope.abort()
+  detailScope.abort()
+  immersive.value = false
+})
 </script>
 
 <template>

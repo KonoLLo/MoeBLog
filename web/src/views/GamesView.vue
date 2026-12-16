@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search, X } from 'lucide-vue-next'
 import MediaCard from '@/components/MediaCard.vue'
 
@@ -22,17 +22,22 @@ const filtered = computed(() => {
   return kw ? games.value.filter((g) => g.name.toLowerCase().includes(kw)) : games.value
 })
 
+const bootCtrl = new AbortController()
+
 onMounted(async () => {
   try {
-    const res = await fetch('/play/games.json')
+    const res = await fetch('/play/games.json', { signal: bootCtrl.signal })
     const d = await res.json()
+    if (bootCtrl.signal.aborted) return
     games.value = Array.isArray(d) ? d : d.games || []
   } catch {
+    if (bootCtrl.signal.aborted) return
     games.value = []
   } finally {
-    loading.value = false
+    if (!bootCtrl.signal.aborted) loading.value = false
   }
 })
+onBeforeUnmount(() => bootCtrl.abort())
 </script>
 
 <template>

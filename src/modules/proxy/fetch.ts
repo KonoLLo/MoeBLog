@@ -198,6 +198,16 @@ function hasSensitiveHeaders(headers: Headers): boolean {
   return false
 }
 
+/** 源站返回的盾页/验证页/空页不是真正内容，不能写进共享缓存 */
+function looksLikeChallengeHtml(buf: ArrayBuffer, contentType: string): boolean {
+  if (!/text\/html/i.test(contentType)) return false
+  if (buf.byteLength < 128) return true
+  const head = new TextDecoder('utf-8').decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 24576)))
+  return /cf-browser-verification|cf-chl-|challenge-platform|__cf_chl|<title>\s*(?:Just a moment|Attention Required|请稍候|安全验证|Access denied)|Enable JavaScript and cookies to continue|Checking your browser before accessing/i.test(
+    head,
+  )
+}
+
 async function readLimitedText(req: Request, maxBytes: number): Promise<string | null> {
   const len = Number(req.headers.get('content-length') ?? '')
   if (Number.isFinite(len) && len > maxBytes) return null
@@ -343,6 +353,8 @@ export async function handleFetch(c: Context<Env>) {
   }
 
   const method: 'GET' | 'POST' = c.req.method === 'POST' ? 'POST' : 'GET'
+  // 客户端发现内容异常（如空分区）重试时带这个头，绕过边缘缓存的读和写
+  const noCache = (c.req.header('x-moe-nocache') || '') === '1'
 
   const baseHeaders = new Headers()
   baseHeaders.set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36')
@@ -443,7 +455,7 @@ export async function handleFetch(c: Context<Env>) {
   while (true) {
     // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
     // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
-    cache = method === 'GET' && !hasSensitiveHeaders(prepared.headers) ? edgeCache() : null
+    cache = method === 'GET' && !noCache && !hasSensitiveHeaders(prepared.headers) ? edgeCache() : null
     cacheReq = cache ? cacheKeyFor(prepared.initial.toString(), parsed.referer) : null
     if (cache && cacheReq) {
       try {
@@ -555,7 +567,7 @@ export async function handleFetch(c: Context<Env>) {
         }
       }
       if (buf) {
-        if (buf.byteLength <= MAX_CACHE_BYTES) {
+        if (buf.byteLength <= MAX_CACHE_BYTES && !looksLikeChallengeHtml(buf, ct)) {
           const storeHeaders = new Headers()
           storeHeaders.set('Content-Type', ct || 'text/html; charset=utf-8')
           storeHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)

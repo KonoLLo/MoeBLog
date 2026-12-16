@@ -16,6 +16,8 @@ import {
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
+import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
+import { cached, TTL } from '@/lib/sessionCache'
 import { callSource, imagePipeline, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
@@ -48,6 +50,16 @@ const PREF_KEY = 'moehub_comic_prefs'
 
 type Stage = 'home' | 'browse' | 'section' | 'detail' | 'reader' | 'results'
 const stage = ref<Stage>('home')
+
+const bootScope = new RequestScope()
+const homeScope = new RequestScope()
+const catsScope = new RequestScope()
+const sectionScope = new RequestScope()
+const categoryScope = new RequestScope()
+const searchScope = new RequestScope()
+const detailScope = new RequestScope()
+const readerScope = new RequestScope()
+const prefetchScope = new RequestScope()
 
 const sources = ref<LoadedSource[]>([])
 /** 空字符串表示不限定书源，全部一起搜 */
@@ -186,8 +198,6 @@ const loadingCat = ref(false)
 const catPage = ref(1)
 const catMaxPage = ref(0)
 const catHasNext = ref(false)
-/** 上一页的首本 id，用来识别源站翻页后还是同一批内容 */
-const prevCatFirst = ref('')
 const searchPage = ref(1)
 const searchMaxPage = ref(0)
 const searchHasNext = ref(false)
@@ -201,11 +211,18 @@ const searchHasNext = ref(false)
  * 所以改成按标题认：人气类进第一行，更新类进第二行，认不出来就顺位取下一个
  * 可用分区。
  */
-async function pickRowJobs(catsReady?: Promise<void>): Promise<{ upd: RowJob[]; hot: RowJob[] }> {
+async function pickRowJobs(
+  catsReady?: Promise<void>,
+  signal?: AbortSignal,
+): Promise<{ upd: RowJob[]; hot: RowJob[] }> {
+  throwIfAborted(signal)
   // 选了具体源就只看那个源，选「全部书源」才并发拉前 8 个
   const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value.slice(0, 8)
-  const pages = await Promise.allSettled(targets.map((s) => callSource<ExplorePage[]>(s.key, '__explorePages', [])))
+  const pages = await Promise.allSettled(
+    targets.map((s) => callSource<ExplorePage[]>(s.key, '__explorePages', [], undefined, signal)),
+  )
   if (catsReady) await catsReady
+  throwIfAborted(signal)
 
   const upd: RowJob[] = []
   const hot: RowJob[] = []
@@ -229,12 +246,13 @@ async function pickRowJobs(catsReady?: Promise<void>): Promise<{ upd: RowJob[]; 
 }
 
 /** 某一行各源的第 N 页聚合起来；maxPage 取各源里最大的，anyMore 表示还有源能往后翻 */
-async function fetchRow(jobs: RowJob[], page: number) {
+async function fetchRow(jobs: RowJob[], page: number, signal?: AbortSignal) {
   const items: (Comic & { sourceKey: string })[] = []
   let maxPage = 0
   let anyMore = false
 
   for (let i = 0; i < jobs.length; i += 6) {
+    throwIfAborted(signal)
     const batch = jobs.slice(i, i + 6)
     const settled = await Promise.allSettled(
       batch.map((j) =>
@@ -246,9 +264,12 @@ async function fetchRow(jobs: RowJob[], page: number) {
           j.src.key,
           j.cat ? '__categoryComics' : '__loadExplore',
           j.cat ? [j.cat.category, j.cat.param, page] : [j.index, page],
+          undefined,
+          signal,
         ),
       ),
     )
+    throwIfAborted(signal)
     settled.forEach((r, k) => {
       if (r.status !== 'fulfilled') return
       // page 类型直接给 comics；multiPartPage 类型是 parts，每部分各有标题和一批漫画
@@ -266,34 +287,42 @@ async function fetchRow(jobs: RowJob[], page: number) {
   return { items, maxPage, anyMore }
 }
 
+let homeSeq = 0
+
 async function loadHome(catsReady?: Promise<void>) {
-  if (!sources.value.length || loadingHome.value) return
+  if (!sources.value.length) return
+  const seq = ++homeSeq
+  const signal = homeScope.next()
   loadingHome.value = true
   try {
-    const { upd, hot } = await pickRowJobs(catsReady)
+    const { upd, hot } = await pickRowJobs(catsReady, signal)
+    throwIfAborted(signal)
     // 两行并行拉，行内再分批；串行两轮首屏要多等十几秒
     const rows = await Promise.all([
       hot.length
-        ? fetchRow(hot, 1).then(({ items }) =>
+        ? fetchRow(hot, 1, signal).then(({ items }) =>
             items.length
               ? { key: 'slot-0', slot: 0, title: ROW_TITLES[0], items: items.slice(0, ROW_SIZE), jobs: hot }
               : null,
           )
         : Promise.resolve(null),
       upd.length
-        ? fetchRow(upd, 1).then(({ items }) =>
+        ? fetchRow(upd, 1, signal).then(({ items }) =>
             items.length
               ? { key: 'slot-1', slot: 1, title: ROW_TITLES[1], items: items.slice(0, ROW_SIZE), jobs: upd }
               : null,
           )
         : Promise.resolve(null),
     ])
+    if (seq !== homeSeq || signal.aborted) return
     sections.value = rows.filter((r): r is SectionRow => r !== null)
+  } catch (e) {
+    if (isAbortError(e) || signal.aborted) return
+    if (seq === homeSeq) sections.value = []
   } finally {
-    loadingHome.value = false
+    if (seq === homeSeq && !signal.aborted) loadingHome.value = false
   }
 }
-
 /* ---------- 分区页：点「查看全部」进来，网格 + 翻页 ---------- */
 
 const sectionView = ref<{ slot: number; title: string } | null>(null)
@@ -328,8 +357,11 @@ const sectionEmpty = computed(() => {
 /** 详情是从分区页/结果页进来的，返回时回原列表 */
 const fromStage = ref<Stage>('home')
 
+let sectionSeq = 0
+
 async function openSection(row: SectionRow, page = 1) {
-  if (loadingSection.value) return
+  const seq = ++sectionSeq
+  const signal = sectionScope.next()
   if (page === 1) {
     stage.value = 'section'
     fromStage.value = 'home'
@@ -341,7 +373,8 @@ async function openSection(row: SectionRow, page = 1) {
   }
   loadingSection.value = true
   try {
-    const { items, maxPage, anyMore } = await fetchRow(sectionJobs.value, page)
+    const { items, maxPage, anyMore } = await fetchRow(sectionJobs.value, page, signal)
+    if (seq !== sectionSeq || signal.aborted) return
     const firstId = String(items[0]?.id ?? '')
     const repeated = page > 1 && firstId !== '' && firstId === prevSectionFirst.value
     prevSectionFirst.value = firstId
@@ -351,9 +384,10 @@ async function openSection(row: SectionRow, page = 1) {
     sectionMaxPage.value = maxPage
     sectionHasNext.value = items.length > 0 && page < 50 && anyMore && !repeated
   } catch (e) {
-    toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
+    if (isAbortError(e) || signal.aborted) return
+    if (seq === sectionSeq) toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
   } finally {
-    loadingSection.value = false
+    if (seq === sectionSeq && !signal.aborted) loadingSection.value = false
   }
 }
 
@@ -368,8 +402,12 @@ function gotoSectionPage(page: number) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+let catsSeq = 0
+
 /** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
 async function loadCategories() {
+  const seq = ++catsSeq
+  const signal = catsScope.next()
   catParts.value = []
   catItems.value = []
   curCat.value = null
@@ -380,63 +418,182 @@ async function loadCategories() {
   if (!sources.value.length) return
 
   const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
-  const settled = await Promise.allSettled(
-    targets.map((s) => callSource<{ parts?: CategoryPart[] }>(s.key, '__categoryParts', [])),
-  )
+  const queryParts = async (s: LoadedSource): Promise<CategoryPart[]> => {
+    try {
+      const r = await callSource<{ parts?: CategoryPart[] }>(s.key, '__categoryParts', [], undefined, signal)
+      return r?.parts ?? []
+    } catch (e) {
+      if (isAbortError(e) || signal.aborted) throw e
+      return []
+    }
+  }
+  const settled = await Promise.allSettled(targets.map(queryParts))
+  if (seq !== catsSeq || signal.aborted) return
   for (let i = 0; i < settled.length; i++) {
     const r = settled[i]
-    if (r.status === 'fulfilled' && r.value?.parts?.length) {
+    if (r.status === 'fulfilled' && r.value?.length) {
       catSource.value = targets[i]
-      catParts.value = r.value.parts
+      catParts.value = r.value
+      return
+    }
+  }
+
+  // 只配了 explore、没有分类树的源（松子漫画）：用 explore 分区拼出「浏览全部」的入口
+  const queryExplore = async (s: LoadedSource): Promise<CategoryPart[]> => {
+    try {
+      const list = await callSource<ExplorePage[]>(s.key, '__explorePages', [], undefined, signal)
+      const items: CategoryItem[] = (list ?? []).map((x) => ({
+        label: x.title || '全部漫画',
+        category: '__explore',
+        param: String(x.index),
+      }))
+      return items.length ? [{ name: '探索', items }] : []
+    } catch (e) {
+      if (isAbortError(e) || signal.aborted) throw e
+      return []
+    }
+  }
+  const settledExplore = await Promise.allSettled(targets.map(queryExplore))
+  if (seq !== catsSeq || signal.aborted) return
+  for (let i = 0; i < settledExplore.length; i++) {
+    const r = settledExplore[i]
+    if (r.status === 'fulfilled' && r.value?.length) {
+      catSource.value = targets[i]
+      catParts.value = r.value
       return
     }
   }
 }
 
-async function loadCategory(item: CategoryItem, page = 1) {
+const BROWSE_PAGE_SIZE = 12
+const MAX_CAT_SOURCE_PAGES = 50
+
+let catAccum: (Comic & { sourceKey: string })[] = []
+let catSeen = new Set<string>()
+let catNextSourcePage = 1
+let catSourceDone = false
+let catPoolItem: CategoryItem | null = null
+let catPoolSource: LoadedSource | null = null
+let catSeq = 0
+
+function resetCatPool() {
+  catAccum = []
+  catSeen = new Set<string>()
+  catNextSourcePage = 1
+  catSourceDone = false
+  catPoolItem = null
+  catPoolSource = null
+}
+
+function catItemKey(item: CategoryItem): string {
+  return `${item.category}|${item.param ?? ''}`
+}
+
+async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean }) {
   const src = catSource.value
-  if (!src || loadingCat.value) return
+  if (!src) return
+  const seq = ++catSeq
+  const signal = categoryScope.next()
+  const keepPool =
+    !!opts?.keepPool &&
+    !!catPoolSource &&
+    !!catPoolItem &&
+    catPoolSource.key === src.key &&
+    catItemKey(catPoolItem) === catItemKey(item)
   curCat.value = item
-  if (page === 1) {
+  const reset = !keepPool && page === 1
+  if (reset) {
     stage.value = 'browse'
     catItems.value = []
-    prevCatFirst.value = ''
+    resetCatPool()
     window.scrollTo({ top: 0, behavior: 'smooth' })
+  } else if (!keepPool) {
+    resetCatPool()
   }
   loadingCat.value = true
+  const need = page * BROWSE_PAGE_SIZE
+  const start = (page - 1) * BROWSE_PAGE_SIZE
   try {
-    const r = await callSource<{ comics?: Comic[]; maxPage?: number | null }>(src.key, '__categoryComics', [
-      item.category,
-      item.param,
-      page,
-    ])
-    const list = (r?.comics ?? []).filter((c) => c.id)
-    catItems.value = list.map((c) => ({ ...c, sourceKey: src.key }))
+    const runPage = (sourcePage: number, fresh: boolean) => {
+      if (item.category === '__explore') {
+        return callSource<{ comics?: Comic[]; parts?: { comics?: Comic[] }[]; maxPage?: number | null }>(
+          src.key,
+          '__loadExplore',
+          [Number(item.param), sourcePage],
+          undefined,
+          signal,
+          fresh ? { fresh: true } : undefined,
+        )
+      }
+      return callSource<{ comics?: Comic[]; maxPage?: number | null }>(
+        src.key,
+        '__categoryComics',
+        [item.category, item.param, sourcePage],
+        undefined,
+        signal,
+        fresh ? { fresh: true } : undefined,
+      )
+    }
+    while (catAccum.length < need && !catSourceDone && catNextSourcePage <= MAX_CAT_SOURCE_PAGES) {
+      throwIfAborted(signal)
+      const sourcePage = catNextSourcePage
+      let r = await runPage(sourcePage, false)
+      if (seq !== catSeq || signal.aborted) return
+      const extract = (res: { comics?: Comic[]; parts?: { comics?: Comic[] }[] } | null) =>
+        (res?.comics ?? (res?.parts ?? []).flatMap((x) => x.comics ?? [])).filter((c) => c.id)
+      let list = extract(r)
+      if (!list.length && sourcePage === 1 && !signal.aborted) {
+        r = await runPage(sourcePage, true)
+        if (seq !== catSeq || signal.aborted) return
+        list = extract(r)
+      }
+      if (!list.length) {
+        catSourceDone = true
+        break
+      }
+      let added = 0
+      for (const c of list) {
+        if (catSeen.has(c.id)) continue
+        catSeen.add(c.id)
+        catAccum.push({ ...c, sourceKey: src.key })
+        added += 1
+      }
+      catNextSourcePage += 1
+      const mp = r?.maxPage
+      if (typeof mp === 'number' && mp > 0 && sourcePage >= mp) catSourceDone = true
+      if (!added) {
+        catSourceDone = true
+        break
+      }
+    }
+    if (seq !== catSeq || signal.aborted) return
+    if (catNextSourcePage > MAX_CAT_SOURCE_PAGES) catSourceDone = true
+    catPoolItem = item
+    catPoolSource = src
+    const slice = catAccum.slice(start, start + BROWSE_PAGE_SIZE)
+    if (!slice.length && page > 1) {
+      catHasNext.value = false
+      catPage.value = page - 1
+      return
+    }
+    catItems.value = slice
     catPage.value = page
-
-    // 源站给的总页数不统一：给数字就是最后一页，给 null 表示后面还有。
-    // 有的榜单只有一页内容，翻页后给的还是同一批，这种情况别让人一直翻。
-    const mp = r?.maxPage
-    const firstId = String(list[0]?.id ?? '')
-    const repeated = page > 1 && firstId !== '' && firstId === prevCatFirst.value
-    prevCatFirst.value = firstId
-
-    catMaxPage.value = typeof mp === 'number' && mp > 0 ? mp : 0
-    catHasNext.value = list.length > 0 && page < 50 && !repeated && (mp == null || page < mp)
+    catMaxPage.value = 0
+    catHasNext.value = catAccum.length > start + BROWSE_PAGE_SIZE || !catSourceDone
   } catch (e) {
-    toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
+    if (isAbortError(e) || signal.aborted) return
+    if (seq === catSeq) toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
   } finally {
-    loadingCat.value = false
+    if (seq === catSeq && !signal.aborted) loadingCat.value = false
   }
 }
 
 /** 翻页后回到顶部，不然人还停在上一页的位置 */
 function gotoCatPage(page: number) {
   if (!curCat.value) return
-  loadCategory(curCat.value, page)
+  void loadCategory(curCat.value, page, { keepPool: true })
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
-
 /* ---------- 浏览页：完整分类筛选 + 网格 ---------- */
 
 const browseSort = ref<'default' | 'name'>('default')
@@ -492,6 +649,12 @@ function sourceName(key: string) {
 
 /** 清除搜索筛选，回到原来的首页内容 */
 function clearResults() {
+  searchScope.abort()
+  searchSeq += 1
+  searching.value = false
+  categoryScope.abort()
+  catSeq += 1
+  loadingCat.value = false
   stage.value = 'home'
   q.value = ''
   results.value = []
@@ -503,19 +666,35 @@ function clearResults() {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+function loadSourceRows(signal?: AbortSignal) {
+  return cached<SourceRow[]>(
+    'comic:sources:v2',
+    TTL.sources,
+    async (runSignal) => {
+      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=2', { signal: runSignal })
+      return d.sources || []
+    },
+    signal,
+    (rows) => rows.length > 0,
+  )
+}
+
 async function boot() {
   booting.value = true
   err.value = ''
+  const signal = bootScope.next()
   try {
-    const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=2')
-    const rows = d.sources || []
+    const rows = await loadSourceRows(signal)
+    if (signal.aborted) return
     if (!rows.length) {
       err.value = '还没有添加漫画源。在后台「漫画源」里导入 Venera 的 .js 书源文件。'
       return
     }
     const res = await loadSources(
       rows.map((s) => ({ key: s.source_key, script: s.script, hasToken: !!s.has_token })),
+      signal,
     )
+    if (signal.aborted) return
     sources.value = res.loaded || []
     if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
     /**
@@ -526,16 +705,17 @@ async function boot() {
       sources.value.map(async (s) => {
         thumbWorker[s.key] = false
         try {
-          thumbWorker[s.key] = (await imagePipeline(s.key)).thumb
+          thumbWorker[s.key] = (await imagePipeline(s.key, signal)).thumb
         } catch {
           /* 保持直连 */
         }
       }),
     )
   } catch (e) {
+    if (isAbortError(e) || signal.aborted) return
     err.value = e instanceof Error ? e.message : '书源加载失败'
   } finally {
-    booting.value = false
+    if (!signal.aborted) booting.value = false
   }
 }
 
@@ -544,9 +724,13 @@ async function boot() {
  * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
  * 翻页时每个源各取自己的第 N 页。
  */
+let searchSeq = 0
+
 async function search(page = 1) {
   const kw = q.value.trim()
-  if (!kw || searching.value || !sources.value.length) return
+  if (!kw || !sources.value.length) return
+  const seq = ++searchSeq
+  const signal = searchScope.next()
   searching.value = true
   if (page === 1) {
     resultSrcFilter.value = ''
@@ -559,39 +743,47 @@ async function search(page = 1) {
   const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
 
   type SearchOut = { comics?: Comic[]; maxPage?: number | null }
-  const settled: PromiseSettledResult<SearchOut>[] = []
-  for (let i = 0; i < targets.length; i += 6) {
-    const batch = targets.slice(i, i + 6)
-    settled.push(...(await Promise.allSettled(batch.map((s) => callSource<SearchOut>(s.key, 'search', [kw, [], page])))))
+  try {
+    const settled: PromiseSettledResult<SearchOut>[] = []
+    for (let i = 0; i < targets.length; i += 6) {
+      if (signal.aborted) return
+      const batch = targets.slice(i, i + 6)
+      settled.push(
+        ...(await Promise.allSettled(
+          batch.map((s) => callSource<SearchOut>(s.key, 'search', [kw, [], page], undefined, signal)),
+        )),
+      )
+    }
+    if (seq !== searchSeq || signal.aborted) return
+
+    const list: (Comic & { sourceKey: string })[] = []
+    let maxPage = 0
+    let anyMore = false
+    settled.forEach((r, i) => {
+      if (r.status !== 'fulfilled') return
+      const got = (r.value?.comics ?? []).filter((c) => c.id)
+      for (const c of got) list.push({ ...c, sourceKey: targets[i].key })
+
+      // 每个源的总页数不一样，取最大的那个给页码导航
+      const mp = r.value?.maxPage
+      if (typeof mp === 'number' && mp > maxPage) maxPage = mp
+      if (got.length && (mp == null || page < mp)) anyMore = true
+    })
+
+    // 翻过头了：结果留着，只是不再给下一页
+    if (!list.length && page > 1) {
+      searchHasNext.value = false
+      return
+    }
+
+    results.value = list
+    searchPage.value = page
+    searchMaxPage.value = maxPage
+    searchHasNext.value = page < 50 && anyMore
+    err.value = list.length ? '' : '这些书源都没搜到相关内容'
+  } finally {
+    if (seq === searchSeq) searching.value = false
   }
-
-  const list: (Comic & { sourceKey: string })[] = []
-  let maxPage = 0
-  let anyMore = false
-  settled.forEach((r, i) => {
-    if (r.status !== 'fulfilled') return
-    const got = (r.value?.comics ?? []).filter((c) => c.id)
-    for (const c of got) list.push({ ...c, sourceKey: targets[i].key })
-
-    // 每个源的总页数不一样，取最大的那个给页码导航
-    const mp = r.value?.maxPage
-    if (typeof mp === 'number' && mp > maxPage) maxPage = mp
-    if (got.length && (mp == null || page < mp)) anyMore = true
-  })
-
-  // 翻过头了：结果留着，只是不再给下一页
-  if (!list.length && page > 1) {
-    searchHasNext.value = false
-    searching.value = false
-    return
-  }
-
-  results.value = list
-  searchPage.value = page
-  searchMaxPage.value = maxPage
-  searchHasNext.value = page < 50 && anyMore
-  err.value = list.length ? '' : '这些书源都没搜到相关内容'
-  searching.value = false
 }
 
 function gotoSearchPage(page: number) {
@@ -599,11 +791,14 @@ function gotoSearchPage(page: number) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-const openPending = new Map<string, Promise<{ detail: Comic; episodes: Chapter[] }>>()
 let openToken = 0
 
 async function openComic(sourceKey: string, comicId: string) {
   // 从分区页/结果页/浏览页点进来的，返回时还回原列表，不把人丢回首页
+  const token = ++openToken
+  const signal = detailScope.next()
+  readerScope.abort()
+  prefetchScope.abort()
   fromStage.value =
     stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
   stage.value = 'detail'
@@ -611,52 +806,54 @@ async function openComic(sourceKey: string, comicId: string) {
   episodes.value = []
   err.value = ''
   curComic.value = { sourceKey, comicId }
-  const token = ++openToken
-  const key = `${sourceKey}|${comicId}`
-  let pending = openPending.get(key)
-  if (!pending) {
-    pending = Promise.all([
-      callSource<Comic>(sourceKey, 'loadComicDetails', [comicId]),
-      callSource<{ episodes: Chapter[] }>(sourceKey, 'loadEpisodes', [comicId]),
-    ])
-      .then(([d, eps]) => ({ detail: d, episodes: eps?.episodes ?? [] }))
-      .finally(() => {
-        if (openPending.get(key) === pending) openPending.delete(key)
-      })
-    openPending.set(key, pending)
-  }
   try {
-    const res = await pending
+    const [d, eps] = await Promise.all([
+      callSource<Comic>(sourceKey, 'loadComicDetails', [comicId], undefined, signal),
+      callSource<{ episodes: Chapter[] }>(sourceKey, 'loadEpisodes', [comicId], undefined, signal),
+    ])
     if (
       token !== openToken ||
+      signal.aborted ||
       curComic.value?.sourceKey !== sourceKey ||
       curComic.value?.comicId !== comicId
     )
       return
-    detail.value = res.detail
-    episodes.value = res.episodes
+    detail.value = d
+    episodes.value = eps?.episodes ?? []
   } catch (e) {
-    if (token !== openToken) return
+    if (isAbortError(e) || signal.aborted || token !== openToken) return
     err.value = e instanceof Error ? e.message : '加载详情失败'
   }
 }
 
+let readerSeq = 0
+
 async function openReader(ep: Chapter) {
   const ctx = curComic.value
-  if (!ctx || loadingEp.value) return
+  if (!ctx) return
+  const seq = ++readerSeq
+  const signal = readerScope.next()
+  prefetchScope.next()
   loadingEp.value = true
   stage.value = 'reader'
   images.value = []
   curEp.value = ep
   setOpen.value = false
+  err.value = ''
   try {
-    const r = await callSource<{ images: string[] }>(ctx.sourceKey, 'loadImages', [
-      ctx.comicId,
-      ep.id ?? ep.url ?? ep.title,
-    ])
+    const r = await callSource<{ images: string[] }>(
+      ctx.sourceKey,
+      'loadImages',
+      [ctx.comicId, ep.id ?? ep.url ?? ep.title],
+      undefined,
+      signal,
+    )
+    if (seq !== readerSeq || signal.aborted) return
     images.value = r?.images ?? []
     // 有的源图是加密的或要重组（onImageLoad），那种必须走 Worker 管线，不能直接 <img src>
-    imageWorker.value = await imagePipelineFor(ctx.sourceKey)
+    const pipelineReady = await imagePipelineFor(ctx.sourceKey, signal)
+    if (seq !== readerSeq || signal.aborted) return
+    imageWorker.value = pipelineReady
     saveProgress(ctx.comicId, {
       title: detail.value?.title || ctx.comicId,
       sourceKey: ctx.sourceKey,
@@ -665,25 +862,20 @@ async function openReader(ep: Chapter) {
     })
     prefetchNextEp(ep)
   } catch (e) {
-    err.value = e instanceof Error ? e.message : '加载图片失败'
+    if (isAbortError(e) || signal.aborted || seq !== readerSeq) return
+    if (seq === readerSeq) err.value = e instanceof Error ? e.message : '加载图片失败'
   } finally {
-    loadingEp.value = false
+    if (seq === readerSeq && !signal.aborted) loadingEp.value = false
   }
 }
 
 /**
  * 每个源的图片管线要不要走 Worker，整场阅读都不会变。
- * 原来每开一话都问一次，白白多一趟 Worker 往返。
+ * comicWorker 里有按源的会话缓存，这里不再额外缓存 Promise，免得中止时把失败态留住。
  */
-const pipelineMemo = new Map<string, Promise<boolean>>()
-
-function imagePipelineFor(sourceKey: string) {
-  let p = pipelineMemo.get(sourceKey + ':image')
-  if (!p) {
-    p = imagePipeline(sourceKey).then((r) => r.image)
-    pipelineMemo.set(sourceKey + ':image', p)
-  }
-  return p
+async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
+  const r = await imagePipeline(sourceKey, signal)
+  return r.image
 }
 
 /**
@@ -696,15 +888,35 @@ function prefetchNextEp(ep: Chapter) {
   if (!ctx) return
   const next = episodes.value[episodes.value.indexOf(ep) + 1]
   if (!next) return
-  callSource<{ images: string[] }>(ctx.sourceKey, 'loadImages', [
-    ctx.comicId,
-    next.id ?? next.url ?? next.title,
-  ]).catch(() => {
+  const signal = prefetchScope.next()
+  callSource<{ images: string[] }>(
+    ctx.sourceKey,
+    'loadImages',
+    [ctx.comicId, next.id ?? next.url ?? next.title],
+    undefined,
+    signal,
+  ).catch(() => {
     /* 预取失败不算事，真点开时再走正常报错 */
   })
 }
 
+function stopContentRequests() {
+  sectionScope.abort()
+  categoryScope.abort()
+  detailScope.abort()
+  readerScope.abort()
+  prefetchScope.abort()
+  sectionSeq += 1
+  catSeq += 1
+  openToken += 1
+  readerSeq += 1
+  loadingSection.value = false
+  loadingCat.value = false
+  loadingEp.value = false
+}
+
 function backHome() {
+  stopContentRequests()
   stage.value = fromStage.value
   fromStage.value = 'home'
   detail.value = null
@@ -714,13 +926,27 @@ function backHome() {
 }
 
 // 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
-watch(stage, (s) => (immersive.value = s === 'reader'))
+watch(stage, (s) => {
+  immersive.value = s === 'reader'
+  if (s !== 'reader') {
+    readerScope.abort()
+    prefetchScope.abort()
+  }
+})
 onBeforeUnmount(() => {
+  bootScope.abort()
+  homeScope.abort()
+  catsScope.abort()
+  sectionScope.abort()
+  categoryScope.abort()
+  searchScope.abort()
+  detailScope.abort()
+  readerScope.abort()
+  prefetchScope.abort()
   immersive.value = false
   removeEventListener('scroll', onScroll)
   removeEventListener('keydown', onKey)
 })
-
 /** 上下话按目录位置走；curEp 就是 episodes 里的那个对象 */
 const epIndex = computed(() => (curEp.value ? episodes.value.indexOf(curEp.value) : -1))
 
@@ -732,9 +958,14 @@ function stepEpisode(delta: number) {
 }
 
 function backDetail() {
+  readerScope.abort()
+  prefetchScope.abort()
+  readerSeq += 1
+  loadingEp.value = false
   stage.value = 'detail'
   images.value = []
   setOpen.value = false
+  err.value = ''
 }
 
 /** 详情页的「继续阅读」：按阅读记录里的章节名找回那一话 */
@@ -805,14 +1036,31 @@ function scrollTop() {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-// 换源后首页分区和分类都跟着换
+// 换源后首页分区和分类都跟着换；旧源的在途请求一并中止
+let reloadSeq = 0
+
 async function reloadHome() {
+  const seq = ++reloadSeq
+  homeScope.abort()
+  catsScope.abort()
+  sectionScope.abort()
+  categoryScope.abort()
+  searchScope.abort()
+  sectionSeq += 1
+  catSeq += 1
+  searchSeq += 1
+  loadingSection.value = false
+  loadingCat.value = false
+  searching.value = false
   sections.value = []
   const cats = loadCategories()
-  await Promise.all([cats, loadHome(cats)])
+  await Promise.allSettled([cats, loadHome(cats)])
+  if (seq !== reloadSeq) return
 }
 
-watch(srcKey, reloadHome)
+watch(srcKey, () => {
+  void reloadHome()
+})
 
 onMounted(async () => {
   loadPrefs()
@@ -820,6 +1068,7 @@ onMounted(async () => {
   addEventListener('scroll', onScroll, { passive: true })
   addEventListener('keydown', onKey)
   await boot()
+  if (bootScope.signal?.aborted) return
   await reloadHome()
 })
 </script>

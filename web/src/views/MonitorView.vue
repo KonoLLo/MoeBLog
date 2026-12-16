@@ -11,6 +11,7 @@ import {
   Server,
 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
+import { RequestScope } from '@/lib/abort'
 import { fmtAgo, fmtSize } from '@/lib/format'
 import Sparkline from '@/components/Sparkline.vue'
 
@@ -113,9 +114,14 @@ const latestText = computed(() => {
 
 const agoText = (ts: number | null) => (ts ? `上报 ${fmtAgo(ts)}` : '从未上报')
 
+const nodesScope = new RequestScope()
+const recordsScope = new RequestScope()
+
 async function loadNodes() {
+  const signal = nodesScope.next()
   try {
-    const d = await api<{ nodes: Node[] }>('/api/monitor/nodes')
+    const d = await api<{ nodes: Node[] }>('/api/monitor/nodes', { signal })
+    if (signal.aborted) return
     nodes.value = d.nodes
     now.value = Math.floor(Date.now() / 1000)
     err.value = ''
@@ -123,23 +129,25 @@ async function loadNodes() {
       active.value = d.nodes.find((n) => n.id === active.value!.id) ?? null
     }
   } catch (e) {
+    if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '读取失败'
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
 async function loadRecords() {
   const n = active.value
   if (!n) return
+  const signal = recordsScope.next()
   loadingRec.value = true
   try {
-    const d = await api<{ records: Rec[] }>(`/api/monitor/records?id=${n.id}&hours=${hours.value}`)
-    records.value = d.records
+    const d = await api<{ records: Rec[] }>(`/api/monitor/records?id=${n.id}&hours=${hours.value}`, { signal })
+    if (!signal.aborted) records.value = d.records
   } catch {
-    records.value = []
+    if (!signal.aborted) records.value = []
   } finally {
-    loadingRec.value = false
+    if (!signal.aborted) loadingRec.value = false
   }
 }
 
@@ -154,7 +162,11 @@ onMounted(() => {
   timer = window.setInterval(loadNodes, 30_000)
 })
 
-onBeforeUnmount(() => clearInterval(timer))
+onBeforeUnmount(() => {
+  clearInterval(timer)
+  nodesScope.abort()
+  recordsScope.abort()
+})
 </script>
 
 <template>

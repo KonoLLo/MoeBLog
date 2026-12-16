@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Calendar, ChevronRight, Eye, List, Loader2, MessageSquare, Send, Sparkles, X } from 'lucide-vue-next'
 import { api, post as postJson } from '@/lib/api'
+import { RequestScope } from '@/lib/abort'
 import { render, toc } from '@/lib/markdown'
 import { fmtDate, fmtAgo } from '@/lib/format'
 import { toast } from '@/lib/toast'
@@ -58,7 +59,11 @@ const outline = computed(() => toc(article.value?.content))
 /** 目录只在标题数量足够时才出现 */
 const showToc = computed(() => outline.value.length > 1)
 
+const postScope = new RequestScope()
+const commentsScope = new RequestScope()
+
 async function loadPost() {
+  const signal = postScope.next()
   if (!slug.value) {
     err.value = '缺少文章标识'
     loading.value = false
@@ -68,17 +73,20 @@ async function loadPost() {
   err.value = ''
   tocOpen.value = false
   try {
-    const r = await api<{ post: Post }>('/api/blog/posts/' + encodeURIComponent(slug.value))
+    const r = await api<{ post: Post }>('/api/blog/posts/' + encodeURIComponent(slug.value), { signal })
+    if (signal.aborted) return
     article.value = r.post
   } catch (e) {
+    if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '加载失败'
     article.value = null
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 
   // 必须等骨架屏撤掉、正文渲染出来之后才能注入
   await nextTick()
+  if (signal.aborted) return
   mountCodeBlocks()
 }
 
@@ -122,16 +130,17 @@ function mountCodeBlocks() {
 }
 
 async function loadComments() {
+  const signal = commentsScope.next()
   if (!slug.value) return
   if (!commentsEnabled.value) {
     comments.value = []
     return
   }
   try {
-    const r = await api<{ comments: Comment[] }>(`/api/blog/posts/${encodeURIComponent(slug.value)}/comments`)
-    comments.value = r.comments
+    const r = await api<{ comments: Comment[] }>(`/api/blog/posts/${encodeURIComponent(slug.value)}/comments`, { signal })
+    if (!signal.aborted) comments.value = r.comments
   } catch {
-    comments.value = []
+    if (!signal.aborted) comments.value = []
   }
 }
 
@@ -189,7 +198,11 @@ watch(
 )
 
 onMounted(() => addEventListener('scroll', onScroll, { passive: true }))
-onBeforeUnmount(() => removeEventListener('scroll', onScroll))
+onBeforeUnmount(() => {
+  removeEventListener('scroll', onScroll)
+  postScope.abort()
+  commentsScope.abort()
+})
 </script>
 
 <template>

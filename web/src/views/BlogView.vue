@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { RequestScope } from '@/lib/abort'
 import { Calendar, Eye, Hash, LayoutGrid, MessageSquare, Pin, Rows3, Search, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtCount, fmtDate } from '@/lib/format'
@@ -82,20 +83,27 @@ function clearFilter() {
   router.push({ path: '/blog/' })
 }
 
+const loadScope = new RequestScope()
+const metaScope = new RequestScope()
+
 async function load() {
+  const signal = loadScope.next()
   loading.value = true
   err.value = ''
   const f = filter.value
   try {
     if (f.q) {
-      const r = await api<{ posts: Post[] }>('/api/blog/search?q=' + encodeURIComponent(f.q))
+      const r = await api<{ posts: Post[] }>('/api/blog/search?q=' + encodeURIComponent(f.q), { signal })
+      if (signal.aborted) return
       posts.value = r.posts
       total.value = r.posts.length
       size.value = Math.max(1, r.posts.length)
     } else {
       const r = await api<{ posts: Post[]; total: number; size: number }>(
         '/api/blog/posts?page=' + f.page + (f.category ? '&category=' + encodeURIComponent(f.category) : ''),
+        { signal },
       )
+      if (signal.aborted) return
       posts.value = r.posts
       total.value = r.total
       size.value = r.size
@@ -103,16 +111,18 @@ async function load() {
     // 标签筛选接口不支持，前端过一遍
     if (f.tag) posts.value = posts.value.filter((p) => p.tags.includes(f.tag))
   } catch (e) {
+    if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '加载失败'
     posts.value = []
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
 async function loadMeta() {
+  const signal = metaScope.next()
   try {
-    meta.value = await api<Meta>('/api/blog/meta')
+    meta.value = await api<Meta>('/api/blog/meta', { signal })
   } catch {
     /* 筛选项读不到不影响列表 */
   }
@@ -128,6 +138,10 @@ watch(
 )
 
 loadMeta()
+onBeforeUnmount(() => {
+  loadScope.abort()
+  metaScope.abort()
+})
 </script>
 
 <template>

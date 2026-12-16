@@ -569,6 +569,7 @@ function domainMatches(cookieDomain, host) {
  */
 function createNetwork(sourceKey) {
   let currentReferer = ''
+  let callSignal = null
   const cookies = new Map()
 
   function allCookies(url) {
@@ -640,12 +641,16 @@ function createNetwork(sourceKey) {
     }
   }
 
-  async function netFetch(method, url, headers = {}, data) {
+  async function netFetch(method, url, headers = {}, data, signalOverride) {
+    const signal = signalOverride || callSignal || undefined
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     const referer = headers?.Referer || headers?.referer || currentReferer
     const key = await fetchKey(url, referer, sourceKey)
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
     const isPost = String(method).toUpperCase() === 'POST'
     const init = { method: isPost ? 'POST' : 'GET' }
+    if (signal) init.signal = signal
     if (isPost && data != null) init.body = typeof data === 'string' ? data : JSON.stringify(data)
 
     // 书源的签名头（x-auth-signature、api-key 之类）要原样带到源站，
@@ -664,6 +669,7 @@ function createNetwork(sourceKey) {
       if (jar) forward['x-proxy-cookie'] = jar
     }
     if (Object.keys(forward).length) init.headers = forward
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
     const res = await nativeFetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
 
@@ -673,12 +679,12 @@ function createNetwork(sourceKey) {
   }
 
   const network = {
-    async fetchBytes(method, url, headers, data) {
-      const r = await netFetch(method, url, headers, data)
+    async fetchBytes(method, url, headers, data, signal) {
+      const r = await netFetch(method, url, headers, data, signal)
       return { status: r.status, headers: r.headers, body: await r.res.arrayBuffer() }
     },
-    async sendRequest(method, url, headers, data) {
-      const r = await netFetch(method, url, headers, data)
+    async sendRequest(method, url, headers, data, signal) {
+      const r = await netFetch(method, url, headers, data, signal)
       return { status: r.status, headers: r.headers, body: await decodeText(r.res) }
     },
     async get(url, headers) {
@@ -705,6 +711,9 @@ function createNetwork(sourceKey) {
     network,
     setReferer(v) {
       currentReferer = v || ''
+    },
+    setCallSignal(signal) {
+      callSignal = signal || null
     },
     cookieHeader,
   }
@@ -773,7 +782,7 @@ function sourceImageModes(src) {
 
 const MAX_IMAGE_ATTEMPTS = 8
 
-async function loadImageBytes(src, url, comicId, epId, isThumb) {
+async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
   let cfg
   try {
     cfg = isThumb ? src.comic?.onThumbnailLoad?.(url) : src.comic?.onImageLoad?.(url, comicId, epId)
@@ -799,7 +808,7 @@ async function loadImageBytes(src, url, comicId, epId, isThumb) {
   let headers = baseHeaders
   let activeCfg = cfg
   for (let attempt = 0; attempt < MAX_IMAGE_ATTEMPTS; attempt++) {
-    const r = await net.network.fetchBytes('GET', target, headers)
+    const r = await net.network.fetchBytes('GET', target, headers, undefined, signal)
     if (r.status >= 200 && r.status < 300) return finishImage(r.body, activeCfg)
     // 备用 CDN 可能不止一个（禁漫天堂前三个 jmapiproxy 域名都会被 Cloudflare 拦），
     // onLoadFailed 每次返回下一个候选地址，一直换到可用线路或返回空为止
@@ -1087,8 +1096,13 @@ async function loadInfo(src, sourceKey, comicId) {
   return task
 }
 
-self.onmessage = async (e) => {
-  const msg = e.data
+const activeCalls = new Map()
+
+function isWorkerAbort(err) {
+  return err?.name === 'AbortError' || err?.code === 20
+}
+
+async function handleMessage(msg, callSignal) {
   try {
     if (msg.cmd === 'load') {
       const loaded = []
@@ -1304,7 +1318,7 @@ self.onmessage = async (e) => {
         if (!src) throw new Error('书源未加载：' + msg.sourceKey)
         const [url, comicId, epId, isThumb] = msg.args ?? []
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb)
+        const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb, callSignal)
         self.postMessage({ id: msg.id, ok: true, result: { buffer } })
         return
       }
@@ -1369,6 +1383,30 @@ self.onmessage = async (e) => {
 
     throw new Error('未知指令')
   } catch (err) {
-    self.postMessage({ id: msg.id, ok: false, error: String(err?.message ?? err) })
+    if (!callSignal?.aborted && !isWorkerAbort(err)) {
+      self.postMessage({ id: msg.id, ok: false, error: String(err?.message ?? err) })
+    }
+  }
+}
+
+self.onmessage = async (e) => {
+  const msg = e.data || {}
+  if (msg.cmd === 'cancel') {
+    const target = activeCalls.get(Number(msg.targetId))
+    if (target) target.controller.abort()
+    return
+  }
+  const controller = new AbortController()
+  const call = { id: msg.id, controller }
+  if (msg.id != null) activeCalls.set(msg.id, call)
+  if (msg.sourceKey) {
+    const inst = sources.get(msg.sourceKey)
+    const meta = inst ? instanceMeta.get(inst) : null
+    if (meta?.net?.setCallSignal) meta.net.setCallSignal(controller.signal)
+  }
+  try {
+    await handleMessage(msg, controller.signal)
+  } finally {
+    if (msg.id != null && activeCalls.get(msg.id) === call) activeCalls.delete(msg.id)
   }
 }

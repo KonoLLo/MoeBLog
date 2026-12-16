@@ -22,6 +22,7 @@ import Avatar from '@/components/Avatar.vue'
 import Hitokoto from '@/components/Hitokoto.vue'
 import MusicCard from '@/components/MusicCard.vue'
 import { api, put } from '@/lib/api'
+import { RequestScope } from '@/lib/abort'
 import { waitForTavernPreload } from '@/lib/postLoad'
 import { prefs } from '@/lib/prefs'
 import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
@@ -100,18 +101,21 @@ async function cycleStatus() {
 }
 
 let unmounted = false
+const meScope = new RequestScope()
 onMounted(async () => {
   await waitForTavernPreload()
   if (unmounted) return
+  const signal = meScope.next()
   try {
-    const me = await api<{ admin: boolean }>('/api/auth/me')
-    admin.value = !!me.admin
+    const me = await api<{ admin: boolean }>('/api/auth/me', { signal })
+    if (!signal.aborted) admin.value = !!me.admin
   } catch {
-    admin.value = false
+    if (!signal.aborted) admin.value = false
   }
 })
 onBeforeUnmount(() => {
   unmounted = true
+  meScope.abort()
 })
 </script>
 

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { CalendarDays, FileText, Folder, Hash, History, PenTool } from 'lucide-vue-next'
 import { api } from '@/lib/api'
+import { RequestScope } from '@/lib/abort'
 import { fmtAgo, fmtCount } from '@/lib/format'
 
 interface Post {
@@ -38,18 +39,22 @@ const runningDays = computed(() => {
   return Math.max(1, Math.floor((Date.now() / 1000 - since) / 86400))
 })
 
+const statsScope = new RequestScope()
 onMounted(async () => {
+  const signal = statsScope.next()
   try {
     const [m, all] = await Promise.all([
-      api<Meta>('/api/blog/meta'),
-      api<{ posts: Post[] }>('/api/blog/posts?size=20'),
+      api<Meta>('/api/blog/meta', { signal }),
+      api<{ posts: Post[] }>('/api/blog/posts?size=20', { signal }),
     ])
+    if (signal.aborted) return
     meta.value = m
     hot.value = [...all.posts].sort((a, b) => b.views - a.views).slice(0, 5)
   } catch {
     /* 侧栏失败不影响正文 */
   }
 })
+onBeforeUnmount(() => statsScope.abort())
 </script>
 
 <template>
