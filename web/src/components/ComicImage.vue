@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff } from 'lucide-vue-next'
 import { post } from '@/lib/api'
-import { loadImage } from '@/lib/comicWorker'
+import { loadImageQueued } from '@/lib/comicWorker'
 
 const props = withDefaults(
   defineProps<{
@@ -33,10 +33,15 @@ const props = withDefaults(
   },
 )
 
+const wrap = ref<HTMLElement | null>(null)
 const real = ref('')
 const broken = ref(false)
 const loaded = ref(false)
 let blobUrl = ''
+let visible = false
+let token = 0
+let cancelQueued: (() => void) | null = null
+let observer: IntersectionObserver | null = null
 
 /** Worker 只回字节、不带 content-type，按魔数认格式，类型错了浏览器不显示 */
 function sniffType(buf: ArrayBuffer): string {
@@ -55,30 +60,114 @@ function dropBlob() {
   blobUrl = ''
 }
 
-watch(
-  () => [props.src, props.worker, props.thumb] as const,
-  async ([src, worker, thumb]) => {
-    dropBlob()
-    broken.value = false
-    loaded.value = false
-    if (!worker || !props.sourceKey) {
-      real.value = src
-      return
-    }
+function nearViewport(): boolean {
+  const el = wrap.value
+  if (!el) return false
+  const rect = el.getBoundingClientRect()
+  return rect.bottom > -200 && rect.top < window.innerHeight + 200
+}
+
+function resetState() {
+  token += 1
+  if (cancelQueued) {
+    cancelQueued()
+    cancelQueued = null
+  }
+  dropBlob()
+  broken.value = false
+  loaded.value = false
+}
+
+function start() {
+  const src = props.src
+  resetState()
+  const current = token
+  if (!src) {
     real.value = ''
-    try {
-      const buf = await loadImage(props.sourceKey, src, props.comicId, props.epId, thumb)
+    return
+  }
+  if (!props.worker || !props.sourceKey) {
+    real.value = src
+    return
+  }
+  real.value = ''
+  const job = loadImageQueued(
+    props.sourceKey,
+    src,
+    props.comicId,
+    props.epId,
+    props.thumb,
+    nearViewport() ? 1 : 0,
+  )
+  cancelQueued = job.cancel
+  job.promise
+    .then((buf) => {
+      if (current !== token) return
+      cancelQueued = null
       dropBlob()
       blobUrl = URL.createObjectURL(new Blob([buf], { type: sniffType(buf) }))
       real.value = blobUrl
-    } catch {
+    })
+    .catch(() => {
+      if (current !== token) return
+      cancelQueued = null
       broken.value = true
-    }
+    })
+}
+
+function scheduleLoad() {
+  if (!props.src) {
+    resetState()
+    real.value = ''
+    return
+  }
+  if (!props.worker || !props.sourceKey) {
+    resetState()
+    real.value = props.src
+    return
+  }
+  if (visible) start()
+}
+
+watch(
+  () => [props.src, props.worker, props.thumb] as const,
+  () => {
+    scheduleLoad()
   },
   { immediate: true },
 )
 
-onBeforeUnmount(dropBlob)
+onMounted(() => {
+  const el = wrap.value
+  if (!props.worker || !props.sourceKey || !el || typeof IntersectionObserver === 'undefined') {
+    visible = true
+    scheduleLoad()
+    return
+  }
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        visible = true
+        observer?.disconnect()
+        observer = null
+        start()
+      }
+    },
+    { rootMargin: '900px 0px' },
+  )
+  observer.observe(el)
+})
+
+onBeforeUnmount(() => {
+  token += 1
+  observer?.disconnect()
+  observer = null
+  if (cancelQueued) {
+    cancelQueued()
+    cancelQueued = null
+  }
+  dropBlob()
+})
 
 async function viaProxy() {
   try {
@@ -102,7 +191,7 @@ function onError() {
 </script>
 
 <template>
-  <div class="relative w-full" :class="props.wrapClass || 'min-h-[120px]'">
+  <div ref="wrap" class="relative w-full" :class="props.wrapClass || 'min-h-[120px]'">
     <div v-if="!loaded && !broken" class="skel absolute inset-0 !rounded-none"></div>
 
     <img

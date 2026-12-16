@@ -6,11 +6,13 @@ import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import {
+  bookInfo as loadBookInfo,
   content,
   explore as exploreCategory,
   parseExploreUrl,
   search as searchBooks,
   toc as loadToc,
+  type BookInfo,
   type BookItem,
   type BookSource,
   type Chapter,
@@ -84,6 +86,9 @@ const searchPage = ref(1)
 const searchHasNext = ref(false)
 
 const book = ref<{ url: string; name: string } | null>(null)
+const info = ref<BookInfo | null>(null)
+const infoLoading = ref(false)
+const coverBroken = ref(false)
 const chapters = ref<Chapter[]>([])
 const curChapter = ref<Chapter | null>(null)
 const html = ref('')
@@ -220,7 +225,10 @@ const sourceOptions = computed(() => [
 ])
 
 /** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
-function pickCatSource() {
+let pickSeq = 0
+
+async function pickCatSource() {
+  const seq = ++pickSeq
   const list = srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
   catSources.value = []
   catItems.value = []
@@ -228,14 +236,25 @@ function pickCatSource() {
   catPage.value = 1
   catHasNext.value = false
 
-  for (const s of list) {
-    // 没配列表规则的书源，分类页拉回来也解析不出东西，直接跳过
-    if (!s.ruleExplore?.bookList) continue
-    // 解析不出分类也先留着：整站首页还能当「最近更新」用
-    const cats = parseExploreUrl(s)
-    catSources.value.push({ src: s, cats })
-  }
+  const parsed = await Promise.all(
+    list
+      // 没配列表规则的书源，分类页拉回来也解析不出东西，直接跳过
+      .filter((s) => !!s.ruleExplore?.bookList)
+      .map(async (s) => {
+        // 解析不出分类也先留着：整站首页还能当「最近更新」用
+        let cats: ExploreCategory[] = []
+        try {
+          cats = await parseExploreUrl(s)
+        } catch {
+          cats = []
+        }
+        return { src: s, cats }
+      }),
+  )
 
+  // 期间切换了书源/重新进入，丢弃旧结果
+  if (seq !== pickSeq) return
+  catSources.value = parsed
   catSource.value = catSources.value[0]?.src ?? null
   categories.value = catSources.value[0]?.cats ?? []
   loadSections()
@@ -384,7 +403,7 @@ async function boot() {
       } as BookSource
     })
 
-    pickCatSource()
+    await pickCatSource()
   } catch (e) {
     err.value = e instanceof Error ? e.message : '书源加载失败'
   } finally {
@@ -574,12 +593,27 @@ function clearResults() {
 
 /** 打开详情前记住来源列表，返回时别把人丢回首页 */
 let skipPick = false
+let detailSeq = 0
+
+const kindTags = computed(() =>
+  [
+    ...new Set(
+      (info.value?.kind || '')
+        .split(/[,，/|、·\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, 6),
+)
 
 async function openBook(idx: number, bookUrl: string, title: string) {
+  const seq = ++detailSeq
   fromStage.value =
     stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
   stage.value = 'detail'
   book.value = { url: bookUrl, name: title }
+  info.value = null
+  coverBroken.value = false
   chapters.value = []
   err.value = ''
   /** 换源会触发 watch(srcIndex) 重算分类；这次是程序改的，不该清掉结果页 */
@@ -589,10 +623,28 @@ async function openBook(idx: number, bookUrl: string, title: string) {
   }
   const src = sources.value[idx]
   if (!src) return
+
+  const hasInfo = !!src.ruleBookInfo
+  infoLoading.value = hasInfo
+  const infoTask = hasInfo ? loadBookInfo(src, bookUrl).catch(() => null) : Promise.resolve(null)
+  // 详情规则里带 tocUrl 时目录地址依赖详情结果；否则目录与详情并行拉，同 URL 请求会复用
+  const tocTask = hasInfo && src.ruleBookInfo?.tocUrl
+    ? infoTask.then((bi) => loadToc(src, bookUrl, bi?.tocUrl || undefined))
+    : loadToc(src, bookUrl)
+
   try {
-    chapters.value = await loadToc(src, bookUrl)
+    const [bi, list] = await Promise.all([infoTask, tocTask])
+    if (seq !== detailSeq) return
+    if (bi) {
+      info.value = bi
+      if (bi.name && book.value) book.value = { ...book.value, name: bi.name }
+    }
+    chapters.value = list
   } catch (e) {
+    if (seq !== detailSeq) return
     err.value = e instanceof Error ? e.message : '目录加载失败'
+  } finally {
+    if (seq === detailSeq) infoLoading.value = false
   }
 }
 
@@ -659,8 +711,11 @@ function stepChapter(delta: number) {
 }
 
 function backHome() {
+  detailSeq += 1
+  infoLoading.value = false
   stage.value = 'home'
   book.value = null
+  info.value = null
   chapters.value = []
   html.value = ''
   err.value = ''
@@ -668,9 +723,12 @@ function backHome() {
 
 /** 详情页返回：回搜索/分类结果或分区页，保留原来的列表状态 */
 function backFromBook() {
+  detailSeq += 1
+  infoLoading.value = false
   stage.value = fromStage.value
   fromStage.value = 'home'
   book.value = null
+  info.value = null
   chapters.value = []
   html.value = ''
   err.value = ''
@@ -681,7 +739,7 @@ watch(srcIndex, () => {
     skipPick = false
     return
   }
-  pickCatSource()
+  void pickCatSource()
 })
 
 const barDim = ref(false)
@@ -944,16 +1002,47 @@ onMounted(() => {
     <button class="btn btn-ghost btn-sm" @click="backFromBook"><ArrowLeft class="size-4" />返回</button>
 
     <section class="card p-6">
-      <h1 class="text-[20px] font-extrabold">{{ book?.name }}</h1>
-      <p class="mt-1 text-[13px] text-faint">
-        {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} 章
-      </p>
-      <div v-if="chapters.length" class="mt-4 flex flex-wrap gap-2">
-        <button v-if="recentChapter" class="btn" @click="resumeBook">继续阅读</button>
-        <button class="btn" :class="{ 'btn-soft': recentChapter }" @click="readFirst">
-          {{ recentChapter ? '从头阅读' : '开始阅读' }}
-        </button>
+      <div class="flex gap-5">
+        <div
+          v-if="info?.cover && !coverBroken"
+          class="h-[136px] w-[96px] shrink-0 overflow-hidden rounded-[var(--r-s)] border border-line bg-surface-2"
+        >
+          <img
+            :src="info.cover"
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerpolicy="no-referrer"
+            class="h-full w-full object-cover"
+            @error="coverBroken = true"
+          />
+        </div>
+        <div class="min-w-0 flex-1">
+          <h1 class="text-[20px] font-extrabold">{{ info?.name || book?.name }}</h1>
+          <p class="mt-1 text-[13px] text-faint">
+            {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} 章
+            <template v-if="info?.author"> · {{ info.author }}</template>
+          </p>
+          <div v-if="kindTags.length" class="mt-2 flex flex-wrap gap-1.5">
+            <span v-for="t in kindTags" :key="t" class="chip">{{ t }}</span>
+          </div>
+          <p v-if="info?.lastChapter || info?.updateTime || info?.wordCount" class="mt-2 text-[12.5px] text-faint">
+            <template v-if="info?.lastChapter">最新：{{ info.lastChapter }}</template>
+            <template v-if="info?.updateTime"> · {{ info.updateTime }}</template>
+            <template v-if="info?.wordCount"> · {{ info.wordCount }}</template>
+          </p>
+          <div v-if="chapters.length" class="mt-4 flex flex-wrap gap-2">
+            <button v-if="recentChapter" class="btn" @click="resumeBook">继续阅读</button>
+            <button class="btn" :class="{ 'btn-soft': recentChapter }" @click="readFirst">
+              {{ recentChapter ? '从头阅读' : '开始阅读' }}
+            </button>
+          </div>
+        </div>
       </div>
+      <p v-if="info?.intro" class="mt-4 whitespace-pre-line text-[13px] leading-relaxed text-dim">{{ info.intro }}</p>
+      <p v-else-if="infoLoading" class="mt-4 flex items-center gap-2 text-[13px] text-faint">
+        <Loader2 class="size-4 animate-spin" />加载书籍详情…
+      </p>
     </section>
 
     <section class="card p-6">

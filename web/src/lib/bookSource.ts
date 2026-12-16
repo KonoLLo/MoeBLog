@@ -2,7 +2,12 @@
 // 不支持 XPath（边缘运行时没有原生实现）。请求支持 GET/POST 和书源自带的请求头，但没有 cookie 罐。
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
 
-import { evalBookSourceJs } from './bookSourceSandbox'
+import {
+  evalBookSourceJs,
+  type SandboxNetRequest,
+  type SandboxNetResponse,
+  type SandboxState,
+} from './bookSourceSandbox'
 
 export interface BookSource {
   /** 服务端书源 ID，用于申请带源身份的转发密钥（代理据此注入配置） */
@@ -12,10 +17,12 @@ export interface BookSource {
   name?: string
   /** 旧版书源把搜索地址放在顶层，不在 ruleSearch 里 */
   searchUrl?: string
-  /** 分类列表：「分类名::地址」一行一个 */
+  /** 分类列表：「分类名::地址」一行一个，或 JSON 数组，或 @js: 脚本 */
   exploreUrl?: string
-  /** 书源自带的请求头（JSON 字符串）。我们没有 cookie 罐，只透传、不保存 */
+  /** 书源自带的请求头（JSON 字符串或 @js: 脚本）。我们没有 cookie 罐，只透传、不保存 */
   header?: string
+  /** 规则公共函数，执行规则 JS 前注入同一作用域 */
+  jsLib?: string
   ruleSearch?: {
     url?: string
     bookList?: string
@@ -23,6 +30,11 @@ export interface BookSource {
     author?: string
     bookUrl?: string
     coverUrl?: string
+    intro?: string
+    kind?: string
+    lastChapter?: string
+    wordCount?: string
+    checkKeyWord?: string
   }
   /** 不少书源没单独配搜索，直接复用发现页的地址和规则 */
   ruleExplore?: {
@@ -32,9 +44,25 @@ export interface BookSource {
     author?: string
     bookUrl?: string
     coverUrl?: string
+    nextPageUrl?: string
+    intro?: string
+    kind?: string
+    lastChapter?: string
+    wordCount?: string
+  }
+  ruleBookInfo?: {
+    name?: string
+    author?: string
+    kind?: string
+    intro?: string
+    coverUrl?: string
+    lastChapter?: string
+    updateTime?: string
+    wordCount?: string
+    tocUrl?: string
   }
   ruleToc?: { chapterList?: string; chapterName?: string; chapterUrl?: string; reverse?: boolean; nextTocUrl?: string }
-  ruleContent?: { content?: string; replaceRegex?: string; nextContentUrl?: string }
+  ruleContent?: { content?: string; replaceRegex?: string; nextContentUrl?: string; title?: string }
 }
 
 export interface BookItem {
@@ -42,6 +70,18 @@ export interface BookItem {
   author: string
   url: string
   cover: string
+}
+
+export interface BookInfo {
+  name: string
+  author: string
+  kind: string
+  intro: string
+  cover: string
+  lastChapter: string
+  updateTime: string
+  wordCount: string
+  tocUrl: string
 }
 
 export interface Chapter {
@@ -52,6 +92,7 @@ export interface Chapter {
 /* ---------- 网络：走本站转发 ---------- */
 
 const keyCache = new Map<string, { key: string; exp: number }>()
+const keyPending = new Map<string, Promise<string>>()
 
 async function fetchKey(url: string, referer: string, sourceId?: number, sourceKey?: string): Promise<string> {
   const host = new URL(url).host
@@ -59,18 +100,27 @@ async function fetchKey(url: string, referer: string, sourceId?: number, sourceK
   const cached = keyCache.get(cacheKey)
   if (cached && cached.exp > Date.now()) return cached.key
 
-  const body: Record<string, unknown> = { base: url, referer: referer || '' }
-  if (sourceId != null) body.sourceId = sourceId
-  if (sourceKey) body.sourceKey = sourceKey
-  const r = await fetch('/api/read/sign', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  const pending = keyPending.get(cacheKey)
+  if (pending) return pending
+
+  const task = (async () => {
+    const body: Record<string, unknown> = { base: url, referer: referer || '' }
+    if (sourceId != null) body.sourceId = sourceId
+    if (sourceKey) body.sourceKey = sourceKey
+    const r = await fetch('/api/read/sign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const d = await r.json()
+    if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
+    keyCache.set(cacheKey, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
+    return String(d.key)
+  })().finally(() => {
+    if (keyPending.get(cacheKey) === task) keyPending.delete(cacheKey)
   })
-  const d = await r.json()
-  if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
-  keyCache.set(cacheKey, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
-  return d.key
+  keyPending.set(cacheKey, task)
+  return task
 }
 
 /** fetch 的 text() 永远按 UTF-8 解，不看响应头的 charset，源站是 GBK 就整页乱码 */
@@ -100,18 +150,43 @@ interface ReqOptions {
   headers: Record<string, string>
 }
 
-/** 书源的 header 字段是 JSON 字符串；`<js>` 写法不是 JSON，直接忽略 */
-function sourceHeaders(src: BookSource): Record<string, string> {
-  const raw = String(src.header ?? '').trim()
-  if (!raw || raw.startsWith('<js>') || raw.startsWith('@js:')) return {}
+function parseHeaderJson(raw: string): Record<string, string> {
   try {
     const o = JSON.parse(raw)
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return {}
     const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(o ?? {})) out[k.toLowerCase()] = String(v)
+    for (const [k, v] of Object.entries(o)) out[k.toLowerCase()] = String(v)
     return out
   } catch {
     return {}
   }
+}
+
+const headerCache = new WeakMap<BookSource, { raw: string; at: number; promise: Promise<Record<string, string>> }>()
+
+/** 书源的 header 字段是 JSON 字符串，也可能是 @js: / <js> 脚本；按源缓存一小段时间 */
+async function resolveHeaders(src: BookSource): Promise<Record<string, string>> {
+  const raw = String(src.header ?? '').trim()
+  if (!raw) return {}
+  const hit = headerCache.get(src)
+  if (hit && hit.raw === raw && Date.now() - hit.at < 15_000) return hit.promise
+  let promise: Promise<Record<string, string>>
+  if (raw.startsWith('@js:') || raw.startsWith('<js>')) {
+    const code =
+      raw.startsWith('@js:')
+        ? raw.slice(4).trim()
+        : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
+    promise = evalBookSourceJs(code, '', src.bookSourceUrl, {
+      lib: src.jsLib || '',
+      state: runtimeOf(src).state,
+    })
+      .then((text) => parseHeaderJson(text))
+      .catch(() => ({}))
+  } else {
+    promise = Promise.resolve(parseHeaderJson(raw))
+  }
+  headerCache.set(src, { raw, at: Date.now(), promise })
+  return promise
 }
 
 /**
@@ -148,6 +223,52 @@ function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
   }
 }
 
+const getPending = new Map<string, Promise<{ status: number; text: string }>>()
+
+async function requestRaw(
+  rawUrl: string,
+  referer: string,
+  opts: ReqOptions,
+  sourceId?: number,
+  sourceKey?: string,
+): Promise<{ status: number; text: string }> {
+  /** JS 规则拼出来的地址经常是相对的（阅友小说的书本地址就是 /b/xxx），在这里统一补齐，省得每个调用点各补一遍 */
+  const url = abs(rawUrl, referer || '')
+  if (!/^https?:\/\//i.test(url)) throw new Error('书源没解析出可用地址，这条规则暂不支持')
+
+  const headers: Record<string, string> = {}
+  for (const [k, v] of Object.entries(opts.headers)) headers['x-proxy-' + k.toLowerCase()] = v
+  if (opts.body != null && !headers['x-proxy-content-type']) {
+    headers['x-proxy-content-type'] = 'application/x-www-form-urlencoded'
+  }
+
+  const dedupeKey =
+    opts.method === 'GET' && opts.body == null
+      ? `${sourceId ?? ''}|${sourceKey ?? ''}|${url}|${JSON.stringify(Object.keys(headers).sort().map((k) => [k, headers[k]]))}`
+      : ''
+  if (dedupeKey) {
+    const waiting = getPending.get(dedupeKey)
+    if (waiting) return waiting
+  }
+
+  const task = (async () => {
+    const key = await fetchKey(url, referer, sourceId, sourceKey)
+    const init: RequestInit = { method: opts.method }
+    if (opts.body != null) init.body = opts.body
+    if (Object.keys(headers).length) init.headers = headers
+    const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
+    const text = await decodeBody(r)
+    return { status: r.status, text }
+  })()
+  if (dedupeKey) {
+    getPending.set(dedupeKey, task)
+    task.finally(() => {
+      if (getPending.get(dedupeKey) === task) getPending.delete(dedupeKey)
+    }).catch(() => undefined)
+  }
+  return task
+}
+
 /** 源站请求一律走本站转发；书源自己的头用 x-proxy-* 前缀带过去，由代理白名单校验 */
 async function request(
   rawUrl: string,
@@ -156,24 +277,299 @@ async function request(
   sourceId?: number,
   sourceKey?: string,
 ): Promise<string> {
-  /** JS 规则拼出来的地址经常是相对的（阅友小说的书本地址就是 /b/xxx），在这里统一补齐，省得每个调用点各补一遍 */
-  const url = abs(rawUrl, referer || '')
-  if (!/^https?:\/\//i.test(url)) throw new Error('书源没解析出可用地址，这条规则暂不支持')
+  const res = await requestRaw(rawUrl, referer, opts, sourceId, sourceKey)
+  if (res.status < 200 || res.status >= 300) throw new Error('源站返回 ' + res.status)
+  return res.text
+}
 
-  const key = await fetchKey(url, referer, sourceId, sourceKey)
-  const headers: Record<string, string> = {}
-  for (const [k, v] of Object.entries(opts.headers)) headers['x-proxy-' + k] = v
+/* ---------- 沙箱上下文与网络桥 ---------- */
 
-  const init: RequestInit = { method: opts.method }
-  if (opts.body != null) {
-    init.body = opts.body
-    if (!headers['x-proxy-content-type']) headers['x-proxy-content-type'] = 'application/x-www-form-urlencoded'
+interface SourceRuntime {
+  state: SandboxState
+}
+
+const runtimes = new WeakMap<BookSource, SourceRuntime>()
+
+function runtimeOf(src: BookSource): SourceRuntime {
+  let rt = runtimes.get(src)
+  if (!rt) {
+    rt = { state: { variable: '', loginHeader: '', loginInfo: {} } }
+    runtimes.set(src, rt)
   }
-  if (Object.keys(headers).length) init.headers = headers
+  return rt
+}
 
-  const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
-  if (!r.ok) throw new Error('源站返回 ' + r.status)
-  return decodeBody(r)
+interface RuleCtx {
+  src: BookSource
+  rt: SourceRuntime
+}
+
+function ctxOf(src: BookSource): RuleCtx {
+  return { src, rt: runtimeOf(src) }
+}
+
+async function bridgeNet(ctx: RuleCtx, req: SandboxNetRequest): Promise<SandboxNetResponse> {
+  const url = abs(req.url, req.url && /^https?:\/\//i.test(req.url) ? '' : ctx.src.bookSourceUrl)
+  if (!/^https?:\/\//i.test(url)) return { status: 0, body: '' }
+  try {
+    const baseHeaders = await resolveHeaders(ctx.src)
+    const headers: Record<string, string> = { ...baseHeaders }
+    for (const [k, v] of Object.entries(req.headers || {})) headers[k.toLowerCase()] = String(v)
+    const res = await requestRaw(
+      url,
+      ctx.src.bookSourceUrl,
+      {
+        method: req.method === 'POST' ? 'POST' : 'GET',
+        body: req.method === 'POST' ? req.body : undefined,
+        headers,
+      },
+      ctx.src.sourceId,
+      ctx.src.bookSourceUrl,
+    )
+    return { status: res.status, body: res.text }
+  } catch {
+    return { status: 0, body: '' }
+  }
+}
+
+/* ---------- 阅读器票据（第三方站点新版反爬/加密接口） ---------- */
+
+const READER_CLIENT = 'web-reader-1'
+const readerTickets = new Map<string, { token: string; exp: number }>()
+const readerTicketPending = new Map<string, Promise<string>>()
+
+function fnv1a(text: string): number {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i) & 0xff
+    hash = Math.imul(hash, 0x1000193) >>> 0
+  }
+  return hash >>> 0
+}
+
+function readerProof(client: string, ts: number, nonce: string): string {
+  const r = fnv1a(`nb-rtk-v1:${client}:${ts}:${nonce}`)
+  const l = fnv1a(`nb-rtk-v1#:${nonce}:${ts}:${client}:${r.toString(16)}`)
+  return r.toString(16).padStart(8, '0') + l.toString(16).padStart(8, '0')
+}
+
+function randomNonceHex(): string {
+  const bytes = new Uint8Array(8)
+  try {
+    crypto.getRandomValues(bytes)
+  } catch {
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  let out = ''
+  for (const b of bytes) out += b.toString(16).padStart(2, '0')
+  return out
+}
+
+function decodeReaderContent(encoded: string, nonce: string, token: string): string {
+  const key = new TextEncoder().encode(`nb-rs-v1:${nonce}:${token}`)
+  const bin = atob(String(encoded || '').replace(/\s+/g, ''))
+  const data = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i += 1) data[i] = bin.charCodeAt(i)
+  const s = new Uint8Array(256)
+  for (let i = 0; i < 256; i += 1) s[i] = i
+  let j = 0
+  for (let i = 0; i < 256; i += 1) {
+    j = (j + s[i] + (key.length ? key[i % key.length] : 0)) & 255
+    const t = s[i]
+    s[i] = s[j]
+    s[j] = t
+  }
+  let a = 0
+  j = 0
+  // 前端解密在 KSA 后先丢掉 256 字节密钥流再开始异或，这里保持同一算法
+  for (let i = 0; i < 256; i += 1) {
+    a = (a + 1) & 255
+    j = (j + s[a]) & 255
+    const t = s[a]
+    s[a] = s[j]
+    s[j] = t
+  }
+  const out = new Uint8Array(data.length)
+  for (let i = 0; i < data.length; i += 1) {
+    a = (a + 1) & 255
+    j = (j + s[a]) & 255
+    const t = s[a]
+    s[a] = s[j]
+    s[j] = t
+    out[i] = data[i] ^ s[(s[a] + s[j]) & 255]
+  }
+  return new TextDecoder('utf-8').decode(out)
+}
+
+function readerApiPrefix(chapterUrl: string): string {
+  const m = chapterUrl.match(/^(https?:\/\/[^/]+\/api\/v\d+)\//)
+  if (m) return m[1]
+  return new URL(chapterUrl).origin + '/api/v1'
+}
+
+function cachedReaderTicket(chapterUrl: string): string {
+  try {
+    const hit = readerTickets.get(readerApiPrefix(chapterUrl))
+    if (hit && hit.exp - 60_000 > Date.now()) return hit.token
+  } catch {
+    // 地址异常时按无票据处理
+  }
+  return ''
+}
+
+async function ensureReaderTicket(
+  chapterUrl: string,
+  src: BookSource,
+  headers: Record<string, string>,
+): Promise<string> {
+  const prefix = readerApiPrefix(chapterUrl)
+  const hit = readerTickets.get(prefix)
+  if (hit && hit.exp - 60_000 > Date.now()) return hit.token
+  let pending = readerTicketPending.get(prefix)
+  if (pending) return pending
+  const task = (async () => {
+    const ts = Math.floor(Date.now() / 1000)
+    const nonce = randomNonceHex()
+    const sig = readerProof(READER_CLIENT, ts, nonce)
+    const ticketHeaders: Record<string, string> = {
+      ...headers,
+      'content-type': 'application/json; charset=utf-8',
+      'x-reader-client': READER_CLIENT,
+      accept: 'application/json',
+    }
+    const res = await requestRaw(
+      prefix + '/reader/ticket',
+      src.bookSourceUrl,
+      { method: 'POST', body: JSON.stringify({ ts, nonce, sig }), headers: ticketHeaders },
+      src.sourceId,
+      src.bookSourceUrl,
+    )
+    if (res.status < 200 || res.status >= 300) return ''
+    let data: any
+    try {
+      data = JSON.parse(res.text)
+    } catch {
+      return ''
+    }
+    const token = String(data?.data?.token ?? data?.token ?? '')
+    if (!token) return ''
+    const expiresIn = Number(data?.data?.expires_in ?? data?.expires_in ?? 1200)
+    const ttl = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 1200
+    readerTickets.set(prefix, { token, exp: Date.now() + ttl * 1000 })
+    return token
+  })().finally(() => {
+    if (readerTicketPending.get(prefix) === task) readerTicketPending.delete(prefix)
+  })
+  readerTicketPending.set(prefix, task)
+  return task
+}
+
+const looksLikeJson = (t: string) => /^[\s]*[[{]/.test(t)
+
+/** 拉章节正文：遇到新版 reader ticket 校验时按公开网页端同样的流程取票据并解密返回内容 */
+async function fetchChapterText(
+  url: string,
+  src: BookSource,
+  headers: Record<string, string>,
+): Promise<string> {
+  let readerToken = cachedReaderTicket(url)
+  const withReader = (token: string): Record<string, string> => ({
+    ...headers,
+    'x-reader-token': token,
+    'x-reader-shield': '1',
+  })
+  let res = await requestRaw(
+    url,
+    src.bookSourceUrl,
+    { method: 'GET', headers: readerToken ? withReader(readerToken) : headers },
+    src.sourceId,
+    src.bookSourceUrl,
+  )
+  if (res.status === 403 && looksLikeJson(res.text)) {
+    let ticketRequired = false
+    try {
+      const j = JSON.parse(res.text)
+      ticketRequired = j?.code === 'READER_TICKET_REQUIRED'
+    } catch {
+      ticketRequired = false
+    }
+    if (ticketRequired) {
+      try {
+        // 缓存的票据可能刚失效；先清掉再取一张新的
+        readerTickets.delete(readerApiPrefix(url))
+        const token = await ensureReaderTicket(url, src, headers)
+        if (token) {
+          readerToken = token
+          res = await requestRaw(
+            url,
+            src.bookSourceUrl,
+            { method: 'GET', headers: withReader(token) },
+            src.sourceId,
+            src.bookSourceUrl,
+          )
+        }
+      } catch {
+        // 取票失败时继续按原始响应处理
+      }
+    }
+  }
+  if (
+    !readerToken &&
+    res.status >= 200 &&
+    res.status < 300 &&
+    looksLikeJson(res.text) &&
+    /"content_encoded"\s*:/.test(res.text) &&
+    /"can_read"\s*:\s*true/.test(res.text)
+  ) {
+    try {
+      const token = await ensureReaderTicket(url, src, headers)
+      if (token) {
+        readerToken = token
+        res = await requestRaw(
+          url,
+          src.bookSourceUrl,
+          { method: 'GET', headers: withReader(token) },
+          src.sourceId,
+          src.bookSourceUrl,
+        )
+      }
+    } catch {
+      // 取票失败时保留原始响应
+    }
+  }
+  if (res.status >= 200 && res.status < 300 && looksLikeJson(res.text)) {
+    try {
+      const j = JSON.parse(res.text)
+      const d = j?.data
+      if (
+        d &&
+        typeof d === 'object' &&
+        !d.content &&
+        d.content_encoded &&
+        d.content_nonce &&
+        d.can_read !== false &&
+        readerToken
+      ) {
+        try {
+          const decoded = decodeReaderContent(
+            String(d.content_encoded),
+            String(d.content_nonce),
+            readerToken,
+          )
+          if (decoded) {
+            d.content = decoded
+            return JSON.stringify(j)
+          }
+        } catch {
+          // 解密失败时保留原始响应
+        }
+      }
+    } catch {
+      // 非 JSON 或结构变化
+    }
+  }
+  if (res.status < 200 || res.status >= 300) throw new Error('源站返回 ' + res.status)
+  return res.text
 }
 
 /* ---------- 规则解析 ---------- */
@@ -221,17 +617,52 @@ function stripJs(rule: string): string {
 
 /** 「阅读」的 CSS 简写会在选择器末尾带序号：div.author.0 是第 0 个匹配 */
 function queryAt(root: any, sel: string): any {
+  const eq = sel.match(/^(.*?):eq\(\s*(-?\d+)\s*\)\s*$/)
+  if (eq && eq[1]) {
+    try {
+      const list = root.querySelectorAll(eq[1])
+      const n = Number(eq[2])
+      return list[n < 0 ? list.length + n : n] ?? null
+    } catch {
+      return null
+    }
+  }
+  if (sel.includes(':eq(')) {
+    const replaced = sel.replace(/:eq\(\s*(\d+)\s*\)/g, (_m, n) => `:nth-child(${Number(n) + 1})`)
+    try {
+      return root.querySelector(replaced)
+    } catch {
+      return null
+    }
+  }
   const m = sel.match(/^(.*)\.(\d+)$/)
-  if (!m || !m[1]) return root.querySelector(sel)
-  return root.querySelectorAll(m[1])[Number(m[2])] ?? null
+  if (!m || !m[1]) {
+    try {
+      return root.querySelector(sel)
+    } catch {
+      return null
+    }
+  }
+  try {
+    return root.querySelectorAll(m[1])[Number(m[2])] ?? null
+  } catch {
+    return null
+  }
 }
 
-/** `<js>` 规则里的 result：整页取文档的 HTML，节点取自身 outerHTML */
+/** `<js>` 规则里的 result：整页取文档的 HTML，节点取自身 outerHTML，JSON 对象取序列化文本 */
 function jsInput(root: any): string {
   if (typeof root === 'string') return root
   if (root?.documentElement) return root.documentElement.outerHTML
   if (root?.outerHTML !== undefined) return root.outerHTML
   if (root?.innerHTML !== undefined) return root.innerHTML
+  if (root && typeof root === 'object') {
+    try {
+      return JSON.stringify(root)
+    } catch {
+      return ''
+    }
+  }
   return String(root ?? '')
 }
 
@@ -241,13 +672,17 @@ function jsInput(root: any): string {
  * 三种写法依次尝试：单个表达式（`return (code)`）、带顶层 return 的语句块、
  * 以及「最后一个表达式的值就是结果」（阅读的规则常常不写 return，用 eval 取完成值）。
  */
-async function runJsExpr(code: string, result: string, baseUrl: string): Promise<string> {
+async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: string): Promise<string> {
   if (!code) return ''
-  return evalBookSourceJs(code, result, baseUrl)
+  return evalBookSourceJs(code, result, baseUrl, {
+    lib: ctx.src.jsLib || '',
+    state: ctx.rt.state,
+    net: (req) => bridgeNet(ctx, req),
+  })
 }
 
-async function runJsRule(root: any, code: string, baseUrl = ''): Promise<string> {
-  return runJsExpr(code, jsInput(root), baseUrl)
+async function runJsRule(ctx: RuleCtx, root: any, code: string, baseUrl = ''): Promise<string> {
+  return runJsExpr(ctx, code, jsInput(root), baseUrl)
 }
 
 function applyRegex(text: string, re: string, rep: string): string {
@@ -359,27 +794,27 @@ function pickListRead(root: any, rule: string): any[] {
   return []
 }
 
-async function interpolate(root: any, text: string, baseUrl: string): Promise<string> {
+async function interpolate(ctx: RuleCtx, root: any, text: string, baseUrl: string): Promise<string> {
   const re = /\{\{([^}]+)\}\}/g
   let out = ''
   let last = 0
   let m: RegExpExecArray | null
   while ((m = re.exec(text))) {
     out += text.slice(last, m.index)
-    out += String((await pick(root, m[1].trim(), baseUrl)) ?? '')
+    out += String((await pick(ctx, root, m[1].trim(), baseUrl)) ?? '')
     last = m.index + m[0].length
   }
   return out + text.slice(last)
 }
 
-/** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等；末尾可以挂 ##正则##替换 */
-async function pick(root: any, rule: string | undefined, baseUrl: string): Promise<string> {
+/** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等；末尾可以挂 ##正则##替换 或 <js> */
+async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: string): Promise<string> {
   if (!rule) return ''
   const raw = String(rule).trim()
 
   // 整条规则就是 <js>…</js>：书源用它做字符串处理（顶点小说的正文规则就是这种）
   const jsOnly = raw.match(/^<js>([\s\S]*?)<\/js>$/)
-  if (jsOnly) return runJsRule(root, jsOnly[1].trim(), baseUrl)
+  if (jsOnly) return runJsRule(ctx, root, jsOnly[1].trim(), baseUrl)
 
   /**
    * 「选择器@属性@js:表达式」是「阅读」的两段式：先按前半截取值，再交给 JS 改写。
@@ -389,8 +824,19 @@ async function pick(root: any, rule: string | undefined, baseUrl: string): Promi
   if (jsAt >= 0) {
     const head = raw.slice(0, jsAt).trim()
     const expr = raw.slice(jsAt + 4).trim()
-    const got = head ? await pick(root, head, baseUrl) : ''
-    return (await runJsExpr(expr, got, baseUrl)) || got
+    const got = head ? await pick(ctx, root, head, baseUrl) : jsInput(root)
+    const res = await runJsExpr(ctx, expr, got, baseUrl)
+    return head ? res || got : res
+  }
+
+  // 选择器后挂 <js>…</js>：先取选择器的值，再作为 result 交给 JS 改写（得奇封面地址就是这样算的）
+  const tailJs = raw.match(/^([\s\S]*?)<js>([\s\S]*?)<\/js>\s*$/)
+  if (tailJs) {
+    const head = tailJs[1].trim()
+    const code = tailJs[2].trim()
+    const got = head ? await pick(ctx, root, head, baseUrl) : jsInput(root)
+    const res = await runJsExpr(ctx, code, got, baseUrl)
+    return res || got
   }
 
   const r = stripJs(raw)
@@ -406,7 +852,7 @@ async function pick(root: any, rule: string | undefined, baseUrl: string): Promi
   // 带 {{}} 的规则不是选择器，是拼字符串：每个占位符换成它自己那条规则算出来的值
   // （酷我小说的书籍/章节地址就是这么拼的：/novels/api/book/{{$.book_id}}/chapters/{{$.chapter_id}}）
   if (clean.includes('{{')) {
-    const joined = await interpolate(root, clean, baseUrl)
+    const joined = await interpolate(ctx, root, clean, baseUrl)
     return applyRegex(joined, re, rep)
   }
 
@@ -418,10 +864,18 @@ async function pick(root: any, rule: string | undefined, baseUrl: string): Promi
     return applyRegex(s, re, rep)
   }
 
-  // 「@text」表示取当前元素自身，没有选择器
+  // 「@text」表示取当前元素自身，没有选择器；直接写 href/src/text 时也按当前节点的属性取
   const at = clean.lastIndexOf('@')
-  const sel = at > 0 ? clean.slice(0, at).trim() : ''
-  const attr = at >= 0 ? clean.slice(at + 1).trim() || 'text' : 'text'
+  let sel = at > 0 ? clean.slice(0, at).trim() : ''
+  let attr = at >= 0 ? clean.slice(at + 1).trim() || 'text' : 'text'
+  if (at < 0 && (READ_ATTRS.has(clean) || clean.startsWith('data-'))) {
+    sel = ''
+    attr = clean
+  }
+  if (at === 0) {
+    sel = ''
+    attr = clean.slice(1).trim() || 'text'
+  }
 
   let el: any = null
   try {
@@ -435,28 +889,67 @@ async function pick(root: any, rule: string | undefined, baseUrl: string): Promi
   if (attr === 'text') v = el.textContent
   else if (attr === 'html') v = el.innerHTML
   else if (attr === 'ownText')
-    v = [...el.childNodes]
+    v = [...(el.childNodes || [])]
       .filter((n: Node) => n.nodeType === 3)
       .map((n: Node) => n.textContent)
       .join('')
-  else v = el.getAttribute(attr) ?? ''
+  else v = el.getAttribute ? el.getAttribute(attr) ?? '' : ''
 
   v = String(v).trim()
   if ((attr === 'href' || attr === 'src') && v) v = abs(v, baseUrl)
   return applyRegex(v, re, rep)
 }
 
-function pickList(root: any, rule: string | undefined, _baseUrl: string): any[] {
+function normalizeListItem(item: any): any {
+  if (typeof item === 'string') {
+    const s = item.trim()
+    if (looksLikeJson(s)) {
+      try {
+        const parsed = JSON.parse(s)
+        if (parsed && typeof parsed === 'object') return parsed
+      } catch {
+        // 保持原字符串
+      }
+    }
+    return s
+  }
+  return item
+}
+
+function parseListText(text: string): any[] {
+  const t = String(text || '').trim()
+  if (!t) return []
+  if (looksLikeJson(t)) {
+    try {
+      const v = JSON.parse(t)
+      if (Array.isArray(v)) return v.map(normalizeListItem)
+      if (v && typeof v === 'object') return [v]
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
+async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: string): Promise<any[]> {
   if (!rule) return []
-  const r = stripJs(String(rule).trim()).replace(/^@css:\s*/i, '')
+  const raw = String(rule).trim()
+  if (isJsRule(raw)) {
+    const code =
+      raw.startsWith('@js:')
+        ? raw.slice(4).trim()
+        : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
+    return parseListText(await runJsExpr(ctx, code, jsInput(root), baseUrl))
+  }
+  const r = stripJs(raw).replace(/^@css:\s*/i, '')
   if (!r) return []
 
-  if (isJsRule(r)) return []
   if (isReadRule(r)) return pickListRead(root, r)
 
-  if (r.startsWith('$.') || r.startsWith('$[')) {
-    const v = jsonPath(root, r)
-    return Array.isArray(v) ? v : []
+  if (r.startsWith('$.') || r.startsWith('$[') || r === '$') {
+    const v = r === '$' ? root : jsonPath(root, r)
+    if (Array.isArray(v)) return v.map(normalizeListItem)
+    return []
   }
 
   // 有些书源写的不是合法 CSS 选择器，抛错就当没有
@@ -515,31 +1008,36 @@ export function sanitize(html: string): string {
 
 function fillUrl(tpl: string | undefined, key: string, page: number): string {
   return String(tpl || '')
+    .replace(
+      /\{\{\s*java\.(?:encodeURIComponent|encodeURI)\(\s*(?:key|keyword|searchKey)\s*\)\s*\}\}/g,
+      encodeURIComponent(key),
+    )
     .replace(/\{\{\s*(key|keyword|searchKey)\s*\}\}/g, encodeURIComponent(key))
     .replace(/\{\{\s*page\s*\}\}/g, String(page))
 }
 
-const looksLikeJson = (t: string) => /^[\s]*[[{]/.test(t)
-const HAS_KEY_SLOT = /\{\{\s*(key|keyword|searchKey)\s*\}\}/
+const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:key|keyword|searchKey)\s*\)?\s*\}\}/
 
 /* ---------- 书源操作 ---------- */
 
 function pickBooks(
+  ctx: RuleCtx,
   list: any[],
   rules: { name?: string; author?: string; bookUrl?: string; coverUrl?: string },
   baseUrl: string,
 ): Promise<BookItem[]> {
   return Promise.all(
     list.map(async (item) => ({
-      name: await pick(item, rules.name, baseUrl),
-      author: await pick(item, rules.author, baseUrl),
-      url: await pick(item, rules.bookUrl, baseUrl),
-      cover: await pick(item, rules.coverUrl, baseUrl),
+      name: await pick(ctx, item, rules.name, baseUrl),
+      author: await pick(ctx, item, rules.author, baseUrl),
+      url: await pick(ctx, item, rules.bookUrl, baseUrl),
+      cover: await pick(ctx, item, rules.coverUrl, baseUrl),
     })),
   )
 }
 
 export async function search(src: BookSource, key: string, page = 1): Promise<BookItem[]> {
+  const ctx = ctxOf(src)
   const rs = src.ruleSearch || {}
   const re = src.ruleExplore || {}
 
@@ -571,18 +1069,20 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
   const bookUrlRule = rs.bookUrl || re.bookUrl
   const coverRule = rs.coverUrl || re.coverUrl
 
+  const headers = await resolveHeaders(src)
   const text = await request(
     url,
     src.bookSourceUrl,
     {
       method: opts.method,
       body: opts.body != null ? fillUrl(opts.body, key, page) : undefined,
-      headers: { ...sourceHeaders(src), ...opts.headers },
+      headers: { ...headers, ...opts.headers },
     },
     src.sourceId,
     src.bookSourceUrl,
   )
 
+  const baseUrl = url
   if (looksLikeJson(text)) {
     let data: any
     try {
@@ -590,11 +1090,21 @@ export async function search(src: BookSource, key: string, page = 1): Promise<Bo
     } catch {
       throw new Error('源站返回的 JSON 解析不了')
     }
-    return pickBooks(pickList(data, bookList, src.bookSourceUrl), { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule }, src.bookSourceUrl)
+    return pickBooks(
+      ctx,
+      await pickList(ctx, data, bookList, baseUrl),
+      { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule },
+      baseUrl,
+    )
   }
 
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return pickBooks(pickList(doc, bookList, src.bookSourceUrl), { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule }, src.bookSourceUrl)
+  return pickBooks(
+    ctx,
+    await pickList(ctx, doc, bookList, baseUrl),
+    { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule },
+    baseUrl,
+  )
 }
 
 export interface ExploreCategory {
@@ -602,19 +1112,12 @@ export interface ExploreCategory {
   url: string
 }
 
-/**
- * 解析 exploreUrl。书源里有两种写法：
- *   文本：「分类名::地址」一行一个
- *   JSON：[{"title":"玄幻","url":"/xuanhuan/{{page}}.html"}]
- * 只有地址的分类会被留下——地址为空的那些要配合 ruleExplore.url 再拼，这里不处理。
- */
-export function parseExploreUrl(src: BookSource): ExploreCategory[] {
-  const raw = String(src.exploreUrl ?? '').trim()
-  if (!raw) return []
-
-  if (raw.startsWith('[')) {
+function parseExploreText(raw: string): ExploreCategory[] {
+  const text = String(raw ?? '').trim()
+  if (!text) return []
+  if (text.startsWith('[')) {
     try {
-      const arr = JSON.parse(raw)
+      const arr = JSON.parse(text)
       if (Array.isArray(arr)) {
         return arr
           .map((x: any) => {
@@ -628,8 +1131,7 @@ export function parseExploreUrl(src: BookSource): ExploreCategory[] {
       // 不是合法 JSON，落到下面的文本格式
     }
   }
-
-  return raw
+  return text
     .split('\n')
     .map((line) => {
       const i = line.indexOf('::')
@@ -641,11 +1143,43 @@ export function parseExploreUrl(src: BookSource): ExploreCategory[] {
     .filter((x): x is ExploreCategory => x !== null)
 }
 
+const exploreCache = new WeakMap<BookSource, { raw: string; promise: Promise<ExploreCategory[]> }>()
+
+/**
+ * 解析 exploreUrl。书源里有三种写法：
+ *   文本：「分类名::地址」一行一个
+ *   JSON：[{"title":"玄幻","url":"/xuanhuan/{{page}}.html"}]
+ *   @js: 脚本（可调 java.ajax 取分类接口后返回 JSON 数组）
+ * 只有地址的分类会被留下——地址为空的那些要配合 ruleExplore.url 再拼，这里不处理。
+ */
+export async function parseExploreUrl(src: BookSource): Promise<ExploreCategory[]> {
+  const raw = String(src.exploreUrl ?? '').trim()
+  if (!raw) return []
+  const hit = exploreCache.get(src)
+  if (hit && hit.raw === raw) return hit.promise
+  let promise: Promise<ExploreCategory[]>
+  if (raw.startsWith('@js:') || raw.startsWith('<js>')) {
+    const code =
+      raw.startsWith('@js:')
+        ? raw.slice(4).trim()
+        : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
+    promise = runJsExpr(ctxOf(src), code, '', src.bookSourceUrl)
+      .then(parseExploreText)
+      .catch(() => [])
+  } else {
+    promise = Promise.resolve(parseExploreText(raw))
+  }
+  exploreCache.set(src, { raw, promise })
+  return promise
+}
+
 /** 分类浏览：地址用分类里给的，解析规则走 ruleExplore。翻页靠分类地址里的 {{page}} */
 export async function explore(src: BookSource, categoryUrl: string, page = 1): Promise<BookItem[]> {
+  const ctx = ctxOf(src)
   const re = src.ruleExplore || {}
   const url = abs(fillUrl(categoryUrl, '', page), src.bookSourceUrl)
-  const text = await getText(url, src.bookSourceUrl, sourceHeaders(src), src.sourceId, src.bookSourceUrl)
+  const headers = await resolveHeaders(src)
+  const text = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
 
   if (looksLikeJson(text)) {
     let data: any
@@ -654,11 +1188,75 @@ export async function explore(src: BookSource, categoryUrl: string, page = 1): P
     } catch {
       throw new Error('源站返回的 JSON 解析不了')
     }
-    return pickBooks(pickList(data, re.bookList, src.bookSourceUrl), { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl }, src.bookSourceUrl)
+    return pickBooks(
+      ctx,
+      await pickList(ctx, data, re.bookList, url),
+      { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl },
+      url,
+    )
   }
 
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return pickBooks(pickList(doc, re.bookList, src.bookSourceUrl), { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl }, src.bookSourceUrl)
+  return pickBooks(
+    ctx,
+    await pickList(ctx, doc, re.bookList, url),
+    { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl },
+    url,
+  )
+}
+
+/** 书籍详情：按 ruleBookInfo 解析，包含 tocUrl 供目录请求使用 */
+export async function bookInfo(src: BookSource, bookUrl: string): Promise<BookInfo> {
+  const empty: BookInfo = {
+    name: '',
+    author: '',
+    kind: '',
+    intro: '',
+    cover: '',
+    lastChapter: '',
+    updateTime: '',
+    wordCount: '',
+    tocUrl: '',
+  }
+  const ri = src.ruleBookInfo
+  if (!ri) return empty
+  const ctx = ctxOf(src)
+  const headers = await resolveHeaders(src)
+  const text = await getText(bookUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
+  let root: any
+  if (looksLikeJson(text)) {
+    try {
+      root = JSON.parse(text)
+    } catch {
+      root = text
+    }
+  } else {
+    root = new DOMParser().parseFromString(text, 'text/html')
+  }
+  const baseUrl = bookUrl
+  const [name, author, kind, intro, cover, lastChapter, updateTime, wordCount, tocUrl] =
+    await Promise.all([
+      pick(ctx, root, ri.name, baseUrl),
+      pick(ctx, root, ri.author, baseUrl),
+      pick(ctx, root, ri.kind, baseUrl),
+      pick(ctx, root, ri.intro, baseUrl),
+      pick(ctx, root, ri.coverUrl, baseUrl),
+      pick(ctx, root, ri.lastChapter, baseUrl),
+      pick(ctx, root, ri.updateTime, baseUrl),
+      pick(ctx, root, ri.wordCount, baseUrl),
+      pick(ctx, root, ri.tocUrl, baseUrl),
+    ])
+  return {
+    name,
+    author,
+    kind,
+    intro,
+    cover,
+    lastChapter,
+    updateTime,
+    wordCount,
+    tocUrl: tocUrl ? abs(tocUrl, bookUrl) : '',
+  }
 }
 
 /** 有些站把完整目录单独放一页，书籍页只留一个入口。阅友写的是「查看目录」，最初没进名单 ⇒ 只显示试读 3 章 */
@@ -677,66 +1275,102 @@ function chapterLabel(el: any, raw: string): string {
   return own || raw
 }
 
-async function readChapters(src: BookSource, doc: Document): Promise<Chapter[]> {
-  const rt = src.ruleToc || {}
+async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promise<Chapter[]> {
+  const rt = ctx.src.ruleToc || {}
+  const items = await pickList(ctx, doc, rt.chapterList, pageUrl)
   const list = await Promise.all(
-    pickList(doc, rt.chapterList, src.bookSourceUrl).map(async (el) => {
-      const raw = await pick(el, rt.chapterName, src.bookSourceUrl)
+    items.map(async (el) => {
+      const raw = await pick(ctx, el, rt.chapterName, pageUrl)
       return {
         name: chapterLabel(el, raw),
-        url: await pick(el, rt.chapterUrl, src.bookSourceUrl),
+        url: await pick(ctx, el, rt.chapterUrl, pageUrl),
       }
     }),
   )
   return list.filter((c) => c.name && c.url)
 }
 
-export async function toc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
-  const list = await readToc(src, bookUrl)
+const CHAPTER_NO = /^\s*(?:第\s*([0-9]+)\s*章|([0-9]+))/
+const chapterNo = (name: string) => {
+  const m = name.match(CHAPTER_NO)
+  if (!m) return Number.NaN
+  const n = Number(m[1] ?? m[2])
+  return Number.isFinite(n) ? n : Number.NaN
+}
+
+export async function toc(src: BookSource, bookUrl: string, tocUrl?: string): Promise<Chapter[]> {
+  const list = await readToc(src, bookUrl, tocUrl)
   /**
    * 站点给的目录顺序并不统一：同一个站在不同书上都能一个倒序一个正序，
    * 靠一个 reverse 开关治不了。章节名里带序号的直接按序号排最稳；
    * 认不出序号的源再退回 reverse 开关。
    */
-  const numbered = list.filter((c) => CHAPTER_NO.test(c.name))
-  if (numbered.length >= list.length * 0.7) {
-    return list.slice().sort((a, b) => chapterNo(a.name) - chapterNo(b.name))
+  const nums = list.map((c) => chapterNo(c.name))
+  const numberedCount = nums.filter((n) => Number.isFinite(n)).length
+  if (numberedCount >= list.length * 0.7 && list.length > 1) {
+    let ordered = true
+    let prev = -Infinity
+    for (const n of nums) {
+      if (!Number.isFinite(n)) continue
+      if (n < prev) {
+        ordered = false
+        break
+      }
+      prev = n
+    }
+    if (!ordered) {
+      const indexed = list.map((c, i) => ({ c, n: Number.isFinite(nums[i]) ? nums[i] : Number.MAX_SAFE_INTEGER }))
+      indexed.sort((a, b) => a.n - b.n)
+      return indexed.map((x) => x.c)
+    }
+    return list
   }
 
   return src.ruleToc?.reverse ? list.slice().reverse() : list
 }
 
-const CHAPTER_NO = /^\s*(?:第\s*([0-9]+)\s*章|([0-9]+))/
-const chapterNo = (name: string) => {
-  const m = name.match(CHAPTER_NO)
-  const n = Number(m?.[1] ?? m?.[2])
-  return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER
-}
-
 /** 目录翻页上限：规则写错时别把源站抓爆 */
 const MAX_TOC_PAGES = 20
 
-async function chaptersOf(src: BookSource, text: string): Promise<{ list: Chapter[]; next: string }> {
+async function chaptersOf(
+  src: BookSource,
+  text: string,
+  pageUrl: string,
+): Promise<{ list: Chapter[]; next: string }> {
+  const ctx = ctxOf(src)
   const rt = src.ruleToc || {}
   if (looksLikeJson(text)) {
-    const data = JSON.parse(text)
+    let data: any
+    try {
+      data = JSON.parse(text)
+    } catch {
+      return { list: [], next: '' }
+    }
+    const items = await pickList(ctx, data, rt.chapterList, pageUrl)
     const list = await Promise.all(
-      pickList(data, rt.chapterList, src.bookSourceUrl).map(async (item) => ({
-        name: await pick(item, rt.chapterName, src.bookSourceUrl),
-        url: await pick(item, rt.chapterUrl, src.bookSourceUrl),
-      })),
+      items.map(async (item) => {
+        const raw = await pick(ctx, item, rt.chapterName, pageUrl)
+        return {
+          name: raw,
+          url: await pick(ctx, item, rt.chapterUrl, pageUrl),
+        }
+      }),
     )
-    return { list, next: await pick(data, rt.nextTocUrl, src.bookSourceUrl) }
+    return { list: list.filter((c) => c.name && c.url), next: await pick(ctx, data, rt.nextTocUrl, pageUrl) }
   }
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return { list: await readChapters(src, doc), next: await pick(doc, rt.nextTocUrl, src.bookSourceUrl) }
+  return {
+    list: await readChapters(ctx, doc, pageUrl),
+    next: await pick(ctx, doc, rt.nextTocUrl, pageUrl),
+  }
 }
 
-async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
-  const headers = sourceHeaders(src)
-  const text = await getText(bookUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
+async function readToc(src: BookSource, bookUrl: string, tocUrl?: string): Promise<Chapter[]> {
+  const headers = await resolveHeaders(src)
+  const firstUrl = tocUrl ? abs(tocUrl, bookUrl) : bookUrl
+  const text = await getText(firstUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
 
-  const first = await chaptersOf(src, text)
+  const first = await chaptersOf(src, text, firstUrl)
   let list = first.list
   let next = first.next
 
@@ -753,6 +1387,7 @@ async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
         const more = await chaptersOf(
           src,
           await getText(entryUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl),
+          entryUrl,
         )
         if (more.list.length > list.length) {
           list = more.list
@@ -765,11 +1400,13 @@ async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
   }
 
   // 目录翻页：nextTocUrl 给出下一页地址，一页页追加
-  const seen = new Set<string>([bookUrl])
+  const seen = new Set<string>([bookUrl, firstUrl])
+  let lastUrl = firstUrl
   for (let page = 1; next && page < MAX_TOC_PAGES; page++) {
-    const url = abs(next, src.bookSourceUrl)
+    const url = abs(next, lastUrl || src.bookSourceUrl)
     if (!url || seen.has(url)) break
     seen.add(url)
+    lastUrl = url
 
     let pageText: string
     try {
@@ -777,7 +1414,7 @@ async function readToc(src: BookSource, bookUrl: string): Promise<Chapter[]> {
     } catch {
       break
     }
-    const more = await chaptersOf(src, pageText)
+    const more = await chaptersOf(src, pageText, url)
     if (!more.list.length) break
     list = list.concat(more.list)
     next = more.next
@@ -820,8 +1457,9 @@ function paragraphs(text: string): string {
 const MAX_CONTENT_PAGES = 20
 
 export async function content(src: BookSource, chapterUrl: string): Promise<string> {
+  const ctx = ctxOf(src)
   const rc = src.ruleContent || {}
-  const headers = sourceHeaders(src)
+  const headers = await resolveHeaders(src)
   const parts: string[] = []
   const seen = new Set<string>()
   let url = chapterUrl
@@ -830,20 +1468,26 @@ export async function content(src: BookSource, chapterUrl: string): Promise<stri
     if (seen.has(url)) break
     seen.add(url)
 
-    const text = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl)
+    const text = await fetchChapterText(url, src, headers)
     let html = ''
     let next = ''
+    const baseUrl = url
     if (looksLikeJson(text)) {
-      const data = JSON.parse(text)
-      html = String((await pick(data, rc.content, src.bookSourceUrl)) || '')
-      next = await pick(data, rc.nextContentUrl, src.bookSourceUrl)
+      let data: any
+      try {
+        data = JSON.parse(text)
+      } catch {
+        data = text
+      }
+      html = String((await pick(ctx, data, rc.content, baseUrl)) || '')
+      next = await pick(ctx, data, rc.nextContentUrl, baseUrl)
     } else {
       const doc = new DOMParser().parseFromString(text, 'text/html')
-      html = await pick(doc, rc.content, src.bookSourceUrl)
-      next = await pick(doc, rc.nextContentUrl, src.bookSourceUrl)
+      html = await pick(ctx, doc, rc.content, baseUrl)
+      next = await pick(ctx, doc, rc.nextContentUrl, baseUrl)
     }
     if (html) parts.push(html)
-    url = next ? abs(next, src.bookSourceUrl) : ''
+    url = next ? abs(next, baseUrl) : ''
   }
 
   return sanitize(paragraphs(purify(parts.join('\n'), rc.replaceRegex)))

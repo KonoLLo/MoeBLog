@@ -1040,6 +1040,7 @@ function chaptersToEpisodes(chapters) {
 
 /** 详情要请求一次网页，详情和章节又是分开调的，缓存一下免得请求两遍 */
 const infoCache = new Map()
+const infoPending = new Map()
 
 /**
  * optionList 的选项写成「值-显示名」，* 开头表示默认选中。
@@ -1071,12 +1072,19 @@ async function loadInfo(src, sourceKey, comicId) {
   const hit = infoCache.get(ck)
   if (hit && Date.now() - hit.at < 60_000) return hit.data
 
+  const pending = infoPending.get(ck)
+  if (pending) return pending
+
   // 新版书源是 comic.loadInfo，老版是 loadComicDetails
   const fn = src.comic?.loadInfo ?? src.loadComicDetails
   if (typeof fn !== 'function') throw new Error('书源没有实现详情')
-  const data = await fn.call(src, comicId)
-  infoCache.set(ck, { at: Date.now(), data })
-  return data
+  const task = (async () => {
+    const data = await fn.call(src, comicId)
+    infoCache.set(ck, { at: Date.now(), data })
+    return data
+  })().finally(() => infoPending.delete(ck))
+  infoPending.set(ck, task)
+  return task
 }
 
 self.onmessage = async (e) => {

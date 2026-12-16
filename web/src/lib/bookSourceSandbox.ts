@@ -1,13 +1,41 @@
 // 小说书源 JS 沙箱宿主。书源代码只在隐藏的 sandbox iframe 内创建的独立 Worker 中执行：
 // iframe 不开启 allow-same-origin，处在不透明源里；父页面不向它暴露 Cookie、DOM 或后台接口，
-// 只通过 postMessage 传入规则代码、result、baseUrl，并接收字符串结果。
+// 只通过 postMessage 传入规则代码、result、baseUrl 和受控的源状态，并接收字符串结果。
+// 规则里的 java.* 网络调用不会真的从沙箱发请求：沙箱把缺的请求报回来，由宿主走签名代理取回后重放。
 
 import { versionedAssetUrl } from '@/lib/assets'
 
 const SANDBOX_URL = versionedAssetUrl('/workers/book-source-sandbox.html')
 const SANDBOX_FLAG = 'moe-book-source-sandbox'
 const READY_TIMEOUT = 5_000
-const EVAL_TIMEOUT = 3_000
+const EVAL_TIMEOUT = 5_000
+const MAX_NET_ROUNDS = 8
+const MAX_NET_REQUESTS = 32
+
+export interface SandboxNetRequest {
+  url: string
+  method: string
+  body: string
+  headers: Record<string, string>
+}
+
+export interface SandboxNetResponse {
+  status: number
+  body: string
+}
+
+export interface SandboxState {
+  variable: string
+  loginHeader: string
+  loginInfo: Record<string, string>
+}
+
+export interface EvalOptions {
+  /** 书源自带的 jsLib，在每条规则执行前注入同一作用域 */
+  lib?: string
+  state?: SandboxState
+  net?: (req: SandboxNetRequest) => Promise<SandboxNetResponse>
+}
 
 interface SandboxMessage {
   flag?: unknown
@@ -16,10 +44,20 @@ interface SandboxMessage {
   ok?: unknown
   value?: unknown
   error?: unknown
+  missing?: unknown
+  variable?: unknown
+  loginHeader?: unknown
+}
+
+interface RawResult {
+  value: string
+  missing: SandboxNetRequest[]
+  variable?: string
+  loginHeader?: string
 }
 
 interface PendingEval {
-  resolve: (value: string) => void
+  resolve: (value: RawResult) => void
   reject: (error: Error) => void
   timer: number
 }
@@ -64,6 +102,36 @@ function teardown(error: Error): void {
   }
 }
 
+function parseMissing(raw: unknown): SandboxNetRequest[] {
+  if (!Array.isArray(raw)) return []
+  const out: SandboxNetRequest[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const o = item as Record<string, unknown>
+    if (typeof o.url !== 'string' || !o.url) continue
+    const headers: Record<string, string> = {}
+    if (o.headers && typeof o.headers === 'object') {
+      for (const [k, v] of Object.entries(o.headers as Record<string, unknown>)) {
+        headers[String(k)] = String(v ?? '')
+      }
+    }
+    out.push({
+      url: o.url,
+      method: String(o.method ?? 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
+      body: typeof o.body === 'string' ? o.body : '',
+      headers,
+    })
+  }
+  return out
+}
+
+export function netKey(req: SandboxNetRequest): string {
+  const headers = Object.keys(req.headers)
+    .sort()
+    .map((k) => [k.toLowerCase(), String(req.headers[k] ?? '')])
+  return JSON.stringify([req.method, req.url, req.body || '', headers])
+}
+
 function onWindowMessage(event: MessageEvent): void {
   if (!frame || event.source !== frame.contentWindow) return
   const data = event.data
@@ -95,7 +163,12 @@ function onWindowMessage(event: MessageEvent): void {
   pending.delete(id)
   window.clearTimeout(p.timer)
   if (data.ok === true) {
-    p.resolve(typeof data.value === 'string' ? data.value : String(data.value ?? ''))
+    p.resolve({
+      value: typeof data.value === 'string' ? data.value : String(data.value ?? ''),
+      missing: parseMissing(data.missing),
+      variable: typeof data.variable === 'string' ? data.variable : undefined,
+      loginHeader: typeof data.loginHeader === 'string' ? data.loginHeader : undefined,
+    })
   } else {
     p.reject(new Error(typeof data.error === 'string' && data.error ? data.error : '书源规则执行失败'))
   }
@@ -140,14 +213,10 @@ function ensureFrame(): Promise<void> {
   return createFrame()
 }
 
-/** 在隔离沙箱里执行一段书源 JS，只传 result / baseUrl，只拿回字符串结果 */
-export async function evalBookSourceJs(code: string, result: string, baseUrl: string): Promise<string> {
-  if (!code) return ''
-  await ensureFrame()
+async function evalOnceWithDetails(payload: Record<string, unknown>): Promise<RawResult> {
   const target = frame?.contentWindow
   if (!target) throw new Error('书源执行环境未就绪')
-
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<RawResult>((resolve, reject) => {
     const id = ++seq
     const timer = window.setTimeout(() => {
       if (!pending.has(id)) return
@@ -155,18 +224,7 @@ export async function evalBookSourceJs(code: string, result: string, baseUrl: st
     }, EVAL_TIMEOUT)
     pending.set(id, { resolve, reject, timer })
     try {
-      // iframe 是不透明源，无法用具体 origin 作为 targetOrigin
-      target.postMessage(
-        {
-          flag: SANDBOX_FLAG,
-          kind: 'eval',
-          id,
-          code: String(code),
-          result: String(result ?? ''),
-          baseUrl: String(baseUrl ?? ''),
-        },
-        '*',
-      )
+      target.postMessage({ ...payload, flag: SANDBOX_FLAG, kind: 'eval', id }, '*')
     } catch (e) {
       const p = pending.get(id)
       if (p) {
@@ -176,4 +234,58 @@ export async function evalBookSourceJs(code: string, result: string, baseUrl: st
       }
     }
   })
+}
+
+/** 在隔离沙箱里执行一段书源 JS，只传 result / baseUrl 和书源上下文，只拿回字符串结果 */
+export async function evalBookSourceJs(
+  code: string,
+  result: string,
+  baseUrl: string,
+  options?: EvalOptions,
+): Promise<string> {
+  if (!code) return ''
+  await ensureFrame()
+  const state: SandboxState = options?.state ?? { variable: '', loginHeader: '', loginInfo: {} }
+  const lib = String(options?.lib ?? '')
+  const netCache: Record<string, SandboxNetResponse> = {}
+  const seen = new Set<string>()
+
+  for (let round = 0; round < MAX_NET_ROUNDS; round++) {
+    const outcome = await evalOnceWithDetails({
+      code: String(code),
+      result: String(result ?? ''),
+      baseUrl: String(baseUrl ?? ''),
+      lib,
+      variable: state.variable,
+      loginHeader: state.loginHeader,
+      loginInfo: state.loginInfo,
+      net: netCache,
+    })
+    if (outcome.variable !== undefined) state.variable = outcome.variable
+    if (outcome.loginHeader !== undefined) state.loginHeader = outcome.loginHeader
+
+    const missing = outcome.missing.filter(
+      (req) => !Object.prototype.hasOwnProperty.call(netCache, netKey(req)),
+    )
+    if (!missing.length || !options?.net) return outcome.value
+
+    let fetched = 0
+    for (const req of missing) {
+      const key = netKey(req)
+      if (Object.prototype.hasOwnProperty.call(netCache, key)) continue
+      if (fetched >= MAX_NET_REQUESTS) break
+      fetched += 1
+      if (seen.has(key)) {
+        netCache[key] = { status: 0, body: '' }
+        continue
+      }
+      seen.add(key)
+      try {
+        netCache[key] = await options.net(req)
+      } catch {
+        netCache[key] = { status: 0, body: '' }
+      }
+    }
+  }
+  return ''
 }

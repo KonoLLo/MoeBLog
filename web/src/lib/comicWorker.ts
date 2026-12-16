@@ -211,6 +211,75 @@ export async function loadImage(
   return res.result.buffer
 }
 
+interface ImageJob {
+  run: () => Promise<ArrayBuffer>
+  priority: number
+  seq: number
+  cancelled: boolean
+  resolve: (v: ArrayBuffer) => void
+  reject: (e: Error) => void
+}
+
+const IMAGE_CONCURRENCY = 4
+const imageQueue: ImageJob[] = []
+let imageActive = 0
+let imageSeq = 0
+
+function pumpImageQueue() {
+  while (imageActive < IMAGE_CONCURRENCY && imageQueue.length) {
+    let best = 0
+    for (let i = 1; i < imageQueue.length; i++) {
+      const a = imageQueue[i]
+      const b = imageQueue[best]
+      if (a.priority > b.priority || (a.priority === b.priority && a.seq < b.seq)) best = i
+    }
+    const job = imageQueue.splice(best, 1)[0]
+    if (job.cancelled) continue
+    imageActive += 1
+    job
+      .run()
+      .then(job.resolve, job.reject)
+      .finally(() => {
+        imageActive -= 1
+        pumpImageQueue()
+      })
+  }
+}
+
+/** 队列化加载图片：限制同一时刻的 Worker 请求数，可见区优先 */
+export function loadImageQueued(
+  sourceKey: string,
+  url: string,
+  comicId: string,
+  epId: string,
+  isThumb = false,
+  priority = 0,
+): { promise: Promise<ArrayBuffer>; cancel: () => void } {
+  let job: ImageJob | null = null
+  const promise = new Promise<ArrayBuffer>((resolve, reject) => {
+    job = {
+      run: () => loadImage(sourceKey, url, comicId, epId, isThumb),
+      priority,
+      seq: ++imageSeq,
+      cancelled: false,
+      resolve,
+      reject,
+    }
+    imageQueue.push(job)
+    pumpImageQueue()
+  })
+  return {
+    promise,
+    cancel: () => {
+      if (!job || job.cancelled) return
+      job.cancelled = true
+      const idx = imageQueue.indexOf(job)
+      if (idx >= 0) imageQueue.splice(idx, 1)
+      job.reject(new Error('图片加载已取消'))
+    },
+  }
+}
+
 /** 源站给的标题常带换行和成片制表符（wnacg 就是），压成单空格再交给界面 */
 function cleanText(v: unknown): unknown {
   return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : v

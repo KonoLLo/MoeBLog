@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { live2dModelDisplayUrls, loadSiteConfig } from '@/lib/siteConfig'
 import { mountLive2D, type Live2dController } from '@/lib/live2d'
-import { waitForTavernPreload } from '@/lib/postLoad'
+import { waitForTavernPreload, whenIdle } from '@/lib/postLoad'
 
 const route = useRoute()
 const router = useRouter()
@@ -52,6 +52,8 @@ async function bootLive2D() {
   const token = ++initToken
   try {
     await waitForTavernPreload()
+    if (token !== initToken || isSuppressed()) return
+    await whenIdle(3000)
     if (token !== initToken || isSuppressed()) return
     const cfg = await loadSiteConfig()
     if (token !== initToken || isSuppressed()) return

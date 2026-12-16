@@ -201,10 +201,11 @@ const searchHasNext = ref(false)
  * 所以改成按标题认：人气类进第一行，更新类进第二行，认不出来就顺位取下一个
  * 可用分区。
  */
-async function pickRowJobs(): Promise<{ upd: RowJob[]; hot: RowJob[] }> {
+async function pickRowJobs(catsReady?: Promise<void>): Promise<{ upd: RowJob[]; hot: RowJob[] }> {
   // 选了具体源就只看那个源，选「全部书源」才并发拉前 8 个
   const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value.slice(0, 8)
   const pages = await Promise.allSettled(targets.map((s) => callSource<ExplorePage[]>(s.key, '__explorePages', [])))
+  if (catsReady) await catsReady
 
   const upd: RowJob[] = []
   const hot: RowJob[] = []
@@ -265,11 +266,11 @@ async function fetchRow(jobs: RowJob[], page: number) {
   return { items, maxPage, anyMore }
 }
 
-async function loadHome() {
+async function loadHome(catsReady?: Promise<void>) {
   if (!sources.value.length || loadingHome.value) return
   loadingHome.value = true
   try {
-    const { upd, hot } = await pickRowJobs()
+    const { upd, hot } = await pickRowJobs(catsReady)
     // 两行并行拉，行内再分批；串行两轮首屏要多等十几秒
     const rows = await Promise.all([
       hot.length
@@ -598,6 +599,9 @@ function gotoSearchPage(page: number) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+const openPending = new Map<string, Promise<{ detail: Comic; episodes: Chapter[] }>>()
+let openToken = 0
+
 async function openComic(sourceKey: string, comicId: string) {
   // 从分区页/结果页/浏览页点进来的，返回时还回原列表，不把人丢回首页
   fromStage.value =
@@ -607,14 +611,32 @@ async function openComic(sourceKey: string, comicId: string) {
   episodes.value = []
   err.value = ''
   curComic.value = { sourceKey, comicId }
-  try {
-    const [d, eps] = await Promise.all([
+  const token = ++openToken
+  const key = `${sourceKey}|${comicId}`
+  let pending = openPending.get(key)
+  if (!pending) {
+    pending = Promise.all([
       callSource<Comic>(sourceKey, 'loadComicDetails', [comicId]),
       callSource<{ episodes: Chapter[] }>(sourceKey, 'loadEpisodes', [comicId]),
     ])
-    detail.value = d
-    episodes.value = eps?.episodes ?? []
+      .then(([d, eps]) => ({ detail: d, episodes: eps?.episodes ?? [] }))
+      .finally(() => {
+        if (openPending.get(key) === pending) openPending.delete(key)
+      })
+    openPending.set(key, pending)
+  }
+  try {
+    const res = await pending
+    if (
+      token !== openToken ||
+      curComic.value?.sourceKey !== sourceKey ||
+      curComic.value?.comicId !== comicId
+    )
+      return
+    detail.value = res.detail
+    episodes.value = res.episodes
   } catch (e) {
+    if (token !== openToken) return
     err.value = e instanceof Error ? e.message : '加载详情失败'
   }
 }
@@ -784,11 +806,10 @@ function scrollTop() {
 }
 
 // 换源后首页分区和分类都跟着换
-/** 换源要重算三行，而第三行取自分类树，所以先等分类再拉行 */
 async function reloadHome() {
   sections.value = []
-  await loadCategories()
-  loadHome()
+  const cats = loadCategories()
+  await Promise.all([cats, loadHome(cats)])
 }
 
 watch(srcKey, reloadHome)

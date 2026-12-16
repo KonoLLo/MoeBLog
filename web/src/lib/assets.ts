@@ -8,10 +8,37 @@ const repoPublicAssets = new Set<string>(
 )
 
 let runtimeCdnBase = ''
+let cdnHintLinks: HTMLLinkElement[] = []
+
+function syncCdnHints(base: string): void {
+  if (typeof document === 'undefined' || !document.head) return
+  for (const el of cdnHintLinks) el.remove()
+  cdnHintLinks = []
+  if (!base) return
+  let origin = ''
+  try {
+    origin = new URL(base).origin
+  } catch {
+    return
+  }
+  if (!origin || (typeof window !== 'undefined' && origin === window.location.origin)) return
+  const add = (rel: string, cross: boolean) => {
+    const link = document.createElement('link')
+    link.rel = rel
+    link.href = origin
+    link.setAttribute('data-moe-asset-cdn', '1')
+    if (cross) link.crossOrigin = 'anonymous'
+    document.head.appendChild(link)
+    cdnHintLinks.push(link)
+  }
+  add('dns-prefetch', false)
+  add('preconnect', true)
+}
 
 /** 由站点配置（后台「资源 CDN 基址」）在运行时设置；留空或非法时回退站内路径 */
 export function setAssetCdnBase(raw?: string | null): void {
   runtimeCdnBase = normalizeAssetCdnBase(raw)
+  syncCdnHints(runtimeCdnBase)
 }
 
 /** 只把仓库 public/ 里存在的文件改写到 CDN，其余（dist /assets、Worker 等）原样返回 */

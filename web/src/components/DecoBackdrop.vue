@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
+import { whenIdle } from '@/lib/postLoad'
 
 /**
  * 背景插画：贴在视口右下角，是页面背景的一部分，不是一张卡片。
@@ -10,7 +11,19 @@ import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
  * 后台留空就整个不渲染。
  */
 const cfg = useSiteConfig()
-const src = computed(() => assetDisplayUrl(cfg.value.deco_bg_url))
+const ready = ref(false)
+const src = ref('')
+function syncSrc() {
+  if (!ready.value) return
+  src.value = assetDisplayUrl(cfg.value.deco_bg_url)
+}
+watch(() => cfg.value.deco_bg_url, syncSrc)
+onMounted(() => {
+  void whenIdle(2500).then(() => {
+    ready.value = true
+    syncSrc()
+  })
+})
 </script>
 
 <template>

@@ -137,7 +137,51 @@ const FORWARDABLE = new Set([
   'sec-fetch-user',
   'sec-fetch-storage-access',
   'cookie',
+  'x-reader-client',
+  'x-reader-token',
+  'x-reader-shield',
 ])
+
+const CACHE_TTL_SECONDS = 600
+const MAX_CACHE_BYTES = 8 * 1024 * 1024
+const SENSITIVE_HEADERS = new Set([
+  'authorization',
+  'cookie',
+  'api-key',
+  'signature',
+  'time',
+  'nonce',
+  'x-auth-timestamp',
+  'x-auth-signature',
+  'token',
+  'tokenparam',
+  'x-reader-token',
+])
+
+function edgeCache(): Cache | null {
+  try {
+    return (caches as unknown as { default?: Cache }).default ?? null
+  } catch {
+    return null
+  }
+}
+
+function cacheKeyFor(url: string, referer: string): Request | null {
+  try {
+    const q = new URLSearchParams({ u: url })
+    if (referer) q.set('r', referer)
+    return new Request(`https://edge-proxy.invalid/fetch?${q.toString()}`, { method: 'GET' })
+  } catch {
+    return null
+  }
+}
+
+function hasSensitiveHeaders(headers: Headers): boolean {
+  for (const name of headers.keys()) {
+    if (SENSITIVE_HEADERS.has(name.toLowerCase())) return true
+  }
+  return false
+}
 
 async function readLimitedText(req: Request, maxBytes: number): Promise<string | null> {
   const len = Number(req.headers.get('content-length') ?? '')
@@ -244,6 +288,24 @@ export async function handleFetch(c: Context<Env>) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
 
+  // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
+  // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
+  const cache = method === 'GET' && !hasSensitiveHeaders(headers) ? edgeCache() : null
+  const cacheReq = cache ? cacheKeyFor(initial.toString(), parsed.referer) : null
+  if (cache && cacheReq) {
+    try {
+      const hit = await cache.match(cacheReq)
+      if (hit) {
+        const out = new Headers()
+        out.set('Content-Type', hit.headers.get('Content-Type') || 'text/html; charset=utf-8')
+        out.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
+        return new Response(hit.body, { status: hit.status, headers: out })
+      }
+    } catch {
+      // 缓存不可用时按正常转发处理
+    }
+  }
+
   let current = initial
   let currentMethod = method
   let currentBody = finalBody
@@ -305,18 +367,51 @@ export async function handleFetch(c: Context<Env>) {
   const out = new Headers()
   let ct = upstream.headers.get('Content-Type') ?? ''
   let body: BodyInit | null = upstream.body
+  let buffered: ArrayBuffer | null = null
 
   if (/text\/html/i.test(ct) && !/charset\s*=/i.test(ct)) {
     const buf = await upstream.arrayBuffer()
+    buffered = buf
     const head = new TextDecoder('latin1').decode(buf.slice(0, 2048))
     const m = head.match(/<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i)
     if (m) ct = `${ct}; charset=${m[1]}`
     body = buf
   }
 
-  const cacheable = upstream.status >= 200 && upstream.status < 300
-  out.set('Cache-Control', !cacheable || /application\/json/i.test(ct) ? 'no-store' : 'public, max-age=600')
+  const ok = upstream.status >= 200 && upstream.status < 300
+  const isJson = /application\/json/i.test(ct)
+  out.set('Cache-Control', !ok || isJson ? 'no-store' : `public, max-age=${CACHE_TTL_SECONDS}`)
   out.set('Content-Type', ct || 'text/html; charset=utf-8')
+
+  if (cache && cacheReq && ok && !isJson) {
+    const len = Number(upstream.headers.get('content-length') ?? '')
+    const fits = !Number.isFinite(len) || len <= MAX_CACHE_BYTES
+    if (fits) {
+      let buf = buffered
+      if (!buf) {
+        try {
+          buf = await upstream.arrayBuffer()
+        } catch {
+          buf = null
+        }
+      }
+      if (buf) {
+        if (buf.byteLength <= MAX_CACHE_BYTES) {
+          const storeHeaders = new Headers()
+          storeHeaders.set('Content-Type', ct || 'text/html; charset=utf-8')
+          storeHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
+          const storeRes = new Response(buf.slice(0), { status: upstream.status, headers: storeHeaders })
+          const task = cache.put(cacheReq, storeRes).catch(() => undefined)
+          try {
+            c.executionCtx.waitUntil(task)
+          } catch {
+            // 没有 executionCtx 时不等写入完成
+          }
+        }
+        return new Response(buf, { status: upstream.status, headers: out })
+      }
+    }
+  }
 
   return new Response(body, { status: upstream.status, headers: out })
 }

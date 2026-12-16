@@ -8,6 +8,7 @@
 
   // 这段函数会被序列化进 Blob Worker；它必须自包含，不能引用外部变量。
   // 除了独立线程，还锁掉 Worker 里的网络/存储全局，避免规则代码绕过消息接口访问站点接口。
+  // 规则里的 java.* 网络调用只把请求记下来交给宿主走签名代理，沙箱自身仍然没有网络能力。
   function createRunner(env) {
     'use strict'
     var FLAG = 'moe-book-source-sandbox'
@@ -48,16 +49,345 @@
       'location', 'Image', 'WebTransport', 'BroadcastChannel', 'postMessage',
     ]
 
-    function runJsExpr(code, result, baseUrl) {
-      if (!code) return ''
-      function make(body) {
-        var fn = new Function('result', 'baseUrl', ...JS_BLOCKED_GLOBALS, body)
-        return fn.apply(null, [result, baseUrl].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })))
+    function toStr(v) {
+      if (v === null || v === undefined) return ''
+      if (typeof v === 'string') return v
+      try {
+        return String(v)
+      } catch (_) {
+        return ''
       }
+    }
+
+    function ArrayList(init) {
+      this.items = Array.isArray(init) ? init.slice() : []
+    }
+    ArrayList.prototype.add = function (v) {
+      this.items.push(v)
+      return true
+    }
+    ArrayList.prototype.get = function (i) {
+      return this.items[i]
+    }
+    ArrayList.prototype.set = function (i, v) {
+      this.items[i] = v
+      return v
+    }
+    ArrayList.prototype.size = function () {
+      return this.items.length
+    }
+    ArrayList.prototype.isEmpty = function () {
+      return this.items.length === 0
+    }
+    ArrayList.prototype.clear = function () {
+      this.items = []
+    }
+    ArrayList.prototype.toArray = function () {
+      return this.items.slice()
+    }
+    ArrayList.prototype.forEach = function (fn) {
+      for (var i = 0; i < this.items.length; i++) fn(this.items[i], i)
+    }
+    ArrayList.prototype.toString = function () {
+      try {
+        return JSON.stringify(this.items)
+      } catch (_) {
+        return ''
+      }
+    }
+    ArrayList.prototype[Symbol.iterator] = function () {
+      return this.items[Symbol.iterator]()
+    }
+
+    function HashMap(init) {
+      this.map = new Map()
+      if (init && typeof init === 'object') {
+        for (var k in init) {
+          if (Object.prototype.hasOwnProperty.call(init, k)) this.map.set(String(k), init[k])
+        }
+      }
+    }
+    HashMap.prototype.put = function (k, v) {
+      this.map.set(String(k), v)
+      return null
+    }
+    HashMap.prototype.get = function (k) {
+      var v = this.map.get(String(k))
+      return v === undefined ? null : v
+    }
+    HashMap.prototype.containsKey = function (k) {
+      return this.map.has(String(k))
+    }
+    HashMap.prototype.remove = function (k) {
+      var old = this.map.get(String(k))
+      this.map.delete(String(k))
+      return old === undefined ? null : old
+    }
+    HashMap.prototype.size = function () {
+      return this.map.size
+    }
+    HashMap.prototype.keySet = function () {
+      return new ArrayList(Array.from(this.map.keys()))
+    }
+    HashMap.prototype.values = function () {
+      return new ArrayList(Array.from(this.map.values()))
+    }
+    HashMap.prototype.entrySet = function () {
+      return new ArrayList(
+        Array.from(this.map.entries()).map(function (entry) {
+          return {
+            getKey: function () { return entry[0] },
+            getValue: function () { return entry[1] },
+          }
+        }),
+      )
+    }
+    HashMap.prototype.toObject = function () {
+      var out = {}
+      this.map.forEach(function (v, k) {
+        out[k] = v
+      })
+      return out
+    }
+    HashMap.prototype.toString = function () {
+      try {
+        return JSON.stringify(this.toObject())
+      } catch (_) {
+        return ''
+      }
+    }
+
+    var Packages = {
+      java: {
+        util: { ArrayList: ArrayList, HashMap: HashMap },
+        lang: {
+          Thread: {
+            sleep: function () { return 0 },
+          },
+        },
+      },
+      org: {
+        jsoup: {
+          Connection: {
+            Method: { POST: 'POST', GET: 'GET', HEAD: 'HEAD' },
+          },
+        },
+      },
+    }
+
+    var activeNet = {}
+    var activeMissing = []
+    var activeSeen = {}
+
+    function netKey(req) {
+      var keys = Object.keys(req.headers).sort()
+      var pairs = []
+      for (var i = 0; i < keys.length; i++) {
+        pairs.push([keys[i].toLowerCase(), String(req.headers[keys[i]] == null ? '' : req.headers[keys[i]])])
+      }
+      return JSON.stringify([req.method, req.url, req.body || '', pairs])
+    }
+
+    function normalizeHeaders(raw) {
+      var out = {}
+      if (!raw) return out
+      if (raw instanceof HashMap) raw = raw.toObject()
+      if (Array.isArray(raw)) {
+        for (var i = 0; i + 1 < raw.length; i += 2) out[String(raw[i]).toLowerCase()] = toStr(raw[i + 1])
+        return out
+      }
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw)
+        } catch (_) {
+          return out
+        }
+      }
+      if (raw && typeof raw === 'object') {
+        for (var k in raw) {
+          if (Object.prototype.hasOwnProperty.call(raw, k) && raw[k] != null) {
+            out[String(k).toLowerCase()] = toStr(raw[k])
+          }
+        }
+      }
+      return out
+    }
+
+    function netRequest(method, url, body, headers) {
+      var req = {
+        url: toStr(url),
+        method: String(method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
+        body: body == null ? '' : toStr(body),
+        headers: normalizeHeaders(headers),
+      }
+      if (!req.url) return ''
+      var key = netKey(req)
+      if (Object.prototype.hasOwnProperty.call(activeNet, key)) {
+        var cached = activeNet[key]
+        return cached && typeof cached.body === 'string' ? cached.body : ''
+      }
+      if (!activeSeen[key]) {
+        activeSeen[key] = true
+        activeMissing.push(req)
+      }
+      return ''
+    }
+
+    function parseOptions(raw) {
+      var out = { method: 'GET', body: '', headers: {} }
+      if (raw == null) return out
+      var o = raw
+      if (typeof o === 'string') {
+        try {
+          o = JSON.parse(o)
+        } catch (_) {
+          return out
+        }
+      }
+      if (!o || typeof o !== 'object') return out
+      if (o instanceof HashMap) o = o.toObject()
+      var looksLikeOptions =
+        Object.prototype.hasOwnProperty.call(o, 'headers') ||
+        Object.prototype.hasOwnProperty.call(o, 'method') ||
+        Object.prototype.hasOwnProperty.call(o, 'body')
+      if (looksLikeOptions) {
+        if (o.method != null) out.method = String(o.method).toUpperCase() === 'POST' ? 'POST' : 'GET'
+        if (o.body != null) out.body = toStr(o.body)
+        if (o.headers != null) out.headers = normalizeHeaders(o.headers)
+      } else {
+        out.headers = normalizeHeaders(o)
+      }
+      return out
+    }
+
+    function parseAjaxArgs(urlArg, optArg) {
+      var url = toStr(urlArg)
+      var opts = parseOptions(optArg)
+      var comma = url.indexOf(',')
+      if (comma > 0) {
+        var rest = url.slice(comma + 1).trim()
+        if (rest.charAt(0) === '{') {
+          var parsed = parseOptions(rest)
+          if (parsed) {
+            opts = parsed
+            url = url.slice(0, comma).trim()
+          }
+        }
+      }
+      return { url: url, method: opts.method, body: opts.body, headers: opts.headers }
+    }
+
+    function makeJava() {
+      return {
+        ajax: function (url, opts) {
+          var a = parseAjaxArgs(url, opts)
+          return netRequest(a.method, a.url, a.method === 'POST' ? a.body : '', a.headers)
+        },
+        get: function (url, headers) {
+          return netRequest('GET', url, '', headers)
+        },
+        post: function (url, body, headers) {
+          return netRequest('POST', url, body, headers)
+        },
+        connect: function (url) {
+          var reqUrl = toStr(url)
+          var method = 'GET'
+          var headers = {}
+          var body = ''
+          var b = {
+            method: function (m) {
+              method = String(m).toUpperCase() === 'POST' ? 'POST' : 'GET'
+              return b
+            },
+            header: function (k, v) {
+              headers[String(k)] = toStr(v)
+              return b
+            },
+            requestBody: function (v) {
+              body = toStr(v)
+              return b
+            },
+            ignoreContentType: function () { return b },
+            ignoreHttpErrors: function () { return b },
+            cookies: function () { return b },
+            data: function () { return b },
+            timeout: function () { return b },
+            followRedirects: function () { return b },
+            get: function () {
+              return netRequest('GET', reqUrl, '', headers)
+            },
+            post: function () {
+              return netRequest('POST', reqUrl, body, headers)
+            },
+            execute: function () {
+              return netRequest(method, reqUrl, method === 'POST' ? body : '', headers)
+            },
+            body: function () {
+              return netRequest(method, reqUrl, method === 'POST' ? body : '', headers)
+            },
+          }
+          return b
+        },
+        log: function () {},
+        toast: function () {},
+        refreshContent: function () {},
+        refreshExplore: function () {},
+        getVerificationCode: function () { return '' },
+        startBrowser: function () {},
+        encodeURI: function (s) {
+          return encodeURI(toStr(s))
+        },
+        encodeURIComponent: function (s) {
+          return encodeURIComponent(toStr(s))
+        },
+        base64Decode: function (s) {
+          try {
+            var bin = atob(toStr(s))
+            var bytes = new Uint8Array(bin.length)
+            for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+            return new TextDecoder('utf-8').decode(bytes)
+          } catch (_) {
+            return ''
+          }
+        },
+      }
+    }
+
+    function makeSource(msg) {
+      var variable = typeof msg.variable === 'string' ? msg.variable : ''
+      var loginHeader = typeof msg.loginHeader === 'string' ? msg.loginHeader : ''
+      var loginInfo = msg.loginInfo && typeof msg.loginInfo === 'object' ? msg.loginInfo : {}
+      return {
+        getVariable: function () { return variable },
+        setVariable: function (v) { variable = toStr(v) },
+        getLoginHeader: function () { return loginHeader },
+        putLoginHeader: function (h) { loginHeader = toStr(h) },
+        removeLoginHeader: function () { loginHeader = '' },
+        getLoginInfoMap: function () { return new HashMap(loginInfo) },
+        getKey: function () { return '' },
+        getSource: function () { return '' },
+        toString: function () { return '' },
+      }
+    }
+
+    function runJsExpr(code, result, baseUrl, lib, java, source) {
+      if (!code) return ''
+      var prelude = lib ? lib + '\n' : ''
+      function make(body) {
+        var fn = new Function(
+          'result', 'baseUrl', 'java', 'Packages', 'source', ...JS_BLOCKED_GLOBALS,
+          prelude + body,
+        )
+        return fn.apply(
+          null,
+          [result, baseUrl, java, Packages, source].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })),
+        )
+      }
+      // 先用 eval 取完成值（语句块/表达式只执行一次），带顶层 return 的代码再走函数体
       var attempts = [
+        function () { return make('return eval(' + JSON.stringify(code) + ')') },
         function () { return make('return (' + code + ')') },
         function () { return make(code) },
-        function () { return make('return eval(' + JSON.stringify(code) + ')') },
       ]
       for (var i = 0; i < attempts.length; i++) {
         var v
@@ -67,8 +397,11 @@
           continue
         }
         try {
-          if (v != null && String(v) !== '') return String(v)
-        } catch (_) {}
+          if (v == null) return ''
+          return String(v)
+        } catch (_) {
+          return ''
+        }
       }
       return ''
     }
@@ -78,19 +411,45 @@
       var id = msg.id
       var value = ''
       var error = ''
+      var java = null
+      var source = null
+      activeNet = msg.net && typeof msg.net === 'object' ? msg.net : {}
+      activeMissing = []
+      activeSeen = {}
       try {
+        java = makeJava()
+        source = makeSource(msg)
         value = runJsExpr(
           String(msg.code == null ? '' : msg.code),
           String(msg.result == null ? '' : msg.result),
           String(msg.baseUrl == null ? '' : msg.baseUrl),
+          String(msg.lib == null ? '' : msg.lib),
+          java,
+          source,
         )
       } catch (err) {
         error = String((err && err.message) || err || '书源规则执行失败')
       }
+      var extra = {}
+      if (source) {
+        try {
+          extra.variable = String(source.getVariable() || '')
+          extra.loginHeader = String(source.getLoginHeader() || '')
+        } catch (_) {}
+      }
       if (error) {
         env.post({ flag: FLAG, kind: 'result', id: id, ok: false, error: error })
       } else {
-        env.post({ flag: FLAG, kind: 'result', id: id, ok: true, value: value })
+        env.post({
+          flag: FLAG,
+          kind: 'result',
+          id: id,
+          ok: true,
+          value: value,
+          missing: activeMissing,
+          variable: extra.variable,
+          loginHeader: extra.loginHeader,
+        })
       }
     })
     env.post({ flag: FLAG, kind: 'ready' })
