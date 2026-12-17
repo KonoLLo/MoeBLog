@@ -69,6 +69,25 @@ test('多栏目录按行交错，属性里的百分号保持原样', async () =>
   assert.equal((await book.pickList({}, root, 'span%%tag.b', base)).length, 2)
 })
 
+test('按自身文字匹配目录和下一页，排除父容器和脚本，支持索引', async () => {
+  const root = doc('<div><script>全部章节</script><a href="/toc">查看全部章节</a>' +
+    '<a href="2">下一页</a><a href="3">下一页</a><a href="4">NEXT   Page</a></div>')
+  const get = rule => book.pick({}, root, rule, base)
+  assert.equal(await get('text.全部章节@href'), 'https://example.org/toc')
+  assert.equal(await get('text.下一页@href'), 'https://example.org/book/2')
+  assert.equal(await get('tag.div@text.下一页.-1@href'), 'https://example.org/book/3')
+  assert.equal(await get('text.next page@href'), 'https://example.org/book/4')
+  assert.equal((await book.pickList({}, root, 'text.下一页', base)).length, 2)
+  assert.equal(await get('text.上一页@href'), '')
+})
+
+test('章节地址移除独立 WebView 标志，保留查询中的逗号', async () => {
+  const root = doc('<dd><a href="1.html?ids=3,5">第一章</a></dd>')
+  const ruleToc = {chapterList:'dd', chapterName:'a@text', chapterUrl:'a@href##$##,{"webView":true}'}
+  const [chapter] = await book.readChapters({src:{ruleToc}}, root, base)
+  assert.equal(chapter.url, 'https://example.org/book/1.html?ids=3,5')
+})
+
 test('正文取完整段落，显式索引和单值字段只取指定节点', async () => {
   const root = doc('<div id="body"><p>甲</p><p>乙</p><p>丙</p></div>')
   const get = (rule, multiple = true) => book.pick({}, root, rule, base, multiple)

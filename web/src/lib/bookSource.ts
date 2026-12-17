@@ -657,7 +657,7 @@ function abs(u: string, base: string): string {
 
 const READ_ATTRS = new Set(['text', 'html', 'ownText', 'textNodes', 'href', 'src', 'title', 'alt', 'id', 'class', 'value'])
 
-const isReadRule = (r: string) => /^(?:(?:class|tag|id)\.|children(?:[.@!\[]|$))/.test(r)
+const isReadRule = (r: string) => /^(?:(?:class|tag|id|text)\.|children(?:[.@!\[]|$))/.test(r)
 
 /** 整条 <js> 规则走 runJsRule；这里只认 @js:（拼地址用的，语义不同）和没闭合的 <js> */
 const isJsRule = (r: string) => r.startsWith('<js>') || r.startsWith('@js:')
@@ -821,7 +821,7 @@ function readIndexes(list: any[], spec: string, exclude: boolean) {
 }
 
 function selectAll(el: any, seg: string): any[] {
-  const match = /^(children|(?:class|tag|id)\.[^.![]+)(?:([.!])(-?\d+(?::-?\d+)*)|\[\s*(!?)([^\]]*)\])?$/.exec(seg)
+  const match = /^(children|(?:class|tag|id|text)\.[^.![]+)(?:([.!])(-?\d+(?::-?\d+)*)|\[\s*(!?)([^\]]*)\])?$/.exec(seg)
   if (!match) return []
   const [kind, name] = match[1].split('.')
   let list: any[]
@@ -829,6 +829,18 @@ function selectAll(el: any, seg: string): any[] {
   else if (kind === 'tag') list = [...el.getElementsByTagName(name)]
   else if (kind === 'id') list = [...el.querySelectorAll(`[id="${name}"]`)]
   else if (kind === 'children') list = [...el.children]
+  else if (kind === 'text') {
+    // 阅读的 text.关键词 只匹配元素自身的文字，避免误选包裹链接的整块目录。
+    const keyword = name.replace(/\s+/g, ' ').toLowerCase()
+    list = []
+    const matches = (node: any) => {
+      if (/^(SCRIPT|STYLE)$/.test(node.tagName)) return
+      const own = nodeValue(node, 'ownText', '')
+      if (own && own.replace(/\s+/g, ' ').toLowerCase().includes(keyword)) list.push(node)
+    }
+    if (el.nodeType === 1) matches(el)
+    for (const node of el.querySelectorAll('*')) matches(node)
+  }
   else return []
   if (match[3]) return readIndexes(list, match[3].replace(/:/g, ','), match[2] === '!')
   return match[5] == null ? list : readIndexes(list, match[5], match[4] === '!')
@@ -1541,6 +1553,12 @@ function chapterLabel(el: any, raw: string): string {
   return own || raw
 }
 
+function chapterAddress(raw: string, pageUrl: string) {
+  // 仅移除独立的 WebView 标志，保留网址内的逗号和其他请求参数。
+  const address = raw.replace(/,\s*\{\s*(['"])webView\1\s*:\s*(?:true|false)\s*\}\s*$/, '')
+  return abs(address, pageUrl)
+}
+
 async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promise<Chapter[]> {
   const rt = ctx.src.ruleToc || {}
   const items = await pickList(ctx, doc, rt.chapterList, pageUrl)
@@ -1550,7 +1568,7 @@ async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promi
       const raw = await pick(row, el, rt.chapterName, pageUrl)
       return {
         name: /^(?:@?text)?$/i.test(rt.chapterName?.trim() || '') ? chapterLabel(el, raw) : raw,
-        url: abs(await pick(row, el, rt.chapterUrl, pageUrl), pageUrl),
+        url: chapterAddress(await pick(row, el, rt.chapterUrl, pageUrl), pageUrl),
       }
     }),
   )
@@ -1646,7 +1664,7 @@ async function chaptersOf(
         const raw = await pick(row, item, rt.chapterName, pageUrl)
         return {
           name: raw,
-          url: abs(await pick(row, item, rt.chapterUrl, pageUrl), pageUrl),
+          url: chapterAddress(await pick(row, item, rt.chapterUrl, pageUrl), pageUrl),
         }
       }),
     )
