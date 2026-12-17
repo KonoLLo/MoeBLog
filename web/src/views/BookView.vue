@@ -134,6 +134,10 @@ const showSources = ref(false)
 
 const tocQuery = ref('')
 const tocDesc = ref(false)
+const tocPage = ref(1)
+const tocStart = ref<HTMLElement>()
+const tocPageSize = 120
+watch([tocQuery, tocDesc], () => { tocPage.value = 1 }, { flush: 'sync' })
 
 /**
  * 目录只改显示，不动 chapters 本身：上下章是按书的先后走的，
@@ -144,6 +148,17 @@ const shownChapters = computed(() => {
   const list = kw ? chapters.value.filter((c) => (c.name || '').toLowerCase().includes(kw)) : chapters.value
   return tocDesc.value ? [...list].reverse() : list
 })
+const tocPages = computed(() => Math.ceil(shownChapters.value.length / tocPageSize))
+const tocRanges = computed(() => Array.from({ length: tocPages.value }, (_, i) => ({
+  value: i + 1,
+  label: `第 ${i * tocPageSize + 1}–${Math.min((i + 1) * tocPageSize, shownChapters.value.length)} 条`,
+})))
+const visibleChapters = computed(() => shownChapters.value.slice((tocPage.value - 1) * tocPageSize, tocPage.value * tocPageSize))
+async function goToTocPage(page: number) {
+  tocPage.value = page
+  await nextTick()
+  tocStart.value?.scrollIntoView({ block: 'start' })
+}
 
 const recent = ref<ProgressItem[]>([])
 /** 全部阅读记录：首页只展示最近 8 条，但目录页要按书找回那一章，不能只看这 8 条 */
@@ -911,12 +926,18 @@ const kindTags = computed(() =>
   ].slice(0, 6),
 )
 
-async function openBook(idx: number, bookUrl: string, title: string) {
+function retryToc() {
+  if (book.value) void openBook(srcIndex.value, book.value.url, book.value.name, true)
+}
+
+async function openBook(idx: number, bookUrl: string, title: string, fresh = false) {
+  tocPage.value = 1
+  tocQuery.value = ''
   const seq = ++detailSeq
   const signal = detailScope.next()
   readerScope.abort()
   prefetchScope.abort()
-  fromStage.value =
+  if (!fresh) fromStage.value =
     stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
   stage.value = 'detail'
   book.value = { url: bookUrl, name: title }
@@ -935,7 +956,7 @@ async function openBook(idx: number, bookUrl: string, title: string) {
   const hasInfo = !!src.ruleBookInfo
   infoLoading.value = hasInfo
   const infoTask = hasInfo
-    ? loadBookInfo(src, bookUrl, { signal }).catch((e) => {
+    ? loadBookInfo(src, bookUrl, { signal, fresh }).catch((e) => {
         if (isAbortError(e) || signal.aborted) throw e
         return null
       })
@@ -944,13 +965,15 @@ async function openBook(idx: number, bookUrl: string, title: string) {
   const tocTask = hasInfo && src.ruleBookInfo?.tocUrl
     ? infoTask.then((bi) => {
         throwIfAborted(signal)
-        return loadToc(src, bookUrl, bi?.tocUrl || undefined, { signal })
+        return loadToc(src, bookUrl, bi?.tocUrl || undefined, { signal, fresh })
       })
-    : loadToc(src, bookUrl, undefined, { signal })
+    : loadToc(src, bookUrl, undefined, { signal, fresh })
 
   try {
     const [bi] = await Promise.all([infoTask, tocTask.then((list) => {
-      if (seq === detailSeq && !signal.aborted) chapters.value = list
+      if (seq !== detailSeq || signal.aborted) return
+      chapters.value = list
+      if (!list.length) err.value = '书源未返回可用章节，请重试或切换书源。'
     })])
     if (seq !== detailSeq || signal.aborted) return
     if (bi) {
@@ -991,7 +1014,7 @@ async function read(chapter: Chapter, resume=false, fresh=false) {
     const stored = local ? sanitize(local.html) : ''
     if (fresh) prefetchScope.abort()
     const text = readable(stored) ? stored : await prefetchScope.take(
-      chapter.url, signal, active => chapterContent(src, chapter, { signal: active, fresh }),
+      key, signal, active => chapterContent(src, chapter, { signal: active, fresh }),
     )
     if (seq !== readSeq || signal.aborted) return
     if (!readable(text)) throw new Error('书源未返回有效正文，请重试或返回目录换源。')
@@ -1021,7 +1044,11 @@ function prefetchNext(chapter: Chapter) {
   const index = chapters.value.findIndex((item) => item.url === chapter.url)
   const next = index >= 0 ? chapters.value[index + 1] : undefined
   if (!next || next.url === chapter.url || chapterUrls(next).some(url => saved.value.some(x => x.key === posKey(url)))) return
-  prefetchScope.prepare(next.url, (signal) => chapterContent(src, next, { signal }))
+  prefetchScope.prepare(posKey(next.url), async signal => {
+    const text = await chapterContent(src, next, { signal })
+    if (!readable(text)) throw new Error('预取正文为空')
+    return text
+  })
 }
 
 /** 目录页的「继续阅读」：优先匹配章节地址，旧记录仅在标题唯一时恢复 */
@@ -1102,6 +1129,10 @@ function readingSeqReset() {
 
 /** 阅读器返回目录：中止在途正文与预取 */
 function backToDetail() {
+  // 正文加载失败不应盖住已经可用的目录。
+  err.value = ''
+  const index = shownChapters.value.findIndex(c => c.url === curChapter.value?.url)
+  if (index >= 0) tocPage.value = Math.floor(index / tocPageSize) + 1
   recordPosition()
   activeKey.value=''
   readerScope.abort()
@@ -1443,9 +1474,10 @@ onMounted(() => {
       </p>
     </section>
 
-    <section class="card p-6">
+    <section ref="tocStart" class="card p-6 scroll-mt-24">
       <div class="mb-4 flex flex-wrap items-center gap-2.5">
         <h2 class="h-sec">目录</h2>
+        <SelectMenu v-if="tocPages > 1" v-model="tocPage" :options="tocRanges" />
         <span v-if="tocQuery.trim()" class="text-[12.5px] text-faint">
           匹配 {{ shownChapters.length }} / {{ chapters.length }} 章
         </span>
@@ -1464,13 +1496,18 @@ onMounted(() => {
           </button>
         </div>
       </div>
-      <div v-if="err" class="empty">{{ err }}</div>
+      <div v-if="err" class="empty">
+        {{ err }}
+        <button v-if="book" class="btn btn-soft btn-sm" @click="retryToc">重试目录</button>
+      </div>
       <div v-else-if="!chapters.length" class="skel h-40"></div>
       <div v-else-if="!shownChapters.length" class="empty !py-8">没有匹配的章节</div>
       <div v-else class="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
         <button
-          v-for="(c, i) in shownChapters"
-          :key="i"
+          v-for="c in visibleChapters"
+          :key="c.url"
+          :aria-current="recentChapter?.url === c.url ? 'true' : undefined"
+          :class="{ 'bg-primary-soft text-primary-deep': recentChapter?.url === c.url }"
           class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
           :title="c.name"
           @click="read(c)"
@@ -1478,6 +1515,7 @@ onMounted(() => {
           {{ c.name }}
         </button>
       </div>
+      <PageNav v-if="tocPages > 1" :page="tocPage" :pages="0" :has-next="tocPage < tocPages" @change="goToTocPage" />
     </section>
   </div>
 

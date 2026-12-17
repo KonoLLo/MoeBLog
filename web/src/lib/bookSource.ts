@@ -10,7 +10,7 @@ import {
   type SandboxState,
 } from './bookSourceSandbox'
 import { abortError, isAbortError, raceAbort, runShared, throwIfAborted, type SharedEntry } from './abort'
-import { cached, cacheDelete, hashText, TTL } from './sessionCache'
+import { cached, cacheDelete, cacheGet, hashText, TTL } from './sessionCache'
 
 export interface BookFetchOptions {
   signal?: AbortSignal
@@ -655,9 +655,9 @@ function abs(u: string, base: string): string {
    例：class.newbox.0@tag.ul.0@tag.li   tag.a.0@href
    && 表示依次尝试，取第一个有值的。 */
 
-const READ_ATTRS = new Set(['text', 'html', 'ownText', 'href', 'src', 'title', 'alt', 'id', 'class', 'value'])
+const READ_ATTRS = new Set(['text', 'html', 'ownText', 'textNodes', 'href', 'src', 'title', 'alt', 'id', 'class', 'value'])
 
-const isReadRule = (r: string) => /^(class|tag|id|children)\./.test(r)
+const isReadRule = (r: string) => /^(?:(?:class|tag|id)\.|children(?:\.|@|$))/.test(r)
 
 /** 整条 <js> 规则走 runJsRule；这里只认 @js:（拼地址用的，语义不同）和没闭合的 <js> */
 const isJsRule = (r: string) => r.startsWith('<js>') || r.startsWith('@js:')
@@ -691,7 +691,7 @@ function queryAt(root: any, sel: string): any {
       return null
     }
   }
-  const m = sel.match(/^(.*)\.(\d+)$/)
+  const m = sel.match(/^(.*)\.(-?\d+)$/)
   if (!m || !m[1]) {
     try {
       return root.querySelector(sel)
@@ -700,7 +700,9 @@ function queryAt(root: any, sel: string): any {
     }
   }
   try {
-    return root.querySelectorAll(m[1])[Number(m[2])] ?? null
+    const list = root.querySelectorAll(m[1])
+    const i = Number(m[2])
+    return list[i < 0 ? list.length + i : i] ?? null
   } catch {
     return null
   }
@@ -752,49 +754,20 @@ function applyRegex(text: string, re: string, rep: string): string {
   }
 }
 
-function selectOne(el: any, seg: string): any {
-  const [kind, name, idxRaw] = seg.split('.')
-  const idx = idxRaw !== undefined ? Number(idxRaw) : 0
-
-  let list: any[] = []
-  if (kind === 'class') list = [...el.getElementsByClassName(name)]
-  else if (kind === 'tag') list = [...el.getElementsByTagName(name)]
-  else if (kind === 'id') {
-    const found = el.querySelector(`[id="${name}"]`)
-    list = found ? [found] : []
-  } else if (kind === 'children') list = [...el.children]
-  else return null
-
-  return list[idx] ?? null
-}
-
-/** 列表规则要的是「所有匹配」，不是第一个：写了序号才只取那一个 */
 function selectAll(el: any, seg: string): any[] {
-  const [kind, name, idxRaw] = seg.split('.')
-
-  let list: any[] = []
+  const [kind, name, index] = seg.split('.')
+  const pos = kind === 'children' ? (index ?? name) : index
+  let list: any[]
   if (kind === 'class') list = [...el.getElementsByClassName(name)]
   else if (kind === 'tag') list = [...el.getElementsByTagName(name)]
-  else if (kind === 'id') {
-    const found = el.querySelector(`[id="${name}"]`)
-    list = found ? [found] : []
-  } else if (kind === 'children') list = [...el.children]
+  else if (kind === 'id') list = [...el.querySelectorAll(`[id="${name}"]`)]
+  else if (kind === 'children') list = [...el.children]
   else return []
-
-  if (idxRaw !== undefined) {
-    const i = Number(idxRaw)
-    return list[i] ? [list[i]] : []
-  }
-  return list
-}
-
-function walk(el: any, path: string[]): any {
-  let cur = el
-  for (const seg of path) {
-    if (!cur) return null
-    cur = selectOne(cur, seg)
-  }
-  return cur
+  if (pos == null || pos === '') return list
+  if (!/^-?\d+$/.test(pos)) return []
+  const indexValue = Number(pos)
+  const item = list[indexValue < 0 ? list.length + indexValue : indexValue]
+  return item ? [item] : []
 }
 
 function splitRead(rule: string): { path: string[]; attr: string } {
@@ -804,28 +777,27 @@ function splitRead(rule: string): { path: string[]; attr: string } {
   return isAttr ? { path: segs.slice(0, -1), attr: last } : { path: segs, attr: 'text' }
 }
 
-function pickRead(root: any, rule: string, baseUrl: string): string {
-  for (const one of rule.split('&&')) {
-    const { path, attr } = splitRead(one.trim())
-    const el = walk(root, path)
-    if (!el) continue
-
-    let v = ''
-    if (attr === 'text') v = el.textContent
-    else if (attr === 'html') v = el.innerHTML
-    else if (attr === 'ownText')
-      v = [...el.childNodes]
-        .filter((n: Node) => n.nodeType === 3)
-        .map((n: Node) => n.textContent)
-        .join('')
-    else v = el.getAttribute(attr) ?? ''
-
-    v = String(v).trim()
-    if (!v) continue
-    if (attr === 'href' || attr === 'src') v = abs(v, baseUrl)
-    return v
+function nodeValue(el: any, attr: string, baseUrl: string) {
+  if (!el) return ''
+  if (attr === 'text') return (el.textContent || '').trim()
+  if (attr === 'html') return (el.innerHTML || '').trim()
+  if (attr === 'ownText' || attr === 'textNodes') {
+    return [...(el.childNodes || [])].filter(n => n.nodeType === 3)
+      .map(n => n.textContent).join(attr === 'textNodes' ? '\n' : '').trim()
   }
-  return ''
+  const value = (el.getAttribute?.(attr) || '').trim()
+  return attr === 'href' || attr === 'src' ? abs(value, baseUrl) : value
+}
+
+function pickRead(root: any, rule: string, baseUrl: string, multiple: boolean): string {
+  const { path, attr } = splitRead(rule)
+  let nodes = [root]
+  for (const seg of path) {
+    nodes = nodes.flatMap(node => selectAll(node, seg))
+    if (!nodes.length) return ''
+    if (!multiple) nodes = [nodes[0]]
+  }
+  return nodes.map(node => nodeValue(node, attr, baseUrl)).filter(Boolean).join('\n')
 }
 
 /** 列表规则：逐级收集所有匹配，最后一段在每个父节点下都取全 */
@@ -866,7 +838,7 @@ async function interpolate(ctx: RuleCtx, root: any, text: string, baseUrl: strin
 }
 
 /** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等；末尾可以挂 ##正则##替换 或 <js> */
-async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: string): Promise<string> {
+async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: string, multiple = false): Promise<string> {
   if (!rule) return ''
   const raw = String(rule).trim()
 
@@ -878,16 +850,16 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
       for (const [key,val] of Object.entries(values)) {
         if(typeof val==='string' && !val.startsWith('@put:')) ctx.vars.set(key,await pick(ctx,root,val,baseUrl))
       }
-      return pick(ctx,root,m[2],baseUrl)
+      return pick(ctx,root,m[2],baseUrl, multiple)
     }
   }
   if (/^@get:\{[^{}]+\}$/.test(raw)) return ctx.vars?.get(raw.slice(6,-1)) ?? ''
   if (!/##|@js:|<js>/.test(raw)) {
     const pair=combine(raw)
     if (pair) {
-      const first=await pick(ctx,root,pair.left,baseUrl)
+      const first=await pick(ctx,root,pair.left,baseUrl, multiple)
       if(first && pair.op==='||') return first
-      const second=await pick(ctx,root,pair.right,baseUrl)
+      const second=await pick(ctx,root,pair.right,baseUrl, multiple)
       return [first,second].filter(Boolean).join('\n')
     }
   }
@@ -904,7 +876,7 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   if (jsAt >= 0) {
     const head = raw.slice(0, jsAt).trim()
     const expr = raw.slice(jsAt + 4).trim()
-    const got = head ? await pick(ctx, root, head, baseUrl) : jsInput(root)
+    const got = head ? await pick(ctx, root, head, baseUrl, multiple) : jsInput(root)
     const res = await runJsExpr(ctx, expr, got, baseUrl)
     return head ? res || got : res
   }
@@ -914,7 +886,7 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   if (tailJs) {
     const head = tailJs[1].trim()
     const code = tailJs[2].trim()
-    const got = head ? await pick(ctx, root, head, baseUrl) : jsInput(root)
+    const got = head ? await pick(ctx, root, head, baseUrl, multiple) : jsInput(root)
     const res = await runJsExpr(ctx, code, got, baseUrl)
     return res || got
   }
@@ -944,11 +916,14 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     })
     return applyRegex(values.join('\n'),re,rep)
   }
-  if (isReadRule(clean)) return applyRegex(pickRead(root, clean, baseUrl), re, rep)
+  if (isReadRule(clean)) {
+    if (!root?.querySelectorAll) return ''
+    return applyRegex(pickRead(root, clean, baseUrl, multiple), re, rep)
+  }
 
   if (clean.startsWith('$.') || clean.startsWith('$[')) {
     const v = jsonPath(root, clean)
-    const s = typeof v === 'string' ? v : v == null ? '' : String(v)
+    const s = multiple && Array.isArray(v) ? v.join('\n') : String(v ?? '')
     return applyRegex(s, re, rep)
   }
 
@@ -965,27 +940,15 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     attr = clean.slice(1).trim() || 'text'
   }
 
-  let el: any = null
   try {
-    el = sel ? queryAt(root, sel) : root
+    // 只有正文需要收集多段。书名、作者、下一页链接仍保留单值语义。
+    const nodes = multiple && sel && !/:eq\(|\.-?\d+$/.test(sel)
+      ? [...root.querySelectorAll(sel)]
+      : [sel ? queryAt(root, sel) : root]
+    return applyRegex(nodes.map(el => nodeValue(el, attr, baseUrl)).filter(Boolean).join('\n'), re, rep)
   } catch {
     return ''
   }
-  if (!el) return ''
-
-  let v = ''
-  if (attr === 'text') v = el.textContent
-  else if (attr === 'html') v = el.innerHTML
-  else if (attr === 'ownText')
-    v = [...(el.childNodes || [])]
-      .filter((n: Node) => n.nodeType === 3)
-      .map((n: Node) => n.textContent)
-      .join('')
-  else v = el.getAttribute ? el.getAttribute(attr) ?? '' : ''
-
-  v = String(v).trim()
-  if ((attr === 'href' || attr === 'src') && v) v = abs(v, baseUrl)
-  return applyRegex(v, re, rep)
 }
 
 function normalizeListItem(item: any): any {
@@ -1469,8 +1432,8 @@ async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promi
       const row = rowContext(ctx)
       const raw = await pick(row, el, rt.chapterName, pageUrl)
       return {
-        name: chapterLabel(el, raw),
-        url: await pick(row, el, rt.chapterUrl, pageUrl),
+        name: /^(?:@?text)?$/i.test(rt.chapterName?.trim() || '') ? chapterLabel(el, raw) : raw,
+        url: abs(await pick(row, el, rt.chapterUrl, pageUrl), pageUrl),
       }
     }),
   )
@@ -1566,7 +1529,7 @@ async function chaptersOf(
         const raw = await pick(row, item, rt.chapterName, pageUrl)
         return {
           name: raw,
-          url: await pick(row, item, rt.chapterUrl, pageUrl),
+          url: abs(await pick(row, item, rt.chapterUrl, pageUrl), pageUrl),
         }
       }),
     )
@@ -1594,6 +1557,7 @@ async function readToc(
   const first = await chaptersOf(src, text, firstUrl, signal, fresh)
   let list = first.list
   let next = first.next
+  let lastUrl = firstUrl
 
   // 章节这么少，多半是书籍页只放了个入口，真正的目录在另一页
   if (list.length <= 5 && !looksLikeJson(text)) {
@@ -1615,6 +1579,7 @@ async function readToc(
         if (more.list.length > list.length) {
           list = more.list
           next = more.next
+          lastUrl = entryUrl
         }
       } catch (e) {
         if (isAbortError(e) || signal?.aborted) throw abortError()
@@ -1624,8 +1589,7 @@ async function readToc(
   }
 
   // 目录翻页：nextTocUrl 给出下一页地址，一页页追加
-  const seen = new Set<string>([bookUrl, firstUrl])
-  let lastUrl = firstUrl
+  const seen = new Set<string>([bookUrl, firstUrl, lastUrl])
   for (let page = 1; next && page < MAX_TOC_PAGES; page++) {
     throwIfAborted(signal)
     const url = abs(next, lastUrl || src.bookSourceUrl)
@@ -1712,11 +1676,11 @@ async function contentRaw(
       } catch {
         data = text
       }
-      html = String((await pick(ctx, data, rc.content, baseUrl)) || '')
+      html = await pick(ctx, data, rc.content, baseUrl, true)
       next = await pick(ctx, data, rc.nextContentUrl, baseUrl)
     } else {
       const doc = new DOMParser().parseFromString(text, 'text/html')
-      html = await pick(ctx, doc, rc.content, baseUrl)
+      html = await pick(ctx, doc, rc.content, baseUrl, true)
       next = await pick(ctx, doc, rc.nextContentUrl, baseUrl)
     }
     if (html) parts.push(html)
@@ -1727,13 +1691,16 @@ async function contentRaw(
   return sanitize(paragraphs(purify(parts.join('\n'), rc.replaceRegex)))
 }
 
+function contentKey(src: BookSource, url: string) {
+  return JSON.stringify(['book:content', src.sourceId ?? src.bookSourceUrl, url])
+}
+
 export async function content(
   src: BookSource,
   chapterUrl: string,
   opts?: BookFetchOptions,
 ): Promise<string> {
-  const id = src.sourceId ?? src.bookSourceUrl
-  const cacheKey = `book:content:${id}:${hashText(chapterUrl)}`
+  const cacheKey = contentKey(src, chapterUrl)
   if (opts?.fresh) cacheDelete(cacheKey)
   return cached(
     cacheKey,
@@ -1744,6 +1711,12 @@ export async function content(
   )
 }
 
-export function chapterContent(src: BookSource, chapter: Chapter, opts?: BookFetchOptions) {
+export async function chapterContent(src: BookSource, chapter: Chapter, opts?: BookFetchOptions) {
+  throwIfAborted(opts?.signal)
+  // 主地址为空时只会缓存备用正文。回看时直接复用，避免重复等待无效地址。
+  if (chapter.alternate && !opts?.fresh) {
+    const hit = cacheGet<string>(contentKey(src, chapter.url)) ?? cacheGet<string>(contentKey(src, chapter.alternate))
+    if (hit) return hit
+  }
   return loadChapter(chapter, url => content(src, url, opts), opts?.signal)
 }
