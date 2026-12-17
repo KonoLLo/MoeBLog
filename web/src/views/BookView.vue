@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { chapterUrls, findChapter, readable } from '@/lib/chapterChoice'
-import { measure, firstValid, within } from '@/lib/mediaRuntime'
+import { measure, firstValid, within, problem } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
@@ -101,6 +101,7 @@ const q = ref('')
 
 const booting = ref(true)
 const searching = ref(false)
+const searchIssues = ref<string[]>([])
 const err = ref('')
 
 const results = ref<(BookItem & { srcIndex: number })[]>([])
@@ -589,6 +590,7 @@ async function search(page = 1) {
   const seq = ++searchSeq
   const signal = searchScope.next()
   searching.value = true
+  searchIssues.value = []
   if (page === 1) {
     searchPage.value = 1
     searchHasNext.value = false
@@ -604,7 +606,20 @@ async function search(page = 1) {
 
   try {
     const list: (BookItem & { srcIndex: number })[] = []
-    await runSources(targets, signal, (src) => measure('小说',src.sourceId??0,'搜索',()=>within(signal,15000,active=>searchBooks(src, kw, page, { signal:active })),items=>items.length>0), (books, src) => {
+    await runSources(targets, signal, async src => {
+      try {
+        return await measure('小说', src.sourceId ?? 0, '搜索',
+          () => within(signal, 15000, active => searchBooks(src, kw, page, { signal: active })),
+          items => items.length > 0)
+      } catch (error) {
+        if (!signal.aborted && seq === searchSeq && !isAbortError(error)) {
+          const reason = problem(error)
+          searchIssues.value.push(sourceName(sources.value.indexOf(src)) + ' · ' +
+            (reason === '访问被拒' ? '源站限制访问' : reason))
+        }
+        throw error
+      }
+    }, (books, src) => {
       const idx = sources.value.indexOf(src)
       for (const item of books) if (item.name) list.push({ ...item, srcIndex: idx })
       if (page === 1 && list.length) results.value = list.slice()
@@ -620,7 +635,11 @@ async function search(page = 1) {
     results.value = list
     searchPage.value = page
     searchHasNext.value = list.length > 0
-    if (stage.value === 'results') err.value = list.length ? '' : '这些书源都没搜到相关内容'
+    if (stage.value === 'results') {
+      err.value = list.length ? '' : searchIssues.value.length === targets.length
+        ? '暂时无法搜索，请稍后重试或切换书源'
+        : searchIssues.value.length ? '可用书源中没有匹配的书籍' : '这些书源都没搜到相关内容'
+    }
   } finally {
     if (seq === searchSeq) searching.value = false
   }
@@ -1285,6 +1304,9 @@ onMounted(() => {
     </BrowseBar>
 
     <BrowsePanel title="搜索结果">
+      <p v-if="searchIssues.length" role="status" class="text-[13px] text-dim">
+        {{ searchIssues.join('、') }}
+      </p>
       <template #pills>
         <button class="chip" :class="{ on: resultSrcFilter === -1 }" @click="resultSrcFilter = -1">
           全部书源

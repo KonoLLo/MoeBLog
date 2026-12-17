@@ -671,6 +671,43 @@ function stripJs(rule: string): string {
   return rule.replace(/<js>[\s\S]*?<\/js>/g, '').trim()
 }
 
+// 仅在选择器顶层按 @ 分层，保留属性值、伪类参数和转义字符。
+function cssSteps(rule: string) {
+  const parts: string[] = []
+  let depth = 0, start = 0, quote = ''
+  for (let i = 0; i < rule.length; i++) {
+    const c = rule[i]
+    if (c === '\\') { i++; continue }
+    if (quote) {
+      if (c === quote) quote = ''
+    } else if (c === '"' || c === "'") quote = c
+    else if (c === '[' || c === '(') depth++
+    else if (c === ']' || c === ')') depth--
+    else if (!depth && c === '@') {
+      parts.push(rule.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  parts.push(rule.slice(start).trim())
+  return parts
+}
+
+function cssNodes(root: any, steps: string[]) {
+  let nodes = [root]
+  for (const step of steps) {
+    if (!step) continue
+    nodes = nodes.flatMap(node => {
+      if (/:eq\(|\.-?\d+$/.test(step)) {
+        const one = queryAt(node, step)
+        return one ? [one] : []
+      }
+      return [...node.querySelectorAll(step)]
+    })
+    if (!nodes.length) break
+  }
+  return nodes
+}
+
 /** 「阅读」的 CSS 简写会在选择器末尾带序号：div.author.0 是第 0 个匹配 */
 function queryAt(root: any, sel: string): any {
   const eq = sel.match(/^(.*?):eq\(\s*(-?\d+)\s*\)\s*$/)
@@ -864,6 +901,13 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     }
   }
 
+  // 脚本后的 ## 只清理脚本输出，不把脚本内的正则当作选择器。
+  const cleanup = raw.match(/^(.*<\/js>)\s*##([\s\S]*)$/s)
+  if (cleanup) {
+    const [pattern, ...replacement] = cleanup[2].split('##')
+    return applyRegex(await pick(ctx, root, cleanup[1], baseUrl, multiple), pattern, replacement.join('##'))
+  }
+
   // 整条规则就是 <js>…</js>：书源用它做字符串处理（顶点小说的正文规则就是这种）
   const jsOnly = raw.match(/^<js>([\s\S]*?)<\/js>$/)
   if (jsOnly) return runJsRule(ctx, root, jsOnly[1].trim(), baseUrl)
@@ -928,23 +972,15 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   }
 
   // 「@text」表示取当前元素自身，没有选择器；直接写 href/src/text 时也按当前节点的属性取
-  const at = clean.lastIndexOf('@')
-  let sel = at > 0 ? clean.slice(0, at).trim() : clean
-  let attr = at >= 0 ? clean.slice(at + 1).trim() || 'text' : 'text'
-  if (at < 0 && (READ_ATTRS.has(clean) || clean.startsWith('data-'))) {
-    sel = ''
-    attr = clean
-  }
-  if (at === 0) {
-    sel = ''
-    attr = clean.slice(1).trim() || 'text'
-  }
+  const steps = cssSteps(clean)
+  const attr = steps.length > 1 || READ_ATTRS.has(clean) || clean.startsWith('data-') ? steps.pop() || 'text' : 'text'
 
   try {
     // 只有正文需要收集多段。书名、作者、下一页链接仍保留单值语义。
-    const nodes = multiple && sel && !/:eq\(|\.-?\d+$/.test(sel)
-      ? [...root.querySelectorAll(sel)]
-      : [sel ? queryAt(root, sel) : root]
+    const nodes = multiple || steps.length > 1
+      ? cssNodes(root, steps)
+      : [steps[0] ? queryAt(root, steps[0]) : root]
+    if (!multiple) nodes.length = Math.min(1, nodes.length)
     return applyRegex(nodes.map(el => nodeValue(el, attr, baseUrl)).filter(Boolean).join('\n'), re, rep)
   } catch {
     return ''
@@ -1012,7 +1048,7 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
 
   // 有些书源写的不是合法 CSS 选择器，抛错就当没有
   try {
-    return [...root.querySelectorAll(r)]
+    return cssNodes(root, cssSteps(r))
   } catch {
     return []
   }
@@ -1072,6 +1108,7 @@ function fillUrl(tpl: string | undefined, key: string, page: number): string {
     )
     .replace(/\{\{\s*(key|keyword|searchKey)\s*\}\}/g, encodeURIComponent(key))
     .replace(/\{\{\s*page\s*\}\}/g, String(page))
+    .replace(/([?&=\/])\{key\}(?=[&#/]|$)/g, '$1' + encodeURIComponent(key))
 }
 
 const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:key|keyword|searchKey)\s*\)?\s*\}\}/
@@ -1096,10 +1133,40 @@ function pickBooks(
         name: await pick(row, item, rules.name, baseUrl),
         author: await pick(row, item, rules.author, baseUrl),
         url: await pick(row, item, rules.bookUrl, baseUrl),
-        cover: await pick(row, item, rules.coverUrl, baseUrl),
+        cover: abs(await pick(row, item, rules.coverUrl, baseUrl), baseUrl),
       }
     }),
   )
+}
+
+// 有些站会把精确搜索直接重定向到小说详情。仅识别明确的书籍元数据。
+function directBook(doc: Document, base: string, query: string): BookItem | undefined {
+  const meta = (key: string) => doc.querySelector(`meta[property="${key}"]`)?.getAttribute('content')?.trim() || ''
+  const bookName = meta('og:novel:book_name')
+  if (!bookName && !/^(novel|book)$/i.test(meta('og:type'))) return
+  const name = bookName || meta('og:title')
+  const normalize = (s: string) => s.normalize('NFKC').replace(/\s/g, '').toLowerCase()
+  if (!name || normalize(name) !== normalize(query)) return
+  const address = meta('og:novel:read_url') || doc.querySelector('link[rel="canonical"]')?.getAttribute('href') || meta('og:url')
+  if (!address) return
+  try {
+    const url = new URL(address, base)
+    if (url.origin !== new URL(base).origin || url.username || url.password || url.href === base) return
+    const cover = abs(meta('og:image'), url.href)
+    return { name, url: url.href, author: meta('og:novel:author'), cover: /^https?:\/\//i.test(cover) ? cover : '' }
+  } catch {
+    return
+  }
+}
+
+// 同一书源仅暂存最近的一份直达页，供随后点击的详情和目录共享。
+const directPages = new WeakMap<BookSource, { url: string; text: string; expires: number }>()
+function bookPage(src: BookSource, url: string, headers: Record<string, string>, signal?: AbortSignal, fresh = false) {
+  throwIfAborted(signal)
+  const hit = directPages.get(src)
+  if (hit && (fresh || hit.expires <= Date.now())) directPages.delete(src)
+  else if (hit?.url === url) return Promise.resolve(hit.text)
+  return getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
 }
 
 async function searchRaw(
@@ -1174,6 +1241,13 @@ async function searchRaw(
   }
 
   const doc = new DOMParser().parseFromString(text, 'text/html')
+  const direct = directBook(doc, baseUrl, key)
+  if (direct) {
+    if (page !== 1) return []
+    directPages.delete(src)
+    if (text.length <= 512_000) directPages.set(src, { url: direct.url, text, expires: Date.now() + 60_000 })
+    return [direct]
+  }
   return pickBooks(
     ctx,
     await pickList(ctx, doc, bookList, baseUrl),
@@ -1354,7 +1428,7 @@ async function bookInfoRaw(
   if (!ri) return empty
   const ctx = ctxOf(src, { signal, fresh })
   const headers = await resolveHeaders(src, signal)
-  const text = await getText(bookUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
+  const text = await bookPage(src, bookUrl, headers, signal, fresh)
   let root: any
   if (looksLikeJson(text)) {
     try {
@@ -1552,7 +1626,7 @@ async function readToc(
   throwIfAborted(signal)
   const headers = await resolveHeaders(src, signal)
   const firstUrl = tocUrl ? abs(tocUrl, bookUrl) : bookUrl
-  const text = await getText(firstUrl, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
+  const text = await bookPage(src, firstUrl, headers, signal, fresh)
 
   const first = await chaptersOf(src, text, firstUrl, signal, fresh)
   let list = first.list

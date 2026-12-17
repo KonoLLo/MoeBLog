@@ -8,12 +8,13 @@ import * as rules from '../web/src/lib/legadoRules.ts'
 import * as choice from '../web/src/lib/chapterChoice.ts'
 
 const source = readFileSync(new URL('../web/src/lib/bookSource.ts', import.meta.url), 'utf8')
-const { outputText } = ts.transpileModule(source + '\nexport {pick, readChapters, contentKey}', {
+const { outputText } = ts.transpileModule(source + '\nexport {pick, pickList, readChapters, contentKey, directBook, fillUrl, bookPage, directPages}', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 })
 const cache = new Map()
 const modules = {
   './legadoRules': rules, './chapterChoice': choice,
+  './bookSourceSandbox': { evalBookSourceJs: async (_code, input) => input + '脚本结果' },
   './abort': { throwIfAborted: signal => signal?.throwIfAborted() },
   './sessionCache': { cacheGet: key => cache.get(key) },
 }
@@ -21,6 +22,33 @@ const book = {}
 runInNewContext(outputText, { exports: book, URL, require: id => modules[id] || {} })
 const doc = html => new DOMParser().parseFromString('<html><body>' + html + '</body></html>', 'text/html')
 const base = 'https://example.org/book/list.html'
+
+test('直达详情只接受与搜索书名匹配、同站的书籍地址', async () => {
+  const page = url => doc(`<meta property="og:novel:book_name" content="测试书">
+    <meta property="og:novel:read_url" content="${url}">
+    <meta property="og:novel:author" content="甲">
+    <meta property="og:image" content="/cover.jpg">`)
+  const result = book.directBook(page('/books/123/'), base, '测试书')
+  assert.equal(result.url, 'https://example.org/books/123/')
+  assert.equal(result.author, '甲')
+  assert.equal(result.cover, 'https://example.org/cover.jpg')
+  assert.equal(book.directBook(page('/books/123/'), base, '其他书'), undefined)
+  assert.equal(book.directBook(page('//other.example/123/'), base, '测试书'), undefined)
+  assert.equal(book.directBook(doc('<title>测试书</title>'), base, '测试书'), undefined)
+  const src = {}
+  book.directPages.set(src, { url: result.url, text: '已加载的详情', expires: Date.now() + 60000 })
+  assert.equal(await book.bookPage(src, result.url, {}), '已加载的详情')
+})
+
+test('解析多层 CSS、带 @ 的属性、脚本后净化及单括号关键词', async () => {
+  const root = doc('<div class="box"><dl class="item"><dt data-x="a@b">标题</dt></dl></div><dl class="item"></dl>')
+  const rows = await book.pickList({}, root, '.box@.item', base)
+  assert.equal(rows.length, 1)
+  assert.equal(await book.pick({}, root, '.box@dt[data-x="a@b"]@text', base), '标题')
+  const ctx = { src: {}, rt: { state: {} } }
+  assert.equal(await book.pick(ctx, root, '.box@dt@text\n<js>result</js>\n##标题##', base, true), '脚本结果')
+  assert.equal(book.fillUrl('/search?q={key}&p={{page}}', 'A&B', 2), '/search?q=A%26B&p=2')
+})
 
 test('正文取完整段落，显式索引和单值字段只取指定节点', async () => {
   const root = doc('<div id="body"><p>甲</p><p>乙</p><p>丙</p></div>')
