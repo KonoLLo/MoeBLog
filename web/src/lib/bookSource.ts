@@ -1117,6 +1117,11 @@ const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:
 
 /* ---------- 书源操作 ---------- */
 
+// 同一行的字段可以通过 @put/@get 传值，并行解析的其他行不能覆盖它。
+function rowContext(ctx: RuleCtx): RuleCtx {
+  return { ...ctx, vars: ctx.vars && new Map(ctx.vars) }
+}
+
 function pickBooks(
   ctx: RuleCtx,
   list: any[],
@@ -1124,12 +1129,15 @@ function pickBooks(
   baseUrl: string,
 ): Promise<BookItem[]> {
   return Promise.all(
-    list.map(async (item) => ({
-      name: await pick(ctx, item, rules.name, baseUrl),
-      author: await pick(ctx, item, rules.author, baseUrl),
-      url: await pick(ctx, item, rules.bookUrl, baseUrl),
-      cover: await pick(ctx, item, rules.coverUrl, baseUrl),
-    })),
+    list.map(async (item) => {
+      const row = rowContext(ctx)
+      return {
+        name: await pick(row, item, rules.name, baseUrl),
+        author: await pick(row, item, rules.author, baseUrl),
+        url: await pick(row, item, rules.bookUrl, baseUrl),
+        cover: await pick(row, item, rules.coverUrl, baseUrl),
+      }
+    }),
   )
 }
 
@@ -1152,14 +1160,17 @@ async function searchRaw(
 
   // 「阅读」的 JS 规则里最常见的一种是拿 baseUrl 拼路径：
   //   @js:url=baseUrl+"/so/{{key}}.html,{'method':'GET',...}
-  if(isJsRule(urlTpl) && !/^@js:\s*url\s*=\s*baseUrl\s*\+\s*["'][^"']+["']\s*;?$/i.test(urlTpl)) {
-    const body=fillUrl(urlTpl,key,page).replace(/^@js:|^<js>|<\/js>$/g,'')
-    const prefix='var key='+JSON.stringify(key)+', keyword=key, searchKey=key, page='+JSON.stringify(page)+', url="";\n'
-    urlTpl=await runJsExpr(ctx,prefix+body,key,src.bookSourceUrl)
-    if(!urlTpl) throw new Error('搜索地址脚本未返回 URL')
+  let { url: tpl, opts } = splitUrlOptions(urlTpl)
+  const simple = tpl.match(/^@js:\s*url\s*=\s*baseUrl\s*\+\s*["']([^"']+)["']\s*;?\s*$/i)
+  if (isJsRule(tpl) && !simple) {
+    const body = fillUrl(tpl, key, page).replace(/^@js:|^<js>|<\/js>$/gi, '')
+    const prefix = 'var key=' + JSON.stringify(key) + ', keyword=key, searchKey=key, page=' + JSON.stringify(page) + ', url="";\n'
+    const result = await runJsExpr(ctx, prefix + body, key, src.bookSourceUrl)
+    if (!result) throw new Error('搜索地址脚本未返回 URL')
+    const dynamic = splitUrlOptions(result)
+    tpl = dynamic.url
+    if (tpl !== result) opts = dynamic.opts
   }
-  const { url: tpl, opts } = splitUrlOptions(urlTpl)
-  const simple = tpl.match(/^@js:\s*url\s*=\s*baseUrl\s*\+\s*["']([^"']+)["']/i)
   const url = simple ? src.bookSourceUrl.replace(/\/+$/, '') + fillUrl(simple[1],key,page)
     : abs(fillUrl(tpl,key,page),src.bookSourceUrl)
 
@@ -1457,10 +1468,11 @@ async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promi
   const items = await pickList(ctx, doc, rt.chapterList, pageUrl)
   const list = await Promise.all(
     items.map(async (el) => {
-      const raw = await pick(ctx, el, rt.chapterName, pageUrl)
+      const row = rowContext(ctx)
+      const raw = await pick(row, el, rt.chapterName, pageUrl)
       return {
         name: chapterLabel(el, raw),
-        url: await pick(ctx, el, rt.chapterUrl, pageUrl),
+        url: await pick(row, el, rt.chapterUrl, pageUrl),
       }
     }),
   )
@@ -1552,10 +1564,11 @@ async function chaptersOf(
     const items = await pickList(ctx, data, rt.chapterList, pageUrl)
     const list = await Promise.all(
       items.map(async (item) => {
-        const raw = await pick(ctx, item, rt.chapterName, pageUrl)
+        const row = rowContext(ctx)
+        const raw = await pick(row, item, rt.chapterName, pageUrl)
         return {
           name: raw,
-          url: await pick(ctx, item, rt.chapterUrl, pageUrl),
+          url: await pick(row, item, rt.chapterUrl, pageUrl),
         }
       }),
     )

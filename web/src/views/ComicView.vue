@@ -101,7 +101,7 @@ function openSaved(i:number) {
 const recent = ref<ProgressItem[]>([])
 
 const recentEntries = computed(() =>
-  recent.value.map((r) => ({
+  recent.value.slice(0, 8).map((r) => ({
     title: r.title,
     sub: r.ep || '继续阅读',
     meta: '继续',
@@ -139,14 +139,13 @@ function saveProgress(comicId: string, data: Partial<ProgressItem>) {
   const key=JSON.stringify([data.sourceKey,comicId])
   if(all[comicId]?.sourceKey===data.sourceKey)delete all[comicId]
   all[key]={...data,at:Date.now()} as ProgressItem
-  localStorage.setItem(PROG_KEY, JSON.stringify(all))
+  try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch { return }
   loadRecent()
 }
 
 function loadRecent() {
   recent.value = Object.values(readProgress())
     .sort((a, b) => b.at - a.at)
-    .slice(0, 8)
 }
 
 async function clearRecent() {
@@ -252,7 +251,7 @@ async function pickRowJobs(
     if (h) hot.push({ src: s, index: h.index })
     // 只配了一个 explore 分区的源（漫蛙吧、紳士漫畫那种）没有第二个分区可用，
     // 热门这行就改用分类树里的分类顶上去：先认名字带人气排行的，认不出取第一个
-    if (!h && catSource.value?.key === s.key && flatCats.value.length) {
+    if (!h && catSource.value?.key === s.key && flatCats.value.some(x=>x.category!=='__explore')) {
       hot.push({ src: s, index: -1, cat: flatCats.value.find((x) => HOT_RE.test(x.label)) ?? flatCats.value[0] })
     }
   })
@@ -1479,7 +1478,7 @@ onMounted(async () => {
 
         <button v-if="curComic" class="chip mt-3" @click="shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName})">{{shelf.contains(curComic.sourceKey,curComic.comicId)?'取消收藏':'加入收藏'}}</button>
         <div v-if="episodes.length" class="c-info-actions">
-          <button class="btn" @click="resumeComic">继续阅读</button>
+          <button v-if="recentEp" class="btn" @click="resumeComic">继续阅读</button>
           <button class="btn btn-soft" @click="readFirst">从头阅读</button>
         </div>
       </div>

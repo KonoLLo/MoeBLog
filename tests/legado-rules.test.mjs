@@ -1,16 +1,57 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { jsonPath,combine } from '../web/src/lib/legadoRules.ts'
-test('路径支持切片、递归、过滤及通配，拒绝执行脚本',()=>{
- const root={data:[{id:0,price:2},{id:1,price:3}]}
- assert.deepEqual(jsonPath(root,'$.data[*].id'),[0,1])
- assert.deepEqual(jsonPath(root,'$..id'),[0,1])
- assert.deepEqual(jsonPath(root,'$.data[?(@.price>=3)].id'),[1])
- assert.deepEqual(jsonPath(root,'$.data[0:1].id'),[0])
- assert.equal(jsonPath(root,'$.data[-1].id'),1)
- assert.equal(jsonPath(root,'$.data[?(evil())]'),'')
- assert.equal(jsonPath(root,'$.constructor'),'')
+import { jsonPath, combine } from '../web/src/lib/legadoRules.ts'
+test('路径支持切片、递归、过滤及通配，拒绝执行脚本', () => {
+  const root = {
+    data: [
+      { id: 0, price: 2 },
+      { id: 1, price: 3 },
+    ],
+  }
+  assert.deepEqual(jsonPath(root, '$.data[*].id'), [0, 1])
+  assert.deepEqual(jsonPath(root, '$..id'), [0, 1])
+  assert.deepEqual(jsonPath(root, '$.data[?(@.price>=3)].id'), [1])
+  assert.deepEqual(jsonPath(root, '$.data[0:1].id'), [0])
+  assert.equal(jsonPath(root, '$.data[-1].id'), 1)
+  assert.equal(jsonPath(root, '$.data[-3].id'), '')
+  assert.equal(jsonPath(root, '$.data[?(evil())]'), '')
+  assert.equal(jsonPath(root, '$.constructor'), '')
 })
-test('组合符保持引号和括号中的原文',()=>{
- assert.deepEqual(combine('[class="a||b"]@text||a@title'),{left:'[class="a||b"]@text',right:'a@title',op:'||'})
+test('组合符保持引号和括号中的原文', () => {
+  assert.deepEqual(combine('[class="a||b"]@text||a@title'), {
+    left: '[class="a||b"]@text',
+    right: 'a@title',
+    op: '||',
+  })
+})
+
+test('并行提取书目时每行的 @put 和 @get 独立', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const ts = await import('typescript')
+  const text = readFileSync(new URL('../web/src/lib/bookSource.ts', import.meta.url), 'utf8')
+  const { outputText } = ts.transpileModule(text + '\nexport { pickBooks }', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  })
+  const exports = {}
+  runInNewContext(outputText, {
+    exports,
+    require: (name) => (name === './legadoRules' ? { jsonPath, combine } : {}),
+  })
+  const rows = await exports.pickBooks(
+    {},
+    [
+      { id: 'one', name: '甲' },
+      { id: 'two', name: '乙' },
+    ],
+    {
+      name: '@put:{"key":"$.id"}$.name',
+      bookUrl: '@get:{key}',
+    },
+    'https://example.org',
+  )
+  assert.deepEqual(
+    Array.from(rows, (x) => x.url),
+    ['one', 'two'],
+  )
 })

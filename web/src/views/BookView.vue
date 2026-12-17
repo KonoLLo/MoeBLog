@@ -2,7 +2,7 @@
 import { measure, firstValid, within } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
-import { offline,useShelf,type SavedText } from '@/lib/readerLocal'
+import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
 import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Compass, Loader2, Minus, Plus, Search, Settings2, Trash2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
@@ -174,7 +174,7 @@ const R_BGS: { id: string; color: string; name: string }[] = [
 
 const DEFAULT_PREFS = { pages:false,serif:false,spacing:1.2,size: 17, lh: 1.9, bg: 'paper' }
 const shelf=useShelf('book')
-const saved=ref<SavedText[]>([])
+const saved=ref<SavedEntry[]>([])
 const savedOpen=ref<SavedText>()
 const sourceKey=computed(()=>String(curSource.value?.sourceId??''))
 const posKey=(url:string)=>JSON.stringify([sourceKey.value,url])
@@ -187,7 +187,11 @@ function openSaved(i:number){
   if(idx<0)return toast('书源不可用','err')
   void openBook(idx,entry.id,entry.title)
 }
-async function texts(action:'list'|'save'|'remove'|'clear',item?:SavedText) {
+async function viewSaved(key:string) {
+  savedOpen.value=await savedChapter(key).catch(()=>undefined)
+  if(!savedOpen.value)toast('已保存章节不可用','err')
+}
+async function texts(action:'list'|'save'|'remove'|'clear',item?:SavedEntry|SavedText) {
   try {
     if(action==='clear' && !await confirmDialog({title:'清除本地正文',text:'删除所有已保存的章节？',okText:'清除',danger:true}))return
     if(action==='save'){
@@ -275,8 +279,10 @@ function readProgress(): Record<string, ProgressItem> {
 }
 function saveProgress(bookUrl: string, data: Partial<ProgressItem>) {
   const all = readProgress()
-  all[bookUrl] = { ...(all[bookUrl] || {}), ...data, at: Date.now() } as ProgressItem
-  localStorage.setItem(PROG_KEY, JSON.stringify(all))
+  const old=all[bookUrl]
+  if(old && (old.sourceId==null?old.srcIndex===data.srcIndex:old.sourceId===data.sourceId)) delete all[bookUrl]
+  all[posKey(bookUrl)] = { ...data, at: Date.now() } as ProgressItem
+  try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch { return }
   loadRecent()
 }
 function loadRecent() {
@@ -975,7 +981,8 @@ async function read(chapter: Chapter, resume=false) {
   try {
     const key=posKey(chapter.url)
     const offset=resume?shelf.positions.value[key]||0:0
-    const cachedText=saved.value.find(x=>x.key===key)
+    const cachedText=saved.value.some(x=>x.key===key) ? await savedChapter(key).catch(()=>undefined) : undefined
+    if (seq !== readSeq || signal.aborted) return
     const text = cachedText?sanitize(cachedText.html):await prefetchScope.take(chapter.url, signal, (active) => content(src, chapter.url, { signal: active }))
     if (seq !== readSeq || signal.aborted) return
     html.value = text
@@ -1003,7 +1010,7 @@ function prefetchNext(chapter: Chapter) {
   if (!src) return
   const index = chapters.value.findIndex((item) => item.url === chapter.url)
   const next = index >= 0 ? chapters.value[index + 1] : undefined
-  if (!next || next.url === chapter.url) return
+  if (!next || next.url === chapter.url || saved.value.some(x=>x.key===posKey(next.url))) return
   prefetchScope.prepare(next.url, (signal) => content(src, next.url, { signal }))
 }
 
@@ -1011,7 +1018,8 @@ function prefetchNext(chapter: Chapter) {
 const recentChapter = computed(() => {
   const b = book.value
   if (!b) return null
-  const rec = progressAll.value[b.url]
+  const legacy=progressAll.value[b.url]
+  const rec = progressAll.value[posKey(b.url)] ?? (legacy && (legacy.sourceId==null?legacy.srcIndex===srcIndex.value:legacy.sourceId===curSource.value?.sourceId) ? legacy : null)
   if (!rec) return null
   return chapters.value.find((c) => c.name === rec.chapter) || null
 })
@@ -1179,7 +1187,7 @@ onMounted(() => {
     <details v-if="saved.length" class="card p-4">
       <summary class="cursor-pointer">已保存正文 · {{saved.length}} / 40</summary>
       <div v-for="x in saved" :key="x.key" class="flex gap-2 justify-between py-2">
-        <button class="truncate" @click="savedOpen=x">{{x.title}}</button>
+        <button class="truncate" @click="viewSaved(x.key)">{{x.title}}</button>
         <button class="chip" @click="texts('remove',x)">删除</button>
       </div>
       <button class="chip" @click="texts('clear')">清空本地正文</button>
