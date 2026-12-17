@@ -19,6 +19,32 @@ test('游标按条件隔离，末页不会重复加载', async () => {
   await cursorPage('b', 1, load)
   assert.deepEqual(calls, [null, 'two', null])
 })
+test('新版方法使用各自的配置，旧版方法保留源实例', async () => {
+  const modern = {
+    comic: { label: '漫画', loadInfo() { return this.label }, loadEp() { return [this.label] } },
+    search: { label: '搜索', load() { return [this.label] } },
+    categoryComics: { label: '分类', load() { return this.label } },
+  }
+  const old = { label: '旧版', loadComicDetails() { return this.label }, loadImages() { return [this.label] } }
+  let response
+  const handle = vm.runInNewContext(
+    text.slice(text.indexOf('const cursorPages'), text.indexOf('self.onmessage = async')) + ';handleMessage',
+    { sources: new Map([['a', modern], ['b', old]]), self: { postMessage(value) { response = value } } },
+  )
+  async function call(method, sourceKey = 'a') {
+    response = null
+    await handle({ cmd: 'call', method, sourceKey, args: ['id'] })
+    assert.equal(response.ok, true, response.error)
+    return response.result
+  }
+  assert.equal(await call('loadComicDetails'), '漫画')
+  assert.equal((await call('loadImages')).images[0], '漫画')
+  assert.equal((await call('search')).comics[0], '搜索')
+  assert.equal(await call('__categoryComics'), '分类')
+  assert.equal(await call('loadComicDetails', 'b'), '旧版')
+  assert.equal((await call('loadImages', 'b')).images[0], '旧版')
+})
+
 test('mixed 同时接收数组和分区对象', () => {
   const result = normalizeExplore({ data: [[{ id: 1 }], { title: 'B', comics: [{ id: 2 }] }] })
   assert.equal(result.parts[0].comics[0].id, 1)

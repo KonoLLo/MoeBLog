@@ -50,6 +50,25 @@ test('解析多层 CSS、带 @ 的属性、脚本后净化及单括号关键词'
   assert.equal(book.fillUrl('/search?q={key}&p={{page}}', 'A&B', 2), '/search?q=A%26B&p=2')
 })
 
+test('阅读目录按父节点处理多位置、排除、倒序和闭区间', async () => {
+  const root = doc('<div><p>A</p><p>B</p><p>C</p><p>D</p></div><div><p>E</p><p>F</p></div>')
+  const rows = async rule => Array.from(await book.pickList({}, root, rule, base), el => el.textContent).join('')
+  assert.equal(await rows('tag.div@tag.p.0:-1'), 'ADEF')
+  assert.equal(await rows('tag.div@children!0:-1'), 'BC')
+  assert.equal(await rows('tag.p[0:2]'), 'ABC')
+  assert.equal(await rows('tag.p[-1:0:2,1,0,999]'), 'FDBA')
+  assert.equal(await rows('tag.p[!0,2:-2]'), 'BF')
+  assert.equal(await rows('tag.p[8:999999999]'), '')
+})
+
+test('多栏目录按行交错，属性里的百分号保持原样', async () => {
+  const root = doc('<div></div><div><b>A</b><b>D</b><i>B</i><i>E</i><span title="a%%b">C</span></div>')
+  const list = await book.pickList({}, root, 'tag.b%%i%%span[title="a%%b"]', base)
+  assert.equal(Array.from(list, el => el.textContent).join(''), 'ABCDE')
+  assert.equal(await book.pick({}, root, 'tag.div@tag.b@text', base), 'A')
+  assert.equal((await book.pickList({}, root, 'span%%tag.b', base)).length, 2)
+})
+
 test('正文取完整段落，显式索引和单值字段只取指定节点', async () => {
   const root = doc('<div id="body"><p>甲</p><p>乙</p><p>丙</p></div>')
   const get = (rule, multiple = true) => book.pick({}, root, rule, base, multiple)

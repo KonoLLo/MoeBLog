@@ -27,6 +27,13 @@ export function jsonPath(root: any, path: string): any {
     } else if (k === '*') {
       many = true
       nodes = nodes.flatMap(children)
+    } else if (m[3] && /^\s*-?\d+(?:\s*,\s*-?\d+)+\s*$/.test(m[3])) {
+      const indices = k.split(',').map(Number)
+      if ((budget -= nodes.length * indices.length) < 0) return ''
+      many = true
+      nodes = nodes.flatMap(n => Array.isArray(n)
+        ? indices.flatMap(i => field(n, String(i < 0 ? n.length + i : i)))
+        : [])
     } else if (m[3] && /^-?\d*:-?\d*$/.test(k)) {
       const [a, b] = k.split(':')
       many = true
@@ -77,7 +84,7 @@ export function xpath(root: Node, rule: string) {
 }
 
 // 只切分顶层组合符，保留 XPath、JSON 过滤器和属性值里的符号。
-export function combine(rule: string) {
+export function combine(rule: string, list = false) {
   let quote = '',
     depth = 0
   for (let i = 0; i < rule.length; i++) {
@@ -97,7 +104,7 @@ export function combine(rule: string) {
     if ('([{'.includes(ch)) depth++
     if (')]}'.includes(ch)) depth--
     const op = rule.slice(i, i + 2)
-    if (!depth && (op === '||' || op === '&&') && i > 0 && i + 2 < rule.length)
+    if (!depth && (op === '||' || op === '&&' || (list && op === '%%')) && i > 0 && i + 2 < rule.length)
       return { left: rule.slice(0, i), right: rule.slice(i + 2), op }
   }
 }

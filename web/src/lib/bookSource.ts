@@ -657,7 +657,7 @@ function abs(u: string, base: string): string {
 
 const READ_ATTRS = new Set(['text', 'html', 'ownText', 'textNodes', 'href', 'src', 'title', 'alt', 'id', 'class', 'value'])
 
-const isReadRule = (r: string) => /^(?:(?:class|tag|id)\.|children(?:\.|@|$))/.test(r)
+const isReadRule = (r: string) => /^(?:(?:class|tag|id)\.|children(?:[.@!\[]|$))/.test(r)
 
 /** 整条 <js> 规则走 runJsRule；这里只认 @js:（拼地址用的，语义不同）和没闭合的 <js> */
 const isJsRule = (r: string) => r.startsWith('<js>') || r.startsWith('@js:')
@@ -791,20 +791,47 @@ function applyRegex(text: string, re: string, rep: string): string {
   }
 }
 
+// 阅读的 .0:2 指两个位置，[0:2] 则包含中间项和终点。
+function readIndexes(list: any[], spec: string, exclude: boolean) {
+  const n = list.length
+  if (!n) return []
+  const positions = new Set<number>()
+  const offset = (s: string) => Number(s) < 0 ? n + Number(s) : Number(s)
+  const clamp = (i: number) => Math.max(0, Math.min(i, n - 1))
+  for (const part of spec.split(',')) {
+    const fields = part.split(':').map(s => s.trim())
+    if (fields.length > 3 || fields.some(s => s && !/^-?\d+$/.test(s))) return []
+    const [a, b, stride] = fields
+    if (fields.length === 1) {
+      const i = offset(a)
+      if (a && i >= 0 && i < n) positions.add(i)
+      continue
+    }
+    const start = a ? offset(a) : 0
+    const end = b ? offset(b) : n - 1
+    if ((start < 0 && end < 0) || (start >= n && end >= n)) continue
+    const step = Number(stride || 1)
+    const distance = step > 0 ? step : Math.max(1, n + step)
+    const first = clamp(start), last = clamp(end)
+    const direction = first <= last ? 1 : -1
+    for (let i = first; direction * (last - i) >= 0; i += direction * distance) positions.add(i)
+    if (positions.size === n) break
+  }
+  return exclude ? list.filter((_, i) => !positions.has(i)) : Array.from(positions, i => list[i])
+}
+
 function selectAll(el: any, seg: string): any[] {
-  const [kind, name, index] = seg.split('.')
-  const pos = kind === 'children' ? (index ?? name) : index
+  const match = /^(children|(?:class|tag|id)\.[^.![]+)(?:([.!])(-?\d+(?::-?\d+)*)|\[\s*(!?)([^\]]*)\])?$/.exec(seg)
+  if (!match) return []
+  const [kind, name] = match[1].split('.')
   let list: any[]
   if (kind === 'class') list = [...el.getElementsByClassName(name)]
   else if (kind === 'tag') list = [...el.getElementsByTagName(name)]
   else if (kind === 'id') list = [...el.querySelectorAll(`[id="${name}"]`)]
   else if (kind === 'children') list = [...el.children]
   else return []
-  if (pos == null || pos === '') return list
-  if (!/^-?\d+$/.test(pos)) return []
-  const indexValue = Number(pos)
-  const item = list[indexValue < 0 ? list.length + indexValue : indexValue]
-  return item ? [item] : []
+  if (match[3]) return readIndexes(list, match[3].replace(/:/g, ','), match[2] === '!')
+  return match[5] == null ? list : readIndexes(list, match[5], match[4] === '!')
 }
 
 function splitRead(rule: string): { path: string[]; attr: string } {
@@ -832,8 +859,8 @@ function pickRead(root: any, rule: string, baseUrl: string, multiple: boolean): 
   for (const seg of path) {
     nodes = nodes.flatMap(node => selectAll(node, seg))
     if (!nodes.length) return ''
-    if (!multiple) nodes = [nodes[0]]
   }
+  if (!multiple) nodes.length = Math.min(1, nodes.length)
   return nodes.map(node => nodeValue(node, attr, baseUrl)).filter(Boolean).join('\n')
 }
 
@@ -1028,7 +1055,23 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
         : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
     return parseListText(await runJsExpr(ctx, code, jsInput(root), baseUrl))
   }
-  const pair=combine(raw)
+  const pair=combine(raw, true)
+  if (pair?.op === '%%') {
+    // 阅读按第一列行数交错取各列。三列以上也必须一次合并。
+    const columns: any[][] = []
+    let part: ReturnType<typeof combine> = pair
+    while (part?.op === '%%') {
+      columns.push(await pickList(ctx, root, part.left, baseUrl))
+      const rest = part.right
+      part = combine(rest, true)
+      if (part?.op !== '%%') columns.push(await pickList(ctx, root, rest, baseUrl))
+    }
+    const rows: any[] = []
+    for (let i = 0; i < columns[0].length; i++) {
+      for (const col of columns) if (i < col.length) rows.push(col[i])
+    }
+    return rows
+  }
   if(pair){
     const first=await pickList(ctx,root,pair.left,baseUrl)
     if(first.length && pair.op==='||')return first

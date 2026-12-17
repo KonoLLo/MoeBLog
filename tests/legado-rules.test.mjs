@@ -17,6 +17,12 @@ test('路径支持切片、递归、过滤及通配，拒绝执行脚本', () =>
   assert.equal(jsonPath(root, '$.data[?(evil())]'), '')
   assert.equal(jsonPath(root, '$.constructor'), '')
 })
+test('JSON 数组多下标保留指定顺序，忽略越界项并区分带逗号的字段名', () => {
+  const root = { rows: [{ id: 0 }, { id: 1 }, { id: 2 }], '0,1': '字段' }
+  assert.deepEqual(jsonPath(root, '$.rows[-1, 0, 8].id'), [2, 0])
+  assert.equal(jsonPath(root, "$['0,1']"), '字段')
+})
+
 test('组合符保持引号和括号中的原文', () => {
   assert.deepEqual(combine('[class="a||b"]@text||a@title'), {
     left: '[class="a||b"]@text',

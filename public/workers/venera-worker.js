@@ -1247,10 +1247,11 @@ async function loadInfo(src, sourceKey, comicId) {
   if (pending) return pending
 
   // 新版书源是 comic.loadInfo，老版是 loadComicDetails
-  const fn = src.comic?.loadInfo ?? src.loadComicDetails
+  const comic = src.comic
+  const fn = comic?.loadInfo ?? src.loadComicDetails
   if (typeof fn !== 'function') throw new Error('书源没有实现详情')
   const task = (async () => {
-    const data = await fn.call(src, comicId)
+    const data = await fn.call(comic?.loadInfo ? comic : src, comicId)
     infoCache.set(ck, { at: Date.now(), data })
     return data
   })().finally(() => infoPending.delete(ck))
@@ -1467,10 +1468,11 @@ async function handleMessage(msg, callSignal) {
 
       if (msg.method === 'loadImages') {
         // 新版书源是 comic.loadEp(comicId, epId)，老版是 loadImages
-        const fn = src.comic?.loadEp ?? src.loadImages
+        const comic = src.comic
+        const fn = comic?.loadEp ?? src.loadImages
         if (typeof fn !== 'function') throw new Error('书源没有实现图片加载')
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        const out = await fn.apply(src, msg.args ?? [])
+        const out = await fn.apply(comic?.loadEp ? comic : src, msg.args ?? [])
         self.postMessage({ id: msg.id, ok: true, result: Array.isArray(out)?{images:out}:out ?? null })
         return
       }
@@ -1529,7 +1531,7 @@ async function handleMessage(msg, callSignal) {
         const fn = typeof raw === 'function' ? raw : raw?.load
         if (typeof fn !== 'function') throw new Error('书源没有实现分类加载')
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        const out = await fn.call(src, category, param, defaultOptions(raw?.optionList, category), page ?? 1)
+        const out = await fn.call(typeof raw === 'function' ? src : raw, category, param, defaultOptions(raw?.optionList, category), page ?? 1)
         self.postMessage({ id: msg.id, ok: true, result: out ?? null })
         return
       }
@@ -1539,9 +1541,9 @@ async function handleMessage(msg, callSignal) {
         const [keyword,options,page]=msg.args??[]
         const filters=options?.length?options:defaultOptions(src.search.optionList)
         const result=typeof src.search.load==='function'
-          ? await src.search.load.call(src,keyword,filters,page??1)
+          ? await src.search.load(keyword,filters,page??1)
           : await cursorPage(JSON.stringify([msg.sourceKey,'search',keyword,filters]),page??1,
-            token=>src.search.loadNext.call(src,keyword,filters,token),callSignal)
+            token=>src.search.loadNext(keyword,filters,token),callSignal)
         self.postMessage({id:msg.id,ok:true,result:Array.isArray(result)?{comics:result,maxPage:1}:result})
         return
       }
