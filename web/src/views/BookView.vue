@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { measure, firstValid, within } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
@@ -312,7 +313,7 @@ async function pickCatSource() {
         // 解析不出分类也先留着：整站首页还能当「最近更新」用
         let cats: ExploreCategory[] = []
         try {
-          cats = await parseExploreUrl(s, { signal })
+          cats = await within(signal, 3500, active=>parseExploreUrl(s, { signal:active }))
         } catch (e) {
           if (isAbortError(e) || signal.aborted) return null
           cats = []
@@ -361,111 +362,49 @@ function listSignature(list: BookItem[]): string {
     .join('\n')
 }
 
-function urlFamily(url: string): string {
+async function loadSections(fresh=false) {
+  const seq=++sectionsSeq
+  const signal=sectionsScope.next()
+  sectionsErr.value=''
+  sections.value=[]
+  loadingSections.value=true
+  const chosen=catSources.value.slice()
   try {
-    const u = new URL(url, 'https://placeholder.local')
-    return u.pathname.split('/').filter(Boolean)[0] || ''
-  } catch {
-    return ''
-  }
-}
-
-async function loadSections() {
-  const src = catSource.value
-  const seq = ++sectionsSeq
-  const signal = sectionsScope.next()
-  sections.value = []
-  sectionsErr.value = ''
-  if (!src) {
-    loadingSections.value = false
-    return
-  }
-  loadingSections.value = true
-  try {
-    const idx = sources.value.indexOf(src)
-    const name = src.bookSourceName || src.name || `书源 ${idx + 1}`
-    const cats = categories.value
-    const wrap = (list: BookItem[]) => list.filter((b) => b.name).map((b) => ({ ...b, srcIndex: idx }))
-
-    /** 按分类名的语义挑：人气类进第一行，更新类进第二行，认不出就顺位取下一个 */
-    const h = cats.find((c) => HOT_RE.test(c.name)) ?? cats.find((c) => !UPDATE_RE.test(c.name)) ?? cats[0]
-    const u =
-      cats.find((c) => c !== h && UPDATE_RE.test(c.name)) ?? cats.find((c) => c !== h)
-    /** 完全没配分类的源，用源站首页当「最近更新」，不然整页一行都没有 */
-    const homeCat: ExploreCategory = u ?? h ?? { name: '首页', url: '' }
-
-    const one = async (cat: ExploreCategory | null, size: number, fresh = false) => {
-      if (!cat) return []
-      try {
-        return (await exploreCategory(src, cat.url, 1, { signal, fresh })).filter((b) => b.name).slice(0, size)
-      } catch (e) {
-        if (isAbortError(e) || signal.aborted) throw e
-        return []
+    let preferred=''
+    try { preferred=localStorage.getItem('moe.explore.last')||'' } catch {}
+    chosen.sort((a,b)=>Number(String(b.src.sourceId)===preferred)-Number(String(a.src.sourceId)===preferred))
+    const seen=new Set<string>()
+    const rows: BookSection[]=[]
+    for(let slot=0;slot<2;slot++) {
+      const choices=chosen.flatMap(({src,cats})=>{
+        const hot=cats.find(c=>HOT_RE.test(c.name))??cats.find(c=>!UPDATE_RE.test(c.name))??cats[0]
+        const update=cats.find(c=>c!==hot && UPDATE_RE.test(c.name))??cats.find(c=>c!==hot)
+        const cat=slot===0 ? hot??{name:'首页',url:''} : update
+        if(!cat)return []
+        return [{src,cat,cats}]
+      })
+      const hit=await firstValid(choices,signal,async ({src,cat,cats},active)=>{
+        const list=await measure('小说',src.sourceId??0,'发现',()=>exploreCategory(src,cat.url,1,{signal:active,fresh}),items=>items.length>0)
+        const items=list.filter(b=>b.name && b.url).slice(0,ROW_SIZE)
+        return {src,cat,cats,items}
+      },x=>x.items.length>0&&!seen.has(listSignature(x.items)))
+      if(seq!==sectionsSeq||signal.aborted)return
+      if(!hit) continue
+      const {src,cat,cats,items}=hit
+      const idx=sources.value.indexOf(src)
+      if(!rows.length) {
+        catSource.value=src
+        categories.value=cats
+        try {localStorage.setItem('moe.explore.last',String(src.sourceId))} catch {}
       }
+      seen.add(listSignature(items))
+      rows.push({key:idx+'-'+slot,srcIndex:idx,sourceName:sourceName(idx),title:ROW_TITLES[slot],cat,
+        items:items.map(b=>({...b,srcIndex:idx}))})
+      sections.value=rows.slice()
     }
-    /** 空结果也绕缓存重试一次：代理边缘缓存可能把源站的挑战页当成正常响应缓存过 */
-    const oneRetry = async (cat: ExploreCategory | null, size: number) => {
-      if (!cat) return []
-      const first = await one(cat, size, false)
-      if (first.length || signal.aborted) return first
-      return one(cat, size, true)
-    }
-
-    const hotTask = oneRetry(h ?? null, ROW_SIZE).then((items) => {
-      if (h && items.length && seq === sectionsSeq && !signal.aborted) {
-        sections.value = [{ key: `${idx}-hot`, srcIndex: idx, sourceName: name, title: ROW_TITLES[0], cat: h, items: wrap(items) }]
-      }
-      return items
-    })
-    const [hRaw, uRaw] = await Promise.all([hotTask, homeCat === h ? hotTask : oneRetry(homeCat, ROW_SIZE)])
-    if (seq !== sectionsSeq || signal.aborted) return
-
-    let updCat: ExploreCategory | null = homeCat !== h && homeCat !== null ? homeCat : null
-    let updItems = uRaw
-    let updTitle = ROW_TITLES[1]
-    const hotSig = listSignature(hRaw)
-    if (updCat && uRaw.length && hotSig && listSignature(uRaw) === hotSig) {
-      // 源站两个榜单常返回同一批书；换一个不同路径族的分类，找不到就宁可不显示重复行
-      updItems = []
-      updCat = null
-      const hotFamily = urlFamily(h?.url || '')
-      const candidates = cats
-        .filter((c) => c !== h && c !== homeCat && c.url !== h?.url)
-        .sort((a, b) => {
-          const da = urlFamily(a.url) === hotFamily ? 1 : 0
-          const db = urlFamily(b.url) === hotFamily ? 1 : 0
-          return da - db
-        })
-        .slice(0, 8)
-      for (const c of candidates) {
-        throwIfAborted(signal)
-        const list = await oneRetry(c, ROW_SIZE)
-        if (seq !== sectionsSeq || signal.aborted) return
-        const sig = listSignature(list)
-        if (list.length && sig && sig !== hotSig) {
-          updCat = c
-          updItems = list
-          updTitle = c.name || ROW_TITLES[1]
-          break
-        }
-      }
-    }
-
-    const out: BookSection[] = []
-    if (h && hRaw.length) {
-      out.push({ key: `${idx}-hot`, srcIndex: idx, sourceName: name, title: ROW_TITLES[0], cat: h, items: wrap(hRaw) })
-    }
-    if (updCat && updItems.length) {
-      out.push({ key: `${idx}-upd`, srcIndex: idx, sourceName: name, title: updTitle, cat: updCat, items: wrap(updItems) })
-    }
-
-    if (!out.length) sectionsErr.value = '分区内容加载失败或暂时为空，可能是源站拦截或网络波动'
-    sections.value = out
-  } catch (e) {
-    if (isAbortError(e) || signal.aborted) return
-    if (seq === sectionsSeq) sectionsErr.value = e instanceof Error ? e.message : '分区加载失败'
+    if(!rows.length) sectionsErr.value='当前书源没有返回有效分区，可切换书源或使用搜索'
   } finally {
-    if (seq === sectionsSeq && !signal.aborted) loadingSections.value = false
+    if(seq===sectionsSeq && !signal.aborted) loadingSections.value=false
   }
 }
 function onMore(sec: BookSection) {
@@ -481,7 +420,8 @@ const loadingSection = ref(false)
 const sectionSort = ref<'default' | 'name'>('default')
 const sectionCatPills = computed(() => {
   const cur = sectionView.value?.cat
-  const rest = categories.value.filter((c) => c !== cur).slice(0, 23)
+  const cats = catSources.value.find(x=>sources.value[sectionView.value?.srcIndex??-1]===x.src)?.cats ?? categories.value
+  const rest = cats.filter((c) => c !== cur).slice(0, 23)
   return cur ? [cur, ...rest] : rest
 })
 const sectionShown = computed(() =>
@@ -589,7 +529,7 @@ async function search(page = 1) {
 
   try {
     const list: (BookItem & { srcIndex: number })[] = []
-    await runSources(targets, signal, (src) => searchBooks(src, kw, page, { signal }), (books, src) => {
+    await runSources(targets, signal, (src) => measure('小说',src.sourceId??0,'搜索',()=>within(signal,15000,active=>searchBooks(src, kw, page, { signal:active })),items=>items.length>0), (books, src) => {
       const idx = sources.value.indexOf(src)
       for (const item of books) if (item.name) list.push({ ...item, srcIndex: idx })
       if (page === 1 && list.length) results.value = list.slice()
@@ -1171,12 +1111,12 @@ onMounted(() => {
       </MediaRow>
       <div v-if="sectionsErr" class="flex items-center gap-3 text-[12.5px] text-faint">
         <span>{{ sectionsErr }}</span>
-        <button class="btn btn-ghost btn-sm" type="button" @click="loadSections()">重新加载</button>
+        <button class="btn btn-ghost btn-sm" type="button" @click="loadSections(true)">重新加载</button>
       </div>
     </div>
     <div v-else-if="sources.length && !loadingSections" class="card empty flex flex-col items-center gap-3 !py-10">
       <p>{{ sectionsErr || '暂时没有可展示的分区内容' }}</p>
-      <button class="btn btn-soft btn-sm" type="button" @click="loadSections()">重新加载</button>
+      <button class="btn btn-soft btn-sm" type="button" @click="loadSections(true)">重新加载</button>
     </div>
   </div>
 

@@ -340,6 +340,14 @@
         encodeURIComponent: function (s) {
           return encodeURIComponent(toStr(s))
         },
+        decodeURI: function (s) { return decodeURI(toStr(s)) },
+        decodeURIComponent: function (s) { return decodeURIComponent(toStr(s)) },
+        base64Encode: function (s) {
+          var bytes = new TextEncoder().encode(toStr(s))
+          var bin = ''
+          for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+          return btoa(bin)
+        },
         base64Decode: function (s) {
           try {
             var bin = atob(toStr(s))

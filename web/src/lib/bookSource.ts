@@ -1,5 +1,5 @@
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
-// 不支持 XPath（边缘运行时没有原生实现）。请求支持 GET/POST 和书源自带的请求头，但没有 cookie 罐。
+import { jsonPath, xpath, combine } from './legadoRules'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
 
 import {
@@ -342,6 +342,7 @@ function runtimeOf(src: BookSource): SourceRuntime {
 }
 
 interface RuleCtx {
+  vars?: Map<string,string>
   src: BookSource
   rt: SourceRuntime
   signal?: AbortSignal
@@ -651,16 +652,6 @@ function abs(u: string, base: string): string {
 }
 
 /** JSON 路径：$.data.list[0].name */
-function jsonPath(obj: any, path: string): any {
-  const parts = path.replace(/^\$\.?/, '').split(/\.|\[|\]/).filter(Boolean)
-  let cur = obj
-  for (const p of parts) {
-    if (cur == null) return ''
-    cur = cur[p]
-  }
-  return cur ?? ''
-}
-
 /* ---------- 「阅读」的简写选择器 ----------
    形如 class.名.序号@tag.名.序号@属性，路径用 @ 串起来，最后一段是属性。
    例：class.newbox.0@tag.ul.0@tag.li   tag.a.0@href
@@ -881,6 +872,28 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   if (!rule) return ''
   const raw = String(rule).trim()
 
+  if (raw.startsWith('@put:')) {
+    const m=raw.match(/^@put:(\{[^{}]*\})(.*)$/s)
+    if(m) {
+      const values=JSON.parse(m[1])
+      ctx.vars ??= new Map()
+      for (const [key,val] of Object.entries(values)) {
+        if(typeof val==='string' && !val.startsWith('@put:')) ctx.vars.set(key,await pick(ctx,root,val,baseUrl))
+      }
+      return pick(ctx,root,m[2],baseUrl)
+    }
+  }
+  if (/^@get:\{[^{}]+\}$/.test(raw)) return ctx.vars?.get(raw.slice(6,-1)) ?? ''
+  if (!/##|@js:|<js>/.test(raw)) {
+    const pair=combine(raw)
+    if (pair) {
+      const first=await pick(ctx,root,pair.left,baseUrl)
+      if(first && pair.op==='||') return first
+      const second=await pick(ctx,root,pair.right,baseUrl)
+      return [first,second].filter(Boolean).join('\n')
+    }
+  }
+
   // 整条规则就是 <js>…</js>：书源用它做字符串处理（顶点小说的正文规则就是这种）
   const jsOnly = raw.match(/^<js>([\s\S]*?)<\/js>$/)
   if (jsOnly) return runJsRule(ctx, root, jsOnly[1].trim(), baseUrl)
@@ -916,7 +929,7 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   const [head, re = '', ...rest] = r.split('##')
   const rep = rest.join('##')
   // 新版书源的规则带 @css: 前缀（`@css:#hotcontent .item`），剥掉就是普通选择器
-  const clean = head.trim().replace(/^@css:\s*/i, '')
+  const clean = head.trim().replace(/^@json:/i,'').replace(/^@css:\s*/i, '')
 
   // 带 {{}} 的规则不是选择器，是拼字符串：每个占位符换成它自己那条规则算出来的值
   // （酷我小说的书籍/章节地址就是这么拼的：/novels/api/book/{{$.book_id}}/chapters/{{$.chapter_id}}）
@@ -925,6 +938,14 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     return applyRegex(joined, re, rep)
   }
 
+  if (/^(?:@xpath:|\.?\/\/)/i.test(clean)) {
+    const values=xpath(root,clean).map(x=>{
+      if(typeof x==='string') return x
+      const value=x.textContent?.trim() ?? ''
+      return value && /^(?:href|src)$/i.test(x.nodeName) ? abs(value,baseUrl) : value
+    })
+    return applyRegex(values.join('\n'),re,rep)
+  }
   if (isReadRule(clean)) return applyRegex(pickRead(root, clean, baseUrl), re, rep)
 
   if (clean.startsWith('$.') || clean.startsWith('$[')) {
@@ -935,7 +956,7 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
 
   // 「@text」表示取当前元素自身，没有选择器；直接写 href/src/text 时也按当前节点的属性取
   const at = clean.lastIndexOf('@')
-  let sel = at > 0 ? clean.slice(0, at).trim() : ''
+  let sel = at > 0 ? clean.slice(0, at).trim() : clean
   let attr = at >= 0 ? clean.slice(at + 1).trim() || 'text' : 'text'
   if (at < 0 && (READ_ATTRS.has(clean) || clean.startsWith('data-'))) {
     sel = ''
@@ -1010,7 +1031,14 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
         : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
     return parseListText(await runJsExpr(ctx, code, jsInput(root), baseUrl))
   }
-  const r = stripJs(raw).replace(/^@css:\s*/i, '')
+  const pair=combine(raw)
+  if(pair){
+    const first=await pickList(ctx,root,pair.left,baseUrl)
+    if(first.length && pair.op==='||')return first
+    return first.concat(await pickList(ctx,root,pair.right,baseUrl))
+  }
+  if (/^(?:@xpath:|\.?\/\/)/i.test(raw)) return xpath(root,raw)
+  const r = stripJs(raw).replace(/^@json:/i,'').replace(/^@css:\s*/i, '')
   if (!r) return []
 
   if (isReadRule(r)) return pickListRead(root, r)
@@ -1124,18 +1152,16 @@ async function searchRaw(
 
   // 「阅读」的 JS 规则里最常见的一种是拿 baseUrl 拼路径：
   //   @js:url=baseUrl+"/so/{{key}}.html,{'method':'GET',...}
-  // 真正的 JS 函数（function getUrl(key){...}）不在当前规则解析范围，仍然不支持。
+  if(isJsRule(urlTpl) && !/^@js:\s*url\s*=\s*baseUrl\s*\+\s*["'][^"']+["']\s*;?$/i.test(urlTpl)) {
+    const body=fillUrl(urlTpl,key,page).replace(/^@js:|^<js>|<\/js>$/g,'')
+    const prefix='var key='+JSON.stringify(key)+', keyword=key, searchKey=key, page='+JSON.stringify(page)+', url="";\n'
+    urlTpl=await runJsExpr(ctx,prefix+body,key,src.bookSourceUrl)
+    if(!urlTpl) throw new Error('搜索地址脚本未返回 URL')
+  }
   const { url: tpl, opts } = splitUrlOptions(urlTpl)
   const simple = tpl.match(/^@js:\s*url\s*=\s*baseUrl\s*\+\s*["']([^"']+)["']/i)
-
-  let url: string
-  if (simple) {
-    url = src.bookSourceUrl.replace(/\/+$/, '') + fillUrl(simple[1], key, page)
-  } else if (isJsRule(tpl)) {
-    throw new Error('这个书源的搜索地址用了 JS 规则，暂不支持')
-  } else {
-    url = abs(fillUrl(tpl, key, page), src.bookSourceUrl)
-  }
+  const url = simple ? src.bookSourceUrl.replace(/\/+$/, '') + fillUrl(simple[1],key,page)
+    : abs(fillUrl(tpl,key,page),src.bookSourceUrl)
 
   // 规则同理：搜索规则优先，缺的字段用发现规则补
   const bookList = rs.bookList || re.bookList
@@ -1286,9 +1312,10 @@ async function exploreRaw(
 ): Promise<BookItem[]> {
   const ctx = ctxOf(src, { signal, fresh })
   const re = src.ruleExplore || {}
-  const url = abs(fillUrl(categoryUrl, '', page), src.bookSourceUrl)
+  const {url: address, opts} = splitUrlOptions(fillUrl(categoryUrl || re.url || src.bookSourceUrl,'',page))
+  const url = abs(address, src.bookSourceUrl)
   const headers = await resolveHeaders(src, signal)
-  const text = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
+  const text = await request(url, src.bookSourceUrl, {...opts,headers:{...headers,...opts.headers}}, src.sourceId, src.bookSourceUrl, signal, fresh)
 
   if (looksLikeJson(text)) {
     let data: any
