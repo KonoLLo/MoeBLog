@@ -6,6 +6,7 @@ import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
 import { useSiteConfig } from '@/lib/siteConfig'
 
 export interface Episode {
+  sourceIndex?: number
   name: string
   direct: string
   proxy: string
@@ -66,7 +67,7 @@ export function useVideoPlayer(opts: {
 
   async function proxyFor(d:VideoDetail,i:number,ep:Episode) {
     if(ep.proxy) return ep.proxy
-    const r=await api<Episode>('/api/video/detail?compact=1&site='+d.siteId+'&id='+encodeURIComponent(d.vodId)+'&line='+(d.line??0)+'&episode='+i)
+    const r=await api<Episode>('/api/video/detail?compact=1&site='+d.siteId+'&id='+encodeURIComponent(d.vodId)+'&line='+(d.line??0)+'&episode='+(ep.sourceIndex??i))
     if(r.name!==ep.name || r.direct!==ep.direct) throw Error('播放地址已更新，请重新打开详情')
     return ep.proxy=r.proxy
   }
@@ -208,7 +209,7 @@ export function useVideoPlayer(opts: {
         switching = true
         clearTimeout(watchdog)
         positionHint = player.video.currentTime || positionHint
-        rememberQuality(current.siteId,{ms:Date.now()-began,kbps:0,stalls,failed:true})
+        rememberQuality(current.siteId+':'+(current.line??0),{ms:Date.now()-began,kbps:0,stalls,failed:true})
         if (kind === 'proxy') return giveUp(reason)
         startAt = positionHint
         hls?.destroy()
@@ -323,7 +324,7 @@ export function useVideoPlayer(opts: {
         const size = targetBuffer(bufferMode.value,stalls,bps)
         if(hls) hls.config.maxBufferLength=size
         stats.value='起播 '+firstFrame+' ms · 等待 '+stalls+' 次'+(hls?' · 缓冲目标 '+size+' 秒':'')
-        rememberQuality(current.siteId,{ms:firstFrame,stalls,kbps:Math.round(bps/1000),failed:false})
+        rememberQuality(current.siteId+':'+(current.line??0),{ms:firstFrame,stalls,kbps:Math.round(bps/1000),failed:false})
         arm()
       })
       player.on('video:timeupdate',()=>{

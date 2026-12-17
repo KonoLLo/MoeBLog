@@ -121,7 +121,7 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
   assert.deepEqual(saved, [['two', 12], ['two', 16]])
 })
 
-test('video browse stops at a full ordered page and keeps single-site results', async t => {
+async function videoRouter() {
   const { registerHooks } = await import('node:module')
   const hook = registerHooks({
     resolve(name, context, next) {
@@ -132,6 +132,11 @@ test('video browse stops at a full ordered page and keeps single-site results', 
     },
   })
   const { default: video } = await import('../src/modules/video/index.ts').finally(() => hook.deregister())
+  return video
+}
+
+test('video browse stops at a full ordered page and keeps single-site results', async t => {
+  const video = await videoRouter()
   const sites = Array.from({ length: 30 }, (_, i) => ({
     id: i + 1, name: String(i + 1), api_url: 'https://example.org/' + (i + 1),
   }))
@@ -160,4 +165,24 @@ test('video browse stops at a full ordered page and keeps single-site results', 
   const single = await browse('site=29')
   assert.deepEqual(calls, [29])
   assert.equal(single.length, 15)
+})
+
+test('compact detail preserves long lists and issues a ticket only for the selected source episode', async t => {
+  const video = await videoRouter()
+  const sites = [{ id: 1, name: 'fixture', api_url: 'https://example.org/1' }]
+  const env = { CACHE: { get: async () => sites }, STREAM_SECRET: 'fixture' }
+  const line = Array.from({ length: 72 }, (_, i) => '第' + (i + 1) + '集$https://example.org/' + i + '.mp4')
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ list: [{
+    vod_id: 1, vod_name: 'test', vod_play_from: 'A$$$B', vod_play_url: line.join('#') + '$$$' + line.slice().reverse().join('#'),
+  }] }))
+  const request = suffix => video.request('/detail?site=1&id=1&compact=1' + suffix, {}, env, { waitUntil() {} })
+  const { detail } = await (await request('')).json()
+  assert.deepEqual(detail.sources.map(x => x.episodes.length), [72, 72])
+  assert.equal(detail.episodes, undefined)
+  assert.equal(detail.sources[1].episodes[7].proxy, undefined)
+  const ticket = await (await request('&line=1&episode=7&url=https://example.org/other')).json()
+  assert.equal(ticket.name, '第65集')
+  assert.equal(ticket.direct, 'https://example.org/64.mp4')
+  assert.ok(ticket.proxy.startsWith('/proxy/stream/'))
+  assert.equal((await request('&line=1&episode=72')).status, 404)
 })

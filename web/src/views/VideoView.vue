@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { measure, within } from '@/lib/mediaRuntime'
-import { matchEpisode, probeStream, rank, rememberQuality } from '@/lib/videoQuality'
+import { episodeLabel, orderedEpisodes, matchEpisode, probeStream, rank, rememberQuality } from '@/lib/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
 import { api, del } from '@/lib/api'
 import { isAbortError, RequestScope } from '@/lib/abort'
@@ -140,6 +140,7 @@ const alternatives = ref<{ detail: VideoDetail; latency: number }[]>([])
 /** 当前这个源的响应耗时，毫秒 */
 const latency = ref(0)
 const picking = ref(false)
+const pendingFailure = ref('')
 /** 首个源已上屏、但其余源还在后台测速 */
 const probing = ref(false)
 
@@ -328,7 +329,7 @@ let probed: { detail: VideoDetail; latency: number }[] = []
 
 /** 当前源之外的都算备用，按耗时排序 */
 type Choice = (typeof probed)[number]
-const score = (x:Choice) => rank(x.detail.siteId,x.latency)
+const score = (x:Choice) => rank(x.detail.siteId+':'+(x.detail.line??0),x.latency)
 const measuring = ref(false)
 const speedNote = ref('')
 let speedScope = new RequestScope()
@@ -340,12 +341,13 @@ async function checkSpeed() {
     .filter((d): d is VideoDetail => !!d).slice(0, 2)
   const results = await Promise.all(candidates.map(async d=>{
     const ep = d.episodes[curEp.value ? matchEpisode(d.episodes,curEp.value.name) : 0]
-    if (!ep) return d.siteName+' · 无匹配集'
+    const label = d.siteName+' · '+d.srcName
+    if (!ep) return label+' · 无匹配集'
     try {
       const result = await within(signal, 7000, active=>probeStream(ep.direct,active))
-      if (!signal.aborted) rememberQuality(d.siteId,{...result,stalls:0,failed:false})
-      return d.siteName+' · '+result.ms+' ms / '+result.kbps+' kbps'
-    } catch { return d.siteName+' · 无法直测' }
+      if (!signal.aborted) rememberQuality(d.siteId+':'+(d.line??0),{...result,stalls:0,failed:false})
+      return label+' · '+result.ms+' ms / '+result.kbps+' kbps'
+    } catch { return label+' · 无法直测' }
   }))
   if (!signal.aborted) {
     speedNote.value = results.join('　')
@@ -371,10 +373,11 @@ async function locateCurrent() {
 
 function playFirst() {
   epsMenu.value = false
-  if (detail.value?.episodes.length) play(0)
+  if (detail.value?.episodes.length) playEpisode(0)
 }
 
 function playEpisode(i: number) {
+  pendingFailure.value = ''
   epsMenu.value = false
   play(i)
 }
@@ -395,6 +398,7 @@ async function openDetail(
   back: Stage = 'home',
   warmFirst = true,
 ) {
+  pendingFailure.value = ''
   speedScope.abort()
   measuring.value = false
   speedNote.value = ''
@@ -428,10 +432,10 @@ async function openDetail(
       const elapsed = Math.round(performance.now()-t0)
       const items = lines.map((line,index)=>({
         latency: elapsed,
-        detail: {...meta, line:index, srcName:line.name, episodes:line.episodes.map((e,i)=>({
-          name:e.name, direct:e.url, proxy:!index && !i ? proxy : '',
-        }))},
-      })).filter(x=>x.detail.episodes.length).sort((a,b)=>b.detail.episodes.length-a.detail.episodes.length)
+        detail: {...meta, line:index, srcName:line.name, episodes:orderedEpisodes(line.episodes.map((e,i)=>({
+          sourceIndex:i, name:e.name, direct:e.url, proxy:!index && !i ? proxy : '',
+        })))},
+      })).filter(x=>x.detail.episodes.length).sort((a,b)=>b.detail.episodes.length-a.detail.episodes.length || score(a)-score(b))
       if (!items.length) return
       probed.push(...items)
       const item = items[0]
@@ -442,6 +446,7 @@ async function openDetail(
         if (warmFirst) warm(0)
       }
       syncAlternatives()
+      if (pendingFailure.value) giveUp(pendingFailure.value)
     } catch {
       /* 单个源挂了不影响其余源继续补进来；中止时也不回写 */
     }
@@ -452,6 +457,7 @@ async function openDetail(
   probing.value = false
   syncAlternatives()
 
+  if (pendingFailure.value) giveUp(pendingFailure.value)
   if (!detail.value) err.value = '这些源都取不到播放地址'
 }
 
@@ -459,6 +465,7 @@ async function openDetail(
 function switchSource(i: number) {
   const alt = alternatives.value[i]
   if (!alt || !detail.value) return
+  pendingFailure.value = ''
   const at = currentTime()
   const keep = curEp.value ? matchEpisode(alt.detail.episodes, curEp.value.name) : -1
   detail.value = alt.detail
@@ -479,6 +486,12 @@ function switchSource(i: number) {
 function giveUp(reason: string) {
   const next = alternatives.value.findIndex((a) => !isTried(a.detail.siteId,a.detail.line) && (!curEp.value || matchEpisode(a.detail.episodes,curEp.value.name)>=0))
 
+  // 当前线路失败时，其他采集站的详情可能尚未返回。
+  if (next === -1 && probing.value) {
+    pendingFailure.value = reason
+    return
+  }
+  pendingFailure.value = ''
   if (next === -1) {
     destroy()
     toast('这些源都放不了这一集（' + reason + '），换一集或回列表挑别的片子', 'err')
@@ -509,6 +522,15 @@ async function resume(it: ProgressItem) {
   await nextTick()
   if (seq !== detailSeq || stage.value !== 'play' || !detail.value) return
 
+  if (epIndex.value >= 0) return
+  const match = [detail.value, ...alternatives.value.map(x=>x.detail)].find(
+    d => matchEpisode(d.episodes, it.episode) >= 0,
+  )
+  if (match && match !== detail.value) {
+    latency.value = alternatives.value.find(x=>x.detail===match)?.latency ?? 0
+    detail.value = match
+    syncAlternatives()
+  }
   const idx = matchEpisode(detail.value.episodes,it.episode)
   if (idx < 0) return toast('没找到这一集，可能已经下架', 'err')
 
@@ -535,6 +557,8 @@ function backHome() {
   browseScope.abort()
   searchScope.abort()
   detailScope.abort()
+  speedScope.abort()
+  pendingFailure.value = ''
   destroy()
   detail.value = null
   stage.value = 'home'
@@ -543,6 +567,8 @@ function backHome() {
 /** 从播放页返回：搜索来的回搜索页，浏览来的回浏览页，其余回首页 */
 function backFromPlay() {
   detailScope.abort()
+  speedScope.abort()
+  pendingFailure.value = ''
   destroy()
   detail.value = null
   stage.value = playBack.value === 'search' || playBack.value === 'browse' ? playBack.value : 'home'
@@ -839,7 +865,10 @@ onBeforeUnmount(() => {
       <div class="v-main">
         <div class="player">
           <div ref="playerBox" class="aspect-video w-full"></div>
-          <div v-if="!curEp" class="absolute inset-0 grid place-items-center text-[14px] text-faint">
+          <div v-if="pendingFailure" class="absolute inset-0 grid place-items-center text-sm text-faint" role="status">
+            正在等待其他线路…
+          </div>
+          <div v-else-if="!curEp" class="absolute inset-0 grid place-items-center text-[14px] text-faint">
             {{ picking ? '获取可用线路…' : '选一集开始播放' }}
           </div>
         </div>
@@ -963,7 +992,7 @@ onBeforeUnmount(() => {
                 :title="e.name"
                 @click="playEpisode(i)"
               >
-                {{ String(i + 1).padStart(2, '0') }}
+                {{ episodeLabel(e.name, i) }}
               </button>
             </div>
 
@@ -1320,6 +1349,9 @@ onBeforeUnmount(() => {
   overflow-y: auto;
 }
 .ep {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   height: 36px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
