@@ -36,6 +36,12 @@ declare module 'hono' {
 
 const app = new Hono<{ Bindings: Bindings }>()
 
+// Workers 可能复用原始 bindings，每个请求单独持有用于合并缓存读取的标识。
+app.use('*', async (c, next) => {
+  c.env = { ...c.env }
+  await next()
+})
+
 function logError(message: string, err: unknown, extra: Record<string, unknown> = {}): void {
   const detail = err instanceof Error ? { error: err.message, stack: err.stack?.slice(0, 1200) } : { error: String(err) }
   console.error('[moehub]', JSON.stringify({ level: 'error', message, ...extra, ...detail }))

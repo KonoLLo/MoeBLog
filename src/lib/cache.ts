@@ -11,7 +11,8 @@ interface MemEntry {
  * fresh 只有十几秒，跨 isolate 的后台更新最多延迟这么久生效。
  */
 const memCache = new Map<string, MemEntry>()
-const inflight = new Map<string, Promise<unknown>>()
+// 仅共享已完成的值。请求中断后，属于该请求的 Promise 可能永远无法完成。
+const requestLoads = new WeakMap<Bindings, Map<string, Promise<unknown>>>()
 const MAX_MEM_ENTRIES = 256
 const MEM_FRESH_MS = 15_000
 const MEM_STALE_MS = 120_000
@@ -42,7 +43,7 @@ export interface CacheOptions<T> {
  * 读缓存优先。
  * KV 写额度只有 1000/天，所以只用在「读多写少、变化慢」的地方：
  * 站点配置、分类标签这类。写入失败不影响返回。
- * 同一 isolate 内并发未命中只回源一次，避免一页并发请求重复查 D1、重复写 KV。
+ * 同一请求内相同键只回源一次。不同请求并发冷读时，在写 KV 前再次检查内存。
  */
 export async function cached<T>(
   env: Bindings,
@@ -54,6 +55,8 @@ export async function cached<T>(
   const mem = memCache.get(key)
   if (mem && Date.now() < mem.freshUntil) return mem.value as T
 
+  let inflight = requestLoads.get(env)
+  if (!inflight) requestLoads.set(env, inflight = new Map())
   const pending = inflight.get(key)
   if (pending) return pending as Promise<T>
 
@@ -72,9 +75,13 @@ export async function cached<T>(
       }
     }
 
+    const refreshed = memCache.get(key)
+    if (refreshed && Date.now() < refreshed.freshUntil) return refreshed.value as T
     const value = await load()
     const shouldStore = !opts?.shouldCache || opts.shouldCache(value)
     if (shouldStore) {
+      const existing = memCache.get(key)
+      if (existing && Date.now() < existing.freshUntil) return existing.value as T
       remember(key, value, ttlSec)
       if (kv) {
         try {

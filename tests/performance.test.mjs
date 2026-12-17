@@ -44,7 +44,16 @@ test('同一实例并发启动只做一次 D1 探测，失败后可以重试', a
   assert.equal(calls, 2)
 })
 
-test('同键并发冷读只消耗一次 KV 读取和一次回源', async () => {
+test('视频列表请求中断不会阻塞下一次请求，已完成的数据仍可复用', async () => {
+  const interrupted = new Promise(() => {})
+  const key = 'video-sites-interrupted'
+  void cached({}, key, 600, () => interrupted)
+  const result = await cached({}, key, 600, async () => [80])
+  assert.deepEqual(result, [80])
+  assert.deepEqual(await cached({}, key, 600, async () => assert.fail()), [80])
+})
+
+test('同一请求内同键并发冷读只消耗一次 KV 读取和一次回源', async () => {
   let gets = 0, loads = 0, puts = 0
   const env = { CACHE: { async get() { gets++ }, async put() { puts++ } } }
   const data = await Promise.all(Array.from({ length: 20 }, () =>
