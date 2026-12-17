@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {measure,within} from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -32,7 +33,9 @@ import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
 
+const sourceIds = new Map<string,number>()
 interface SourceRow {
+  id:number
   source_key: string
   script: string
   has_token?: number | boolean
@@ -248,51 +251,32 @@ async function pickRowJobs(
 }
 
 /** 某一行各源的第 N 页聚合起来；maxPage 取各源里最大的，anyMore 表示还有源能往后翻 */
-async function fetchRow(jobs: RowJob[], page: number, signal?: AbortSignal, fresh = false) {
+async function fetchRow(jobs: RowJob[], page: number, signal: AbortSignal, fresh = false, publish?:(items:SectionRow['items'])=>void) {
   const items: (Comic & { sourceKey: string })[] = []
   let maxPage = 0
   let anyMore = false
   let lastError = ''
 
-  for (let i = 0; i < jobs.length; i += 6) {
-    throwIfAborted(signal)
-    const batch = jobs.slice(i, i + 6)
-    const settled = await Promise.allSettled(
-      batch.map((j) =>
-        callSource<{
-          comics?: Comic[]
-          parts?: { comics?: Comic[] }[]
-          maxPage?: number | null
-        }>(
-          j.src.key,
-          j.cat ? '__categoryComics' : '__loadExplore',
-          j.cat ? [j.cat.category, j.cat.param, page] : [j.index, page],
-          undefined,
-          signal,
-          fresh ? { fresh: true } : undefined,
-        ),
-      ),
-    )
-    throwIfAborted(signal)
-    settled.forEach((r, k) => {
-      if (r.status !== 'fulfilled') {
-        if (!isAbortError(r.reason)) {
-          lastError = r.reason instanceof Error ? r.reason.message : '分区加载失败'
-        }
-        return
-      }
-      // page 类型直接给 comics；multiPartPage 类型是 parts，每部分各有标题和一批漫画
-      const list = r.value?.comics ?? (r.value?.parts ?? []).flatMap((x) => x.comics ?? [])
-      const got = list.filter((c) => c.id)
-      for (const c of got) items.push({ ...c, sourceKey: batch[k].src.key })
-
-      // 源站给的总页数不统一：给数字就是最后一页，给 null 表示后面还有
-      const mp = r.value?.maxPage
-      if (typeof mp === 'number' && mp > maxPage) maxPage = mp
-      if (got.length && (mp == null || page < mp)) anyMore = true
-    })
-  }
-
+  type Result={comics?:Comic[];parts?:{comics?:Comic[]}[];maxPage?:number|null}
+  await runSources(jobs,signal,async j=>{
+    try {
+      return await measure('漫画',sourceIds.get(j.src.key)??0,'分区',()=>within(signal,12000,active=>callSource<Result>(
+        j.src.key,j.cat?'__categoryComics':'__loadExplore',
+        j.cat?[j.cat.category,j.cat.param,page]:[j.index,page],undefined,active,{fresh})))
+    } catch(e) {
+      if(!isAbortError(e))lastError='部分分区不可用'
+      throw e
+    }
+  },(value,j)=>{
+    const list=value?.comics??value?.parts?.flatMap(p=>p.comics??[])??[]
+    const got=list.filter(c=>c?.id!=null)
+    for(const c of got) items.push({...c,sourceKey:j.src.key})
+    if(got.length && items.length-got.length<ROW_SIZE)publish?.(items.slice(0,ROW_SIZE))
+    const mp=value?.maxPage
+    if(typeof mp==='number')maxPage=Math.max(mp,maxPage)
+    if(got.length && (mp==null||page<mp))anyMore=true
+  })
+  throwIfAborted(signal)
   if (!items.length && lastError) throw new Error(lastError)
   return { items, maxPage, anyMore }
 }
@@ -310,12 +294,12 @@ async function loadHome(catsReady?: Promise<void>, fresh = false) {
     throwIfAborted(signal)
     const makeRow = async (jobs: RowJob[], slot: number): Promise<SectionRow | null> => {
       if (!jobs.length) return null
-      const { items } = await fetchRow(jobs, 1, signal, fresh)
-      if (!items.length) return null
-      const row = { key: `slot-${slot}`, slot, title: ROW_TITLES[slot], items: items.slice(0, ROW_SIZE), jobs }
-      if (seq === homeSeq && !signal.aborted) {
-        sections.value = [...sections.value.filter((s) => s.slot !== slot), row].sort((a, b) => a.slot - b.slot)
-      }
+      let row:SectionRow|null=null
+      await fetchRow(jobs,1,signal,fresh,items=>{
+        if(seq!==homeSeq || signal.aborted)return
+        row={key:'slot-'+slot,slot,title:ROW_TITLES[slot],items,jobs}
+        sections.value=[...sections.value.filter(s=>s.slot!==slot),row].sort((a,b)=>a.slot-b.slot)
+      })
       return row
     }
     // 两行并行拉，行内再分批；一行失败不拖垮另一行，串行两轮首屏要多等十几秒
@@ -714,6 +698,7 @@ async function boot() {
       err.value = '还没有添加漫画源。在后台「漫画源」里导入 Venera 的 .js 书源文件。'
       return
     }
+    for(const row of rows) sourceIds.set(row.source_key,row.id)
     const res = await loadSources(
       rows.map((s) => ({ key: s.source_key, script: s.script, hasToken: !!s.has_token })),
       signal,
@@ -775,7 +760,7 @@ async function search(page = 1) {
     let maxPage = 0
     let anyMore = false
     await runSources(targets, signal, (src) =>
-      callSource<SearchOut>(src.key, 'search', [kw, [], page], undefined, signal),
+      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, [], page], undefined, active)),r=>!!r?.comics?.length),
     (value, src) => {
       const got = (value?.comics ?? []).filter((item) => item.id)
       for (const item of got) list.push({ ...item, sourceKey: src.key })

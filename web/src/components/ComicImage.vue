@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff } from 'lucide-vue-next'
 import { post } from '@/lib/api'
 import { loadImage } from '@/lib/comicWorker'
-import { acquireImageSlot } from '@/lib/imageQueue'
+import { acquireImageSlot,imageTiming,imageMargin } from '@/lib/imageQueue'
 import { isAbortError } from '@/lib/abort'
 
 const props = withDefaults(
@@ -46,6 +46,17 @@ let controller: AbortController | null = null
 let releaseFn: (() => void) | null = null
 let observer: IntersectionObserver | null = null
 let usingProxy = false
+let deadline: number | undefined
+function watchSlot(current:number) {
+  started = performance.now()
+  deadline = window.setTimeout(() => {
+    if(current!==token || loaded.value)return
+    controller?.abort()
+    real.value=''
+    scheduleRetry(current)
+  },25000)
+}
+let started = 0
 let attempt = 0
 let retryTimer: number | null = null
 const MAX_AUTO_RETRIES = 2
@@ -74,6 +85,7 @@ function dropBlob() {
 }
 
 function releaseSlot() {
+  clearTimeout(deadline)
   if (!releaseFn) return
   releaseFn()
   releaseFn = null
@@ -100,6 +112,7 @@ function resetState() {
 function scheduleRetry(current: number) {
   if (current !== token) return
   releaseSlot()
+  imageTiming(0,true)
   if (attempt >= MAX_AUTO_RETRIES) {
     broken.value = true
     return
@@ -135,13 +148,15 @@ function start(keepAttempt = false) {
 
   const ctrl = new AbortController()
   controller = ctrl
-  const priority = props.thumb ? 1 : 2
+  const rect=wrap.value?.getBoundingClientRect()
+  const priority = props.thumb ? 1 : rect && rect.top<window.innerHeight && rect.bottom>0 ? 4 : 2
   acquireImageSlot(priority, ctrl.signal)
     .then((release) => {
       if (current !== token) {
         release()
         return
       }
+      watchSlot(current)
       releaseFn = release
       if (props.worker && props.sourceKey) {
         loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal)
@@ -195,13 +210,21 @@ onMounted(() => {
   }
   observer = new IntersectionObserver(
     (entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return
+      const near=entries.some(e=>e.isIntersecting)
+      if (!near) {
+        if(!props.thumb && visible && !broken.value && (!loaded.value || blobUrl)) {
+          if (loaded.value) el.style.minHeight=el.offsetHeight+'px'
+          visible=false
+          resetState()
+        }
+        return
+      }
+      if(visible)return
       visible = true
-      observer?.disconnect()
-      observer = null
+      if(props.thumb) observer?.disconnect()
       start()
     },
-    { rootMargin: props.thumb ? '320px 0px' : '900px 0px' },
+    { rootMargin: props.thumb ? '320px 0px' : imageMargin()+'px 0px' },
   )
   observer.observe(el)
 })
@@ -237,6 +260,7 @@ async function viaProxy() {
           return
         }
         releaseFn = release
+        watchSlot(current)
         usingProxy = true
         real.value = `/proxy/fetch?k=${encodeURIComponent(d.key)}&u=${encodeURIComponent(props.src)}`
       })
@@ -272,6 +296,8 @@ function currentImageMissing(): boolean {
 function onLoad() {
   if (!real.value) return
   releaseSlot()
+  if(started) imageTiming(performance.now()-started)
+  if(wrap.value) wrap.value.style.minHeight=''
   loaded.value = true
 }
 </script>

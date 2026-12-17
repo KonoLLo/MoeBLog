@@ -1151,10 +1151,38 @@ const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + mi
 const randomDouble = (min, max) => Math.random() * (max - min) + min
 
 /** 书源的 explore 返回值有三种写法，统一成 { comics } 或 { parts } */
+// 游标只存在当前 Worker 内存中，不持久化请求令牌。
+const cursorPages = new Map()
+async function cursorPage(key, page, load, signal) {
+  if (!Number.isSafeInteger(page) || page < 1) throw Error('页码无效')
+  let pages=cursorPages.get(key)
+  if (!pages || page===1) {
+    if(cursorPages.size>=64) cursorPages.delete(cursorPages.keys().next().value)
+    pages=new Map([[1,null]])
+    cursorPages.set(key,pages)
+  }
+  let start=page
+  while(start>1 && !pages.has(start) && page-start<2) start--
+  if(!pages.has(start)) throw Error('分页已过期，请返回第一页')
+  for(let i=start;i<=page;i++){
+    signal?.throwIfAborted()
+    const token=pages.get(i)
+    if(i>1 && token==null) return {comics:[],maxPage:i-1}
+    const result=await load(token)
+    signal?.throwIfAborted()
+    const next=result?.next
+    const more=next!=null && next!=='' && next!==token
+    pages.set(i+1,more?next:null)
+    if(pages.size>100) pages.delete(pages.keys().next().value)
+    if(i===page) return {comics:result?.comics??[],maxPage:more?null:i}
+  }
+}
+
 function normalizeExplore(out) {
   if (!out) return null
   // 有的直接返回 parts 数组
-  if (Array.isArray(out)) return { parts: out }
+  if (Array.isArray(out?.data)) return {parts:out.data.map(x=>Array.isArray(x)?{comics:x}:x?.comics?x:{comics:[x]}).filter(x=>x.comics.some(Boolean)),maxPage:out.maxPage}
+  if (Array.isArray(out)) return out[0]?.id!=null ? {comics:out,maxPage:1} : { parts: out,maxPage:1 }
   if (Array.isArray(out.comics) || Array.isArray(out.parts)) return out
   // singlePageWithMultiPart 返回 { 分区名: [漫画] }
   const entries = Object.entries(out).filter(([, v]) => Array.isArray(v))
@@ -1198,7 +1226,7 @@ function defaultOptions(optionList, category) {
       if (Array.isArray(o?.showWhen) && !o.showWhen.includes(category)) continue
       if (Array.isArray(o?.notShowWhen) && o.notShowWhen.includes(category)) continue
     }
-    const first = (o?.options || [])[0]
+    const first = (o?.options || []).find(v=>String(v).startsWith('*')) ?? (o?.options || [])[0]
     if (first == null) {
       out.push('')
       continue
@@ -1239,6 +1267,8 @@ function isWorkerAbort(err) {
 async function handleMessage(msg, callSignal) {
   try {
     if (msg.cmd === 'load') {
+      cursorPages.clear()
+      infoCache.clear()
       const loaded = []
       const failed = []
       for (const s of msg.sources) {
@@ -1406,10 +1436,12 @@ async function handleMessage(msg, callSignal) {
       if (msg.method === '__loadExplore') {
         const [index, page] = msg.args ?? []
         const item = Array.isArray(src.explore) ? src.explore[index] : null
-        if (!item || typeof item.load !== 'function') throw new Error('这个分类没有 load 方法')
+        if (!item || (typeof item.load !== 'function' && typeof item.loadNext !== 'function')) throw new Error('这个分类没有 load 方法')
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         // multiPartPage 的 load 不吃页码，普通 page 的是 load(page)
-        const out = item.type === 'multiPartPage' ? await item.load() : await item.load(page ?? 1)
+        const out = typeof item.load !== 'function'
+          ? await cursorPage(JSON.stringify([msg.sourceKey,'explore',index]),page??1,t=>item.loadNext(t),callSignal)
+          : item.type==='multiPartPage' ? await item.load() : await item.load(item.type==='mixed'?(page??1)-1:page??1)
         self.postMessage({ id: msg.id, ok: true, result: normalizeExplore(out) })
         return
       }
@@ -1426,7 +1458,10 @@ async function handleMessage(msg, callSignal) {
         const [comicId] = msg.args ?? []
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const info = await loadInfo(src, msg.sourceKey, comicId)
-        self.postMessage({ id: msg.id, ok: true, result: { episodes: chaptersToEpisodes(info?.chapters) } })
+        const episodes=chaptersToEpisodes(info?.chapters)
+        const legacy=!episodes.length && !src.comic?.loadInfo && typeof src.loadEpisodes==='function'
+          ? await src.loadEpisodes(comicId) : null
+        self.postMessage({id:msg.id,ok:true,result:{episodes:Array.isArray(legacy)?legacy:legacy?.episodes??episodes}})
         return
       }
 
@@ -1436,7 +1471,7 @@ async function handleMessage(msg, callSignal) {
         if (typeof fn !== 'function') throw new Error('书源没有实现图片加载')
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const out = await fn.apply(src, msg.args ?? [])
-        self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+        self.postMessage({ id: msg.id, ok: true, result: Array.isArray(out)?{images:out}:out ?? null })
         return
       }
 
@@ -1500,6 +1535,16 @@ async function handleMessage(msg, callSignal) {
       }
 
       // 新版书源把 search 写成 { load } 对象，老版是方法，两种都认
+      if (msg.method==='search' && typeof src.search==='object' && src.search) {
+        const [keyword,options,page]=msg.args??[]
+        const filters=options?.length?options:defaultOptions(src.search.optionList)
+        const result=typeof src.search.load==='function'
+          ? await src.search.load.call(src,keyword,filters,page??1)
+          : await cursorPage(JSON.stringify([msg.sourceKey,'search',keyword,filters]),page??1,
+            token=>src.search.loadNext.call(src,keyword,filters,token),callSignal)
+        self.postMessage({id:msg.id,ok:true,result:Array.isArray(result)?{comics:result,maxPage:1}:result})
+        return
+      }
       const raw = src[msg.method]
       const fn = typeof raw === 'function' ? raw : raw?.load
       if (typeof fn !== 'function') throw new Error('书源没有实现 ' + msg.method)

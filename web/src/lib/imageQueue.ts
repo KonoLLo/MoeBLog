@@ -1,6 +1,19 @@
 import { abortError } from './abort'
 
-export const IMAGE_CONCURRENCY = 4
+let limit = 4
+let fast = 0
+export function imageMargin() {
+  return limit>=5 ? 1900 : limit<=2 ? 650 : 1100
+}
+export function imageTiming(ms:number,failed=false) {
+  const config=navigator as Navigator & {connection?:{saveData?:boolean};deviceMemory?:number}
+  const max=config.connection?.saveData ? 2 : (config.deviceMemory??4)<=2 ? 3 : 6
+  if(failed || ms>4500) { fast=0; limit=Math.max(2,limit-1) }
+  else if (ms<1200 && ++fast>=4) {fast=0;limit++}
+  else if (ms>=1200) fast=0
+  limit=Math.min(limit,max)
+  pump()
+}
 
 interface SlotWaiter {
   priority: number
@@ -17,7 +30,7 @@ let seq = 0
 const waiters: SlotWaiter[] = []
 
 function pump() {
-  while (active < IMAGE_CONCURRENCY && waiters.length) {
+  while (active < limit && waiters.length) {
     let best = -1
     for (let i = 0; i < waiters.length; i += 1) {
       const w = waiters[i]
@@ -46,7 +59,7 @@ function pump() {
 }
 
 /**
- * 图片请求并发闸门：同一时刻最多 4 张在途，优先级高的（可视区）先发。
+ * 图片请求并发闸门：同一时刻动态限制 2～6 张在途，优先级高的（可视区）先发。
  * 拿到 release 后调用方在图片 load/error/取消时释放名额，确保真实网络请求受控。
  */
 export function acquireImageSlot(priority = 0, signal?: AbortSignal): Promise<() => void> {
