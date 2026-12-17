@@ -6,6 +6,8 @@ import { loadImage } from '@/lib/comicWorker'
 import { acquireImageSlot,imageTiming,imageMargin } from '@/lib/imageQueue'
 import { isAbortError } from '@/lib/abort'
 
+const emit = defineEmits<{ ready: [] }>()
+
 const props = withDefaults(
   defineProps<{
     src: string
@@ -18,6 +20,8 @@ const props = withDefaults(
     epId?: string
     /** 封面走 onThumbnailLoad，正文走 onImageLoad */
     thumb?: boolean
+    paged?: boolean
+    ahead?: boolean
     /** 外层和 img 的额外类，详情页那种固定尺寸的封面要用 */
     wrapClass?: string
     imgClass?: string
@@ -111,9 +115,12 @@ function resetState() {
 
 function scheduleRetry(current: number) {
   if (current !== token) return
-  releaseSlot()
+  abortCurrent()
+  dropBlob()
+  real.value = ''
   imageTiming(0,true)
-  if (attempt >= MAX_AUTO_RETRIES) {
+  // 后台页不反复消耗流量，翻到这一页再按正常策略重试。
+  if (props.ahead || attempt >= MAX_AUTO_RETRIES) {
     broken.value = true
     return
   }
@@ -149,7 +156,7 @@ function start(keepAttempt = false) {
   const ctrl = new AbortController()
   controller = ctrl
   const rect=wrap.value?.getBoundingClientRect()
-  const priority = props.thumb ? 1 : rect && rect.top<window.innerHeight && rect.bottom>0 ? 4 : 2
+  const priority = props.ahead ? 0 : props.thumb ? 1 : props.paged || (rect && rect.top<window.innerHeight && rect.bottom>0) ? 4 : 2
   acquireImageSlot(priority, ctrl.signal)
     .then((release) => {
       if (current !== token) {
@@ -161,7 +168,7 @@ function start(keepAttempt = false) {
       if (props.worker && props.sourceKey) {
         loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal)
           .then((buf) => {
-            if (current !== token) return
+            if (current !== token || ctrl.signal.aborted) return
             releaseSlot()
             dropBlob()
             blobUrl = URL.createObjectURL(new Blob([buf], { type: sniffType(buf) }))
@@ -191,7 +198,7 @@ function scheduleLoad() {
 }
 
 watch(
-  () => [props.src, props.worker, props.thumb] as const,
+  () => [props.src, props.worker, props.thumb, props.sourceKey, props.comicId, props.epId] as const,
   () => {
     if (visible || !wrap.value) scheduleLoad()
     else {
@@ -200,10 +207,15 @@ watch(
   },
 )
 
+watch(() => props.ahead, ahead => {
+  if (ahead || !props.paged) return
+  if (broken.value) start()
+  else if (loaded.value) emit('ready')
+})
+
 onMounted(() => {
   const el = wrap.value
-  if (!props.src) return
-  if (!el || typeof IntersectionObserver === 'undefined') {
+  if (props.paged || !el || typeof IntersectionObserver === 'undefined') {
     visible = true
     start()
     return
@@ -231,6 +243,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   token += 1
+  clearRetryTimer()
   observer?.disconnect()
   observer = null
   abortCurrent()
@@ -253,7 +266,7 @@ async function viaProxy() {
       { signal: controller.signal },
     )
     if (current !== token) return
-    acquireImageSlot(props.thumb ? 1 : 2, controller.signal)
+    acquireImageSlot(props.ahead ? 0 : props.thumb ? 1 : props.paged ? 4 : 2, controller.signal)
       .then((release) => {
         if (current !== token) {
           release()
@@ -299,6 +312,7 @@ function onLoad() {
   if(started) imageTiming(performance.now()-started)
   if(wrap.value) wrap.value.style.minHeight=''
   loaded.value = true
+  if (props.paged && !props.ahead) emit('ready')
 }
 </script>
 

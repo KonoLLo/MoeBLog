@@ -1079,10 +1079,22 @@ async function layout(n:number){
   if(!n)document.querySelector('[data-image-index="'+page.value+'"]')?.scrollIntoView()
   else window.scrollTo(0,0)
 }
-const pages=computed(()=>images.value.map((url,i)=>({url,i})).filter(x=>!rprefs.pages || (x.i>=page.value && x.i<page.value+rprefs.pages)))
 onMounted(()=>window.addEventListener('pagehide',saveImagePosition))
 onBeforeUnmount(()=>{saveImagePosition();stopAuto();clearTimeout(scrollTimer);window.removeEventListener('pagehide',saveImagePosition)})
 const rprefs = reactive({ pages:0,rtl:false,zoom:100,width: 900, gap: 6, autoHide: true })
+const readyPages = reactive(new Set<number>())
+watch([images, page, () => rprefs.pages], () => readyPages.clear(), { flush: 'sync' })
+const pages = computed(() => {
+  const count = rprefs.pages
+  const start = count ? page.value : 0
+  const end = count ? Math.min(images.value.length, start + count) : images.value.length
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+  // 当前跨页全部显示后才请求下一屏，翻页时复用原组件和已解码图片。
+  const ahead = count && readyPages.size === end - start && !connection?.saveData && !document.hidden
+  return images.value.slice(start, ahead ? end + count : end).map((url, offset) => ({
+    url, i: start + offset, ahead: start + offset >= end,
+  }))
+})
 const setOpen = ref(false)
 
 function loadPrefs() {
@@ -1590,8 +1602,12 @@ onMounted(async () => {
     <div v-else class="overflow-x-auto">
       <div class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
       <ComicImage
-        v-for="{url,i} in pages"
-        :key="i+'-'+url"
+        v-for="{url,i,ahead} in pages"
+        :key="rprefs.pages+'-'+i+'-'+url"
+        v-show="!ahead"
+        :paged="!!rprefs.pages"
+        :ahead="ahead"
+        @ready="readyPages.add(i)"
         :data-image-index="i"
         :src="url"
         :max-width="rprefs.width*rprefs.zoom/100"

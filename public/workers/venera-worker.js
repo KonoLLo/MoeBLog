@@ -894,7 +894,7 @@ const MAX_IMAGE_ATTEMPTS = 8
 async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
   let cfg
   try {
-    cfg = isThumb ? src.comic?.onThumbnailLoad?.(url) : src.comic?.onImageLoad?.(url, comicId, epId)
+    cfg = await (isThumb ? src.comic?.onThumbnailLoad?.(url) : src.comic?.onImageLoad?.(url, comicId, epId))
   } catch {
     cfg = undefined
   }
@@ -903,11 +903,11 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
   if (!net) throw new Error('书源网络未初始化')
 
   // 有的源只把备用 CDN 换线回调挂在 onImageLoad 上，封面没挂；封面失败时借用它的回调
-  let onLoadFailed = typeof cfg?.onLoadFailed === 'function' ? cfg.onLoadFailed : null
+  let onLoadFailed = typeof cfg?.onLoadFailed === 'function' ? cfg.onLoadFailed.bind(cfg) : null
   if (isThumb && !onLoadFailed) {
     try {
-      const full = src.comic?.onImageLoad?.(url, comicId, String(epId ?? ''))
-      if (typeof full?.onLoadFailed === 'function') onLoadFailed = full.onLoadFailed
+      const full = await src.comic?.onImageLoad?.(url, comicId, String(epId ?? ''))
+      if (typeof full?.onLoadFailed === 'function') onLoadFailed = full.onLoadFailed.bind(full)
     } catch {
       /* 没有可借用的换线回调 */
     }
@@ -918,8 +918,16 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
   let activeCfg = cfg
   let emptyRetries = 0
   for (let attempt = 0; attempt < MAX_IMAGE_ATTEMPTS; attempt++) {
-    const r = await net.network.fetchBytes('GET', target, headers, undefined, signal)
-    const okStatus = r.status >= 200 && r.status < 300
+    signal?.throwIfAborted()
+    let r, failure
+    try {
+      r = await net.network.fetchBytes('GET', target, headers, undefined, signal)
+    } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError' || !onLoadFailed) throw err
+      failure = err
+    }
+    signal?.throwIfAborted()
+    const okStatus = r && r.status >= 200 && r.status < 300
     const badBody = okStatus && looksLikeImageErrorBody(r.body, r.headers?.['content-type'])
     if (okStatus && !badBody) return finishImage(r.body, activeCfg)
     if (okStatus && badBody && !onLoadFailed && emptyRetries < 2) {
@@ -931,23 +939,26 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
     // onLoadFailed 每次返回下一个候选地址，一直换到可用线路或返回空为止
     let retry = null
     try {
-      retry = onLoadFailed?.()
+      retry = await onLoadFailed?.()
     } catch {
       retry = null
     }
-    if (!retry?.url) throw new Error(badBody ? '图片响应不是有效图片' : `图片请求失败（${r.status}）`)
+    if (!retry?.url) throw failure || new Error(badBody ? '图片响应不是有效图片' : `图片请求失败（${r?.status}）`)
     target = retry.url
-    if (retry.headers) headers = { ...baseHeaders, ...retry.headers }
+    headers = { ...baseHeaders, ...retry.headers }
+    if (typeof retry.onLoadFailed === 'function') onLoadFailed = retry.onLoadFailed.bind(retry)
     activeCfg = { ...activeCfg, ...retry }
   }
   throw new Error('图片请求失败（备用线路都不可用）')
 }
 
 function looksLikeImageErrorBody(buf, contentType) {
-  const ct = String(contentType || '').toLowerCase()
-  if (/^(?:image\/|application\/octet-stream|binary\/)/.test(ct)) return false
-  if (/^(?:text\/|application\/(?:json|problem\+json|xml|xhtml))/i.test(ct)) return true
   if (!buf || buf.byteLength < 8) return true
+  const ct = String(contentType || '').toLowerCase()
+  if (/^(?:text\/|application\/(?:json|problem\+json|xml|xhtml))/i.test(ct)) return true
+  // 有些图床把错误页也标成图片。正常二进制不需要做文本解码。
+  const first = new Uint8Array(buf, 0, 1)[0]
+  if (first > 32 && first !== 60 && first !== 123 && first !== 239) return false
   const head = new TextDecoder('utf-8')
     .decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 256)))
     .trimStart()

@@ -45,6 +45,56 @@ test('新版方法使用各自的配置，旧版方法保留源实例', async ()
   assert.equal((await call('loadImages', 'b')).images[0], '旧版')
 })
 
+function imageReader(comic, fetchBytes) {
+  const src = { comic }
+  const instanceMeta = new Map([[src, {net: {network: {fetchBytes}}}]])
+  const load = vm.runInNewContext(
+    text.slice(text.indexOf('const MAX_IMAGE_ATTEMPTS'), text.indexOf('const uiMessages')) + ';loadImageBytes',
+    { instanceMeta, TextDecoder, sleep: async () => {} },
+  )
+  return (thumb = false, signal) => load(src, 'original', 'book', 'ep', thumb, signal)
+}
+
+test('异步图片配置和备用线路在网络异常及伪图片响应后仍生效', async () => {
+  const calls = []
+  const bytes = new Uint8Array([137,80,78,71,13,10,26,10]).buffer
+  const read = imageReader({
+    async onImageLoad() {
+      return {
+        url: 'first', backup: 'second', headers: { A:'a' },
+        async onLoadFailed() {
+          return {url:this.backup, headers:{B:'b'}, onLoadFailed: () => ({url:'third'})}
+        },
+        onResponse: data => data.byteLength,
+      }
+    },
+    async onThumbnailLoad() { return {url:'cover'} },
+  }, async (_,url,headers) => {
+    calls.push([url, headers.A, headers.B])
+    if (url === 'first') throw new TypeError('network')
+    const body = url === 'second' ? new TextEncoder().encode('<html>error</html>').buffer : bytes
+    return {status:200, headers:{'content-type':'image/png'}, body}
+  })
+  assert.equal(await read(), 8)
+  assert.deepEqual(calls, [['first','a',undefined],['second','a','b'],['third','a',undefined]])
+  assert.equal(await read(true), bytes)
+  assert.equal(calls.at(-1)[0], 'cover')
+})
+
+test('空图片触发恢复，退出阅读立即停止切换线路', async () => {
+  const ctrl = new AbortController()
+  let tries = 0, switched = 0
+  const read = imageReader({
+    onImageLoad: () => ({onLoadFailed() { switched++; return {url:'backup'} }}),
+  }, async () => {
+    if (++tries === 2) ctrl.abort()
+    return {status:200, headers:{'content-type':'image/png'}, body:new ArrayBuffer(0)}
+  })
+  await assert.rejects(read(false, ctrl.signal), { name:'AbortError' })
+  assert.equal(tries,2)
+  assert.equal(switched,1)
+})
+
 test('mixed 同时接收数组和分区对象', () => {
   const result = normalizeExplore({ data: [[{ id: 1 }], { title: 'B', comics: [{ id: 2 }] }] })
   assert.equal(result.parts[0].comics[0].id, 1)

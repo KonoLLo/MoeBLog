@@ -73,6 +73,44 @@ test('小说的慢速预取超过一分钟仍可移交，避免中断并重发',
   assert.equal(active.aborted, false)
 })
 
+test('漫画当前屏加载完才预取一屏，省流和后台不预取，条漫仍使用可见区加载', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { default: ts } = await import('typescript')
+  const { runInNewContext } = await import('node:vm')
+  const { reactive, ref, computed, watch } = await import('vue')
+  const source = readFileSync(new URL('../web/src/views/ComicView.vue', import.meta.url), 'utf8')
+  const script = source.slice(source.indexOf('const readyPages ='), source.indexOf('const setOpen ='))
+  const rprefs = reactive({pages:2}), page = ref(0), images = ref(['a','b','c','d','e'])
+  const document = {hidden:false}, navigator = {connection:{saveData:false}}
+  const {pages, readyPages} = runInNewContext(ts.transpile(script, {target:ts.ScriptTarget.ES2022}) +
+    ';({pages,readyPages})', {reactive, computed, watch, images, page, rprefs, document, navigator})
+  const visible = () => pages.value.map(x => x.ahead ? x.url.toUpperCase() : x.url).join('')
+  readyPages.add(0)
+  assert.equal(visible(),'ab')
+  readyPages.add(1)
+  assert.equal(visible(),'abCD')
+  page.value = 2
+  assert.equal(visible(),'cd')
+  readyPages.add(2)
+  readyPages.add(3)
+  assert.equal(visible(),'cdE')
+  rprefs.pages = 1
+  navigator.connection.saveData = true
+  readyPages.add(2)
+  assert.equal(visible(),'c')
+  navigator.connection.saveData = false
+  document.hidden = true
+  page.value = 3
+  readyPages.add(3)
+  assert.equal(visible(),'d')
+  document.hidden = false
+  page.value = 0
+  readyPages.add(0)
+  assert.equal(visible(),'aB')
+  rprefs.pages = 0
+  assert.equal(visible(),'abcde')
+})
+
 test('closing the reader cancels transferred work without retrying', async () => {
   const next = new NextChapter()
   const scope = new AbortController()
