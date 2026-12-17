@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { test } from 'node:test'
+import ts from 'typescript'
+import { DOMParser } from 'linkedom'
+import * as rules from '../web/src/lib/legadoRules.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const html = readFileSync(root + 'public/workers/book-source-sandbox.html', 'utf8')
@@ -207,12 +210,13 @@ function createHarness({ workerWorks = true } = {}) {
     throw new Error('timed out waiting for sandbox message')
   }
 
-  async function ready() {
-    return waitFor((m) => m?.flag === FLAG && m.kind === 'ready')
+  let readyPromise
+  function ready() {
+    return readyPromise ??= waitFor((m) => m?.flag === FLAG && m.kind === 'ready')
   }
 
   async function evaluate(code, result = '', baseUrl = 'https://example.test/') {
-    await ready().catch(() => undefined)
+    await ready()
     const id = ++idSeq
     postFromHost({ flag: FLAG, kind: 'eval', id, code, result, baseUrl })
     return waitFor((m) => m?.flag === FLAG && m.kind === 'result' && m.id === id)
@@ -239,6 +243,47 @@ test('书源 JS 在沙箱 Worker 中执行并保持三种规则写法', async ()
 
   const empty = await h.evaluate('', 'abc')
   assert.equal(empty.value, '')
+  assert.equal(h.hits.length, 0)
+})
+
+test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初始化', async () => {
+  const h = createHarness()
+  let calls = 0
+  const mocks = {
+    './legadoRules': rules,
+    './abort': { throwIfAborted: signal => signal?.throwIfAborted() },
+    './bookSourceSandbox': {
+      async evalBookSourceJs(code, input, url) {
+        calls++
+        return (await h.evaluate(code, input, url)).value
+      },
+    },
+  }
+  const source = readFileSync(root + 'web/src/lib/bookSource.ts', 'utf8')
+  const { outputText } = ts.transpileModule(source + '\nexport {pick,pickList,bookInfoRaw,directPages}', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  })
+  const book = {}
+  vm.runInNewContext(outputText, { exports: book, URL, DOMParser, require: id => mocks[id] || {} })
+  const url = 'https://example.test/book'
+  const ctx = { src: {}, rt: { state: {} } }
+  const extract = '<js>JSON.parse(result)</js>\n$..content||$.message'
+  assert.equal(await book.pick(ctx, { data: [{ content: '甲' }, { content: '乙' }] }, extract, url, true), '甲\n乙')
+  assert.equal(await book.pick(ctx, { message: '备用' }, extract, url, true), '备用')
+  assert.equal(await book.pick(ctx, {}, '<js>"{bad"</js>$.title', url), '')
+  const books = await book.pickList(ctx, {}, '<js>({data:{list:[{id:2}]}})</js>$.data.list', url)
+  assert.equal(books[0].id, 2)
+  const rows = await book.pickList(ctx, {}, '<js>[{id:1},{id:2}]</js>$[*]', url)
+  assert.equal(rows.length, 2)
+  const nodes = await book.pickList(ctx, {}, '<js>"<div class=mp-c>目录</div>"</js>div.mp-c', url)
+  assert.equal(nodes[0].textContent, '目录')
+  const src = {ruleBookInfo: { init: '<js>JSON.parse(result)</js>$.data', name: '$.title', author: '$.author' }}
+  book.directPages.set(src, {url, text: '{"data":{"title":"书名","author":"作者"}}', expires: Date.now()+60000})
+  const before = calls
+  const info = await book.bookInfoRaw(src, url)
+  assert.equal(info.name, '书名')
+  assert.equal(info.author, '作者')
+  assert.equal(calls - before, 1)
   assert.equal(h.hits.length, 0)
 })
 

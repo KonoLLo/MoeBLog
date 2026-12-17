@@ -60,6 +60,7 @@ export interface BookSource {
     wordCount?: string
   }
   ruleBookInfo?: {
+    init?: string
     name?: string
     author?: string
     kind?: string
@@ -782,6 +783,24 @@ async function runJsRule(ctx: RuleCtx, root: any, code: string, baseUrl = ''): P
   return runJsExpr(ctx, code, jsInput(root), baseUrl)
 }
 
+// 脚本只在沙箱运行。后续规则来自书源定义，绝不把返回的页面当作规则执行。
+function scriptRoot(value: string): any {
+  const text = value.trim()
+  if (!text) return null
+  if (looksLikeJson(text)) {
+    try { return JSON.parse(text) } catch { return null }
+  }
+  if (text.startsWith('<')) return new DOMParser().parseFromString(text, 'text/html')
+  return text
+}
+
+function leadingScript(rule: string) {
+  if (!rule.startsWith('<js>')) return
+  const end = rule.indexOf('</js>', 4)
+  if (end < 0) return
+  return { code: rule.slice(4, end).trim(), tail: rule.slice(end + 5).trim() }
+}
+
 function applyRegex(text: string, re: string, rep: string): string {
   if (!text || !re) return text
   try {
@@ -947,9 +966,13 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     return applyRegex(await pick(ctx, root, cleanup[1], baseUrl, multiple), pattern, replacement.join('##'))
   }
 
-  // 整条规则就是 <js>…</js>：书源用它做字符串处理（顶点小说的正文规则就是这种）
-  const jsOnly = raw.match(/^<js>([\s\S]*?)<\/js>$/)
-  if (jsOnly) return runJsRule(ctx, root, jsOnly[1].trim(), baseUrl)
+  const script = leadingScript(raw)
+  if (script) {
+    const value = await runJsRule(ctx, root, script.code, baseUrl)
+    if (!script.tail) return value
+    const data = scriptRoot(value)
+    return data == null ? '' : pick(ctx, data, script.tail, baseUrl, multiple)
+  }
 
   /**
    * 「选择器@属性@js:表达式」是「阅读」的两段式：先按前半截取值，再交给 JS 改写。
@@ -1060,13 +1083,14 @@ function parseListText(text: string): any[] {
 async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: string): Promise<any[]> {
   if (!rule) return []
   const raw = String(rule).trim()
-  if (isJsRule(raw)) {
-    const code =
-      raw.startsWith('@js:')
-        ? raw.slice(4).trim()
-        : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
-    return parseListText(await runJsExpr(ctx, code, jsInput(root), baseUrl))
+  const script = leadingScript(raw)
+  if (script) {
+    const value = await runJsRule(ctx, root, script.code, baseUrl)
+    if (!script.tail) return parseListText(value)
+    const data = scriptRoot(value)
+    return data == null ? [] : pickList(ctx, data, script.tail, baseUrl)
   }
+  if (raw.startsWith('@js:')) return parseListText(await runJsRule(ctx, root, raw.slice(4).trim(), baseUrl))
   const pair=combine(raw, true)
   if (pair?.op === '%%') {
     // 阅读按第一列行数交错取各列。三列以上也必须一次合并。
@@ -1461,6 +1485,25 @@ export async function explore(
   )
 }
 
+// 详情字段共用预处理结果，避免为每个字段重新运行同一脚本。
+async function detailRoot(ctx: RuleCtx, root: any, rule: string, url: string) {
+  const script = leadingScript(rule)
+  if (script) {
+    const data = scriptRoot(await runJsRule(ctx, root, script.code, url))
+    if (data == null) return root
+    if (!script.tail) return data
+    root = data
+    rule = script.tail
+  }
+  if (rule.startsWith('@js:')) return scriptRoot(await pick(ctx, root, rule, url)) ?? root
+  const path = rule.replace(/^@json:\s*/i, '')
+  if (path.startsWith('$')) {
+    const value = jsonPath(root, path)
+    return value && typeof value === 'object' ? value : root
+  }
+  return (await pickList(ctx, root, rule, url))[0] ?? root
+}
+
 /** 书籍详情：按 ruleBookInfo 解析，包含 tocUrl 供目录请求使用 */
 async function bookInfoRaw(
   src: BookSource,
@@ -1495,6 +1538,7 @@ async function bookInfoRaw(
     root = new DOMParser().parseFromString(text, 'text/html')
   }
   const baseUrl = bookUrl
+  if (ri.init?.trim()) root = await detailRoot(ctx, root, ri.init.trim(), baseUrl)
   const [name, author, kind, intro, cover, lastChapter, updateTime, wordCount, tocUrl] =
     await Promise.all([
       pick(ctx, root, ri.name, baseUrl),

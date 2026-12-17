@@ -406,6 +406,9 @@
         }
         try {
           if (v == null) return ''
+          if (Array.isArray(v) || Object.prototype.toString.call(v) === '[object Object]') {
+            return JSON.stringify(v) || ''
+          }
           return String(v)
         } catch (_) {
           return ''
