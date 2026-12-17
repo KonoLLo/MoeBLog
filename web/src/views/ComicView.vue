@@ -888,8 +888,7 @@ async function openReader(ep: Chapter, resume=false) {
     loadingEp.value=false
     await nextTick()
     if(seq!==readerSeq||signal.aborted)return
-    window.scrollTo(0,0)
-    if(!rprefs.pages && offset)document.querySelector('[data-image-index="'+page.value+'"]')?.scrollIntoView()
+    positionReader()
     readingKey.value=key
     if(images.value.length)shelf.remember(key,page.value)
     prefetchNextEp(ep)
@@ -1067,11 +1066,23 @@ function saveImagePosition() {
   }
   shelf.remember(readingKey.value,page.value)
 }
+// 页面全局启用平滑滚动；切换布局时须立即定位，避免沿途图片加载改变目标位置。
+function positionReader() {
+  if (!rprefs.pages && page.value > 0) {
+    const target = document.querySelector('[data-image-index="'+page.value+'"]')
+    if (target) {
+      target.scrollIntoView({behavior:'instant', block:'start'})
+      return
+    }
+  }
+  window.scrollTo({top:0, left:0, behavior:'instant'})
+}
+
 function goPage(delta:number) {
   const next=page.value+delta*rprefs.pages
   if(next<0||next>=images.value.length)return stepEpisode(delta)
   page.value=next
-  window.scrollTo(0,0)
+  positionReader()
   saveImagePosition()
 }
 async function layout(n:number){
@@ -1080,8 +1091,7 @@ async function layout(n:number){
   rprefs.pages=n
   savePrefs()
   await nextTick()
-  if(!n)document.querySelector('[data-image-index="'+page.value+'"]')?.scrollIntoView()
-  else window.scrollTo(0,0)
+  positionReader()
 }
 onMounted(()=>window.addEventListener('pagehide',saveImagePosition))
 onBeforeUnmount(()=>{saveImagePosition();stopAuto();clearTimeout(scrollTimer);window.removeEventListener('pagehide',saveImagePosition)})

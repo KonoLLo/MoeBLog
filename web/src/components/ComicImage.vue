@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff } from 'lucide-vue-next'
 import { post } from '@/lib/api'
 import { loadImage } from '@/lib/comicWorker'
@@ -329,9 +329,25 @@ function currentImageMissing(): boolean {
   return broken.value || !real.value
 }
 
+// 上方图片的真实高度可能与占位不同。以第一张可见图为准，仅补偿浏览器未校正的位移。
+function stripAnchor() {
+  if (!props.pageCache || props.paged || !wrap.value || wrap.value.getBoundingClientRect().bottom > 0) return
+  let el = wrap.value.nextElementSibling
+  while (el && el.getBoundingClientRect().bottom <= 0) el = el.nextElementSibling
+  if (!el) return
+  const target = el
+  const top = target.getBoundingClientRect().top
+  return () => {
+    if (!target.isConnected) return
+    const delta = target.getBoundingClientRect().top - top
+    if (Math.abs(delta) >= 1) window.scrollBy({top:delta, behavior:'instant'})
+  }
+}
+
 function onLoad(event: Event) {
   const img = event.target as HTMLImageElement
   if (!real.value || img.getAttribute('src') !== real.value) return
+  const restore = stripAnchor()
   releaseSlot()
   if(started) imageTiming(performance.now()-started)
   if (img.naturalWidth && img.naturalHeight) aspect.value = img.naturalWidth + ' / ' + img.naturalHeight
@@ -339,6 +355,7 @@ function onLoad(event: Event) {
   if (decoding) props.pageCache?.put(props.src, decoding)
   decoding = undefined
   loaded.value = true
+  if (restore) void nextTick(restore)
   if (props.paged && !props.ahead) emit('ready')
 }
 </script>

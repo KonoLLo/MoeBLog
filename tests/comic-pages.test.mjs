@@ -33,16 +33,17 @@ test('条漫滚出后移除图片并保留宽高比，回看复用压缩数据�
   const js = ts.transpile(code + '\nexport {wrap,real,aspect,onLoad}', {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.CommonJS})
   for (const worker of [true, false]) {
     const component = {}, revoked = []
-    let mount, unmount, observe, downloads = 0, slots = 0
+    let mount, unmount, observe, restore, downloads = 0, slots = 0
+    const shifts = []
     const props = {src:'a', worker, sourceKey:'test', pageCache:new ComicPageCache()}
     const modules = {
-      vue:{ref:value=>({value}),watch(){},onMounted:fn=>mount=fn,onBeforeUnmount:fn=>unmount=fn},
+      vue:{ref:value=>({value}),watch(){},nextTick:fn=>restore=fn,onMounted:fn=>mount=fn,onBeforeUnmount:fn=>unmount=fn},
       '@/lib/imageQueue':{imageTiming(){},imageMargin:()=>100,acquireImageSlot:async()=>{slots++;return ()=>slots--}},
       '@/lib/comicWorker':{loadImage:async()=>{downloads++;return new ArrayBuffer(16)}},
     }
     vm.runInNewContext(js, {
       exports:component, require:id=>modules[id] || {}, defineProps:()=>props, defineEmits:()=>()=>{},
-      withDefaults:p=>p, window:{innerHeight:600,setTimeout},clearTimeout,performance,AbortController,Blob,
+      withDefaults:p=>p, window:{innerHeight:600,setTimeout,scrollBy:opts=>shifts.push(opts.top)},clearTimeout,performance,AbortController,Blob,
       URL:{createObjectURL:URL.createObjectURL,revokeObjectURL:url=>{revoked.push(url);URL.revokeObjectURL(url)}},
       IntersectionObserver:class { constructor(cb){observe=cb} observe(){} disconnect(){} },
     })
@@ -60,7 +61,16 @@ test('条漫滚出后移除图片并保留宽高比，回看复用压缩数据�
     observe([{isIntersecting:true},{isIntersecting:false}])
     assert.equal(component.real.value,'')
     assert.equal(component.aspect.value,'690 / 1300')
+    let top = 0
+    component.wrap.value = {
+      getBoundingClientRect:()=>({top:-1100,bottom:-6}),
+      nextElementSibling:{isConnected:true,getBoundingClientRect:()=>({top,bottom:top+1200})},
+    }
     await enter()
+    // 一次由浏览器保持位置，另一次由组件补偿。
+    if (worker) top += 1317
+    restore()
+    assert.deepEqual(shifts,worker ? [1317] : [])
     assert.equal(downloads,worker ? 1 : 0)
     const second = component.real.value
     unmount()
