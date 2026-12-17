@@ -24,6 +24,11 @@ export async function runSources<T, R>(
 /** 只留下一章，消费后立即移交给阅读请求。签名地址不持久化。 */
 export class NextChapter<T> {
   private entry?: { key: string; controller: AbortController; task: Promise<T | undefined>; at: number }
+  private readonly maxAge: number
+
+  constructor(maxAge = 60_000) {
+    this.maxAge = maxAge
+  }
 
   abort() {
     this.entry?.controller.abort()
@@ -39,7 +44,7 @@ export class NextChapter<T> {
   async take(key: string, signal: AbortSignal, load: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const entry = this.entry
     if (signal.aborted) throw new DOMException('已取消', 'AbortError')
-    if (!entry || entry.key !== key || Date.now() - entry.at > 60_000) {
+    if (!entry || entry.key !== key || Date.now() - entry.at > this.maxAge) {
       this.abort()
       return load(signal)
     }

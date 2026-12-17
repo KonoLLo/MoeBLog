@@ -8,7 +8,7 @@ import * as rules from '../web/src/lib/legadoRules.ts'
 import * as choice from '../web/src/lib/chapterChoice.ts'
 
 const source = readFileSync(new URL('../web/src/lib/bookSource.ts', import.meta.url), 'utf8')
-const { outputText } = ts.transpileModule(source + '\nexport {pick, pickList, readChapters, contentKey, directBook, fillUrl, bookPage, directPages}', {
+const { outputText } = ts.transpileModule(source + '\nexport {pick, pickList, readChapters, contentKey, directBook, fillUrl, bookPage, directPages, contentRaw, usesChapterAddressOnly}', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 })
 const cache = new Map()
@@ -107,6 +107,33 @@ test('目录保留规则指定的标题并按目录页定位相对地址', async
   const [chapter] = await book.readChapters(ctx, root, base)
   assert.equal(chapter.name, '第一章')
   assert.equal(chapter.url, 'https://example.org/book/1.html')
+})
+
+test('仅依赖地址的动态章节直接执行一次沙箱请求，仍净化正文', async () => {
+  let calls = 0
+  const dynamic = {}
+  const mocks = {...modules, './bookSourceSandbox': {
+    async evalBookSourceJs(code, input, url) {
+      calls++
+      assert.equal(input, '')
+      assert.equal(url, base)
+      return '<p onclick="unsafe()">正文</p><script>bad()</script>'
+    },
+  }}
+  class Parser {
+    parseFromString(html) { return doc(html) }
+  }
+  runInNewContext(outputText, { exports: dynamic, URL, DOMParser: Parser, require: id => mocks[id] || {} })
+  const content = '<js>java.ajax(baseUrl + "?format=text")</js>'
+  assert.equal(await dynamic.contentRaw({ruleContent:{content}}, base), '<p>正文</p>')
+  assert.equal(calls, 1)
+  for (const dependency of ['result', 'arguments[0]', 'eval("result")', 'r\\u0065sult']) {
+    const rule = '<js>java.ajax(baseUrl) + ' + dependency + '</js>'
+    assert.equal(book.usesChapterAddressOnly({ruleContent:{content:rule}}), false)
+  }
+  assert.equal(book.usesChapterAddressOnly({ruleContent:{content, nextContentUrl:'a@href'}}), false)
+  assert.equal(book.usesChapterAddressOnly({ruleContent:{content}, jsLib:'function helper(){}'}), false)
+  assert.equal(book.usesChapterAddressOnly({ruleContent:{content:content+'$.text'}}), false)
 })
 
 test('重读可直接命中备用正文，隔离同路径不同书源和已取消请求', async () => {

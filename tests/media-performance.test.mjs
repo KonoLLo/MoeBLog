@@ -60,6 +60,19 @@ test('prefetch failures, mismatches and expired links fall back to normal loadin
   }
 })
 
+test('小说的慢速预取超过一分钟仍可移交，避免中断并重发', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1 })
+  const next = new NextChapter(15 * 60_000)
+  const pending = Promise.withResolvers()
+  let active
+  next.prepare('chapter', signal => { active = signal; return pending.promise })
+  t.mock.timers.tick(65_000)
+  const reading = next.take('chapter', new AbortController().signal, assert.fail)
+  pending.resolve('正文')
+  assert.equal(await reading, '正文')
+  assert.equal(active.aborted, false)
+})
+
 test('closing the reader cancels transferred work without retrying', async () => {
   const next = new NextChapter()
   const scope = new AbortController()

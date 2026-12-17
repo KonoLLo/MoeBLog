@@ -1825,6 +1825,18 @@ function paragraphs(text: string): string {
 /** 正文翻页上限：一章被站点拆成几十屏时也别无休止地抓 */
 const MAX_CONTENT_PAGES = 20
 
+// 只优化整段脚本自行按章节地址请求正文的情况。分页、依赖原文或外部库时仍先取页面。
+function usesChapterAddressOnly(src: BookSource) {
+  const rc = src.ruleContent
+  if (!rc?.content || rc.nextContentUrl || src.jsLib) return false
+  const script = leadingScript(rc.content.trim())
+  if (!script || script.tail) return false
+  const code = script.code.replace(/\\u(?:\{([0-9a-f]+)\}|([0-9a-f]{4}))/gi,
+    (_, braced, plain) => String.fromCharCode(parseInt(braced || plain, 16)))
+  return /\bbaseUrl\b/.test(code) && /\bjava\.ajax\s*\(/.test(code) &&
+    !/\b(?:result|arguments|eval|Function|constructor)\b/.test(code)
+}
+
 async function contentRaw(
   src: BookSource,
   chapterUrl: string,
@@ -1834,6 +1846,12 @@ async function contentRaw(
   throwIfAborted(signal)
   const ctx = ctxOf(src, { signal, fresh })
   const rc = src.ruleContent || {}
+  // 用户手动重试时走完整路径，兼容需要先访问章节页的源。
+  if (!fresh && usesChapterAddressOnly(src)) {
+    const html = await pick(ctx, '', rc.content, chapterUrl, true)
+    throwIfAborted(signal)
+    return sanitize(paragraphs(purify(html, rc.replaceRegex)))
+  }
   const headers = await resolveHeaders(src, signal)
   const parts: string[] = []
   const seen = new Set<string>()

@@ -75,7 +75,8 @@ const categoryScope = new RequestScope()
 const searchScope = new RequestScope()
 const detailScope = new RequestScope()
 const readerScope = new RequestScope()
-const prefetchScope = new NextChapter<string>()
+// 小说预取的是正文，按正文缓存期限移交，避免慢源超过一分钟就被取消重拉。
+const prefetchScope = new NextChapter<string>(TTL.content)
 
 onBeforeUnmount(() => {
   bootScope.abort()
