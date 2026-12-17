@@ -95,6 +95,33 @@ test('空图片触发恢复，退出阅读立即停止切换线路', async () =>
   assert.equal(switched,1)
 })
 
+test('图片处理返回子视图时只传输有效字节，不分离书源持有的原缓冲区', async () => {
+  const original = Uint8Array.of(0,1,2,3,4,5,6,7,8,9)
+  const read = imageReader({
+    onImageLoad: () => ({onResponse: () => original.subarray(1,9)}),
+  }, async () => ({status:200, headers:{}, body:original.buffer}))
+  const result = await read()
+  const sent = structuredClone(result, {transfer:[result]})
+  assert.deepEqual([...new Uint8Array(sent)], [1,2,3,4,5,6,7,8])
+  assert.equal(original.byteLength,10)
+})
+
+test('漫画图片脚本原地修改或抛错后均释放位图和画布', async () => {
+  let closed = 0
+  const canvases = []
+  class Canvas {
+    constructor(w,h) {this.width=w;this.height=h;canvases.push(this)}
+    getContext(){return {drawImage(){}}}
+    async convertToBlob(){return new Blob(['image'])}
+  }
+  const modify = vm.runInNewContext(text.slice(text.indexOf('class VeneraImage'), text.indexOf('function sourceImageModes')) +
+    ';runModifyImage', { Blob, OffscreenCanvas:Canvas, createImageBitmap:async()=>({width:20,height:30,close(){closed++}}) })
+  assert.equal((await modify(new ArrayBuffer(8), 'function modifyImage(img) {}')).byteLength,5)
+  await assert.rejects(modify(new ArrayBuffer(8), 'function modifyImage(img) { throw Error("bad") }'), /bad/)
+  assert.equal(closed,2)
+  assert.deepEqual(canvases.map(c=>c.width),[0,0])
+})
+
 test('mixed 同时接收数组和分区对象', () => {
   const result = normalizeExplore({ data: [[{ id: 1 }], { title: 'B', comics: [{ id: 2 }] }] })
   assert.equal(result.parts[0].comics[0].id, 1)

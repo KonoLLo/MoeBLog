@@ -25,6 +25,7 @@ import { callSource, imagePipeline, loadSources, type Chapter, type Comic, type 
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
+import { ComicPageCache } from '@/lib/comicPageCache'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
@@ -85,6 +86,8 @@ const episodes = ref<Chapter[]>([])
 const curComic = ref<{ sourceKey: string; comicId: string } | null>(null)
 
 const images = ref<string[]>([])
+const pageCache = new ComicPageCache(((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4) <= 2)
+watch(images, () => pageCache.clear(), { flush: 'sync' })
 /** 这个源的图要不要走 Worker 管线（加密、重组、强制请求头的源才要） */
 const imageWorker = ref(false)
 /** 各书源的封面要不要走 Worker 管线，按 sourceKey 记；源加载完就一次性问出来 */
@@ -965,6 +968,7 @@ function backHome() {
 watch(stage, (s) => {
   immersive.value = s === 'reader'
   if (s !== 'reader') {
+    pageCache.clear()
     readerScope.abort()
     prefetchScope.abort()
   }
@@ -1609,6 +1613,7 @@ onMounted(async () => {
         :ahead="ahead"
         @ready="readyPages.add(i)"
         :data-image-index="i"
+        :page-cache="pageCache"
         :src="url"
         :max-width="rprefs.width*rprefs.zoom/100"
         :worker="imageWorker"

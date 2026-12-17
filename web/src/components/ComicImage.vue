@@ -5,6 +5,7 @@ import { post } from '@/lib/api'
 import { loadImage } from '@/lib/comicWorker'
 import { acquireImageSlot,imageTiming,imageMargin } from '@/lib/imageQueue'
 import { isAbortError } from '@/lib/abort'
+import type { ComicPageCache } from '@/lib/comicPageCache'
 
 const emit = defineEmits<{ ready: [] }>()
 
@@ -22,6 +23,7 @@ const props = withDefaults(
     thumb?: boolean
     paged?: boolean
     ahead?: boolean
+    pageCache?: ComicPageCache
     /** 外层和 img 的额外类，详情页那种固定尺寸的封面要用 */
     wrapClass?: string
     imgClass?: string
@@ -44,6 +46,9 @@ const real = ref('')
 const broken = ref(false)
 const loaded = ref(false)
 let blobUrl = ''
+let decoding: Blob | undefined
+let lastProxy = ''
+const aspect = ref('4 / 5')
 let visible = false
 let token = 0
 let controller: AbortController | null = null
@@ -83,9 +88,17 @@ function clearRetryTimer() {
 }
 
 function dropBlob() {
+  decoding = undefined
   if (!blobUrl) return
   URL.revokeObjectURL(blobUrl)
   blobUrl = ''
+}
+
+function showBlob(blob: Blob) {
+  dropBlob()
+  decoding = blob
+  blobUrl = URL.createObjectURL(blob)
+  real.value = blobUrl
 }
 
 function releaseSlot() {
@@ -115,6 +128,7 @@ function resetState() {
 
 function scheduleRetry(current: number) {
   if (current !== token) return
+  lastProxy = ''
   abortCurrent()
   dropBlob()
   real.value = ''
@@ -152,6 +166,14 @@ function start(keepAttempt = false) {
   const current = token
   const src = props.src
   if (!src) return
+  started = 0
+  if (props.worker && !keepAttempt) {
+    const hit = props.pageCache?.take(src)
+    if (hit) {
+      showBlob(hit)
+      return
+    }
+  }
 
   const ctrl = new AbortController()
   controller = ctrl
@@ -170,16 +192,15 @@ function start(keepAttempt = false) {
           .then((buf) => {
             if (current !== token || ctrl.signal.aborted) return
             releaseSlot()
-            dropBlob()
-            blobUrl = URL.createObjectURL(new Blob([buf], { type: sniffType(buf) }))
-            real.value = blobUrl
+            showBlob(new Blob([buf], { type: sniffType(buf) }))
           })
           .catch((err) => {
             if (current !== token || isAbortError(err)) return
             scheduleRetry(current)
           })
       } else {
-        real.value = src
+        usingProxy = !!lastProxy
+        real.value = lastProxy || src
       }
     })
     .catch((err) => {
@@ -200,6 +221,8 @@ function scheduleLoad() {
 watch(
   () => [props.src, props.worker, props.thumb, props.sourceKey, props.comicId, props.epId] as const,
   () => {
+    lastProxy = ''
+    aspect.value = '4 / 5'
     if (visible || !wrap.value) scheduleLoad()
     else {
       resetState()
@@ -222,10 +245,9 @@ onMounted(() => {
   }
   observer = new IntersectionObserver(
     (entries) => {
-      const near=entries.some(e=>e.isIntersecting)
+      const near=entries[entries.length - 1]?.isIntersecting
       if (!near) {
-        if(!props.thumb && visible && !broken.value && (!loaded.value || blobUrl)) {
-          if (loaded.value) el.style.minHeight=el.offsetHeight+'px'
+        if(!props.thumb && visible && !broken.value) {
           visible=false
           resetState()
         }
@@ -288,7 +310,8 @@ async function viaProxy() {
 }
 
 // 多数图床防盗链只查 Referer，no-referrer 能直接绕过；被拦了才申请签名走代理
-function onError() {
+function onError(event: Event) {
+  if ((event.target as HTMLImageElement).getAttribute('src') !== real.value) return
   if (currentImageMissing()) return
   if (props.worker) {
     scheduleRetry(token)
@@ -306,11 +329,15 @@ function currentImageMissing(): boolean {
   return broken.value || !real.value
 }
 
-function onLoad() {
-  if (!real.value) return
+function onLoad(event: Event) {
+  const img = event.target as HTMLImageElement
+  if (!real.value || img.getAttribute('src') !== real.value) return
   releaseSlot()
   if(started) imageTiming(performance.now()-started)
-  if(wrap.value) wrap.value.style.minHeight=''
+  if (img.naturalWidth && img.naturalHeight) aspect.value = img.naturalWidth + ' / ' + img.naturalHeight
+  if (usingProxy) lastProxy = real.value
+  if (decoding) props.pageCache?.put(props.src, decoding)
+  decoding = undefined
   loaded.value = true
   if (props.paged && !props.ahead) emit('ready')
 }
@@ -318,10 +345,17 @@ function onLoad() {
 
 <template>
   <div ref="wrap" class="relative w-full" :class="props.wrapClass || 'min-h-[120px]'">
+    <div
+      v-if="props.pageCache && !props.paged && !loaded && !broken"
+      aria-hidden="true"
+      class="mx-auto w-full"
+      :style="{ aspectRatio: aspect, maxWidth: props.maxWidth + 'px' }"
+    ></div>
     <div v-if="!loaded && !broken" class="skel absolute inset-0 !rounded-none"></div>
 
     <img
       v-if="!broken && real"
+      v-show="!props.pageCache || props.paged || loaded"
       :src="real"
       alt=""
       referrerpolicy="no-referrer"

@@ -870,15 +870,27 @@ class VeneraImage {
 
 /** modifyImage 是一段脚本字符串，里面定义 modifyImage(image) 并返回新 Image */
 async function runModifyImage(bytes, code) {
-  const bmp = await createImageBitmap(new Blob([bytes]))
-  const canvas = new OffscreenCanvas(bmp.width, bmp.height)
-  canvas.getContext('2d').drawImage(bmp, 0, 0)
-  bmp.close?.()
   const fn = new Function('Image', `${code}\n;return typeof modifyImage === 'function' ? modifyImage : null`)(VeneraImage)
   if (typeof fn !== 'function') return bytes
-  const out = await fn(new VeneraImage(canvas))
-  const blob = await out.canvas.convertToBlob({ type: 'image/webp', quality: 0.92 })
-  return blob.arrayBuffer()
+  const bmp = await createImageBitmap(new Blob([bytes]))
+  let canvas, output
+  try {
+    try {
+      canvas = new OffscreenCanvas(bmp.width, bmp.height)
+      canvas.getContext('2d').drawImage(bmp, 0, 0)
+    } finally {
+      bmp.close?.()
+    }
+    const original = new VeneraImage(canvas)
+    const out = await fn(original)
+    output = (out ?? original).canvas
+    const blob = await output.convertToBlob({ type: 'image/webp', quality: 0.92 })
+    return blob.arrayBuffer()
+  } finally {
+    // 编码完成即释放大画布，不等待长条漫整话结束。
+    if (canvas) canvas.width = 0
+    if (output && output !== canvas) output.width = 0
+  }
 }
 
 /** 这个源的图要不要走 Worker 管线：只有提供了 onImageLoad / onThumbnailLoad 的才要（加密、重组、强制请求头） */
@@ -973,7 +985,13 @@ function looksLikeImageErrorBody(buf, contentType) {
 
 async function finishImage(bytes, cfg) {
   let out = bytes
-  if (typeof cfg?.onResponse === 'function') out = await cfg.onResponse(out)
+  if (typeof cfg?.onResponse === 'function') {
+    out = await cfg.onResponse(out)
+    // 不转移书源仍可能持有的缓冲区，子视图只复制有效范围。
+    if (ArrayBuffer.isView(out)) out = new Uint8Array(out.buffer, out.byteOffset, out.byteLength).slice().buffer
+    else if (out instanceof ArrayBuffer) out = out.slice(0)
+    else if (Array.isArray(out)) out = Uint8Array.from(out).buffer
+  }
   if (cfg?.modifyImage) out = await runModifyImage(out, cfg.modifyImage)
   return out
 }
@@ -1501,7 +1519,8 @@ async function handleMessage(msg, callSignal) {
         const [url, comicId, epId, isThumb] = msg.args ?? []
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb, callSignal)
-        self.postMessage({ id: msg.id, ok: true, result: { buffer } })
+        if (!(buffer instanceof ArrayBuffer) || !buffer.byteLength) throw new Error('书源没有返回有效图片数据')
+        if (!callSignal?.aborted) self.postMessage({ id: msg.id, ok: true, result: { buffer } }, [buffer])
         return
       }
 

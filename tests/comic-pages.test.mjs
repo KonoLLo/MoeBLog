@@ -1,0 +1,72 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import vm from 'node:vm'
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
+import { ComicPageCache } from '../web/src/lib/comicPageCache.ts'
+
+test('漫画图片缓存同时限制数量与字节，切话清空，超大单图不挤出其他页', () => {
+  for (const low of [true, false]) {
+    const cache = new ComicPageCache(low)
+    const count = low ? 4 : 8
+    const max = (low ? 4 : 12) * 1024 * 1024
+    const small = new Blob(['abc'])
+    for (let i = 0; i < count; i++) cache.put(String(i), small)
+    cache.put('0', cache.take('0'))
+    cache.put('extra', small)
+    assert.equal(cache.take('1'), undefined)
+    assert.equal(cache.take('0'), small)
+    cache.put('large', {size:max})
+    assert.equal(cache.take('extra'), undefined)
+    cache.put('huge', {size:max+1})
+    assert.equal(cache.take('huge'), undefined)
+    assert.equal(cache.take('large').size, max)
+    cache.put('end', small)
+    cache.clear()
+    assert.equal(cache.take('end'), undefined)
+  }
+})
+
+test('条漫滚出后移除图片并保留宽高比，回看复用压缩数据且释放旧 URL', async () => {
+  const file = readFileSync(new URL('../web/src/components/ComicImage.vue', import.meta.url), 'utf8')
+  const code = file.split('<script setup lang="ts">')[1].split('</script>')[0]
+  const js = ts.transpile(code + '\nexport {wrap,real,aspect,onLoad}', {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.CommonJS})
+  for (const worker of [true, false]) {
+    const component = {}, revoked = []
+    let mount, unmount, observe, downloads = 0, slots = 0
+    const props = {src:'a', worker, sourceKey:'test', pageCache:new ComicPageCache()}
+    const modules = {
+      vue:{ref:value=>({value}),watch(){},onMounted:fn=>mount=fn,onBeforeUnmount:fn=>unmount=fn},
+      '@/lib/imageQueue':{imageTiming(){},imageMargin:()=>100,acquireImageSlot:async()=>{slots++;return ()=>slots--}},
+      '@/lib/comicWorker':{loadImage:async()=>{downloads++;return new ArrayBuffer(16)}},
+    }
+    vm.runInNewContext(js, {
+      exports:component, require:id=>modules[id] || {}, defineProps:()=>props, defineEmits:()=>()=>{},
+      withDefaults:p=>p, window:{innerHeight:600,setTimeout},clearTimeout,performance,AbortController,Blob,
+      URL:{createObjectURL:URL.createObjectURL,revokeObjectURL:url=>{revoked.push(url);URL.revokeObjectURL(url)}},
+      IntersectionObserver:class { constructor(cb){observe=cb} observe(){} disconnect(){} },
+    })
+    component.wrap.value = {getBoundingClientRect:()=>({top:20,bottom:800})}
+    mount()
+    const enter = async () => {
+      observe([{isIntersecting:true}])
+      await new Promise(resolve=>setImmediate(resolve))
+      assert.ok(component.real.value)
+      component.onLoad({target:{getAttribute:()=>component.real.value,naturalWidth:690,naturalHeight:1300}})
+      assert.equal(slots,0)
+    }
+    await enter()
+    const first = component.real.value
+    observe([{isIntersecting:true},{isIntersecting:false}])
+    assert.equal(component.real.value,'')
+    assert.equal(component.aspect.value,'690 / 1300')
+    await enter()
+    assert.equal(downloads,worker ? 1 : 0)
+    const second = component.real.value
+    unmount()
+    if (worker) {
+      assert.notEqual(first,second)
+      assert.deepEqual(revoked,[first,second])
+    }
+  }
+})
