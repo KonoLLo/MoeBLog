@@ -58,6 +58,7 @@ const STATEMENTS: string[] = [
     last_latency_ms INTEGER,
     created_at INTEGER NOT NULL
   )`,
+  `CREATE INDEX IF NOT EXISTS idx_video_sites_enabled ON video_sites(enabled)`,
   `CREATE TABLE IF NOT EXISTS watch_progress (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_key TEXT NOT NULL,
@@ -254,58 +255,68 @@ const NEED_COLUMNS: [string, string, string][] = [
   ['video_sites', 'sort_order', 'INTEGER'],
 ]
 
-/** 老库要补的索引：名字、建索引语句。STATEMENTS 里的 CREATE TABLE 不会动已存在的表 */
-const NEED_INDEXES: [string, string][] = [
-  ['idx_video_sites_enabled', 'CREATE INDEX IF NOT EXISTS idx_video_sites_enabled ON video_sites(enabled)'],
-  ['idx_book_sources_auth', 'CREATE INDEX IF NOT EXISTS idx_book_sources_auth ON book_sources(auth_error)'],
-]
-
-/**
- * 站点第一次被访问时把表补齐。已建好就直接返回，每个实例只查一次。
- *
- * 原来这里是 4 条注定报 duplicate column 的 ALTER 串行跑 + 一次 sqlite_master 读，
- * 冷 isolate 首请求要付 5 次 D1 往返（约 100–300ms）。现在压成一次探测查询，
- * 只在真缺列/缺索引时才发写请求。
- */
+// 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
+const SCHEMA_VERSION = '1'
+const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 
 export async function ensureSchema(db: D1Database): Promise<void> {
   if (ready) return
-  // 首屏多个 API 同时到达时，共用一次探测；失败后允许重试。
   initializing ??= initialize(db).finally(() => { initializing = undefined })
   return initializing
 }
 
+async function isCurrent(db: D1Database, now: number): Promise<boolean> {
+  try {
+    const hit = await db.prepare(
+      "SELECT 1 AS ok FROM site_config WHERE key = '_schema_version' AND value = ? AND updated_at >= ?",
+    ).bind(SCHEMA_VERSION, now - RECHECK_SECONDS).first()
+    return !!hit
+  } catch (err) {
+    // 仅空库没有配置表。额度、超时等错误必须交给上层退避，不能当成新库执行 DDL。
+    if (/no such table: (?:main\.)?site_config\b/i.test(String(err))) return false
+    throw err
+  }
+}
+
 async function initialize(db: D1Database): Promise<void> {
+  const now = Math.floor(Date.now() / 1000)
+  if (!(await isCurrent(db, now))) await reconcile(db, now)
+  ready = true
+}
 
-  const cols = NEED_COLUMNS.map(
-    ([t, c]) => `(SELECT COUNT(*) FROM pragma_table_info('${t}') WHERE name = '${c}') AS "c_${t}_${c}"`,
-  ).join(', ')
-  const idx = NEED_INDEXES.map(([n]) => `(SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = '${n}') AS "i_${n}"`).join(', ')
-  const probe = await db
-    .prepare(
-      `SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'site_config') AS site_config, ${cols}${idx ? ', ' + idx : ''}`,
+async function reconcile(db: D1Database, now: number): Promise<void> {
+  // 每个旧表只读一次列名。尚不存在的表直接按最新定义创建。
+  const { results } = await db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all<{ name: string }>()
+  const existing = new Set(results.map(row => row.name))
+  const tables = [...new Set(NEED_COLUMNS.map(([table]) => table))].filter(table => existing.has(table))
+  const columns = new Set<string>()
+  if (tables.length) {
+    const info = await db.batch<{ name: string }>(
+      tables.map(table => db.prepare(`SELECT name FROM pragma_table_info('${table}')`)),
     )
-    .first<Record<string, number>>()
-
-  if (!probe?.site_config) {
-    for (const sql of STATEMENTS) {
-      try {
-        await db.prepare(sql).run()
-      } catch {
-        // 对象已存在（多实例并发首访）就跳过
-      }
-    }
-  } else {
-    const missingCols = NEED_COLUMNS.filter(([t, c]) => !probe[`c_${t}_${c}`])
-    const missingIdx = NEED_INDEXES.filter(([n]) => !probe[`i_${n}`])
-    if (missingCols.length || missingIdx.length) {
-      await db.batch([
-        ...missingCols.map(([t, c, type]) => db.prepare(`ALTER TABLE ${t} ADD COLUMN ${c} ${type}`)),
-        ...missingIdx.map(([, sql]) => db.prepare(sql)),
-      ])
-    }
+    info.forEach(({ results }, i) => {
+      for (const row of results) columns.add(`${tables[i]}.${row.name}`)
+    })
   }
 
-  ready = true
+  const changes = NEED_COLUMNS
+    .filter(([table, col]) => existing.has(table) && !columns.has(`${table}.${col}`))
+    .map(([table, col, type]) => db.prepare(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`))
+  for (const sql of STATEMENTS) {
+    const name = sql.match(/IF NOT EXISTS (\w+)/i)?.[1]
+    if (name ? !existing.has(name) : !existing.has('site_config')) changes.push(db.prepare(sql))
+  }
+
+  // D1 batch 原子提交，补列、建索引任一失败都不能留下成功标记。
+  changes.push(db.prepare(
+    `INSERT INTO site_config (key, value, updated_at) VALUES ('_schema_version', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).bind(SCHEMA_VERSION, now))
+  try {
+    await db.batch(changes)
+  } catch (err) {
+    // 另一实例可能在读取列名后抢先完成升级。只接受已提交的同版本标记。
+    if (!/duplicate column name/i.test(String(err)) || !(await isCurrent(db, now))) throw err
+  }
 }

@@ -32,9 +32,10 @@ test('同一实例并发启动只做一次 D1 探测，失败后可以重试', a
   let calls = 0
   const db = {
     prepare: () => ({
+      bind() { return this },
       async first() {
         if (++calls === 1) throw Error('temporary')
-        return new Proxy({}, { get: () => 1 })
+        return { ok: 1 }
       },
     }),
   }
