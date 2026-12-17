@@ -19,7 +19,7 @@ import {
 } from 'lucide-vue-next'
 import { measure, within } from '@/lib/mediaRuntime'
 import { sameEdition, editionLabel } from '@/lib/videoEdition'
-import { episodeLabel, orderedEpisodes, matchEpisode, probeStream, rank, rememberQuality } from '@/lib/videoQuality'
+import { canApplyProbe, coolingDown, episodeLabel, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality } from '@/lib/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
 import { api, del } from '@/lib/api'
 import { isAbortError, RequestScope } from '@/lib/abort'
@@ -335,7 +335,7 @@ let probed: { detail: VideoDetail; latency: number }[] = []
 
 /** 当前源之外的都算备用，按耗时排序 */
 type Choice = (typeof probed)[number]
-const score = (x:Choice) => rank(x.detail.siteId+':'+(x.detail.line??0),x.latency)
+const score = (x: Choice) => rank(qualityKey(x.detail), x.latency, x.detail.episodes[0]?.direct ?? '')
 const measuring = ref(false)
 const speedNote = ref('')
 let speedScope = new RequestScope()
@@ -343,21 +343,35 @@ async function checkSpeed() {
   const signal = speedScope.next()
   measuring.value = true
   speedNote.value = ''
-  const candidates = [detail.value, ...alternatives.value.map(a=>a.detail).filter(compatible)]
+  const initial = detail.value
+  const candidates = [initial, ...alternatives.value.filter(a => compatible(a.detail))
+    .sort((a, b) => score(a) - score(b)).map(a => a.detail)]
     .filter((d): d is VideoDetail => !!d).slice(0, 2)
+  const passed = new Set<VideoDetail>()
   const results = await Promise.all(candidates.map(async d=>{
     const ep = d.episodes[curEp.value ? matchEpisode(d.episodes,curEp.value.name) : 0]
     const label = d.siteName+' · '+d.srcName
     if (!ep) return label+' · 无匹配集'
     try {
       const result = await within(signal, 7000, active=>probeStream(ep.direct,active))
-      if (!signal.aborted) rememberQuality(d.siteId+':'+(d.line??0),{...result,stalls:0,failed:false})
+      if (!signal.aborted) {
+        passed.add(d)
+        rememberQuality(qualityKey(d), { ...result, stalls: 0, failed: false, probe: true })
+      }
       return label+' · '+result.ms+' ms / '+result.kbps+' kbps'
     } catch { return label+' · 无法直测' }
   }))
   if (!signal.aborted) {
     speedNote.value = results.join('　')
     measuring.value = false
+    // 只在尚未选集且没有手动指定线路时应用结果，不打断播放。
+    const alt = alternatives.value.find(a => passed.has(a.detail) && compatible(a.detail))
+    if (initial && canApplyProbe(initial, detail.value, !!chosenEdition, epIndex.value)
+      && alt && !coolingDown(alt.detail) && score(alt) < score({ detail: initial, latency: latency.value })) {
+      detail.value = alt.detail
+      latency.value = alt.latency
+      speedNote.value += '　已优选 ' + alt.detail.siteName + ' · ' + alt.detail.srcName
+    }
     syncAlternatives()
   }
 }
@@ -450,7 +464,7 @@ async function openDetail(
         detail.value = item.detail
         latency.value = item.latency
         picking.value = false
-        if (warmFirst) warm(0)
+        if (warmFirst && !coolingDown(item.detail)) warm(0)
       }
       syncAlternatives()
       if (pendingFailure.value) giveUp(pendingFailure.value)
@@ -507,7 +521,16 @@ async function switchSource(i: number, automatic = false) {
  * 而不是把播放器留在黑屏上只弹一句错误。
  */
 function giveUp(reason: string) {
-  const next = alternatives.value.findIndex((a) => compatible(a.detail) && !isTried(a.detail.siteId,a.detail.line) && (!curEp.value || matchEpisode(a.detail.episodes,curEp.value.name)>=0))
+  // 用户调整列表顺序不会改变自动回退顺序。保留近期失败线路作为最后选择。
+  const best = alternatives.value
+    .filter(a => compatible(a.detail) && !isTried(a.detail.siteId, a.detail.line)
+      && (!curEp.value || matchEpisode(a.detail.episodes, curEp.value.name) >= 0))
+    .sort((a, b) => score(a) - score(b))[0]
+  const next = best ? alternatives.value.indexOf(best) : -1
+  if (best && coolingDown(best.detail) && probing.value) {
+    pendingFailure.value = reason
+    return
+  }
 
   // 当前线路失败时，其他采集站的详情可能尚未返回。
   if (next === -1 && probing.value) {
@@ -928,7 +951,7 @@ onBeforeUnmount(() => {
             <label>跳片尾 <input v-model.number="skipEnd" class="input !w-20" type="number" min="0" max="600"> 秒</label>
             <button class="btn btn-soft btn-sm" :disabled="measuring" @click="checkSpeed">{{ measuring ? '直测中…' : '直测前两条线路' }}</button>
           </div>
-          <p class="v-note">缓冲设置在下次播放时应用。直测只采样首段，跨域受限时仍可尝试播放。</p>
+          <p class="v-note">直测只采样首段，选集前可自动优选同版本线路。播放失败的线路降级 5 分钟，仍可手动重试。缓冲设置下次播放生效。</p>
           <p role="status">{{ speedNote }}</p>
         </details>
         <section v-if="detail?.content" class="card v-intro">
@@ -1038,8 +1061,8 @@ onBeforeUnmount(() => {
                 <button
                   class="v-ico"
                   type="button"
-                  :aria-label="srcSort === 'asc' ? '按延迟从慢到快' : '按延迟从快到慢'"
-                  :title="srcSort === 'asc' ? '当前：快→慢' : '当前：慢→快'"
+                  :aria-label="srcSort === 'asc' ? '反转推荐顺序' : '恢复推荐顺序'"
+                  :title="srcSort === 'asc' ? '当前按播放质量推荐' : '当前按推荐顺序倒排'"
                   @click="srcSort = srcSort === 'asc' ? 'desc' : 'asc'"
                 >
                   <ArrowUpDown class="size-4" />
@@ -1079,7 +1102,7 @@ onBeforeUnmount(() => {
                     {{ alt.detail.siteName }} · {{ alt.detail.srcName }}
                     <small class="block whitespace-normal">{{ alt.detail.name }} · {{ editionLabel(alt.detail) }}</small>
                   </span>
-                  <span class="src-state">{{ compatible(alt.detail) ? '同版本' : '手选版本' }}</span>
+                  <span class="src-state">{{ !compatible(alt.detail) ? '手选版本' : coolingDown(alt.detail) ? '近期失败' : '同版本' }}</span>
                   <span class="src-ms">详情 {{ alt.latency }} ms</span>
                 </button>
               </div>

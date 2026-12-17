@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
-import { rememberQuality, targetBuffer } from '@/lib/videoQuality'
+import { qualityKey, rememberQuality, targetBuffer } from '@/lib/videoQuality'
+import { within } from '@/lib/mediaRuntime'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
@@ -69,7 +70,8 @@ export function useVideoPlayer(opts: {
 
   async function proxyFor(d:VideoDetail,i:number,ep:Episode) {
     if(ep.proxy) return ep.proxy
-    const r=await api<Episode>('/api/video/detail?compact=1&site='+d.siteId+'&id='+encodeURIComponent(d.vodId)+'&line='+(d.line??0)+'&episode='+(ep.sourceIndex??i))
+    const path = '/api/video/detail?compact=1&site='+d.siteId+'&id='+encodeURIComponent(d.vodId)+'&line='+(d.line??0)+'&episode='+(ep.sourceIndex??i)
+    const r = await within(new AbortController().signal, 9000, signal => api<Episode>(path, { signal }))
     if(r.name!==ep.name || r.direct!==ep.direct) throw Error('播放地址已更新，请重新打开详情')
     return ep.proxy=r.proxy
   }
@@ -101,7 +103,12 @@ export function useVideoPlayer(opts: {
   /** 直连和代理都被源站拒掉时，页面负责退到下一个还没试过的采集站 */
   function giveUp(reason: string) {
     const cur = opts.detail.value?.siteId
-    if (cur) triedSites.add(cur+':'+(opts.detail.value?.line??0))
+    if (cur && opts.detail.value) {
+      triedSites.add(cur+':'+(opts.detail.value.line??0))
+      if (navigator.onLine !== false) {
+        rememberQuality(qualityKey(opts.detail.value), { ms: 0, kbps: 0, stalls: 0, failed: true })
+      }
+    }
     opts.onGiveUp(reason)
   }
 
@@ -123,9 +130,10 @@ export function useVideoPlayer(opts: {
       const hit = resolveMemo.get(key)
       if (hit) return hit
       const siteId = opts.detail.value?.siteId
-      const p = api<{ direct: string; proxy: string }>(
+      const p = within(new AbortController().signal, 9000, signal => api<{ direct: string; proxy: string }>(
         '/api/video/resolve?site=' + siteId + '&url=' + encodeURIComponent(raw.direct),
-      )
+        { signal },
+      ))
         .then((r) => ({ ...raw, direct: r.direct, proxy: r.proxy }))
         .catch(() => {
           resolveMemo.delete(key)
@@ -211,7 +219,6 @@ export function useVideoPlayer(opts: {
         switching = true
         clearTimeout(watchdog)
         positionHint = player.video.currentTime || positionHint
-        rememberQuality(current.siteId+':'+(current.line??0),{ms:Date.now()-began,kbps:0,stalls,failed:true})
         if (kind === 'proxy') return giveUp(reason)
         startAt = positionHint
         hls?.destroy()
@@ -326,7 +333,7 @@ export function useVideoPlayer(opts: {
         const size = targetBuffer(bufferMode.value,stalls,bps)
         if(hls) hls.config.maxBufferLength=size
         stats.value='起播 '+firstFrame+' ms · 等待 '+stalls+' 次'+(hls?' · 缓冲目标 '+size+' 秒':'')
-        rememberQuality(current.siteId+':'+(current.line??0),{ms:firstFrame,stalls,kbps:Math.round(bps/1000),failed:false})
+        rememberQuality(qualityKey(current),{ms:firstFrame,stalls,kbps:Math.round(bps/1000),failed:false})
         arm()
       })
       player.on('video:timeupdate',()=>{
