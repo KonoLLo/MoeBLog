@@ -37,7 +37,7 @@ function normalizeName(name: string): string {
   return name
     .toLowerCase()
     .replace(/[\s\-_·・:：,，.。!！?？'"“”‘’()（）【】[\]「」《》]/g, '')
-    .replace(/(国语版?|粤语版?|日语版?|中文字幕|中字|高清版?|蓝光|超清|全集|完结|更新至.+?集|第.+?季)/g, '')
+    .replace(/(国语版?|粤语版?|日语版?|中文字幕|中字|高清版?|蓝光|超清|全集|完结|更新至.+?集)/g, '')
 }
 
 /** 同名结果合并成一条，源多的排前面（能播的概率更高） */
@@ -45,7 +45,8 @@ export function groupResults(items: RawVideoItem[]): GroupedVideo[] {
   const map = new Map<string, GroupedVideo>()
 
   for (const it of items) {
-    const key = normalizeName(it.name)
+    const title = normalizeName(it.name)
+    const key = title && JSON.stringify([title, it.year || ''])
     if (!key) continue
 
     const src = { siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }

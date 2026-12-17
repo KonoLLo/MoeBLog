@@ -189,6 +189,18 @@ video.get('/detail', async (c) => {
   const cleanSources = detail.sources
     .map((s) => ({ ...s, episodes: cleanEpisodes(s.episodes) }))
     .filter((s) => s.episodes.length > 0)
+  // 新客户端只为当前集准备代理签名，所有线路的直连地址随详情一次返回。
+  // 请求代理时只接受站点和集序号，由服务端重新核验来源，不接受任意目标 URL。
+  if (c.req.query('compact') === '1') {
+    const { episodes: _, sources: __, ...meta } = detail
+    const line = Number(c.req.query('line') ?? 0)
+    const index = Number(c.req.query('episode') ?? 0)
+    const ep = cleanSources[line]?.episodes[index]
+    if (!ep || !Number.isInteger(line) || !Number.isInteger(index)) return c.json({ error:'该线路暂无此集' },404)
+    const proxy = '/proxy/stream/' + await makeStreamKey(c.env, c.env.DB, ep.url, '')
+    if (c.req.query('episode') != null) return c.json({ direct: ep.url, name: ep.name, proxy })
+    return c.json({ detail: { ...meta, sources: cleanSources, proxy } })
+  }
   const allEps = cleanEpisodes(detail.episodes)
   const eps = allEps.slice(0, MAX_EPISODES)
   const episodes = (

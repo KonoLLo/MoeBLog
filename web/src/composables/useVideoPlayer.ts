@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
+import { rememberQuality, targetBuffer } from '@/lib/videoQuality'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
@@ -11,6 +12,7 @@ export interface Episode {
 }
 
 export interface VideoDetail {
+  line?: number
   name: string
   vodId: string
   siteId: number
@@ -53,12 +55,30 @@ export function useVideoPlayer(opts: {
   let playback = 0
   let flushProgress: (() => void) | undefined
   /** 已经试过并放不了的采集站，换源时跳过 */
-  let triedSites = new Set<number>()
+  let triedSites = new Set<string>()
+  const bufferMode = ref(0)
+  const skipStart = ref(0)
+  const skipEnd = ref(0)
+  const stats = ref('')
+  let watchdog:number | undefined
+  let positionHint = 0
+  let activeEp: Episode | undefined
+
+  async function proxyFor(d:VideoDetail,i:number,ep:Episode) {
+    if(ep.proxy) return ep.proxy
+    const r=await api<Episode>('/api/video/detail?compact=1&site='+d.siteId+'&id='+encodeURIComponent(d.vodId)+'&line='+(d.line??0)+'&episode='+i)
+    if(r.name!==ep.name || r.direct!==ep.direct) throw Error('播放地址已更新，请重新打开详情')
+    return ep.proxy=r.proxy
+  }
 
   function destroy() {
     flushProgress?.()
     flushProgress = undefined
     playback++
+    clearTimeout(watchdog)
+    positionHint = 0
+    activeEp = undefined
+    stats.value = ''
     clearInterval(reportTimer)
     reportTimer = undefined
     try {
@@ -78,13 +98,13 @@ export function useVideoPlayer(opts: {
   /** 直连和代理都被源站拒掉时，页面负责退到下一个还没试过的采集站 */
   function giveUp(reason: string) {
     const cur = opts.detail.value?.siteId
-    if (cur) triedSites.add(cur)
+    if (cur) triedSites.add(cur+':'+(opts.detail.value?.line??0))
     opts.onGiveUp(reason)
   }
 
   /** 页面换源时用它判断哪些采集站已经试过并放不了 */
-  function isTried(siteId: number) {
-    return triedSites.has(siteId)
+  function isTried(siteId: number,line=0) {
+    return triedSites.has(siteId+':'+line)
   }
 
   /**
@@ -130,6 +150,9 @@ export function useVideoPlayer(opts: {
     destroy()
 
     const token = playback
+    const began = Date.now()
+    let stalls = 0
+    positionHint = startAt
     const current = opts.detail.value!
     // 明确的普通视频无需 HLS。未知播放页和 m3u8 仍并行准备解析器。
     const plain = /\.(mp4|webm|mov|m4v|ogg)([?#]|$)/i.test(raw.direct)
@@ -137,6 +160,7 @@ export function useVideoPlayer(opts: {
       resolveEp(raw), import('artplayer'), plain ? null : import('hls.js'),
     ])
     if (token !== playback || !playerBox.value) return
+    activeEp = ep
     const Hls = hlsModule?.default
 
     /**
@@ -152,7 +176,7 @@ export function useVideoPlayer(opts: {
     })()
 
     if (fmt === 'unknown') {
-      toast('这个源的视频格式浏览器放不了，换一个播放源', 'err')
+      giveUp('不支持的媒体格式')
       return
     }
 
@@ -173,6 +197,42 @@ export function useVideoPlayer(opts: {
 
     const build = (src: string, kind: 'direct' | 'proxy') => {
       if (token !== playback || !playerBox.value) return
+      let switching = false
+      let recovered = false
+      let firstFrame = 0
+      let moving = false
+      let lastTime = -1
+      let advanced = false
+      const fail = (reason:string) => {
+        if (token !== playback || switching || art !== player) return
+        switching = true
+        clearTimeout(watchdog)
+        positionHint = player.video.currentTime || positionHint
+        rememberQuality(current.siteId,{ms:Date.now()-began,kbps:0,stalls,failed:true})
+        if (kind === 'proxy') return giveUp(reason)
+        startAt = positionHint
+        hls?.destroy()
+        hls = null
+        player.destroy()
+        art = null
+        const resume = (url:string) => {
+          if(token===playback) build(url,'proxy')
+        }
+        if (ep.proxy) resume(ep.proxy)
+        else void proxyFor(current,i,ep).then(resume).catch(()=>{
+          if(token===playback) giveUp('代理地址不可用')
+        })
+      }
+      const arm = () => {
+        if(switching || token!==playback || !window.setTimeout) return
+        clearTimeout(watchdog)
+        watchdog=window.setTimeout(()=>{
+          if(token!==playback || art!==player || switching) return
+          if(document.hidden || player.video.seeking) return arm()
+          if(firstFrame && player.video.paused) return
+          fail('长时间无播放进度')
+        },firstFrame ? 14000 : 20000)
+      }
       const player = new Artplayer({
         container: playerBox.value!,
         url: src,
@@ -208,6 +268,10 @@ export function useVideoPlayer(opts: {
             }
             const instance = new Hls({
               enableWorker: true,
+              maxBufferLength: targetBuffer(bufferMode.value,stalls,0),
+              maxMaxBufferLength: 120,
+              maxBufferSize: 48 * 1024 * 1024,
+              backBufferLength: 25,
               /** 广告是在 hls 解析播放列表之前摘掉的，直连和走代理两条路都覆盖 */
               loader: createAdFilteringHlsLoader(Hls, () => siteCfg.value.ad_filter_code || ''),
             })
@@ -216,14 +280,12 @@ export function useVideoPlayer(opts: {
             hls = instance
             instance.on(Hls.Events.ERROR, (_: unknown, data: any) => {
               if (!data.fatal || token !== playback || instance !== hls) return
-              if (kind === 'direct') {
-                // 直连被拦，自动切到代理
-                instance.destroy()
-                player.destroy()
-                build(ep.proxy, 'proxy')
-              } else {
-                giveUp(data.details || '未知错误')
+              if (!recovered && data.type===Hls.ErrorTypes.MEDIA_ERROR) {
+                recovered=true
+                instance.recoverMediaError()
+                return
               }
+              fail(data.details || '媒体错误')
             })
           },
         },
@@ -231,9 +293,48 @@ export function useVideoPlayer(opts: {
 
       const video = player.video as HTMLVideoElement
       applyInline(video)
-      if (startAt > 0) {
-        video.addEventListener('loadedmetadata', () => (video.currentTime = startAt), { once: true })
+      video.addEventListener('loadedmetadata', () => {
+        const skip = Math.min(600,Math.max(0,Number(skipStart.value)||0))
+        const to = startAt || (skip < video.duration ? skip : 0)
+        if (to > 0 && to < video.duration) video.currentTime = to
+      },{once:true})
+      const advance = () => {
+        if (advanced || switching || token !== playback || art !== player) return
+        advanced = true
+        clearTimeout(watchdog)
+        report()
+        if (!current.episodes[i+1]) return toast('本片播完','ok')
+        void play(i+1)
       }
+      player.on('video:waiting',()=>{
+        if(!moving || token!==playback || art!==player || video.paused || video.seeking) return
+        moving=false
+        stalls++
+        arm()
+      })
+      player.on('video:playing',()=>{
+        if (token!==playback || art!==player || switching) return
+        moving=true
+        if (!firstFrame) {
+          firstFrame=Math.max(1,Date.now()-began)
+          warm(i+1)
+        }
+        const bps = Number(hls?.bandwidthEstimate)||0
+        const size = targetBuffer(bufferMode.value,stalls,bps)
+        if(hls) hls.config.maxBufferLength=size
+        stats.value='起播 '+firstFrame+' ms · 等待 '+stalls+' 次'+(hls?' · 缓冲目标 '+size+' 秒':'')
+        rememberQuality(current.siteId,{ms:firstFrame,stalls,kbps:Math.round(bps/1000),failed:false})
+        arm()
+      })
+      player.on('video:timeupdate',()=>{
+        if (token!==playback || art!==player || switching || video.paused || video.seeking) return
+        if (Math.floor(video.currentTime)!==lastTime) {
+          lastTime=Math.floor(video.currentTime)
+          arm()
+        }
+        const tail=Math.min(600,Number(skipEnd.value)||0)
+        if (tail>0 && tail<video.duration/2 && video.duration-video.currentTime<=tail && current.episodes[i+1]) advance()
+      })
       player.on('video:pause', () => { if (art === player) report() })
       player.on('ready', () => {
         if (token !== playback || art !== player) return
@@ -246,24 +347,10 @@ export function useVideoPlayer(opts: {
       })
 
       /** 播完自动接下一集；挂在每个实例上，直连失败退回代理后照样生效 */
-      player.on('video:ended', () => {
-        if (token !== playback || art !== player) return
-        report()
-        const next = opts.detail.value?.episodes[i + 1]
-        if (!next) return toast('本片播完', 'ok')
-        play(i + 1, 0, true)
-      })
-
-      // mp4 直连被源站按 Referer 拦掉时不会触发 hls 事件，只能听 video 的 error
-      if (fmt === 'video') {
-        player.on('video:error', () => {
-          if (token !== playback || art !== player) return
-          player.destroy()
-          if (kind === 'direct') build(ep.proxy, 'proxy')
-          else giveUp('源站拒绝播放')
-        })
-      }
+      player.on('video:ended',advance)
+      player.on('video:error',()=>{if(!hls) fail('源站拒绝播放')})
       art = player
+      arm()
       return player
     }
 
@@ -295,15 +382,18 @@ export function useVideoPlayer(opts: {
 
   /** 换源时用它把当前进度带过去 */
   function currentTime() {
-    return (art?.video as HTMLVideoElement | undefined)?.currentTime ?? 0
+    return (art?.video as HTMLVideoElement | undefined)?.currentTime || positionHint
   }
 
-  function copyLink(kind: 'direct' | 'proxy') {
+  async function copyLink(kind: 'direct' | 'proxy') {
     const ep = opts.detail.value?.episodes[opts.epIndex.value]
     if (!ep) return toast('先选一集')
-    const text = kind === 'direct' ? ep.direct : location.origin + ep.proxy
-    navigator.clipboard?.writeText(text)
-    toast(kind === 'direct' ? '直链已复制' : '代理链接已复制', 'ok')
+    const target = activeEp || ep
+    try {
+      const text = kind === 'direct' ? target.direct : location.origin + await proxyFor(opts.detail.value!,opts.epIndex.value,target)
+      await navigator.clipboard.writeText(text)
+      toast(kind === 'direct' ? '直链已复制' : '代理链接已复制', 'ok')
+    } catch { toast('暂时无法复制播放地址','err') }
   }
 
   function togglePip() {
@@ -327,5 +417,5 @@ export function useVideoPlayer(opts: {
     destroy()
   })
 
-  return { mode, playerBox, play, warm, currentTime, destroy, isTried, copyLink, togglePip, toggleFull }
+  return { bufferMode,skipStart,skipEnd,stats,mode, playerBox, play, warm, currentTime, destroy, isTried, copyLink, togglePip, toggleFull }
 }

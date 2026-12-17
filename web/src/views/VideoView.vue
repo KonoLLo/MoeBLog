@@ -17,6 +17,8 @@ import {
   Tv,
   X,
 } from 'lucide-vue-next'
+import { measure, within } from '@/lib/mediaRuntime'
+import { matchEpisode, probeStream, rank, rememberQuality } from '@/lib/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
 import { api, del } from '@/lib/api'
 import { isAbortError, RequestScope } from '@/lib/abort'
@@ -168,7 +170,7 @@ const epEntries = computed(() => {
 /** 简介太长才折叠，短的不需要按钮 */
 const introLong = computed(() => (detail.value?.content?.length || 0) > 180)
 
-const { mode, playerBox, play, warm, currentTime, destroy, isTried, copyLink, togglePip, toggleFull } = useVideoPlayer({
+const { bufferMode, skipStart, skipEnd, stats, mode, playerBox, play, warm, currentTime, destroy, isTried, copyLink, togglePip, toggleFull } = useVideoPlayer({
   detail,
   epIndex,
   onGiveUp: giveUp,
@@ -325,10 +327,37 @@ async function search() {
 let probed: { detail: VideoDetail; latency: number }[] = []
 
 /** 当前源之外的都算备用，按耗时排序 */
+type Choice = (typeof probed)[number]
+const score = (x:Choice) => rank(x.detail.siteId,x.latency)
+const measuring = ref(false)
+const speedNote = ref('')
+let speedScope = new RequestScope()
+async function checkSpeed() {
+  const signal = speedScope.next()
+  measuring.value = true
+  speedNote.value = ''
+  const candidates = [detail.value, ...alternatives.value.map(a=>a.detail)]
+    .filter((d): d is VideoDetail => !!d).slice(0, 2)
+  const results = await Promise.all(candidates.map(async d=>{
+    const ep = d.episodes[curEp.value ? matchEpisode(d.episodes,curEp.value.name) : 0]
+    if (!ep) return d.siteName+' · 无匹配集'
+    try {
+      const result = await within(signal, 7000, active=>probeStream(ep.direct,active))
+      if (!signal.aborted) rememberQuality(d.siteId,{...result,stalls:0,failed:false})
+      return d.siteName+' · '+result.ms+' ms / '+result.kbps+' kbps'
+    } catch { return d.siteName+' · 无法直测' }
+  }))
+  if (!signal.aborted) {
+    speedNote.value = results.join('　')
+    measuring.value = false
+    syncAlternatives()
+  }
+}
+
 function syncAlternatives() {
   alternatives.value = probed
-    .filter((x) => x.detail.siteId !== detail.value?.siteId)
-    .sort((a, b) => (srcSort.value === 'asc' ? a.latency - b.latency : b.latency - a.latency))
+    .filter(x => x.detail.siteId !== detail.value?.siteId || x.detail.line !== detail.value?.line)
+    .sort((a, b) => (srcSort.value === 'asc' ? score(a) - score(b) : score(b) - score(a)))
 }
 
 watch(srcSort, syncAlternatives)
@@ -366,6 +395,9 @@ async function openDetail(
   back: Stage = 'home',
   warmFirst = true,
 ) {
+  speedScope.abort()
+  measuring.value = false
+  speedNote.value = ''
   const seq = ++detailSeq
   const signal = detailScope.next()
   stage.value = 'play'
@@ -387,21 +419,26 @@ async function openDetail(
   await runSources(sources, signal, async (s) => {
     const t0 = performance.now()
     try {
-      const r = await api<{ detail: VideoDetail }>(
-        `/api/video/detail?site=${s.siteId}&id=${encodeURIComponent(s.vodId)}`,
-        { signal },
-      )
-      if (seq !== detailSeq || signal.aborted) return
-      if (!r.detail?.episodes?.length) return
-
-      const item = { detail: r.detail, latency: Math.round(performance.now() - t0) }
-      probed.push(item)
-
-      if (!detail.value || (epIndex.value === -1 && item.latency < latency.value)) {
+      type Line = {name:string;episodes:{name:string;url:string}[]}
+      const r = await measure('视频', s.siteId, '详情', () => within(signal, 12000, active =>
+        api<{ detail:VideoDetail & {sources:Line[];proxy:string} }>(
+          '/api/video/detail?compact=1&site='+s.siteId+'&id='+encodeURIComponent(s.vodId), {signal:active})))
+      if (seq !== detailSeq || signal.aborted || !r.detail?.sources?.length) return
+      const { sources:lines, proxy, ...meta } = r.detail
+      const elapsed = Math.round(performance.now()-t0)
+      const items = lines.map((line,index)=>({
+        latency: elapsed,
+        detail: {...meta, line:index, srcName:line.name, episodes:line.episodes.map((e,i)=>({
+          name:e.name, direct:e.url, proxy:!index && !i ? proxy : '',
+        }))},
+      })).filter(x=>x.detail.episodes.length).sort((a,b)=>b.detail.episodes.length-a.detail.episodes.length)
+      if (!items.length) return
+      probed.push(...items)
+      const item = items[0]
+      if (!detail.value || (epIndex.value === -1 && score(item)<score({detail:detail.value,latency:latency.value}))) {
         detail.value = item.detail
         latency.value = item.latency
         picking.value = false
-        /** 首集解析要跨洋抓播放页，趁人还在看选集先解掉 */
         if (warmFirst) warm(0)
       }
       syncAlternatives()
@@ -423,7 +460,7 @@ function switchSource(i: number) {
   const alt = alternatives.value[i]
   if (!alt || !detail.value) return
   const at = currentTime()
-  const keep = epIndex.value >= 0 && alt.detail.episodes.length > epIndex.value ? epIndex.value : -1
+  const keep = curEp.value ? matchEpisode(alt.detail.episodes, curEp.value.name) : -1
   detail.value = alt.detail
   latency.value = alt.latency
   syncAlternatives()
@@ -440,7 +477,7 @@ function switchSource(i: number) {
  * 而不是把播放器留在黑屏上只弹一句错误。
  */
 function giveUp(reason: string) {
-  const next = alternatives.value.findIndex((a) => !isTried(a.detail.siteId))
+  const next = alternatives.value.findIndex((a) => !isTried(a.detail.siteId,a.detail.line) && (!curEp.value || matchEpisode(a.detail.episodes,curEp.value.name)>=0))
 
   if (next === -1) {
     destroy()
@@ -472,7 +509,7 @@ async function resume(it: ProgressItem) {
   await nextTick()
   if (seq !== detailSeq || stage.value !== 'play' || !detail.value) return
 
-  const idx = detail.value.episodes.findIndex((e) => e.name === it.episode)
+  const idx = matchEpisode(detail.value.episodes,it.episode)
   if (idx < 0) return toast('没找到这一集，可能已经下架', 'err')
 
   await play(idx, it.position_sec)
@@ -581,6 +618,7 @@ watch(stage, (s) => {
     cinema.value = false
     immersive.value = false
     detailScope.abort()
+    speedScope.abort()
   }
   if (s !== 'browse') browseScope.abort()
   if (s !== 'search') searchScope.abort()
@@ -615,6 +653,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  speedScope.abort()
   mountScope.abort()
   browseScope.abort()
   searchScope.abort()
@@ -785,7 +824,7 @@ onBeforeUnmount(() => {
     <div class="v-topbar">
       <button class="btn btn-ghost btn-sm" @click="backFromPlay"><ArrowLeft class="size-4" />返回</button>
       <h1 class="v-title">{{ detail?.name || '加载中…' }}</h1>
-      <span v-if="detail" class="chip">{{ detail.siteName }}</span>
+      <span v-if="detail" class="chip">{{ detail.siteName }} · {{ detail.srcName }}</span>
       <span v-if="curEp" class="chip">{{ curEp.name }}</span>
       <button class="btn btn-ghost btn-sm ml-auto" @click="cinema = !cinema">
         <Tv class="size-4" />{{ cinema ? '退出影院' : '影院模式' }}
@@ -801,7 +840,7 @@ onBeforeUnmount(() => {
         <div class="player">
           <div ref="playerBox" class="aspect-video w-full"></div>
           <div v-if="!curEp" class="absolute inset-0 grid place-items-center text-[14px] text-faint">
-            {{ picking ? '正在测速，挑最快的源…' : '选一集开始播放' }}
+            {{ picking ? '获取可用线路…' : '选一集开始播放' }}
           </div>
         </div>
 
@@ -820,6 +859,20 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <details v-if="detail" class="card p-3 text-sm">
+          <summary class="cursor-pointer">播放设置与诊断 · {{ stats || '等待播放' }}</summary>
+          <div class="mt-3 flex flex-wrap gap-3 items-center">
+            <label>缓冲 <select v-model.number="bufferMode" class="input !w-auto">
+              <option :value="0">自动</option>
+              <option v-for="sec in [15,30,60,120]" :key="sec" :value="sec">{{ sec }} 秒</option>
+            </select></label>
+            <label>跳片头 <input v-model.number="skipStart" class="input !w-20" type="number" min="0" max="600"> 秒</label>
+            <label>跳片尾 <input v-model.number="skipEnd" class="input !w-20" type="number" min="0" max="600"> 秒</label>
+            <button class="btn btn-soft btn-sm" :disabled="measuring" @click="checkSpeed">{{ measuring ? '直测中…' : '直测前两条线路' }}</button>
+          </div>
+          <p class="v-note">缓冲设置在下次播放时应用。直测只采样首段，跨域受限时仍可尝试播放。</p>
+          <p role="status">{{ speedNote }}</p>
+        </details>
         <section v-if="detail?.content" class="card v-intro">
           <h2 class="h-sec mb-3">简介</h2>
           <p :class="{ 'line-clamp-3': introLong && !introOpen }">{{ detail.content }}</p>
@@ -920,7 +973,7 @@ onBeforeUnmount(() => {
           <div v-show="sideTab === 'src'">
             <div class="v-subbar">
               <span class="v-subinfo">
-                <template v-if="detail">当前：{{ detail.siteName }} · {{ latency }} ms</template>
+                <template v-if="detail">当前：{{ detail.siteName }} · {{ detail.srcName }} · 详情 {{ latency }} ms</template>
                 <template v-else>播放源</template>
               </span>
               <div class="v-subactions">
@@ -947,12 +1000,12 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-if="picking" class="flex items-center gap-2 py-2 text-[13.5px] text-faint">
-              <Loader2 class="size-4 animate-spin" />正在测速，挑最快的源…
+              <Loader2 class="size-4 animate-spin" />获取可用线路…
             </div>
 
             <template v-else-if="detail">
               <div class="src on">
-                <span class="src-name">{{ detail.siteName }}</span>
+                <span class="src-name">{{ detail.siteName }} · {{ detail.srcName }}</span>
                 <span class="src-state">正在使用</span>
                 <span class="src-ms">{{ latency }} ms</span>
               </div>
@@ -964,9 +1017,9 @@ onBeforeUnmount(() => {
                   class="src"
                   @click="switchSource(i)"
                 >
-                  <span class="src-name">{{ alt.detail.siteName }}</span>
+                  <span class="src-name">{{ alt.detail.siteName }} · {{ alt.detail.srcName }}</span>
                   <span class="src-state">备用 · 点击切换</span>
-                  <span class="src-ms">{{ alt.latency }} ms</span>
+                  <span class="src-ms">详情 {{ alt.latency }} ms</span>
                 </button>
               </div>
 
@@ -981,7 +1034,7 @@ onBeforeUnmount(() => {
                 {{ altsOpen ? '收起备用源' : '展开其余 ' + alternatives.length + ' 个备用源' }}
               </button>
 
-              <p v-if="probing" class="v-note">其余源还在测速，回来一个补一个…</p>
+              <p v-if="probing" class="v-note">其余线路还在加载，回来一个补一个…</p>
               <p v-else-if="!alternatives.length" class="v-note">只有这一个源能用</p>
             </template>
 

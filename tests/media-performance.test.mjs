@@ -80,7 +80,7 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
   const players = [], saved = []
   let tick, teardown, hlsImports = 0
   class Player {
-    video = { duration: 80, currentTime: 0, setAttribute() {} }
+    video = { duration: 80, currentTime: 0, setAttribute() {}, addEventListener() {} }
     handlers = {}
     constructor({ url }) { this.url = url; players.push(this) }
     on(name, fn) { this.handlers[name] = fn }
@@ -89,6 +89,7 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
   const modules = {
     vue: { ref: value => ({ value }), onBeforeUnmount: fn => { teardown = fn } },
     '@/lib/api': { post: async (_, body) => saved.push([body.episode, body.position]) },
+    '@/lib/videoQuality': await import('../web/src/lib/videoQuality.ts'),
     '@/lib/siteConfig': { useSiteConfig: () => ({ value: {} }) },
     artplayer: { default: Player },
   }
@@ -101,7 +102,7 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
     },
     window: { addEventListener() {}, removeEventListener() {}, setInterval(fn) { tick = fn } },
     document: {}, getComputedStyle: () => ({ getPropertyValue: () => '' }),
-    clearInterval() {}, localStorage: { getItem: () => 'test' },
+    clearTimeout, clearInterval() {}, localStorage: { getItem: () => 'test' },
   })
   const episodes = ['one', 'two'].map(name => ({ name, direct: name + '.mp4', proxy: '/' + name }))
   const video = exports.useVideoPlayer({ detail: { value: { episodes } }, epIndex: { value: -1 } })
