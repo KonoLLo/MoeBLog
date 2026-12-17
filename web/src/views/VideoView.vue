@@ -26,6 +26,7 @@ import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVideoPlayer'
+import { mergeHistory, type ProgressItem } from '@/lib/videoHistory'
 import { aggregateSearch, type GroupedVideo } from '@/lib/videoSearch'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
@@ -47,14 +48,6 @@ interface VideoItem {
   remarks?: string
   year?: string
   category?: string
-}
-interface ProgressItem {
-  title: string
-  episode: string
-  position_sec: number
-  duration_sec: number
-  video_id: string
-  site_name: string
 }
 interface AnimeItem {
   id: string
@@ -213,6 +206,9 @@ const { bufferMode, skipStart, skipEnd, stats, mode, playerBox, play, warm, curr
   detail,
   epIndex,
   onGiveUp: giveUp,
+  onProgress(item) {
+    history.value = mergeHistory([item], history.value)
+  },
 })
 
 /** 豆瓣榜单：首页的热门分区。采集站只有片名没有热度，榜单告诉人现在什么火 */
@@ -247,12 +243,14 @@ function searchByName(name: string) {
   search()
 }
 
+let historyVersion = 0
 async function loadHistory(signal?: AbortSignal) {
+  const version = historyVersion
   try {
     const r = await api<{ items: ProgressItem[] }>('/api/video/progress?key=' + encodeURIComponent(userKey()), { signal })
-    if (!signal?.aborted) history.value = r.items || []
+    if (!signal?.aborted && version === historyVersion) history.value = mergeHistory(history.value, r.items || [])
   } catch {
-    if (!signal?.aborted) history.value = []
+    // 历史请求失败时保留本次观看记录。
   }
 }
 
@@ -639,6 +637,7 @@ async function clearHistory() {
   if (!(await confirmDialog({ title: '清除播放记录', text: '清除全部播放记录？', okText: '清除', danger: true }))) return
   try {
     await del('/api/video/progress?key=' + encodeURIComponent(userKey()))
+    historyVersion++
     history.value = []
     toast('已清除', 'ok')
   } catch (e) {

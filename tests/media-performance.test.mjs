@@ -105,7 +105,11 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
     clearTimeout, clearInterval() {}, localStorage: { getItem: () => 'test' },
   })
   const episodes = ['one', 'two'].map(name => ({ name, direct: name + '.mp4', proxy: '/' + name }))
-  const video = exports.useVideoPlayer({ detail: { value: { episodes } }, epIndex: { value: -1 } })
+  const recent = []
+  const video = exports.useVideoPlayer({
+    detail: { value: { episodes, siteName: 'A', vodId: '17', name: 'test' } }, epIndex: { value: -1 },
+    onProgress: item => recent.push([item.site_name, item.video_id, item.episode, item.position_sec]),
+  })
   video.playerBox.value = {}
   await Promise.all([video.play(0), video.play(1)])
   assert.equal(hlsImports, 0)
@@ -119,6 +123,15 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
   players[1].video.currentTime = 16
   teardown()
   assert.deepEqual(saved, [['two', 12], ['two', 16]])
+  assert.deepEqual(recent, [['A', '17', 'two', 12], ['A', '17', 'two', 16]])
+})
+
+test('继续观看优先显示刚退出的位置，迟到的旧记录不能覆盖它', async () => {
+  const { mergeHistory } = await import('../web/src/lib/videoHistory.ts')
+  const row = { site_name: 'A', video_id: '17', episode: '01', position_sec: 9 }
+  const previous = [{ ...row, position_sec: 53 }, { ...row, episode: '02' }, { ...row, site_name: 'B' }]
+  assert.deepEqual(mergeHistory([row], previous), [row, previous[1], previous[2]])
+  assert.equal(mergeHistory([row], Array.from({ length: 30 }, (_, i) => ({ ...row, video_id: String(i) }))).length, 20)
 })
 
 async function videoRouter() {

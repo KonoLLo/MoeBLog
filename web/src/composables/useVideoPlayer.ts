@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { qualityKey, rememberQuality, targetBuffer } from '@/lib/videoQuality'
 import { within } from '@/lib/mediaRuntime'
+import type { ProgressItem } from '@/lib/videoHistory'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
@@ -48,6 +49,7 @@ export function useVideoPlayer(opts: {
   detail: Ref<VideoDetail | null>
   epIndex: Ref<number>
   onGiveUp: (reason: string) => void
+  onProgress: (item: ProgressItem) => void
 }) {
   const mode = ref<'' | 'direct' | 'proxy'>('')
   const playerBox = ref<HTMLDivElement>()
@@ -372,6 +374,10 @@ export function useVideoPlayer(opts: {
       const position = Math.floor(video.currentTime)
       if (position === lastPosition || position <= 0) return
       lastPosition = position
+      opts.onProgress({
+        site_name: current.siteName, video_id: current.vodId, title: current.name,
+        episode: raw.name, position_sec: position, duration_sec: Math.floor(video.duration),
+      })
       post('/api/video/progress', {
         key: userKey(),
         siteName: current.siteName,
