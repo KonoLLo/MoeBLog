@@ -119,17 +119,19 @@ async function check(row: Row) {
       if (deep.value)
         await step(
           '正文',
-          (s) => book.content(src, chapters[0].url, { signal: s, fresh: true }),
+          (s) => book.chapterContent(src, chapters[0], { signal: s, fresh: true }),
           (x) => !!x.trim(),
         )
     } else {
       const c = await import('@/lib/comicWorker')
-      const key = row.source_key!
-      await step(
+      const configuredKey = row.source_key!
+      const initialized = await step(
         '初始化',
-        (s) => c.loadSources([{ key, script: row.script!, hasToken: !!row.has_token }], s),
-        (x) => !!x.loaded.length,
+        (s) => c.loadSources([{ key: configuredKey, script: row.script!, hasToken: !!row.has_token }], s),
+        (x) => !!x.loaded[0]?.key,
       )
+      // 脚本注册后返回的 key 可能和数据库中的标识不同。
+      const key = initialized.loaded[0].key
       const call = <T,>(method: string, args: unknown[], s: AbortSignal) =>
         c.callSource<T>(key, method, args, undefined, s, { fresh: true })
       const hits = await step(

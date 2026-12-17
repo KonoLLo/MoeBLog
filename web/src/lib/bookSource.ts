@@ -1,4 +1,5 @@
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
+import { pairChapters, loadChapter, readable, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine } from './legadoRules'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
 
@@ -92,10 +93,7 @@ export interface BookInfo {
   tocUrl: string
 }
 
-export interface Chapter {
-  name: string
-  url: string
-}
+export type { Chapter } from './chapterChoice'
 
 /* ---------- 网络：走本站转发 ---------- */
 
@@ -1494,7 +1492,7 @@ async function tocRaw(
   signal?: AbortSignal,
   fresh = false,
 ): Promise<Chapter[]> {
-  const list = await readToc(src, bookUrl, tocUrl, signal, fresh)
+  const list = pairChapters(await readToc(src, bookUrl, tocUrl, signal, fresh))
   /**
    * 站点给的目录顺序并不统一：同一个站在不同书上都能一个倒序一个正序，
    * 靠一个 reverse 开关治不了。章节名里带序号的直接按序号排最稳；
@@ -1531,7 +1529,7 @@ export async function toc(
   opts?: BookFetchOptions,
 ): Promise<Chapter[]> {
   const id = src.sourceId ?? src.bookSourceUrl
-  const cacheKey = `book:toc:${id}:${hashText(`${bookUrl}|${tocUrl || ''}`)}`
+  const cacheKey = `book:toc:v2:${id}:${hashText(`${bookUrl}|${tocUrl || ''}`)}`
   if (opts?.fresh) cacheDelete(cacheKey)
   return cached(
     cacheKey,
@@ -1742,6 +1740,10 @@ export async function content(
     TTL.content,
     (signal) => contentRaw(src, chapterUrl, signal, !!opts?.fresh),
     opts?.signal,
-    (html) => !!html && html.trim().length > 0,
+    (html) => readable(html),
   )
+}
+
+export function chapterContent(src: BookSource, chapter: Chapter, opts?: BookFetchOptions) {
+  return loadChapter(chapter, url => content(src, url, opts), opts?.signal)
 }

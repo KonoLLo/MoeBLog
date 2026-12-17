@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { chapterUrls, findChapter, readable } from '@/lib/chapterChoice'
 import { measure, firstValid, within } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
@@ -12,7 +13,7 @@ import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
 import { cached, TTL } from '@/lib/sessionCache'
 import {
   bookInfo as loadBookInfo,
-  content,sanitize,
+  chapterContent, sanitize,
   explore as exploreCategory,
   parseExploreUrl,
   search as searchBooks,
@@ -47,6 +48,7 @@ interface ProgressItem {
   bookUrl: string
   title: string
   chapter: string
+  chapterUrl?: string
   at: number
 }
 
@@ -855,7 +857,7 @@ async function changeBook(b:BookItem & {srcIndex:number}) {
   if(seq!==detailSeq)return
   fromStage.value=origin
   if(previous){
-    const chapter=chapters.value.find(c=>c.name.trim()===previous.trim())
+    const chapter=findChapter(chapters.value,previous)
     if(chapter)await read(chapter)
     else toast('未找到同名章节，请手动选择')
   }
@@ -965,7 +967,7 @@ async function openBook(idx: number, bookUrl: string, title: string) {
 
 let readSeq = 0
 
-async function read(chapter: Chapter, resume=false) {
+async function read(chapter: Chapter, resume=false, fresh=false) {
   recordPosition()
   activeKey.value=''
   const src = curSource.value
@@ -979,12 +981,20 @@ async function read(chapter: Chapter, resume=false) {
   err.value = ''
   curChapter.value = chapter
   try {
-    const key=posKey(chapter.url)
-    const offset=resume?shelf.positions.value[key]||0:0
-    const cachedText=saved.value.some(x=>x.key===key) ? await savedChapter(key).catch(()=>undefined) : undefined
+    const keys = chapterUrls(chapter).map(posKey)
+    const key = keys[0]
+    const positionKey = keys.find(k => shelf.positions.value[k] != null)
+    const offset = resume && positionKey ? shelf.positions.value[positionKey] : 0
+    const savedKey = keys.find(k => saved.value.some(x => x.key === k))
+    const local = savedKey ? await savedChapter(savedKey).catch(() => undefined) : undefined
     if (seq !== readSeq || signal.aborted) return
-    const text = cachedText?sanitize(cachedText.html):await prefetchScope.take(chapter.url, signal, (active) => content(src, chapter.url, { signal: active }))
+    const stored = local ? sanitize(local.html) : ''
+    if (fresh) prefetchScope.abort()
+    const text = readable(stored) ? stored : await prefetchScope.take(
+      chapter.url, signal, active => chapterContent(src, chapter, { signal: active, fresh }),
+    )
     if (seq !== readSeq || signal.aborted) return
+    if (!readable(text)) throw new Error('书源未返回有效正文，请重试或返回目录换源。')
     html.value = text
     activeKey.value=key
     shelf.remember(key,offset)
@@ -994,7 +1004,7 @@ async function read(chapter: Chapter, resume=false) {
     window.scrollTo(0,rprefs.pages?0:offset*(document.documentElement.scrollHeight-innerHeight))
     const box=pageBox.value
     if(box && rprefs.pages)box.scrollLeft=offset*(box.scrollWidth-box.clientWidth)
-    saveProgress(b.url, { sourceId:src.sourceId, srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name })
+    saveProgress(b.url, { sourceId:src.sourceId, srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name, chapterUrl: chapter.url })
     prefetchNext(chapter)
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== readSeq) return
@@ -1010,18 +1020,18 @@ function prefetchNext(chapter: Chapter) {
   if (!src) return
   const index = chapters.value.findIndex((item) => item.url === chapter.url)
   const next = index >= 0 ? chapters.value[index + 1] : undefined
-  if (!next || next.url === chapter.url || saved.value.some(x=>x.key===posKey(next.url))) return
-  prefetchScope.prepare(next.url, (signal) => content(src, next.url, { signal }))
+  if (!next || next.url === chapter.url || chapterUrls(next).some(url => saved.value.some(x => x.key === posKey(url)))) return
+  prefetchScope.prepare(next.url, (signal) => chapterContent(src, next, { signal }))
 }
 
-/** 目录页的「继续阅读」：按阅读记录里的章节名找回那一章 */
+/** 目录页的「继续阅读」：优先匹配章节地址，旧记录仅在标题唯一时恢复 */
 const recentChapter = computed(() => {
   const b = book.value
   if (!b) return null
   const legacy=progressAll.value[b.url]
   const rec = progressAll.value[posKey(b.url)] ?? (legacy && (legacy.sourceId==null?legacy.srcIndex===srcIndex.value:legacy.sourceId===curSource.value?.sourceId) ? legacy : null)
   if (!rec) return null
-  return chapters.value.find((c) => c.name === rec.chapter) || null
+  return findChapter(chapters.value, rec.chapter, rec.chapterUrl)
 })
 
 function readFirst() {
@@ -1550,7 +1560,10 @@ onMounted(() => {
     <div v-if="loadingChapter" class="flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载正文…
     </div>
-    <div v-else-if="err" class="card empty">{{ err }}</div>
+    <div v-else-if="err" class="card empty" role="alert">
+      <p>{{ err }}</p>
+      <button v-if="curChapter" class="btn mt-3" @click="read(curChapter, true, true)">重试本章</button>
+    </div>
 
     <!-- 正文来自源站，已经过白名单过滤。整页底色已跟着 data-bg 走，这里不再套卡片 -->
     <div v-else class="breader" :data-bg="rprefs.bg">
@@ -1562,7 +1575,7 @@ onMounted(() => {
     </div>
 
     <div v-if="html&&rprefs.pages" class="flex gap-4 justify-center"><button class="chip" @click="turnPage(-1)">上一页</button><button class="chip" @click="turnPage(1)">下一页</button></div>
-    <div v-if="html" class="mt-6 flex justify-center">
+    <div v-if="html || (err && !loadingChapter)" class="mt-6 flex justify-center">
       <div class="b-bar-end">
         <button class="b-nav" :disabled="chIndex <= 0" @click="stepChapter(-1)">
           <ChevronLeft class="size-4" />上一章

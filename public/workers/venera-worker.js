@@ -1278,7 +1278,7 @@ async function handleMessage(msg, callSignal) {
           // 真正的 token 在服务端代理转发时替换进去。
           if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
           if (inst.init) await inst.init()
-          loaded.push({ key: inst.key, name: inst.name || s.name, version: inst.version || '' })
+          loaded.push({ configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '' })
         } catch (err) {
           failed.push({ key: s.key, error: String(err?.message ?? err) })
         }

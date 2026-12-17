@@ -32,6 +32,8 @@ export interface PlaySource {
 }
 
 export interface VideoDetail extends VideoItem {
+  actors: string | null
+  language: string | null
   content: string | null
   /** 第一个源，兼容旧调用 */
   episodes: Episode[]
@@ -229,6 +231,8 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
       remarks: str(v.vod_remarks),
       year: str(v.vod_year),
       category: str(v.vod_class),
+      actors: str(v.vod_actor)?.slice(0, 240) || null,
+      language: str(v.vod_lang)?.slice(0, 50) || null,
       content: plain(v.vod_content),
       episodes: best.episodes,
       sources,

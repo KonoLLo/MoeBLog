@@ -13,6 +13,8 @@ export interface Episode {
 }
 
 export interface VideoDetail {
+  actors?: string | null
+  language?: string | null
   line?: number
   name: string
   vodId: string

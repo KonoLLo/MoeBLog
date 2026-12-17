@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { measure, within } from '@/lib/mediaRuntime'
+import { sameEdition, editionLabel } from '@/lib/videoEdition'
 import { episodeLabel, orderedEpisodes, matchEpisode, probeStream, rank, rememberQuality } from '@/lib/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
 import { api, del } from '@/lib/api'
@@ -325,6 +326,11 @@ async function search() {
 }
 
 /** 已经拿到详情的全部源。播放源列表由它派生，所以后台补回来会自动上榜 */
+let chosenEdition: VideoDetail | null = null
+function compatible(target: VideoDetail) {
+  const current = detail.value
+  return !!current && sameEdition(current, target) && (!chosenEdition || sameEdition(chosenEdition, target))
+}
 let probed: { detail: VideoDetail; latency: number }[] = []
 
 /** 当前源之外的都算备用，按耗时排序 */
@@ -337,7 +343,7 @@ async function checkSpeed() {
   const signal = speedScope.next()
   measuring.value = true
   speedNote.value = ''
-  const candidates = [detail.value, ...alternatives.value.map(a=>a.detail)]
+  const candidates = [detail.value, ...alternatives.value.map(a=>a.detail).filter(compatible)]
     .filter((d): d is VideoDetail => !!d).slice(0, 2)
   const results = await Promise.all(candidates.map(async d=>{
     const ep = d.episodes[curEp.value ? matchEpisode(d.episodes,curEp.value.name) : 0]
@@ -417,6 +423,7 @@ async function openDetail(
   sideTab.value = 'eps'
   picking.value = true
   probing.value = true
+  chosenEdition = null
   probed = []
   destroy()
 
@@ -439,7 +446,7 @@ async function openDetail(
       if (!items.length) return
       probed.push(...items)
       const item = items[0]
-      if (!detail.value || (epIndex.value === -1 && score(item)<score({detail:detail.value,latency:latency.value}))) {
+      if (!detail.value || (epIndex.value === -1 && !chosenEdition && compatible(item.detail) && score(item)<score({detail:detail.value,latency:latency.value}))) {
         detail.value = item.detail
         latency.value = item.latency
         picking.value = false
@@ -462,21 +469,37 @@ async function openDetail(
 }
 
 /** 手动换源：切过去，原来那个自动退回备用列表；正在看的那集能对上就接着播 */
-function switchSource(i: number) {
+async function switchSource(i: number, automatic = false) {
   const alt = alternatives.value[i]
-  if (!alt || !detail.value) return
+  const current = detail.value
+  if (!alt || !current) return
+  const same = compatible(alt.detail)
+  if (!same) {
+    if (automatic) return
+    const ok = await confirmDialog({
+      title: '可能是不同版本',
+      text: '切换至《' + alt.detail.name + '》' + editionLabel(alt.detail) + '？切换后需要重新选集，不会带入当前进度。',
+      okText: '切换版本',
+    })
+    if (!ok || detail.value !== current || stage.value !== 'play') return
+  }
+  chosenEdition = same ? chosenEdition ?? current : alt.detail
   pendingFailure.value = ''
   const at = currentTime()
-  const keep = curEp.value ? matchEpisode(alt.detail.episodes, curEp.value.name) : -1
+  const keep = same && curEp.value ? matchEpisode(alt.detail.episodes, curEp.value.name) : -1
+  const hadEpisode = !!curEp.value
+  destroy()
   detail.value = alt.detail
   latency.value = alt.latency
   syncAlternatives()
-  destroy()
   if (keep < 0) {
     epIndex.value = -1
-    return toast('新源没有你正在看的这一集，重新选一集', 'info')
+    mode.value = ''
+    sideTab.value = 'eps'
+    if (same && hadEpisode) toast('新源没有你正在看的这一集，请重新选集', 'info')
+    return
   }
-  play(keep, at, true)
+  void play(keep, at, true)
 }
 
 /**
@@ -484,7 +507,7 @@ function switchSource(i: number) {
  * 而不是把播放器留在黑屏上只弹一句错误。
  */
 function giveUp(reason: string) {
-  const next = alternatives.value.findIndex((a) => !isTried(a.detail.siteId,a.detail.line) && (!curEp.value || matchEpisode(a.detail.episodes,curEp.value.name)>=0))
+  const next = alternatives.value.findIndex((a) => compatible(a.detail) && !isTried(a.detail.siteId,a.detail.line) && (!curEp.value || matchEpisode(a.detail.episodes,curEp.value.name)>=0))
 
   // 当前线路失败时，其他采集站的详情可能尚未返回。
   if (next === -1 && probing.value) {
@@ -494,13 +517,18 @@ function giveUp(reason: string) {
   pendingFailure.value = ''
   if (next === -1) {
     destroy()
+    if (alternatives.value.some(a => !compatible(a.detail))) {
+      sideTab.value = 'src'
+      altsOpen.value = true
+      return toast('同版本线路不可用，可手动选择其他版本', 'info')
+    }
     toast('这些源都放不了这一集（' + reason + '），换一集或回列表挑别的片子', 'err')
     return
   }
 
   toast('这个源放不了，正在换源…', 'info')
   /** 保住 epIndex：switchSource 会带着当前集和进度在新源上重开 */
-  switchSource(next)
+  void switchSource(next, true)
 }
 
 /** 站名匹配时去掉 emoji 和分隔符：采集站名常带前缀，旧记录里可能没带 */
@@ -524,7 +552,7 @@ async function resume(it: ProgressItem) {
 
   if (epIndex.value >= 0) return
   const match = [detail.value, ...alternatives.value.map(x=>x.detail)].find(
-    d => matchEpisode(d.episodes, it.episode) >= 0,
+    d => compatible(d) && matchEpisode(d.episodes, it.episode) >= 0,
   )
   if (match && match !== detail.value) {
     latency.value = alternatives.value.find(x=>x.detail===match)?.latency ?? 0
@@ -779,10 +807,10 @@ onBeforeUnmount(() => {
       >
         <MediaCard
           v-for="v in results"
-          :key="v.name"
+          :key="JSON.stringify([v.name,v.year])"
           :title="v.name"
           :cover="v.pic ?? ''"
-          :sub="v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? ''"
+          :sub="(v.year ? v.year + ' · ' : '') + (v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? '')"
           :tag="v.sources.length > 1 ? `${v.sources.length} 源` : ''"
           @click="openDetail(v.sources, 'search')"
         />
@@ -851,6 +879,7 @@ onBeforeUnmount(() => {
       <button class="btn btn-ghost btn-sm" @click="backFromPlay"><ArrowLeft class="size-4" />返回</button>
       <h1 class="v-title">{{ detail?.name || '加载中…' }}</h1>
       <span v-if="detail" class="chip">{{ detail.siteName }} · {{ detail.srcName }}</span>
+      <span v-if="detail" class="text-sm text-dim">{{ editionLabel(detail) }}</span>
       <span v-if="curEp" class="chip">{{ curEp.name }}</span>
       <button class="btn btn-ghost btn-sm ml-auto" @click="cinema = !cinema">
         <Tv class="size-4" />{{ cinema ? '退出影院' : '影院模式' }}
@@ -1042,12 +1071,15 @@ onBeforeUnmount(() => {
               <div v-if="altsOpen" v-oscroll class="v-alts">
                 <button
                   v-for="(alt, i) in alternatives"
-                  :key="i"
+                  :key="JSON.stringify([alt.detail.siteId, alt.detail.vodId, alt.detail.line])"
                   class="src"
                   @click="switchSource(i)"
                 >
-                  <span class="src-name">{{ alt.detail.siteName }} · {{ alt.detail.srcName }}</span>
-                  <span class="src-state">备用 · 点击切换</span>
+                  <span class="src-name">
+                    {{ alt.detail.siteName }} · {{ alt.detail.srcName }}
+                    <small class="block whitespace-normal">{{ alt.detail.name }} · {{ editionLabel(alt.detail) }}</small>
+                  </span>
+                  <span class="src-state">{{ compatible(alt.detail) ? '同版本' : '手选版本' }}</span>
                   <span class="src-ms">详情 {{ alt.latency }} ms</span>
                 </button>
               </div>

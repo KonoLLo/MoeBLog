@@ -18,6 +18,7 @@ export interface LoginResult {
 }
 
 export interface LoadedSource {
+  configuredKey?: string
   key: string
   name: string
   version: string

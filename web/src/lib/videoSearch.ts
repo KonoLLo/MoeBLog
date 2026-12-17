@@ -1,3 +1,4 @@
+import { titleKey } from './videoEdition'
 import { api } from '@/lib/api'
 import { isAbortError } from '@/lib/abort'
 
@@ -29,23 +30,12 @@ export interface GroupedVideo {
  */
 const BATCH = 6
 
-/**
- * 片名标准化，让不同采集站的同一个片子能对上。
- * 去掉空格、标点，以及「国语版」「高清」「更新至xx集」这类各站写法不一的后缀。
- */
-function normalizeName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[\s\-_·・:：,，.。!！?？'"“”‘’()（）【】[\]「」《》]/g, '')
-    .replace(/(国语版?|粤语版?|日语版?|中文字幕|中字|高清版?|蓝光|超清|全集|完结|更新至.+?集)/g, '')
-}
-
 /** 同名结果合并成一条，源多的排前面（能播的概率更高） */
 export function groupResults(items: RawVideoItem[]): GroupedVideo[] {
   const map = new Map<string, GroupedVideo>()
 
   for (const it of items) {
-    const title = normalizeName(it.name)
+    const title = titleKey(it.name)
     const key = title && JSON.stringify([title, it.year || ''])
     if (!key) continue
 

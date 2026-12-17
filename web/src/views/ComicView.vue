@@ -707,13 +707,18 @@ async function boot() {
       err.value = '还没有添加漫画源。在后台「漫画源」里导入 Venera 的 .js 书源文件。'
       return
     }
-    for(const row of rows) sourceIds.set(row.source_key,row.id)
+    const ids = new Map(rows.map(row => [row.source_key, row.id]))
     const res = await loadSources(
       rows.map((s) => ({ key: s.source_key, script: s.script, hasToken: !!s.has_token })),
       signal,
     )
     if (signal.aborted) return
     sources.value = res.loaded || []
+    sourceIds.clear()
+    for (const source of sources.value) {
+      const id = ids.get(source.configuredKey ?? source.key)
+      if (id != null) sourceIds.set(source.key, id)
+    }
     if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
     /**
      * 封面管线要逐个源问，问不出来的按直连处理。
