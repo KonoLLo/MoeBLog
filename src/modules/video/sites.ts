@@ -177,16 +177,37 @@ function episodesFromContent(content: string | null): Episode[] {
   return hits.map((url, i) => ({ name: `第 ${i + 1} 集`, url }))
 }
 
-/** 拉采集站最新列表（不带关键词）。用于首页分区和按站点浏览。 */
-export async function latestSite(site: SiteRow, page = 1): Promise<VideoItem[]> {
+/** 分类编号仅在所属采集站内有效。 */
+export async function siteCategories(site: SiteRow) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), Math.min(4500, site.timeout_ms || 4500))
+  try {
+    const data = await fetchJson(site, { ac: 'list', format: 'json' }, ctrl.signal)
+    const types = new Map<string, string>()
+    for (const row of Array.isArray(data?.class) ? data.class : []) {
+      const name = str(row?.type_name)
+      const id = str(row?.type_id)
+      if (name && name.length <= 40 && id && /^[1-9]\d{0,8}$/.test(id) && !types.has(name)) types.set(name, id)
+      if (types.size >= 150) break
+    }
+    return Array.from(types, ([name, id]) => ({ site: site.id, name, id }))
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function latestSite(site: SiteRow, page = 1, typeId?: string): Promise<VideoItem[]> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 6000)
 
   try {
-    const data = await fetchJson(site, { ac: 'videolist', pg: String(page), format: 'json' }, ctrl.signal)
+    const data = await fetchJson(site, {
+      ac: 'videolist', pg: String(page), format: 'json', ...(typeId ? { t: typeId } : {}),
+    }, ctrl.signal)
     const list = Array.isArray(data?.list) ? data.list : []
 
-    return list.slice(0, 40).map((v: any) => ({
+    return list.filter((v: any) => !typeId || !v?.type_id || String(v.type_id) === typeId
+      || String(v.type_id_1) === typeId).slice(0, 40).map((v: any) => ({
       siteId: site.id,
       siteName: site.name,
       vodId: String(v?.vod_id ?? ''),
@@ -194,7 +215,7 @@ export async function latestSite(site: SiteRow, page = 1): Promise<VideoItem[]> 
       pic: str(v?.vod_pic),
       remarks: str(v?.vod_remarks),
       year: str(v?.vod_year),
-      category: str(v?.vod_class),
+      category: str(v?.type_name) || str(v?.vod_class),
     }))
   } finally {
     clearTimeout(timer)

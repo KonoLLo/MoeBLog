@@ -101,6 +101,39 @@ const BROWSE_SORTS = [
   { value: 'name', label: '按片名' },
 ]
 const browseYear = ref('')
+const browseCategory = ref('')
+const categoryRows = ref<{ site: number; name: string }[]>([])
+const catalogLoading = ref(false)
+const catalogNames = computed(() => [...new Set(categoryRows.value
+  .filter(row => browseSite.value === 'all' || row.site === browseSite.value)
+  .map(row => row.name))])
+function pageTags(item: VideoItem) {
+  return (item.category || '').split(/[,，、/|]+/).map(s => s.trim()).filter(Boolean)
+}
+const commonCategories = ['电影', '电影片', '电视剧', '连续剧', '国产剧', '动漫', '动漫片', '综艺', '综艺片', '短剧', '纪录片', '动作片', '喜剧片', '爱情片', '科幻片']
+const categoryNames = computed(() => {
+  const names = new Set(catalogNames.value.length ? catalogNames.value : browseItems.value.flatMap(pageTags))
+  const popular = commonCategories.filter(name => names.delete(name))
+  return [...popular, ...names]
+})
+async function loadCategories() {
+  if (catalogLoading.value || categoryRows.value.length) return
+  catalogLoading.value = true
+  try {
+    const data = await api<{ categories: { site: number; name: string }[] }>('/api/video/categories', { signal: mountSignal })
+    categoryRows.value = data.categories || []
+  } catch {
+    // 目录不可用时仍能按本页标签筛选。
+  } finally {
+    catalogLoading.value = false
+  }
+}
+function pickCategory(name: string) {
+  if (browseCategory.value === name && !browseErr.value) return
+  browseCategory.value = name
+  browseYear.value = ''
+  if (catalogNames.value.length) openBrowse(browseSite.value, 1)
+}
 const browseYears = computed(() => {
   const ys = new Set<string>()
   for (const it of browseItems.value) {
@@ -118,10 +151,14 @@ const browseYearOptions = computed(() => [
 ])
 const filteredBrowseItems = computed(() => {
   let list = browseItems.value
+  if (browseCategory.value && !catalogNames.value.length) {
+    list = list.filter(it => pageTags(it).includes(browseCategory.value))
+  }
   if (browseYear.value) list = list.filter((it) => (it.year || '').includes(browseYear.value))
   return browseSort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh')) : list
 })
 const browseEmpty = computed(() => {
+  if (browseCategory.value && !browseItems.value.length) return '该分类本页暂无内容，请切换分类或返回上一页'
   if (!browseItems.value.length) return '这个站点暂时没有可浏览的内容'
   if (!filteredBrowseItems.value.length) return '当前筛选下没有内容'
   return ''
@@ -247,6 +284,7 @@ async function openBrowse(site: 'all' | number = 'all', page = 1) {
   if (page === 1) browseItems.value = []
   try {
     const qs = 'page=' + page + (site === 'all' ? '' : '&site=' + site)
+      + (browseCategory.value && catalogNames.value.length ? '&category=' + encodeURIComponent(browseCategory.value) : '')
     const r = await api<{ items: VideoItem[]; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
     if (seq !== browseSeq || signal.aborted) return
     browseItems.value = r.items || []
@@ -260,15 +298,18 @@ async function openBrowse(site: 'all' | number = 'all', page = 1) {
   } finally {
     if (seq === browseSeq && !signal.aborted) browseLoading.value = false
   }
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  if (seq === browseSeq && !signal.aborted) window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 function gotoBrowsePage(page: number) {
+  if (!catalogNames.value.length) browseCategory.value = ''
   openBrowse(browseSite.value, page)
 }
 
 /** 切站点时把筛选归位，避免带着上一站的年份看空列表 */
 function pickBrowseSite(site: 'all' | number) {
+  browseCategory.value = ''
+  void loadCategories()
   browseSort.value = 'default'
   browseYear.value = ''
   openBrowse(site, 1)
@@ -277,6 +318,7 @@ function pickBrowseSite(site: 'all' | number) {
 function clearBrowseFilters() {
   browseSort.value = 'default'
   browseYear.value = ''
+  if (browseCategory.value) pickCategory('')
 }
 
 let searchSeq = 0
@@ -859,6 +901,21 @@ onBeforeUnmount(() => {
         >
           {{ s.name }}
         </button>
+        <div class="flex w-full flex-wrap items-center gap-2" role="group" aria-label="视频分类">
+          <span class="text-[12.5px] text-faint">{{ !catalogLoading && !catalogNames.length ? '本页分类' : '分类' }}</span>
+          <button type="button" class="chip" :class="{ on: !browseCategory }"
+            :aria-pressed="!browseCategory" @click="pickCategory('')">全部分类</button>
+          <span v-if="catalogLoading" class="text-[12.5px] text-faint" role="status">加载分类中…</span>
+          <template v-else>
+            <button v-for="name in categoryNames.slice(0, 8)" :key="name" type="button"
+              class="chip" :class="{ on: browseCategory === name }" :aria-pressed="browseCategory === name"
+              @click="pickCategory(name)">{{ name }}</button>
+            <SelectMenu v-if="categoryNames.length > 8"
+              :model-value="categoryNames.slice(8).includes(browseCategory) ? browseCategory : ''"
+              :options="[{ value: '', label: '更多分类' }, ...categoryNames.slice(8).map(name => ({ value: name, label: name }))]"
+              @update:model-value="value => pickCategory(String(value))" />
+          </template>
+        </div>
       </template>
 
       <template #filters>
@@ -866,7 +923,7 @@ onBeforeUnmount(() => {
         <SelectMenu v-if="browseYearOptions.length > 1" v-model="browseYear" :options="browseYearOptions" />
         <span class="text-[12.5px] text-faint">{{ filteredBrowseItems.length }} 部</span>
         <button
-          v-if="browseSort !== 'default' || browseYear"
+          v-if="browseSort !== 'default' || browseYear || browseCategory"
           class="btn btn-ghost btn-sm"
           @click="clearBrowseFilters"
         >
@@ -880,14 +937,14 @@ onBeforeUnmount(() => {
           :key="it.siteId + '-' + it.vodId"
           :title="it.name"
           :cover="it.pic"
-          :sub="it.remarks || it.year || ''"
+          :sub="[it.category, it.remarks || it.year].filter(Boolean).join(' · ')"
           :tag="it.siteName"
           @click="openDetail([{ siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }], 'browse')"
         />
       </MediaGrid>
 
       <PageNav
-        v-if="!browseLoading && browseItems.length"
+        v-if="!browseLoading && (browseItems.length || browsePage > 1)"
         :page="browsePage"
         :pages="0"
         :has-next="browseHasNext"

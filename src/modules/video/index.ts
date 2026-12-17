@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
-import { detailSite, latestSite, resolvePlayUrl, searchSite, type SiteRow, type VideoItem } from './sites'
+import { detailSite, latestSite, resolvePlayUrl, searchSite, siteCategories, type SiteRow, type VideoItem } from './sites'
 import { makeStreamKey } from './proxy'
 import { adminRoutes } from './admin'
 import { cacheJson, cached } from '../../lib/cache'
@@ -292,6 +292,25 @@ video.get('/resolve', async (c) => {
   }
 })
 
+// 分类目录单独加载，不阻塞首屏。整份目录共用一个边缘缓存，不逐站写 KV。
+function catalog(ctx: { waitUntil(p: Promise<unknown>): void }, sites: SiteRow[]) {
+  return cacheJson(ctx, 'video-types:' + sites.map(s => s.id).join(','), 3600, async () => {
+    const rows: Awaited<ReturnType<typeof siteCategories>> = []
+    for (let i = 0; i < sites.length; i += 6) {
+      const batch = await Promise.allSettled(sites.slice(i, i + 6).map(siteCategories))
+      for (const result of batch) if (result.status === 'fulfilled') rows.push(...result.value)
+    }
+    return rows
+  }, { shouldCache: rows => rows.length > 0 })
+}
+
+video.get('/categories', async c => {
+  const sites = (await loadPublicSites(c.env)).slice(0, SITE_LIMIT)
+  const rows = await catalog(c.executionCtx, sites)
+  if (rows.length) c.header('Cache-Control', 'public, max-age=300')
+  return c.json({ categories: rows.map(({ site, name }) => ({ site, name })) })
+})
+
 /**
  * 按站点浏览：没有关键词，直接翻采集站的最新列表。
  * 不传 site 就聚合全部站的第 page 页，首页「查看更多」和「浏览全部」共用。
@@ -299,21 +318,31 @@ video.get('/resolve', async (c) => {
 video.get('/browse', async (c) => {
   const page = Math.min(50, Math.max(1, Math.trunc(Number(c.req.query('page')) || 1)))
   const siteId = Math.trunc(Number(c.req.query('site')) || 0)
+  const category = (c.req.query('category') || '').trim()
+  if (category.length > 40) return c.json({ error: '分类名称过长' }, 400)
 
   const payload = await cacheJson(
     c.executionCtx,
-    `video-browse:${siteId || 'all'}:${page}`,
+    `video-browse-v2:${siteId || 'all'}:${page}:${category}`,
     600,
     async () => {
       const all = await loadPublicSites(c.env)
-      const sites = siteId ? all.filter((s) => s.id === siteId) : all.slice(0, SITE_LIMIT)
+      const pool = all.slice(0, SITE_LIMIT)
+      const types = new Map<number, string>()
+      if (category) {
+        for (const row of await catalog(c.executionCtx, pool)) {
+          if (row.name === category) types.set(row.site, row.id)
+        }
+      }
+      const sites = (siteId ? all.filter(s => s.id === siteId) : pool)
+        .filter(s => !category || types.has(s.id))
       if (!sites.length) return { items: [] as VideoItem[], page, hasNext: false }
 
       const items: VideoItem[] = []
       let got = 0
       for (let i = 0; i < sites.length; i += 6) {
         const settled = await Promise.allSettled(
-          sites.slice(i, i + 6).map((s) => latestSite(s, page)),
+          sites.slice(i, i + 6).map((s) => latestSite(s, page, types.get(s.id))),
         )
         for (const r of settled) {
           if (r.status !== 'fulfilled') continue
