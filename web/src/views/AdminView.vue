@@ -63,6 +63,7 @@ const MENU: MenuGroup[] = [
   {
     group: '内容源',
     items: [
+      { id: 'health', label: '源诊断', icon: Activity },
       { id: 'vsites', label: '视频源', icon: Film },
       { id: 'csrc', label: '漫画源', icon: Server },
       { id: 'bsrc', label: '小说源', icon: BookOpen },
@@ -91,6 +92,7 @@ const PANELS: Record<string, any> = {
   posts: PostsPanel,
   write: WritePanel,
   cmt: CommentsPanel,
+  health: defineAsyncComponent(()=>import('@/components/admin/SourceHealthPanel.vue')),
   vsites: VideoSitesPanel,
   drive: DrivePanel,
   img: ImagesPanel,
