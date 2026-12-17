@@ -172,12 +172,7 @@ async function check(row: Row) {
         手动检查一个已启用的源，依次测试搜索结果的第一项和目录。只在本标签页保存最近 80 条阶段记录。
       </p>
       <div class="flex flex-wrap gap-2">
-        <select
-          class="input !w-auto"
-          v-model="kind"
-          :disabled="busy"
-          @change="resetSelection"
-        >
+        <select class="input !w-auto" v-model="kind" :disabled="busy" @change="resetSelection">
           <option>视频</option>
           <option>小说</option>
           <option>漫画</option>
@@ -189,13 +184,7 @@ async function check(row: Row) {
             kind === '视频' ? '首段直测' : kind === '漫画' ? '图片列表' : '首章正文'
           }}</label
         >
-        <button
-          v-if="busy"
-          class="btn btn-ghost"
-          @click="cancelCheck"
-        >
-          取消
-        </button>
+        <button v-if="busy" class="btn btn-ghost" @click="cancelCheck">取消</button>
       </div>
       <p role="status" class="my-3 text-sm">{{ note }}</p>
       <div class="flex flex-wrap gap-2">
