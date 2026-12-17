@@ -2,7 +2,8 @@
 import { measure, firstValid, within } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
+import { offline,useShelf,type SavedText } from '@/lib/readerLocal'
+import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Compass, Loader2, Minus, Plus, Search, Settings2, Trash2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -11,7 +12,7 @@ import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
 import { cached, TTL } from '@/lib/sessionCache'
 import {
   bookInfo as loadBookInfo,
-  content,
+  content,sanitize,
   explore as exploreCategory,
   parseExploreUrl,
   search as searchBooks,
@@ -41,6 +42,7 @@ interface SourceRow {
   rule_json: string
 }
 interface ProgressItem {
+  sourceId?:number
   srcIndex: number
   bookUrl: string
   title: string
@@ -155,7 +157,10 @@ const recentEntries = computed(() =>
 
 function openRecent(index: number) {
   const r = recent.value[index]
-  if (r) openBook(r.srcIndex, r.bookUrl, r.title)
+  if (!r)return
+  const idx=r.sourceId==null?r.srcIndex:sources.value.findIndex(s=>s.sourceId===r.sourceId)
+  if(!sources.value[idx])return toast('书源不可用','err')
+  openBook(idx,r.bookUrl,r.title)
 }
 
 const R_SIZES = [14, 16, 17, 19, 22]
@@ -167,7 +172,52 @@ const R_BGS: { id: string; color: string; name: string }[] = [
   { id: 'night', color: '#1a1c20', name: '夜间' },
 ]
 
-const DEFAULT_PREFS = { size: 17, lh: 1.9, bg: 'paper' }
+const DEFAULT_PREFS = { pages:false,serif:false,spacing:1.2,size: 17, lh: 1.9, bg: 'paper' }
+const shelf=useShelf('book')
+const saved=ref<SavedText[]>([])
+const savedOpen=ref<SavedText>()
+const sourceKey=computed(()=>String(curSource.value?.sourceId??''))
+const posKey=(url:string)=>JSON.stringify([sourceKey.value,url])
+const activeKey=ref('')
+const pageBox=ref<HTMLElement>()
+let scrollTimer:number|undefined
+function openSaved(i:number){
+  const entry=shelf.items.value[i]
+  const idx=sources.value.findIndex(s=>String(s.sourceId)===entry.source)
+  if(idx<0)return toast('书源不可用','err')
+  void openBook(idx,entry.id,entry.title)
+}
+async function texts(action:'list'|'save'|'remove'|'clear',item?:SavedText) {
+  try {
+    if(action==='clear' && !await confirmDialog({title:'清除本地正文',text:'删除所有已保存的章节？',okText:'清除',danger:true}))return
+    if(action==='save'){
+      if(!html.value||!activeKey.value)return
+      item={key:activeKey.value,title:book.value?.name+' · '+curChapter.value?.name,html:html.value,at:Date.now()}
+      if(html.value.length>500000 || (saved.value.length>=40&&!saved.value.some(x=>x.key===item?.key)))return toast('单章过大或已达 40 章，请先清理','err')
+    }
+    saved.value=await offline(action,item)
+    if(action==='save')toast('已保存到此浏览器','ok')
+  }catch{if(action!=='list')toast('本地存储不可用','err')}
+}
+function recordPosition() {
+  if(!activeKey.value||stage.value!=='reader'||!html.value)return
+  const el=pageBox.value
+  const pct=rprefs.pages && el ? el.scrollLeft/Math.max(1,el.scrollWidth-el.clientWidth)
+    : scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight)
+  shelf.remember(activeKey.value,Math.min(1,Math.max(0,pct)))
+}
+function queuePosition(){
+  clearTimeout(scrollTimer)
+  scrollTimer=window.setTimeout(recordPosition,180)
+}
+function turnPage(dir:number){
+  const el=pageBox.value
+  if(!el)return
+  if(dir>0?el.scrollLeft+el.clientWidth>=el.scrollWidth-2:el.scrollLeft<=1)stepChapter(dir)
+  else el.scrollBy({left:dir*el.clientWidth,behavior:'smooth'})
+}
+onMounted(()=>{ void texts('list'); window.addEventListener('pagehide',recordPosition) })
+onBeforeUnmount(()=>{clearTimeout(scrollTimer);recordPosition();window.removeEventListener('pagehide',recordPosition)})
 const rprefs = reactive({ ...DEFAULT_PREFS })
 
 /** 整页底色（含滚动条轨道）跟着所选背景走，否则会露出 reader.css 的默认深色 */
@@ -239,6 +289,8 @@ function loadRecent() {
 
 async function clearRecent() {
   if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
+  shelf.clearPositions()
+  progressAll.value={}
   localStorage.removeItem(PROG_KEY)
   recent.value = []
   toast('已清除', 'ok')
@@ -781,10 +833,34 @@ const searchSourceIdxs = computed(() => {
   return [...seen]
 })
 
+function workKey(b:BookItem) {
+  return JSON.stringify([b.name.trim(),b.author?.trim()||''])
+}
+const grouped=ref(true)
+const otherBooks=computed(()=>{
+  const b=results.value.find(x=>x.url===book.value?.url && x.srcIndex===srcIndex.value)
+  return b?results.value.filter(x=>x.srcIndex!==b.srcIndex&&workKey(b)===workKey(x)):[]
+})
+async function changeBook(b:BookItem & {srcIndex:number}) {
+  const previous=recentChapter.value?.name
+  const origin=fromStage.value
+  const seq=detailSeq+1
+  await openBook(b.srcIndex,b.url,b.name)
+  if(seq!==detailSeq)return
+  fromStage.value=origin
+  if(previous){
+    const chapter=chapters.value.find(c=>c.name.trim()===previous.trim())
+    if(chapter)await read(chapter)
+    else toast('未找到同名章节，请手动选择')
+  }
+}
 const resultItems = computed(() => {
   let list: (BookItem & { srcIndex: number })[] = results.value
   if (resultSrcFilter.value !== -1) {
     list = list.filter((b) => b.srcIndex === resultSrcFilter.value)
+  } else if(grouped.value) {
+    const seen=new Set<string>()
+    list=list.filter(b=>{const k=workKey(b);if(!b.author)return true;if(seen.has(k))return false;seen.add(k);return true})
   }
   return resultSort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh')) : list
 })
@@ -883,7 +959,9 @@ async function openBook(idx: number, bookUrl: string, title: string) {
 
 let readSeq = 0
 
-async function read(chapter: Chapter) {
+async function read(chapter: Chapter, resume=false) {
+  recordPosition()
+  activeKey.value=''
   const src = curSource.value
   const b = book.value
   if (!src || !b) return
@@ -895,10 +973,21 @@ async function read(chapter: Chapter) {
   err.value = ''
   curChapter.value = chapter
   try {
-    const text = await prefetchScope.take(chapter.url, signal, (active) => content(src, chapter.url, { signal: active }))
+    const key=posKey(chapter.url)
+    const offset=resume?shelf.positions.value[key]||0:0
+    const cachedText=saved.value.find(x=>x.key===key)
+    const text = cachedText?sanitize(cachedText.html):await prefetchScope.take(chapter.url, signal, (active) => content(src, chapter.url, { signal: active }))
     if (seq !== readSeq || signal.aborted) return
     html.value = text
-    saveProgress(b.url, { srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name })
+    activeKey.value=key
+    shelf.remember(key,offset)
+    loadingChapter.value=false
+    await nextTick()
+    if(seq!==readSeq || signal.aborted)return
+    window.scrollTo(0,rprefs.pages?0:offset*(document.documentElement.scrollHeight-innerHeight))
+    const box=pageBox.value
+    if(box && rprefs.pages)box.scrollLeft=offset*(box.scrollWidth-box.clientWidth)
+    saveProgress(b.url, { sourceId:src.sourceId, srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name })
     prefetchNext(chapter)
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== readSeq) return
@@ -932,7 +1021,7 @@ function readFirst() {
 }
 
 function resumeBook() {
-  if (recentChapter.value) read(recentChapter.value)
+  if (recentChapter.value) read(recentChapter.value,true)
   else readFirst()
 }
 
@@ -995,6 +1084,8 @@ function readingSeqReset() {
 
 /** 阅读器返回目录：中止在途正文与预取 */
 function backToDetail() {
+  recordPosition()
+  activeKey.value=''
   readerScope.abort()
   prefetchScope.abort()
   readingSeqReset()
@@ -1015,6 +1106,7 @@ let lastY = 0
 
 /** 向下滚时把悬浮工具栏弱化，入口还在，不至于彻底找不到 */
 function onScroll() {
+  if(stage.value==='reader'&&!rprefs.pages)queuePosition()
   if (stage.value !== 'reader') return
   const y = scrollY
   showTop.value = y > 600
@@ -1083,6 +1175,19 @@ onMounted(() => {
       </template>
     </BrowseHero>
 
+    <RecentList title="我的书架" :items="shelf.items.value" @select="openSaved" />
+    <details v-if="saved.length" class="card p-4">
+      <summary class="cursor-pointer">已保存正文 · {{saved.length}} / 40</summary>
+      <div v-for="x in saved" :key="x.key" class="flex gap-2 justify-between py-2">
+        <button class="truncate" @click="savedOpen=x">{{x.title}}</button>
+        <button class="chip" @click="texts('remove',x)">删除</button>
+      </div>
+      <button class="chip" @click="texts('clear')">清空本地正文</button>
+      <Teleport to="body"><section v-if="savedOpen" class="fixed inset-0 z-[9999] overflow-auto bg-surface p-6">
+        <button class="btn sticky top-0" @click="savedOpen=undefined">返回书架</button>
+        <article class="prose mx-auto" v-html="sanitize(savedOpen.html)"></article>
+      </section></Teleport>
+    </details>
     <RecentList v-if="recent.length" title="继续阅读" :items="recentEntries" @select="openRecent">
       <template #action>
         <button class="btn btn-ghost btn-sm text-err" @click="clearRecent">
@@ -1147,6 +1252,7 @@ onMounted(() => {
       </template>
 
       <template #filters>
+        <button class="chip" :class="{on:grouped}" @click="grouped=!grouped">合并同名同作者</button>
         <SelectMenu v-model="resultSort" :options="SORT_OPTIONS" />
         <button class="btn btn-ghost btn-sm" @click="clearResults">清除筛选</button>
       </template>
@@ -1192,7 +1298,7 @@ onMounted(() => {
           :class="{ on: curCat === c.name }"
           @click="loadCategory(c)"
         >
-          {{ c.name }}
+          {{ shelf.positions.value[posKey(c.url)]!=null ? "✓ " : "" }}{{ c.name }}
         </button>
       </template>
 
@@ -1304,6 +1410,8 @@ onMounted(() => {
             <template v-if="info?.wordCount"> · {{ info.wordCount }}</template>
           </p>
           <div v-if="chapters.length" class="mt-4 flex flex-wrap gap-2">
+            <button class="chip" v-for="b in otherBooks" :key="b.srcIndex+'-'+b.url" @click="changeBook(b)">换至 {{sourceName(b.srcIndex)}}</button>
+            <button v-if="book" class="btn btn-soft" @click="shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex)})">{{shelf.contains(sourceKey,book.url)?'移出书架':'加入书架'}}</button>
             <button v-if="recentChapter" class="btn" @click="resumeBook">继续阅读</button>
             <button class="btn" :class="{ 'btn-soft': recentChapter }" @click="readFirst">
               {{ recentChapter ? '从头阅读' : '开始阅读' }}
@@ -1375,6 +1483,12 @@ onMounted(() => {
             <button class="b-top-btn" aria-label="关闭设置" @click="showSet = false"><X class="size-4" /></button>
           </div>
           <div class="b-set-row">
+            <button class="chip" @click="rprefs.pages=!rprefs.pages;savePrefs()">{{rprefs.pages?'切为滚动':'切为分页'}}</button>
+            <button class="chip" @click="rprefs.serif=!rprefs.serif;savePrefs()">{{rprefs.serif?'默认字体':'宋体'}}</button>
+            <button class="chip" @click="texts('save')">保存本章</button>
+          </div>
+          <div class="b-set-row"><span class="b-set-label">段间距</span><input type="range" min="0" max="2" step="0.2" v-model.number="rprefs.spacing" @change="savePrefs"></div>
+          <div class="b-set-row">
             <span class="b-set-label">字号</span>
             <div class="b-seg">
               <button aria-label="缩小字号" :disabled="sizeIdx <= 0" @click="stepSize(-1)">
@@ -1433,12 +1547,13 @@ onMounted(() => {
     <!-- 正文来自源站，已经过白名单过滤。整页底色已跟着 data-bg 走，这里不再套卡片 -->
     <div v-else class="breader" :data-bg="rprefs.bg">
       <div
-        class="prose"
-        :style="{ fontSize: rprefs.size + 'px', lineHeight: String(rprefs.lh) }"
+        ref="pageBox" class="prose" :class="{paged:rprefs.pages}" @scroll="queuePosition"
+        :style="{ '--gap':rprefs.spacing+'em', fontFamily:rprefs.serif?'serif':undefined,fontSize: rprefs.size + 'px', lineHeight: String(rprefs.lh) }"
         v-html="html"
       ></div>
     </div>
 
+    <div v-if="html&&rprefs.pages" class="flex gap-4 justify-center"><button class="chip" @click="turnPage(-1)">上一页</button><button class="chip" @click="turnPage(1)">下一页</button></div>
     <div v-if="html" class="mt-6 flex justify-center">
       <div class="b-bar-end">
         <button class="b-nav" :disabled="chIndex <= 0" @click="stepChapter(-1)">
@@ -1454,6 +1569,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.breader .paged { height: 65dvh; column-width: 100vw; column-count: 1; column-gap: 0; overflow-x: auto; overflow-y:hidden; }
 .breader {
   padding: 32px clamp(20px, 4vw, 40px) 40px;
   transition: background 0.25s ease, color 0.25s ease;
@@ -1466,7 +1582,7 @@ onMounted(() => {
   overflow-wrap: anywhere;
 }
 .breader :deep(.prose p) {
-  margin-block: 1.2em;
+  margin-block: var(--gap,1.2em);
   text-indent: 2em;
 }
 .breader :deep(.prose img) {

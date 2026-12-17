@@ -2,7 +2,8 @@
 import {measure,within} from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import {useShelf} from '@/lib/readerLocal'
+import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ArrowLeft,
   ArrowUp,
@@ -91,6 +92,12 @@ const thumbWorker = reactive<Record<string, boolean>>({})
 const curEp = ref<Chapter | null>(null)
 const loadingEp = ref(false)
 
+const shelf=useShelf('comic')
+function openSaved(i:number) {
+  const item=shelf.items.value[i]
+  if(!sources.value.some(x=>x.key===item.source))return toast('书源不可用','err')
+  void openComic(item.source,item.id)
+}
 const recent = ref<ProgressItem[]>([])
 
 const recentEntries = computed(() =>
@@ -129,7 +136,9 @@ function readProgress(): Record<string, ProgressItem> {
 
 function saveProgress(comicId: string, data: Partial<ProgressItem>) {
   const all = readProgress()
-  all[comicId] = { ...(all[comicId] || {}), ...data, at: Date.now() } as ProgressItem
+  const key=JSON.stringify([data.sourceKey,comicId])
+  if(all[comicId]?.sourceKey===data.sourceKey)delete all[comicId]
+  all[key]={...data,at:Date.now()} as ProgressItem
   localStorage.setItem(PROG_KEY, JSON.stringify(all))
   loadRecent()
 }
@@ -142,6 +151,7 @@ function loadRecent() {
 
 async function clearRecent() {
   if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
+  shelf.clearPositions()
   localStorage.removeItem(PROG_KEY)
   recent.value = []
   toast('已清除', 'ok')
@@ -837,7 +847,10 @@ function retryDetail() {
 
 let readerSeq = 0
 
-async function openReader(ep: Chapter) {
+async function openReader(ep: Chapter, resume=false) {
+  stopAuto()
+  saveImagePosition()
+  readingKey.value=''
   const ctx = curComic.value
   if (!ctx) return
   const seq = ++readerSeq
@@ -862,6 +875,16 @@ async function openReader(ep: Chapter) {
       comicId: ctx.comicId,
       ep: ep.title || '',
     })
+    const key=episodeKey(ctx,ep)
+    const offset=resume ? shelf.positions.value[key]||0 : 0
+    page.value=Math.max(0,Math.min(offset,images.value.length-1))
+    loadingEp.value=false
+    await nextTick()
+    if(seq!==readerSeq||signal.aborted)return
+    window.scrollTo(0,0)
+    if(!rprefs.pages && offset)document.querySelector('[data-image-index="'+page.value+'"]')?.scrollIntoView()
+    readingKey.value=key
+    if(images.value.length)shelf.remember(key,page.value)
     prefetchNextEp(ep)
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== readerSeq) return
@@ -967,6 +990,9 @@ function stepEpisode(delta: number) {
 }
 
 function backDetail() {
+  saveImagePosition()
+  stopAuto()
+  readingKey.value=''
   readerScope.abort()
   prefetchScope.abort()
   readerSeq += 1
@@ -981,13 +1007,13 @@ function backDetail() {
 const recentEp = computed(() => {
   const id = curComic.value?.comicId
   if (!id) return null
-  const rec = recent.value.find((r) => r.comicId === id)
+  const rec = recent.value.find((r) => r.comicId === id && r.sourceKey===curComic.value?.sourceKey)
   if (!rec) return null
   return episodes.value.find((e) => e.title === rec.ep) || null
 })
 
 function resumeComic() {
-  if (recentEp.value) openReader(recentEp.value)
+  if (recentEp.value) openReader(recentEp.value,true)
   else toast('没有找到上次的章节，从头开始看吧', 'info')
 }
 
@@ -1007,7 +1033,52 @@ const GAPS = [
   { v: 16, name: '大间距' },
 ]
 
-const rprefs = reactive({ width: 900, gap: 6, autoHide: true })
+const page=ref(0)
+const readingKey=ref('')
+const auto=ref(false)
+let scrollTimer:number|undefined
+let autoTimer:number|undefined
+function stopAuto(){ auto.value=false;clearInterval(autoTimer) }
+function toggleAuto(){
+  if(auto.value)return stopAuto()
+  auto.value=true
+  autoTimer=window.setInterval(()=>{
+    if(document.hidden || setOpen.value)return
+    if(stage.value!=='reader'||scrollY+innerHeight>=document.documentElement.scrollHeight-2)return stopAuto()
+    window.scrollBy(0,2)
+  },40)
+}
+function saveImagePosition() {
+  if(!readingKey.value||stage.value!=='reader'||!images.value.length)return
+  if(!rprefs.pages) {
+    const list=document.querySelectorAll<HTMLElement>('[data-image-index]')
+    for(const el of list) if(el.getBoundingClientRect().bottom>innerHeight*.35) {
+      page.value=Number(el.dataset.imageIndex)
+      break
+    }
+  }
+  shelf.remember(readingKey.value,page.value)
+}
+function goPage(delta:number) {
+  const next=page.value+delta*rprefs.pages
+  if(next<0||next>=images.value.length)return stepEpisode(delta)
+  page.value=next
+  window.scrollTo(0,0)
+  saveImagePosition()
+}
+async function layout(n:number){
+  saveImagePosition()
+  stopAuto()
+  rprefs.pages=n
+  savePrefs()
+  await nextTick()
+  if(!n)document.querySelector('[data-image-index="'+page.value+'"]')?.scrollIntoView()
+  else window.scrollTo(0,0)
+}
+const pages=computed(()=>images.value.map((url,i)=>({url,i})).filter(x=>!rprefs.pages || (x.i>=page.value && x.i<page.value+rprefs.pages)))
+onMounted(()=>window.addEventListener('pagehide',saveImagePosition))
+onBeforeUnmount(()=>{saveImagePosition();stopAuto();clearTimeout(scrollTimer);window.removeEventListener('pagehide',saveImagePosition)})
+const rprefs = reactive({ pages:0,rtl:false,zoom:100,width: 900, gap: 6, autoHide: true })
 const setOpen = ref(false)
 
 function loadPrefs() {
@@ -1030,12 +1101,14 @@ function onScroll() {
   const y = scrollY
   showTop.value = y > 600
   if (stage.value !== 'reader') return
+  if(!rprefs.pages){clearTimeout(scrollTimer);scrollTimer=window.setTimeout(saveImagePosition,180)}
   if (rprefs.autoHide) barDim.value = y > 120 && y > lastY
   lastY = y
 }
 
 function onKey(e: KeyboardEvent) {
   if (stage.value !== 'reader' || setOpen.value) return
+  if(rprefs.pages && ['ArrowLeft','ArrowRight'].includes(e.key))return goPage((e.key==='ArrowRight'?1:-1)*(rprefs.rtl?-1:1))
   if (e.key === 'ArrowLeft') stepEpisode(-1)
   else if (e.key === 'ArrowRight') stepEpisode(1)
 }
@@ -1130,6 +1203,7 @@ onMounted(async () => {
       </template>
     </BrowseHero>
 
+    <RecentList title="我的收藏" :items="shelf.items.value" @select="openSaved"/>
     <RecentList v-if="recent.length" title="最近阅读" :items="recentEntries" @select="openRecent">
       <template #action>
         <button class="btn btn-ghost btn-sm text-err" @click="clearRecent">
@@ -1403,6 +1477,7 @@ onMounted(async () => {
         </div>
         <p v-if="detail.description" class="c-info-desc">{{ detail.description }}</p>
 
+        <button v-if="curComic" class="chip mt-3" @click="shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName})">{{shelf.contains(curComic.sourceKey,curComic.comicId)?'取消收藏':'加入收藏'}}</button>
         <div v-if="episodes.length" class="c-info-actions">
           <button class="btn" @click="resumeComic">继续阅读</button>
           <button class="btn btn-soft" @click="readFirst">从头阅读</button>
@@ -1425,7 +1500,7 @@ onMounted(async () => {
           :title="e.title"
           @click="openReader(e)"
         >
-          {{ e.title || `第 ${i + 1} 话` }}
+          {{curComic&&shelf.positions.value[episodeKey(curComic,e)]!=null?"✓ ":""}}{{ e.title || `第 ${i + 1} 话` }}
         </button>
       </div>
       <div v-else class="empty !py-8">
@@ -1454,6 +1529,15 @@ onMounted(async () => {
     </header>
 
     <div v-if="setOpen" class="c-set">
+      <div class="c-set-row">
+        <span class="c-label">阅读模式</span>
+        <div class="c-seg"><button v-for="(label,i) in ['条漫','单页','双页']" :key="label" :class="{on:rprefs.pages===i}" @click="layout(i)">{{label}}</button></div>
+      </div>
+      <div class="c-set-row">
+        <button v-if="rprefs.pages" class="chip" @click="rprefs.rtl=!rprefs.rtl;savePrefs()">{{rprefs.rtl?'从右到左':'从左到右'}}</button>
+        <button v-else class="chip" @click="toggleAuto();setOpen=false">{{auto?'停止滚动':'自动滚动'}}</button>
+        <label>缩放 {{rprefs.zoom}}% <input type="range" min="100" max="250" step="10" v-model.number="rprefs.zoom" @change="savePrefs"></label>
+      </div>
       <div class="c-set-row">
         <span class="c-label">图片宽度</span>
         <div class="c-seg">
@@ -1499,12 +1583,14 @@ onMounted(async () => {
     </div>
     <div v-else-if="!images.length" class="c-state">这一话没有图片</div>
 
-    <div v-else class="c-pages" :style="{ gap: rprefs.gap + 'px' }">
+    <div v-else class="overflow-x-auto">
+      <div class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
       <ComicImage
-        v-for="(u, i) in images"
-        :key="i"
-        :src="u"
-        :max-width="rprefs.width"
+        v-for="{url,i} in pages"
+        :key="i+'-'+url"
+        :data-image-index="i"
+        :src="url"
+        :max-width="rprefs.width*rprefs.zoom/100"
         :worker="imageWorker"
         :source-key="curComic?.sourceKey"
         :comic-id="curComic?.comicId"
@@ -1512,6 +1598,10 @@ onMounted(async () => {
       />
     </div>
 
+    </div>
+    <div v-if="rprefs.pages && images.length" class="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 card flex items-center gap-2 p-2 whitespace-nowrap" :dir="rprefs.rtl?'rtl':'ltr'">
+      <button class="chip" @click="goPage(-1)">上一页</button>{{page+1}} / {{images.length}}<button class="chip" @click="goPage(1)">下一页</button>
+    </div>
     <footer class="c-foot" :class="{ dim: barDim }">
       <button class="c-nav" :disabled="epIndex <= 0" @click="stepEpisode(-1)">
         <ChevronLeft class="size-4" />上一话
