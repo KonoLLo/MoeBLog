@@ -4,7 +4,9 @@
 
 ![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs) ![Tailwind CSS 4](https://img.shields.io/badge/TailwindCSS-4-38bdf8?logo=tailwindcss) ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript) ![Hono](https://img.shields.io/badge/Hono-4-E36002?logo=hono) ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare) ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-9b59b6)
 
-![首页亮色模式](./docs/screenshots/home-light.webp) ![首页暗色模式](./docs/screenshots/home-dark.webp)
+| 亮色模式 | 暗色模式 |
+| :---: | :---: |
+| ![首页亮色模式](./docs/screenshots/home-light.webp) | ![首页暗色模式](./docs/screenshots/home-dark.webp) |
 
 ## 目录
 
@@ -91,6 +93,7 @@ npm run deploy
 | `IMG_BUCKET` | R2 绑定（图床选 `r2` 时） |
 
 Live2D 运行时在 `public/live2d/`，内置 Whale 与 DeepSeek 双模型（默认 Whale 优先，可切换）。`public/deco/DeepSeek`、`public/deco/Whale` 构建时不进 `dist/`：在后台「站点设置 → 集成与代理」填入资源 CDN 基址（如 `https://cdn.jsdmirror.cn/gh/<owner>/<repo>@main/`）后，`public/` 下的静态资源会按仓库路径走 CDN；留空则走站内路径，此时内置模型需自行托管到可访问地址并在「外观设置」里填写模型地址。
+
 图片代理留空直连原图，Bangumi 接口留空直连官方 `https://api.bgm.tv`。
 
 ## 酒馆（可选）
