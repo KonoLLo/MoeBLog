@@ -1,19 +1,23 @@
-<div align="center">
-  <img src="./public/favicon.svg" alt="MoeBLog" width="120">
-  <h1>MoeBLog</h1>
-  <p>个人聚合型博客与内容站，全部跑在单个 Cloudflare Worker 上</p>
-  <p><img src="https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs" alt="Vue 3"> <img src="https://img.shields.io/badge/TailwindCSS-4-38bdf8?logo=tailwindcss" alt="Tailwind CSS 4"> <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript" alt="TypeScript"></p>
-  <p><img src="https://img.shields.io/badge/Hono-4-E36002?logo=hono" alt="Hono"> <img src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare" alt="Cloudflare Workers"> <img src="https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-9b59b6" alt="PolyForm Noncommercial 1.0.0"></p>
-  <p>
-    <img src="./docs/screenshots/home-light.webp" alt="首页亮色模式" width="48%">
-    <img src="./docs/screenshots/home-dark.webp" alt="首页暗色模式" width="48%">
-  </p>
+# MoeBLog
+
+个人聚合型博客与内容站，全部跑在单个 Cloudflare Worker 上
+
+![Vue 3](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs) ![Tailwind CSS 4](https://img.shields.io/badge/TailwindCSS-4-38bdf8?logo=tailwindcss) ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript) ![Hono](https://img.shields.io/badge/Hono-4-E36002?logo=hono) ![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare) ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-9b59b6)
+
+![首页亮色模式](./docs/screenshots/home-light.webp) ![首页暗色模式](./docs/screenshots/home-dark.webp)
 
 ## 目录
 
-[能做什么](#能做什么) · [技术栈](#技术栈) · [本地跑起来](#本地跑起来) · [环境变量和密钥](#环境变量和密钥) · [部署](#部署) · [酒馆（可选）](#酒馆可选) · [注意](#注意) · [致谢](#致谢) · [许可协议](#许可协议)
+- [功能一览](#功能一览)
+- [技术栈](#技术栈)
+- [运行与部署](#运行与部署)
+- [环境变量和密钥](#环境变量和密钥)
+- [酒馆（可选）](#酒馆可选)
+- [注意事项](#注意事项)
+- [致谢](#致谢)
+- [许可协议](#许可协议)
 
-## 能做什么
+## 功能一览
 
 - **博客**：Markdown 写作、分类标签、中文全文搜索、评论（AI 预审）、AI 摘要与写作助手、RSS（`/rss.xml`）。
 - **视频**：聚合苹果 CMS 采集站并发搜索，ArtPlayer + HLS.js 播放，支持直连/签名代理、跨设备续播与 TVBox 订阅导入。
@@ -30,16 +34,46 @@
 
 Cloudflare Workers + Hono + D1 + KV（图床可选 R2）；前端 Vue 3 + Vite 6 + Tailwind CSS 4 + TypeScript 5，静态资源由 Workers Assets 托管；视频 ArtPlayer + HLS.js，Markdown 编辑器 md-editor-v3。
 
-## 本地跑起来
+## 运行与部署
 
-需要 Node.js 20+，`npm install` 后开两个终端；表结构首次请求自动创建/补齐，无需手动迁移。
+### 本地开发
+
+需要 Node.js 20+。安装依赖后开两个终端，表结构首次请求自动创建/补齐，无需手动迁移。
 
 ```bash
+npm install
+
 npm run dev       # Worker，http://127.0.0.1:8787
 npm run dev:web   # Vite，http://127.0.0.1:5173
 ```
 
-其他命令：`npm run build`（构建到 `dist/`）、`npm run deploy`（构建并部署）、`npm run typecheck`（类型检查）、`npm run db:local` / `npm run db:remote`（本地/线上迁移）。
+常用脚本：
+
+| 命令 | 说明 |
+| --- | --- |
+| `npm run build` | 构建到 `dist/` |
+| `npm run deploy` | 构建并部署 |
+| `npm run typecheck` | 类型检查 |
+| `npm run db:local` | 本地数据库迁移 |
+| `npm run db:remote` | 线上数据库迁移 |
+
+### 一键部署
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
+
+点击按钮后授权 Cloudflare 账号，Workers Builds 会按 `wrangler.toml` 自动执行 `npm run build`，再绑定 D1 `DB` 与 KV `CACHE`（R2 `IMG_BUCKET` 可选）即可完成部署。
+
+### 手动部署
+
+先创建资源并将 ID 填回 `wrangler.toml`，按需设置密钥后执行 `npm run deploy`：
+
+```bash
+npx wrangler d1 create moeblog
+npx wrangler kv namespace create CACHE
+npx wrangler r2 bucket create moeblog-img   # R2 可选
+npx wrangler secret put ADMIN_PASSWORD      # 另 SESSION_SECRET / STREAM_SECRET 可选
+npm run deploy
+```
 
 ## 环境变量和密钥
 
@@ -56,25 +90,14 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 | `IMG_TG_TOKEN` / `IMG_TG_CHAT` | Telegram 图床兜底 |
 | `IMG_BUCKET` | R2 绑定（图床选 `r2` 时） |
 
-Live2D 运行时在 `public/live2d/`，内置 Whale 与 DeepSeek 双模型（默认 Whale 优先，可切换）。`public/deco/DeepSeek`、`public/deco/Whale` 构建时不进 `dist/`：在后台「站点设置 → 集成与代理」填入资源 CDN 基址（如 `https://cdn.example.com/gh/<owner>/<repo>@main/`）后，`public/` 下的静态资源会按仓库路径走 CDN；留空则走站内路径，此时内置模型需自行托管到可访问地址并在「外观设置」里填写模型地址。图片代理留空直连原图，Bangumi 接口留空直连官方 `https://api.bgm.tv`。
-
-## 部署
-
-Workers Builds 连接仓库后按 `wrangler.toml` 自动执行 `npm run build`，绑定 D1 `DB` 与 KV `CACHE`（R2 `IMG_BUCKET` 可选）即可。手动部署：创建资源并将 ID 填回 `wrangler.toml`，按需设置密钥后执行 `npm run deploy`。
-
-```bash
-npx wrangler d1 create moeblog
-npx wrangler kv namespace create CACHE
-npx wrangler r2 bucket create moeblog-img   # R2 可选
-npx wrangler secret put ADMIN_PASSWORD      # 另 SESSION_SECRET / STREAM_SECRET 可选
-npm run deploy
-```
+Live2D 运行时在 `public/live2d/`，内置 Whale 与 DeepSeek 双模型（默认 Whale 优先，可切换）。`public/deco/DeepSeek`、`public/deco/Whale` 构建时不进 `dist/`：在后台「站点设置 → 集成与代理」填入资源 CDN 基址（如 `https://cdn.jsdmirror.cn/gh/<owner>/<repo>@main/`）后，`public/` 下的静态资源会按仓库路径走 CDN；留空则走站内路径，此时内置模型需自行托管到可访问地址并在「外观设置」里填写模型地址。
+图片代理留空直连原图，Bangumi 接口留空直连官方 `https://api.bgm.tv`。
 
 ## 酒馆（可选）
 
 在后台「站点设置 → 集成与代理」填入酒馆地址后启用入口，留空不显示。SillyTavern 需独立部署并配置 HTTPS 反代，允许本站 iframe 嵌入（去掉 `X-Frame-Options`，CSP 放行本站即可）。
 
-## 注意
+## 注意事项
 
 - 默认后台密码为 `admin`，登录后立即修改；`SESSION_SECRET`、`STREAM_SECRET` 建议设置随机值（未设置会自动生成）。
 - 视频、漫画、小说为第三方采集内容，本站不存储，请自行确保合规；书源凭据存服务端、由代理注入且不明文下发，只导入可信书源。
@@ -82,7 +105,7 @@ npm run deploy
 
 ## 致谢
 
-[MoonTVPlus](https://github.com/mtvpls/MoonTVPlus)（视频页布局）、[halo-theme-ethereal](https://github.com/AloneNanNan/halo-theme-ethereal)（头图与侧栏）、[komari](https://github.com/komari-monitor/komari)（监控面板）、[Venera](https://github.com/venera-app/venera)（漫画书源）、[OpenList](https://github.com/OpenListTeam/OpenList)（网盘挂载）、[ArtPlayer](https://github.com/zhw2590582/ArtPlayer) / [hls.js](https://github.com/video-dev/hls.js)（视频播放）、[EmulatorJS](https://github.com/EmulatorJS/EmulatorJS)（掌机模拟器）。
+[legado](https://github.com/LegadoTeam/legado)（小说书源）、[Venera](https://github.com/venera-app/venera)（漫画书源）、[OpenList](https://github.com/OpenListTeam/OpenList)（网盘挂载）。
 
 ## 许可协议
 
