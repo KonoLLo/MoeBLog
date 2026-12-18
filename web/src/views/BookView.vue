@@ -382,29 +382,53 @@ async function pickCatSource() {
   catPage.value = 1
   catHasNext.value = false
 
-  const parsed = await Promise.all(
-    list
-      // 没配列表规则的书源，分类页拉回来也解析不出东西，直接跳过
-      .filter((s) => !!s.ruleExplore?.bookList)
-      .map(async (s) => {
-        // 解析不出分类也先留着：整站首页还能当「最近更新」用
-        let cats: ExploreCategory[] = []
-        try {
-          cats = await within(signal, 3500, active=>parseExploreUrl(s, { signal:active }))
-        } catch (e) {
-          if (isAbortError(e) || signal.aborted) return null
-          cats = []
-        }
-        return { src: s, cats }
-      }),
-  )
-
-  // 期间切换了书源/重新进入，丢弃旧结果
+  categories.value = []
+  catSource.value = null
+  const pending = list
+    .filter(s => !!s.ruleExplore?.bookList)
+    .map(src => ({ src, dynamic: /^\s*(?:@js:|<js>)/.test(src.exploreUrl || '') }))
+  const resolve = async ({ src }: { src: BookSource }) => {
+    let cats: ExploreCategory[] = []
+    try {
+      cats = await within(signal, 15000, active => parseExploreUrl(src, { signal: active }))
+    } catch (e) {
+      if (isAbortError(e) || signal.aborted) return null
+      // 没有分类时仍可尝试首页。
+    }
+    return { src, cats }
+  }
+  // 静态分类可以马上展示。脚本分类可能需要请求源站，后台补齐，不阻塞首屏。
+  const dynamic = Promise.all(pending.filter(x => x.dynamic).map(resolve))
+  const immediate = await Promise.all(pending.filter(x => !x.dynamic).map(resolve))
   if (seq !== pickSeq || signal.aborted) return
-  catSources.value = parsed.filter((x): x is { src: BookSource; cats: ExploreCategory[] } => !!x)
-  catSource.value = catSources.value[0]?.src ?? null
-  categories.value = catSources.value[0]?.cats ?? []
-  loadSections()
+  catSources.value = immediate.filter(x => x !== null)
+  const start = () => {
+    const first = catSources.value.find(x => x.cats.length) ?? catSources.value[0]
+    catSource.value = first?.src ?? null
+    categories.value = first?.cats ?? []
+    return loadSections()
+  }
+  const initial = catSources.value.length ? start() : null
+  const initialSeq = sectionsSeq
+  const late = (await dynamic).filter(x => x !== null)
+  if (seq !== pickSeq || signal.aborted) return
+  catSources.value.push(...late)
+  if (!initial) {
+    void start()
+    return
+  }
+  if (!late.length) return
+  await initial
+  if (seq !== pickSeq || signal.aborted || initialSeq !== sectionsSeq) return
+  if (!sections.value.length) {
+    if (stage.value === 'home') void loadSections(false, late)
+  } else if (!categories.value.length && stage.value === 'home') {
+    const fallback = late.find(x => x.cats.length)
+    if (fallback) {
+      catSource.value = fallback.src
+      categories.value = fallback.cats
+    }
+  }
 }
 
 /* ---------- 分区行：热门榜单、最近更新，点「查看全部」进网格页 ---------- */
@@ -439,13 +463,13 @@ function listSignature(list: BookItem[]): string {
     .join('\n')
 }
 
-async function loadSections(fresh=false) {
+async function loadSections(fresh=false, candidates = catSources.value) {
   const seq=++sectionsSeq
   const signal=sectionsScope.next()
   sectionsErr.value=''
   sections.value=[]
   loadingSections.value=true
-  const chosen=catSources.value.slice()
+  const chosen=candidates.slice()
   try {
     let preferred=''
     try { preferred=localStorage.getItem('moe.explore.last')||'' } catch {}

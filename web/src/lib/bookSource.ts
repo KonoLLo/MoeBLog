@@ -1199,23 +1199,25 @@ function rowContext(ctx: RuleCtx): RuleCtx {
   return { ...ctx, vars: ctx.vars && new Map(ctx.vars) }
 }
 
-function pickBooks(
+async function pickBooks(
   ctx: RuleCtx,
   list: any[],
   rules: { name?: string; author?: string; bookUrl?: string; coverUrl?: string },
   baseUrl: string,
 ): Promise<BookItem[]> {
-  return Promise.all(
+  const books = await Promise.all(
     list.map(async (item) => {
       const row = rowContext(ctx)
       return {
         name: await pick(row, item, rules.name, baseUrl),
         author: await pick(row, item, rules.author, baseUrl),
-        url: await pick(row, item, rules.bookUrl, baseUrl),
+        url: abs((await pick(row, item, rules.bookUrl, baseUrl)).trim(), baseUrl),
         cover: abs(await pick(row, item, rules.coverUrl, baseUrl), baseUrl),
       }
     }),
   )
+  // 无链接的占位行不可打开，也不能作为有效结果写入会话缓存。
+  return books.filter(b => b.name.trim() && /^https?:\/\//i.test(b.url))
 }
 
 // 有些站会把精确搜索直接重定向到小说详情。仅识别明确的书籍元数据。
@@ -1342,7 +1344,7 @@ export async function search(
   opts?: BookFetchOptions,
 ): Promise<BookItem[]> {
   const id = src.sourceId ?? src.bookSourceUrl
-  const cacheKey = `book:search:${id}:${hashText(`${key}|${page}`)}`
+  const cacheKey = `book:search:v2:${id}:${hashText(`${key}|${page}`)}`
   if (opts?.fresh) cacheDelete(cacheKey)
   return cached(
     cacheKey,
@@ -1474,7 +1476,7 @@ export async function explore(
   opts?: BookFetchOptions,
 ): Promise<BookItem[]> {
   const id = src.sourceId ?? src.bookSourceUrl
-  const cacheKey = `book:explore:${id}:${hashText(categoryUrl)}:${page}`
+  const cacheKey = `book:explore:v2:${id}:${hashText(categoryUrl)}:${page}`
   if (opts?.fresh) cacheDelete(cacheKey)
   return cached(
     cacheKey,

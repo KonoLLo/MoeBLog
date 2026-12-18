@@ -260,13 +260,18 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
     },
   }
   const source = readFileSync(root + 'web/src/lib/bookSource.ts', 'utf8')
-  const { outputText } = ts.transpileModule(source + '\nexport {pick,pickList,bookInfoRaw,directPages}', {
+  const { outputText } = ts.transpileModule(source + '\nexport {pick,pickList,pickBooks,bookInfoRaw,directPages}', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   })
   const book = {}
   vm.runInNewContext(outputText, { exports: book, URL, DOMParser, require: id => mocks[id] || {} })
   const url = 'https://example.test/book'
   const ctx = { src: {}, rt: { state: {} } }
+  const entries = await book.pickList(ctx, {}, '@js:var rows = new Packages.java.util.ArrayList(); rows.add(JSON.stringify({n:"甲",u:"/book/1"})); rows.add({n:"空"}); rows.add({n:"无效",u:"javascript:void(0)"}); rows', url)
+  assert.equal(entries.length,3)
+  const valid = await book.pickBooks(ctx, entries, {name:'$.n',bookUrl:'$.u'},url)
+  assert.equal(valid.length,1)
+  assert.equal(valid[0].url,'https://example.test/book/1')
   const extract = '<js>JSON.parse(result)</js>\n$..content||$.message'
   assert.equal(await book.pick(ctx, { data: [{ content: '甲' }, { content: '乙' }] }, extract, url, true), '甲\n乙')
   assert.equal(await book.pick(ctx, { message: '备用' }, extract, url, true), '备用')
@@ -350,5 +355,51 @@ test('主线程不再执行书源 JS，沙箱具备独立源与网络封锁', ()
     assert.match(block, /connect-src 'none'/, `${path} must block network`)
     assert.match(block, /worker-src blob:/, `${path} must allow blob worker`)
     assert.match(block, /X-Content-Type-Options: nosniff/, `${path} needs nosniff`)
+  }
+})
+
+test('Java 列表、嵌套字典和空集合在两种沙箱里保持结构', async () => {
+  for (const workerWorks of [true,false]) {
+    const h=createHarness({workerWorks})
+    const result=await h.evaluate(`
+      var rows=new Packages.java.util.ArrayList()
+      var row=new Packages.java.util.HashMap()
+      row.put("t","第一章")
+      row.put("u","/read/1")
+      row.put("extra",new Packages.java.util.ArrayList())
+      rows.add(row)
+      rows
+    `)
+    assert.deepEqual(JSON.parse(result.value),[{t:'第一章',u:'/read/1',extra:[]}])
+    assert.equal((await h.evaluate('new Packages.java.util.ArrayList()')).value,'[]')
+  }
+})
+
+test('小说静态分类先显示，慢源完成时不覆盖当前分类，切源后丢弃迟到的结果',async()=>{
+  const view=readFileSync(root+'web/src/views/BookView.vue','utf8')
+  const raw=view.slice(view.indexOf('async function pickCatSource()'),view.indexOf('/* ---------- 分区行'))
+  const js=ts.transpile(raw,{target:ts.ScriptTarget.ES2022})
+  for(const cancel of [false,true]){
+    const slow=Promise.withResolvers()
+    const signal=new AbortController()
+    const fast={ruleExplore:{bookList:'a'},exploreUrl:'a'}
+    const dynamic={ruleExplore:{bookList:'b'},exploreUrl:'@js:b'}
+    const scope={abort(){}}
+    const context={pickSeq:0,sectionSeq:0,catSeq:0,searchSeq:0,sectionsSeq:0,pickScope:{next:()=>signal.signal},
+      sectionScope:scope,categoryScope:scope,searchScope:scope,sectionsScope:scope,
+      sources:{value:[dynamic,fast]},srcIndex:{value:-1},sections:{value:[{}]},stage:{value:'home'},
+      within:(s,ms,run)=>run(s),parseExploreUrl:src=>src===fast?[{name:'快'}]:slow.promise,
+      loadSections:async()=>{context.sectionsSeq++}}
+    for(const k of ['loadingSection','loadingCat','loadingSections','searching','catSources','catItems','curCat','catPage','catHasNext','categories','catSource'])context[k]={}
+    const task=vm.runInNewContext(js+';pickCatSource()',context)
+    await new Promise(r=>setImmediate(r))
+    assert.equal(context.categories.value[0].name,'快')
+    assert.equal(context.sectionsSeq,1)
+    if(cancel)signal.abort()
+    slow.resolve([{name:'慢'}])
+    await task
+    assert.equal(context.catSources.value.length,cancel?1:2)
+    assert.equal(context.categories.value[0].name,'快')
+    assert.equal(context.sectionsSeq,1)
   }
 })

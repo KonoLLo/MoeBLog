@@ -98,16 +98,33 @@ async function check(row: Row) {
       if (deep.value) await step('首段直测', (s) => probeStream(detail.detail.sources[0].episodes[0].url, s))
     } else if (kind.value === '小说') {
       const book = await import('@/lib/bookSource')
-      const src: BookSource = await step('规则', async () => ({
-        ...JSON.parse(row.rule_json || '{}'),
-        sourceId: row.id,
-        bookSourceUrl: row.source_url || JSON.parse(row.rule_json || '{}').bookSourceUrl,
-      }))
+      const src: BookSource = await step('规则', async () => {
+        const rule = JSON.parse(row.rule_json || '{}')
+        return {...rule, sourceId:row.id, bookSourceUrl:rule.bookSourceUrl || row.source_url || ''}
+      })
+      let sample: Awaited<ReturnType<typeof book.explore>>[number] | undefined
+      let partial = false
+      if (deep.value && src.ruleExplore?.bookList) {
+        try {
+          const cats = await step('分类', s => book.parseExploreUrl(src, {signal:s, fresh:true}))
+          const entries = await step('发现', s => book.explore(src, cats[0]?.url || '', 1, {signal:s, fresh:true}),
+            items => !!items.length)
+          sample = entries[0]
+        } catch {
+          signal.throwIfAborted()
+          partial = true
+        }
+      }
       const results = await step(
         '搜索',
         (s) => book.search(src, term, 1, { signal: s, fresh: true }),
         (x) => !!x.length,
-      )
+      ).catch(error => {
+        signal.throwIfAborted()
+        if (!sample) throw error
+        partial = true
+        return [sample]
+      })
       const url = results[0].url
       const info = src.ruleBookInfo
         ? await step('详情', (s) => book.bookInfo(src, url, { signal: s, fresh: true }))
@@ -123,6 +140,10 @@ async function check(row: Row) {
           (s) => book.chapterContent(src, chapters[0], { signal: s, fresh: true }),
           (x) => !!x.trim(),
         )
+      if (partial && !signal.aborted) {
+        note.value = '部分步骤未通过，请查看记录。样本首章已读取'
+        return
+      }
     } else {
       const c = await import('@/lib/comicWorker')
       const configuredKey = row.source_key!
@@ -209,7 +230,7 @@ async function check(row: Row) {
         <input v-model="keyword" class="input !w-auto" :disabled="busy" placeholder="已知存在的作品名" />
         <label class="flex items-center gap-1 text-sm"
           ><input type="checkbox" v-model="deep" :disabled="busy" />追加{{
-            kind === '视频' ? '首段直测' : kind === '漫画' ? '分类、图片列表和首图解码' : '首章正文'
+            kind === '视频' ? '首段直测' : kind === '漫画' ? '分类、图片列表和首图解码' : '分类、发现和首章正文'
           }}</label
         >
         <button v-if="busy" class="btn btn-ghost" @click="cancelCheck">取消</button>

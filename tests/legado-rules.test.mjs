@@ -41,7 +41,7 @@ test('并行提取书目时每行的 @put 和 @get 独立', async () => {
   })
   const exports = {}
   runInNewContext(outputText, {
-    exports,
+    exports, URL,
     require: (name) => (name === './legadoRules' ? { jsonPath, combine } : {}),
   })
   const rows = await exports.pickBooks(
@@ -58,6 +58,6 @@ test('并行提取书目时每行的 @put 和 @get 独立', async () => {
   )
   assert.deepEqual(
     Array.from(rows, (x) => x.url),
-    ['one', 'two'],
+    ['https://example.org/one', 'https://example.org/two'],
   )
 })

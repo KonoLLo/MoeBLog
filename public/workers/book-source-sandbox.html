@@ -88,6 +88,8 @@
     ArrayList.prototype.forEach = function (fn) {
       for (var i = 0; i < this.items.length; i++) fn(this.items[i], i)
     }
+    // 阅读的集合跨沙箱时必须保留数组和键值对象结构，包括嵌套集合。
+    ArrayList.prototype.toJSON = ArrayList.prototype.toArray
     ArrayList.prototype.toString = function () {
       try {
         return JSON.stringify(this.items)
@@ -143,12 +145,13 @@
       )
     }
     HashMap.prototype.toObject = function () {
-      var out = {}
+      var out = Object.create(null)
       this.map.forEach(function (v, k) {
         out[k] = v
       })
       return out
     }
+    HashMap.prototype.toJSON = HashMap.prototype.toObject
     HashMap.prototype.toString = function () {
       try {
         return JSON.stringify(this.toObject())
