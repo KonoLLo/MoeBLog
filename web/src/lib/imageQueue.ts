@@ -1,13 +1,18 @@
 import { abortError } from './abort'
 
-let limit = 4
+function networkLimit() {
+  const config = navigator as Navigator & {connection?:{saveData?:boolean}; deviceMemory?:number}
+  return config.connection?.saveData ? 2 : (config.deviceMemory ?? 4) <= 2 ? 3 : 6
+}
+let limit = Math.min(4, networkLimit())
 let fast = 0
 export function imageMargin() {
-  return limit>=5 ? 1900 : limit<=2 ? 650 : 1100
+  if (networkLimit() === 2) return 320
+  // 慢网减少并发，但提前发现下方的图片，给请求留出往返时间。
+  return Math.min(2200, Math.max(1100, Math.round(window.innerHeight * 1.8)))
 }
 export function imageTiming(ms:number,failed=false) {
-  const config=navigator as Navigator & {connection?:{saveData?:boolean};deviceMemory?:number}
-  const max=config.connection?.saveData ? 2 : (config.deviceMemory??4)<=2 ? 3 : 6
+  const max = networkLimit()
   if(failed || ms>4500) { fast=0; limit=Math.max(2,limit-1) }
   else if (ms<1200 && ++fast>=4) {fast=0;limit++}
   else if (ms>=1200) fast=0

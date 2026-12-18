@@ -25,6 +25,7 @@ import { callSource, imagePipeline, loadSources, saveSourceSettings, type Chapte
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
+import { stripOffset, swipeStep, nearChapterEnd } from '@/lib/comicReading'
 import { ComicPageCache } from '@/lib/comicPageCache'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -983,7 +984,7 @@ function retryDetail() {
 let readerSeq = 0
 
 function spreadStart(offset: number, length: number, count: number) {
-  const index = Math.max(0, Math.min(offset, length - 1))
+  const index = Math.max(0, Math.min(Math.floor(offset), length - 1))
   return count > 1 ? index - index % count : index
 }
 
@@ -991,6 +992,10 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
   stopAuto()
   saveImagePosition()
   readingKey.value=''
+  pendingOffset = null
+  swipe = null
+  clearTimeout(scrollTimer)
+  scrollTimer = undefined
   const ctx = curComic.value
   if (!ctx) return
   const seq = ++readerSeq
@@ -1012,7 +1017,7 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
     if (seq !== readerSeq || signal.aborted) return
     images.value = r?.images ?? []
     imageWorker.value = pipelineReady
-    saveProgress(ctx.comicId, {
+    if (images.value.length) saveProgress(ctx.comicId, {
       title: detail.value?.title || ctx.comicId,
       sourceKey: ctx.sourceKey,
       comicId: ctx.comicId,
@@ -1025,10 +1030,12 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
     loadingEp.value=false
     await nextTick()
     if(seq!==readerSeq||signal.aborted)return
-    positionReader()
+    const fraction = !rprefs.pages && Math.floor(offset) === page.value ? offset - page.value : 0
+    positionReader(fraction)
     readingKey.value=key
-    if(images.value.length)shelf.remember(key,page.value)
-    prefetchNextEp(ep)
+    if(images.value.length) shelf.remember(key,page.value + fraction)
+    prepared = false
+    maybePrepareNext()
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== readerSeq) return
     if (seq === readerSeq) err.value = e instanceof Error ? e.message : '加载图片失败'
@@ -1038,7 +1045,7 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
 }
 
 function retryEpisode() {
-  if (curEp.value) void openReader(curEp.value)
+  if (curEp.value) void openReader(curEp.value, true)
 }
 
 /**
@@ -1062,6 +1069,15 @@ function fetchEpisode(ctx: ReaderContext, ep: Chapter, signal: AbortSignal) {
   return callSource<{ images: string[] }>(
     ctx.sourceKey, 'loadImages', [ctx.comicId, ep.single ? null : ep.id ?? ep.url ?? ep.title], undefined, signal,
   )
+}
+
+let prepared = false
+function maybePrepareNext() {
+  if (prepared || !curEp.value || document.hidden || !readingKey.value ||
+      !nearChapterEnd(page.value, images.value.length, rprefs.pages)) return
+  if ((navigator as Navigator & {connection?:{saveData?:boolean}}).connection?.saveData) return
+  prepared = true
+  prefetchNextEp(curEp.value)
 }
 
 function prefetchNextEp(ep: Chapter) {
@@ -1152,6 +1168,10 @@ function backDetail() {
   saveImagePosition()
   stopAuto()
   readingKey.value=''
+  pendingOffset = null
+  swipe = null
+  clearTimeout(scrollTimer)
+  scrollTimer = undefined
   readerScope.abort()
   prefetchScope.abort()
   readerSeq += 1
@@ -1200,38 +1220,107 @@ const page=ref(0)
 const readingKey=ref('')
 const auto=ref(false)
 let scrollTimer:number|undefined
-let autoTimer:number|undefined
-function stopAuto(){ auto.value=false;clearInterval(autoTimer) }
-function toggleAuto(){
-  if(auto.value)return stopAuto()
-  auto.value=true
-  autoTimer=window.setInterval(()=>{
-    if(document.hidden || setOpen.value)return
-    if(stage.value!=='reader'||scrollY+innerHeight>=document.documentElement.scrollHeight-2)return stopAuto()
-    window.scrollBy(0,2)
-  },40)
+const strip = ref<HTMLElement | null>(null)
+let pendingOffset: {index:number; fraction:number; top:number} | null = null
+let autoFrame = 0
+function stopAuto() {
+  auto.value = false
+  cancelAnimationFrame(autoFrame)
 }
-function saveImagePosition() {
-  if(!readingKey.value||stage.value!=='reader'||!images.value.length)return
-  if(!rprefs.pages) {
-    const list=document.querySelectorAll<HTMLElement>('[data-image-index]')
-    for(const el of list) if(el.getBoundingClientRect().bottom>innerHeight*.35) {
-      page.value=Number(el.dataset.imageIndex)
-      break
+function toggleAuto() {
+  if (auto.value) return stopAuto()
+  pendingOffset = null
+  auto.value = true
+  let last = performance.now(), carry = 0
+  function tick(now:number) {
+    if (!auto.value || stage.value !== 'reader') return stopAuto()
+    const elapsed = Math.max(0, Math.min(80, now - last))
+    last = now
+    if (!document.hidden && !setOpen.value) {
+      if (scrollY + innerHeight >= document.documentElement.scrollHeight - 2) return stopAuto()
+      carry += elapsed * 0.05
+      const pixels = Math.floor(carry)
+      carry -= pixels
+      if (pixels) window.scrollBy({top:pixels,behavior:'instant'})
     }
+    autoFrame = requestAnimationFrame(tick)
   }
-  shelf.remember(readingKey.value,page.value)
+  autoFrame = requestAnimationFrame(tick)
 }
-// 页面全局启用平滑滚动；切换布局时须立即定位，避免沿途图片加载改变目标位置。
-function positionReader() {
-  if (!rprefs.pages && page.value > 0) {
-    const target = document.querySelector('[data-image-index="'+page.value+'"]')
+
+let lastWrite = 0
+function recordPosition(force:boolean) {
+  if (!readingKey.value || stage.value !== 'reader' || !images.value.length) return
+  let offset = page.value
+  if (!rprefs.pages) {
+    if (!strip.value?.children.length) return
+    if (pendingOffset && waitingAtTarget(pendingOffset)) return
+    pendingOffset = null
+    offset = stripOffset(strip.value.children)
+    page.value = Math.floor(offset)
+  }
+  const now = performance.now()
+  if ((force || now - lastWrite >= 2500) && shelf.positions.value[readingKey.value] !== offset) {
+    shelf.remember(readingKey.value, offset)
+    lastWrite = now
+  }
+}
+function saveImagePosition() { recordPosition(true) }
+
+// 上方图片解码时 scrollY 可能变化，比较目标在视口内的位置，避免把浏览器的锚定当作手动滚动。
+function waitingAtTarget(pending: {index:number; top:number}) {
+  const target = strip.value?.children[pending.index]
+  return !!target && Math.abs(target.getBoundingClientRect().top - pending.top) < 3
+}
+function alignStrip(el:Element, fraction:number) {
+  const rect = el.getBoundingClientRect()
+  window.scrollBy({top:rect.top + rect.height * fraction,behavior:'instant'})
+}
+function positionReader(fraction=0) {
+  pendingOffset = null
+  if (!rprefs.pages && (page.value > 0 || fraction > 0)) {
+    const target = strip.value?.children[page.value]
     if (target) {
-      target.scrollIntoView({behavior:'instant', block:'start'})
+      alignStrip(target, fraction)
+      if (fraction) pendingOffset = {index:page.value, fraction, top:target.getBoundingClientRect().top}
       return
     }
   }
   window.scrollTo({top:0, left:0, behavior:'instant'})
+}
+function imageReady(index:number) {
+  if (rprefs.pages) {
+    readyPages.add(index)
+    return
+  }
+  const pending = pendingOffset
+  if (!pending || pending.index !== index) return
+  const stillHere = waitingAtTarget(pending)
+  void nextTick(() => {
+    if (pendingOffset !== pending) return
+    pendingOffset = null
+    const target = strip.value?.children[index]
+    if (target && stillHere) alignStrip(target, pending.fraction)
+  })
+}
+
+let swipe: {x:number; y:number; at:number} | null = null
+function swipeStart(e:TouchEvent) {
+  swipe = null
+  if (!rprefs.pages || setOpen.value || rprefs.zoom !== 100 || e.touches.length !== 1 ||
+      (window.visualViewport?.scale ?? 1) > 1 || (e.target as Element).closest('button')) return
+  const t = e.touches[0]
+  if (t.clientX < 24 || t.clientX > innerWidth - 24) return
+  swipe = {x:t.clientX,y:t.clientY,at:e.timeStamp}
+}
+function swipeEnd(e:TouchEvent) {
+  const start = swipe
+  swipe = null
+  if (!start || e.touches.length || !e.changedTouches.length || !rprefs.pages || setOpen.value ||
+      rprefs.zoom !== 100 || (window.visualViewport?.scale ?? 1) > 1) return
+  const t = e.changedTouches[0]
+  const step = swipeStep(t.clientX-start.x,t.clientY-start.y,e.timeStamp-start.at,innerWidth,rprefs.rtl)
+  if (step) goPage(step)
 }
 
 function goPage(delta:number) {
@@ -1240,7 +1329,21 @@ function goPage(delta:number) {
   page.value=next
   positionReader()
   saveImagePosition()
+  maybePrepareNext()
 }
+const seekPreview = ref<number | null>(null)
+async function seekImage(event:Event) {
+  seekPreview.value = null
+  stopAuto()
+  page.value = spreadStart(Number((event.target as HTMLInputElement).value) - 1,images.value.length,rprefs.pages)
+  const input = event.target as HTMLInputElement
+  input.value = String(page.value + 1)
+  await nextTick()
+  positionReader()
+  saveImagePosition()
+  maybePrepareNext()
+}
+
 async function layout(n:number){
   saveImagePosition()
   stopAuto()
@@ -1250,7 +1353,15 @@ async function layout(n:number){
   await nextTick()
   positionReader()
 }
-onMounted(()=>window.addEventListener('pagehide',saveImagePosition))
+function readerVisibility() {
+  if (document.hidden) saveImagePosition()
+  else if (stage.value === 'reader') maybePrepareNext()
+}
+onMounted(()=>{
+  window.addEventListener('pagehide',saveImagePosition)
+  document.addEventListener('visibilitychange',readerVisibility)
+})
+onBeforeUnmount(()=>document.removeEventListener('visibilitychange',readerVisibility))
 onBeforeUnmount(()=>{saveImagePosition();stopAuto();clearTimeout(scrollTimer);window.removeEventListener('pagehide',saveImagePosition)})
 const rprefs = reactive({ pages:0,rtl:false,zoom:100,width: 900, gap: 6, autoHide: true })
 const readyPages = reactive(new Set<number>())
@@ -1267,6 +1378,7 @@ const pages = computed(() => {
   }))
 })
 const setOpen = ref(false)
+watch(setOpen, () => { seekPreview.value = null })
 
 function loadPrefs() {
   try {
@@ -1288,13 +1400,19 @@ function onScroll() {
   const y = scrollY
   showTop.value = y > 600
   if (stage.value !== 'reader') return
-  if(!rprefs.pages){clearTimeout(scrollTimer);scrollTimer=window.setTimeout(saveImagePosition,180)}
+  if (!rprefs.pages && readingKey.value && scrollTimer === undefined) {
+    scrollTimer = window.setTimeout(() => {
+      scrollTimer = undefined
+      recordPosition(false)
+      maybePrepareNext()
+    }, 150)
+  }
   if (rprefs.autoHide) barDim.value = y > 120 && y > lastY
   lastY = y
 }
 
 function onKey(e: KeyboardEvent) {
-  if (stage.value !== 'reader' || setOpen.value) return
+  if (stage.value !== 'reader' || setOpen.value || e.altKey || e.ctrlKey || e.metaKey || loadingEp.value) return
   if(rprefs.pages && ['ArrowLeft','ArrowRight'].includes(e.key))return goPage((e.key==='ArrowRight'?1:-1)*(rprefs.rtl?-1:1))
   if (e.key === 'ArrowLeft') stepEpisode(-1)
   else if (e.key === 'ArrowRight') stepEpisode(1)
@@ -1782,6 +1900,12 @@ onMounted(async () => {
     </header>
 
     <div v-if="setOpen" class="c-set">
+      <label v-if="images.length" class="c-set-row">
+        <span class="c-label">第 {{ seekPreview ?? page + 1 }} / {{ images.length }} 张</span>
+        <input type="range" aria-label="跳转到图片" min="1" :max="images.length" :value="seekPreview ?? page + 1"
+          @input="seekPreview = Number(($event.target as HTMLInputElement).value)" @change="seekImage" @blur="seekPreview = null" />
+      </label>
+      <p v-if="rprefs.pages && rprefs.zoom === 100" class="text-xs text-center">左右滑动翻页，放大后可拖动图片</p>
       <div class="c-set-row">
         <span class="c-label">阅读模式</span>
         <div class="c-seg"><button v-for="(label,i) in ['条漫','单页','双页']" :key="label" :class="{on:rprefs.pages===i}" @click="layout(i)">{{label}}</button></div>
@@ -1836,15 +1960,16 @@ onMounted(async () => {
     </div>
     <div v-else-if="!images.length" class="c-state">这一话没有图片</div>
 
-    <div v-else class="overflow-x-auto">
-      <div class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
+    <div v-else class="overflow-x-auto" @touchstart.passive="swipeStart"
+      @touchend.passive="swipeEnd" @touchcancel.passive="swipe = null">
+      <div ref="strip" class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
       <ComicImage
         v-for="{url,i,ahead} in pages"
         :key="rprefs.pages+'-'+i+'-'+url"
         v-show="!ahead"
         :paged="!!rprefs.pages"
         :ahead="ahead"
-        @ready="readyPages.add(i)"
+        @ready="imageReady(i)"
         :data-image-index="i"
         :page-cache="pageCache"
         :src="url"
@@ -2065,6 +2190,9 @@ onMounted(async () => {
 .c-set {
   position: fixed;
   top: 64px;
+  max-height: calc(100dvh - 84px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   left: 50%;
   z-index: 96;
   display: flex;
@@ -2175,8 +2303,10 @@ onMounted(async () => {
   .c-reader {
     padding-inline: 0;
   }
+  .c-set-row { flex-wrap: wrap; }
+  .c-set input[type="range"] { max-width: 42vw; }
   .c-foot {
-    bottom: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
   }
   /* 触屏要够大：设计案 9.4「工具栏按钮足够大」「底部上一话/下一话区域适合触屏」 */
   .c-nav {

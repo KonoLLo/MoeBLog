@@ -243,6 +243,7 @@ onMounted(() => {
     start()
     return
   }
+  const margin = props.thumb ? 320 : imageMargin()
   observer = new IntersectionObserver(
     (entries) => {
       const near=entries[entries.length - 1]?.isIntersecting
@@ -258,7 +259,7 @@ onMounted(() => {
       if(props.thumb) observer?.disconnect()
       start()
     },
-    { rootMargin: props.thumb ? '320px 0px' : imageMargin()+'px 0px' },
+    { rootMargin: Math.min(750,margin)+'px 0px '+margin+'px 0px' },
   )
   observer.observe(el)
 })
@@ -356,7 +357,7 @@ function onLoad(event: Event) {
   decoding = undefined
   loaded.value = true
   if (restore) void nextTick(restore)
-  if (props.paged && !props.ahead) emit('ready')
+  if (!props.thumb && !props.ahead) emit('ready')
 }
 </script>
 

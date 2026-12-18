@@ -257,7 +257,7 @@ test('跨话回翻定位末屏，双页恢复不跳过首页，正向翻页从�
   const {runInNewContext} = await import('node:vm')
   const source = readFileSync(new URL('../web/src/views/ComicView.vue', import.meta.url),'utf8')
   const extract = (start,end) => source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)))
-  const code = extract('function spreadStart','async function openReader') + extract('function goPage','async function layout')
+  const code = extract('function spreadStart','async function openReader') + extract('function goPage','const seekPreview')
   const calls = [], page = {value:0}
   const {spreadStart, goPage} = runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022}) +
     ';({spreadStart,goPage})',{page,images:{value:['a','b','c']},rprefs:{pages:2},stepEpisode:(...args)=>calls.push(args)})
@@ -270,4 +270,94 @@ test('跨话回翻定位末屏，双页恢复不跳过首页，正向翻页从�
   page.value=2
   goPage(1)
   assert.deepEqual(calls,[[-1,true],[1,false]])
+})
+
+import {stripOffset, swipeStep, nearChapterEnd} from '../web/src/lib/comicReading.ts'
+
+test('千张条漫定位长图内部，兼容旧页码且只测量少数节点', () => {
+  let checks = 0, y = 900500
+  const rows = Array.from({length:1024},(_,i)=>({getBoundingClientRect(){
+    checks++
+    return {top:i*1000-y,bottom:(i+1)*1000-y,height:1000}
+  }}))
+  assert.equal(stripOffset(rows),900.5)
+  assert.ok(checks<=12)
+  y=0
+  assert.equal(stripOffset(rows),0)
+  y=35000
+  assert.equal(stripOffset(rows),35)
+  y=1025000
+  assert.equal(stripOffset(rows),1023.9999)
+  assert.equal(stripOffset([]),0)
+})
+
+test('下一话仅在接近结尾时预取，单双页包含当前屏',()=>{
+  assert.equal(nearChapterEnd(0,101,0),false)
+  assert.equal(nearChapterEnd(91,101,1),false)
+  assert.equal(nearChapterEnd(91,101,2),true)
+  assert.equal(nearChapterEnd(92,101,0),true)
+  assert.equal(nearChapterEnd(0,0,1),false)
+})
+
+test('触屏翻页区分方向，排除缩放、多指、边缘和竖向滚动',async()=>{
+  const {readFileSync} = await import('node:fs')
+  const {default:ts} = await import('typescript')
+  const {runInNewContext} = await import('node:vm')
+  const view=readFileSync(new URL('../web/src/views/ComicView.vue',import.meta.url),'utf8')
+  const script=view.slice(view.indexOf('let swipe:'),view.indexOf('function goPage'))
+  const rprefs={pages:1,zoom:100,rtl:false}, steps=[],window={visualViewport:{scale:1}}
+  const {swipeStart,swipeEnd}=runInNewContext(ts.transpile(script,{target:ts.ScriptTarget.ES2022})+
+    ';({swipeStart,swipeEnd})',{swipeStep,rprefs,setOpen:{value:false},window,innerWidth:390,goPage:d=>steps.push(d)})
+  function drag(dx,dy=0,x=210,n=1) {
+    swipeStart({timeStamp:0,touches:Array(n).fill({clientX:x,clientY:50}),target:{closest:()=>null}})
+    swipeEnd({timeStamp:300,touches:[],changedTouches:[{clientX:x+dx,clientY:50+dy}]})
+  }
+  drag(-100);drag(100);drag(90,120);drag(120,0,10);drag(-120,0,210,2);drag(10)
+  rprefs.rtl=true;rprefs.pages=2;drag(-100)
+  rprefs.zoom=150;drag(-100)
+  rprefs.zoom=100;window.visualViewport.scale=2;drag(-100)
+  window.visualViewport.scale=1;rprefs.pages=0;drag(-100)
+  assert.deepEqual(steps,[1,-1,-1])
+})
+
+test('长图加载后按真实高度恢复，用户已经滚走时不抢回位置',async()=>{
+  const {readFileSync} = await import('node:fs')
+  const {default:ts} = await import('typescript')
+  const {runInNewContext} = await import('node:vm')
+  const view=readFileSync(new URL('../web/src/views/ComicView.vue',import.meta.url),'utf8')
+  const script=view.slice(view.indexOf('function waitingAtTarget'),view.indexOf('let swipe:'))
+  let top=300,height=800,flush
+  const target={getBoundingClientRect:()=>({top,height})}
+  const {positionReader,imageReady}=runInNewContext(ts.transpile(script,{target:ts.ScriptTarget.ES2022})+
+    ';({positionReader,imageReady})',{pendingOffset:null,rprefs:{pages:0},page:{value:1},strip:{value:{children:[{},target]}},
+      nextTick:fn=>flush=fn,window:{scrollBy:opts=>top-=opts.top}})
+  positionReader(.5)
+  assert.equal(top,-400)
+  imageReady(1);height=4000;flush()
+  assert.equal(top,-2000)
+  positionReader(.25)
+  top-=100
+  imageReady(1);height=8000;flush()
+  assert.equal(top,-1100)
+})
+
+test('省流和低内存从第一张开始限制并发，慢网保持提前加载距离',async()=>{
+  const {readFileSync} = await import('node:fs')
+  const {default:ts} = await import('typescript')
+  const {runInNewContext} = await import('node:vm')
+  const source=readFileSync(new URL('../web/src/lib/imageQueue.ts',import.meta.url),'utf8')
+  const js=ts.transpile(source,{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS})
+  for(const [saveData,deviceMemory,expected] of [[true,8,2],[false,2,3],[false,8,4]]){
+    const api={}
+    runInNewContext(js,{exports:api,require:()=>({}),navigator:{connection:{saveData},deviceMemory},window:{innerHeight:800}})
+    const slots=Array.from({length:expected},()=>api.acquireImageSlot(1))
+    assert.equal(api.imageQueueStats().active,expected)
+    const extra=api.acquireImageSlot(1)
+    assert.equal(api.imageQueueStats().waiting,1)
+    for(const release of await Promise.all(slots))release()
+    ;(await extra)()
+    api.imageTiming(6000)
+    api.imageTiming(6000)
+    assert.equal(api.imageMargin(),saveData ? 320 : 1440)
+  }
 })
