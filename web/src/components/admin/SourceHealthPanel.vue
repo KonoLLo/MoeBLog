@@ -140,17 +140,21 @@ async function check(row: Row) {
         (x) => !!x?.comics?.length,
       )
       const id = hits.comics[0].id
-      await step(
+      const detail = await step(
         '详情',
         (s) => call<Comic>('loadComicDetails', [id], s),
         (x) => !!x?.title,
       )
-      const list = await step('目录', (s) => call<{ episodes: Chapter[] }>('loadEpisodes', [id], s))
+      const list = await step(
+        '目录',
+        (s) => call<{ episodes: Chapter[] }>('loadEpisodes', [id], s),
+        (x) => !!x?.episodes?.length || detail.chapters === undefined,
+      )
       const ep = list?.episodes?.[0]
       if (deep.value)
         await step(
           '图片列表',
-          (s) => call<{ images: string[] }>('loadImages', [id, ep?.id ?? ep?.url ?? id], s),
+          (s) => call<{ images: string[] }>('loadImages', [id, ep?.single ? null : ep?.id ?? ep?.url ?? id], s),
           (x) => !!x?.images?.length,
         )
     }

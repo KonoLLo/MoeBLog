@@ -6,6 +6,10 @@ import { DOMParser } from '/vendor/linkedom-worker.js'
 // 内部请求先拿到原生 fetch，再封锁书源脚本对全局网络能力的直接访问。
 // 合法书源的网络请求仍然通过注入的 fetch / createNetwork 走本站代理。
 const nativeFetch = self.fetch.bind(self)
+// 仅宿主模块可创建固定地址的计算线程，漫画源仍看不到 Worker 构造函数。
+const ComputeWorker = self.Worker
+const computeUrl = new URL('venera-compute.js', self.location.href)
+computeUrl.search = self.location.search
 for (const name of [
   'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts',
   'Worker', 'SharedWorker', 'caches', 'indexedDB',
@@ -721,7 +725,9 @@ function createNetwork(sourceKey) {
     }
     const referer = headers?.Referer || headers?.referer || currentReferer
     const isPost = String(method).toUpperCase() === 'POST'
-    const body = isPost && data != null ? (typeof data === 'string' ? data : JSON.stringify(data)) : undefined
+    const body = isPost && data != null
+      ? (typeof data === 'string' || data instanceof ArrayBuffer || ArrayBuffer.isView(data) ? data : JSON.stringify(data))
+      : undefined
 
     // 书源的签名头（x-auth-signature、api-key 之类）要原样带到源站，
     // 走 x-proxy-* 前缀传给代理，由代理白名单校验后还原。
@@ -929,11 +935,14 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
   let headers = baseHeaders
   let activeCfg = cfg
   let emptyRetries = 0
-  for (let attempt = 0; attempt < MAX_IMAGE_ATTEMPTS; attempt++) {
+  const limit = isThumb ? 3 : MAX_IMAGE_ATTEMPTS
+  for (let attempt = 0; attempt < limit; attempt++) {
     signal?.throwIfAborted()
+    const method = String(activeCfg?.method || 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'POST') throw new Error('图片代理仅支持 GET 和 POST')
     let r, failure
     try {
-      r = await net.network.fetchBytes('GET', target, headers, undefined, signal)
+      r = await net.network.fetchBytes(method, target, headers, method === 'POST' ? activeCfg.data : undefined, signal)
     } catch (err) {
       if (signal?.aborted || err?.name === 'AbortError' || !onLoadFailed) throw err
       failure = err
@@ -941,8 +950,19 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
     signal?.throwIfAborted()
     const okStatus = r && r.status >= 200 && r.status < 300
     const badBody = okStatus && looksLikeImageErrorBody(r.body, r.headers?.['content-type'])
-    if (okStatus && !badBody) return finishImage(r.body, activeCfg)
-    if (okStatus && badBody && !onLoadFailed && emptyRetries < 2) {
+    if (okStatus && !badBody) {
+      try {
+        const bytes = await finishImage(r.body, isThumb ? { ...activeCfg, modifyImage: undefined } : activeCfg)
+        if (bytes == null || bytes.byteLength === 0) throw new Error('图片处理结果为空')
+        return bytes
+      } catch (err) {
+        if (!onLoadFailed || err?.name === 'AbortError') throw err
+        failure = err
+      }
+    }
+    signal?.throwIfAborted()
+    if (attempt + 1 >= limit) break
+    if (method === 'GET' && okStatus && badBody && !onLoadFailed && emptyRetries < 2 && !isThumb) {
       emptyRetries += 1
       await sleep(450 * emptyRetries, signal)
       continue
@@ -955,11 +975,15 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
     } catch {
       retry = null
     }
-    if (!retry?.url) throw failure || new Error(badBody ? '图片响应不是有效图片' : `图片请求失败（${r?.status}）`)
-    target = retry.url
+    if (!retry || typeof retry !== 'object' || !(retry.url || retry.headers || retry.method || retry.onResponse))
+      throw failure || new Error(badBody ? '图片响应不是有效图片' : `图片请求失败（${r?.status}）`)
+    target = retry.url || url
     headers = { ...baseHeaders, ...retry.headers }
     if (typeof retry.onLoadFailed === 'function') onLoadFailed = retry.onLoadFailed.bind(retry)
-    activeCfg = { ...activeCfg, ...retry }
+    else if (isThumb) onLoadFailed = null
+    // 切换线路时不把原 POST 请求体发送给新的地址。
+    activeCfg = { ...activeCfg, ...retry, method: retry.method, data: retry.data }
+    if (failure && okStatus && !retry.onResponse) activeCfg.onResponse = undefined
   }
   throw new Error('图片请求失败（备用线路都不可用）')
 }
@@ -1012,11 +1036,16 @@ const UI = {
 class Comic {
   constructor(o = {}) {
     Object.assign(this, { id: '', title: '', subtitle: '', cover: '', tags: [], description: '' }, o)
+    this.subtitle = o.subtitle ?? o.subTitle ?? ''
     this.subTitle = this.subtitle
   }
 }
 
 class ComicDetails extends Comic {}
+
+class ImageLoadingConfig {
+  constructor(options = {}) { Object.assign(this, options) }
+}
 
 class Chapter {
   constructor(o = {}) {
@@ -1065,6 +1094,9 @@ class ComicSource {
   }
   saveSetting(key, value) {
     storeOf(this).setting.set(key, value)
+  }
+  translate(key) {
+    return this.translation?.[APP.locale]?.[key] ?? this.translation?.[APP.locale.split('_')[0]]?.[key] ?? key
   }
   loadData(key) {
     return storeOf(this).data.get(key) ?? null
@@ -1123,7 +1155,7 @@ const sources = new Map()
 const instanceMeta = new WeakMap()
 
 /** 少数书源读 APP.version 判断能不能用多分组章节，版本给够就行 */
-const APP = { version: '1.6.0' }
+const APP = { version: '1.6.0', locale: (navigator.language || 'zh-CN').replace(/-/g, '_') }
 
 /**
  * 书源里直接调的全局 fetch。返回值要长得像 Response——
@@ -1145,6 +1177,58 @@ function makeGlobalFetch(net) {
   }
 }
 
+// 计算任务不与漫画源共享闭包。限制并发和时长，避免卡住全部书源。
+let runningComputations = 0
+const computations = []
+function compute(code, ...args) {
+  if (typeof code !== 'string' || !code.trim()) return Promise.reject(new Error('compute 需要函数字符串'))
+  if (computations.length >= 16) return Promise.reject(new Error('计算任务过多'))
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      runningComputations++
+      let worker, timer, done = false
+      const finish = (err, value) => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        worker?.terminate()
+        runningComputations--
+        if (err) reject(err)
+        else resolve(value)
+        computations.shift()?.()
+      }
+      try {
+        if (!ComputeWorker) throw new Error('浏览器不支持独立计算线程')
+        worker = new ComputeWorker(computeUrl, {type:'module'})
+        worker.onmessage = ({data}) => data?.ok ? finish(null, data.value) : finish(new Error(data?.error || '计算失败'))
+        worker.onerror = () => finish(new Error('计算线程异常'))
+        timer = setTimeout(() => finish(new Error('计算超时')), 5000)
+        worker.postMessage({code, args})
+      } catch (err) { finish(err) }
+    }
+    if (runningComputations < 2) start()
+    else computations.push(start)
+  })
+}
+
+function sourceSettings(inst, saved = {}) {
+  const result = []
+  for (const [key, item] of Object.entries(inst.settings || {})) {
+    if (!item || !['select', 'switch'].includes(item.type)) continue
+    const options = item.type === 'switch' ? [{value:true,text:'开'}, {value:false,text:'关'}] :
+      Array.isArray(item.options) ? item.options.filter(o => o && ['number','string','boolean'].includes(typeof o.value)) : []
+    if (!options.length) continue
+    const allowed = v => options.some(o => o.value === v)
+    if (saved && Object.hasOwn(saved, key) && allowed(saved[key])) storeOf(inst).setting.set(key, saved[key])
+    const value = storeOf(inst).setting.get(key) ?? item.default
+    result.push({
+      key, title: String(inst.translate(item.title || key)), value: allowed(value) ? value : undefined,
+      options: options.map(o => ({value:o.value, text:String(inst.translate(o.text ?? String(o.value)))})),
+    })
+  }
+  return result
+}
+
 function loadSource(key, script) {
   const m = script.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource/)
   if (!m) throw new Error('脚本里没找到继承 ComicSource 的类')
@@ -1153,14 +1237,14 @@ function loadSource(key, script) {
   const factory = new Function(
     'ComicSource', 'Comic', 'ComicDetails', 'Chapter', 'Cookie',
     'Network', 'HtmlDocument', 'HtmlElement', 'Convert', 'UI',
-    'createUuid', 'randomInt', 'randomDouble', 'console', 'fetch', 'APP',
+    'createUuid', 'randomInt', 'randomDouble', 'console', 'fetch', 'APP', 'ImageLoadingConfig', 'compute',
     `${script}\n;return ${m[1]}`,
   )
 
   const Ctor = factory(
     ComicSource, Comic, ComicDetails, Chapter, Cookie,
     net.network, HtmlDocument, HtmlElement, Convert, UI,
-    createUuid, randomInt, randomDouble, console, makeGlobalFetch(net), APP,
+    createUuid, randomInt, randomDouble, console, makeGlobalFetch(net), APP, ImageLoadingConfig, compute,
   )
 
   const inst = new Ctor()
@@ -1225,6 +1309,32 @@ function normalizeExplore(out) {
  */
 function chaptersToEpisodes(chapters) {
   if (!chapters) return []
+  if (Array.isArray(chapters)) {
+    const episodes = []
+    const invalid = () => { throw new Error('书源返回的有序目录格式无效或章节重复') }
+    function append(rows, group) {
+      if (!Array.isArray(rows) || episodes.length + rows.length > 100000) invalid()
+      const ids = new Set()
+      for (const row of rows) {
+        if (typeof row?.id !== 'string' || !row.id.trim() || row.id.length > 8192 ||
+            typeof row.title !== 'string' || row.title.length > 65536 ||
+            'chapters' in row || ids.has(row.id)) invalid()
+        ids.add(row.id)
+        episodes.push(group ? { id: row.id, title: row.title, group } : { id: row.id, title: row.title })
+      }
+    }
+    if (Array.isArray(chapters[0]?.chapters)) {
+      if (chapters.length > 10000) invalid()
+      const groups = new Set()
+      for (const part of chapters) {
+        if (typeof part?.title !== 'string' || !part.title.trim() || part.title.length > 65536 ||
+            groups.has(part.title) || 'id' in part) invalid()
+        groups.add(part.title)
+        append(part.chapters, part.title)
+      }
+    } else append(chapters)
+    return episodes
+  }
   // 有的书源给的是 Map，Object.entries 取不到
   const entries = chapters instanceof Map ? [...chapters.entries()] : Object.entries(chapters)
   const out = []
@@ -1304,11 +1414,14 @@ async function handleMessage(msg, callSignal) {
       for (const s of msg.sources) {
         try {
           const inst = loadSource(s.key, s.script)
+          let settings = []
+          // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
+          try { settings = sourceSettings(inst, s.settings) } catch {}
           // 客户端不拿真实 token，只注入占位符让依赖「已登录」状态的书源继续工作，
           // 真正的 token 在服务端代理转发时替换进去。
           if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
           if (inst.init) await inst.init()
-          loaded.push({ configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '' })
+          loaded.push({ configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '', settings })
         } catch (err) {
           failed.push({ key: s.key, error: String(err?.message ?? err) })
         }
@@ -1488,7 +1601,9 @@ async function handleMessage(msg, callSignal) {
         const [comicId] = msg.args ?? []
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const info = await loadInfo(src, msg.sourceKey, comicId)
-        const episodes=chaptersToEpisodes(info?.chapters)
+        const episodes = src.comic?.loadInfo && info?.chapters === null
+          ? [{ id: comicId, title: '正文', single: true }]
+          : chaptersToEpisodes(info?.chapters)
         const legacy=!episodes.length && !src.comic?.loadInfo && typeof src.loadEpisodes==='function'
           ? await src.loadEpisodes(comicId) : null
         self.postMessage({id:msg.id,ok:true,result:{episodes:Array.isArray(legacy)?legacy:legacy?.episodes??episodes}})

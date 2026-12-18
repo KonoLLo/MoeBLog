@@ -32,6 +32,10 @@
 /workers/*
   Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
 
+/workers/venera-compute.js
+  Content-Security-Policy: default-src 'none'; script-src 'unsafe-eval'; connect-src 'none'; worker-src 'none'
+  X-Content-Type-Options: nosniff
+
 /workers/book-source-sandbox.html
   Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; worker-src blob:; connect-src 'none'; img-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'
   X-Content-Type-Options: nosniff

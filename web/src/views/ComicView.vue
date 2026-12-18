@@ -21,7 +21,7 @@ import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
 import { cached, TTL } from '@/lib/sessionCache'
-import { callSource, imagePipeline, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
+import { callSource, imagePipeline, loadSources, saveSourceSettings, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
@@ -47,6 +47,7 @@ interface ProgressItem {
   sourceKey: string
   comicId: string
   ep: string
+  epKey?: string
   at: number
 }
 
@@ -78,6 +79,14 @@ const err = ref('')
 
 /** 书源列表默认折叠：源多的时候铺满 chips 会把搜索区挤没 */
 const showSources = ref(false)
+function applySourceSettings(source: LoadedSource) {
+  try {
+    saveSourceSettings(source)
+    window.location.reload()
+  } catch {
+    toast('当前浏览器无法保存书源设置', 'err')
+  }
+}
 
 const results = ref<(Comic & { sourceKey: string })[]>([])
 
@@ -716,7 +725,10 @@ async function boot() {
       signal,
     )
     if (signal.aborted) return
-    sources.value = res.loaded || []
+    // 表单草稿与 Worker 的加载缓存隔离，离开页面时丢弃未保存的编辑。
+    sources.value = (res.loaded || []).map(source => ({
+      ...source, settings: source.settings?.map(item => ({ ...item })),
+    }))
     sourceIds.clear()
     for (const source of sources.value) {
       const id = ids.get(source.configuredKey ?? source.key)
@@ -881,6 +893,7 @@ async function openReader(ep: Chapter, resume=false) {
       sourceKey: ctx.sourceKey,
       comicId: ctx.comicId,
       ep: ep.title || '',
+      epKey: episodeKey(ctx, ep),
     })
     const key=episodeKey(ctx,ep)
     const offset=resume ? shelf.positions.value[key]||0 : 0
@@ -916,12 +929,14 @@ async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
 type ReaderContext = { sourceKey: string; comicId: string }
 
 function episodeKey(ctx: ReaderContext, ep: Chapter) {
-  return JSON.stringify([ctx.sourceKey, ctx.comicId, ep.id ?? ep.url ?? ep.title])
+  const key = [ctx.sourceKey, ctx.comicId, ep.id ?? ep.url ?? ep.title]
+  if (ep.group) key.push(ep.group)
+  return JSON.stringify(key)
 }
 
 function fetchEpisode(ctx: ReaderContext, ep: Chapter, signal: AbortSignal) {
   return callSource<{ images: string[] }>(
-    ctx.sourceKey, 'loadImages', [ctx.comicId, ep.id ?? ep.url ?? ep.title], undefined, signal,
+    ctx.sourceKey, 'loadImages', [ctx.comicId, ep.single ? null : ep.id ?? ep.url ?? ep.title], undefined, signal,
   )
 }
 
@@ -1016,7 +1031,10 @@ const recentEp = computed(() => {
   if (!id) return null
   const rec = recent.value.find((r) => r.comicId === id && r.sourceKey===curComic.value?.sourceKey)
   if (!rec) return null
-  return episodes.value.find((e) => e.title === rec.ep) || null
+  const ctx = curComic.value
+  if (ctx && rec.epKey) return episodes.value.find(e => episodeKey(ctx, e) === rec.epKey) ?? null
+  const matches = episodes.value.filter(e => e.title === rec.ep)
+  return matches.length === 1 ? matches[0] : null
 })
 
 function resumeComic() {
@@ -1227,6 +1245,18 @@ onMounted(async () => {
             <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
               <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
               <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
+              <template v-for="source in sources" :key="'settings-' + source.key">
+                <fieldset v-if="source.settings?.length" class="mt-2 flex w-full flex-wrap items-center gap-3 text-sm">
+                  <legend class="mb-2 font-medium">{{ source.name || source.key }} · 本机设置</legend>
+                  <label v-for="item in source.settings" :key="item.key" class="flex items-center gap-2">
+                    {{ item.title }}
+                    <select v-model="item.value" class="chip">
+                      <option v-for="option in item.options" :key="String(option.value)" :value="option.value">{{ option.text }}</option>
+                    </select>
+                  </label>
+                  <button type="button" class="btn btn-soft btn-sm" @click="applySourceSettings(source)">保存此源并刷新</button>
+                </fieldset>
+              </template>
             </div>
           </div>
         </div>
@@ -1530,14 +1560,14 @@ onMounted(async () => {
           :title="e.title"
           @click="openReader(e)"
         >
-          {{curComic&&shelf.positions.value[episodeKey(curComic,e)]!=null?"✓ ":""}}{{ e.title || `第 ${i + 1} 话` }}
+          {{curComic&&shelf.positions.value[episodeKey(curComic,e)]!=null?"✓ ":""}}{{ e.group ? e.group + ' · ' : '' }}{{ e.title || `第 ${i + 1} 话` }}
         </button>
       </div>
       <div v-else class="empty !py-8">
         <span>这个书源没有返回章节</span>
-        <!-- 单本漫画（紳士漫畫那种）的 chapters 就是空的，正文直接用漫画 id 加载 -->
+        <!-- 旧源没有 chapters 字段时仍允许按漫画 ID 直接阅读。 -->
         <button
-          v-if="curComic"
+          v-if="curComic && detail?.chapters === undefined"
           class="btn btn-sm mt-1"
           @click="openReader({ id: curComic.comicId, title: detail?.title || '正文' })"
         >
@@ -1629,7 +1659,7 @@ onMounted(async () => {
         :worker="imageWorker"
         :source-key="curComic?.sourceKey"
         :comic-id="curComic?.comicId"
-        :ep-id="curEp?.id ?? curEp?.url ?? curEp?.title"
+        :ep-id="curEp?.single ? null : curEp?.id ?? curEp?.url ?? curEp?.title"
       />
     </div>
 

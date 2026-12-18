@@ -22,11 +22,34 @@ export interface LoadedSource {
   key: string
   name: string
   version: string
+  settings?: Array<{
+    key: string
+    title: string
+    value: string | number | boolean
+    options: Array<{ value: string | number | boolean; text: string }>
+  }>
+}
+
+const settingsKey = (key: string) => 'moehub:comic:preferences:' + key
+
+export function saveSourceSettings(source: LoadedSource) {
+  const entries = (source.settings ?? []).filter(s => s.options.some(o => o.value === s.value))
+  localStorage.setItem(settingsKey(source.configuredKey ?? source.key),
+    JSON.stringify(Object.fromEntries(entries.map(s => [s.key, s.value]))))
+}
+
+function readSourceSettings(key: string) {
+  try {
+    return JSON.parse(localStorage.getItem(settingsKey(key)) || '{}')
+  } catch {
+    return {}
+  }
 }
 
 export interface Comic {
   id: string
   title: string
+  chapters?: unknown
   subTitle?: string
   cover?: string
   tags?: string[]
@@ -37,6 +60,8 @@ export interface Chapter {
   id: string
   title: string
   url?: string
+  group?: string
+  single?: boolean
 }
 
 let worker: Worker | null = null
@@ -236,10 +261,11 @@ async function send<T>(
   return postRaw<T>(msg, timeoutMs, timeoutMessage, signal)
 }
 
-export async function loadSources(sources: WorkerSource[], signal?: AbortSignal): Promise<LoadedSourcesResult> {
+export async function loadSources(input: WorkerSource[], signal?: AbortSignal): Promise<LoadedSourcesResult> {
   throwIfAborted(signal)
+  const sources = input.map(s => ({ ...s, settings: readSourceSettings(s.key) }))
   const sig = sources
-    .map((s) => `${s.key}\u0000${s.hasToken ? '1' : '0'}\u0000${s.script}`)
+    .map((s) => `${s.key}\u0000${s.hasToken ? '1' : '0'}\u0000${JSON.stringify(s.settings)}\u0000${s.script}`)
     .join('\u0001')
   if (worker && workerReady && lastSources && lastSourcesSig === sig && lastLoadResult) {
     return lastLoadResult
@@ -318,7 +344,7 @@ export async function loadImage(
   sourceKey: string,
   url: string,
   comicId: string,
-  epId: string,
+  epId: string | null,
   isThumb = false,
   signal?: AbortSignal,
 ): Promise<ArrayBuffer> {
@@ -382,6 +408,7 @@ function cleanTitles(node: unknown, depth = 0): void {
   const proto = Object.getPrototypeOf(node)
   if (proto !== Object.prototype && proto !== null) return
   const o = node as Record<string, unknown>
+  if (typeof o.subtitle === 'string' && o.subTitle == null) o.subTitle = o.subtitle
   for (const k of Object.keys(o)) {
     if (TEXT_KEYS.has(k)) o[k] = cleanText(o[k])
     else cleanTitles(o[k], depth + 1)

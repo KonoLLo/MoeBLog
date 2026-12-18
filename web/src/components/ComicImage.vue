@@ -18,7 +18,7 @@ const props = withDefaults(
     worker?: boolean
     sourceKey?: string
     comicId?: string
-    epId?: string
+    epId?: string | null
     /** 封面走 onThumbnailLoad，正文走 onImageLoad */
     thumb?: boolean
     paged?: boolean
