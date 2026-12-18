@@ -253,3 +253,71 @@ test('浏览入口按目标派发请求，响应式搜索选项可以传给 Work
   assert.deepEqual(send({category:'__explore',param:'1'}),['__loadExplore',[1,2]])
   assert.deepEqual(send({category:'genre',param:'hero'}),['__categoryComics',['genre','hero',2,['new']]])
 })
+
+test('标签跳转保留命名空间、指定参数和旧版动作，拒绝外部跳转', async () => {
+  const rt = runtime()
+  const script = `class Demo extends ComicSource {
+    key='demo'
+    comic={
+      prefix:'author:',
+      onClickTag(ns,tag) {
+        if(ns==='author')return {page:'search',attributes:{text:this.prefix+tag,options:['a',null]}}
+        if(ns==='分类')return {page:'category',attributes:{category:tag,param:'new'}}
+        if(ns==='old')return {action:'category',keyword:tag,param:'1'}
+        if(ns==='unsupported')return {page:'url',attributes:{text:'https://example.org'}}
+        return null
+      }
+    }
+    search={optionList:[
+      {label:'范围',type:'select',options:['*all-全部','only-限定']},
+      {type:'multi-select',options:['*a-A','*b-B']},
+      {type:'dropdown',options:['x-X']}
+    ]}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call = async (method,...args) => (await rt.send({cmd:'call',sourceKey:'demo',method,args})).result
+  const tag = ns => call('__tagTarget',ns,'A')
+  assert.deepEqual(await tag('author'),{kind:'search',label:'A',category:'author:A',param:null,options:['a',null]})
+  assert.deepEqual(await tag('分类'),{label:'A',category:'A',param:'new'})
+  assert.equal((await tag('old')).param,'1')
+  assert.equal(await tag('unsupported'),null)
+  assert.equal(await tag('none'),null)
+  delete rt.sources.get('demo').comic.onClickTag
+  assert.deepEqual(await tag('genre'),{kind:'search',label:'A',category:'A',param:null,options:[]})
+  const groups = await call('__searchOptions')
+  assert.deepEqual(groups.map(g=>[g.type,g.value]),[['select','all'],['multi-select','["a","b"]'],['dropdown',null]])
+})
+
+test('详情保留标签分组与旧数组，相关推荐排除自身、重复及缺失 ID 的项目', () => {
+  const view=file('web/src/views/ComicView.vue')
+  const code=view.slice(view.indexOf('function groupedTags'),view.indexOf('interface TagResults'))
+  const {groupedTags,relatedComics}=vm.runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022})+
+    ';({groupedTags,relatedComics})',{computed:()=>null})
+  assert.deepEqual(structuredClone(groupedTags({author:['A','A'],题材:['B',null],empty:[]})),[
+    {namespace:'author',title:'作者',labels:['A']},{namespace:'题材',title:'题材',labels:['B']}])
+  assert.deepEqual(structuredClone(groupedTags(['A','B']))[0].labels,['A','B'])
+  assert.deepEqual(relatedComics([{id:'a'},null,{}, {id:'b'},{id:'b'}],'a'),[{id:'b'}])
+})
+
+test('详情返回恢复书目、标签和目录位置，再返回恢复原列表', async () => {
+  const view=file('web/src/views/ComicView.vue')
+  const code=view.slice(view.indexOf('function detailPosition'),view.indexOf('let openToken'))+
+    view.slice(view.indexOf('function backHome()'),view.indexOf('// 正文页收起'))
+  const state = {stage:{value:'detail'},fromStage:{value:'results'},curComic:{},detail:{},episodes:{},
+    tagResults:{},err:{},images:{},stopContentRequests(){},closeTags(){state.tagResults.value=null},
+    nextTick:fn=>Promise.resolve().then(fn),document:{querySelector:()=>list},window:{scrollTo:({top})=>offset=top}}
+  let offset=0
+  const list={scrollTop:0}
+  const back=vm.runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022})+
+    ';beforeDetail={top:345,chapters:0};historyStack.push({ctx:{comicId:"A"},info:{title:"A"},chapters:[{}],tags:{page:2},position:{top:800,chapters:56}});backHome',state)
+  back()
+  await Promise.resolve()
+  assert.equal(state.detail.value.title,'A')
+  assert.equal(state.tagResults.value.page,2)
+  assert.equal(offset,800)
+  assert.equal(list.scrollTop,56)
+  back()
+  await Promise.resolve()
+  assert.equal(state.stage.value,'results')
+  assert.equal(offset,345)
+})

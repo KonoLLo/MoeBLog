@@ -1400,8 +1400,22 @@ function optionGroups(list, category) {
     } else if (category == null && o.type === 'dropdown' && o.default == null && !stars.length) {
       value = null
     }
-    return { label: String(o.label ?? ''), choices, value }
+    return { label: String(o.label ?? ''), choices, value, type: o.type ?? 'select' }
   })
+}
+
+function tagTarget(src, namespace, tag) {
+  const hook = src.comic?.onClickTag
+  const target = typeof hook === 'function' ? hook.call(src.comic, namespace, tag)
+    : { page: 'search', attributes: { text: tag } }
+  if (!target) return null
+  const page = target.page ?? target.action
+  const a = target.attributes ?? target
+  const text = (page === 'category' ? a.category : a.text) ?? a.keyword
+  if (typeof text !== 'string' || !text.trim()) return null
+  if (page === 'category') return { label:tag, category:text, param:a.param ?? null }
+  if (page !== 'search') return null
+  return {label:tag, kind:'search', category:text, param:null, options:Array.isArray(a.options) ? a.options : []}
 }
 
 async function categoryOptions(raw, category, param) {
@@ -1742,6 +1756,17 @@ async function handleMessage(msg, callSignal) {
           : await cursorPage(JSON.stringify([msg.sourceKey,'ranking',option]), page,
               token => ranking.loadWithNext(option, token), callSignal)
         self.postMessage({id:msg.id, ok:true, result:normalizeExplore(result)})
+        return
+      }
+
+      if (msg.method === '__tagTarget') {
+        const [namespace, tag] = msg.args ?? []
+        self.postMessage({id:msg.id, ok:true, result:tagTarget(src, namespace, tag)})
+        return
+      }
+
+      if (msg.method === '__searchOptions') {
+        self.postMessage({id:msg.id, ok:true, result:optionGroups(src.search?.optionList)})
         return
       }
 

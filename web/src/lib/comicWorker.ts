@@ -53,7 +53,8 @@ export interface Comic {
   chapters?: unknown
   subTitle?: string
   cover?: string
-  tags?: string[]
+  tags?: string[] | Record<string, string[]>
+  recommend?: Comic[]
   description?: string
 }
 
@@ -427,7 +428,7 @@ function hasComicContent(value: unknown): boolean {
 }
 
 function callTtl(method: string): number {
-  if (method === '__imagePipeline' || method === '__explorePages' || method === '__categoryParts' || method === '__loadImage') {
+  if (method === '__tagTarget' || method === '__searchOptions' || method === '__imagePipeline' || method === '__explorePages' || method === '__categoryParts' || method === '__loadImage') {
     return TTL.static
   }
   if (method === 'search') return TTL.search

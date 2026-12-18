@@ -765,6 +765,36 @@ async function boot() {
  * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
  * 翻页时每个源各取自己的第 N 页。
  */
+interface SearchFilter {
+  label: string
+  choices: {value:string; label:string}[]
+  type: string
+  value: string | null
+  selected: string[]
+}
+const searchFilters = ref<SearchFilter[]>([])
+let submittedOptions: (string | null)[] = []
+watch(srcKey, async (key, _, onCleanup) => {
+  searchFilters.value = []
+  if (!key) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const groups = await callSource<SearchFilter[]>(key, '__searchOptions', [], undefined, controller.signal)
+    if (controller.signal.aborted) return
+    searchFilters.value = groups.map(group => ({
+      ...group, selected: group.type === 'multi-select' ? JSON.parse(group.value ?? '[]') : [],
+    }))
+  } catch {
+    // 可选筛选不可用时仍能用书源默认参数搜索。
+  }
+})
+
+function submitSearch() {
+  submittedOptions = searchFilters.value.map(f => f.type === 'multi-select' ? JSON.stringify(f.selected) : f.value)
+  void search(1)
+}
+
 let searchSeq = 0
 
 async function search(page = 1) {
@@ -792,7 +822,7 @@ async function search(page = 1) {
     let maxPage = 0
     let anyMore = false
     await runSources(targets, signal, (src) =>
-      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, [], page], undefined, active)),r=>!!r?.comics?.length),
+      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, submittedOptions, page], undefined, active)),r=>!!r?.comics?.length),
     (value, src) => {
       const got = (value?.comics ?? []).filter((item) => item.id)
       for (const item of got) list.push({ ...item, sourceKey: src.key })
@@ -824,6 +854,81 @@ function gotoSearchPage(page: number) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+function groupedTags(tags: Comic['tags']) {
+  const entries = Array.isArray(tags) ? [['', tags] as const] : Object.entries(tags ?? {})
+  return entries.flatMap(([namespace, values]) => {
+    if (!Array.isArray(values)) return []
+    const labels = [...new Set(values.filter(v => typeof v === 'string' && v.trim()))]
+    const names: Record<string,string> = { author:'作者', authors:'作者', artist:'画师', artists:'画师', genre:'题材', genres:'题材', tags:'标签' }
+    return labels.length ? [{ namespace, title:names[namespace.toLowerCase()] ?? namespace, labels }] : []
+  })
+}
+const tagGroups = computed(() => groupedTags(detail.value?.tags))
+
+function relatedComics(list: Comic[] | undefined, current: string) {
+  const seen = new Set([current])
+  return (Array.isArray(list) ? list : []).filter(c => {
+    if (!c?.id || seen.has(c.id)) return false
+    seen.add(c.id)
+    return true
+  })
+}
+interface TagResults {target: CategoryItem; list:Comic[]; page:number; max:number; more:boolean}
+const tagResults = ref<TagResults | null>(null)
+const related = computed(() => tagResults.value?.list ?? relatedComics(detail.value?.recommend, curComic.value?.comicId ?? ''))
+const relatedPanel = ref<HTMLElement | null>(null)
+const tagScope = new RequestScope()
+const tagBusy = ref(false)
+function closeTags() {
+  tagScope.abort()
+  tagBusy.value = false
+  tagResults.value = null
+}
+async function findTag(namespace:string, tag:string, page=1) {
+  const ctx = curComic.value
+  if (!ctx) return
+  const signal = tagScope.next()
+  tagBusy.value = true
+  try {
+    const target = tag ? await callSource<CategoryItem | null>(ctx.sourceKey, '__tagTarget', [namespace,tag], undefined, signal)
+      : tagResults.value?.target
+    if (signal.aborted) return
+    if (!target) return toast('此书源没有为该标签提供跳转', 'info')
+    const [method,args] = categoryRequest(target,page)
+    const result = await callSource<{comics?:Comic[];maxPage?:number}>(ctx.sourceKey,method,args,undefined,signal)
+    if (signal.aborted) return
+    const rows = result?.comics ?? []
+    if (!rows.length && page > 1 && tagResults.value) {
+      tagResults.value.more = false
+      tagResults.value.max = page - 1
+      return
+    }
+    tagResults.value = {target,page,list:relatedComics(rows,ctx.comicId),max:result?.maxPage ?? 0,more:!!rows.length}
+    await nextTick()
+    if (!signal.aborted) relatedPanel.value?.scrollIntoView({block:'start', behavior:'instant'})
+  } catch (error) {
+    if (!signal.aborted) toast(error instanceof Error ? error.message : '标签加载失败','err')
+  } finally {
+    if (!signal.aborted) tagBusy.value = false
+  }
+}
+
+function detailPosition() {
+  return {top:window.scrollY, chapters:document.querySelector('.c-eps')?.scrollTop ?? 0}
+}
+function restorePosition(position: ReturnType<typeof detailPosition>) {
+  const target = stage.value
+  void nextTick(() => {
+    if (stage.value !== target) return
+    const list = document.querySelector('.c-eps')
+    if (list) list.scrollTop = position.chapters
+    window.scrollTo({top:position.top,behavior:'instant'})
+  })
+}
+let beforeDetail = {top:0, chapters:0}
+let beforeReader = {top:0, chapters:0}
+const historyStack: {ctx:ReaderContext; info:Comic; chapters:Chapter[]; tags:TagResults|null; position:ReturnType<typeof detailPosition>}[] = []
+
 let openToken = 0
 
 async function openComic(sourceKey: string, comicId: string, retry = false) {
@@ -832,11 +937,19 @@ async function openComic(sourceKey: string, comicId: string, retry = false) {
   const signal = detailScope.next()
   readerScope.abort()
   prefetchScope.abort()
-  if (!retry) {
+  if (!retry && stage.value === 'detail' && detail.value && curComic.value) {
+    historyStack.push({ctx:curComic.value, info:detail.value, chapters:episodes.value,
+      tags:tagResults.value, position:detailPosition()})
+    if (historyStack.length > 12) historyStack.shift()
+  } else if (!retry) {
+    historyStack.length = 0
+    beforeDetail = detailPosition()
     fromStage.value =
       stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
     stage.value = 'detail'
   }
+  closeTags()
+  window.scrollTo({top:0,behavior:'instant'})
   detail.value = null
   episodes.value = []
   err.value = ''
@@ -883,6 +996,9 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
   const seq = ++readerSeq
   const signal = readerScope.next()
   loadingEp.value = true
+  if (stage.value === 'detail') beforeReader = detailPosition()
+  tagScope.abort()
+  tagBusy.value = false
   stage.value = 'reader'
   images.value = []
   curEp.value = ep
@@ -978,7 +1094,20 @@ function stopContentRequests() {
 
 function backHome() {
   stopContentRequests()
+  const leavingDetail = stage.value === 'detail'
+  const previous = leavingDetail && historyStack.pop()
+  closeTags()
+  if (previous) {
+    curComic.value = previous.ctx
+    detail.value = previous.info
+    episodes.value = previous.chapters
+    tagResults.value = previous.tags
+    err.value = ''
+    restorePosition(previous.position)
+    return
+  }
   stage.value = fromStage.value
+  if (leavingDetail) restorePosition(beforeDetail)
   fromStage.value = 'home'
   detail.value = null
   episodes.value = []
@@ -996,6 +1125,7 @@ watch(stage, (s) => {
   }
 })
 onBeforeUnmount(() => {
+  tagScope.abort()
   bootScope.abort()
   homeScope.abort()
   catsScope.abort()
@@ -1027,6 +1157,7 @@ function backDetail() {
   readerSeq += 1
   loadingEp.value = false
   stage.value = 'detail'
+  restorePosition(beforeReader)
   images.value = []
   setOpen.value = false
   err.value = ''
@@ -1229,10 +1360,28 @@ onMounted(async () => {
           v-model="q"
           placeholder="搜索漫画…"
           :busy="searching"
-          @submit="search(1)"
+          @submit="submitSearch"
         >
           <SelectMenu v-model="srcKey" :options="sourceOptions" />
         </SearchBar>
+        <div v-if="searchFilters.length" class="mt-3 flex flex-wrap items-center gap-3 text-sm">
+          <div v-for="(filter,i) in searchFilters" :key="i" class="flex flex-wrap items-center gap-2">
+            <span class="text-faint">{{ filter.label || '筛选' }}</span>
+            <template v-if="filter.type === 'multi-select'">
+              <label v-for="choice in filter.choices" :key="choice.value" class="chip cursor-pointer"
+                :class="{on:filter.selected.includes(choice.value)}">
+                <input type="checkbox" v-model="filter.selected" :value="choice.value" />
+                {{ choice.label }}
+              </label>
+            </template>
+            <SelectMenu v-else :model-value="filter.choices.findIndex(c => c.value === filter.value)"
+              :options="[
+                ...(filter.type === 'dropdown' ? [{value:-1,label:'不限'}] : []),
+                ...filter.choices.map((c,index) => ({value:index,label:c.label}))
+              ]"
+              @update:model-value="index => filter.value = filter.choices[Number(index)]?.value ?? null" />
+          </div>
+        </div>
       </template>
 
       <template #meta>
@@ -1552,9 +1701,14 @@ onMounted(async () => {
         <h1>{{ detail.title }}</h1>
         <p v-if="detail.subTitle" class="c-info-sub">{{ detail.subTitle }}</p>
         <p v-if="curComic" class="c-info-src">书源：{{ curComicSourceName }}</p>
-        <div v-if="detail.tags?.length" class="c-info-tags">
-          <span v-for="t in detail.tags" :key="t" class="chip">{{ t }}</span>
+        <div v-for="group in tagGroups" :key="group.namespace" class="c-info-tags items-center">
+          <span v-if="group.title" class="text-xs text-faint">{{ group.title }}</span>
+          <button v-for="t in group.labels" :key="t" class="chip"
+            :class="{on:tagResults?.target.label === t}" @click="findTag(group.namespace,t)">
+            {{ t }}
+          </button>
         </div>
+        <p v-if="tagBusy" role="status" class="mt-2 text-sm text-faint">正在查找同源作品…</p>
         <p v-if="detail.description" class="c-info-desc">{{ detail.description }}</p>
 
         <button v-if="curComic" class="chip mt-3" @click="shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName})">{{shelf.contains(curComic.sourceKey,curComic.comicId)?'取消收藏':'加入收藏'}}</button>
@@ -1594,6 +1748,25 @@ onMounted(async () => {
           直接阅读
         </button>
       </div>
+    </section>
+
+    <section v-if="detail && curComic && (tagResults || related.length)" ref="relatedPanel"
+      class="card c-chapters scroll-mt-20">
+      <div class="c-block-head">
+        <h2 class="h-sec">{{ tagResults ? '相关作品 · ' + tagResults.target.label : '相关推荐' }}</h2>
+        <button v-if="tagResults" class="chip" @click="closeTags">关闭筛选</button>
+      </div>
+      <MediaGrid :empty="related.length ? '' : '这个书源没有找到其他相关作品'">
+        <MediaCard v-for="item in related" :key="item.id" :title="item.title || item.id"
+          :sub="item.subTitle" :cover="item.cover" @click="curComic && openComic(curComic.sourceKey,item.id)">
+          <template v-if="thumbWorker[curComic.sourceKey] && item.cover" #cover>
+            <ComicImage :src="item.cover" worker thumb :source-key="curComic.sourceKey" :comic-id="item.id"
+              ep-id="" wrap-class="h-full" img-class="h-full w-full object-cover" />
+          </template>
+        </MediaCard>
+      </MediaGrid>
+      <PageNav v-if="tagResults && !tagBusy" :page="tagResults.page" :pages="tagResults.max"
+        :has-next="tagResults.more" @change="p => findTag('', '', p)" />
     </section>
   </div>
 
