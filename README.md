@@ -88,7 +88,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 | `IMG_TG_TOKEN` / `IMG_TG_CHAT` | Telegram 图床兜底 |
 | `IMG_BUCKET` | R2 绑定（图床选 `r2` 时） |
 
-Live2D 运行时在 `public/live2d/`，内置 Whale 与 DeepSeek 双模型（默认 Whale 优先，可切换）。`public/deco/DeepSeek`、`public/deco/Whale` 构建时不进 `dist/`：在后台「站点设置 → 集成与代理」填入资源 CDN 基址（如 `https://cdn.jsdmirror.cn/gh/<owner>/<repo>@main/`）后，`public/` 下的静态资源会按仓库路径走 CDN；留空则走站内路径，此时内置模型需自行托管到可访问地址并在「外观设置」里填写模型地址。
+Live2D 运行时在 `public/live2d/`，内置 Whale 与 DeepSeek 双模型（默认 Whale 优先，可切换）。因 Worker 大小限制`public/deco/DeepSeek`、`public/deco/Whale` 构建时不进 `dist/`：在后台「站点设置 → 集成与代理」填入资源 CDN 基址（如 `https://cdn.jsdmirror.cn/gh/<owner>/<repo>@main/`）后，`public/` 下的静态资源会按仓库路径走 CDN；留空则走站内路径，此时内置模型需自行托管到可访问地址并在「外观设置」里填写模型地址。
 
 图片代理留空直连原图，Bangumi 接口留空直连官方 `https://api.bgm.tv`。
 
