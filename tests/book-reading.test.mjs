@@ -7,6 +7,7 @@ import { DOMParser } from 'linkedom'
 import * as rules from '../web/src/lib/legadoRules.ts'
 import * as choice from '../web/src/lib/chapterChoice.ts'
 
+import { bounded, pageMetrics, pageLeft, canPrepareNext, visibleParagraph } from '../web/src/lib/bookPaging.ts'
 const source = readFileSync(new URL('../web/src/lib/bookSource.ts', import.meta.url), 'utf8')
 const { outputText } = ts.transpileModule(source + '\nexport {pick, pickList, readChapters, contentKey, directBook, fillUrl, bookPage, directPages, contentRaw, usesChapterAddressOnly}', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -143,4 +144,70 @@ test('重读可直接命中备用正文，隔离同路径不同书源和已取�
   assert.equal(await book.chapterContent(src, ch), '<p>正文</p>')
   assert.notEqual(book.contentKey(src, ch.url), book.contentKey({ sourceId: 9 }, ch.url))
   await assert.rejects(book.chapterContent(src, ch, { signal: AbortSignal.abort() }), { name: 'AbortError' })
+})
+
+test('分页恢复对齐整页，兼容旧进度、单页和触屏回弹', () => {
+  const box = { clientWidth: 360, scrollWidth: 1801, scrollLeft: 556 }
+  assert.deepEqual(pageMetrics(box), { width: 360, total: 5, index: 2, ratio: 0.5 })
+  assert.equal(pageLeft(0.49, box), 720)
+  assert.equal(pageLeft(1, box), 1440)
+  assert.equal(pageMetrics({...box, scrollLeft: -50}).index, 0)
+  assert.equal(pageMetrics({...box, scrollLeft: 1900}).index, 4)
+  assert.equal(pageLeft(1, {...box, scrollWidth: 360}), 0)
+  assert.equal(bounded(NaN), 0)
+})
+
+test('长章延迟预取，临近末尾可提前，后台和省流量模式跳过', () => {
+  assert.equal(canPrepareNext(0, 10, false, false), false)
+  assert.equal(canPrepareNext(.45, 10, false, false), true)
+  assert.equal(canPrepareNext(.3, 3, false, false), true)
+  assert.equal(canPrepareNext(0, 1, false, false), true)
+  assert.equal(canPrepareNext(.99, 10, true, false), false)
+  assert.equal(canPrepareNext(.99, 10, false, true), false)
+})
+
+test('重排定位跳过上一页段落和被顶部工具条遮挡的段落', () => {
+  const para = (left, top) => ({getClientRects: () => [{ left, top, height: 30 }]})
+  const current = para(20, 95)
+  const box = { getBoundingClientRect: () => ({left:20, right:380, top:70, height:500}),
+    querySelectorAll: () => [para(-340, 25), current, para(380, 120)] }
+  assert.equal(visibleParagraph(box, true, 800).el, current)
+  assert.equal(visibleParagraph(box, false, 800).el, current)
+})
+
+test('正文去除隐藏内容与空段，保留插图和分隔符', () => {
+  const reader = {}
+  class Parser { parseFromString(html) { return doc(html) } }
+  runInNewContext(outputText, { exports: reader, URL, DOMParser: Parser, require: id => modules[id] || {} })
+  const clean = reader.sanitize('<p hidden>隐藏</p><p>&nbsp;\u200b<br></p><p>***</p><p><img src="https://example.org/p.png"></p>')
+  assert.equal(clean, '<p>***</p><p><img src="https://example.org/p.png"></p>')
+})
+
+
+test('分页跨章回翻落在章末，显式上一章从章首开始，旋转后仍对齐', () => {
+  const view = readFileSync(new URL('../web/src/views/BookView.vue', import.meta.url), 'utf8')
+  const slice = (a, b) => view.slice(view.indexOf(a), view.indexOf(b, view.indexOf(a)))
+  const code = slice('function turnPage(', 'function readerKey(') +
+    slice('function stepChapter(', 'function stopPageRequests(') +
+    slice('watch(pageBox,', 'function visibilityChanged(')
+  const calls = []
+  const box = {clientWidth: 360, clientHeight: 550, scrollWidth: 1800, scrollLeft: 0,
+    scrollTo({left}) { this.scrollLeft = left }}
+  let resize
+  const ctx = {pageBox:{value:box}, chIndex:{value:1}, chapters:{value:['A','B','C']},
+    pageMetrics, pageLeft, read: (...args) => calls.push(args), jumpPage: n => calls.push(n),
+    pageNumber:{value:3}, pageTotal:{value:5}, activeKey:{value:'B'}, rprefs:{pages:true},
+    watch: (ref, cb) => cb(ref.value, undefined, () => {}), updateReading: () => {},
+    ResizeObserver: class { constructor(cb) { resize = cb } observe() {} }}
+  runInNewContext(ts.transpile(code), ctx)
+  ctx.turnPage(-1)
+  ctx.stepChapter(-1)
+  ctx.turnPage(1)
+  box.scrollLeft = 1440
+  ctx.turnPage(1)
+  assert.deepEqual(calls, [['A',false,false,true], ['A',false,false,false], 2, ['C',false,false,false]])
+  box.clientWidth = 640
+  box.scrollWidth = 4480
+  resize()
+  assert.equal(box.scrollLeft, 1920)
 })

@@ -1161,7 +1161,7 @@ function isSafeContentUrl(raw: string): boolean {
 
 export function sanitize(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  doc.querySelectorAll('script,style,iframe,object,embed,link,meta').forEach((e) => e.remove())
+  doc.querySelectorAll('script,style,iframe,object,embed,link,meta,noscript,template,[hidden]').forEach((e) => e.remove())
 
   // 只处理 body 内部。html / head / body 本身不能被替换掉。
   for (const el of [...doc.body.querySelectorAll('*')]) {
@@ -1175,6 +1175,9 @@ export function sanitize(html: string): string {
       else if ((a.name === 'src' || a.name === 'href') && !isSafeContentUrl(a.value))
         el.removeAttribute(a.name)
     }
+  }
+  for (const p of doc.body.querySelectorAll('p')) {
+    if (!p.textContent?.replace(/[\s\u200b\ufeff]/g, '') && !p.querySelector('img')) p.remove()
   }
   return doc.body.innerHTML
 }

@@ -6,6 +6,7 @@ import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
 import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Compass, Loader2, Minus, Plus, Search, Settings2, Trash2, X } from 'lucide-vue-next'
+import { bounded, canPrepareNext, pageLeft, pageMetrics, visibleParagraph } from '@/lib/bookPaging'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
@@ -222,26 +223,141 @@ async function texts(action:'list'|'save'|'remove'|'clear',item?:SavedEntry|Save
     if(action==='save')toast('已保存到此浏览器','ok')
   }catch{if(action!=='list')toast('本地存储不可用','err')}
 }
+const pageNumber = ref(1)
+const pageTotal = ref(1)
+let prepared = false
+
+function position(box: HTMLElement, paged: boolean) {
+  return paged ? pageMetrics(box).ratio
+    : bounded(scrollY / Math.max(1, document.documentElement.scrollHeight - innerHeight))
+}
+
 function recordPosition() {
-  if(!activeKey.value||stage.value!=='reader'||!html.value)return
-  const el=pageBox.value
-  const pct=rprefs.pages && el ? el.scrollLeft/Math.max(1,el.scrollWidth-el.clientWidth)
-    : scrollY/Math.max(1,document.documentElement.scrollHeight-innerHeight)
-  shelf.remember(activeKey.value,Math.min(1,Math.max(0,pct)))
+  const box = pageBox.value
+  if (!box || !activeKey.value || stage.value !== 'reader' || !html.value) return
+  const ratio = position(box, rprefs.pages)
+  if (rprefs.pages) {
+    const { index, total } = pageMetrics(box)
+    pageNumber.value = index + 1
+    pageTotal.value = total
+  }
+  if (shelf.positions.value[activeKey.value] !== ratio) shelf.remember(activeKey.value, ratio)
 }
-function queuePosition(){
+
+function updateReading() {
+  recordPosition()
+  const box = pageBox.value
+  if (prepared || !box || !curChapter.value || !activeKey.value || stage.value !== 'reader') return
+  const screens = rprefs.pages ? pageTotal.value : document.documentElement.scrollHeight / Math.max(1, innerHeight)
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } }
+  if (canPrepareNext(position(box, rprefs.pages), screens, document.hidden, !!connection?.saveData)) {
+    prepared = true
+    prefetchNext(curChapter.value)
+  }
+}
+
+function restorePosition(ratio: number) {
+  const box = pageBox.value
+  if (!box) return
+  const top = rprefs.pages ? 0 : bounded(ratio) * Math.max(0, document.documentElement.scrollHeight - innerHeight)
+  window.scrollTo({ top, behavior: 'instant' })
+  box.scrollTo({ left: rprefs.pages ? pageLeft(ratio, box) : 0, behavior: 'instant' })
+}
+
+function queuePosition() {
   clearTimeout(scrollTimer)
-  scrollTimer=window.setTimeout(recordPosition,180)
+  scrollTimer = window.setTimeout(() => {
+    const box = pageBox.value
+    if (box && rprefs.pages) {
+      const { index, width } = pageMetrics(box)
+      if (Math.abs(index * width - box.scrollLeft) > 1)
+        box.scrollTo({ left: index * width, behavior: 'instant' })
+    }
+    updateReading()
+  }, 180)
 }
-function turnPage(dir:number){
-  const el=pageBox.value
-  if(!el)return
-  if(dir>0?el.scrollLeft+el.clientWidth>=el.scrollWidth-2:el.scrollLeft<=1)stepChapter(dir)
-  else el.scrollBy({left:dir*el.clientWidth,behavior:'smooth'})
+
+function jumpPage(page: number) {
+  const box = pageBox.value
+  if (!box) return
+  box.scrollTo({ left: (page - 1) * box.clientWidth, behavior: 'instant' })
+  updateReading()
 }
-onMounted(()=>{ void texts('list'); window.addEventListener('pagehide',recordPosition) })
-onBeforeUnmount(()=>{clearTimeout(scrollTimer);recordPosition();window.removeEventListener('pagehide',recordPosition)})
+
+function turnPage(dir: number) {
+  if (!pageBox.value) return
+  const { index, total } = pageMetrics(pageBox.value)
+  if (index + dir < 0 || index + dir >= total) stepChapter(dir, dir < 0)
+  else jumpPage(index + dir + 1)
+}
+
+function readerKey(event: KeyboardEvent) {
+  if (stage.value !== 'reader' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.key === 'Escape') showSet.value = false
+  if (showSet.value || !rprefs.pages || !html.value || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    turnPage(event.key === 'ArrowLeft' ? -1 : 1)
+  }
+}
+
+// 横竖屏切换、设置面板锁定滚动条都会改变分栏宽度。
+watch(pageBox, (box, _, cleanup) => {
+  if (!box || typeof ResizeObserver === 'undefined') return
+  let width = box.clientWidth
+  let height = box.clientHeight
+  const observer = new ResizeObserver(() => {
+    if (width === box.clientWidth && height === box.clientHeight) return
+    width = box.clientWidth
+    height = box.clientHeight
+    if (pageBox.value !== box || !rprefs.pages || !activeKey.value || !width) return
+    const ratio = (pageNumber.value - 1) / Math.max(1, pageTotal.value - 1)
+    box.scrollTo({ left: pageLeft(ratio, box), behavior: 'instant' })
+    updateReading()
+  })
+  observer.observe(box)
+  cleanup(() => observer.disconnect())
+})
+
+function visibilityChanged() {
+  if (document.hidden) recordPosition()
+  else updateReading()
+}
+
+onMounted(() => {
+  void texts('list')
+  window.addEventListener('pagehide', recordPosition)
+  document.addEventListener('visibilitychange', visibilityChanged)
+  window.addEventListener('keydown', readerKey)
+})
+onBeforeUnmount(() => {
+  clearTimeout(scrollTimer)
+  recordPosition()
+  window.removeEventListener('pagehide', recordPosition)
+  document.removeEventListener('visibilitychange', visibilityChanged)
+  window.removeEventListener('keydown', readerKey)
+})
 const rprefs = reactive({ ...DEFAULT_PREFS })
+
+watch(() => [rprefs.pages, rprefs.size, rprefs.serif, rprefs.lh, rprefs.spacing] as const, async (_, [wasPaged]) => {
+  const box = pageBox.value
+  if (!box || stage.value !== 'reader' || !html.value) return
+  const ratio = position(box, wasPaged)
+  const anchor = ratio > 0 && ratio < 1 ? visibleParagraph(box, wasPaged, innerHeight) : undefined
+  await nextTick()
+  if (box !== pageBox.value || stage.value !== 'reader') return
+  restorePosition(ratio)
+  if (anchor && box.contains(anchor.el)) {
+    const rect = anchor.el.getClientRects()[0]
+    if (rect && rprefs.pages) {
+      const x = box.scrollLeft + rect.left - box.getBoundingClientRect().left
+      jumpPage(1 + Math.floor((x + 1) / Math.max(1, box.clientWidth)))
+      return
+    }
+    if (rect) window.scrollBy({ top: rect.top - (wasPaged ? 72 : anchor.top), behavior: 'instant' })
+  }
+  updateReading()
+})
 
 /** 整页底色（含滚动条轨道）跟着所选背景走，否则会露出 reader.css 的默认深色 */
 watchEffect(() => {
@@ -272,7 +388,7 @@ function loadPrefs() {
   }
 }
 function savePrefs() {
-  localStorage.setItem(RSET_KEY, JSON.stringify(rprefs))
+  try { localStorage.setItem(RSET_KEY, JSON.stringify(rprefs)) } catch { /* 仅本次生效 */ }
 }
 
 const sizeIdx = computed(() => R_SIZES.indexOf(rprefs.size))
@@ -1034,7 +1150,9 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
 
 let readSeq = 0
 
-async function read(chapter: Chapter, resume=false, fresh=false) {
+async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) {
+  clearTimeout(scrollTimer)
+  prepared = false
   recordPosition()
   activeKey.value=''
   const src = curSource.value
@@ -1051,12 +1169,12 @@ async function read(chapter: Chapter, resume=false, fresh=false) {
     const keys = chapterUrls(chapter).map(posKey)
     const key = keys[0]
     const positionKey = keys.find(k => shelf.positions.value[k] != null)
-    const offset = resume && positionKey ? shelf.positions.value[positionKey] : 0
+    const offset = fromEnd ? 1 : resume && positionKey ? bounded(shelf.positions.value[positionKey]) : 0
     const savedKey = keys.find(k => saved.value.some(x => x.key === k))
     const local = savedKey ? await savedChapter(savedKey).catch(() => undefined) : undefined
     if (seq !== readSeq || signal.aborted) return
     const stored = local ? sanitize(local.html) : ''
-    if (fresh) prefetchScope.abort()
+    if (fresh || readable(stored)) prefetchScope.abort()
     const text = readable(stored) ? stored : await prefetchScope.take(
       key, signal, active => chapterContent(src, chapter, { signal: active, fresh }),
     )
@@ -1068,11 +1186,9 @@ async function read(chapter: Chapter, resume=false, fresh=false) {
     loadingChapter.value=false
     await nextTick()
     if(seq!==readSeq || signal.aborted)return
-    window.scrollTo(0,rprefs.pages?0:offset*(document.documentElement.scrollHeight-innerHeight))
-    const box=pageBox.value
-    if(box && rprefs.pages)box.scrollLeft=offset*(box.scrollWidth-box.clientWidth)
+    restorePosition(offset)
     saveProgress(b.url, { sourceId:src.sourceId, srcIndex: srcIndex.value, bookUrl: b.url, title: b.name, chapter: chapter.name, chapterUrl: chapter.url })
-    prefetchNext(chapter)
+    updateReading()
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== readSeq) return
     if (seq === readSeq) err.value = e instanceof Error ? e.message : '正文加载失败'
@@ -1117,11 +1233,10 @@ function resumeBook() {
 /** 按目录里的位置走上下章；curChapter 就是 chapters 里的那个对象，indexOf 够用 */
 const chIndex = computed(() => (curChapter.value ? chapters.value.indexOf(curChapter.value) : -1))
 
-function stepChapter(delta: number) {
+function stepChapter(delta: number, fromEnd = false) {
   const i = chIndex.value + delta
   if (i < 0 || i >= chapters.value.length) return
-  window.scrollTo({ top: 0, behavior: 'smooth' })
-  read(chapters.value[i])
+  read(chapters.value[i], false, false, fromEnd)
 }
 
 function stopPageRequests() {
@@ -1590,6 +1705,10 @@ onMounted(() => {
             <button class="chip" @click="rprefs.serif=!rprefs.serif;savePrefs()">{{rprefs.serif?'默认字体':'宋体'}}</button>
             <button class="chip" @click="texts('save')">保存本章</button>
           </div>
+          <div v-if="rprefs.pages && pageTotal > 1" class="b-set-row">
+            <span class="b-set-label">{{ pageNumber }}/{{ pageTotal }} 页</span>
+            <input aria-label="跳转到分页" type="range" min="1" :max="pageTotal" :value="pageNumber" @input="jumpPage(($event.target as HTMLInputElement).valueAsNumber)" />
+          </div>
           <div class="b-set-row"><span class="b-set-label">段间距</span><input type="range" min="0" max="2" step="0.2" v-model.number="rprefs.spacing" @change="savePrefs"></div>
           <div class="b-set-row">
             <span class="b-set-label">字号</span>
@@ -1659,7 +1778,11 @@ onMounted(() => {
       ></div>
     </div>
 
-    <div v-if="html&&rprefs.pages" class="flex gap-4 justify-center"><button class="chip" @click="turnPage(-1)">上一页</button><button class="chip" @click="turnPage(1)">下一页</button></div>
+    <div v-if="html&&rprefs.pages" class="flex items-center gap-4 justify-center">
+      <button class="chip" :disabled="pageNumber === 1 && chIndex <= 0" @click="turnPage(-1)">上一页</button>
+      <span aria-live="polite">第 {{ pageNumber }} / {{ pageTotal }} 页</span>
+      <button class="chip" :disabled="pageNumber === pageTotal && chIndex >= chapters.length - 1" @click="turnPage(1)">下一页</button>
+    </div>
     <div v-if="html || (err && !loadingChapter)" class="mt-6 flex justify-center">
       <div class="b-bar-end">
         <button class="b-nav" :disabled="chIndex <= 0" @click="stepChapter(-1)">
@@ -1675,9 +1798,10 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.breader .paged :deep(img) { max-height: 60dvh; object-fit: contain; }
 .breader .paged { height: 65dvh; column-width: 100vw; column-count: 1; column-gap: 0; overflow-x: auto; overflow-y:hidden; }
 .breader {
-  padding: 32px clamp(20px, 4vw, 40px) 40px;
+  padding: 68px clamp(20px, 4vw, 40px) 40px;
   transition: background 0.25s ease, color 0.25s ease;
 }
 .breader :deep(.prose) {
@@ -1802,12 +1926,16 @@ onMounted(() => {
   /* 用 100vw/100vh 而不是 inset:0：后者只盖到 client 区域，滚动条轨道会露在遮罩外面 */
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   display: grid;
   place-items: center;
   padding: 16px;
   background: rgba(0, 0, 0, 0.35);
 }
 .b-set {
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1906,7 +2034,7 @@ onMounted(() => {
   }
   .b-set {
     width: 100%;
-    padding-bottom: 28px;
+    padding-bottom: max(28px, env(safe-area-inset-bottom));
     border-radius: 22px 22px 0 0;
   }
   /* 触屏要够大：设计案 10.5「翻章按钮足够容易触摸」 */
