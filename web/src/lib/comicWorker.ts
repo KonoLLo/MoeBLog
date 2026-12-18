@@ -431,7 +431,7 @@ function callTtl(method: string): number {
     return TTL.static
   }
   if (method === 'search') return TTL.search
-  if (method === '__loadExplore' || method === '__categoryComics') return TTL.explore
+  if (method === '__loadExplore' || method === '__ranking' || method === '__categoryComics') return TTL.explore
   if (method === 'loadComicDetails' || method === 'loadEpisodes') return TTL.detail
   // loadImages 的地址可能带时效签名，不落缓存，只做并发去重
   if (method === 'loadImages') return 0
@@ -463,7 +463,7 @@ export async function callSource<T>(
     return runShared(rawPending, key, (sharedSignal) => run(sharedSignal), signal)
   }
   const shouldCache =
-    method === '__loadExplore' || method === '__categoryComics' || method === 'search'
+    method === '__loadExplore' || method === '__ranking' || method === '__categoryComics' || method === 'search'
       ? (v: T) => hasComicContent(v)
       : undefined
   return cached<T>(key, ttl, run, signal, shouldCache)

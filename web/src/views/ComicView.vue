@@ -204,7 +204,17 @@ const UPDATE_RE = /更新|最新|近期|连载|上架/
 const HOT_RE = /热门|人气|排行|榜|必看|最热|点击/
 
 /** 书源自己定义的分类。explore 只有两三排，category 才是完整的分类树 */
+interface CategoryFilter {
+  label: string
+  choices: {value:string; label:string}[]
+  value: string
+}
+const catFilters = ref<CategoryFilter[]>([])
+const catCatalog = ref<{src:LoadedSource; parts:CategoryPart[]}[]>([])
+
 interface CategoryItem {
+  kind?: 'search' | 'ranking'
+  options?: (string | null)[]
   label: string
   category: string
   param: string | null
@@ -214,11 +224,24 @@ interface CategoryPart {
   items: CategoryItem[]
 }
 
-const catParts = ref<CategoryPart[]>([])
+const catParts = computed(() => catCatalog.value.find(entry => entry.src.key === catSource.value?.key)?.parts ?? [])
 const catSource = ref<LoadedSource | null>(null)
+function switchCatalog(key: string | number) {
+  const entry = catCatalog.value.find(x => x.src.key === key)
+  if (!entry || entry.src.key === catSource.value?.key) return
+  catSource.value = entry.src
+  openBrowseCat(0)
+}
+
+function categoryRequest(item: CategoryItem, page: number, filters?: string[]): [string, unknown[]] {
+  if (item.kind === 'search') return ['search', [item.category, Array.from(item.options ?? []), page]]
+  if (item.kind === 'ranking') return ['__ranking', [item.param, page]]
+  if (item.category === '__explore') return ['__loadExplore', [Number(item.param), page]]
+  return ['__categoryComics', [item.category, item.param, page, filters]]
+}
 const curCat = ref<CategoryItem | null>(null)
 
-/** 分类跟小说页一样平铺成一片；分组名不上屏，浏览页里铺开全部分类 */
+/** 首页默认入口和热门推荐按分类顺序挑选 */
 const flatCats = computed(() => catParts.value.flatMap((p) => p.items))
 const catItems = ref<(Comic & { sourceKey: string })[]>([])
 const loadingCat = ref(false)
@@ -283,8 +306,8 @@ async function fetchRow(jobs: RowJob[], page: number, signal: AbortSignal, fresh
   await runSources(jobs,signal,async j=>{
     try {
       return await measure('漫画',sourceIds.get(j.src.key)??0,'分区',()=>within(signal,12000,active=>callSource<Result>(
-        j.src.key,j.cat?'__categoryComics':'__loadExplore',
-        j.cat?[j.cat.category,j.cat.param,page]:[j.index,page],undefined,active,{fresh})))
+        j.src.key, ...(j.cat ? categoryRequest(j.cat, page) : ['__loadExplore', [j.index, page]] as [string,unknown[]]),
+        undefined,active,{fresh})))
     } catch(e) {
       if(!isAbortError(e))lastError='部分分区不可用'
       throw e
@@ -434,11 +457,11 @@ function gotoSectionPage(page: number) {
 
 let catsSeq = 0
 
-/** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
+/** 保留各源分类树，浏览时只请求选中源的内容 */
 async function loadCategories() {
   const seq = ++catsSeq
   const signal = catsScope.next()
-  catParts.value = []
+  catCatalog.value = []
   catItems.value = []
   curCat.value = null
   catSource.value = null
@@ -457,18 +480,6 @@ async function loadCategories() {
       return []
     }
   }
-  const settled = await Promise.allSettled(targets.map(queryParts))
-  if (seq !== catsSeq || signal.aborted) return
-  for (let i = 0; i < settled.length; i++) {
-    const r = settled[i]
-    if (r.status === 'fulfilled' && r.value?.length) {
-      catSource.value = targets[i]
-      catParts.value = r.value
-      return
-    }
-  }
-
-  // 只配了 explore、没有分类树的源（松子漫画）：用 explore 分区拼出「浏览全部」的入口
   const queryExplore = async (s: LoadedSource): Promise<CategoryPart[]> => {
     try {
       const list = await callSource<ExplorePage[]>(s.key, '__explorePages', [], undefined, signal)
@@ -483,16 +494,14 @@ async function loadCategories() {
       return []
     }
   }
-  const settledExplore = await Promise.allSettled(targets.map(queryExplore))
+  const entries = await Promise.allSettled(targets.map(async src => {
+    const [parts, explore] = await Promise.all([queryParts(src), queryExplore(src)])
+    return {src, parts: [...parts, ...explore], hasCategories: parts.length > 0}
+  }))
   if (seq !== catsSeq || signal.aborted) return
-  for (let i = 0; i < settledExplore.length; i++) {
-    const r = settledExplore[i]
-    if (r.status === 'fulfilled' && r.value?.length) {
-      catSource.value = targets[i]
-      catParts.value = r.value
-      return
-    }
-  }
+  const available = entries.flatMap(r => r.status === 'fulfilled' && r.value.parts.length ? [r.value] : [])
+  catCatalog.value = available
+  catSource.value = (available.find(x => x.hasCategories) ?? available[0])?.src ?? null
 }
 
 const BROWSE_PAGE_SIZE = 12
@@ -516,10 +525,10 @@ function resetCatPool() {
 }
 
 function catItemKey(item: CategoryItem): string {
-  return `${item.category}|${item.param ?? ''}`
+  return JSON.stringify([item.kind, item.category, item.param, item.options])
 }
 
-async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean }) {
+async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean; retainFilters?: boolean }) {
   const src = catSource.value
   if (!src) return
   const seq = ++catSeq
@@ -534,6 +543,9 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
   const reset = !keepPool && page === 1
   if (reset) {
     stage.value = 'browse'
+    catPage.value = 1
+    catHasNext.value = false
+    if (!opts?.retainFilters) catFilters.value = []
     catItems.value = []
     resetCatPool()
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -544,25 +556,15 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
   const need = page * BROWSE_PAGE_SIZE
   const start = (page - 1) * BROWSE_PAGE_SIZE
   try {
+    if (reset && !opts?.retainFilters && !item.kind && item.category !== '__explore') {
+      const filters = await callSource<CategoryFilter[]>(src.key, '__categoryOptions', [item.category, item.param], undefined, signal)
+      if (seq !== catSeq || signal.aborted) return
+      catFilters.value = filters.map(f => ({ ...f }))
+    }
     const runPage = (sourcePage: number, fresh: boolean) => {
-      if (item.category === '__explore') {
-        return callSource<{ comics?: Comic[]; parts?: { comics?: Comic[] }[]; maxPage?: number | null }>(
-          src.key,
-          '__loadExplore',
-          [Number(item.param), sourcePage],
-          undefined,
-          signal,
-          fresh ? { fresh: true } : undefined,
-        )
-      }
-      return callSource<{ comics?: Comic[]; maxPage?: number | null }>(
-        src.key,
-        '__categoryComics',
-        [item.category, item.param, sourcePage],
-        undefined,
-        signal,
-        fresh ? { fresh: true } : undefined,
-      )
+      const [method, args] = categoryRequest(item, sourcePage, catFilters.value.map(f => f.value))
+      return callSource<{ comics?: Comic[]; parts?: { comics?: Comic[] }[]; maxPage?: number | null }>(
+        src.key, method, args, undefined, signal, {fresh})
     }
     while (catAccum.length < need && !catSourceDone && catNextSourcePage <= MAX_CAT_SOURCE_PAGES) {
       throwIfAborted(signal)
@@ -1399,23 +1401,35 @@ onMounted(async () => {
 
     <BrowsePanel title="浏览全部漫画">
       <template #pills>
-        <button
-          v-for="(c, i) in flatCats"
-          :key="i"
-          class="chip"
-          :class="{ on: curCat?.label === c.label && curCat?.param === c.param }"
-          @click="loadCategory(c)"
-        >
-          {{ c.label }}
-        </button>
+        <div v-if="catSource && catCatalog.length > 1" class="w-full flex flex-wrap items-center gap-2">
+          <span class="text-faint text-xs">书源</span>
+          <SelectMenu :model-value="catSource.key"
+            :options="catCatalog.map(x => ({value:x.src.key,label:x.src.name}))"
+            @update:model-value="switchCatalog" />
+        </div>
+        <div v-for="(part, group) in catParts" :key="group" class="w-full flex flex-wrap items-center gap-2">
+          <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
+          <button v-for="(c,i) in part.items" :key="i" class="chip"
+            :class="{ on: curCat && catItemKey(curCat) === catItemKey(c) }"
+            @click="loadCategory(c)">
+            {{ c.label }}
+          </button>
+        </div>
       </template>
 
       <template #filters>
         <SelectMenu v-model="browseSort" :options="SORT_OPTIONS" />
-        <span v-if="catSource" class="chip">{{ catSource.name }}</span>
+        <template v-for="(filter,i) in catFilters" :key="i">
+          <div v-if="filter.choices.length" class="flex items-center gap-2">
+            {{ filter.label }}
+            <SelectMenu :model-value="filter.value" :options="filter.choices"
+              @update:model-value="value => { filter.value = String(value); if (curCat) loadCategory(curCat, 1, {retainFilters:true}) }" />
+          </div>
+        </template>
+        <span v-if="catSource && catCatalog.length === 1" class="chip">{{ catSource.name }}</span>
         <span class="text-[12.5px] text-faint">{{ browseShown.length }} 部</span>
         <button v-if="browseSort !== 'default'" class="btn btn-ghost btn-sm" @click="browseSort = 'default'">
-          清除筛选
+          重置本页排序
         </button>
       </template>
 

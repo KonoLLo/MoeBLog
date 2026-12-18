@@ -179,3 +179,77 @@ test('图片 AES-CFB 分段反馈兼容标准实现，支持不完整尾段', as
   }
   assert.throws(()=>api.decryptAesCfb(plain,key,iv,-1),/AES-CFB/)
 })
+
+test('分类树兼容搜索跳转、动态分区、旧式分组和榜单游标', async () => {
+  const rt = runtime()
+  const script = `class Demo extends ComicSource {
+    key = 'demo'
+    category = {enableRankingPage:true, parts:[
+      {type:'dynamic',loader(){ throw Error('unavailable') }},
+      {type:'dynamic',loader(){ return [{label:'作者',target:{page:'search',attributes:{text:'author:A',options:['a']}}}] }},
+      {itemType:'search',categories:['关键词']},
+      {itemType:'category',categories:['冒险'],groupParam:'group'},
+      {type:'random',randomNumber:1,categories:['a','b'],categoryParams:['1','2']}
+    ]}
+    categoryComics = {
+      ranking:{options:['*week-本周','month-本月'],loadWithNext(option,next){
+        return {comics:[{id:option + (next ?? '1')}],next:next ? null : '2'}
+      }},
+      async optionLoader(category,param) {
+        return [{label:'排序',options:['old-旧','*new-新'],showWhen:[category]},
+          {label:'隐藏',options:['a-A'],notShowWhen:[category]}]
+      },
+      load(category,param,options,page) {return {comics:[{id:[category,param,...options,page].join('/')}],maxPage:3}}
+    }
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call = async (method,...args) => (await rt.send({cmd:'call',sourceKey:'demo',method,args})).result
+  const {parts} = await call('__categoryParts')
+  assert.equal(parts.length,5)
+  assert.deepEqual(parts[0].items[0],{kind:'search',label:'作者',category:'author:A',param:null,options:['a']})
+  assert.equal(parts[1].items[0].kind,'search')
+  assert.equal(parts[2].items[0].param,'group')
+  assert.equal(parts[3].items.length,1)
+  assert.equal(parts[3].items[0].param,parts[3].items[0].label === 'a' ? '1':'2')
+  assert.equal(parts[4].items[0].param,'week')
+  assert.equal((await call('__ranking','week',1)).maxPage,null)
+  assert.equal((await call('__ranking','month',1)).comics[0].id,'month1')
+  assert.deepEqual(await call('__ranking','week',2),{comics:[{id:'week2'}],maxPage:2})
+  const filters = await call('__categoryOptions','冒险','group')
+  assert.equal(filters.length,1)
+  assert.equal(filters[0].value,'new')
+  assert.equal((await call('__categoryComics','冒险','group',1)).comics[0].id,'冒险/group/new/1')
+  assert.equal((await call('__categoryComics','冒险','group',2,['old'])).comics[0].id,'冒险/group/old/2')
+})
+
+test('搜索保留多选数组和下拉空值，单页发现分区不重复翻页', async () => {
+  const rt = runtime()
+  const script = `class Demo extends ComicSource {
+    key='demo'
+    search={optionList:[
+      {type:'multi-select',options:['a-A','b-B'],default:['b','a']},
+      {type:'dropdown',options:['a-A']},
+      {type:'select',options:['a-A','b-B'],default:'b'}
+    ],load(keyword,filters){return {comics:[{id:keyword,filters}]}}}
+    explore=[{type:'singlePageWithMultiPart',load(){return {推荐:[{id:'1'}]}}}]
+    categoryComics={ranking:{load(option,page){return {comics:[{id:option+page}],maxPage:4}}}}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call = async (method,...args) => (await rt.send({cmd:'call',sourceKey:'demo',method,args})).result
+  assert.deepEqual((await call('search','a',[],1)).comics[0].filters,['["b","a"]',null,'b'])
+  assert.deepEqual((await call('search','b',['override'],1)).comics[0].filters,['override'])
+  assert.equal((await call('__loadExplore',0,1)).maxPage,1)
+  assert.equal((await call('__ranking','week',2)).comics[0].id,'week2')
+})
+
+test('浏览入口按目标派发请求，响应式搜索选项可以传给 Worker', async () => {
+  const {reactive} = await import('vue')
+  const source = file('web/src/views/ComicView.vue')
+  const code = source.slice(source.indexOf('function categoryRequest('),source.indexOf('const curCat ='))
+  const request = vm.runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022})+';categoryRequest')
+  const send = item => structuredClone(request(reactive(item),2,['new']))
+  assert.deepEqual(send({kind:'search',category:'kw',options:['a',null]}),['search',['kw',['a',null],2]])
+  assert.deepEqual(send({kind:'ranking',param:'week'}),['__ranking',['week',2]])
+  assert.deepEqual(send({category:'__explore',param:'1'}),['__loadExplore',[1,2]])
+  assert.deepEqual(send({category:'genre',param:'hero'}),['__categoryComics',['genre','hero',2,['new']]])
+})

@@ -1318,7 +1318,7 @@ function normalizeExplore(out) {
   if (Array.isArray(out.comics) || Array.isArray(out.parts)) return out
   // singlePageWithMultiPart 返回 { 分区名: [漫画] }
   const entries = Object.entries(out).filter(([, v]) => Array.isArray(v))
-  if (entries.length) return { parts: entries.map(([title, comics]) => ({ title, comics })) }
+  if (entries.length) return { maxPage: 1, parts: entries.map(([title, comics]) => ({ title, comics })) }
   return out
 }
 
@@ -1377,23 +1377,37 @@ const infoPending = new Map()
  * showWhen / notShowWhen 按当前分类过滤——Venera 传的是过滤后的紧凑数组，
  * 不适用的项直接不出现，位置对不上的话书源会拼错参数。
  */
-function defaultOptions(optionList, category) {
-  const out = []
-  for (const o of optionList || []) {
-    if (category) {
-      if (Array.isArray(o?.showWhen) && !o.showWhen.includes(category)) continue
-      if (Array.isArray(o?.notShowWhen) && o.notShowWhen.includes(category)) continue
+function parseChoice(raw) {
+  const text = String(raw).replace(/^\*/, '')
+  const i = text.indexOf('-')
+  return { value: i < 0 ? text : text.slice(0, i), label: i < 0 ? text : text.slice(i + 1) }
+}
+
+function optionGroups(list, category) {
+  return (Array.isArray(list) ? list : []).filter(o => o && (category == null ||
+    ((!Array.isArray(o.showWhen) || o.showWhen.includes(category)) &&
+     (!Array.isArray(o.notShowWhen) || !o.notShowWhen.includes(category))))).map(o => {
+    const raw = Array.isArray(o.options) ? o.options : []
+    const choices = raw.map(parseChoice)
+    const stars = raw.filter(v => String(v).startsWith('*')).map(v => parseChoice(v).value)
+    let value = o.default != null ? String(o.default) : stars[0] ?? choices[0]?.value ?? ''
+    if (category == null && o.type === 'multi-select') {
+      let selected = o.default ?? stars
+      if (typeof selected === 'string') {
+        try { selected = JSON.parse(selected) } catch { selected = [selected] }
+      }
+      value = JSON.stringify(Array.isArray(selected) ? selected : [String(selected)])
+    } else if (category == null && o.type === 'dropdown' && o.default == null && !stars.length) {
+      value = null
     }
-    const first = (o?.options || []).find(v=>String(v).startsWith('*')) ?? (o?.options || [])[0]
-    if (first == null) {
-      out.push('')
-      continue
-    }
-    const s = String(first).replace(/^\*/, '')
-    const i = s.indexOf('-')
-    out.push(i < 0 ? s : s.slice(0, i))
-  }
-  return out
+    return { label: String(o.label ?? ''), choices, value }
+  })
+}
+
+async function categoryOptions(raw, category, param) {
+  const list = typeof raw?.optionLoader === 'function'
+    ? await raw.optionLoader(category, param) : raw?.optionList
+  return optionGroups(list, category)
 }
 
 async function loadInfo(src, sourceKey, comicId) {
@@ -1669,15 +1683,29 @@ async function handleMessage(msg, callSignal) {
         const parts = Array.isArray(cat?.parts) ? cat.parts : []
         const out = []
         for (const p of parts) {
-          const cats = typeof p.categories === 'function' ? p.categories() : p.categories
+          let cats
+          try {
+            cats = p?.type === 'dynamic' && typeof p.loader === 'function'
+              ? p.loader() : typeof p.categories === 'function' ? p.categories() : p.categories
+          } catch { continue }
           if (!Array.isArray(cats)) continue
           const items = []
           cats.forEach((c, i) => {
             if (typeof c === 'string') {
+              if (p.itemType === 'search') {
+                items.push({ label: c, category: c, kind: 'search', param: null })
+                return
+              }
               const params = typeof p.categoryParams === 'function' ? p.categoryParams(c) : p.categoryParams
-              items.push({ label: c, category: c, param: Array.isArray(params) ? (params[i] ?? null) : (params ?? null) })
+              items.push({ label: c, category: c, param: (Array.isArray(params) ? params[i] : params) ?? p.groupParam ?? null })
             } else if (c?.target?.attributes) {
               const a = c.target.attributes
+              if (c.target.page === 'search') {
+                if (a.text) items.push({ label: String(c.label ?? a.text), category: String(a.text),
+                  kind: 'search', param: null, options: Array.isArray(a.options) ? a.options : [] })
+                return
+              }
+              if (c.target.page && c.target.page !== 'category') return
               items.push({
                 label: String(c.label ?? a.category ?? ''),
                 category: String(a.category ?? ''),
@@ -1685,19 +1713,54 @@ async function handleMessage(msg, callSignal) {
               })
             }
           })
-          if (items.length) out.push({ name: String(p.name ?? ''), items })
+          if (p.type === 'random' && Number.isInteger(p.randomNumber) && p.randomNumber > 0 && p.randomNumber < items.length) {
+            for (let i = 0; i < p.randomNumber; i++) {
+              const j = i + Math.floor(Math.random() * (items.length - i))
+              ;[items[i], items[j]] = [items[j], items[i]]
+            }
+            items.length = p.randomNumber
+          }
+          if (items.length) out.push({ name: String(p.name ?? p.title ?? ''), items })
+        }
+        const ranking = src.categoryComics?.ranking
+        if (cat?.enableRankingPage && Array.isArray(ranking?.options) && ranking.options.length &&
+            (typeof ranking.load === 'function' || typeof ranking.loadWithNext === 'function')) {
+          out.push({name: '排行榜', items: ranking.options.map(raw => {
+            const {value, label} = parseChoice(raw)
+            return {kind:'ranking', label, category:'排行榜', param:value}
+          })})
         }
         self.postMessage({ id: msg.id, ok: true, result: { title: String(cat?.title ?? ''), parts: out } })
         return
       }
 
+      if (msg.method === '__ranking') {
+        const [option, page = 1] = msg.args ?? []
+        const ranking = src.categoryComics?.ranking
+        const result = typeof ranking?.load === 'function'
+          ? await ranking.load(option, page)
+          : await cursorPage(JSON.stringify([msg.sourceKey,'ranking',option]), page,
+              token => ranking.loadWithNext(option, token), callSignal)
+        self.postMessage({id:msg.id, ok:true, result:normalizeExplore(result)})
+        return
+      }
+
+      if (msg.method === '__categoryOptions') {
+        const [category, param] = msg.args ?? []
+        const result = await categoryOptions(src.categoryComics, category, param)
+        self.postMessage({id:msg.id, ok:true, result})
+        return
+      }
+
       if (msg.method === '__categoryComics') {
-        const [category, param, page] = msg.args ?? []
+        const [category, param, page, selected] = msg.args ?? []
         const raw = src.categoryComics
         const fn = typeof raw === 'function' ? raw : raw?.load
         if (typeof fn !== 'function') throw new Error('书源没有实现分类加载')
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        const out = await fn.call(typeof raw === 'function' ? src : raw, category, param, defaultOptions(raw?.optionList, category), page ?? 1)
+        const filters = selected ?? (await categoryOptions(raw, category, param)).map(o => o.value)
+        callSignal?.throwIfAborted()
+        const out = await fn.call(typeof raw === 'function' ? src : raw, category, param, filters, page ?? 1)
         self.postMessage({ id: msg.id, ok: true, result: out ?? null })
         return
       }
@@ -1705,7 +1768,7 @@ async function handleMessage(msg, callSignal) {
       // 新版书源把 search 写成 { load } 对象，老版是方法，两种都认
       if (msg.method==='search' && typeof src.search==='object' && src.search) {
         const [keyword,options,page]=msg.args??[]
-        const filters=options?.length?options:defaultOptions(src.search.optionList)
+        const filters=options?.length?options:optionGroups(src.search.optionList).map(o => o.value)
         const result=typeof src.search.load==='function'
           ? await src.search.load(keyword,filters,page??1)
           : await cursorPage(JSON.stringify([msg.sourceKey,'search',keyword,filters]),page??1,
