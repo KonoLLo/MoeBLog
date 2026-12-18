@@ -888,7 +888,7 @@ onBeforeUnmount(() => {
       <span class="text-[12.5px] text-faint">第 {{ browsePage }} 页</span>
     </BrowseBar>
 
-    <BrowsePanel title="浏览视频">
+    <BrowsePanel title="浏览视频" :category="browseCategory || '全部分类'">
       <template #pills>
         <button class="chip" :class="{ on: browseSite === 'all' }" @click="pickBrowseSite('all')">全部站点</button>
         <button

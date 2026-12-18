@@ -30,6 +30,8 @@ import MediaRow from '@/components/MediaRow.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
+import { swipeStep } from '@/lib/comicReading'
+import { tapStep } from '@/lib/readerTap'
 import BrowseHero from '@/components/BrowseHero.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
@@ -280,8 +282,38 @@ function queuePosition() {
 function jumpPage(page: number) {
   const box = pageBox.value
   if (!box) return
+  if (scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' })
   box.scrollTo({ left: (page - 1) * box.clientWidth, behavior: 'instant' })
   updateReading()
+}
+
+let touch: {x:number; y:number; at:number} | null = null
+let ignoreClickUntil = 0
+function bookTap(event: MouseEvent) {
+  if (!rprefs.pages || showSet.value || event.timeStamp < ignoreClickUntil) return
+  const step = tapStep(event)
+  if (step) turnPage(step)
+}
+function beginSwipe(event: TouchEvent) {
+  touch = null
+  if (!rprefs.pages || showSet.value || event.touches.length !== 1 ||
+      (event.target as Element).closest('a,button') || (window.visualViewport?.scale ?? 1) > 1) return
+  const t = event.touches[0]
+  if (t.clientX >= 24 && t.clientX <= innerWidth - 24)
+    touch = {x:t.clientX, y:t.clientY, at:event.timeStamp}
+}
+function finishSwipe(event: TouchEvent) {
+  const start = touch
+  touch = null
+  if (!start || !rprefs.pages || showSet.value || event.touches.length || !event.changedTouches.length ||
+      (window.visualViewport?.scale ?? 1) > 1 || window.getSelection()?.isCollapsed === false) return
+  const t = event.changedTouches[0]
+  const step = swipeStep(t.clientX-start.x, t.clientY-start.y, event.timeStamp-start.at, innerWidth, false)
+  if (step) {
+    if (event.cancelable) event.preventDefault()
+    else ignoreClickUntil = event.timeStamp + 350
+    turnPage(step)
+  }
 }
 
 function turnPage(dir: number) {
@@ -1361,11 +1393,11 @@ onMounted(() => {
       </template>
 
       <template #meta>
-        <div v-if="sources.length" class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div v-if="sources.length" class="source-actions flex flex-wrap items-center gap-x-4 gap-y-2">
           <button v-if="categories.length" class="btn btn-soft btn-sm" type="button" @click="openBrowseCat(0)">
             <Compass class="size-4" />浏览全部小说
           </button>
-          <div>
+          <div class="source-list">
             <button
               type="button"
               class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
@@ -1496,11 +1528,11 @@ onMounted(() => {
   <!-- ===== 浏览页：完整分类筛选 + 网格 ===== -->
   <div v-else-if="stage === 'browse'" class="flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="backHome">
-      <span class="text-[12.5px] text-faint">共 {{ browseShown.length }} 本</span>
-      <span v-if="curCat" class="chip on">{{ curCat }}</span>
+      <span class="hidden sm:inline text-[12.5px] text-faint">共 {{ browseShown.length }} 本</span>
+      <span v-if="curCat" class="chip on hidden sm:inline-flex">{{ curCat }}</span>
     </BrowseBar>
 
-    <BrowsePanel title="浏览全部小说">
+    <BrowsePanel title="浏览全部小说" :category="curCat || '全部'">
       <template #pills>
         <button
           v-for="(c, i) in categories"
@@ -1688,6 +1720,7 @@ onMounted(() => {
       <span class="b-top-title">
         {{ book?.name }}<template v-if="curChapter?.name"> · {{ curChapter.name }}</template>
       </span>
+      <span v-if="rprefs.pages && html" class="text-xs tabular-nums text-white" aria-live="polite">{{pageNumber}}/{{pageTotal}}</span>
       <button class="b-top-btn" aria-label="阅读设置" @click="showSet = !showSet"><Settings2 class="size-4" /></button>
       <button v-if="showTop" class="b-top-btn" aria-label="回到顶部" @click="scrollTop"><ArrowUp class="size-4" /></button>
     </header>
@@ -1705,6 +1738,7 @@ onMounted(() => {
             <button class="chip" @click="rprefs.serif=!rprefs.serif;savePrefs()">{{rprefs.serif?'默认字体':'宋体'}}</button>
             <button class="chip" @click="texts('save')">保存本章</button>
           </div>
+          <p v-if="rprefs.pages" class="text-xs text-center">轻点两侧或左右滑动翻页</p>
           <div v-if="rprefs.pages && pageTotal > 1" class="b-set-row">
             <span class="b-set-label">{{ pageNumber }}/{{ pageTotal }} 页</span>
             <input aria-label="跳转到分页" type="range" min="1" :max="pageTotal" :value="pageNumber" @input="jumpPage(($event.target as HTMLInputElement).valueAsNumber)" />
@@ -1770,7 +1804,8 @@ onMounted(() => {
     </div>
 
     <!-- 正文来自源站，已经过白名单过滤。整页底色已跟着 data-bg 走，这里不再套卡片 -->
-    <div v-else class="breader" :data-bg="rprefs.bg">
+    <div v-else class="breader" :data-bg="rprefs.bg" @click="bookTap"
+      @touchstart.passive="beginSwipe" @touchend="finishSwipe" @touchcancel.passive="touch = null">
       <div
         ref="pageBox" class="prose" :class="{paged:rprefs.pages}" @scroll="queuePosition"
         :style="{ '--gap':rprefs.spacing+'em', fontFamily:rprefs.serif?'serif':undefined,fontSize: rprefs.size + 'px', lineHeight: String(rprefs.lh) }"
@@ -1778,12 +1813,7 @@ onMounted(() => {
       ></div>
     </div>
 
-    <div v-if="html&&rprefs.pages" class="flex items-center gap-4 justify-center">
-      <button class="chip" :disabled="pageNumber === 1 && chIndex <= 0" @click="turnPage(-1)">上一页</button>
-      <span aria-live="polite">第 {{ pageNumber }} / {{ pageTotal }} 页</span>
-      <button class="chip" :disabled="pageNumber === pageTotal && chIndex >= chapters.length - 1" @click="turnPage(1)">下一页</button>
-    </div>
-    <div v-if="html || (err && !loadingChapter)" class="mt-6 flex justify-center">
+    <div v-if="(html && (!rprefs.pages || pageNumber === pageTotal)) || (err && !loadingChapter)" v-show="!showSet" class="mt-6 flex justify-center">
       <div class="b-bar-end">
         <button class="b-nav" :disabled="chIndex <= 0" @click="stepChapter(-1)">
           <ChevronLeft class="size-4" />上一章
@@ -1798,8 +1828,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.breader .paged :deep(img) { max-height: 60dvh; object-fit: contain; }
-.breader .paged { height: 65dvh; column-width: 100vw; column-count: 1; column-gap: 0; overflow-x: auto; overflow-y:hidden; }
+.breader .paged :deep(img) { max-height: calc(100dvh - 130px - env(safe-area-inset-bottom)); object-fit: contain; }
+.breader .paged { height: calc(100dvh - 124px - env(safe-area-inset-bottom)); column-width: 100vw; column-count: 1; column-gap: 0; overflow: hidden; touch-action: pan-y pinch-zoom; }
 .breader {
   padding: 68px clamp(20px, 4vw, 40px) 40px;
   transition: background 0.25s ease, color 0.25s ease;
@@ -2042,5 +2072,19 @@ onMounted(() => {
     height: 40px;
     min-width: 84px;
   }
+}
+@media (max-width: 640px) {
+  .b-top { width: calc(100vw - 24px); gap: 6px; padding-block: 2px; }
+  .b-top-title { flex: 1; text-align: center; }
+  .b-top-btn { min-width: 40px; justify-content: center; min-height: 40px; flex-shrink: 0; }
+  .b-set-row { gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+  .b-set-row input { min-width: 0; flex: 1; height: 36px; accent-color: var(--color-primary); }
+  .b-set { padding-top: 0; gap: 10px; background: #1b1d24; color: #e7ecf5; }
+  .b-set-head { position: sticky; top: 0; z-index: 1; background: #1b1d24; border-bottom: 1px solid #ffffff18; }
+  .b-set-head button { min-height: 44px; }
+  .b-set-label { min-width: 60px; color: #c2c6d0; }
+  .b-set .chip { background: #ffffff12; color: #e7ecf5; min-height: 40px; }
+  .b-seg button, .b-reset { height: 38px; padding-inline: 8px; }
+  .b-seg .b-swatch { width: 34px; height: 34px; }
 }
 </style>

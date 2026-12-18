@@ -1,23 +1,33 @@
 <script setup lang="ts">
-import { useSlots } from 'vue'
+import { ChevronDown } from 'lucide-vue-next'
+import { ref, useSlots, watch } from 'vue'
 
 /**
  * 「分类 / 筛选」面板：分类页签 + 筛选下拉的公共外壳。
  * 视频、小说、漫画的浏览页共用，内容各自通过插槽填，避免三处样式走样。
  */
-withDefaults(defineProps<{ title?: string; filterLabel?: string }>(), {
+const props = withDefaults(defineProps<{ title?: string; filterLabel?: string; category?: string }>(), {
   title: '分类',
   filterLabel: '筛选',
 })
 
 const slots = useSlots()
+const expanded = ref(false)
+watch(() => props.category, () => { expanded.value = false })
 </script>
 
 <template>
   <section class="browse card">
-    <h2 class="browse-title">{{ title }}</h2>
+    <header class="browse-heading">
+      <h2 class="browse-title">{{ title }}</h2>
+      <button v-if="category" type="button" class="category-toggle" :aria-expanded="expanded"
+        @click="expanded = !expanded">
+        <span>{{ expanded ? '收起分类' : '分类 · ' + category }}</span>
+        <ChevronDown class="size-4 shrink-0" :class="{ 'rotate-180': expanded }" />
+      </button>
+    </header>
 
-    <div v-if="slots.pills" class="browse-pills">
+    <div v-if="slots.pills" class="browse-pills" :class="{ 'category-closed': category && !expanded, 'category-open': category && expanded }">
       <slot name="pills" />
     </div>
 
@@ -84,5 +94,26 @@ const slots = useSlots()
   border-radius: 999px;
   background: var(--color-surface-muted);
   font-size: 13px;
+}
+.category-toggle { display: none; }
+@media (max-width: 639px) {
+  .browse { padding: 12px; gap: 10px; }
+  .browse-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .browse-title { flex-shrink: 0; }
+  .category-toggle {
+    display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 42px;
+    padding-inline: 12px; border-radius: 12px; color: var(--primary);
+    background: var(--color-surface-muted); font-size: 13px; font-weight: 600;
+  }
+  .category-toggle span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .category-closed, .browse-filter-label { display: none; }
+  .category-open { max-height: 46dvh; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 4px; }
+  .category-open, .category-open :deep(.category-group) { gap: 6px; }
+  .category-open :deep(.category-group > span) { width: 100%; padding-block: 6px 2px; }
+  .category-open :deep(.chip) { min-height: 38px; height: auto; white-space: normal; overflow-wrap: anywhere; }
+  .browse-filter { padding-top: 8px; }
+  .browse-filter-row { gap: 6px; min-width: 0; }
+  .browse :deep(.inline-block), .browse :deep(.chip) { max-width: 100%; }
+  .browse :deep(.sel-btn) { max-width: 100%; min-height: 38px; }
 }
 </style>

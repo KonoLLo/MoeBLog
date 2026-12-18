@@ -41,4 +41,29 @@ withDefaults(defineProps<{ title: string; description?: string }>(), { descripti
     font-size: 21px;
   }
 }
+@media (max-width: 639px) {
+  .browse-hero {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    gap: 10px;
+    padding: 14px;
+  }
+  .browse-hero > :first-child, .browse-hero :deep(.searchbar), .browse-hero :deep(.source-list),
+  .browse-hero :deep(.v-discover), .browse-hero > :deep(.mt-3) { grid-column: 1 / -1; min-width: 0; }
+  .browse-hero__desc, .browse-hero :deep(.v-discover > span:not(.v-hint)) { display: none; }
+  .browse-hero :deep(.source-actions) { display: contents; }
+  .browse-hero:has(.source-actions > button) :deep(.searchbar) { display: contents; }
+  .browse-hero:has(.source-actions > button) :deep(.searchbar__field) { grid-row: 2; grid-column: 1; }
+  .browse-hero:has(.source-actions > button) :deep(.searchbar > button) { grid-row: 2; grid-column: 2; justify-content: center; }
+  .browse-hero:has(.source-actions > button) :deep(.searchbar > .inline-block) { grid-column: 1; grid-row: 3; }
+  .browse-hero:has(.source-actions > button) :deep(.source-actions > button) { grid-column: 2; grid-row: 3; }
+  .browse-hero :deep(.source-list > button) { min-height: 36px; }
+  .browse-hero :deep(.source-actions > button), .browse-hero :deep(.v-discover > button) { min-height: 42px; justify-content: center; }
+  .browse-hero :deep(.source-list .chip) { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (max-width: 359px) {
+  .browse-hero { padding: 12px; gap: 8px; }
+  .browse-hero :deep(.source-actions > button) { padding-inline: 8px; }
+  .browse-hero :deep(.source-actions > button svg) { display: none; }
+}
 </style>

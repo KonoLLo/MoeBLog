@@ -27,12 +27,18 @@ const current = computed(() => props.options.find((o) => o.value === props.model
  * 面板 Teleport 到 body：卡片入场动画带 transform，会让祖先自成一层层叠上下文，
  * 面板的 z-index 就被关在里面，展开后被下一张卡片盖住。挂到 body 上不受影响。
  */
-const pos = ref({ top: 0, left: 0, width: 160 })
+const pos = ref({ top: 0, left: 0, width: 160, height: 260, up: false })
 
 function place() {
   const r = btn.value?.getBoundingClientRect()
   if (!r) return
-  pos.value = { top: r.bottom + 6, left: r.left, width: Math.max(r.width, 160) }
+  const width = Math.min(Math.max(r.width, 180), innerWidth - 24)
+  const below = innerHeight - r.bottom - 18
+  const above = r.top - 18
+  const up = below < 200 && above > below
+  const height = Math.min(260, Math.max(60, up ? above : below))
+  pos.value = { top: up ? innerHeight - r.top + 6 : r.bottom + 6, up,
+    left: Math.max(12, Math.min(r.left, innerWidth - width - 12)), width, height }
 }
 
 function toggle() {
@@ -102,7 +108,11 @@ onBeforeUnmount(() => {
         v-if="open"
         ref="list"
         class="sel-list"
-        :style="{ top: pos.top + 'px', left: pos.left + 'px', minWidth: pos.width + 'px' }"
+        :style="{
+          [pos.up ? 'bottom' : 'top']: pos.top + 'px', left: pos.left + 'px',
+          minWidth: pos.width + 'px', maxWidth: 'calc(100vw - ' + (pos.left + 12) + 'px)',
+          maxHeight: pos.height + 'px',
+        }"
       >
         <li v-for="o in props.options" :key="o.value">
           <button
@@ -167,4 +177,5 @@ onBeforeUnmount(() => {
   color: var(--primary);
   font-weight: 700;
 }
+@media (max-width: 639px) { .sel-item { min-height: 44px; } }
 </style>

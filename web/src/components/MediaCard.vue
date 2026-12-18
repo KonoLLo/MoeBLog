@@ -121,6 +121,10 @@ watch(
 }
 
 .tag {
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   position: absolute;
   right: 8px;
   top: 8px;

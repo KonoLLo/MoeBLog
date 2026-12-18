@@ -30,6 +30,7 @@ import { ComicPageCache } from '@/lib/comicPageCache'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
+import { tapStep } from '@/lib/readerTap'
 import BrowseHero from '@/components/BrowseHero.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
@@ -1300,7 +1301,14 @@ function imageReady(index:number) {
   })
 }
 
+function comicTap(event: MouseEvent) {
+  if (!rprefs.pages || setOpen.value || rprefs.zoom !== 100 || event.timeStamp < ignoreClickUntil) return
+  const step = tapStep(event, rprefs.rtl)
+  if (step) goPage(step)
+}
+
 let swipe: {x:number; y:number; at:number} | null = null
+let ignoreClickUntil = 0
 function swipeStart(e:TouchEvent) {
   swipe = null
   if (!rprefs.pages || setOpen.value || rprefs.zoom !== 100 || e.touches.length !== 1 ||
@@ -1316,7 +1324,11 @@ function swipeEnd(e:TouchEvent) {
       rprefs.zoom !== 100 || (window.visualViewport?.scale ?? 1) > 1) return
   const t = e.changedTouches[0]
   const step = swipeStep(t.clientX-start.x,t.clientY-start.y,e.timeStamp-start.at,innerWidth,rprefs.rtl)
-  if (step) goPage(step)
+  if (step) {
+    if (e.cancelable) e.preventDefault()
+    else ignoreClickUntil = e.timeStamp + 350
+    goPage(step)
+  }
 }
 
 function goPage(delta:number) {
@@ -1385,7 +1397,14 @@ const pages = computed(() => {
   }))
 })
 const setOpen = ref(false)
-watch(setOpen, () => { seekPreview.value = null })
+watch(setOpen, (open, _, cleanup) => {
+  seekPreview.value = null
+  if (!open) return
+  const root = document.documentElement
+  const previous = root.style.overflow
+  root.style.overflow = 'hidden'
+  cleanup(() => { root.style.overflow = previous })
+})
 
 function loadPrefs() {
   try {
@@ -1419,6 +1438,7 @@ function onScroll() {
 }
 
 function onKey(e: KeyboardEvent) {
+  if (setOpen.value && e.key === 'Escape') setOpen.value = false
   if (stage.value !== 'reader' || setOpen.value || e.altKey || e.ctrlKey || e.metaKey || loadingEp.value) return
   if(rprefs.pages && ['ArrowLeft','ArrowRight'].includes(e.key))return goPage((e.key==='ArrowRight'?1:-1)*(rprefs.rtl?-1:1))
   if (e.key === 'ArrowLeft') stepEpisode(-1)
@@ -1510,11 +1530,11 @@ onMounted(async () => {
       </template>
 
       <template #meta>
-        <div v-if="sources.length" class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div v-if="sources.length" class="source-actions flex flex-wrap items-center gap-x-4 gap-y-2">
           <button v-if="flatCats.length" class="btn btn-soft btn-sm" type="button" @click="openBrowseCat(0)">
             <Compass class="size-4" />浏览全部漫画
           </button>
-          <div>
+          <div class="source-list">
             <button
               type="button"
               class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
@@ -1525,11 +1545,11 @@ onMounted(async () => {
               已加载 {{ sources.length }} 个书源
             </button>
             <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
-              <span v-for="s in sources" :key="s.key" class="chip">{{ s.name || s.key }}</span>
+              <span v-for="s in sources.filter(item => !item.settings?.length)" :key="s.key" class="chip">{{ s.name || s.key }}</span>
               <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
               <template v-for="source in sources" :key="'settings-' + source.key">
-                <fieldset v-if="source.settings?.length" class="mt-2 flex w-full flex-wrap items-center gap-3 text-sm">
-                  <legend class="mb-2 font-medium">{{ source.name || source.key }} · 本机设置</legend>
+                <details v-if="source.settings?.length" class="source-options w-full text-sm">
+                  <summary>{{ source.name || source.key }} · 本机设置</summary>
                   <label v-for="item in source.settings" :key="item.key" class="flex items-center gap-2">
                     {{ item.title }}
                     <select v-model="item.value" class="chip">
@@ -1537,7 +1557,7 @@ onMounted(async () => {
                     </select>
                   </label>
                   <button type="button" class="btn btn-soft btn-sm" @click="applySourceSettings(source)">保存此源并刷新</button>
-                </fieldset>
+                </details>
               </template>
             </div>
           </div>
@@ -1669,11 +1689,11 @@ onMounted(async () => {
   <!-- ===== 浏览页：完整分类筛选 + 网格 ===== -->
   <div v-else-if="stage === 'browse'" class="flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="backHome">
-      <span class="text-[12.5px] text-faint">共 {{ browseShown.length }} 部</span>
-      <span v-if="curCat" class="chip on">{{ curCat.label }}</span>
+      <span class="hidden sm:inline text-[12.5px] text-faint">共 {{ browseShown.length }} 部</span>
+      <span v-if="curCat" class="chip on hidden sm:inline-flex">{{ curCat.label }}</span>
     </BrowseBar>
 
-    <BrowsePanel title="浏览全部漫画">
+    <BrowsePanel title="浏览全部漫画" :category="curCat?.label || '全部'">
       <template #pills>
         <div v-if="catSource && catCatalog.length > 1" class="w-full flex flex-wrap items-center gap-2">
           <span class="text-faint text-xs">书源</span>
@@ -1681,7 +1701,7 @@ onMounted(async () => {
             :options="catCatalog.map(x => ({value:x.src.key,label:x.src.name}))"
             @update:model-value="switchCatalog" />
         </div>
-        <div v-for="(part, group) in catParts" :key="group" class="w-full flex flex-wrap items-center gap-2">
+        <div v-for="(part, group) in catParts" :key="group" class="category-group w-full flex flex-wrap items-center gap-2">
           <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
           <button v-for="(c,i) in part.items" :key="i" class="chip"
             :class="{ on: curCat && catItemKey(curCat) === catItemKey(c) }"
@@ -1902,25 +1922,37 @@ onMounted(async () => {
       <span class="c-bar-title">
         {{ detail?.title }}<template v-if="curEp?.title"> · {{ curEp.title }}</template>
       </span>
+      <span v-if="rprefs.pages && images.length" class="text-xs tabular-nums text-white" aria-live="polite">
+        {{page+1}}<template v-if="rprefs.pages === 2 && page + 1 < images.length">–{{page+2}}</template>/{{images.length}}
+      </span>
       <button class="c-bar-btn" aria-label="阅读设置" @click="setOpen = !setOpen"><Settings2 class="size-4" /></button>
       <button v-if="showTop" class="c-bar-btn" aria-label="回到顶部" @click="scrollTop"><ArrowUp class="size-4" /></button>
     </header>
 
-    <div v-if="setOpen" class="c-set">
+    <div v-if="setOpen" class="c-mask" @click.self="setOpen = false">
+    <section class="c-set" role="dialog" aria-label="阅读设置">
+      <header class="c-set-heading">
+        <strong>阅读设置</strong>
+        <button class="c-set-close" aria-label="关闭设置" @click="setOpen = false"><X class="size-5" /></button>
+      </header>
       <label v-if="images.length" class="c-set-row">
         <span class="c-label">第 {{ seekPreview ?? page + 1 }} / {{ images.length }} 张</span>
         <input type="range" aria-label="跳转到图片" min="1" :max="images.length" :value="seekPreview ?? page + 1"
           @input="seekPreview = Number(($event.target as HTMLInputElement).value)" @change="seekImage" @blur="seekPreview = null" />
       </label>
-      <p v-if="rprefs.pages && rprefs.zoom === 100" class="text-xs text-center">左右滑动翻页，放大后可拖动图片</p>
+      <p v-if="rprefs.pages && rprefs.zoom === 100" class="text-xs text-center">轻点两侧或左右滑动翻页，放大后可拖动图片</p>
       <div class="c-set-row">
         <span class="c-label">阅读模式</span>
         <div class="c-seg"><button v-for="(label,i) in ['条漫','单页','双页']" :key="label" :class="{on:rprefs.pages===i}" @click="layout(i)">{{label}}</button></div>
       </div>
       <div class="c-set-row">
+        <span class="c-label">{{ rprefs.pages ? '翻页方向' : '自动阅读' }}</span>
         <button v-if="rprefs.pages" class="chip" @click="rprefs.rtl=!rprefs.rtl;savePrefs()">{{rprefs.rtl?'从右到左':'从左到右'}}</button>
         <button v-else class="chip" @click="toggleAuto();setOpen=false">{{auto?'停止滚动':'自动滚动'}}</button>
-        <label>缩放 {{rprefs.zoom}}% <input type="range" min="100" max="250" step="10" v-model.number="rprefs.zoom" @change="savePrefs"></label>
+      </div>
+      <div class="c-set-row">
+        <label class="c-label" for="comic-zoom">缩放 {{rprefs.zoom}}%</label>
+        <input id="comic-zoom" type="range" min="100" max="250" step="10" v-model.number="rprefs.zoom" @change="savePrefs">
       </div>
       <div class="c-set-row">
         <span class="c-label">图片宽度</span>
@@ -1955,7 +1987,7 @@ onMounted(async () => {
           <button :class="{ on: !rprefs.autoHide }" @click="((rprefs.autoHide = false), savePrefs())">关</button>
         </div>
       </div>
-      <button class="c-set-close" aria-label="关闭设置" @click="setOpen = false"><X class="size-4" /></button>
+    </section>
     </div>
 
     <div v-if="loadingEp" class="c-state">
@@ -1967,8 +1999,8 @@ onMounted(async () => {
     </div>
     <div v-else-if="!images.length" class="c-state">这一话没有图片</div>
 
-    <div v-else class="overflow-x-auto" @touchstart.passive="swipeStart"
-      @touchend.passive="swipeEnd" @touchcancel.passive="swipe = null">
+    <div v-else class="overflow-x-auto" :class="{ 'c-paged': rprefs.pages, zoomed: rprefs.zoom !== 100 }" @click="comicTap" @touchstart.passive="swipeStart"
+      @touchend="swipeEnd" @touchcancel.passive="swipe = null">
       <div ref="strip" class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
       <ComicImage
         v-for="{url,i,ahead} in pages"
@@ -1989,10 +2021,7 @@ onMounted(async () => {
     </div>
 
     </div>
-    <div v-if="rprefs.pages && images.length" class="fixed bottom-16 left-1/2 -translate-x-1/2 z-30 card flex items-center gap-2 p-2 whitespace-nowrap" :dir="rprefs.rtl?'rtl':'ltr'">
-      <button class="chip" @click="goPage(-1)">上一页</button>{{page+1}} / {{images.length}}<button class="chip" @click="goPage(1)">下一页</button>
-    </div>
-    <footer class="c-foot" :class="{ dim: barDim }">
+    <footer v-if="!setOpen && !loadingEp && (!rprefs.pages || page + rprefs.pages >= images.length || err)" class="c-foot">
       <button class="c-nav" :disabled="epIndex <= 0" @click="stepEpisode(-1)">
         <ChevronLeft class="size-4" />上一话
       </button>
@@ -2143,7 +2172,7 @@ onMounted(async () => {
   position: relative;
   min-height: 100dvh;
   /* 阅读外壳已经去掉了页面宽度限制和上下留白，这里只补工具栏的位置 */
-  padding: 8px clamp(8px, 2vw, 24px) 96px;
+  padding: 68px clamp(8px, 2vw, 24px) max(16px, env(safe-area-inset-bottom));
   /* 阅读背景固定深色，不跟亮色主题走 */
   background: #0e0f12;
   color: #e6e7ea;
@@ -2194,6 +2223,13 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
+.c-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 97;
+  background: #0006;
+  touch-action: pan-y;
+}
 .c-set {
   position: fixed;
   top: 64px;
@@ -2219,9 +2255,6 @@ onMounted(async () => {
   justify-content: space-between;
   gap: 12px;
 }
-.c-set .c-label {
-  color: #9a9ca3;
-}
 .c-seg {
   display: flex;
   gap: 4px;
@@ -2239,12 +2272,14 @@ onMounted(async () => {
   background: var(--color-primary);
   color: var(--on-primary);
 }
-.c-set-close {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  color: #9a9ca3;
-}
+.c-set-heading, .c-set-close { display: flex; align-items: center; }
+.c-set-heading { justify-content: space-between; border-bottom: 1px solid #ffffff18; }
+.c-set-close { width: 44px; height: 44px; justify-content: center; }
+.c-set input[type=range] { min-width: 0; flex: 1; height: 36px; accent-color: var(--color-primary); }
+.c-set .c-label { color: #c2c6d0; font-size: 13px; }
+.c-set .chip { color: #e7ecf5; background: #ffffff12; min-height: 40px; }
+.c-paged { min-height: calc(100dvh - 80px); }
+.c-paged:not(.zoomed) { touch-action: pan-y pinch-zoom; }
 
 .c-state {
   display: flex;
@@ -2263,10 +2298,8 @@ onMounted(async () => {
 }
 
 .c-foot {
-  position: fixed;
-  bottom: 12px;
-  left: 50%;
-  z-index: 95;
+  width: fit-content;
+  margin: 14px auto 0;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -2275,15 +2308,6 @@ onMounted(async () => {
   border-radius: 999px;
   background: rgba(20, 21, 25, 0.62);
   backdrop-filter: blur(10px);
-  transform: translateX(-50%);
-  transition: opacity var(--dur-normal) var(--ease-out);
-}
-.c-foot.dim {
-  opacity: 0.28;
-}
-.c-foot:hover,
-.c-foot:focus-within {
-  opacity: 1;
 }
 .c-nav {
   display: inline-flex;
@@ -2310,15 +2334,34 @@ onMounted(async () => {
   .c-reader {
     padding-inline: 0;
   }
-  .c-set-row { flex-wrap: wrap; }
-  .c-set input[type="range"] { max-width: 42vw; }
-  .c-foot {
-    bottom: max(10px, env(safe-area-inset-bottom));
+  .c-bar { width: calc(100vw - 24px); gap: 6px; padding-block: 2px; }
+  .c-bar-title { flex: 1; text-align: center; }
+  .c-bar-btn { min-width: 40px; justify-content: center; min-height: 40px; flex-shrink: 0; }
+  .c-set {
+    top: auto;
+    bottom: 0;
+    width: 100%;
+    max-height: 90dvh;
+    border-radius: 22px 22px 0 0;
+    padding: 0 16px max(16px, env(safe-area-inset-bottom));
+    gap: 10px;
+    background: #1b1d24;
   }
+  .c-set-heading { position: sticky; top: 0; background: #1b1d24; z-index: 1; }
+  .c-set-row, .c-set-heading { flex: none; }
+  .c-set-row { gap: 6px; }
+  .c-set-row .c-label { min-width: 92px; }
+  .c-seg button { height: 40px; padding-inline: 8px; }
+
   /* 触屏要够大：设计案 9.4「工具栏按钮足够大」「底部上一话/下一话区域适合触屏」 */
   .c-nav {
     height: 40px;
     min-width: 84px;
   }
 }
+.source-options { border-top: 1px solid var(--color-border); padding-block: 4px; }
+.source-options summary { cursor: pointer; font-weight: 600; padding-block: 10px; }
+.source-options label { justify-content: space-between; margin-bottom: 8px; overflow-wrap: anywhere; }
+.source-options select { max-width: 55%; min-height: 40px; }
+.source-options button { min-height: 40px; width: 100%; }
 </style>

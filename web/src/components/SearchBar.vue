@@ -74,4 +74,12 @@ function onSubmit() {
 .searchbar__input {
   padding-left: 36px;
 }
+@media (max-width: 639px) {
+  .searchbar { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .searchbar__input { font-size: 16px; height: 44px; }
+  .searchbar > button { grid-column: 2; grid-row: 1; min-height: 44px; padding-inline: 14px; }
+  .searchbar > button :deep(svg:not(.animate-spin)) { display: none; }
+  .searchbar :deep(.inline-block) { grid-column: 1 / -1; min-width: 0; }
+  .searchbar :deep(.sel-btn) { width: 100%; min-height: 42px; }
+}
 </style>
