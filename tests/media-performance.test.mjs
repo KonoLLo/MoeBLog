@@ -325,19 +325,19 @@ test('长图加载后按真实高度恢复，用户已经滚走时不抢回位�
   const {default:ts} = await import('typescript')
   const {runInNewContext} = await import('node:vm')
   const view=readFileSync(new URL('../web/src/views/ComicView.vue',import.meta.url),'utf8')
-  const script=view.slice(view.indexOf('function waitingAtTarget'),view.indexOf('let swipe:'))
+  const script=view.slice(view.indexOf('function cancelResume'),view.indexOf('let swipe:'))
   let top=300,height=800,flush
   const target={getBoundingClientRect:()=>({top,height})}
-  const {positionReader,imageReady}=runInNewContext(ts.transpile(script,{target:ts.ScriptTarget.ES2022})+
-    ';({positionReader,imageReady})',{pendingOffset:null,rprefs:{pages:0},page:{value:1},strip:{value:{children:[{},target]}},
-      nextTick:fn=>flush=fn,window:{scrollBy:opts=>top-=opts.top}})
+  const {positionReader,imageReady,cancelResume}=runInNewContext(ts.transpile(script,{target:ts.ScriptTarget.ES2022})+
+    ';({positionReader,imageReady,cancelResume})',{pendingOffset:null,rprefs:{pages:0},page:{value:1},strip:{value:{children:[{},target]}},
+      requestAnimationFrame:fn=>flush=fn,window:{scrollBy:opts=>top-=opts.top}})
   positionReader(.5)
   assert.equal(top,-400)
-  imageReady(1);height=4000;flush()
+  top+=86;imageReady(1);height=4000;flush()
   assert.equal(top,-2000)
   positionReader(.25)
   top-=100
-  imageReady(1);height=8000;flush()
+  imageReady(1);cancelResume();height=8000;flush()
   assert.equal(top,-1100)
 })
 

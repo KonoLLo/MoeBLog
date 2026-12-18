@@ -1221,7 +1221,7 @@ const readingKey=ref('')
 const auto=ref(false)
 let scrollTimer:number|undefined
 const strip = ref<HTMLElement | null>(null)
-let pendingOffset: {index:number; fraction:number; top:number} | null = null
+let pendingOffset: {index:number; fraction:number} | null = null
 let autoFrame = 0
 function stopAuto() {
   auto.value = false
@@ -1254,8 +1254,7 @@ function recordPosition(force:boolean) {
   let offset = page.value
   if (!rprefs.pages) {
     if (!strip.value?.children.length) return
-    if (pendingOffset && waitingAtTarget(pendingOffset)) return
-    pendingOffset = null
+    if (pendingOffset) return
     offset = stripOffset(strip.value.children)
     page.value = Math.floor(offset)
   }
@@ -1267,11 +1266,8 @@ function recordPosition(force:boolean) {
 }
 function saveImagePosition() { recordPosition(true) }
 
-// 上方图片解码时 scrollY 可能变化，比较目标在视口内的位置，避免把浏览器的锚定当作手动滚动。
-function waitingAtTarget(pending: {index:number; top:number}) {
-  const target = strip.value?.children[pending.index]
-  return !!target && Math.abs(target.getBoundingClientRect().top - pending.top) < 3
-}
+// 占位图变高也会触发 scroll，只在用户主动操作时取消恢复。
+function cancelResume() { pendingOffset = null }
 function alignStrip(el:Element, fraction:number) {
   const rect = el.getBoundingClientRect()
   window.scrollBy({top:rect.top + rect.height * fraction,behavior:'instant'})
@@ -1282,7 +1278,7 @@ function positionReader(fraction=0) {
     const target = strip.value?.children[page.value]
     if (target) {
       alignStrip(target, fraction)
-      if (fraction) pendingOffset = {index:page.value, fraction, top:target.getBoundingClientRect().top}
+      if (fraction) pendingOffset = {index:page.value, fraction}
       return
     }
   }
@@ -1295,12 +1291,12 @@ function imageReady(index:number) {
   }
   const pending = pendingOffset
   if (!pending || pending.index !== index) return
-  const stillHere = waitingAtTarget(pending)
-  void nextTick(() => {
+  // 等上一张图的高度补偿、Vue 更新和浏览器布局全部完成，再按实际图片高度校正。
+  requestAnimationFrame(() => {
     if (pendingOffset !== pending) return
     pendingOffset = null
     const target = strip.value?.children[index]
-    if (target && stillHere) alignStrip(target, pending.fraction)
+    if (target) alignStrip(target, pending.fraction)
   })
 }
 
@@ -1360,8 +1356,19 @@ function readerVisibility() {
 onMounted(()=>{
   window.addEventListener('pagehide',saveImagePosition)
   document.addEventListener('visibilitychange',readerVisibility)
+  window.addEventListener('wheel',cancelResume,{passive:true})
+  window.addEventListener('touchmove',cancelResume,{passive:true})
+  window.addEventListener('pointerdown',cancelResume)
+  window.addEventListener('keydown',cancelResume)
 })
-onBeforeUnmount(()=>document.removeEventListener('visibilitychange',readerVisibility))
+onBeforeUnmount(()=>{
+  document.removeEventListener('visibilitychange',readerVisibility)
+  window.removeEventListener('wheel',cancelResume)
+  window.removeEventListener('touchmove',cancelResume)
+  window.removeEventListener('pointerdown',cancelResume)
+  window.removeEventListener('keydown',cancelResume)
+  cancelResume()
+})
 onBeforeUnmount(()=>{saveImagePosition();stopAuto();clearTimeout(scrollTimer);window.removeEventListener('pagehide',saveImagePosition)})
 const rprefs = reactive({ pages:0,rtl:false,zoom:100,width: 900, gap: 6, autoHide: true })
 const readyPages = reactive(new Set<number>())
