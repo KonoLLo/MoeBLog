@@ -33,6 +33,25 @@
 
 ## 运行与部署
 
+### 一键部署
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
+
+点击按钮后授权 Cloudflare 账号，Workers Builds 会按 `wrangler.toml` 自动执行 `npm run build`，再绑定 D1 `DB` 与 KV `CACHE`（R2 `IMG_BUCKET` 可选）即可完成部署。
+一键部署默认使用本仓库源码，如需自定义请 FORK 本仓库后自行更改仓库地址或手动部署。
+
+### 手动部署
+
+先创建资源并将 ID 填回 `wrangler.toml`，按需设置密钥后执行 `npm run deploy`：
+
+```bash
+npx wrangler d1 create moeblog
+npx wrangler kv namespace create CACHE
+npx wrangler r2 bucket create moeblog-img   # R2 可选
+npx wrangler secret put ADMIN_PASSWORD      # 另 SESSION_SECRET / STREAM_SECRET 可选
+npm run deploy
+```
+
 ### 本地开发
 
 需要 Node.js 20+。安装依赖后开两个终端，表结构首次请求自动创建/补齐，无需手动迁移。
@@ -53,24 +72,6 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 | `npm run typecheck` | 类型检查 |
 | `npm run db:local` | 本地数据库迁移 |
 | `npm run db:remote` | 线上数据库迁移 |
-
-### 一键部署
-
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
-
-点击按钮后授权 Cloudflare 账号，Workers Builds 会按 `wrangler.toml` 自动执行 `npm run build`，再绑定 D1 `DB` 与 KV `CACHE`（R2 `IMG_BUCKET` 可选）即可完成部署。
-
-### 手动部署
-
-先创建资源并将 ID 填回 `wrangler.toml`，按需设置密钥后执行 `npm run deploy`：
-
-```bash
-npx wrangler d1 create moeblog
-npx wrangler kv namespace create CACHE
-npx wrangler r2 bucket create moeblog-img   # R2 可选
-npx wrangler secret put ADMIN_PASSWORD      # 另 SESSION_SECRET / STREAM_SECRET 可选
-npm run deploy
-```
 
 ## 环境变量和密钥
 
