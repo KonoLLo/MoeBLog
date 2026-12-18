@@ -11,7 +11,6 @@
 ## 目录
 
 - [功能一览](#功能一览)
-- [技术栈](#技术栈)
 - [运行与部署](#运行与部署)
 - [环境变量和密钥](#环境变量和密钥)
 - [酒馆（可选）](#酒馆可选)
@@ -31,10 +30,6 @@
 - **服务器监控**：Bash 探针（`public/monitor/agent.sh`）采集 CPU、内存、磁盘、网络与负载，后台展示趋势。
 - **小游戏 / 模拟器**：`public/play/games.json` 驱动的小游戏列表；EmulatorJS 掌机模拟器（ROM 本地加载）。
 - **外观 / 后台**：主题色相、亮暗、头图、樱花特效与 Live2D 看板娘；文章、书源、站点、图床、AI、监控均可在后台管理。
-
-## 技术栈
-
-Cloudflare Workers + Hono + D1 + KV（图床可选 R2）；前端 Vue 3 + Vite 6 + Tailwind CSS 4 + TypeScript 5，静态资源由 Workers Assets 托管；视频 ArtPlayer + HLS.js，Markdown 编辑器 md-editor-v3。
 
 ## 运行与部署
 
