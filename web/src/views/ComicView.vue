@@ -41,6 +41,7 @@ interface SourceRow {
   source_key: string
   script: string
   has_token?: number | boolean
+  has_cookie?: number | boolean
 }
 interface ProgressItem {
   title: string
@@ -697,10 +698,10 @@ function clearResults() {
 
 function loadSourceRows(signal?: AbortSignal) {
   return cached<SourceRow[]>(
-    'comic:sources:v2',
+    'comic:sources:v3',
     TTL.sources,
     async (runSignal) => {
-      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=2', { signal: runSignal })
+      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=3', { signal: runSignal })
       return d.sources || []
     },
     signal,
@@ -721,7 +722,7 @@ async function boot() {
     }
     const ids = new Map(rows.map(row => [row.source_key, row.id]))
     const res = await loadSources(
-      rows.map((s) => ({ key: s.source_key, script: s.script, hasToken: !!s.has_token })),
+      rows.map((s) => ({ key: s.source_key, script: s.script, hasToken: !!s.has_token, hasCookie: !!s.has_cookie })),
       signal,
     )
     if (signal.aborted) return
@@ -866,7 +867,12 @@ function retryDetail() {
 
 let readerSeq = 0
 
-async function openReader(ep: Chapter, resume=false) {
+function spreadStart(offset: number, length: number, count: number) {
+  const index = Math.max(0, Math.min(offset, length - 1))
+  return count > 1 ? index - index % count : index
+}
+
+async function openReader(ep: Chapter, resume=false, fromEnd=false) {
   stopAuto()
   saveImagePosition()
   readingKey.value=''
@@ -897,7 +903,7 @@ async function openReader(ep: Chapter, resume=false) {
     })
     const key=episodeKey(ctx,ep)
     const offset=resume ? shelf.positions.value[key]||0 : 0
-    page.value=Math.max(0,Math.min(offset,images.value.length-1))
+    page.value = spreadStart(fromEnd ? images.value.length - 1 : offset, images.value.length, rprefs.pages)
     loadingEp.value=false
     await nextTick()
     if(seq!==readerSeq||signal.aborted)return
@@ -1004,11 +1010,10 @@ onBeforeUnmount(() => {
 /** 上下话按目录位置走；curEp 就是 episodes 里的那个对象 */
 const epIndex = computed(() => (curEp.value ? episodes.value.indexOf(curEp.value) : -1))
 
-function stepEpisode(delta: number) {
+function stepEpisode(delta: number, fromEnd=false) {
   const i = epIndex.value + delta
   if (i < 0 || i >= episodes.value.length) return
-  window.scrollTo({ top: 0, behavior: 'smooth' })
-  openReader(episodes.value[i])
+  openReader(episodes.value[i], false, fromEnd)
 }
 
 function backDetail() {
@@ -1098,7 +1103,7 @@ function positionReader() {
 
 function goPage(delta:number) {
   const next=page.value+delta*rprefs.pages
-  if(next<0||next>=images.value.length)return stepEpisode(delta)
+  if(next<0||next>=images.value.length)return stepEpisode(delta, delta < 0)
   page.value=next
   positionReader()
   saveImagePosition()
@@ -1106,6 +1111,7 @@ function goPage(delta:number) {
 async function layout(n:number){
   saveImagePosition()
   stopAuto()
+  page.value = spreadStart(page.value, images.value.length, n)
   rprefs.pages=n
   savePrefs()
   await nextTick()

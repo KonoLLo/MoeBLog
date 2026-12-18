@@ -118,8 +118,14 @@ test('漫画图片脚本原地修改或抛错后均释放位图和画布', async
     ';runModifyImage', { Blob, OffscreenCanvas:Canvas, createImageBitmap:async()=>({width:20,height:30,close(){closed++}}) })
   assert.equal((await modify(new ArrayBuffer(8), 'function modifyImage(img) {}')).byteLength,5)
   await assert.rejects(modify(new ArrayBuffer(8), 'function modifyImage(img) { throw Error("bad") }'), /bad/)
-  assert.equal(closed,2)
-  assert.deepEqual(canvases.map(c=>c.width),[0,0])
+  await modify(new ArrayBuffer(8), `function modifyImage(img) {
+    const tile = img.copyRange(0,0,10,10)
+    return Image.empty(20,30).fillImageAt(0,0,tile)
+  }`)
+  await assert.rejects(modify(new ArrayBuffer(8),
+    'function modifyImage(img) { Image.empty(10,10); throw Error("bad") }'), /bad/)
+  assert.equal(closed,4)
+  assert.deepEqual(canvases.map(c=>c.width),[0,0,0,0,0,0,0])
 })
 
 test('mixed 同时接收数组和分区对象', () => {

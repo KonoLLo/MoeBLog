@@ -358,13 +358,16 @@ function aesCfb(key, iv, data, blockSize, encrypt) {
   const v = aesBytes(iv).slice(0, 16)
   const out = new Uint8Array(src.length)
   const ks = new Uint8Array(16)
-  const step = blockSize || 16
+  const step = blockSize ?? 16
+  if (!Number.isInteger(step) || step < 1 || step > 16) throw new RangeError('AES-CFB 分段长度应为 1 到 16 字节')
   for (let off = 0; off < src.length; off += step) {
     aesEncryptBlock(w, nr, v, 0, ks, 0)
     const end = Math.min(off + step, src.length)
     for (let j = off; j < end; j++) out[j] = src[j] ^ ks[j - off]
-    if (encrypt) v.set(out.subarray(off, off + 16))
-    else v.set(src.subarray(off, off + 16))
+    // 保留反馈寄存器的后半部分，只追加本段密文。
+    const size = end - off
+    v.copyWithin(0, size)
+    v.set((encrypt ? out : src).subarray(off, end), 16 - size)
   }
   return out.buffer
 }
@@ -849,20 +852,22 @@ class VeneraImage {
     return this.canvas.height
   }
   static empty(width, height) {
-    return new VeneraImage(new OffscreenCanvas(width, height))
+    return new this(new OffscreenCanvas(width, height))
   }
   copyRange(x, y, width, height) {
-    const c = new OffscreenCanvas(width, height)
+    const result = this.constructor.empty(width, height)
+    const c = result.canvas
     c.getContext('2d').drawImage(this.canvas, x, y, width, height, 0, 0, width, height)
-    return new VeneraImage(c)
+    return result
   }
   copyAndRotate90() {
-    const c = new OffscreenCanvas(this.canvas.height, this.canvas.width)
+    const result = this.constructor.empty(this.height, this.width)
+    const c = result.canvas
     const ctx = c.getContext('2d')
     ctx.translate(c.width, 0)
     ctx.rotate(Math.PI / 2)
     ctx.drawImage(this.canvas, 0, 0)
-    return new VeneraImage(c)
+    return result
   }
   fillImageAt(x, y, other) {
     this.canvas.getContext('2d').drawImage(other.canvas, x, y)
@@ -876,26 +881,32 @@ class VeneraImage {
 
 /** modifyImage 是一段脚本字符串，里面定义 modifyImage(image) 并返回新 Image */
 async function runModifyImage(bytes, code) {
-  const fn = new Function('Image', `${code}\n;return typeof modifyImage === 'function' ? modifyImage : null`)(VeneraImage)
-  if (typeof fn !== 'function') return bytes
-  const bmp = await createImageBitmap(new Blob([bytes]))
-  let canvas, output
+  // 每次处理单独跟踪切片，异步重排时不能释放其他图片的画布。
+  const canvases = []
+  class Image extends VeneraImage {
+    constructor(canvas) {
+      super(canvas)
+      canvases.push(canvas)
+    }
+  }
   try {
+    const fn = new Function('Image', `${code}\n;return typeof modifyImage === 'function' ? modifyImage : null`)(Image)
+    if (typeof fn !== 'function') return bytes
+    const bmp = await createImageBitmap(new Blob([bytes]))
+    let original
     try {
-      canvas = new OffscreenCanvas(bmp.width, bmp.height)
-      canvas.getContext('2d').drawImage(bmp, 0, 0)
+      original = Image.empty(bmp.width, bmp.height)
+      original.canvas.getContext('2d').drawImage(bmp, 0, 0)
     } finally {
       bmp.close?.()
     }
-    const original = new VeneraImage(canvas)
     const out = await fn(original)
-    output = (out ?? original).canvas
+    const output = (out ?? original).canvas
     const blob = await output.convertToBlob({ type: 'image/webp', quality: 0.92 })
     return blob.arrayBuffer()
   } finally {
     // 编码完成即释放大画布，不等待长条漫整话结束。
-    if (canvas) canvas.width = 0
-    if (output && output !== canvas) output.width = 0
+    for (const canvas of canvases) canvas.width = 0
   }
 }
 
@@ -1082,6 +1093,14 @@ class ComicSource {
   key = ''
   version = ''
   url = ''
+
+  // 仅表示服务端已配置凭据，过期与否由源站请求决定。
+  get isLogged() {
+    return storeOf(this).logged === true
+  }
+  set isLogged(value) {
+    storeOf(this).logged = !!value
+  }
 
   loadSetting(key, defaultValue) {
     const store = storeOf(this)
@@ -1414,6 +1433,7 @@ async function handleMessage(msg, callSignal) {
       for (const s of msg.sources) {
         try {
           const inst = loadSource(s.key, s.script)
+          storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
           let settings = []
           // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
           try { settings = sourceSettings(inst, s.settings) } catch {}
@@ -1545,6 +1565,7 @@ async function handleMessage(msg, callSignal) {
         if (!r.ok) throw new Error(resp?.error || `保存登录结果失败（${r.status}）`)
         savedToken = !!resp?.savedToken
         savedCookie = !!resp?.savedCookie
+        if (savedToken || savedCookie) storeOf(inst).logged = true
       }
       self.postMessage({
         id: msg.id,

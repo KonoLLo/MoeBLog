@@ -9,6 +9,7 @@ export interface WorkerSource {
   script: string
   /** 服务端已保存 token 时，Worker 只注入占位符，真实值由代理注入 */
   hasToken?: boolean
+  hasCookie?: boolean
 }
 
 export interface LoginResult {
@@ -265,7 +266,7 @@ export async function loadSources(input: WorkerSource[], signal?: AbortSignal): 
   throwIfAborted(signal)
   const sources = input.map(s => ({ ...s, settings: readSourceSettings(s.key) }))
   const sig = sources
-    .map((s) => `${s.key}\u0000${s.hasToken ? '1' : '0'}\u0000${JSON.stringify(s.settings)}\u0000${s.script}`)
+    .map((s) => `${s.key}\u0000${s.hasToken ? '1' : '0'}\u0000${s.hasCookie ? '1' : '0'}\u0000${JSON.stringify(s.settings)}\u0000${s.script}`)
     .join('\u0001')
   if (worker && workerReady && lastSources && lastSourcesSig === sig && lastLoadResult) {
     return lastLoadResult

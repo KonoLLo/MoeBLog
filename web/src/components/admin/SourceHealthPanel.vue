@@ -15,6 +15,7 @@ interface Row {
   source_url?: string
   script?: string
   has_token?: number
+  has_cookie?: number
 }
 const kind = ref<Kind>('视频')
 const rows = ref<Row[]>([])
@@ -46,7 +47,7 @@ async function list() {
   note.value = ''
   try {
     const path =
-      kind.value === '视频' ? 'video/sites' : kind.value === '小说' ? 'read/sources' : 'comic/sources?v=2'
+      kind.value === '视频' ? 'video/sites' : kind.value === '小说' ? 'read/sources' : 'comic/sources?v=3'
     const r = await within(signal, 12000, (s) =>
       api<{ sites?: Row[]; sources?: Row[] }>('/api/' + path, { signal: s }),
     )
@@ -127,7 +128,7 @@ async function check(row: Row) {
       const configuredKey = row.source_key!
       const initialized = await step(
         '初始化',
-        (s) => c.loadSources([{ key: configuredKey, script: row.script!, hasToken: !!row.has_token }], s),
+        (s) => c.loadSources([{ key: configuredKey, script: row.script!, hasToken: !!row.has_token, hasCookie: !!row.has_cookie }], s),
         (x) => !!x.loaded[0]?.key,
       )
       // 脚本注册后返回的 key 可能和数据库中的标识不同。

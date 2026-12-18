@@ -250,3 +250,24 @@ test('compact detail preserves long lists and issues a ticket only for the selec
   assert.ok(ticket.proxy.startsWith('/proxy/stream/'))
   assert.equal((await request('&line=1&episode=72')).status, 404)
 })
+
+test('跨话回翻定位末屏，双页恢复不跳过首页，正向翻页从头开始', async () => {
+  const {readFileSync} = await import('node:fs')
+  const {default:ts} = await import('typescript')
+  const {runInNewContext} = await import('node:vm')
+  const source = readFileSync(new URL('../web/src/views/ComicView.vue', import.meta.url),'utf8')
+  const extract = (start,end) => source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)))
+  const code = extract('function spreadStart','async function openReader') + extract('function goPage','async function layout')
+  const calls = [], page = {value:0}
+  const {spreadStart, goPage} = runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022}) +
+    ';({spreadStart,goPage})',{page,images:{value:['a','b','c']},rprefs:{pages:2},stepEpisode:(...args)=>calls.push(args)})
+  assert.equal(spreadStart(3,4,2),2)
+  assert.equal(spreadStart(4,5,2),4)
+  assert.equal(spreadStart(1,4,2),0)
+  assert.equal(spreadStart(3,4,0),3)
+  assert.equal(spreadStart(-1,0,2),0)
+  goPage(-1)
+  page.value=2
+  goPage(1)
+  assert.deepEqual(calls,[[-1,true],[1,false]])
+})

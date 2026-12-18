@@ -143,3 +143,39 @@ test('缩略图处理失败切换线路，备用 GET 不带 POST 内容，不执
   assert.equal(res.result.buffer.byteLength,12)
   assert.deepEqual(requests,[['POST','original','body'],['GET','backup',undefined]])
 })
+
+test('初始化可读取登录标志，Cookie 源不会得到 Token 占位符，重载清除状态', async () => {
+  const rt = runtime()
+  const script = `class Source extends ComicSource {
+    key = 'demo'
+    init() { this.initial = this.isLogged }
+  }`
+  for (const config of [{hasToken:true}, {hasCookie:true}, {}]) {
+    const response = await rt.send({cmd:'load',sources:[{script,key:'demo',...config}]})
+    assert.deepEqual(response.failed, [])
+    const source = rt.sources.get('demo')
+    assert.equal(source.initial, !!(config.hasCookie || config.hasToken))
+    assert.equal(source.loadData('token'),config.hasToken ? '__MOE_SRC_TOKEN__' : null)
+    assert.equal(source.loadData('cookie'),null)
+  }
+})
+
+test('图片 AES-CFB 分段反馈兼容标准实现，支持不完整尾段', async () => {
+  const {createCipheriv} = await import('node:crypto')
+  const rt = runtime()
+  const script = `class Source extends ComicSource {
+    key = 'demo'
+    convert = Convert
+  }`
+  await rt.send({cmd:'load', sources:[{key:'demo',script}]})
+  const api = rt.sources.get('demo').convert
+  const key = Buffer.alloc(16,3), iv = Buffer.alloc(16,9)
+  const plain = Buffer.from('Test image payload that ends with a partial segment')
+  for (const [name, step] of [['aes-128-cfb8',1],['aes-128-cfb',16]]) {
+    const cipher = createCipheriv(name,key,iv)
+    const encrypted = Buffer.concat([cipher.update(plain),cipher.final()])
+    assert.deepEqual(Buffer.from(api.decryptAesCfb(encrypted,key,iv,step)),plain)
+    assert.deepEqual(Buffer.from(api.encryptAesCfb(plain,key,iv,step)),encrypted)
+  }
+  assert.throws(()=>api.decryptAesCfb(plain,key,iv,-1),/AES-CFB/)
+})

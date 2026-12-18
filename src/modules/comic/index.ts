@@ -27,10 +27,11 @@ comic.get('/sources', async (c) => {
   // 脚本正文很大（整批上百 KB），每进一次漫画页就重读 D1 并重新序列化不划算，
   // 所以整份结果进 KV；后台任何写操作都会清掉这个键，不会读到旧源。
   // 键名带版本，避免升级后读到旧缓存里曾经含有的账号密码。
-  const sources = await cached(c.env, 'comic-sources-v2', 3600, async () => {
+  const sources = await cached(c.env, 'comic-sources-v3', 3600, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT id, name, source_key, script, image_mode,
-        CASE WHEN token IS NOT NULL AND TRIM(token) <> '' THEN 1 ELSE 0 END AS has_token
+        CASE WHEN token IS NOT NULL AND TRIM(token) <> '' THEN 1 ELSE 0 END AS has_token,
+        CASE WHEN cookie IS NOT NULL AND TRIM(cookie) <> '' THEN 1 ELSE 0 END AS has_cookie
        FROM comic_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id`,
     ).all()
     return results ?? []
@@ -97,7 +98,7 @@ admin.use('*', requireAdmin())
  */
 admin.use('*', async (c, next) => {
   await next()
-  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources-v2')
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources-v3')
 })
 
 admin.get('/sources', async (c) => {
