@@ -717,7 +717,7 @@ function createNetwork(sourceKey) {
     }
   }
 
-  async function netFetch(method, url, headers = {}, data, signalOverride) {
+  async function netFetch(method, url, headers = {}, data, signalOverride, hasImageFallback = false) {
     const signal = signalOverride || callSignal || undefined
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     let host = ''
@@ -776,7 +776,8 @@ function createNetwork(sourceKey) {
         throw err
       }
       const status = res.status
-      const retryable = status === 403 || status === 408 || status === 425 || status === 429 || status >= 500
+      // 图片有自己的备用配置时，明确拒绝直接交还上层；限流仍按原策略退避。
+      const retryable = (status === 403 && !hasImageFallback) || status === 408 || status === 425 || status === 429 || status >= 500
       if (retryable && attempt + 1 < maxAttempts) {
         try {
           await res.arrayBuffer()
@@ -797,8 +798,8 @@ function createNetwork(sourceKey) {
   }
 
   const network = {
-    async fetchBytes(method, url, headers, data, signal) {
-      const r = await netFetch(method, url, headers, data, signal)
+    async fetchBytes(method, url, headers, data, signal, hasImageFallback = false) {
+      const r = await netFetch(method, url, headers, data, signal, hasImageFallback)
       return { status: r.status, headers: r.headers, body: await r.res.arrayBuffer() }
     },
     async sendRequest(method, url, headers, data, signal) {
@@ -953,7 +954,7 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
     if (method !== 'GET' && method !== 'POST') throw new Error('图片代理仅支持 GET 和 POST')
     let r, failure
     try {
-      r = await net.network.fetchBytes(method, target, headers, method === 'POST' ? activeCfg.data : undefined, signal)
+      r = await net.network.fetchBytes(method, target, headers, method === 'POST' ? activeCfg.data : undefined, signal, !!onLoadFailed)
     } catch (err) {
       if (signal?.aborted || err?.name === 'AbortError' || !onLoadFailed) throw err
       failure = err

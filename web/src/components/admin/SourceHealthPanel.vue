@@ -67,10 +67,10 @@ async function check(row: Row) {
   const term = keyword.value.trim()
   busy.value = true
   note.value = ''
-  async function step<T>(name: string, run: (s: AbortSignal) => Promise<T>, valid?: (value: T) => boolean) {
+  async function step<T>(name: string, run: (s: AbortSignal) => Promise<T>, valid?: (value: T) => boolean, timeout = 15000) {
     signal.throwIfAborted()
     note.value = '正在检查 ' + name
-    const data = await measure(kind.value, row.id, name, () => within(signal, 15000, run), valid)
+    const data = await measure(kind.value, row.id, name, () => within(signal, timeout, run), valid)
     records.value = samples()
     if (valid && !valid(data)) throw Error('empty')
     return data
@@ -135,11 +135,27 @@ async function check(row: Row) {
       const key = initialized.loaded[0].key
       const call = <T,>(method: string, args: unknown[], s: AbortSignal) =>
         c.callSource<T>(key, method, args, undefined, s, { fresh: true })
+      const probe = deep.value ? await import('@/lib/comicProbe') : null
+      let catalog: Comic | null = null
+      let partial = false
+      if (probe) {
+        try {
+          catalog = await step('分类或发现', s => probe.probeCatalog(key, s), x => !!x)
+        } catch {
+          signal.throwIfAborted()
+          partial = true
+        }
+      }
       const hits = await step(
         '搜索',
         (s) => call<{ comics: Comic[] }>('search', [term, [], 1], s),
         (x) => !!x?.comics?.length,
-      )
+      ).catch(error => {
+        signal.throwIfAborted()
+        if (!catalog) throw error
+        partial = true
+        return { comics: [catalog] }
+      })
       const id = hits.comics[0].id
       const detail = await step(
         '详情',
@@ -152,12 +168,17 @@ async function check(row: Row) {
         (x) => !!x?.episodes?.length || detail.chapters === undefined,
       )
       const ep = list?.episodes?.[0]
-      if (deep.value)
-        await step(
+      if (probe) {
+        const epId = ep?.single ? null : ep?.id ?? ep?.url ?? ep?.title ?? id
+        const pages = await step(
           '图片列表',
-          (s) => call<{ images: string[] }>('loadImages', [id, ep?.single ? null : ep?.id ?? ep?.url ?? id], s),
-          (x) => !!x?.images?.length,
+          s => call<{ images: string[] }>('loadImages', [id, epId], s),
+          x => !!x?.images?.[0],
         )
+        const route = await step('首图解码', s => probe.probeFirstImage(key, id, epId, pages.images[0], s), undefined, 25000)
+        if (!signal.aborted) note.value = (partial ? '部分步骤未通过，请查看记录。' : '') + '首图已解码（' + route + '）'
+        return
+      }
     }
     if (!signal.aborted) note.value = '已完成所选步骤'
   } catch (e) {
@@ -176,7 +197,7 @@ async function check(row: Row) {
     <div class="card p-5">
       <h2 class="h-sec">源诊断</h2>
       <p class="my-3 text-sm text-dim">
-        手动检查一个已启用的源，依次测试搜索结果的第一项和目录。只在本标签页保存最近 80 条阶段记录。
+        手动检查一个已启用的源，依次测试搜索结果的第一项和目录。漫画深度检测会额外加载一张正文图。搜索失败时会用分类样本继续检查。只在本标签页保存最近 80 条阶段记录。
       </p>
       <div class="flex flex-wrap gap-2">
         <select class="input !w-auto" v-model="kind" :disabled="busy" @change="resetSelection">
@@ -188,7 +209,7 @@ async function check(row: Row) {
         <input v-model="keyword" class="input !w-auto" :disabled="busy" placeholder="已知存在的作品名" />
         <label class="flex items-center gap-1 text-sm"
           ><input type="checkbox" v-model="deep" :disabled="busy" />追加{{
-            kind === '视频' ? '首段直测' : kind === '漫画' ? '图片列表' : '首章正文'
+            kind === '视频' ? '首段直测' : kind === '漫画' ? '分类、图片列表和首图解码' : '首章正文'
           }}</label
         >
         <button v-if="busy" class="btn btn-ghost" @click="cancelCheck">取消</button>

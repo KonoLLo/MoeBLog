@@ -84,6 +84,14 @@ test('后台诊断按脚本标识调用漫画接口，同时保留配置编号',
       samples: () => [], problem: String, within: (signal,ms,run) => run(signal),
       measure: (kind,id,name,run) => { ids.push(id); return run() },
     },
+    '@/lib/comicProbe': {
+      probeCatalog: async key => {calls.push([key,'catalog']);return {id:'1',title:'样例'}},
+      probeFirstImage: async (key,id,ep,url) => {
+        calls.push([key,'decode'])
+        assert.deepEqual([id,ep,url],['1','2','page'])
+        return '直连'
+      },
+    },
     '@/lib/comicWorker': {
       loadSources: async ([row]) => ({loaded:[{key: row.key==='hjm'?'jm':'webtoons'}]}),
       callSource: async (key,method) => {
@@ -98,8 +106,8 @@ test('后台诊断按脚本标识调用漫画接口，同时保留配置编号',
   exports.kind.value = '漫画'
   for (const [id,source_key,key] of [[45,'generated','webtoons'],[44,'hjm','jm']]) {
     await exports.check({id,source_key,script:'fixture'})
-    assert.equal(exports.note.value,'已完成所选步骤')
-    assert.deepEqual(calls.splice(0),['search','loadComicDetails','loadEpisodes','loadImages'].map(m=>[key,m]))
-    assert.deepEqual(ids.splice(0),Array(5).fill(id))
+    assert.equal(exports.note.value,'首图已解码（直连）')
+    assert.deepEqual(calls.splice(0),['catalog','search','loadComicDetails','loadEpisodes','loadImages','decode'].map(m=>[key,m]))
+    assert.deepEqual(ids.splice(0),Array(7).fill(id))
   }
 })
