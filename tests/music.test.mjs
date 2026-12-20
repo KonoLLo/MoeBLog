@@ -47,7 +47,7 @@ test('只接受指定的音乐数据接口，不允许任意站点、端口、�
   assert.equal(allowed(new URL('https://u.y.qq.com/cgi-bin/musicu.fcg'), 'POST', '{}'), false)
   assert.equal((await music.request('/plugin/unknown')).status, 404)
   t.mock.method(globalThis, 'fetch', async (_, init) => {
-    assert.equal(init.redirect, 'error')
+    assert.equal(init.redirect, 'manual')
     assert.equal(init.headers.has('cookie'), false)
     assert.equal(init.headers.has('authorization'), false)
     return Response.json({ ok: true })
@@ -63,6 +63,10 @@ test('只接受指定的音乐数据接口，不允许任意站点、端口、�
     }),
   })
   assert.equal(res.status, 200)
+  t.mock.method(globalThis, 'fetch', async () => Response.redirect('https://example.org/'))
+  const redirect = await music.request('/plugin/kw')
+  assert.equal(redirect.status, 502)
+  assert.equal(redirect.headers.get('x-music-status'), '302')
   assert.match(res.headers.get('content-type'), /text\/plain/)
 })
 

@@ -86,7 +86,7 @@ music.get('/plugin/:id', async (c) => {
   if (!item) return c.notFound()
   try {
     const res = await fetch('https://moro.cn.mt/plugins/' + item.id + '.js', {
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(9000),
       cf: { cacheTtl: 3600, cacheEverything: true },
     })
@@ -96,8 +96,9 @@ music.get('/plugin/:id', async (c) => {
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'public, max-age=86400',
       })
-  } catch {
-    /* fail closed */
+    c.header('X-Music-Status', String(res.status))
+  } catch (e) {
+    c.header('X-Music-Status', e instanceof TypeError ? 'network' : 'unavailable')
   }
   return c.json({ error: '插件下载失败' }, 502)
 })
@@ -138,15 +139,16 @@ music.post('/request', async (c) => {
       headers,
       body: input.body || undefined,
       signal: AbortSignal.timeout(9000),
-      redirect: 'error',
+      redirect: 'manual',
     })
     if (r.ok)
       return c.text(await limited(r.body, 1200000), 200, {
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       })
-  } catch {
-    /* No upstream errors or signed links in logs. */
+    c.header('X-Music-Status', String(r.status))
+  } catch (e) {
+    c.header('X-Music-Status', e instanceof TypeError ? 'network' : 'unavailable')
   }
   return c.body(null, 502)
 })
