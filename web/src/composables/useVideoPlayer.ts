@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
+import { guardInline, isAppleTouch } from '@/lib/iosPresentation'
 import { qualityKey, rememberQuality, targetBuffer } from '@/lib/videoQuality'
 import { within } from '@/lib/mediaRuntime'
 import type { ProgressItem } from '@/lib/videoHistory'
@@ -55,6 +56,7 @@ export function useVideoPlayer(opts: {
   const playerBox = ref<HTMLDivElement>()
   const siteCfg = useSiteConfig()
 
+  const inlineOnly = isAppleTouch()
   let art: any = null
   let hls: any = null
   let reportTimer: number | undefined
@@ -95,6 +97,7 @@ export function useVideoPlayer(opts: {
     }
     hls = null
     try {
+      if (inlineOnly && art?.fullscreenWeb) art.fullscreenWeb = false
       art?.destroy()
     } catch {
       /* 已销毁 */
@@ -225,6 +228,7 @@ export function useVideoPlayer(opts: {
         startAt = positionHint
         hls?.destroy()
         hls = null
+        if (inlineOnly && player.fullscreenWeb) player.fullscreenWeb = false
         player.destroy()
         art = null
         const resume = (url:string) => {
@@ -241,10 +245,11 @@ export function useVideoPlayer(opts: {
         watchdog=window.setTimeout(()=>{
           if(token!==playback || art!==player || switching) return
           if(document.hidden || player.video.seeking) return arm()
-          if(firstFrame && player.video.paused) return
+          if (player.video.paused && (firstFrame || (inlineOnly && player.video.readyState >= 1))) return
           fail('长时间无播放进度')
         },firstFrame ? 14000 : 20000)
       }
+      let detachInline: (() => void) | undefined
       const player = new Artplayer({
         container: playerBox.value!,
         url: src,
@@ -253,6 +258,7 @@ export function useVideoPlayer(opts: {
         proxy: () => {
           const video = document.createElement('video')
           applyInline(video)
+          if (inlineOnly) detachInline = guardInline(video)
           return video
         },
         /**
@@ -267,7 +273,7 @@ export function useVideoPlayer(opts: {
         playbackRate: true,
         pip: true,
         screenshot: true,
-        fullscreen: true,
+        fullscreen: !inlineOnly,
         fullscreenWeb: true,
         miniProgressBar: true,
         playsInline: true,
@@ -303,6 +309,7 @@ export function useVideoPlayer(opts: {
         },
       })
 
+      if (detachInline) player.on('destroy', detachInline)
       const video = player.video as HTMLVideoElement
       applyInline(video)
       video.addEventListener('loadedmetadata', () => {
@@ -318,6 +325,9 @@ export function useVideoPlayer(opts: {
         if (!current.episodes[i+1]) return toast('本片播完','ok')
         void play(i+1)
       }
+      player.on('video:play', () => {
+        if (inlineOnly && token === playback && art === player) arm()
+      })
       player.on('video:waiting',()=>{
         if(!moving || token!==playback || art!==player || video.paused || video.seeking) return
         moving=false
@@ -353,9 +363,9 @@ export function useVideoPlayer(opts: {
         applyInline(player.video as HTMLVideoElement)
         mode.value = kind
       })
-      /** 首帧就绪就自动播：点选集和点换源都是用户手势，浏览器不会拦下来 */
+      // 保留自动续集。浏览器拒绝自动起播时交给播放器的播放按钮。
       player.on('video:loadeddata', () => {
-        if (token === playback && art === player) player.video.play().catch(() => {})
+        if (token === playback && art === player && player.video.paused) player.video.play().catch(() => {})
       })
 
       /** 播完自动接下一集；挂在每个实例上，直连失败退回代理后照样生效 */
@@ -421,6 +431,10 @@ export function useVideoPlayer(opts: {
   }
 
   function toggleFull() {
+    if (inlineOnly) {
+      if (art) art.fullscreenWeb = !art.fullscreenWeb
+      return
+    }
     const el = playerBox.value?.parentElement
     if (document.fullscreenElement) document.exitFullscreen()
     else el?.requestFullscreen?.()

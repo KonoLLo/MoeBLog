@@ -7,6 +7,7 @@ import TavernLoading from '@/components/tavern/TavernLoading.vue'
 import TavernToolbar from '@/components/tavern/TavernToolbar.vue'
 import { getTavernUrl, takeTavernSource, type TavernLoadState, type TavernStatus } from '@/lib/tavern'
 import { loadSiteConfig } from '@/lib/siteConfig'
+import { fitTavern, isAppleTouch } from '@/lib/iosPresentation'
 import { immersive } from '@/lib/immersive'
 
 type LayoutMode = 'normal' | 'immersive'
@@ -74,7 +75,9 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
+let restoreViewport: (() => void) | undefined
 onMounted(() => {
+  if (pageRef.value && isAppleTouch()) restoreViewport = fitTavern(pageRef.value)
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('keydown', onKeydown)
   loadSiteConfig().then(() => {
@@ -83,6 +86,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  restoreViewport?.()
   document.removeEventListener('fullscreenchange', syncFullscreen)
   document.removeEventListener('keydown', onKeydown)
   immersive.value = false
@@ -306,5 +310,13 @@ html[data-theme='dark'] .tavern-stage {
   .tavern-page:fullscreen .tavern-stage {
     border-radius: 0;
   }
+}
+
+/* 键盘展开时取消原来的 400/420px 最小高度，确保底部输入区域可见。 */
+.tavern-page.fits-keyboard {
+  height: calc(var(--tavern-visible) - 36px);
+}
+.tavern-page.fits-keyboard:is(.tavern-page--immersive, :fullscreen) {
+  height: var(--tavern-visible);
 }
 </style>

@@ -142,6 +142,7 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
     '@/lib/api': { post: async (_, body) => saved.push([body.episode, body.position]) },
     '@/lib/videoQuality': await import('../web/src/lib/videoQuality.ts'),
     '@/lib/siteConfig': { useSiteConfig: () => ({ value: {} }) },
+    '@/lib/iosPresentation': { isAppleTouch: () => false },
     artplayer: { default: Player },
   }
   const exports = {}
