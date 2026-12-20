@@ -134,7 +134,7 @@ onMounted(load)
         <div class="flex gap-4 flex-wrap">
           <label v-for="p in catalog" :key="p.id"><input type="checkbox" v-model="sources" :value="p.id"/> {{p.name}}</label>
         </div>
-        <p class="mt-3 text-sm text-dim">onemusic 1.2.0 · 访客可在本机调整。推荐和榜单使用酷我。插件按需加载，搜索及地址解析会使用 Worker 请求，音频直连。</p>
+        <p class="mt-3 text-sm text-dim">onemusic 1.2.0 · 访客可在本机调整。推荐和榜单跟随所选音源，听书使用酷我听书。插件按需加载，搜索及地址解析会使用 Worker 请求，音频直连。</p>
       </section>
       <section class="card p-5">
         <h3 class="h-sec mb-4">歌单配置</h3>

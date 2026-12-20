@@ -12,6 +12,13 @@ const paths = new Set([
   'm.kuwo.cn/newh5/singles/songinfoandlrc',
   'wapi.kuwo.cn/api/pc/bang/list',
   'wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList',
+  'c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg',
+  'c.y.qq.com/v8/fcg-bin/fcg_v8_playlist_cp.fcg',
+  'app.u.nf.migu.cn/bmw/rank/rank-index/v2.0',
+  'app.c.nf.migu.cn/bmw/rank/rank-info/v1.0',
+  'app.c.nf.migu.cn/pc/v1.0/template/musiclistplaza-listbytag/release',
+  'app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0',
+  'c.musicapp.migu.cn/MIGUM3.0/resource/playlist/v2.0',
   'songsearch.kugou.com/song_search_v2',
   'm.kugou.com/app/i/getSongInfo.php',
   'lyrics.kugou.com/search',
@@ -24,23 +31,63 @@ const paths = new Set([
 ])
 
 export function allowed(url: URL, method: string, body: string) {
-  if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.port ||
-    url.hash ||
-    url.href.length > 4096
-  )
-    return false
+  if (url.username || url.password || url.port || url.hash || url.href.length > 4096) return false
   const key = url.hostname + url.pathname
-  if (method === 'GET') return !body && paths.has(key)
+  // The plugin's legacy Kugou public catalog has HTTP-only endpoints. No user headers or credentials.
+  if (url.protocol === 'http:') {
+    if (method !== 'GET' || body) return false
+    if (key === 'mobilecdnbj.kugou.com/api/v3/rank/list')
+      return url.search === '?version=9108&plat=0&area_code=1&with_res_tag=0&pagesize=100&page=1'
+    if (key === 'mobilecdnbj.kugou.com/api/v3/rank/song')
+      return /^\?[a-z_0-9=&]+$/.test(url.search) && /^\d+$/.test(url.searchParams.get('rankid') || '')
+    if (key === 'www2.kugou.kugou.com/yueku/v9/special/getSpecial')
+      return url.search === '?is_ajax=1&cdn=cdn&t=5&c=&p=1'
+    return !url.search && /^www2\.kugou\.kugou\.com\/yueku\/v9\/special\/single\/\d+-5-9999\.html$/.test(key)
+  }
+  if (url.protocol !== 'https:') return false
+  if (method === 'GET' && !body) {
+    if (key === 'u.y.qq.com/cgi-bin/musicu.fcg') {
+      try {
+        const values = url.searchParams.getAll('data')
+        if (values.length !== 1) return false
+        const data = JSON.parse(values[0])
+        const op = data.topList || data.detail
+        return (
+          Object.keys(data).length === 2 &&
+          !!data.comm &&
+          !data.comm.module &&
+          !data.comm.method &&
+          op?.module === 'musicToplist.ToplistInfoServer' &&
+          op.method === (data.topList ? 'GetAll' : 'GetDetail')
+        )
+      } catch {
+        return false
+      }
+    }
+    return paths.has(key) || /^api5-lq\.qishui\.com\/luna\/charts\/\d+$/.test(key)
+  }
+  if (method === 'POST' && url.search === '?charge=0') {
+    if (key === 'api5-lq.qishui.com/luna/discover/mix')
+      return (
+        body ===
+        '{"block_type":"discover_playlist_mix","feed_discover_extra":{},"latest_douyin_liked_playlist_show_ts":0,"sub_channel_id":0}'
+      )
+    return key === 'api5-lq.qishui.com/luna/playlist/detail' && /^\{"playlist_id":"\d+"\}$/.test(body)
+  }
   if (method !== 'POST' || url.search || body.length > 16384) return false
   if (
     key === 'moro.cn.mt/api/kwting' &&
     listeningCharts.some(({ id }) => body === JSON.stringify({ action: 'sheetsByTag', tagId: id, page: 1 }))
   )
     return true
+  if (key === 'gateway.kugou.com/v3/album_audio/audio') {
+    try {
+      const value = JSON.parse(body)
+      return Array.isArray(value.data) && value.data.length <= 100 && value.appid === 1005
+    } catch {
+      return false
+    }
+  }
   if (key.startsWith('moro.cn.mt/api/')) {
     return (
       catalog.some((p) => key === 'moro.cn.mt/api/' + (p.id === 'qq' ? 'tx' : p.id)) &&
@@ -61,6 +108,10 @@ export function allowed(url: URL, method: string, body: string) {
   }
   return (
     [
+      'interface3.music.163.com/eapi/toplist/detail/v2',
+      'interface3.music.163.com/eapi/playlist/list',
+      'interface3.music.163.com/eapi/v6/playlist/detail',
+      'interface3.music.163.com/eapi/v3/song/detail',
       'interface3.music.163.com/eapi/cloudsearch/pc',
       'interface3.music.163.com/eapi/song/lyric/v1',
       'interface3.music.163.com/eapi/song/enhance/player/url/v1',
@@ -124,7 +175,7 @@ music.post('/request', async (c) => {
   }
 
   const headers = new Headers({ 'User-Agent': 'Mozilla/5.0' })
-  for (const [k, v] of Object.entries(input.headers || {})) {
+  for (const [k, v] of Object.entries(url.protocol === 'https:' ? input.headers || {} : {})) {
     if (
       /^(x-ts|x-sig|uiversion|deviceid|timestamp|sign|channel|kg-rc|kg-thash|user-agent)$/i.test(k) &&
       /^[\x20-\x7e]{1,300}$/.test(String(v))
@@ -132,7 +183,9 @@ music.post('/request', async (c) => {
       headers.set(k, String(v))
   }
   if (url.hostname.endsWith('.kuwo.cn')) headers.set('Referer', 'https://www.kuwo.cn/')
-  if (url.hostname === 'u.y.qq.com') headers.set('Referer', 'https://y.qq.com/')
+  if (url.hostname === 'gateway.kugou.com') headers.set('x-router', 'kmr.service.kugou.com')
+  if (url.hostname === 'u.y.qq.com' || url.hostname === 'c.y.qq.com')
+    headers.set('Referer', 'https://y.qq.com/')
   if (input.method === 'POST')
     headers.set(
       'Content-Type',

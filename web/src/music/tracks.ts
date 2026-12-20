@@ -18,7 +18,7 @@ export function mediaUrl(value: unknown) {
       url.username ||
       url.password ||
       url.port ||
-      !/(^|\.)(kuwo\.cn|kugou\.com|qq\.com|gtimg\.cn|126\.net|music\.163\.com|migu\.cn|douyinpic\.com|byteimg\.com|douyinvod\.com|music\.tc\.qq\.com|y\.gtimg\.cn|kwcdn\.kuwo\.cn|kugou\.net)$/.test(
+      !/(^|\.)(kuwo\.cn|kugou\.com|kgimg\.com|qq\.com|gtimg\.cn|126\.net|music\.163\.com|migu\.cn|douyinpic\.com|byteimg\.com|douyinvod\.com|music\.tc\.qq\.com|y\.gtimg\.cn|kwcdn\.kuwo\.cn|kugou\.net)$/.test(
         url.hostname,
       )
     )

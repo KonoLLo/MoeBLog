@@ -1,18 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import {
-  ArrowLeft,
-  Heart,
-  ListPlus,
-  Headphones,
-  ListMusic,
-  Loader2,
-  Music,
-  Play,
-  Settings2,
-} from 'lucide-vue-next'
+import { ArrowLeft, Heart, ListPlus, Loader2, Music, Play, Settings2 } from 'lucide-vue-next'
 import { toast } from '@/lib/toast'
 import { loadSiteConfig } from '@/lib/siteConfig'
+import BrowseHero from '@/components/BrowseHero.vue'
+import SelectMenu from '@/components/SelectMenu.vue'
+import MediaRow from '@/components/MediaRow.vue'
+import MediaCard from '@/components/MediaCard.vue'
+import MediaGrid from '@/components/MediaGrid.vue'
+import { createDiscovery } from '@/music/discovery'
 import SearchBar from '@/components/SearchBar.vue'
 import { listeningCharts } from '../../../src/modules/musicCatalog'
 import { catalog, call } from '@/music/client'
@@ -119,7 +115,37 @@ function change(id: string) {
   } catch {}
   if (!enabled.value.includes(source.value)) source.value = options.value[0]?.id || 'all'
 }
+const discovery = createDiscovery(call)
+const expanded = ref('')
+const groups = computed(() => {
+  const map = new Map<string, any[]>()
+  for (const tile of tiles.value) {
+    const id = tile.provider || 'kwting'
+    if (!map.has(id)) map.set(id, [])
+    map.get(id)!.push(tile)
+  }
+  return Array.from(map, ([id, items]) => ({
+    id,
+    items,
+    label:
+      id === 'kwting' ? '听书专辑' : artist(id) + ' · ' + (tab.value === '推荐' ? '推荐歌单' : '热门榜单'),
+  }))
+})
+const menuOptions = computed(() => [
+  { value: 'all', label: '全部音源' },
+  ...options.value.map((p) => ({ value: p.id, label: p.name })),
+])
+function switchProvider(value: string | number) {
+  if (value === source.value) return
+  source.value = String(value)
+  if (tab.value === '推荐' || tab.value === '榜单') void open(tab.value)
+  else if (tab.value === '搜索') {
+    if (query.value.trim()) void search()
+    else void open('推荐')
+  }
+}
 function reset() {
+  expanded.value = ''
   seq++
   pending.value = 0
   retryHint.value = error.value = title.value = ''
@@ -169,18 +195,35 @@ async function open(name: string) {
     return loadChart(listeningCharts[0])
   }
   const n = reset()
-  if (!['推荐', '榜单'].includes(name) || !enabled.value.includes('kw')) return
-  pending.value++
-  try {
-    const top = name === '榜单'
-    const data = top ? await call('kw', 'getTopLists') : await call('kw', 'getRecommendSheetsByTag', {}, 1)
-    if (n !== seq) return
-    tiles.value = (top ? data.flatMap((x: any) => x.data || []) : data.data).slice(0, top ? 24 : 12)
-  } catch {
-    if (n === seq) error.value = name + '暂时无法加载，仍可搜索歌曲'
-  } finally {
-    if (n === seq) pending.value--
+  if (!['推荐', '榜单'].includes(name)) return
+  const ids = options.value.filter((p) => source.value === 'all' || p.id === source.value).map((p) => p.id)
+  if (!ids.length) {
+    error.value = '请先在音源中启用音乐插件'
+    return
   }
+  pending.value = ids.length
+  let index = 0
+  const missing: string[] = []
+  async function task() {
+    while (n === seq && index < ids.length) {
+      const id = ids[index++]
+      try {
+        const list = await discovery.load(id, name === '榜单')
+        if (n !== seq) return
+        if (!list.length) throw Error()
+        tiles.value.push(...list)
+      } catch {
+        missing.push(artist(id) || id)
+      } finally {
+        if (n === seq) pending.value--
+      }
+    }
+  }
+  await Promise.all([task(), task()])
+  if (n !== seq || !missing.length) return
+  const message = missing.join('、') + '的' + name + '暂时不可用'
+  if (tiles.value.length) retryHint.value = message
+  else error.value = message + '，请重试或切换音源'
 }
 async function search() {
   const q = query.value.trim()
@@ -244,14 +287,11 @@ async function select(item: any, append = false) {
   pending.value = 1
   error.value = ''
   const book = tab.value === '听书',
-    id = book ? 'kwting' : 'kw'
+    id = book ? 'kwting' : item.provider
   try {
-    const res = await call(
-      id,
-      book ? 'getAlbumInfo' : tab.value === '榜单' ? 'getTopListDetail' : 'getMusicSheetInfo',
-      item,
-      page + 1,
-    )
+    const res = book
+      ? await call(id, 'getAlbumInfo', item, page + 1)
+      : await discovery.detail(item, tab.value === '榜单', page + 1)
     if (n !== seq) return
     const tracks = songs(id, res.musicList || res.data || [])
     const seen = new Set(results.value.map(identity))
@@ -305,26 +345,41 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="music mx-auto flex flex-col gap-5">
-    <section class="card flex flex-col gap-4">
-      <header class="flex items-center justify-between gap-3">
-        <h1 class="text-xl font-bold flex items-center gap-2"><Headphones class="text-primary" /> 音乐</h1>
-        <select v-if="tab !== '听书' && tab !== '音源'" v-model="source" class="inp" aria-label="搜索音源">
-          <option value="all">全部音源</option>
-          <option v-for="p in options" :key="p.id" :value="p.id">{{ p.name }}</option>
-        </select>
-      </header>
-      <SearchBar
-        v-if="tab !== '音源'"
-        :busy="pending > 0 && (tab === '搜索' || (tab === '听书' && !browsingCharts))"
-        v-model="query"
-        :placeholder="tab === '听书' ? '搜索有声书、评书…' : '搜索歌曲、歌手…'"
-        @submit="search"
-      />
-      <nav class="flex gap-1">
-        <button v-for="t in tabs" :key="t" :class="{ chosen: tab === t }" @click="open(t)">{{ t }}</button>
-      </nav>
-    </section>
+  <div class="music flex flex-col gap-7">
+    <BrowseHero
+      title="音乐"
+      description="切换音源可查看对应的推荐歌单和榜单。收藏、歌单和播放记录保存在本机。"
+    >
+      <template #form>
+        <SearchBar
+          v-model="query"
+          :busy="pending > 0 && (tab === '搜索' || (tab === '听书' && !browsingCharts))"
+          :placeholder="tab === '听书' ? '搜索有声书、评书…' : '搜索歌曲、歌手…'"
+          @submit="search"
+        >
+          <SelectMenu
+            v-if="tab !== '听书'"
+            :model-value="source"
+            :options="menuOptions"
+            @update:model-value="switchProvider"
+          />
+        </SearchBar>
+      </template>
+      <template #meta>
+        <nav class="sections flex flex-wrap gap-2" aria-label="音乐功能">
+          <button
+            v-for="t in tabs"
+            :key="t"
+            class="btn btn-sm"
+            :class="tab === t ? 'btn-soft' : 'btn-ghost'"
+            :aria-pressed="tab === t"
+            @click="open(t)"
+          >
+            {{ t }}
+          </button>
+        </nav>
+      </template>
+    </BrowseHero>
     <section v-if="tab === '音源'" class="card">
       <h2 class="h-sec flex gap-2"><Settings2 /> 本机音源</h2>
       <p class="text-sm text-dim my-3">onemusic · 1.2.0　按需加载，检测仅检查搜索。</p>
@@ -382,28 +437,37 @@ onUnmounted(() => {
         <button class="btn btn-ghost shrink-0" @click="back"><ArrowLeft class="size-4" />返回</button>
         <h2 class="font-bold truncate">{{ selected.title }}</h2>
       </div>
-      <div v-else-if="tiles.length">
-        <h2 v-if="!browsingCharts" class="h-sec mb-4">
-          {{ tab === '推荐' ? '推荐歌单' : tab === '榜单' ? '热门榜单' : '听书专辑' }}
-        </h2>
-        <div class="tiles">
-          <button v-for="(item, i) in tiles" :key="item.id ?? i" @click="select(item)">
-            <span class="tile"
-              ><img
-                v-if="mediaUrl(item.artwork || item.coverImg)"
-                :src="mediaUrl(item.artwork || item.coverImg)"
-                alt=""
-                loading="lazy"
-                referrerpolicy="no-referrer"
-                @error="($event.target as HTMLElement).hidden = true"
+      <template v-else-if="tiles.length">
+        <template v-for="group in groups" :key="group.id + tab">
+          <section v-if="expanded === group.id || tab === '听书'">
+            <header class="flex justify-between items-center mb-4">
+              <h2 class="h-sec">{{ browsingCharts ? chart.title : group.label }}</h2>
+              <button v-if="expanded" class="btn btn-sm btn-ghost" @click="expanded = ''">收起</button>
+            </header>
+            <MediaGrid>
+              <MediaCard
+                v-for="(item, i) in group.items"
+                :key="item.id"
+                square
+                :title="item.title"
+                :cover="mediaUrl(item.artwork || item.coverImg)"
+                :tag="browsingCharts ? String(i + 1) : ''"
+                @click="select(item)"
               />
-              <ListMusic class="size-9" />
-              <span v-if="browsingCharts" class="rank">{{ i + 1 }}</span>
-            </span>
-            <b class="line-clamp-2 text-left mt-2 text-sm">{{ item.title }}</b>
-          </button>
-        </div>
-      </div>
+            </MediaGrid>
+          </section>
+          <MediaRow v-else-if="!expanded" :title="group.label" more @more="expanded = group.id">
+            <MediaCard
+              v-for="item in group.items"
+              :key="item.id"
+              square
+              :title="item.title"
+              :cover="mediaUrl(item.artwork || item.coverImg)"
+              @click="select(item)"
+            />
+          </MediaRow>
+        </template>
+      </template>
       <div v-if="pending" class="text-dim text-sm flex gap-2 items-center" role="status">
         <Loader2 class="animate-spin size-4" />正在加载{{
           pending > 1 ? ' · 剩余 ' + pending + ' 个音源' : '…'
@@ -470,7 +534,7 @@ onUnmounted(() => {
               ? '点击歌曲旁的爱心，收藏到本机'
               : tab === '最近'
                 ? '还没有播放记录'
-                : '搜索歌曲，或在音源中启用酷我查看推荐和榜单'
+                : '搜索歌曲，或在音源中启用音乐插件'
         }}
       </div>
     </template>
@@ -493,7 +557,6 @@ onUnmounted(() => {
 </template>
 <style scoped>
 .music {
-  max-width: 980px;
   padding-bottom: 72px;
 }
 .picker {
@@ -508,58 +571,50 @@ onUnmounted(() => {
 .picker input {
   font-size: 16px;
 }
-.card {
-  padding: clamp(14px, 3vw, 26px);
+.music > .card:not(.browse-hero) {
+  padding: 20px 24px;
 }
-select.inp {
-  width: auto;
-  max-width: 55%;
-  font-size: 16px;
+.sections {
+  grid-column: 1 / -1;
 }
-.music :deep(.searchbar input) {
-  font-size: 16px;
+.sections button[aria-pressed='true'] {
+  border-color: var(--color-primary);
 }
-nav button {
+.ranks button {
   flex: 1;
   min-height: 40px;
   border-radius: 12px;
   font-weight: 600;
-  font-size: clamp(13px, 3.6vw, 15px);
+  font-size: 14px;
 }
-nav button:hover,
+.ranks button:hover,
 .chosen,
-.thumb,
-.tile {
+.thumb {
   color: var(--color-primary);
   background: var(--color-surface-muted);
 }
 .chosen {
   box-shadow: inset 0 0 0 1px var(--color-primary);
 }
-.card.ranks {
+.music > .card.ranks {
   padding: 6px;
 }
-.rank {
-  position: absolute;
-  top: 0;
-  left: 0;
-  padding: 3px 9px;
-  border-radius: 0 0 12px;
-  font-size: 13px;
-  font-weight: bold;
-  color: white;
-  background: #142039b8;
+@media (max-width: 639px) {
+  .music > .card:not(.browse-hero, .ranks) {
+    padding: 14px;
+  }
+  .sections {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .sections button {
+    padding: 0;
+    min-height: 40px;
+    justify-content: center;
+    font-size: 13px;
+  }
 }
-.tiles button:nth-child(-n + 3) .rank {
-  background: var(--color-primary);
-}
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 18px;
-  align-items: start;
-}
-.tile,
 .thumb {
   display: grid;
   place-items: center;
@@ -567,9 +622,6 @@ nav button:hover,
   aspect-ratio: 1;
   overflow: hidden;
   border-radius: 16px;
-}
-.tile {
-  background: linear-gradient(135deg, var(--color-surface), var(--color-surface-muted));
 }
 .thumb {
   width: 46px;
@@ -604,10 +656,6 @@ input {
   accent-color: var(--color-primary);
 }
 @media (max-width: 560px) {
-  .tiles {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px 10px;
-  }
   .row {
     gap: 4px;
   }

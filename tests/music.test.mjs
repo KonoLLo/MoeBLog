@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core'
 import variant from '@jitl/quickjs-wasmfile-release-sync'
+import { createDiscovery } from '../web/src/music/discovery.ts'
 import { invokePlugin } from '../web/src/music/runtime.ts'
 import { songs, mergeTracks, mediaUrl } from '../web/src/music/tracks.ts'
 
@@ -15,6 +16,66 @@ const hook = registerHooks({
 })
 const { default: music, allowed } = await import('../src/modules/music.ts')
 hook.deregister()
+
+test('音源与栏目分别缓存，相同列表编号按原音源加载详情', async () => {
+  const calls = []
+  const discovery = createDiscovery(async (source, method, ...args) => {
+    calls.push([source, method, ...args])
+    const data = [{ id: '42', title: source + method }]
+    return method === 'getTopLists' ? [{ data }] : { data }
+  })
+  const [a, b, c, d] = await Promise.all([
+    discovery.load('qq', false),
+    discovery.load('qq', true),
+    discovery.load('wy', false),
+    discovery.load('qq', false),
+  ])
+  assert.equal(calls.length, 3)
+  assert.equal(a, d)
+  assert.notEqual(a[0].title, b[0].title)
+  assert.equal(c[0].provider, 'wy')
+  await discovery.detail(c[0], false, 1)
+  await discovery.detail(b[0], true, 2)
+  assert.deepEqual(calls.slice(-2), [
+    ['wy', 'getMusicSheetInfo', { id: '42', title: 'wygetRecommendSheetsByTag' }, 1],
+    ['qq', 'getTopListDetail', { id: '42', title: 'qqgetTopLists' }, 2],
+  ])
+  assert.equal(await discovery.load('qq', true), b)
+})
+
+test('音源请求失败可以重新加载，不能复用旧平台的数据', async () => {
+  let n = 0
+  const d = createDiscovery(async (id) => {
+    if (++n === 1) throw Error('failed')
+    return { data: [{ id: 1, title: id }] }
+  })
+  await assert.rejects(d.load('kw', false))
+  assert.equal((await d.load('kw', false))[0].provider, 'kw')
+})
+
+test('榜单请求严格限定平台、操作和路径', () => {
+  const qq = new URL('https://u.y.qq.com/cgi-bin/musicu.fcg')
+  const data = { comm: {}, topList: { module: 'musicToplist.ToplistInfoServer', method: 'GetAll' } }
+  qq.searchParams.set('data', JSON.stringify(data))
+  assert.equal(allowed(qq, 'GET', ''), true)
+  qq.searchParams.append('data', '{}')
+  assert.equal(allowed(qq, 'GET', ''), false)
+  const kg = new URL(
+    'http://mobilecdnbj.kugou.com/api/v3/rank/list?version=9108&plat=0&area_code=1&with_res_tag=0&pagesize=100&page=1',
+  )
+  assert.equal(allowed(kg, 'GET', ''), true)
+  assert.equal(allowed(kg, 'POST', ''), false)
+  kg.searchParams.set('page', '2')
+  assert.equal(allowed(kg, 'GET', ''), false)
+  assert.equal(
+    allowed(
+      new URL('https://api5-lq.qishui.com/luna/playlist/detail?charge=0'),
+      'POST',
+      '{"playlist_id":"123"}',
+    ),
+    true,
+  )
+})
 
 test('听书榜单只接受指定标签和首页，不向其他音乐接口开放', () => {
   const url = new URL('https://moro.cn.mt/api/kwting')
