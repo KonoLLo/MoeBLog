@@ -113,7 +113,7 @@ onBeforeUnmount(() => {
       class="mx-auto flex h-13 max-w-[var(--content-width)] items-center gap-1 float px-2.5 pointer-events-auto"
     >
       <!-- 品牌 -->
-      <RouterLink to="/" class="flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1 group">
+      <RouterLink to="/" :aria-label="siteName" class="site-brand min-w-0 flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1 group">
         <img
           v-if="logoUrl"
           :src="logoUrl"
@@ -126,11 +126,11 @@ onBeforeUnmount(() => {
         >
           <Sparkles class="size-4" />
         </span>
-        <span class="font-brand text-[17px] tracking-tight">{{ siteName }}</span>
+        <span class="font-brand truncate text-[17px] tracking-tight">{{ siteName }}</span>
       </RouterLink>
 
       <!-- 菜单（桌面） -->
-      <div class="mx-auto hidden lg:flex items-center gap-0.5">
+      <div class="mx-auto hidden min-[1152px]:flex items-center gap-0.5">
         <component
           :is="isInternalLink(n.to) ? RouterLink : 'a'"
           v-for="n in navMain"
@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 工具 -->
-      <div class="ml-auto flex items-center gap-0.5 lg:ml-0">
+      <div class="ml-auto flex items-center gap-0.5 min-[1152px]:ml-0">
         <form
           class="hidden sm:flex items-center gap-2 h-9 w-44 md:w-52 rounded-[var(--r-s)] border border-line bg-surface-2/70 px-3 transition-all focus-within:w-60 focus-within:border-primary focus-within:bg-surface"
           @submit.prevent="submitSearch"
@@ -230,7 +230,7 @@ onBeforeUnmount(() => {
         <RouterLink to="/admin/" class="ico hidden sm:grid" title="后台">
           <Settings class="size-[18px]" />
         </RouterLink>
-        <button class="ico lg:hidden" title="菜单" @click="mobileOpen = !mobileOpen">
+        <button class="ico min-[1152px]:hidden" title="菜单" @click="mobileOpen = !mobileOpen">
           <X v-if="mobileOpen" class="size-[18px]" />
           <Menu v-else class="size-[18px]" />
         </button>
@@ -241,7 +241,7 @@ onBeforeUnmount(() => {
     <Transition name="pop">
       <div
         v-if="mobileOpen"
-        class="mt-2 float p-3 pointer-events-auto lg:hidden"
+        class="mt-2 float p-3 pointer-events-auto min-[1152px]:hidden max-h-[calc(100dvh-88px)] overflow-y-auto overscroll-contain"
       >
         <form class="flex items-center gap-2 h-10 rounded-[var(--r-s)] border border-line bg-surface-2 px-3.5" @submit.prevent="submitSearch">
           <Search class="size-4 shrink-0 text-faint" />
@@ -310,8 +310,15 @@ onBeforeUnmount(() => {
   background: var(--color-primary);
 }
 
-/* 1024–1279 宽度下给桌面菜单留出余量，避免一级入口挤到搜索框 */
-@media (min-width: 1024px) and (max-width: 1279px) {
+/* 窄屏优先保留完整的工具按钮，站名由首页链接的无障碍名称保留。 */
+@media (max-width: 379px) {
+  .site-brand { padding-inline: 0; }
+  .site-brand .font-brand { display: none; }
+}
+@media (max-width: 639px) {
+  nav .ico { height: 40px; }
+}
+@media (min-width: 1152px) and (max-width: 1279px) {
   .navitem {
     padding-inline: 8px;
   }

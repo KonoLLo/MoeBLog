@@ -2334,7 +2334,7 @@ onMounted(async () => {
   opacity: 0.35;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
   .c-reader {
     padding-inline: 0;
   }
@@ -2385,5 +2385,8 @@ onMounted(async () => {
   .c-info-desc { overflow-wrap: anywhere; }
   .c-eps { margin-top: 12px; }
   .c-ep { min-height: 46px; }
+}
+@media (max-height: 500px) and (max-width: 960px) {
+  .c-set { width: min(100%, 520px); max-height: 95dvh; }
 }
 </style>

@@ -37,7 +37,8 @@ function activeTextarea(): HTMLTextAreaElement | null {
 
 const coverUp = ref(false)
 /** 助手收起后编辑器占满整条工作区 */
-const showAi = ref(true)
+const narrowEditor = window.matchMedia('(max-width: 767px)').matches
+const showAi = ref(!narrowEditor)
 
 const metaPreview = computed(() => {
   const bits: string[] = []
@@ -168,7 +169,7 @@ onMounted(() => {
     <div class="adm-head">
       <div>
         <h2>{{ id ? '编辑文章' : '写文章' }}</h2>
-        <p>元信息默认收起，点条目展开；左边写 Markdown 并实时预览，右边是 AI 写作助手，助手也可收起</p>
+        <p>点开上方条目填写文章信息，可在编辑器工具栏切换预览。</p>
       </div>
       <div class="adm-tools">
         <button class="btn btn-ghost btn-sm" @click="showAi = !showAi">
@@ -279,6 +280,7 @@ onMounted(() => {
         <MdEditor
           v-model="content"
           editor-id="write-editor"
+          :preview="!narrowEditor"
           :theme="editorTheme"
           :toolbars-exclude="['github', 'save', 'mermaid', 'katex']"
           style="height: 100%"
@@ -440,5 +442,9 @@ onMounted(() => {
     height: 64dvh;
     min-height: 420px;
   }
+}
+@media (max-width: 639px) {
+  .wp .adm-tools { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  .wp .adm-tools button { min-height: 40px; }
 }
 </style>

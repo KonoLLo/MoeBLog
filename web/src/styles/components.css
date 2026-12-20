@@ -6,6 +6,18 @@
    ===================================================================== */
 
 @layer components {
+  /* 工具页共用标题行。小屏把说明移到下一行，避免被操作按钮挤成窄列。 */
+  @media (max-width: 639px) {
+    .tool-heading > div:first-child { display: contents; }
+    .tool-heading h1 { margin-right: auto; font-size: 19px; }
+    .tool-heading > div:first-child > p { order: 2; flex: 0 0 100%; margin: 0; }
+    .tool-heading .btn, .browse-bar .btn, .adm-tools .btn, .empty .btn { min-height: 40px; }
+    .tool-heading.emu-heading h1 { flex: 0 0 100%; }
+    .tool-heading.emu-heading > div:first-child > p { order: 0; }
+    .tool-heading.emu-heading label { flex: 1; }
+    .tool-heading { gap: 8px; }
+  }
+
   /* ---- 版心 ---- */
   .page {
     width: 100%;

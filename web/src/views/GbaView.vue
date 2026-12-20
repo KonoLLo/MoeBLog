@@ -47,7 +47,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="emu">
-    <header class="mb-4 flex flex-wrap items-center gap-3">
+    <header class="tool-heading emu-heading mb-4 flex flex-wrap items-center gap-3">
       <div class="min-w-0 flex-1">
         <h1 class="text-[21px] font-extrabold">模拟器</h1>
         <p class="mt-1 text-[13.5px] text-dim">
@@ -86,7 +86,7 @@ onBeforeUnmount(() => {
 <style scoped>
 /* 画面是 3:2，宽度要同时受视口高度约束，不然一屏放不下 */
 .emu {
-  max-width: min(960px, calc((100dvh - 210px) * 1.5));
+  max-width: clamp(min(100%, 480px), calc((100dvh - 210px) * 1.5), 960px);
   margin-inline: auto;
 }
 

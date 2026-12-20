@@ -2092,7 +2092,7 @@ onMounted(() => {
   color: #fff;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
   .b-set-mask {
     place-items: end center;
     padding: 0;
@@ -2108,7 +2108,7 @@ onMounted(() => {
     min-width: 84px;
   }
 }
-@media (max-width: 640px) {
+@media (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
   .b-top { width: calc(100vw - 24px); gap: 6px; padding-block: 2px; }
   .b-top-title { flex: 1; text-align: center; }
   .b-top-btn { min-width: 40px; justify-content: center; min-height: 40px; flex-shrink: 0; }
@@ -2156,5 +2156,9 @@ onMounted(() => {
   .book-results :deep(.browse-bar > button), .book-results :deep(.browse-pills button) { min-height: 42px; }
   .book-results :deep(.browse-pills) { flex-wrap: nowrap; overflow-x: auto; }
   .book-results :deep(.browse-pills button) { flex: none; }
+}
+@media (max-height: 500px) and (max-width: 960px) {
+  .b-set { width: min(100%, 520px); max-height: 95dvh; }
+  .b-set-head { flex: none; }
 }
 </style>

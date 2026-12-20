@@ -13,6 +13,10 @@ let pending = false
 let initToken = 0
 let controller: Live2dController | null = null
 
+function compactLayout() {
+  return ['video', 'read', 'comic'].includes(String(route.name))
+}
+
 function isSuppressed(): boolean {
   return (
     route.meta.shell === 'workspace' ||
@@ -65,7 +69,7 @@ async function bootLive2D() {
     try {
       const { mountLive2D } = await import('@/lib/live2d')
       if (token !== initToken || isSuppressed()) return
-      controller = mountLive2D(models)
+      controller = mountLive2D(models, compactLayout())
       w.pio_instance = controller
     } catch {
       controller = null
@@ -81,6 +85,7 @@ function sync() {
     destroyLive2D()
     return
   }
+  controller?.setCompact(compactLayout())
   void bootLive2D()
 }
 

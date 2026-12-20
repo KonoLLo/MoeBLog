@@ -89,10 +89,6 @@ function scrollBy(dir: 1 | -1) {
   .row-scroll > :deep(*) {
     flex: 0 0 40vw;
   }
-  /* 触屏直接滑，箭头反而挡内容 */
-  .row-arrow {
-    display: none;
-  }
 }
 
 .row-arrow {
@@ -116,5 +112,9 @@ function scrollBy(dir: 1 | -1) {
   background: var(--primary);
   color: var(--on-primary);
   border-color: var(--primary);
+}
+/* 放在基础规则后，避免隐藏的箭头截获点击或撑宽页面。 */
+@media (max-width: 700px), (hover: none) {
+  .row-arrow { display: none; }
 }
 </style>

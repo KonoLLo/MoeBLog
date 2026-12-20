@@ -37,10 +37,10 @@ watch(
   <Transition name="pop">
     <div
       v-if="ui.search"
-      class="fixed inset-0 z-[60] grid place-items-start bg-black/35 pt-[14vh] backdrop-blur-[2px]"
+      class="fixed inset-0 z-[60] flex justify-center items-start px-4 bg-black/35 pt-[min(14dvh,96px)] backdrop-blur-[2px]"
       @click="ui.search = false"
     >
-      <div class="mx-4 w-full max-w-[620px] overflow-hidden rounded-xl border border-line bg-surface shadow-3" @click.stop>
+      <div class="w-full min-w-0 max-w-[620px] max-h-[76dvh] overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface shadow-3" @click.stop>
         <form class="flex items-center gap-3 border-b border-line px-4" @submit.prevent="submit">
           <Search class="size-5 shrink-0 text-faint" />
           <input
@@ -48,9 +48,9 @@ watch(
             v-model="q"
             placeholder="搜索文章…"
             maxlength="60"
-            class="h-14 w-full bg-transparent text-[15.5px] outline-none placeholder:text-faint"
+            class="h-14 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-faint"
           />
-          <button type="button" class="ico" title="关闭" @click="ui.search = false">
+          <button type="button" class="ico shrink-0" title="关闭" @click="ui.search = false">
             <X class="size-4" />
           </button>
         </form>

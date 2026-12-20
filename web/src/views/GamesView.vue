@@ -65,9 +65,8 @@ onBeforeUnmount(() => bootCtrl.abort())
 
     <div v-else-if="!filtered.length" class="card empty">
       {{ games.length ? '没有匹配的游戏' : '还没有游戏' }}
-      <span v-if="!games.length" class="text-[12.5px]">
-        把单文件 HTML 游戏放进 <code>public/play/games/</code>，并在 <code>public/play/games.json</code> 里登记。
-      </span>
+      <RouterLink v-if="!games.length" to="/gba/" class="btn btn-soft btn-sm">打开模拟器</RouterLink>
+      <button v-else class="btn btn-soft btn-sm" @click="q = ''">清空搜索</button>
     </div>
 
     <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">

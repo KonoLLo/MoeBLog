@@ -1611,8 +1611,14 @@ onBeforeUnmount(() => {
   .v-eps {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-  .v-topbar {
-    flex-wrap: wrap;
-  }
+  .v-topbar { flex-wrap: wrap; gap: 8px; }
+  .v-topbar .btn, .v-actions .btn { min-height: 42px; }
+  .v-topbar .v-title { order: 1; flex: 0 0 100%; white-space: normal; overflow-wrap: anywhere; }
+  .v-topbar > span { order: 2; max-width: 100%; overflow-wrap: anywhere; height: auto; min-height: 28px; white-space: normal; }
+  .v-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (min-width: 440px) and (max-width: 640px) {
+  .v-actions { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  .v-actions .btn { padding-inline: 5px; }
 }
 </style>

@@ -141,7 +141,7 @@ onBeforeUnmount(() => loadScope.abort())
 
 <template>
   <section class="card overflow-hidden">
-    <div class="flex flex-wrap items-center gap-3 border-b border-line px-4 py-5 sm:px-6">
+    <div class="tool-heading flex flex-wrap items-center gap-3 border-b border-line px-4 py-5 sm:px-6">
       <div class="min-w-0 flex-1">
         <h1 class="text-[21px] font-extrabold">网盘</h1>
         <p class="mt-1 text-[13.5px] text-dim">
@@ -167,7 +167,7 @@ onBeforeUnmount(() => loadScope.abort())
       </template>
       <span class="ml-auto flex items-center gap-2 text-[12.5px] text-faint">
         <span>{{ files.length }} 项</span>
-        <span v-if="provider">· {{ provider }}</span>
+        <span v-if="provider && provider !== 'unknown'">· {{ provider }}</span>
       </span>
     </div>
 

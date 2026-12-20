@@ -84,6 +84,7 @@ export interface Live2dController {
   modules: {
     render: (text: string | string[]) => void
   }
+  setCompact: (compact: boolean) => void
   hide: () => void
   show: () => void
   switchModel: () => void
@@ -675,7 +676,7 @@ function resolveProfile(url: string, model: Live2DModelLike): ModelProfile {
  * 把看板娘挂到 body 上。运行时脚本和模型都从这里按需加载，
  * 不依赖任何外部脚本目录；加载失败时静默撤回容器，不影响页面其他部分。
  */
-export function mountLive2D(models: string[]): Live2dController {
+export function mountLive2D(models: string[], compact = false): Live2dController {
   const urls = models.slice()
   let index = readModelIndex(urls)
   let model: Live2DModelLike | null = null
@@ -895,10 +896,15 @@ export function mountLive2D(models: string[]): Live2dController {
   }
 
   function hide() {
+    restoreOnExit = false
+    writePosterGirl('0')
+    conceal()
+  }
+
+  function conceal() {
     hideActions()
     container.classList.add('is-hidden')
     dialog.classList.remove('active')
-    writePosterGirl('0')
     if (model) {
       try {
         model.autoUpdate = false
@@ -1066,8 +1072,13 @@ export function mountLive2D(models: string[]): Live2dController {
 
   function show() {
     if (destroyed) return
-    container.classList.remove('is-hidden')
+    restoreOnExit = false
     writePosterGirl('1')
+    reveal()
+  }
+
+  function reveal() {
+    container.classList.remove('is-hidden')
     if (model) {
       try {
         model.autoUpdate = true
@@ -1148,6 +1159,17 @@ export function mountLive2D(models: string[]): Live2dController {
   const controller: Live2dController = {
     model: null,
     modules: { render },
+    setCompact(next) {
+      if (destroyed || next === compact) return
+      compact = next
+      if (compact && !container.classList.contains('is-hidden')) {
+        restoreOnExit = true
+        conceal()
+      } else if (!compact && restoreOnExit) {
+        restoreOnExit = false
+        reveal()
+      }
+    },
     hide,
     show,
     switchModel,
@@ -1206,7 +1228,9 @@ export function mountLive2D(models: string[]): Live2dController {
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
 
   const saved = readPosterGirl()
-  const startHidden = saved === '0' || (saved !== '1' && isMobileViewport())
+  const hiddenByChoice = saved === '0' || (saved !== '1' && isMobileViewport())
+  let restoreOnExit = compact && !hiddenByChoice
+  const startHidden = compact || hiddenByChoice
   container.classList.toggle('is-hidden', startHidden)
   document.body.appendChild(container)
 

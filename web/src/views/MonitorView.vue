@@ -181,7 +181,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-5">
     <section class="card p-5">
-      <div class="flex flex-wrap items-center gap-3">
+      <div class="tool-heading flex flex-wrap items-center gap-3">
         <div class="min-w-0 flex-1">
           <h1 class="text-[21px] font-extrabold">服务器</h1>
           <p class="mt-1 text-[13.5px] text-dim">探针每分钟上报一次，30 秒自动刷新。</p>

@@ -352,7 +352,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  min-height: 36px;
   padding-inline: 10px;
   border-radius: var(--radius-tag);
   background: transparent;
