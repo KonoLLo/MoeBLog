@@ -1622,3 +1622,13 @@ onBeforeUnmount(() => {
   .v-actions .btn { padding-inline: 5px; }
 }
 </style>
+
+<style>
+/* 网页全屏时 Artplayer 会移到 body 下，只针对本站 iOS 视频隐藏重复的原生控件。 */
+video[data-inline-player="true"]:not([controls])::-webkit-media-controls {
+  display: none !important;
+}
+video[data-inline-player="true"]:not([controls])::-webkit-media-controls-start-playback-button {
+  display: none !important;
+}
+</style>

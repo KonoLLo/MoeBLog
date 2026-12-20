@@ -204,8 +204,13 @@ export function useVideoPlayer(opts: {
      */
     const applyInline = (video: HTMLVideoElement | undefined) => {
       if (!video) return
-      video.setAttribute('playsinline', '')
-      video.setAttribute('webkit-playsinline', '')
+      video.setAttribute('playsinline', 'true')
+      video.setAttribute('webkit-playsinline', 'true')
+      if (inlineOnly) {
+        video.controls = false
+        video.removeAttribute('controls')
+        video.dataset.inlinePlayer = 'true'
+      }
       video.setAttribute('x5-playsinline', '')
       video.setAttribute('x5-video-player-type', 'h5')
       video.playsInline = true

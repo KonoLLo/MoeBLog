@@ -10,30 +10,45 @@ type WebKitVideo = HTMLVideoElement & {
   webkitExitFullscreen?: () => void
 }
 
-// iOS 上由网页播放器负责全屏。仅对系统意外接管的全屏事件回退一次，保留画中画。
+// WebKit 的开始全屏事件可能早于实际转场。先请求内联，转场后仍全屏才用旧接口。
 export function guardInline(video: WebKitVideo) {
   let handled = false
-  function restore(event: Event) {
-    const mode = video.webkitPresentationMode
-    if (mode === 'picture-in-picture') return
-    if (event.type === 'webkitendfullscreen' || (mode === 'inline' && !video.webkitDisplayingFullscreen && event.type !== 'webkitbeginfullscreen')) {
-      handled = false
-      return
-    }
-    if (handled || (event.type !== 'webkitbeginfullscreen' && mode !== 'fullscreen' && !video.webkitDisplayingFullscreen)) return
-    handled = true
-    video.playsInline = true
-    try {
-      if (video.webkitSetPresentationMode) {
-        video.webkitSetPresentationMode('inline')
-        return
-      }
-    } catch { /* 旧版内核仍可能提供退出全屏接口 */ }
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let fallbackUsed = false
+  function clear() {
+    clearTimeout(retry)
+    handled = false
+    fallbackUsed = false
+  }
+  function fullscreen() {
+    return video.webkitPresentationMode !== 'picture-in-picture' &&
+      (video.webkitPresentationMode === 'fullscreen' || video.webkitDisplayingFullscreen === true)
+  }
+  function fallback() {
+    const legacy = video.webkitPresentationMode == null && video.webkitDisplayingFullscreen == null
+    if (fallbackUsed || (!legacy && !fullscreen())) return
+    fallbackUsed = true
     try { video.webkitExitFullscreen?.() } catch { /* 宿主可能强制使用系统播放器 */ }
   }
-  const events = ['webkitbeginfullscreen', 'webkitpresentationmodechanged', 'webkitendfullscreen']
+  function restore(event: Event) {
+    if (event.type === 'webkitendfullscreen' || video.webkitPresentationMode === 'picture-in-picture' ||
+        (event.type === 'webkitpresentationmodechanged' && !fullscreen())) {
+      clear()
+      return
+    }
+    if (handled || (event.type !== 'webkitbeginfullscreen' && !fullscreen())) return
+    handled = true
+    video.playsInline = true
+    retry = setTimeout(fallback, 500)
+    try {
+      if (video.webkitSetPresentationMode) video.webkitSetPresentationMode('inline')
+      else fallback()
+    } catch { fallback() }
+  }
+  const events = ['webkitbeginfullscreen', 'webkitpresentationmodechanged', 'webkitendfullscreen', 'playing']
   for (const name of events) video.addEventListener(name, restore)
   return () => {
+    clear()
     for (const name of events) video.removeEventListener(name, restore)
   }
 }
@@ -46,20 +61,29 @@ export function fitTavern(page: HTMLElement) {
   const limited = original && !/maximum-scale\s*=/i.test(original) ? original + ',maximum-scale=1' : original
   if (meta && limited && limited !== original) meta.content = limited
 
+  const root = document.documentElement
+  root.classList.add('tavern-viewport-lock')
   function resize() {
-    // 保留用户双指缩放，不按缩放后的视口重新排版。
-    if (!viewport || Math.abs(viewport.scale - 1) > 0.02) return
-    const height = Math.round(viewport.height)
-    if (height > 0) {
-      page.style.setProperty('--tavern-visible', height + 'px')
-      page.classList.add('fits-keyboard')
-    }
+    // 键盘动画中，iOS 既会缩短可视区，也会平移可视区。fixed 的定位基准仍是布局视口。
+    if (viewport && Math.abs(viewport.scale - 1) > 0.02) return
+    const height = Math.round(viewport?.height ?? window.innerHeight)
+    if (height <= 0) return
+    const top = Math.max(0, Math.round(viewport?.offsetTop ?? 0))
+    page.style.setProperty('--tavern-visible', height + 'px')
+    page.style.setProperty('--tavern-top', top + 'px')
+    page.classList.add('fits-keyboard')
+    page.classList.toggle('keyboard-open', window.innerHeight - height > 90)
   }
   resize()
   viewport?.addEventListener('resize', resize)
+  viewport?.addEventListener('scroll', resize)
   window.addEventListener('resize', resize)
   return () => {
     viewport?.removeEventListener('resize', resize)
+    viewport?.removeEventListener('scroll', resize)
+    root.classList.remove('tavern-viewport-lock')
+    page.classList.remove('keyboard-open')
+    page.style.removeProperty('--tavern-top')
     window.removeEventListener('resize', resize)
     page.classList.remove('fits-keyboard')
     page.style.removeProperty('--tavern-visible')

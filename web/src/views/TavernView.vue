@@ -312,11 +312,27 @@ html[data-theme='dark'] .tavern-stage {
   }
 }
 
-/* 键盘展开时取消原来的 400/420px 最小高度，确保底部输入区域可见。 */
+/* 只锁住博客外壳。消息列表和输入区仍由 iframe 自行滚动。 */
+:global(html.tavern-viewport-lock),
+:global(html.tavern-viewport-lock body) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
 .tavern-page.fits-keyboard {
-  height: calc(var(--tavern-visible) - 36px);
+  position: fixed;
+  inset: var(--tavern-top) 0 auto;
+  height: var(--tavern-visible);
+  padding-block: 20px 16px;
 }
 .tavern-page.fits-keyboard:is(.tavern-page--immersive, :fullscreen) {
-  height: var(--tavern-visible);
+  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+}
+.tavern-page.fits-keyboard.keyboard-open {
+  padding-block: 4px 0;
+}
+.tavern-page.keyboard-open .tavern-shell { gap: 4px; }
+.tavern-page.keyboard-open .tavern-stage {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 </style>

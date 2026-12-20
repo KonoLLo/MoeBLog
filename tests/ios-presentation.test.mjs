@@ -37,3 +37,18 @@ test('旧内核回退到退出全屏，宿主拒绝时不引发异常或循环',
   for(let i=0;i<3;i++) video.dispatchEvent(new Event('webkitbeginfullscreen'))
   assert.equal(count,1)
 })
+
+test('系统先报告开始、稍后才进入全屏，延迟核对后退出且不循环', async () => {
+  const video = new EventTarget()
+  let exits = 0
+  video.webkitPresentationMode = 'inline'
+  video.webkitSetPresentationMode = () => {}
+  video.webkitExitFullscreen = () => { exits++ }
+  const stop = guardInline(video)
+  video.dispatchEvent(new Event('webkitbeginfullscreen'))
+  video.webkitPresentationMode = 'fullscreen'
+  video.dispatchEvent(new Event('playing'))
+  await new Promise(resolve => setTimeout(resolve, 550))
+  assert.equal(exits, 1)
+  stop()
+})
