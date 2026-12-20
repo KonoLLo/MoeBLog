@@ -597,9 +597,17 @@ if ('mediaSession' in navigator) {
   }
 }
 
+export function applyMusicSettings(cfg: SiteConfig) {
+  if (started || active.value) return
+  mode.value = (MODES as readonly string[]).includes(cfg.music_play_mode || '')
+    ? (cfg.music_play_mode as Mode)
+    : 'list'
+  const v = Number.parseFloat(cfg.music_volume || '0.7')
+  setVol(Number.isFinite(v) ? v : 0.7)
+}
+
 export async function start() {
   if (started) return
-  started = true
   let cfg: SiteConfig = {}
   try {
     cfg = await loadSiteConfig()
@@ -608,6 +616,9 @@ export async function start() {
     return
   }
 
+  if (started || active.value) return
+  applyMusicSettings(cfg)
+  started = true
   const tracks = parseTracks(cfg.music_tracks)
   if (!cfg.music_id && !tracks.length) {
     if (active.value) return
@@ -616,12 +627,6 @@ export async function start() {
   }
 
   autoplay.value = cfg.music_autoplay === 'true'
-  mode.value = (MODES as readonly string[]).includes(cfg.music_play_mode || '')
-    ? (cfg.music_play_mode as Mode)
-    : 'list'
-  const v = Number.parseFloat(cfg.music_volume || '0.7')
-  vol.value = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.7
-
   loading.value = true
   try {
     /** 后台配了固定音源就直接用，不再依赖第三方歌单接口 */

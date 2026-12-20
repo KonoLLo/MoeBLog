@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../lib/types'
-import { catalog } from './musicCatalog'
+import { catalog, listeningCharts } from './musicCatalog'
 
 const music = new Hono<{ Bindings: Bindings }>()
 const paths = new Set([
@@ -36,6 +36,11 @@ export function allowed(url: URL, method: string, body: string) {
   const key = url.hostname + url.pathname
   if (method === 'GET') return !body && paths.has(key)
   if (method !== 'POST' || url.search || body.length > 16384) return false
+  if (
+    key === 'moro.cn.mt/api/kwting' &&
+    listeningCharts.some(({ id }) => body === JSON.stringify({ action: 'sheetsByTag', tagId: id, page: 1 }))
+  )
+    return true
   if (key.startsWith('moro.cn.mt/api/')) {
     return (
       catalog.some((p) => key === 'moro.cn.mt/api/' + (p.id === 'qq' ? 'tx' : p.id)) &&

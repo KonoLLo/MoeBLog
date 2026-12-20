@@ -16,6 +16,16 @@ const hook = registerHooks({
 const { default: music, allowed } = await import('../src/modules/music.ts')
 hook.deregister()
 
+test('听书榜单只接受指定标签和首页，不向其他音乐接口开放', () => {
+  const url = new URL('https://moro.cn.mt/api/kwting')
+  const payload = (tagId, page = 1) => JSON.stringify({ action: 'sheetsByTag', tagId, page })
+  for (const id of ['top_13_27', 'top_14_28', 'top_1_30'])
+    assert.equal(allowed(url, 'POST', payload(id)), true)
+  assert.equal(allowed(url, 'POST', payload('top_13_27', 2)), false)
+  assert.equal(allowed(url, 'POST', payload('other')), false)
+  assert.equal(allowed(new URL('https://moro.cn.mt/api/kw'), 'POST', payload('top_13_27')), false)
+})
+
 test('聚合保留同名歌曲的不同歌手、时长、版本和同源记录', () => {
   const track = { id: 1, title: '晴 天', artist: '周杰伦', duration: 266 }
   const list = mergeTracks([

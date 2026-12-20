@@ -14,6 +14,7 @@ import {
 import { toast } from '@/lib/toast'
 import { loadSiteConfig } from '@/lib/siteConfig'
 import SearchBar from '@/components/SearchBar.vue'
+import { listeningCharts } from '../../../src/modules/musicCatalog'
 import { catalog, call } from '@/music/client'
 import { identity, songs, mergeTracks, mediaUrl, type Song } from '@/music/tracks'
 import {
@@ -21,8 +22,7 @@ import {
   favorite,
   favorites,
   history,
-  station,
-  start,
+  applyMusicSettings,
   current,
   playing,
   active,
@@ -94,9 +94,7 @@ const rows = computed(() =>
       ? (playlists.value[chosen.value]?.songs ?? favorites.value)
       : tab.value === '最近'
         ? history.value
-        : tab.value === '推荐'
-          ? station.value
-          : results.value,
+        : results.value,
 )
 const likes = computed(() => new Set(favorites.value.map(identity)))
 let seq = 0
@@ -130,9 +128,47 @@ function reset() {
   tiles.value = []
   return seq
 }
-async function open(name: string) {
+const chart = ref(listeningCharts[0])
+const charts = new Map<string, { expires: number; items: any[] }>()
+const browsingCharts = computed(() => tab.value === '听书' && !title.value && !detail.value)
+
+function returnToChart() {
+  query.value = ''
+  void loadChart(chart.value)
+}
+async function loadChart(next: (typeof listeningCharts)[number]) {
   const n = reset()
+  chart.value = next
+  if (!enabled.value.includes('kwting')) {
+    error.value = '请在音源中启用酷我听书'
+    return
+  }
+  const cached = charts.get(next.id)
+  if (cached && cached.expires > Date.now()) {
+    tiles.value = cached.items
+    return
+  }
+  pending.value = 1
+  try {
+    const res = await call('kwting', 'getRecommendSheetsByTag', next, 1)
+    if (n !== seq) return
+    const items = res.data.filter((x: any) => x?.albumId && x.title).slice(0, 20)
+    if (!items.length) throw Error()
+    charts.set(next.id, { items, expires: Date.now() + 10 * 60_000 })
+    tiles.value = items
+  } catch {
+    if (n === seq) error.value = '听书榜单暂时无法加载，仍可搜索书名或主播'
+  } finally {
+    if (n === seq) pending.value = 0
+  }
+}
+async function open(name: string) {
   tab.value = name
+  if (name === '听书') {
+    query.value = ''
+    return loadChart(listeningCharts[0])
+  }
+  const n = reset()
   if (!['推荐', '榜单'].includes(name) || !enabled.value.includes('kw')) return
   pending.value++
   try {
@@ -260,7 +296,7 @@ onMounted(async () => {
     enabled.value = enabled.value.filter((id) => ids.includes(id))
   }
   if (!enabled.value.includes(source.value)) source.value = options.value[0]?.id || 'all'
-  void start()
+  if (cfg) applyMusicSettings(cfg)
   void open('推荐')
 })
 onUnmounted(() => {
@@ -280,7 +316,7 @@ onUnmounted(() => {
       </header>
       <SearchBar
         v-if="tab !== '音源'"
-        :busy="pending > 0 && (tab === '搜索' || tab === '听书')"
+        :busy="pending > 0 && (tab === '搜索' || (tab === '听书' && !browsingCharts))"
         v-model="query"
         :placeholder="tab === '听书' ? '搜索有声书、评书…' : '搜索歌曲、歌手…'"
         @submit="search"
@@ -316,24 +352,42 @@ onUnmounted(() => {
         >
           <span class="truncate">{{ p.name }} · {{ p.songs.length }}</span>
         </button>
-        <button
-          v-if="chosen >= 0 && !rows.length"
-          class="btn btn-ghost btn-sm"
-          @click="removeEmptyList"
-        >
+        <button v-if="chosen >= 0 && !rows.length" class="btn btn-ghost btn-sm" @click="removeEmptyList">
           删除空歌单
         </button>
       </div>
+      <nav
+        v-if="browsingCharts && enabled.includes('kwting')"
+        class="card flex gap-1 ranks"
+        aria-label="听书榜单"
+      >
+        <button
+          v-for="item in listeningCharts"
+          :key="item.id"
+          :class="{ chosen: chart.id === item.id }"
+          :aria-pressed="chart.id === item.id"
+          @click="loadChart(item)"
+        >
+          {{ item.title }}
+        </button>
+      </nav>
+      <button
+        v-if="tab === '听书' && title && !detail"
+        class="btn btn-ghost self-start"
+        @click="returnToChart"
+      >
+        <ArrowLeft class="size-4" />返回听书榜单
+      </button>
       <div v-if="detail" class="flex items-center gap-3">
         <button class="btn btn-ghost shrink-0" @click="back"><ArrowLeft class="size-4" />返回</button>
         <h2 class="font-bold truncate">{{ selected.title }}</h2>
       </div>
       <div v-else-if="tiles.length">
-        <h2 class="h-sec mb-4">
+        <h2 v-if="!browsingCharts" class="h-sec mb-4">
           {{ tab === '推荐' ? '推荐歌单' : tab === '榜单' ? '热门榜单' : '听书专辑' }}
         </h2>
         <div class="tiles">
-          <button v-for="(item, i) in tiles" :key="i" @click="select(item)">
+          <button v-for="(item, i) in tiles" :key="item.id ?? i" @click="select(item)">
             <span class="tile"
               ><img
                 v-if="mediaUrl(item.artwork || item.coverImg)"
@@ -341,9 +395,11 @@ onUnmounted(() => {
                 alt=""
                 loading="lazy"
                 referrerpolicy="no-referrer"
-                @error="($event.target as HTMLElement).hidden = true" />
-              <ListMusic class="size-9"
-            /></span>
+                @error="($event.target as HTMLElement).hidden = true"
+              />
+              <ListMusic class="size-9" />
+              <span v-if="browsingCharts" class="rank">{{ i + 1 }}</span>
+            </span>
             <b class="line-clamp-2 text-left mt-2 text-sm">{{ item.title }}</b>
           </button>
         </div>
@@ -358,17 +414,7 @@ onUnmounted(() => {
       <section v-if="rows.length" class="card">
         <header class="flex justify-between items-center mb-3 gap-2">
           <h2 class="h-sec truncate">
-            {{
-              detail
-                ? tab === '听书'
-                  ? '选集'
-                  : '歌曲'
-                : tab === '推荐'
-                  ? '站长歌单'
-                  : tab === '搜索'
-                    ? title
-                    : tab
-            }}
+            {{ detail ? (tab === '听书' ? '选集' : '歌曲') : tab === '搜索' ? title : tab }}
             · {{ rows.length }}
           </h2>
           <button class="btn btn-sm shrink-0" @click="enqueue(rows, 0)">
@@ -489,6 +535,23 @@ nav button:hover,
 }
 .chosen {
   box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+.card.ranks {
+  padding: 6px;
+}
+.rank {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 3px 9px;
+  border-radius: 0 0 12px;
+  font-size: 13px;
+  font-weight: bold;
+  color: white;
+  background: #142039b8;
+}
+.tiles button:nth-child(-n + 3) .rank {
+  background: var(--color-primary);
 }
 .tiles {
   display: grid;

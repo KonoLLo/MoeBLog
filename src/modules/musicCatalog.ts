@@ -1,4 +1,10 @@
 // onemusic 1.2.0 · https://moro.cn.mt/plugins/index.json
+export const listeningCharts = [
+  { id: 'top_13_27', title: '热播榜' },
+  { id: 'top_14_28', title: '口碑榜' },
+  { id: 'top_1_30', title: '有声小说' },
+]
+
 export const catalog = [
   {
     id: 'kw',

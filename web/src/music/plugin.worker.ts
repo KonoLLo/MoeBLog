@@ -25,7 +25,8 @@ const relay: Relay = async (url, method, body, headers) => {
       // Browser transport unavailable; use the same bounded endpoint on the server.
     }
   }
-  const config = url.startsWith('https://moro.cn.mt/api/')
+  // Charts share the configuration endpoint but have distinct request bodies.
+  const config = url.startsWith('https://moro.cn.mt/api/') && /^\{"action":"(?:open|plan)"\}$/.test(body)
   const saved = cache.get(url)
   if (config && saved && saved.expires > Date.now()) return saved.data
   const res = await fetch('/api/music/request', {
