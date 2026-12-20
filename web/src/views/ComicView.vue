@@ -32,6 +32,7 @@ import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import { tapStep } from '@/lib/readerTap'
 import BrowseHero from '@/components/BrowseHero.vue'
+import DetailActions from '@/components/DetailActions.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
@@ -1823,7 +1824,9 @@ onMounted(async () => {
 
   <!-- ===== 详情 ===== -->
   <div v-else-if="stage === 'detail'" class="c-detail">
-    <button class="btn btn-ghost btn-sm self-start" @click="backHome"><ArrowLeft class="size-4" />返回</button>
+    <DetailActions :origin="historyStack.length ? 'detail' : fromStage" unit="收藏"
+      :ready="!!curComic && !!detail && !err" :saved="!!curComic && shelf.contains(curComic.sourceKey,curComic.comicId)"
+      @back="backHome" @toggle="curComic && detail && shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName})" />
 
     <div v-if="err" class="card empty flex flex-col items-center gap-3">
       <span>{{ err }}</span>
@@ -1842,10 +1845,12 @@ onMounted(async () => {
         wrap-class="c-info-cover-box"
         img-class="c-info-cover"
       />
-      <div class="min-w-0 flex-1">
+      <div class="c-info-body min-w-0 flex-1">
+        <div class="c-summary">
         <h1>{{ detail.title }}</h1>
         <p v-if="detail.subTitle" class="c-info-sub">{{ detail.subTitle }}</p>
         <p v-if="curComic" class="c-info-src">书源：{{ curComicSourceName }}</p>
+        </div>
         <div v-for="group in tagGroups" :key="group.namespace" class="c-info-tags items-center">
           <span v-if="group.title" class="text-xs text-faint">{{ group.title }}</span>
           <button v-for="t in group.labels" :key="t" class="chip"
@@ -1856,10 +1861,9 @@ onMounted(async () => {
         <p v-if="tagBusy" role="status" class="mt-2 text-sm text-faint">正在查找同源作品…</p>
         <p v-if="detail.description" class="c-info-desc">{{ detail.description }}</p>
 
-        <button v-if="curComic" class="chip mt-3" @click="shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName})">{{shelf.contains(curComic.sourceKey,curComic.comicId)?'取消收藏':'加入收藏'}}</button>
         <div v-if="episodes.length" class="c-info-actions">
           <button v-if="recentEp" class="btn" @click="resumeComic">继续阅读</button>
-          <button class="btn btn-soft" @click="readFirst">从头阅读</button>
+          <button class="btn" :class="{ 'btn-soft': recentEp }" @click="readFirst">{{ recentEp ? '从头阅读' : '开始阅读' }}</button>
         </div>
       </div>
     </section>
@@ -2364,4 +2368,22 @@ onMounted(async () => {
 .source-options label { justify-content: space-between; margin-bottom: 8px; overflow-wrap: anywhere; }
 .source-options select { max-width: 55%; min-height: 40px; }
 .source-options button { min-height: 40px; width: 100%; }
+
+@media (max-width: 639px) {
+  .c-detail { gap: 12px; }
+  .c-info, .c-chapters { padding: 16px; }
+  .c-info { display: grid; grid-template-columns: minmax(0, 26%) minmax(0, 1fr); gap: 12px; }
+  .c-info-body { display: contents; }
+  .c-info-cover-box { width: 100%; min-height: 0; }
+  .c-summary { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+  .c-info-cover-box + .c-info-body .c-summary { grid-column: 2; }
+  .c-info h1 { font-size: 18px; line-height: 1.4; }
+  .c-info-body > :not(.c-summary) { grid-column: 1 / -1; margin-top: 0; }
+  .c-info-actions { grid-row: 2; }
+  .c-info-actions button { flex: 1; min-height: 46px; justify-content: center; }
+  .c-info-tags button { min-height: 36px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .c-info-desc { overflow-wrap: anywhere; }
+  .c-eps { margin-top: 12px; }
+  .c-ep { min-height: 46px; }
+}
 </style>

@@ -33,6 +33,8 @@ import BrowsePanel from '@/components/BrowsePanel.vue'
 import { swipeStep } from '@/lib/comicReading'
 import { tapStep } from '@/lib/readerTap'
 import BrowseHero from '@/components/BrowseHero.vue'
+import DetailActions from '@/components/DetailActions.vue'
+import { searchChapters } from '@/lib/chapterSearch'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
@@ -149,8 +151,7 @@ watch([tocQuery, tocDesc], () => { tocPage.value = 1 }, { flush: 'sync' })
  * 不该跟着排序或过滤后的视图变（chIndex 认的是原数组里的位置）。
  */
 const shownChapters = computed(() => {
-  const kw = tocQuery.value.trim().toLowerCase()
-  const list = kw ? chapters.value.filter((c) => (c.name || '').toLowerCase().includes(kw)) : chapters.value
+  const list = searchChapters(chapters.value, tocQuery.value)
   return tocDesc.value ? [...list].reverse() : list
 })
 const tocPages = computed(() => Math.ceil(shownChapters.value.length / tocPageSize))
@@ -755,6 +756,13 @@ async function boot() {
  * 搜索。默认所有书源一起搜——不少书源压根没实现 search，或者搜索规则是 JS，
  * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
  */
+const resultQuery = ref('')
+function repeatSearch() {
+  if (!resultQuery.value.trim()) return
+  q.value = resultQuery.value.trim()
+  void search(1)
+}
+
 let searchSeq = 0
 
 async function search(page = 1) {
@@ -765,6 +773,7 @@ async function search(page = 1) {
   searching.value = true
   searchIssues.value = []
   if (page === 1) {
+    resultQuery.value = kw
     searchPage.value = 1
     searchHasNext.value = false
     resultSrcFilter.value = -1
@@ -1106,6 +1115,8 @@ function clearResults() {
 /** 打开详情前记住来源列表，返回时别把人丢回首页 */
 let skipPick = false
 let detailSeq = 0
+let beforeBook = { top: 0, source: -1 }
+const introOpen = ref(false)
 
 const kindTags = computed(() =>
   [
@@ -1129,9 +1140,13 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
   const signal = detailScope.next()
   readerScope.abort()
   prefetchScope.abort()
-  if (!fresh) fromStage.value =
-    stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
+  if (!fresh && stage.value !== 'detail') {
+    beforeBook = { top: window.scrollY, source: srcIndex.value }
+    fromStage.value = stage.value === 'section' || stage.value === 'results' || stage.value === 'browse' ? stage.value : 'home'
+  }
+  introOpen.value = false
   stage.value = 'detail'
+  window.scrollTo({top:0, behavior:'instant'})
   book.value = { url: bookUrl, name: title }
   info.value = null
   coverBroken.value = false
@@ -1304,8 +1319,17 @@ function backFromBook() {
   prefetchScope.abort()
   readingSeqReset()
   infoLoading.value = false
-  stage.value = fromStage.value
+  const target = fromStage.value
+  const { source, top } = beforeBook
+  if (srcIndex.value !== source) {
+    skipPick = true
+    srcIndex.value = source
+  }
+  stage.value = target
   fromStage.value = 'home'
+  void nextTick(() => {
+    if (stage.value === target) window.scrollTo({top, behavior:'instant'})
+  })
   book.value = null
   info.value = null
   chapters.value = []
@@ -1322,6 +1346,7 @@ function readingSeqReset() {
 function backToDetail() {
   // 正文加载失败不应盖住已经可用的目录。
   err.value = ''
+  if (!shownChapters.value.some(c => c.url === curChapter.value?.url)) tocQuery.value = ''
   const index = shownChapters.value.findIndex(c => c.url === curChapter.value?.url)
   if (index >= 0) tocPage.value = Math.floor(index / tocPageSize) + 1
   recordPosition()
@@ -1330,6 +1355,10 @@ function backToDetail() {
   prefetchScope.abort()
   readingSeqReset()
   stage.value = 'detail'
+  void nextTick(() => {
+    const row = tocStart.value?.querySelectorAll('.toc-list button')[index % tocPageSize]
+    if (stage.value === 'detail' && row) row.scrollIntoView({block: 'center', behavior:'instant'})
+  })
 }
 
 watch(srcIndex, () => {
@@ -1466,15 +1495,16 @@ onMounted(() => {
   </div>
 
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
-  <div v-else-if="stage === 'results'" class="flex flex-col gap-7">
+  <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
       <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 本</span>
-      <span v-if="q.trim()" class="chip on">{{ q.trim() }}</span>
+      <span v-if="q.trim()" class="chip on hidden sm:inline-flex">{{ q.trim() }}</span>
       <span class="text-[12.5px] text-faint">
         已选 {{ srcIndex === -1 ? '全部书源' : sourceName(srcIndex) }}
       </span>
     </BrowseBar>
 
+    <SearchBar v-model="resultQuery" class="result-search" placeholder="搜索小说…" @submit="repeatSearch" />
     <BrowsePanel title="搜索结果">
       <p v-if="searchIssues.length" role="status" class="text-[13px] text-dim">
         {{ searchIssues.join('、') }}
@@ -1497,7 +1527,8 @@ onMounted(() => {
       <template #filters>
         <button class="chip" :class="{on:grouped}" @click="grouped=!grouped">合并同名同作者</button>
         <SelectMenu v-model="resultSort" :options="SORT_OPTIONS" />
-        <button class="btn btn-ghost btn-sm" @click="clearResults">清除筛选</button>
+        <button v-if="resultSrcFilter !== -1 || resultSort !== 'default' || !grouped" class="btn btn-ghost btn-sm"
+          @click="resultSrcFilter = -1; resultSort = 'default'; grouped = true">清除筛选</button>
       </template>
 
       <MediaGrid
@@ -1622,11 +1653,12 @@ onMounted(() => {
   </div>
 
   <!-- ===== 目录 ===== -->
-  <div v-else-if="stage === 'detail'" class="space-y-5">
-    <button class="btn btn-ghost btn-sm" @click="backFromBook"><ArrowLeft class="size-4" />返回</button>
-
+  <div v-else-if="stage === 'detail'" class="book-detail space-y-5">
+    <DetailActions :origin="fromStage" unit="书架" :ready="!!book && !!chapters.length"
+      :saved="!!book && shelf.contains(sourceKey,book.url)" @back="backFromBook"
+      @toggle="book && shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex)})" />
     <section class="card p-6">
-      <div class="flex gap-5">
+      <div class="book-overview flex gap-5">
         <div
           v-if="info?.cover && !coverBroken"
           class="h-[136px] w-[96px] shrink-0 overflow-hidden rounded-[var(--r-s)] border border-line bg-surface-2"
@@ -1641,8 +1673,8 @@ onMounted(() => {
         <div class="min-w-0 flex-1">
           <h1 class="text-[20px] font-extrabold">{{ info?.name || book?.name }}</h1>
           <p class="mt-1 text-[13px] text-faint">
+            <span v-if="info?.author" class="block">{{ info.author }}</span>
             {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} 章
-            <template v-if="info?.author"> · {{ info.author }}</template>
           </p>
           <div v-if="kindTags.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="t in kindTags" :key="t" class="chip">{{ t }}</span>
@@ -1652,42 +1684,45 @@ onMounted(() => {
             <template v-if="info?.updateTime"> · {{ info.updateTime }}</template>
             <template v-if="info?.wordCount"> · {{ info.wordCount }}</template>
           </p>
-          <div v-if="chapters.length" class="mt-4 flex flex-wrap gap-2">
-            <button class="chip" v-for="b in otherBooks" :key="b.srcIndex+'-'+b.url" @click="changeBook(b)">换至 {{sourceName(b.srcIndex)}}</button>
-            <button v-if="book" class="btn btn-soft" @click="shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex)})">{{shelf.contains(sourceKey,book.url)?'移出书架':'加入书架'}}</button>
-            <button v-if="recentChapter" class="btn" @click="resumeBook">继续阅读</button>
-            <button class="btn" :class="{ 'btn-soft': recentChapter }" @click="readFirst">
-              {{ recentChapter ? '从头阅读' : '开始阅读' }}
-            </button>
-          </div>
         </div>
       </div>
-      <p v-if="info?.intro" class="mt-4 whitespace-pre-line text-[13px] leading-relaxed text-dim">{{ info.intro }}</p>
+      <div v-if="otherBooks.length && chapters.length" class="mt-3 flex flex-wrap gap-2">
+        <button class="chip" v-for="b in otherBooks" :key="b.srcIndex+'-'+b.url" @click="changeBook(b)">换至 {{sourceName(b.srcIndex)}}</button>
+      </div>
+      <div v-if="chapters.length" class="book-actions mt-4 flex gap-2">
+        <button v-if="recentChapter" class="btn" @click="resumeBook">继续阅读</button>
+        <button class="btn" :class="{ 'btn-soft': recentChapter }" @click="readFirst">
+          {{ recentChapter ? '从头阅读' : '开始阅读' }}
+        </button>
+      </div>
+      <div v-if="info?.intro" class="mt-4 text-[13px] leading-relaxed text-dim">
+        <p :class="{ 'intro-preview': !introOpen && info.intro.length > 80 }" class="whitespace-pre-line">{{ info.intro }}</p>
+        <button v-if="info.intro.length > 80" class="intro-toggle" :aria-expanded="introOpen" @click="introOpen = !introOpen">{{ introOpen ? '收起简介' : '展开简介' }}</button>
+      </div>
       <p v-else-if="infoLoading" class="mt-4 flex items-center gap-2 text-[13px] text-faint">
         <Loader2 class="size-4 animate-spin" />加载书籍详情…
       </p>
     </section>
 
     <section ref="tocStart" class="card p-6 scroll-mt-24">
-      <div class="mb-4 flex flex-wrap items-center gap-2.5">
-        <h2 class="h-sec">目录</h2>
-        <SelectMenu v-if="tocPages > 1" v-model="tocPage" :options="tocRanges" />
-        <span v-if="tocQuery.trim()" class="text-[12.5px] text-faint">
-          匹配 {{ shownChapters.length }} / {{ chapters.length }} 章
-        </span>
-        <div class="ml-auto flex items-center gap-2">
-          <div class="relative">
-            <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint" />
-            <input
-              v-model="tocQuery"
-              type="search"
-              class="inp !h-8 w-40 !pl-8 !text-[13px]"
-              placeholder="搜章节名"
-            />
-          </div>
-          <button class="btn btn-ghost btn-sm shrink-0" @click="tocDesc = !tocDesc">
+      <div class="toc-tools">
+        <div class="toc-heading">
+          <h2 class="h-sec">目录</h2>
+          <SelectMenu v-if="tocPages > 1" v-model="tocPage" :options="tocRanges" />
+          <button class="btn btn-ghost btn-sm" :aria-pressed="tocDesc" @click="tocDesc = !tocDesc">
             <ArrowUpDown class="size-3.5" />{{ tocDesc ? '倒序' : '正序' }}
           </button>
+        </div>
+        <div class="toc-search relative">
+          <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
+          <input v-model="tocQuery" type="search" class="inp !pl-9" placeholder="搜索章名或章号"
+            aria-label="搜索章名或章号" enterkeyhint="search" @keydown.enter="($event.target as HTMLInputElement).blur()" />
+        </div>
+        <div v-if="tocQuery.trim()" class="toc-range">
+          <span role="status" class="text-[12.5px] text-faint">
+            找到 {{ shownChapters.length }} 章
+          </span>
+          <button v-if="tocQuery" class="text-sm text-primary-deep" @click="tocQuery = ''">清空</button>
         </div>
       </div>
       <div v-if="err" class="empty">
@@ -1696,7 +1731,7 @@ onMounted(() => {
       </div>
       <div v-else-if="!chapters.length" class="skel h-40"></div>
       <div v-else-if="!shownChapters.length" class="empty !py-8">没有匹配的章节</div>
-      <div v-else class="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+      <div v-else class="toc-list grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
         <button
           v-for="c in visibleChapters"
           :key="c.url"
@@ -2086,5 +2121,40 @@ onMounted(() => {
   .b-set .chip { background: #ffffff12; color: #e7ecf5; min-height: 40px; }
   .b-seg button, .b-reset { height: 38px; padding-inline: 8px; }
   .b-seg .b-swatch { width: 34px; height: 34px; }
+}
+
+.result-search, .intro-toggle { display: none; }
+.toc-tools, .toc-range, .toc-heading { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.toc-tools { margin-bottom: 14px; }
+.toc-search { min-width: 0; flex: 1 1 220px; }
+.toc-search input { width: 100%; height: 44px; font-size: 16px; }
+.toc-range > button, .toc-heading button { min-height: 44px; }
+@media (max-width: 639px) {
+  .book-detail > section { padding: 16px; margin-block: 12px 0; }
+  .book-detail > :deep(.detail-actions) { margin-bottom: 0; }
+  .book-overview { gap: 12px; overflow-wrap: anywhere; }
+  .book-overview > div:first-child:not(:only-child) { width: 26%; height: auto; aspect-ratio: 3 / 4; align-self: flex-start; }
+  .book-overview h1 { font-size: 18px; line-height: 1.4; }
+  .book-actions .btn { flex: 1; min-height: 46px; justify-content: center; }
+  .intro-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .intro-toggle { display: block; font-weight: 600; color: var(--primary-deep); min-height: 40px; }
+  .toc-tools { display: grid; grid-template-columns: minmax(0,1fr); margin-bottom: 6px; }
+  .toc-heading { gap: 6px; flex-wrap: nowrap; }
+  .toc-heading h2 { flex-shrink: 0; margin-right: auto; }
+  .toc-heading > :deep(.inline-block) { min-width: 0; }
+  .toc-heading > button { flex-shrink: 0; padding-inline: 9px; }
+  .toc-heading :deep(.sel-btn) { min-height: 44px; padding-inline: 9px; font-size: 13px; gap: 3px; }
+  .toc-range { justify-content: space-between; gap: 6px; }
+  .toc-list { gap: 0; }
+  .toc-list button {
+    min-height: 48px; padding-inline: 4px; white-space: normal; overflow-wrap: anywhere;
+    border: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-size: 14px;
+  }
+  .toc-list button[aria-current] { padding-inline: 10px; border-radius: 10px; }
+  .book-results { gap: 12px; }
+  .book-results .result-search { display: grid; }
+  .book-results :deep(.browse-bar > button), .book-results :deep(.browse-pills button) { min-height: 42px; }
+  .book-results :deep(.browse-pills) { flex-wrap: nowrap; overflow-x: auto; }
+  .book-results :deep(.browse-pills button) { flex: none; }
 }
 </style>
