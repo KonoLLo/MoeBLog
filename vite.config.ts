@@ -143,6 +143,7 @@ export default defineConfig(() => {
         '@': fileURLToPath(new URL('./web/src', import.meta.url)),
       },
     },
+    worker: { format: 'es' as const },
     build: {
       outDir: '../dist',
       emptyOutDir: true,

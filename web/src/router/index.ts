@@ -41,6 +41,12 @@ const routes: RouteRecordRaw[] = [
     meta: { hero: 'slim', title: '视频' },
   },
   {
+    path: '/music/',
+    name: 'music',
+    component: () => import('@/views/MusicView.vue'),
+    meta: { hero: 'slim', title: '音乐' },
+  },
+  {
     path: '/drive/',
     name: 'drive',
     component: () => import('@/views/DriveView.vue'),

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { Loader2, Save } from 'lucide-vue-next'
 import { api, put } from '@/lib/api'
+import { catalog } from '@/music/client'
 import { toast } from '@/lib/toast'
 import SelectMenu from '@/components/SelectMenu.vue'
 
@@ -39,6 +40,7 @@ const playMode = ref('list')
 const volume = ref('0.7')
 const musicApi = ref('')
 const tracks = ref('')
+const sources = ref(catalog.map(p=>p.id))
 
 const loading = ref(true)
 const err = ref('')
@@ -68,6 +70,7 @@ async function load() {
     volume.value = cfg.music_volume || '0.7'
     musicApi.value = cfg.music_api || ''
     tracks.value = cfg.music_tracks || ''
+    if (cfg.music_sources !== undefined) sources.value = catalog.filter(p=>cfg.music_sources.split(',').includes(p.id)).map(p=>p.id)
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -89,6 +92,7 @@ async function save() {
     music_volume: String(vol),
     music_api: musicApi.value.trim(),
     music_tracks: tracks.value.trim(),
+    music_sources: sources.value.join(','),
   }
   try {
     await put('/api/blog/admin/config', { values })
@@ -108,7 +112,7 @@ onMounted(load)
     <div class="adm-head">
       <div>
         <h2>音乐</h2>
-        <p>填歌单 ID，侧栏播放器自己取列表和歌词，不引第三方皮肤</p>
+        <p>设置侧栏歌单与音乐页默认音源</p>
       </div>
       <div class="adm-tools">
         <button class="btn btn-sm" :disabled="saving" @click="save">
@@ -125,6 +129,13 @@ onMounted(load)
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <div v-else class="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <section class="card p-5 xl:col-span-2">
+        <h3 class="h-sec mb-3">音乐页默认音源</h3>
+        <div class="flex gap-4 flex-wrap">
+          <label v-for="p in catalog" :key="p.id"><input type="checkbox" v-model="sources" :value="p.id"/> {{p.name}}</label>
+        </div>
+        <p class="mt-3 text-sm text-dim">onemusic 1.2.0 · 访客可在本机调整。推荐和榜单使用酷我。插件按需加载，搜索及地址解析会使用 Worker 请求，音频直连。</p>
+      </section>
       <section class="card p-5">
         <h3 class="h-sec mb-4">歌单配置</h3>
 

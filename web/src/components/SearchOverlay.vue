@@ -10,6 +10,7 @@ const inputEl = ref<HTMLInputElement>()
 
 const QUICK = [
   { to: '/blog/', label: '文章', desc: '全部文章列表' },
+  { to: '/music/', label: '音乐', desc: '歌曲、歌单、榜单与听书' },
   { to: '/video/', label: '视频', desc: '采集站聚合搜索' },
   { to: '/comic/', label: '漫画', desc: 'Venera 书源' },
   { to: '/read/', label: '小说', desc: '阅读书源' },

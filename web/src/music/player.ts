@@ -1,0 +1,651 @@
+import { computed, ref, watch } from 'vue'
+import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
+import { toast } from '@/lib/toast'
+import { identity, mediaUrl, type Song } from './tracks'
+import { call } from './client'
+interface LrcLine {
+  time: number
+  text: string
+}
+
+export const DEFAULT_API = 'https://api.i-meto.com/meting/api?server=:server&type=:type&id=:id&r=:r'
+/** 自定义音源每行一首：歌名|歌手|音频地址|封面（可选）|歌词地址或正文（可选） */
+export const TRACK_SEP = /[|｜]/
+export const MODES = ['list', 'one', 'random'] as const
+type Mode = (typeof MODES)[number]
+export const MODE_LABEL: Record<Mode, string> = { list: '列表循环', one: '单曲循环', random: '随机播放' }
+
+export const configured = ref(true)
+export const loading = ref(false)
+export const errText = ref('')
+export const autoplay = ref(false)
+
+export const songName = ref('音乐')
+export const songArtist = ref('未播放')
+export const cover = ref('')
+export const coverShown = ref(false)
+export const cur = ref(0)
+export const dur = ref(0)
+export const playing = ref(false)
+
+/**
+ * 播放时从封面附近升起的小音符。纯内联 SVG，绝对定位，
+ * 不占任何文档流，关掉「特效」或暂停就整个不渲染。
+ */
+export const NOTES = [
+  {
+    style: {
+      left: '44px',
+      top: '18px',
+      width: '15px',
+      height: '15px',
+      animationDuration: '3.4s',
+      animationDelay: '0s',
+    },
+  },
+  {
+    style: {
+      left: '58px',
+      top: '26px',
+      width: '11px',
+      height: '11px',
+      animationDuration: '4.1s',
+      animationDelay: '-1.3s',
+    },
+  },
+  {
+    style: {
+      left: '36px',
+      top: '30px',
+      width: '9px',
+      height: '9px',
+      animationDuration: '4.8s',
+      animationDelay: '-2.6s',
+    },
+  },
+]
+export const NOTE_PATH =
+  'M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z'
+export const mode = ref<Mode>('list')
+export const vol = ref(0.7)
+export const muted = ref(false)
+export const list = ref<Song[]>([])
+export const lrc = ref<LrcLine[]>([])
+export const lrcIdx = ref(-1)
+export const drawer = ref<'' | 'lrc' | 'list'>('')
+
+export const audio = ref(new Audio())
+export const active = ref(false)
+export const resolving = ref(false)
+export const quality = ref('standard')
+export const current = computed(() => list.value[cur.value])
+export const station = ref<Song[]>([])
+export const sourceIndex = ref(0)
+export const favorites = ref(readLibrary('favorites'))
+export const history = ref(readLibrary('recent'))
+let sequence = 0
+function readLibrary(key: string): Song[] {
+  try {
+    const rows = JSON.parse(localStorage.getItem('music.' + key) || '[]')
+    return Array.isArray(rows) ? rows.filter((x) => x?.name && (x.url || x.entries?.length)) : []
+  } catch {
+    return []
+  }
+}
+function save(key: string, rows: Song[]) {
+  try {
+    localStorage.setItem('music.' + key, JSON.stringify(rows))
+  } catch {
+    toast('本机存储已满', 'err')
+  }
+}
+export function favorite(song: Song) {
+  const rows = favorites.value.filter((x) => identity(x) !== identity(song))
+  if (rows.length === favorites.value.length) rows.unshift(song)
+  favorites.value = rows
+  save('favorites', rows)
+}
+export function enqueue(rows: Song[], i: number) {
+  list.value = rows.slice()
+  configured.value = true
+  play(i)
+}
+export const sleepMinutes = ref(0)
+let clock = 0
+export function setTimer() {
+  clearInterval(clock)
+  const options = [0, 15, 30, 60]
+  sleepMinutes.value = options.find((n) => n > sleepMinutes.value) || 0
+  if (!sleepMinutes.value) return
+  const end = Date.now() + sleepMinutes.value * 60000
+  clock = window.setInterval(() => {
+    sleepMinutes.value = Math.max(0, Math.ceil((end - Date.now()) / 60000))
+    if (!sleepMinutes.value) {
+      clearInterval(clock)
+      if (resolving.value) stop()
+      else audio.value.pause()
+    }
+  }, 1000)
+}
+export function stop() {
+  clearInterval(clock)
+  sleepMinutes.value = 0
+  ++sequence
+  active.value = resolving.value = false
+  audio.value.pause()
+  audio.value.removeAttribute('src')
+  audio.value.load()
+}
+async function resolveTrack(song: Song, from: number, position = 0) {
+  const seq = ++sequence
+  const a = audio.value
+  errText.value = ''
+  a.pause()
+  a.removeAttribute('src')
+  a.load()
+  resolving.value = true
+  lrc.value = []
+  lrcIdx.value = -1
+  for (let i = from; i < (song.entries?.length || 0); i++) {
+    const { source, item } = song.entries![i]
+    sourceIndex.value = i
+    try {
+      const result = await call(source, 'getMediaSource', item, quality.value)
+      if (seq !== sequence) return
+      const url = mediaUrl(result?.url)
+      if (!url) continue
+      resolving.value = false
+      a.src = url
+      a.load()
+      if (source === 'kwting' && !position) {
+        try {
+          position = Number(localStorage.getItem('chapter.' + identity(song))) || 0
+        } catch {}
+      }
+      if (position > 0) a.currentTime = position
+      void a.play().catch((e) => {
+        if (seq === sequence && e.name === 'NotAllowedError') toast('请再点一次播放', 'info')
+      })
+      if (source !== 'kwting')
+        void call(source, 'getLyric', item)
+          .then((r) => {
+            if (seq !== sequence || typeof r?.rawLrc !== 'string') return
+            lrcLoadedIdx = cur.value
+            lrc.value = parseLrc(r.rawLrc)
+            markLrc(a.currentTime)
+          })
+          .catch(() => {})
+      return
+    } catch {
+      if (seq !== sequence) return
+    }
+  }
+  resolving.value = false
+  errText.value = '暂时没有可用的播放地址，请尝试其他音源'
+  toast(errText.value, 'err')
+}
+export function switchSource(i: number) {
+  if (current.value?.entries) void resolveTrack(current.value, i, audio.value.currentTime)
+}
+export const box = ref<HTMLElement>()
+export const lrcBox = ref<HTMLElement>()
+
+let started = false
+let lrcLoadedIdx = -1
+export const elapsed = ref(0)
+export const progress = computed(() => (dur.value > 0 ? elapsed.value / dur.value : 0))
+export const volPct = computed(() => (muted.value ? 0 : vol.value * 100))
+export const curText = computed(() => fmt(elapsed.value))
+export const durText = computed(() => fmt(dur.value))
+/** 进度条滑块只在 hover 时弹出，位置跟着进度走 */
+export const thumbStyle = computed(() => ({
+  /**
+   * 圆点是绝对定位在 h-1(4px) 的轨道里、top:50%，只平移 X 的话
+   * 整个点会挂在轨道下沿 12px 处，看着像掉出进度条了。Y 必须一起回中。
+   */
+  left: progress.value * 100 + '%',
+  transform: 'translate(-50%, -50%)',
+}))
+
+export function fmt(s: number) {
+  if (!s || Number.isNaN(s)) return '0:00'
+  const m = Math.floor(s / 60)
+  const r = Math.floor(s % 60)
+  return m + ':' + (r < 10 ? '0' : '') + r
+}
+
+/** 同一行可能有多个时间标签，逐个展开成独立行 */
+export function parseLrc(raw: string): LrcLine[] {
+  if (!raw) return []
+  const out: LrcLine[] = []
+  const re = /\[(\d{2}):(\d{2})\.(\d{2,3})\]/g
+  for (const line of raw.split('\n')) {
+    const marks = [...line.matchAll(re)]
+    if (!marks.length) continue
+    const text = line.replace(re, '').trim()
+    if (!text) continue
+    for (const mk of marks) {
+      const ms = Number.parseInt(mk[3], 10)
+      out.push({
+        time:
+          Number.parseInt(mk[1], 10) * 60 +
+          Number.parseInt(mk[2], 10) +
+          ms / (mk[3].length === 3 ? 1000 : 100),
+        text,
+      })
+    }
+  }
+  return out.sort((a, b) => a.time - b.time)
+}
+
+export const ok = (u: unknown) => typeof u === 'string' && u.length > 0
+
+/**
+ * 后台填的固定音源。支持两种写法：JSON 数组（和 Meting 返回同构），
+ * 或每行 `歌名|歌手|音频地址|封面|歌词`。固定音源不经过第三方接口，
+ * 音频直连地址稳定时优先用它，Meting 只作为兜底。
+ */
+export function parseTracks(raw?: string): Song[] {
+  const text = String(raw || '').trim()
+  if (!text) return []
+
+  if (text.startsWith('[')) {
+    try {
+      const arr = JSON.parse(text)
+      if (!Array.isArray(arr)) return []
+      return arr
+        .map((x: any) => ({
+          name: String(x?.name || x?.title || '未知歌曲'),
+          artist: String(x?.artist || x?.author || '未知'),
+          url: String(x?.url || ''),
+          pic: String(x?.pic || x?.cover || ''),
+          lrc: String(x?.lrc || ''),
+        }))
+        .filter((x) => ok(x.url))
+    } catch {
+      return []
+    }
+  }
+
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'))
+    .map((line) => {
+      const [name, artist, url, pic, lrc] = line.split(TRACK_SEP).map((x) => x.trim())
+      return {
+        name: name || '未知歌曲',
+        artist: artist || '未知',
+        url: url || '',
+        pic: pic || '',
+        lrc: lrc || '',
+      }
+    })
+    .filter((x) => ok(x.url))
+}
+
+export async function fetchPlaylist(cfg: SiteConfig) {
+  const tpl = cfg.music_api || DEFAULT_API
+  const url = tpl
+    .replace(':server', encodeURIComponent(cfg.music_server || 'netease'))
+    .replace(':type', encodeURIComponent(cfg.music_type || 'playlist'))
+    .replace(':id', encodeURIComponent(cfg.music_id || ''))
+    .replace(':r', String(Math.random()))
+  const res = await fetch(url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now())
+  if (!res.ok) throw new Error('HTTP ' + res.status)
+  const data = await res.json()
+  if (!Array.isArray(data)) return []
+  return data
+    .map((x: any) => ({
+      name: x.title || x.name || 'Unknown',
+      artist: x.author || x.artist || 'Unknown',
+      url: x.url,
+      pic: x.pic || x.cover || '',
+      lrc: x.lrc || '',
+    }))
+    .filter((x: Song) => ok(x.url))
+}
+
+export async function loadLrc(s: Song, index: number) {
+  lrcLoadedIdx = index
+  lrc.value = []
+  lrcIdx.value = -1
+  if (!ok(s.lrc)) return
+  // 接口偶尔直接回传歌词正文，偶尔回传一个 .lrc 地址，两种都吃
+  const isUrl = /^(https?:)?\/\//.test(s.lrc) || s.lrc.startsWith('/') || /\.(lrc|txt)(\?|#|$)/i.test(s.lrc)
+  if (!isUrl) {
+    lrc.value = parseLrc(s.lrc)
+    return
+  }
+  try {
+    const res = await fetch(s.lrc)
+    const text = await res.text()
+    if (current.value === s) lrc.value = parseLrc(text)
+  } catch {
+    if (current.value === s) lrc.value = []
+  }
+}
+
+/** 歌词行居中：滚动位置按当前行算，用户手动滚过就先让位 3 秒 */
+let userScrolling = false
+let scrollTimer = 0
+export function markLrc(t: number) {
+  let lo = 0
+  let hi = lrc.value.length - 1
+  let hit = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    if (lrc.value[mid].time <= t) {
+      hit = mid
+      lo = mid + 1
+    } else hi = mid - 1
+  }
+  if (hit === lrcIdx.value) return
+  lrcIdx.value = hit
+  if (hit < 0 || userScrolling || !lrcBox.value) return
+  const el = lrcBox.value.querySelector<HTMLElement>(`[data-i="${hit}"]`)
+  if (el) {
+    lrcBox.value.scrollTo({
+      top: el.offsetTop - lrcBox.value.clientHeight / 2 + el.offsetHeight / 2,
+      behavior: 'smooth',
+    })
+  }
+}
+
+export function show(idx: number, autoplay: boolean, loadMedia = true) {
+  const s = list.value[idx]
+  if (!s) return
+  cur.value = idx
+  elapsed.value = 0
+  songName.value = s.name
+  songArtist.value = s.artist
+  cover.value = ok(s.pic) ? s.pic : ''
+  coverShown.value = false
+  errText.value = ''
+  dur.value = 0
+  if (loadMedia) {
+    if (audio.value) {
+      audio.value.src = s.url
+      /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
+      audio.value.load()
+      if (autoplay) audio.value.play().catch(() => (playing.value = false))
+    }
+    void loadLrc(s, idx)
+  } else {
+    lrcLoadedIdx = -1
+    lrc.value = []
+    lrcIdx.value = -1
+  }
+}
+
+/** 音频加载失败：同一首重试无意义，往下顺延最多两首，再失败就停住报错 */
+let failCount = 0
+export function onAudioError() {
+  playing.value = false
+  if (!list.value.length || !active.value || resolving.value || !audio.value.error) return
+  if (current.value?.entries) {
+    void resolveTrack(current.value, sourceIndex.value + 1, audio.value.currentTime)
+    return
+  }
+  if (failCount < 2) {
+    failCount++
+    errText.value = '音源加载失败，正在换一首…'
+    play((cur.value + 1) % list.value.length, true)
+    return
+  }
+  errText.value = '音源播放失败，请检查后台音源'
+  toast('音源播放失败，请检查后台音源', 'err')
+}
+
+export function syncDuration() {
+  const a = audio.value
+  if (!a || !Number.isFinite(a.duration)) return
+  dur.value = a.duration
+}
+
+export function onPlaying() {
+  playing.value = true
+  errText.value = ''
+  failCount = 0
+  const song = current.value
+  if (!song) return
+  history.value = [song, ...history.value.filter((x) => identity(x) !== identity(song))].slice(0, 60)
+  save('recent', history.value)
+  if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: song.name, artist: song.artist })
+  }
+}
+
+/** 有些条目地址是空的，往后顺延最多 5 个 */
+export function play(idx: number, autoplay = true, tries = 0) {
+  if (idx < 0 || idx >= list.value.length) return
+  active.value = true
+  resolving.value = false
+  ++sequence
+  if (list.value[idx].entries) {
+    show(idx, false, false)
+    void resolveTrack(list.value[idx], 0)
+    return
+  }
+  if (!ok(list.value[idx].url) && tries < 5) {
+    play((idx + 1) % list.value.length, autoplay, tries + 1)
+    return
+  }
+  show(idx, autoplay)
+}
+
+export function next(fromEnd: boolean) {
+  if (!list.value.length) return
+  if (mode.value === 'one' && fromEnd && audio.value) {
+    audio.value.currentTime = 0
+    audio.value.play()
+    return
+  }
+  const i =
+    mode.value === 'random'
+      ? Math.floor(Math.random() * list.value.length)
+      : (cur.value + 1) % list.value.length
+  play(i)
+}
+
+export function prev() {
+  if (!list.value.length) return
+  const i =
+    mode.value === 'random'
+      ? Math.floor(Math.random() * list.value.length)
+      : (cur.value - 1 + list.value.length) % list.value.length
+  play(i)
+}
+
+export function toggle() {
+  const a = audio.value
+  if (!a) return
+  if (resolving.value) {
+    stop()
+    return
+  }
+  if (!a.getAttribute('src') || a.error) {
+    play(cur.value, true)
+    return
+  }
+  if (a.paused) {
+    a.play()
+      .then(() => (playing.value = true))
+      .catch(() => (playing.value = false))
+  } else {
+    a.pause()
+    playing.value = false
+  }
+}
+
+export function pickSong(i: number) {
+  if (i === cur.value && !audio.value?.paused) toggle()
+  else play(i)
+}
+
+export function cycleMode() {
+  mode.value = MODES[(MODES.indexOf(mode.value) + 1) % MODES.length]
+}
+
+export function setVol(ratio: number) {
+  vol.value = Math.max(0, Math.min(1, ratio))
+  muted.value = false
+  if (audio.value) {
+    audio.value.volume = vol.value
+    audio.value.muted = false
+  }
+}
+
+export function setProgress(ratio: number) {
+  const a = audio.value
+  if (a?.duration) a.currentTime = Math.max(0, Math.min(1, ratio)) * a.duration
+}
+
+export function onBarClick(e: MouseEvent, el: HTMLElement, apply: (r: number) => void) {
+  const r = el.getBoundingClientRect()
+  apply((e.clientX - r.left) / r.width)
+}
+
+export function onVolKey(e: KeyboardEvent) {
+  let v = vol.value
+  if (e.key === 'ArrowRight' || e.key === 'ArrowUp') v += 0.05
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') v -= 0.05
+  else if (e.key === 'Home') v = 0
+  else if (e.key === 'End') v = 1
+  else return
+  e.preventDefault()
+  setVol(v)
+}
+
+export function onProgKey(e: KeyboardEvent) {
+  const a = audio.value
+  if (!a?.duration) return
+  let r = a.currentTime / a.duration
+  if (e.key === 'ArrowRight' || e.key === 'ArrowUp') r += 0.05
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') r -= 0.05
+  else if (e.key === 'Home') r = 0
+  else if (e.key === 'End') r = 1
+  else return
+  e.preventDefault()
+  setProgress(r)
+}
+
+export function toggleDrawer(which: 'lrc' | 'list') {
+  const next = drawer.value === which ? '' : which
+  drawer.value = next
+  if (next === 'lrc' && lrcLoadedIdx !== cur.value) {
+    const s = list.value[cur.value]
+    if (s && !s.entries) void loadLrc(s, cur.value)
+  }
+}
+
+/** 访客手动翻歌词时暂停自动跟随，3 秒没动再回到当前行 */
+export function holdScroll() {
+  userScrolling = true
+  window.clearTimeout(scrollTimer)
+  scrollTimer = window.setTimeout(() => (userScrolling = false), 3000)
+}
+
+let lastSaved = -1
+export function onTimeUpdate() {
+  const a = audio.value
+  if (!a || Number.isNaN(a.duration)) return
+  elapsed.value = a.currentTime
+  dur.value = a.duration
+  if (lrc.value.length) markLrc(a.currentTime)
+  if (
+    current.value?.entries?.[0].source === 'kwting' &&
+    (a.ended || Math.floor(a.currentTime / 5) !== lastSaved)
+  ) {
+    lastSaved = Math.floor(a.currentTime / 5)
+    try {
+      localStorage.setItem('chapter.' + identity(current.value), String(a.ended ? 0 : a.currentTime))
+    } catch {}
+  }
+}
+
+// One audio element lives outside route components; never bind its lifetime to the sidebar.
+const player = audio.value
+player.preload = 'metadata'
+player.ontimeupdate = onTimeUpdate
+player.onplaying = onPlaying
+player.onpause = () => {
+  playing.value = false
+}
+player.onended = () => next(true)
+player.onloadedmetadata = player.ondurationchange = syncDuration
+player.onerror = onAudioError
+watch(muted, (value) => {
+  player.muted = value
+})
+document.addEventListener(
+  'play',
+  (e) => {
+    if (e.target instanceof HTMLVideoElement && !e.target.muted) {
+      if (resolving.value) stop()
+      else player.pause()
+    }
+  },
+  true,
+)
+if ('mediaSession' in navigator) {
+  try {
+    navigator.mediaSession.setActionHandler('nexttrack', () => next(false))
+    navigator.mediaSession.setActionHandler('previoustrack', prev)
+  } catch {
+    /* optional controls */
+  }
+}
+
+export async function start() {
+  if (started) return
+  started = true
+  let cfg: SiteConfig = {}
+  try {
+    cfg = await loadSiteConfig()
+  } catch {
+    errText.value = '音乐配置加载失败'
+    return
+  }
+
+  const tracks = parseTracks(cfg.music_tracks)
+  if (!cfg.music_id && !tracks.length) {
+    if (active.value) return
+    configured.value = false
+    return
+  }
+
+  autoplay.value = cfg.music_autoplay === 'true'
+  mode.value = (MODES as readonly string[]).includes(cfg.music_play_mode || '')
+    ? (cfg.music_play_mode as Mode)
+    : 'list'
+  const v = Number.parseFloat(cfg.music_volume || '0.7')
+  vol.value = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.7
+
+  loading.value = true
+  try {
+    /** 后台配了固定音源就直接用，不再依赖第三方歌单接口 */
+    station.value = tracks.length ? tracks : await fetchPlaylist(cfg)
+    if (active.value) return
+    list.value = station.value.slice()
+    if (!list.value.length) {
+      errText.value = '暂无歌曲'
+      return
+    }
+    if (audio.value) {
+      audio.value.volume = vol.value
+      audio.value.muted = muted.value
+    }
+    failCount = 0
+    const initial = mode.value === 'random' ? Math.floor(Math.random() * list.value.length) : 0
+    if (autoplay.value) {
+      play(initial, true)
+    } else {
+      show(initial, false, false)
+    }
+  } catch {
+    if (!active.value) errText.value = '音乐加载失败'
+  } finally {
+    loading.value = false
+  }
+}

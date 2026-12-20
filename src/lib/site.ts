@@ -19,7 +19,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'status_text_study','status_text_busy','status_text_dnd','status_text_sleep','status_text_away',
   'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
   'music_server','music_type','music_id','music_fixed','music_autoplay','music_play_mode',
-  'music_volume','music_api','music_tracks',
+  'music_volume','music_api','music_tracks','music_sources',
   'live2d_enabled','live2d_model',
   'ad_filter_code',
   'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls',

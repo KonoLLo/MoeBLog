@@ -2,6 +2,7 @@ import {
   Home,
   FileText,
   Film,
+  Music,
   Folder,
   Image,
   BookOpen,
@@ -34,6 +35,7 @@ export interface NavMenuEntry {
 export const DEFAULT_NAV_MENU: NavMenuEntry[] = [
   { label: '首页', url: '/', group: 'main', newTab: false },
   { label: '视频', url: '/video/', group: 'main', newTab: false },
+  { label: '音乐', url: '/music/', group: 'more', newTab: false },
   { label: '小说', url: '/read/', group: 'main', newTab: false },
   { label: '漫画', url: '/comic/', group: 'main', newTab: false },
   { label: '网盘', url: '/drive/', group: 'more', newTab: false },
@@ -49,6 +51,7 @@ export const DEFAULT_NAV_MENU: NavMenuEntry[] = [
 const ICONS: Record<string, Component> = {
   '/': Home,
   '/video/': Film,
+  '/music/': Music,
   '/read/': BookText,
   '/comic/': BookOpen,
   '/drive/': Folder,
@@ -89,6 +92,10 @@ export function parseNavEntries(raw?: string): NavMenuEntry[] {
         newTab: (item as Record<string, unknown>).newTab === true,
       })
       if (out.length >= 30) break
+    }
+    // 老站的自定义菜单早于音乐页，保留现有条目的顺序。
+    if (out.length && !out.some(e => /^\/music\/?(?:[?#]|$)/.test(e.url))) {
+      out.push({ label: '音乐', url: '/music/', group: 'more', newTab: false })
     }
     return out.length ? out : fallback()
   } catch {

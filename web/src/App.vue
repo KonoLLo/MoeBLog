@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import NavBar from '@/components/NavBar.vue'
 import HeroBanner from '@/components/HeroBanner.vue'
+import MusicDock from '@/components/MusicDock.vue'
 import SiteFooter from '@/components/SiteFooter.vue'
 import ToastHost from '@/components/ToastHost.vue'
 import ConfirmHost from '@/components/ConfirmHost.vue'
@@ -102,7 +103,7 @@ onBeforeUnmount(() => {
   <SakuraPetals />
   <DecoBackdrop v-if="decoEnabled && shell !== 'workspace' && shell !== 'workspace-immersive'" />
 
-  <HeroBanner v-if="showHero" :mode="hero" />
+  <HeroBanner v-if="showHero && hero !== 'none'" :mode="hero" />
 
   <NavBar v-if="shell === 'public'" />
 
@@ -114,6 +115,7 @@ onBeforeUnmount(() => {
     </RouterView>
   </main>
 
+  <MusicDock v-if="shell === 'public'" />
   <SiteFooter v-if="shell === 'public'" />
 
   <TavernPortalTransition />

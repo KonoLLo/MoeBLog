@@ -1,0 +1,65 @@
+import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core'
+import variant from '@jitl/quickjs-wasmfile-release-sync'
+import wasmLocation from '@jitl/quickjs-wasmfile-release-sync/wasm?url'
+import library from 'crypto-js/crypto-js.js?raw'
+import { invokePlugin, type Relay } from './runtime'
+import { catalog } from '../../../src/modules/musicCatalog'
+
+const engine = newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmLocation }))
+const cache = new Map<string, { expires: number; data: unknown }>()
+const relay: Relay = async (url, method, body, headers) => {
+  const config = url.startsWith('https://moro.cn.mt/api/')
+  const saved = cache.get(url)
+  if (config && saved && saved.expires > Date.now()) return saved.data
+  const res = await fetch('/api/music/request', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'omit',
+    body: JSON.stringify({ url, method, body, headers }),
+    signal: AbortSignal.timeout(11000),
+  })
+  if (!res.ok) throw Error('接口暂不可用')
+  const text = await res.text()
+  let data
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return text
+  }
+  if (config && data?.code === 0) cache.set(url, { expires: Date.now() + 1800000, data })
+  return data
+}
+
+const scripts = new Map<string, string>()
+async function source(id: string) {
+  const plugin = catalog.find((p) => p.id === id)
+  if (!plugin) throw Error('未知音源')
+  const cached = scripts.get(id)
+  if (cached) return cached
+  const res = await fetch('/api/music/plugin/' + id + '?v=' + plugin.hash, { credentials: 'omit' })
+  if (!res.ok) throw Error('插件下载失败')
+  const bytes = await res.arrayBuffer()
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+  if (Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('') !== plugin.hash)
+    throw Error('插件版本发生变化，已停止加载')
+  const code = new TextDecoder().decode(bytes)
+  scripts.set(id, code)
+  return code
+}
+
+self.onmessage = async ({ data }) => {
+  try {
+    const result = await invokePlugin(
+      await engine,
+      library,
+      await source(data.id),
+      data.method,
+      data.args,
+      relay,
+    )
+    self.postMessage({ result })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : ''
+    self.postMessage({ error: msg.startsWith('插件版本') ? msg : '音源暂不可用，请切换音源' })
+  }
+}
