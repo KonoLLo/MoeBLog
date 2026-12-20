@@ -27,6 +27,7 @@ import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVideoPlayer'
 import { mergeHistory, type ProgressItem } from '@/lib/videoHistory'
+import { searchKey } from '@/lib/videoResults'
 import { aggregateSearch, type GroupedVideo } from '@/lib/videoSearch'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
@@ -519,7 +520,7 @@ async function openDetail(
   syncAlternatives()
 
   if (pendingFailure.value) giveUp(pendingFailure.value)
-  if (!detail.value) err.value = '这些源都取不到播放地址'
+  if (!detail.value) err.value = '没有获取到可播放的剧集，请返回选择其他结果或稍后重试'
 }
 
 /** 手动换源：切过去，原来那个自动退回备用列表；正在看的那集能对上就接着播 */
@@ -696,15 +697,8 @@ async function openAnime(it: AnimeItem) {
     if (signal?.aborted) return
     const found = await aggregateSearch(it.title, siteList.value.map((s) => s.id), undefined, signal)
     if (signal?.aborted) return
-    const want = bareName(it.title)
-    // 采集站是模糊匹配，搜「一觉醒来…」能返回「美少女战士」。只认对得上的，
-    // 宁可退回 Bangumi 也别把不相干的片子当这部播。
-    const hit =
-      found.find((x) => bareName(x.name) === want) ||
-      found.find((x) => {
-        const g = bareName(x.name)
-        return g.length > 3 && (g.startsWith(want) || want.startsWith(g))
-      })
+    const want = searchKey(it.title)
+    const hit = found.find(x => searchKey(x.name) === want)
 
     if (!hit?.sources?.length) {
       toast('采集站里没有这部，打开 Bangumi 条目', 'err')
@@ -956,7 +950,7 @@ onBeforeUnmount(() => {
   <div v-else class="v-work" :class="{ cinema }">
     <div class="v-topbar">
       <button class="btn btn-ghost btn-sm" @click="backFromPlay"><ArrowLeft class="size-4" />返回</button>
-      <h1 class="v-title">{{ detail?.name || '加载中…' }}</h1>
+      <h1 class="v-title">{{ detail?.name || (probing ? '加载中…' : '暂无可用线路') }}</h1>
       <span v-if="detail" class="chip">{{ detail.siteName }} · {{ detail.srcName }}</span>
       <span v-if="detail" class="text-sm text-dim">{{ editionLabel(detail) }}</span>
       <span v-if="curEp" class="chip">{{ curEp.name }}</span>
@@ -968,7 +962,7 @@ onBeforeUnmount(() => {
 
     <div v-if="err" class="card empty">{{ err }}</div>
 
-    <div class="v-grid">
+    <div v-if="detail || probing" class="v-grid">
       <!-- 播放器列 -->
       <div class="v-main">
         <div class="player">

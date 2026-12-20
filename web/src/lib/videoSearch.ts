@@ -1,68 +1,13 @@
-import { titleKey } from './videoEdition'
+import { groupResults, searchAlternative, searchKey, type RawVideoItem, type GroupedVideo } from './videoResults'
+export type { GroupedVideo } from './videoResults'
 import { api } from '@/lib/api'
 import { isAbortError } from '@/lib/abort'
-
-/** 采集站返回的原始条目，一个站一条 */
-export interface RawVideoItem {
-  siteId: number
-  siteName: string
-  vodId: string
-  name: string
-  pic: string | null
-  remarks: string | null
-  year: string | null
-  category: string | null
-}
-
-/** 聚合后的一条：同一个片子在多个采集站上的入口 */
-export interface GroupedVideo {
-  name: string
-  pic: string | null
-  remarks: string | null
-  year: string | null
-  category: string | null
-  sources: { siteId: number; siteName: string; vodId: string }[]
-}
 
 /**
  * 免费档「同时 6 条外部连接」的上限是按单次 Worker 请求算的，
  * 所以一批最多 6 个站；要同时跑更多站得由浏览器并发多个请求，而不是在一个请求里分批串行。
  */
 const BATCH = 6
-
-/** 同名结果合并成一条，源多的排前面（能播的概率更高） */
-export function groupResults(items: RawVideoItem[]): GroupedVideo[] {
-  const map = new Map<string, GroupedVideo>()
-
-  for (const it of items) {
-    const title = titleKey(it.name)
-    const key = title && JSON.stringify([title, it.year || ''])
-    if (!key) continue
-
-    const src = { siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }
-    const hit = map.get(key)
-
-    if (hit) {
-      // 同一个站可能返回多条同名结果，播放时只需要一个入口
-      if (!hit.sources.some((s) => s.siteId === src.siteId)) hit.sources.push(src)
-      if (!hit.pic && it.pic) hit.pic = it.pic
-      if (!hit.remarks && it.remarks) hit.remarks = it.remarks
-      if (!hit.year && it.year) hit.year = it.year
-      if (!hit.category && it.category) hit.category = it.category
-    } else {
-      map.set(key, {
-        name: it.name,
-        pic: it.pic,
-        remarks: it.remarks,
-        year: it.year,
-        category: it.category,
-        sources: [src],
-      })
-    }
-  }
-
-  return [...map.values()].sort((a, b) => b.sources.length - a.sources.length)
-}
 
 /**
  * 聚合搜索：把站按 6 个一组并发请求，哪一组先回来就先渲染哪一组。
@@ -82,23 +27,35 @@ export async function aggregateSearch(
   const acc: RawVideoItem[] = []
   let done = 0
 
-  await Promise.all(
-    chunks.map(async (ids) => {
+  const alternative = searchAlternative(q)
+  const want = searchKey(q)
+  const merged = () => groupResults(acc).sort((a, b) =>
+    Number(searchKey(b.name) === want) - Number(searchKey(a.name) === want))
+
+  async function round(keyword: string, retry: boolean) {
+    await Promise.all(chunks.map(async (ids) => {
       try {
         const r = await api<{ items: RawVideoItem[] }>(
-          '/api/video/search?q=' + encodeURIComponent(q) + '&ids=' + ids.join(','),
+          '/api/video/search?q=' + encodeURIComponent(keyword) + '&ids=' + ids.join(','),
           { signal },
         )
-        if (signal?.aborted) throw new DOMException('请求已取消', 'AbortError')
-        acc.push(...(r.items || []))
+        const items = r.items || []
+        acc.push(...(retry ? items.filter(it => searchKey(it.name) === want) : items))
       } catch (e) {
         if (signal?.aborted || isAbortError(e)) throw e
-        /* 这批站全挂了也照常回调，剩下的批不受影响 */
       }
       if (signal?.aborted) return
-      onBatch?.(groupResults(acc), ++done, chunks.length)
-    }),
-  )
+      done++
+      if (done < chunks.length || retry) onBatch?.(merged(), done, chunks.length * (retry ? 2 : 1))
+    }))
+  }
 
-  return groupResults(acc)
+  await round(q, false)
+  const first = merged()
+  if (signal?.aborted) return []
+  const retry = alternative && !first.some(it => searchKey(it.name) === want)
+  onBatch?.(first, done, chunks.length * (retry ? 2 : 1))
+  if (!retry || signal?.aborted) return first
+  await round(alternative, true)
+  return merged()
 }

@@ -75,7 +75,9 @@ async function fetchJson(site: SiteRow, params: Record<string, string>, signal: 
     headers: { Accept: 'application/json', 'User-Agent': CHROME_UA },
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return res.json()
+  // 部分站用 18 位整数做编号，直接解析为 JS 数字会丢掉末位，导致详情查无此片。
+  const text = await res.text()
+  return JSON.parse(text.replace(/("vod_id"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"'))
 }
 
 function str(v: unknown): string | null {

@@ -9,7 +9,16 @@ const hook = registerHooks({
   },
 })
 const { default: video } = await import('../src/modules/video/index.ts')
+const { searchSite } = await import('../src/modules/video/sites.ts')
 hook.deregister()
+
+test('采集站返回的长数字编号保留末位', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(
+    '{"list":[{"vod_id":649753004081217731},{"vod_id":"0024"},{"vod_id":71}]}',
+  ))
+  const items = await searchSite({ id: 1, api_url: 'https://example.org/' }, '云初令')
+  assert.deepEqual(items.map(it => it.vodId), ['649753004081217731', '0024', '71'])
+})
 
 test('分类按站点编号查询，翻页、切站和清除筛选互不串片', async t => {
   const sites = [1, 2, 3].map(id => ({ id, name: '站' + id, api_url: 'https://example.org/' + id }))
