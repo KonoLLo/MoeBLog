@@ -318,21 +318,13 @@ html[data-theme='dark'] .tavern-stage {
   overflow: hidden;
   overscroll-behavior: none;
 }
-.tavern-page.fits-keyboard {
+.tavern-page.overlay-keyboard {
   position: fixed;
   inset: var(--tavern-top) 0 auto;
-  height: var(--tavern-visible);
+  height: var(--tavern-height);
   padding-block: 20px 16px;
 }
-.tavern-page.fits-keyboard:is(.tavern-page--immersive, :fullscreen) {
+.tavern-page.overlay-keyboard:is(.tavern-page--immersive, :fullscreen) {
   padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
-}
-.tavern-page.fits-keyboard.keyboard-open {
-  padding-block: 4px 0;
-}
-.tavern-page.keyboard-open .tavern-shell { gap: 4px; }
-.tavern-page.keyboard-open .tavern-stage {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
 }
 </style>

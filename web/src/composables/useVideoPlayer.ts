@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref, type Ref } from 'vue'
-import { guardInline, isAppleTouch } from '@/lib/iosPresentation'
+import { isAppleTouch } from '@/lib/iosPresentation'
 import { qualityKey, rememberQuality, targetBuffer } from '@/lib/videoQuality'
 import { within } from '@/lib/mediaRuntime'
 import type { ProgressItem } from '@/lib/videoHistory'
@@ -254,7 +254,7 @@ export function useVideoPlayer(opts: {
           fail('长时间无播放进度')
         },firstFrame ? 14000 : 20000)
       }
-      let detachInline: (() => void) | undefined
+      // 请求内联播放，但不强制退出宿主接管的全屏，否则部分 iOS 浏览器会暂停。
       const player = new Artplayer({
         container: playerBox.value!,
         url: src,
@@ -263,7 +263,6 @@ export function useVideoPlayer(opts: {
         proxy: () => {
           const video = document.createElement('video')
           applyInline(video)
-          if (inlineOnly) detachInline = guardInline(video)
           return video
         },
         /**
@@ -314,7 +313,6 @@ export function useVideoPlayer(opts: {
         },
       })
 
-      if (detachInline) player.on('destroy', detachInline)
       const video = player.video as HTMLVideoElement
       applyInline(video)
       video.addEventListener('loadedmetadata', () => {

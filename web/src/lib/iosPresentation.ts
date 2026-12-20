@@ -3,57 +3,12 @@ export function isAppleTouch(device = navigator) {
     (device.platform === 'MacIntel' && device.maxTouchPoints > 1)
 }
 
-type WebKitVideo = HTMLVideoElement & {
-  webkitPresentationMode?: string
-  webkitDisplayingFullscreen?: boolean
-  webkitSetPresentationMode?: (mode: 'inline') => void
-  webkitExitFullscreen?: () => void
+// 键盘只覆盖聊天窗口。保持进入时的高度，旋转或分屏改变宽度时重新取值。
+export function tavernBounds(previous: {width:number; height:number} | undefined, width:number, height:number) {
+  if (previous && Math.abs(previous.width - width) <= 1 && height < previous.height) return previous
+  return {width, height}
 }
 
-// WebKit 的开始全屏事件可能早于实际转场。先请求内联，转场后仍全屏才用旧接口。
-export function guardInline(video: WebKitVideo) {
-  let handled = false
-  let retry: ReturnType<typeof setTimeout> | undefined
-  let fallbackUsed = false
-  function clear() {
-    clearTimeout(retry)
-    handled = false
-    fallbackUsed = false
-  }
-  function fullscreen() {
-    return video.webkitPresentationMode !== 'picture-in-picture' &&
-      (video.webkitPresentationMode === 'fullscreen' || video.webkitDisplayingFullscreen === true)
-  }
-  function fallback() {
-    const legacy = video.webkitPresentationMode == null && video.webkitDisplayingFullscreen == null
-    if (fallbackUsed || (!legacy && !fullscreen())) return
-    fallbackUsed = true
-    try { video.webkitExitFullscreen?.() } catch { /* 宿主可能强制使用系统播放器 */ }
-  }
-  function restore(event: Event) {
-    if (event.type === 'webkitendfullscreen' || video.webkitPresentationMode === 'picture-in-picture' ||
-        (event.type === 'webkitpresentationmodechanged' && !fullscreen())) {
-      clear()
-      return
-    }
-    if (handled || (event.type !== 'webkitbeginfullscreen' && !fullscreen())) return
-    handled = true
-    video.playsInline = true
-    retry = setTimeout(fallback, 500)
-    try {
-      if (video.webkitSetPresentationMode) video.webkitSetPresentationMode('inline')
-      else fallback()
-    } catch { fallback() }
-  }
-  const events = ['webkitbeginfullscreen', 'webkitpresentationmodechanged', 'webkitendfullscreen', 'playing']
-  for (const name of events) video.addEventListener(name, restore)
-  return () => {
-    clear()
-    for (const name of events) video.removeEventListener(name, restore)
-  }
-}
-
-// 跨域酒馆不能从父页改输入框。仅在此路由内调整 iOS 的聚焦缩放和可见高度。
 export function fitTavern(page: HTMLElement) {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
   const original = meta?.content
@@ -63,16 +18,21 @@ export function fitTavern(page: HTMLElement) {
 
   const root = document.documentElement
   root.classList.add('tavern-viewport-lock')
+  let bounds: ReturnType<typeof tavernBounds> | undefined
   function resize() {
-    // 键盘动画中，iOS 既会缩短可视区，也会平移可视区。fixed 的定位基准仍是布局视口。
     if (viewport && Math.abs(viewport.scale - 1) > 0.02) return
-    const height = Math.round(viewport?.height ?? window.innerHeight)
-    if (height <= 0) return
+    // 使用布局视口定尺寸。visualViewport 只用于抵消系统聚焦时的平移。
+    const width = window.innerWidth
+    const height = window.innerHeight
+    if (!width || !height) return
+    const next = tavernBounds(bounds, width, height)
+    if (!bounds || bounds.height !== next.height) {
+      page.style.setProperty('--tavern-height', next.height + 'px')
+    }
+    bounds = next
     const top = Math.max(0, Math.round(viewport?.offsetTop ?? 0))
-    page.style.setProperty('--tavern-visible', height + 'px')
     page.style.setProperty('--tavern-top', top + 'px')
-    page.classList.add('fits-keyboard')
-    page.classList.toggle('keyboard-open', window.innerHeight - height > 90)
+    page.classList.add('overlay-keyboard')
   }
   resize()
   viewport?.addEventListener('resize', resize)
@@ -82,11 +42,10 @@ export function fitTavern(page: HTMLElement) {
     viewport?.removeEventListener('resize', resize)
     viewport?.removeEventListener('scroll', resize)
     root.classList.remove('tavern-viewport-lock')
-    page.classList.remove('keyboard-open')
     page.style.removeProperty('--tavern-top')
     window.removeEventListener('resize', resize)
-    page.classList.remove('fits-keyboard')
-    page.style.removeProperty('--tavern-visible')
+    page.classList.remove('overlay-keyboard')
+    page.style.removeProperty('--tavern-height')
     if (meta && original && meta.content === limited) meta.content = original
   }
 }
