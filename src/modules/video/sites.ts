@@ -69,15 +69,82 @@ function buildUrl(apiUrl: string, params: Record<string, string>): string {
 export const CHROME_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
 
-async function fetchJson(site: SiteRow, params: Record<string, string>, signal: AbortSignal): Promise<any> {
-  const res = await fetch(buildUrl(site.api_url, params), {
+const SEARCH_UNSUPPORTED = '采集站不支持搜索接口'
+
+async function fetchJsonUrl(url: string, signal: AbortSignal): Promise<any> {
+  const res = await fetch(url, {
     signal,
     headers: { Accept: 'application/json', 'User-Agent': CHROME_UA },
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  // 部分站用 18 位整数做编号，直接解析为 JS 数字会丢掉末位，导致详情查无此片。
   const text = await res.text()
-  return JSON.parse(text.replace(/("vod_id"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"'))
+  if (/^\s*暂不支持搜索/.test(text)) throw new Error(SEARCH_UNSUPPORTED)
+  // 部分站用 18 位整数做编号，直接解析为 JS 数字会丢掉末位，导致详情查无此片。
+  return JSON.parse(text.replace(/("(?:vod_id|id)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"'))
+}
+
+async function fetchJson(site: SiteRow, params: Record<string, string>, signal: AbortSignal): Promise<any> {
+  return fetchJsonUrl(buildUrl(site.api_url, params), signal)
+}
+
+function cmsOrigin(apiUrl: string): string | null {
+  try {
+    const outer = new URL(apiUrl)
+    const inner = outer.searchParams.get('url')
+    const target = inner && /^https?:\/\//i.test(inner) ? new URL(inner) : outer
+    return target.origin
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 有些采集站接口明确关闭了关键词搜索（返回「暂不支持搜索」），
+ * 但站点自己的 AJAX 联想搜索和按 ids 取详情都能用，借这两步还原出搜索结果。
+ */
+async function searchViaSuggest(site: SiteRow, query: string, signal: AbortSignal): Promise<VideoItem[]> {
+  const origin = cmsOrigin(site.api_url)
+  if (!origin) return []
+  const data = await fetchJsonUrl(
+    `${origin}/index.php/ajax/suggest?mid=1&wd=${encodeURIComponent(query)}&format=json`,
+    signal,
+  )
+  const hits: Array<{ vodId: string; name: string; pic: string | null }> = (
+    Array.isArray(data?.list) ? data.list : []
+  )
+    .slice(0, 20)
+    .map((v: any) => ({
+      vodId: str(v?.id) ?? '',
+      name: str(v?.name) ?? '未命名',
+      pic: str(v?.pic),
+    }))
+    .filter((v: { vodId: string }) => v.vodId)
+  if (!hits.length) return []
+
+  let detailById = new Map<string, any>()
+  try {
+    const ids = [...new Set(hits.map((v) => v.vodId))]
+    const details = await fetchJson(site, { ac: 'videolist', ids: ids.join(','), format: 'json' }, signal)
+    if (Array.isArray(details?.list)) {
+      detailById = new Map(details.list.map((v: any) => [String(v?.vod_id ?? ''), v]))
+    }
+  } catch {
+    // 详情补齐失败时仍返回联想结果本身，至少能进详情页播放
+  }
+
+  return hits.map((hit) => {
+    const v = detailById.get(hit.vodId)
+    return {
+      siteId: site.id,
+      siteName: site.name,
+      vodId: hit.vodId,
+      name: str(v?.vod_name) ?? hit.name,
+      pic: str(v?.vod_pic) ?? hit.pic,
+      remarks: str(v?.vod_remarks),
+      year: str(v?.vod_year),
+      category: str(v?.vod_class) || str(v?.type_name),
+    }
+  })
 }
 
 function str(v: unknown): string | null {
@@ -110,7 +177,14 @@ export async function searchSite(site: SiteRow, query: string): Promise<VideoIte
   const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 6000)
 
   try {
-    const data = await fetchJson(site, { ac: 'list', wd: query, pg: '1', format: 'json' }, ctrl.signal)
+    let data: any
+    try {
+      data = await fetchJson(site, { ac: 'list', wd: query, pg: '1', format: 'json' }, ctrl.signal)
+      if (String(data?.msg ?? '').includes('暂不支持搜索')) throw new Error(SEARCH_UNSUPPORTED)
+    } catch (e) {
+      if (!(e instanceof Error) || e.message !== SEARCH_UNSUPPORTED) throw e
+      return await searchViaSuggest(site, query, ctrl.signal)
+    }
     const list = Array.isArray(data?.list) ? data.list : []
 
     return list.slice(0, 20).map((v: any) => ({
