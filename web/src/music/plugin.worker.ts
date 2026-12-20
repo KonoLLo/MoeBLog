@@ -8,6 +8,23 @@ import { catalog } from '../../../src/modules/musicCatalog'
 const engine = newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmLocation }))
 const cache = new Map<string, { expires: number; data: unknown }>()
 const relay: Relay = async (url, method, body, headers) => {
+  // The player endpoint permits anonymous browser reads. Resolve near the listener.
+  if (method === 'GET' && url.startsWith('https://nmobi.kuwo.cn/mobi.s?') && url.length <= 4096) {
+    try {
+      const response = await fetch(url, {
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        signal: AbortSignal.timeout(5000),
+      })
+      if (response.ok) {
+        const result = await response.json()
+        if (result?.data?.url) return result
+      }
+    } catch {
+      // Browser transport unavailable; use the same bounded endpoint on the server.
+    }
+  }
   const config = url.startsWith('https://moro.cn.mt/api/')
   const saved = cache.get(url)
   if (config && saved && saved.expires > Date.now()) return saved.data
