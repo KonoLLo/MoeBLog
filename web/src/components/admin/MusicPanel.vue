@@ -215,8 +215,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <div class="src-head">
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
-        <h1 class="src-title">音乐</h1>
-        <p class="src-lead">设置侧栏歌单与音乐页音源。音源启用、顺序与登录配置在保存后统一生效。</p>
+        <h1 class="src-title">音乐源</h1>
+        <p class="src-lead">管理音乐源与侧栏歌单。音源启用、顺序与登录配置在保存后统一生效。</p>
         <div class="src-stats" aria-label="音乐源统计">
           <span class="src-stat"><b>{{ catalog.length }}</b> 个音源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ enabledCount }}</b> 个已启用</span>
@@ -243,7 +243,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <section class="card src-card" aria-labelledby="music-sources-title">
         <div class="src-card-head">
           <div class="src-card-title">
-            <h2 id="music-sources-title">音乐页音源</h2>
+            <h2 id="music-sources-title">音乐源列表</h2>
             <span class="src-card-meta">勾选启用后点顶部「保存」</span>
           </div>
           <label class="src-inline-pick">默认音源
@@ -253,7 +253,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             </select>
           </label>
         </div>
-        <div class="src-scroll" tabindex="0" role="region" aria-label="音乐音源列表">
+        <div class="src-scroll" tabindex="0" role="region" aria-label="音乐源列表">
           <table class="tbl src-tbl-music">
             <thead>
               <tr>
@@ -466,7 +466,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div class="src-modal" role="dialog" aria-modal="true" aria-labelledby="music-modal-title">
         <div class="src-modal-head">
           <div>
-            <h2 id="music-modal-title">导入音乐音源</h2>
+            <h2 id="music-modal-title">导入音乐源</h2>
             <p>导入 MusicFree 插件脚本，或读取订阅后确认名称和标识。</p>
           </div>
           <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="busy" @click="closeImportModal">

@@ -66,7 +66,7 @@ const MENU: MenuGroup[] = [
       { id: 'vsites', label: '视频源', icon: Film },
       { id: 'csrc', label: '漫画源', icon: Server },
       { id: 'bsrc', label: '小说源', icon: BookOpen },
-      { id: 'music', label: '音乐', icon: Music },
+      { id: 'music', label: '音乐源', icon: Music },
     ],
   },
   {
