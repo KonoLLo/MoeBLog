@@ -1,7 +1,7 @@
 export function choose<T>(list:T[], label:(v:T)=>string, declared:(v:T)=>boolean=()=>false){
  const entries=list.map(value=>{
    const title=String(label(value) || "").trim()
-   const ranked=declared(value)||/排行|热榜|熱榜|榜單|榜单|[周季年月日週总總气氣票销銷藏读讀]榜|\brankings?\b/i.test(title)
+   const ranked=declared(value)||/排行|热榜|熱榜|榜單|榜单|[周季年月日週总總气氣票销銷藏读讀击擊荐薦分评評赏賞]榜|\brankings?\b/i.test(title)
    return {value,title,ranked}
  })
  const rank=entries.find(x=>x.ranked)

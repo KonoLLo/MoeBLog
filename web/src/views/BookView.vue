@@ -635,12 +635,24 @@ async function loadSections(fresh=false, candidates = catSources.value) {
         if(!cat)return []
         return [{src,cat,cats}]
       })
-      if(slot===1)choices.sort((a,b)=>Number(choose([b.cat],x=>x.name)[0]?.ranked)-Number(choose([a.cat],x=>x.name)[0]?.ranked))
-      const hit=await firstValid(choices,signal,async ({src,cat,cats},active)=>{
+      // 同类栏目之间可以竞速，普通分类仅在榜单或更新均不可用时补位。
+      const preferredRows=choices.filter(({cat})=>slot===1
+        ? choose([cat],x=>x.name)[0]?.ranked
+        : /更新|上架|新着|updates/i.test(cat.name))
+      const fallback=choices.filter(choice=>!preferredRows.includes(choice))
+      // Some sources serve the same list at both URLs. Try one different chart per source.
+      if(slot===1){
+        for(const {src,cats,cat} of preferredRows.slice()){
+          const alternate=cats.find(c=>c.url!==cat.url && choose([c],x=>x.name)[0]?.ranked)
+          if(alternate)preferredRows.push({src,cats,cat:alternate})
+        }
+      }
+      const tryRows=(pool:typeof choices)=>firstValid(pool,signal,async ({src,cat,cats},active)=>{
         const list=await measure('小说',src.sourceId??0,'发现',()=>exploreCategory(src,cat.url,1,{signal:active,fresh}),items=>items.length>0)
         const items=list.filter(b=>b.name && b.url).slice(0,ROW_SIZE)
         return {src,cat,cats,items}
       },x=>x.items.length>0&&!seen.has(listSignature(x.items)))
+      const hit=(await tryRows(preferredRows)) ?? (await tryRows(fallback))
       if(seq!==sectionsSeq||signal.aborted)return
       if(!hit) continue
       const {src,cat,cats,items}=hit

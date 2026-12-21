@@ -33,6 +33,7 @@ test('源站重复返回相同内容时去重并停止',async()=>{
 test('书源分类保留原名，显式榜单和更新分开',()=>{
   const rows=choose(['校园','月票榜','新书上架'],String)
   assert.deepEqual(rows.map(x=>[x.title,x.ranked]),[['新书上架',false],['月票榜',true]])
+  assert.equal(choose(['总点击榜'],String)[0].ranked,true)
   assert.equal(choose(['编辑推荐'],String)[0].ranked,false)
   assert.equal(choose(['即時熱門'],String,()=>true)[0].ranked,true)
 })
