@@ -110,7 +110,7 @@ html.polish :is(.music,.comic-start) .h-sec{font-size:19px;line-height:1.4}
  html.polish .searchbar .searchbar__icon{left:8px}
  html.polish .browse-hero .searchbar .sel-btn{font-size:13px;gap:3px;padding:0 7px 0 9px;min-height:44px}
  html.polish .browse-hero .searchbar>button.btn{min-height:44px;padding-inline:15px}
- html.polish .music .browse-hero .sections{grid-area:3/1/4/-1;display:grid;grid-template-columns:repeat(5,1fr);width:100%;gap:0}
+ html.polish .music .browse-hero .sections{grid-area:3/1/4/-1;display:grid;grid-template-columns:repeat(4,1fr);width:100%;gap:0}
  html.polish .music .sections .btn{padding:0;font-size:14px;min-height:44px}
  html.polish .music .browse-hero.card:has(.browse-hero__desc)>:first-child{grid-column:1/-1}
  html.polish .recent .recent__title{font-size:14px;line-height:1.4}

@@ -2,6 +2,7 @@ import { computed, ref, watch } from 'vue'
 import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
 import { identity, mediaUrl, type Song } from './tracks'
+import { readChapterPosition, saveAudiobookProgress } from './progress'
 import { call } from './client'
 interface LrcLine {
   time: number
@@ -82,8 +83,11 @@ export const current = computed(() => list.value[cur.value])
 export const station = ref<Song[]>([])
 export const sourceIndex = ref(0)
 export const favorites = ref(readLibrary('favorites'))
-export const history = ref(readLibrary('recent'))
 let sequence = 0
+let loadedSong: Song | undefined
+let ignorePause = false
+let lastKnownPosition = 0
+let lastSavedSecond = -1
 function readLibrary(key: string): Song[] {
   try {
     const rows = JSON.parse(localStorage.getItem('music.' + key) || '[]')
@@ -127,22 +131,52 @@ export function setTimer() {
     }
   }, 1000)
 }
+export function flushMusicProgress() {
+  const song = loadedSong
+  if (!song) return
+  const a = audio.value
+  if (a?.ended) {
+    if (saveAudiobookProgress(song, 0, { ended: true })) {
+      lastKnownPosition = 0
+      lastSavedSecond = 0
+    }
+    return
+  }
+  let position = lastKnownPosition
+  if (a && Number.isFinite(a.currentTime) && (a.readyState >= 1 || a.currentTime > 0))
+    position = a.currentTime
+  if (!Number.isFinite(position)) return
+  if (saveAudiobookProgress(song, position)) {
+    lastKnownPosition = position
+    lastSavedSecond = Math.floor(position)
+  }
+}
+
 export function stop() {
+  flushMusicProgress()
   clearInterval(clock)
   sleepMinutes.value = 0
   ++sequence
   active.value = resolving.value = false
+  ignorePause = true
   audio.value.pause()
   audio.value.removeAttribute('src')
   audio.value.load()
+  loadedSong = undefined
+  ignorePause = false
+  lastKnownPosition = 0
+  lastSavedSecond = -1
 }
 async function resolveTrack(song: Song, from: number, position = 0) {
+  flushMusicProgress()
   const seq = ++sequence
   const a = audio.value
   errText.value = ''
+  ignorePause = true
   a.pause()
   a.removeAttribute('src')
   a.load()
+  loadedSong = undefined
   resolving.value = true
   lrc.value = []
   lrcIdx.value = -1
@@ -157,15 +191,28 @@ async function resolveTrack(song: Song, from: number, position = 0) {
       resolving.value = false
       a.src = url
       a.load()
-      if (source === 'kwting' && !position) {
-        try {
-          position = Number(localStorage.getItem('chapter.' + identity(song))) || 0
-        } catch {}
+      loadedSong = song
+      let start = Number.isFinite(position) ? Math.max(0, position) : 0
+      if (source === 'kwting' && !start) start = readChapterPosition(song)
+      lastKnownPosition = start
+      lastSavedSecond = Math.floor(start)
+      if (source === 'kwting') saveAudiobookProgress(song, start)
+      const begin = () => {
+        if (seq !== sequence) return
+        if (start > 0) {
+          try {
+            const max = Number.isFinite(a.duration) ? Math.max(0, a.duration - 0.2) : start
+            a.currentTime = Math.min(start, max)
+          } catch {
+            // Some browsers only allow seeking once metadata is ready.
+          }
+        }
+        void a.play().catch((e) => {
+          if (seq === sequence && e.name === 'NotAllowedError') toast('请再点一次播放', 'info')
+        })
       }
-      if (position > 0) a.currentTime = position
-      void a.play().catch((e) => {
-        if (seq === sequence && e.name === 'NotAllowedError') toast('请再点一次播放', 'info')
-      })
+      if (start > 0 && a.readyState < 1) a.addEventListener('loadedmetadata', begin, { once: true })
+      else begin()
       if (source !== 'kwting')
         void call(source, 'getLyric', item)
           .then((r) => {
@@ -180,6 +227,8 @@ async function resolveTrack(song: Song, from: number, position = 0) {
       if (seq !== sequence) return
     }
   }
+  ignorePause = false
+  loadedSong = undefined
   resolving.value = false
   errText.value = '暂时没有可用的播放地址，请尝试其他音源'
   toast(errText.value, 'err')
@@ -355,6 +404,8 @@ export function markLrc(t: number) {
 export function show(idx: number, autoplay: boolean, loadMedia = true) {
   const s = list.value[idx]
   if (!s) return
+  flushMusicProgress()
+  loadedSong = undefined
   cur.value = idx
   elapsed.value = 0
   songName.value = s.name
@@ -363,8 +414,11 @@ export function show(idx: number, autoplay: boolean, loadMedia = true) {
   coverShown.value = false
   errText.value = ''
   dur.value = 0
+  lastKnownPosition = 0
+  lastSavedSecond = -1
   if (loadMedia) {
     if (audio.value) {
+      loadedSong = s
       audio.value.src = s.url
       /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
       audio.value.load()
@@ -405,12 +459,11 @@ export function syncDuration() {
 
 export function onPlaying() {
   playing.value = true
+  ignorePause = false
   errText.value = ''
   failCount = 0
   const song = current.value
   if (!song) return
-  history.value = [song, ...history.value.filter((x) => identity(x) !== identity(song))].slice(0, 60)
-  save('recent', history.value)
   if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
     navigator.mediaSession.metadata = new MediaMetadata({ title: song.name, artist: song.artist })
   }
@@ -438,6 +491,9 @@ export function next(fromEnd: boolean) {
   if (!list.value.length) return
   if (mode.value === 'one' && fromEnd && audio.value) {
     audio.value.currentTime = 0
+    if (loadedSong) saveAudiobookProgress(loadedSong, 0)
+    lastKnownPosition = 0
+    lastSavedSecond = 0
     audio.value.play()
     return
   }
@@ -475,6 +531,7 @@ export function toggle() {
   } else {
     a.pause()
     playing.value = false
+    flushMusicProgress()
   }
 }
 
@@ -546,21 +603,26 @@ export function holdScroll() {
   scrollTimer = window.setTimeout(() => (userScrolling = false), 3000)
 }
 
-let lastSaved = -1
 export function onTimeUpdate() {
   const a = audio.value
   if (!a || Number.isNaN(a.duration)) return
   elapsed.value = a.currentTime
   dur.value = a.duration
   if (lrc.value.length) markLrc(a.currentTime)
-  if (
-    current.value?.entries?.[0].source === 'kwting' &&
-    (a.ended || Math.floor(a.currentTime / 5) !== lastSaved)
-  ) {
-    lastSaved = Math.floor(a.currentTime / 5)
-    try {
-      localStorage.setItem('chapter.' + identity(current.value), String(a.ended ? 0 : a.currentTime))
-    } catch {}
+  if (!loadedSong || loadedSong !== current.value) return
+  if (a.ended) {
+    if (lastSavedSecond !== 0) {
+      lastSavedSecond = 0
+      lastKnownPosition = 0
+      saveAudiobookProgress(loadedSong, 0, { ended: true })
+    }
+    return
+  }
+  lastKnownPosition = a.currentTime
+  const whole = Math.floor(a.currentTime)
+  if (whole !== lastSavedSecond) {
+    lastSavedSecond = whole
+    saveAudiobookProgress(loadedSong, a.currentTime)
   }
 }
 
@@ -571,10 +633,26 @@ player.ontimeupdate = onTimeUpdate
 player.onplaying = onPlaying
 player.onpause = () => {
   playing.value = false
+  if (!ignorePause) flushMusicProgress()
 }
-player.onended = () => next(true)
+player.onseeked = () => {
+  if (loadedSong && loadedSong === current.value) {
+    lastKnownPosition = player.currentTime
+    flushMusicProgress()
+  }
+}
+player.onended = () => {
+  flushMusicProgress()
+  next(true)
+}
 player.onloadedmetadata = player.ondurationchange = syncDuration
 player.onerror = onAudioError
+const flushOnHide = () => flushMusicProgress()
+window.addEventListener('pagehide', flushOnHide)
+window.addEventListener('beforeunload', flushOnHide)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') flushMusicProgress()
+})
 watch(muted, (value) => {
   player.muted = value
 })

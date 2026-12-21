@@ -52,7 +52,7 @@ export function albumDirectory(album:Album, load=request, loginHash?:string){
       if(!t?.id||!t.name)throw Error('目录顺序暂不稳定，请重试')
       tracks.push({id:'kwting_song_'+t.id,songId:String(t.id),title:clean(t.name),
         artist:clean(t.artist||album.artist||''),artwork:album.artwork,albumId:album.albumId,
-        albumName:album.title,duration:Number(t.duration),formats:t.formats})
+        albumName:album.title,duration:Number(t.duration),formats:t.formats,index:index(i),total})
     }
     return {total,tracks}
   }

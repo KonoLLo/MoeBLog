@@ -4,8 +4,23 @@ import { registerHooks } from 'node:module'
 import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core'
 import variant from '@jitl/quickjs-wasmfile-release-sync'
 import { createDiscovery } from '../web/src/music/discovery.ts'
+import {
+  ALL_SOURCES,
+  MUSIC_SOURCE_KEY,
+  musicSourceOptions,
+  pickMusicSources,
+  resolveMusicSources,
+} from '../web/src/music/sources.ts'
 import { invokePlugin } from '../web/src/music/runtime.ts'
+import { albumDirectory } from '../web/src/music/album.ts'
 import { songs, mergeTracks, mediaUrl } from '../web/src/music/tracks.ts'
+import {
+  audiobookAlbumKey,
+  audiobookTrack,
+  readAlbumProgress,
+  readChapterPosition,
+  saveAudiobookProgress,
+} from '../web/src/music/progress.ts'
 
 const hook = registerHooks({
   resolve(id, ctx, next) {
@@ -17,6 +32,178 @@ const hook = registerHooks({
 const { default: music, allowed } = await import('../src/modules/music.ts')
 const {issueSession}=await import('../src/lib/auth.ts')
 hook.deregister()
+
+test('音乐源按后台启用配置生成列表和默认源，默认不回退到听书', () => {
+  const sources = [
+    { id: 'kw', name: '酷我' },
+    { id: 'qq', name: 'QQ 音乐' },
+    { id: 'wy', name: '网易云' },
+    { id: 'kwting', name: '酷我听书' },
+  ]
+  const resolved = resolveMusicSources(
+    sources,
+    { music_sources: 'wy, qq, kwting', music_default: 'wy' },
+    null,
+  )
+  assert.deepEqual(resolved.sources.map((p) => p.id), ['qq', 'wy'])
+  assert.equal(resolved.listening, true)
+  assert.equal(resolved.source, 'wy')
+  assert.equal(resolved.notice, '')
+  assert.equal(resolved.fallback, false)
+  assert.deepEqual(musicSourceOptions(resolved.sources), [
+    { value: ALL_SOURCES, label: '全部音源' },
+    { value: 'qq', label: 'QQ 音乐' },
+    { value: 'wy', label: '网易云' },
+  ])
+
+  const noDefault = resolveMusicSources(
+    sources,
+    { music_sources: 'qq,kwting', music_default: 'kwting' },
+    null,
+  )
+  assert.equal(noDefault.source, 'qq')
+  const allEnabled = resolveMusicSources(sources, { music_sources: undefined, music_default: '' }, null)
+  assert.deepEqual(allEnabled.sources.map((p) => p.id), ['kw', 'qq', 'wy'])
+  assert.equal(allEnabled.listening, true)
+  assert.equal(allEnabled.source, 'kw')
+  const empty = resolveMusicSources(sources, { music_sources: '', music_default: 'wy' }, null)
+  assert.deepEqual(empty.sources, [])
+  assert.equal(empty.listening, false)
+  assert.equal(empty.source, ALL_SOURCES)
+  assert.deepEqual(musicSourceOptions(empty.sources), [])
+  const listeningOnly = resolveMusicSources(sources, { music_sources: 'kwting' }, null)
+  assert.deepEqual(listeningOnly.sources, [])
+  assert.equal(listeningOnly.listening, true)
+})
+
+test('音乐源选择沿用已保存的来源，停用后回退默认源并提示', () => {
+  const sources = [
+    { id: 'kw', name: '酷我' },
+    { id: 'qq', name: 'QQ 音乐' },
+    { id: 'wy', name: '网易云' },
+    { id: 'kwting', name: '酷我听书' },
+  ]
+  const cfg = { music_sources: 'wy,qq,kw,kwting', music_default: 'wy' }
+  assert.equal(MUSIC_SOURCE_KEY, 'music.source')
+  assert.equal(resolveMusicSources(sources, cfg, 'all').source, ALL_SOURCES)
+  assert.equal(resolveMusicSources(sources, cfg, 'qq').source, 'qq')
+  const fallback = resolveMusicSources(sources, { music_sources: 'wy,qq', music_default: 'qq' }, 'kw')
+  assert.equal(fallback.source, 'qq')
+  assert.equal(fallback.fallback, true)
+  assert.equal(fallback.notice, '所选音源「酷我」不可用，已切换到「QQ 音乐」')
+  const missing = resolveMusicSources(sources, { music_sources: 'wy', music_default: 'wy' }, 'gone')
+  assert.equal(missing.source, 'wy')
+  assert.equal(missing.fallback, true)
+  assert.match(missing.notice, /gone/)
+  const enabled = resolveMusicSources(sources, cfg, null).sources
+  assert.deepEqual(pickMusicSources(enabled, ALL_SOURCES).map((p) => p.id), ['kw', 'qq', 'wy'])
+  assert.deepEqual(pickMusicSources(enabled, 'qq').map((p) => p.id), ['qq'])
+  assert.deepEqual(pickMusicSources(enabled, 'missing'), [])
+})
+
+function memoryStorage() {
+  const values = new Map()
+  return {
+    getItem: (key) => (values.has(key) ? values.get(key) : null),
+    setItem: (key, value) => values.set(key, String(value)),
+  }
+}
+
+function audiobookSong(albumId, chapterId, index = 0, total = 30) {
+  return {
+    name: '第' + chapterId + '集',
+    artist: '主播',
+    url: '',
+    pic: 'https://y.gtimg.cn/cover.jpg',
+    lrc: '',
+    entries: [
+      {
+        source: 'kwting',
+        item: {
+          id: 'kwting_song_' + chapterId,
+          songId: String(chapterId),
+          albumId,
+          title: '第' + chapterId + '集',
+          index,
+          total,
+        },
+      },
+    ],
+  }
+}
+
+test('听书进度按音源、专辑和章节分键，暂停和切章后可精确恢复', () => {
+  const store = memoryStorage()
+  const first = audiobookSong('100', '5001', 4, 30)
+  const otherBook = audiobookSong('200', '5001', 4, 30)
+  assert.notEqual(audiobookTrack(first).key, audiobookTrack(otherBook).key)
+  assert.equal(audiobookTrack({ name: '普通歌曲', artist: '歌手', url: 'https://music.kuwo.cn/a.mp3', pic: '', lrc: '' }), null)
+
+  assert.equal(saveAudiobookProgress(first, 12.34, { storage: store, now: 1 }), true)
+  assert.equal(readChapterPosition(first, store), 12.34)
+  assert.equal(readChapterPosition(otherBook, store), 0)
+  assert.equal(store.getItem(audiobookAlbumKey('kwting', '100')).includes('5001'), true)
+  const record = readAlbumProgress('100', store)
+  assert.equal(record.chapterId, '5001')
+  assert.equal(record.position, 12.34)
+  assert.equal(record.index, 4)
+  assert.equal(record.total, 30)
+  assert.equal(readAlbumProgress('200', store), null)
+
+  saveAudiobookProgress(first, 0, { storage: store, ended: true })
+  assert.equal(readChapterPosition(first, store), 0)
+  assert.equal(readAlbumProgress('100', store).position, 0)
+})
+
+test('听书旧进度键可迁移读取，普通歌曲和其它音源不写听书进度', () => {
+  const store = memoryStorage()
+  const book = audiobookSong('100', '5001', 4, 30)
+  store.setItem('chapter.kwting:kwting_song_5001', '7.25')
+  assert.equal(readChapterPosition(book, store), 7.25)
+  assert.equal(saveAudiobookProgress(book, 8.5, { storage: store }), true)
+  assert.equal(store.getItem('chapter.kwting:100:5001'), '8.5')
+
+  const normal = { name: '普通歌曲', artist: '歌手', url: 'https://music.kuwo.cn/a.mp3', pic: '', lrc: '' }
+  const albumEntry = {
+    ...normal,
+    url: '',
+    entries: [{ source: 'wy', item: { id: '5001', albumId: '100' } }],
+  }
+  assert.equal(saveAudiobookProgress(normal, 3, { storage: store }), false)
+  assert.equal(saveAudiobookProgress(albumEntry, 3, { storage: store }), false)
+  assert.equal(store.getItem('chapter.kwting:100:5001'), '8.5')
+})
+
+test('听书目录切换正倒序翻页时始终记录规范章节序号', async () => {
+  const total = 25
+  const load = async (_id, pn, size) => {
+    const start = pn * size
+    const musiclist = Array.from({ length: Math.max(0, Math.min(size, total - start)) }, (_, i) => {
+      const n = start + i + 1
+      return { id: String(1000 + n), track: String(n), name: '第' + n + '集', artist: '主播', duration: '30' }
+    })
+    return { songnum: String(total), musiclist }
+  }
+  const directory = albumDirectory({ albumId: '9000', title: '专辑' }, load)
+  const asc = await directory(2, 18, false)
+  assert.deepEqual(asc.tracks.map((t) => [t.songId, t.index]), [
+    ['1019', 18],
+    ['1020', 19],
+    ['1021', 20],
+    ['1022', 21],
+    ['1023', 22],
+    ['1024', 23],
+    ['1025', 24],
+  ])
+  const desc1 = await directory(1, 18, true)
+  assert.equal(desc1.tracks[0].songId, '1025')
+  assert.equal(desc1.tracks[0].index, 24)
+  const desc2 = await directory(2, 18, true)
+  assert.equal(desc2.tracks[0].songId, '1007')
+  assert.equal(desc2.tracks[0].index, 6)
+  assert.equal(desc2.tracks[3].songId, '1004')
+  assert.equal(desc2.tracks[3].index, 3)
+})
 
 test('音源与栏目分别缓存，相同列表编号按原音源加载详情', async () => {
   const calls = []

@@ -11,7 +11,10 @@ import BrowseHero from '@/components/BrowseHero.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import { createDiscovery } from '@/music/discovery'
+import { ALL_SOURCES, MUSIC_SOURCE_KEY, musicSourceOptions, pickMusicSources, resolveMusicSources } from '@/music/sources'
+import { readAlbumProgress, type AudiobookProgress } from '@/music/progress'
 import SearchBar from '@/components/SearchBar.vue'
+import SelectMenu from '@/components/SelectMenu.vue'
 import { musicCatalog, listeningCharts } from '../../../src/modules/musicCatalog'
 import { call } from '@/music/client'
 import { identity, songs, mergeTracks, mediaUrl, type Song } from '@/music/tracks'
@@ -19,7 +22,6 @@ import {
   enqueue,
   favorite,
   favorites,
-  history,
   applyMusicSettings,
   current,
   playing,
@@ -28,7 +30,7 @@ import {
   fmt,
 } from '@/music/player'
 
-const tabs = ['推荐', '榜单', '听书', '收藏', '最近']
+const tabs = ['推荐', '榜单', '听书', '收藏']
 const tab = ref('推荐')
 const query = ref('')
 const results = ref<Song[]>([])
@@ -88,9 +90,7 @@ const rows = computed(() =>
     ? results.value
     : tab.value === '收藏'
       ? (playlists.value[chosen.value]?.songs ?? favorites.value)
-      : tab.value === '最近'
-        ? history.value
-        : results.value,
+      : results.value,
 )
 const likes = computed(() => new Set(favorites.value.map(identity)))
 let seq = 0
@@ -100,8 +100,29 @@ const same = (song: Song) => active.value && current.value && identity(current.v
 const play = (i: number) => (same(rows.value[i]) ? toggle() : enqueue(rows.value, i))
 const enabled = ref<string[]>([])
 const configured = ref(false)
-const options = computed(() => catalog.value.filter((p) => p.id !== 'kwting' && enabled.value.includes(p.id)))
+const source = ref(ALL_SOURCES)
+const sourceNotice = ref('')
+const sources = computed(() => catalog.value.filter((p) => p.id !== 'kwting' && enabled.value.includes(p.id)))
+const sourceOptions = computed(() => musicSourceOptions(sources.value))
+const chosenSources = computed(() => pickMusicSources(sources.value, source.value))
 const discovery = createDiscovery(call)
+function saveSource(value: string) {
+  try {
+    localStorage.setItem(MUSIC_SOURCE_KEY, value)
+  } catch {}
+}
+function switchProvider(value: string | number) {
+  const next = String(value)
+  if (next === source.value) return
+  source.value = next
+  sourceNotice.value = ''
+  saveSource(next)
+  if (tab.value === '推荐' || tab.value === '榜单') void open(tab.value)
+  else if (tab.value === '搜索') {
+    if (query.value.trim()) void search()
+    else void open('推荐')
+  }
+}
 const nextSheets=ref<Record<string,number>>({})
 const nextSongs=ref<Record<string,number>>({})
 const expanded = ref('')
@@ -261,9 +282,11 @@ async function open(name: string) {
   }
   const n = reset()
   if (!['推荐', '榜单'].includes(name)) return
-  const ids = options.value.map((p) => p.id)
+  const ids = chosenSources.value.map((p) => p.id)
   if (!ids.length) {
-    error.value = '暂未开放音乐内容'
+    error.value = sources.value.length
+      ? '所选音源不可用，请切换音源'
+      : '暂无可用的音乐源，请在后台「音乐源」中启用'
     return
   }
   pending.value = ids.length
@@ -289,7 +312,7 @@ async function open(name: string) {
   if (n !== seq || !missing.length) return
   const message = missing.join('、') + '的' + name + '暂时不可用'
   if (tiles.value.length) retryHint.value = message
-  else error.value = message + '，请稍后重试'
+  else error.value = message + '，请重试或切换音源'
 }
 async function search() {
   const q = query.value.trim()
@@ -300,9 +323,13 @@ async function search() {
   title.value = q
   const ids = book
     ? ['kwting']
-    : options.value.map((p) => p.id)
-  if (!ids.length || (book && !enabled.value.includes('kwting'))) {
-    error.value = '此功能暂未开放'
+    : chosenSources.value.map((p) => p.id)
+  if (book ? !enabled.value.includes('kwting') : !ids.length) {
+    error.value = book
+      ? '听书暂未开放'
+      : sources.value.length
+        ? '所选音源不可用，请切换音源'
+        : '暂无可用的音乐源，请在后台「音乐源」中启用'
     return
   }
   if(book){hasAlbums.value=true;return showTiles(1,n)}
@@ -336,7 +363,14 @@ async function search() {
   if(n===seq && results.value.length<PAGE_SIZE && canLoadSongs.value)await showRows(1)
   if (n === seq && failed && failed < ids.length) retryHint.value = failed + ' 个音源未返回，已显示其余结果'
   if (n === seq && !tiles.value.length && !results.value.length)
-    error.value = failed === ids.length ? '暂时无法连接，请稍后再试' : '没有搜到，试试其他关键词'
+    error.value =
+      failed === ids.length
+        ? book
+          ? '暂时无法连接，请稍后再试'
+          : '暂时无法连接，请重试或切换音源'
+        : book
+          ? '没有搜到，试试其他关键词'
+          : '没有搜到，试试其他关键词或切换音源'
 }
 const selected=ref<any>()
 const savedBooks=ref<Album[]>([])
@@ -377,16 +411,66 @@ async function episodes(target:number,desc=descending.value){
     if(n===seq)error.value='目录加载失败，请重试'
   }finally{if(n===seq)pending.value=0}
 }
+function matchesAudiobookTrack(track: any, progress: AudiobookProgress) {
+  const id = String(track?.songId ?? track?.id ?? '').replace(/^kwting_song_/, '')
+  return id === progress.chapterId
+}
+async function resumeAlbum(item: Album) {
+  const progress = readAlbumProgress(item.albumId)
+  if (!progress) return episodes(1)
+  const n = seq
+  pending.value = 1
+  error.value = ''
+  try {
+    let targetPage = 1
+    if (progress.index != null && progress.total) {
+      const visual = descending.value
+        ? Math.max(0, progress.total - 1 - progress.index)
+        : progress.index
+      targetPage = Math.floor(visual / PAGE_SIZE) + 1
+    }
+    let data = await directory(targetPage, PAGE_SIZE, descending.value)
+    if (n !== seq) return
+    let found = data.tracks.findIndex((t) => matchesAudiobookTrack(t, progress))
+    if (found < 0 && progress.index != null) {
+      const visual = descending.value
+        ? Math.max(0, data.total - 1 - progress.index)
+        : progress.index
+      const page = Math.floor(visual / PAGE_SIZE) + 1
+      if (page !== targetPage) {
+        data = await directory(page, PAGE_SIZE, descending.value)
+        if (n !== seq) return
+        targetPage = page
+        found = data.tracks.findIndex((t) => matchesAudiobookTrack(t, progress))
+      }
+    }
+    if (found < 0 && targetPage !== 1) {
+      data = await directory(1, PAGE_SIZE, descending.value)
+      if (n !== seq) return
+      targetPage = 1
+      found = data.tracks.findIndex((t) => matchesAudiobookTrack(t, progress))
+    }
+    episodeCount.value = data.total
+    rowPage.value = targetPage
+    results.value = songs('kwting', data.tracks)
+    try{localStorage.setItem('music.descending',descending.value?'1':'0')}catch{}
+    if (found >= 0) enqueue(results.value, found)
+    window.scrollTo(0, 0)
+  } catch {
+    if (n === seq) error.value = '目录加载失败，请重试'
+  } finally {
+    if (n === seq) pending.value = 0
+  }
+}
 function openSavedBook(item:Album){
   if(!enabled.value.includes('kwting'))return toast('听书暂未开放','info')
   reset()
   tab.value='听书'
-  void select(item)
-  fromSaved.value=true
+  void select(item, false, { fromSaved: true, resume: true })
 }
 let page = 0
 const more = ref(false)
-async function select(item: any, append = false) {
+async function select(item: any, append = false, opts: { fromSaved?: boolean; resume?: boolean } = {}) {
   selected.value = item
   if (!append) {
     rowPage.value=1
@@ -396,10 +480,11 @@ async function select(item: any, append = false) {
     detail.value = true
   }
   if(tab.value==='听书'){
-    fromSaved.value=false
+    fromSaved.value=!!opts.fromSaved
     episodeCount.value=0
     const plugin=catalog.value.find(x=>x.id==='kwting')
     directory=albumDirectory(item,undefined,plugin?.authHost==='search.kuwo.cn'?plugin.hash:undefined)
+    if(opts.resume)return resumeAlbum(item)
     return episodes(1)
   }
   const n = ++seq
@@ -431,18 +516,54 @@ function back() {
   results.value = []
   error.value = ''
 }
-onMounted(async () => {
+const bootFailed = ref(false)
+function savedSource() {
+  try {
+    return localStorage.getItem(MUSIC_SOURCE_KEY)
+  } catch {
+    return null
+  }
+}
+async function boot() {
+  bootFailed.value = false
+  configured.value = false
+  error.value = ''
   const cfg = await loadSiteConfig().catch(() => null)
   if (seq) return
-  const ids = cfg?.music_sources?.split(',').map(id=>id.trim())
-  catalog.value=musicCatalog(cfg?.music_plugins,cfg?.music_order)
-  const available=catalog.value.filter(p=>!ids || ids.includes(p.id))
-  const preferred=available.find(p=>p.id===cfg?.music_default&&p.id!=='kwting')??available.find(p=>p.id!=='kwting')
-  enabled.value=cfg?available.filter(p=>p===preferred||p.id==='kwting').map(p=>p.id):[]
+  catalog.value = musicCatalog(cfg?.music_plugins, cfg?.music_order)
+  const resolved = resolveMusicSources(catalog.value, cfg, savedSource())
+  enabled.value = [...resolved.sources.map((p) => p.id), ...(resolved.listening ? ['kwting'] : [])]
+  source.value = resolved.source
+  sourceNotice.value = resolved.notice
+  if (resolved.fallback) saveSource(resolved.source)
   if (cfg) applyMusicSettings(cfg)
   configured.value = true
-  if (!cfg) {error.value='音乐设置加载失败，请刷新重试'; return}
+  if (!cfg) {
+    bootFailed.value = true
+    error.value = '音乐设置加载失败，请刷新重试'
+    return
+  }
   void open('推荐')
+}
+function retry() {
+  if (bootFailed.value) return void boot()
+  if (detail.value) return inAlbum.value ? void episodes(1) : void select(selected.value)
+  if (tab.value === '听书') return title.value ? void showTiles(1) : void loadChart(chart.value)
+  if (tab.value === '搜索') return query.value.trim() ? void search() : void open('推荐')
+  if (tab.value === '推荐' || tab.value === '榜单') return void open(tab.value)
+  return void boot()
+}
+const canRetry = computed(() => {
+  if (!error.value) return false
+  if (bootFailed.value) return true
+  if (detail.value) return !rows.value.length
+  if (tab.value === '听书') return error.value !== '听书暂未开放'
+  if (tab.value === '搜索') return !!sources.value.length && !!query.value.trim()
+  if (tab.value === '推荐' || tab.value === '榜单') return !!sources.value.length
+  return false
+})
+onMounted(() => {
+  void boot()
 })
 onUnmounted(() => {
   seq++
@@ -454,7 +575,7 @@ onUnmounted(() => {
   <div v-else class="music flex flex-col gap-7">
     <BrowseHero
       title="音乐"
-      description="收藏、歌单和播放记录保存在本机。"
+      description="切换音源可查看对应的推荐歌单和榜单；收藏、歌单和听书进度保存在本机。"
     >
       <template #form>
         <SearchBar
@@ -463,6 +584,13 @@ onUnmounted(() => {
           :placeholder="tab === '听书' ? '搜索有声书、评书…' : '搜索歌曲、歌手…'"
           @submit="search"
         >
+          <SelectMenu
+            v-if="tab !== '听书' && sourceOptions.length"
+            :model-value="source"
+            :options="sourceOptions"
+            sr-label="音源"
+            @update:model-value="switchProvider"
+          />
         </SearchBar>
       </template>
       <template #meta>
@@ -480,6 +608,7 @@ onUnmounted(() => {
         </nav>
       </template>
     </BrowseHero>
+    <p v-if="sourceNotice" class="text-dim text-sm" role="status">{{ sourceNotice }}</p>
       <section v-if="tab==='收藏' && savedBooks.length && chosen===-1">
         <h2 class="h-sec mb-4">收藏的有声书 · {{ savedBooks.length }}</h2>
         <MediaGrid>
@@ -561,7 +690,9 @@ onUnmounted(() => {
         }}
       </div>
       <p v-if="retryHint" class="text-dim text-sm">{{ retryHint }}</p>
-      <div v-if="error" class="card text-dim" role="status">{{ error }} <button v-if="inAlbum && !rows.length" class="btn btn-sm" @click="episodes(1)">重试</button></div>
+      <div v-if="error" class="card text-dim" role="status">
+        {{ error }} <button v-if="canRetry" class="btn btn-sm" @click="retry">重试</button>
+      </div>
       <section v-if="rows.length" class="card">
         <header class="flex flex-wrap justify-between items-center mb-3 gap-2">
           <h2 class="h-sec truncate">
@@ -619,9 +750,7 @@ onUnmounted(() => {
             ? '在上方搜索书名或主播，选择专辑后收听'
             : tab === '收藏'
               ? '点击歌曲旁的爱心，收藏到本机'
-              : tab === '最近'
-                ? '还没有播放记录'
-                : '暂无内容，试试搜索歌曲'
+              : '暂无内容，试试搜索歌曲'
         }}
       </div>
     <dialog ref="picker" class="card picker">
@@ -691,7 +820,7 @@ onUnmounted(() => {
   }
   .sections {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
   }
   .sections button {
