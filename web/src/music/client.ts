@@ -1,4 +1,4 @@
-import {loadSiteConfig} from '@/lib/siteConfig'
+import { loadSiteConfig } from '@/lib/siteConfig'
 import { musicCatalog } from '../../../src/modules/musicCatalog'
 
 let count = 0
@@ -18,23 +18,32 @@ function acquire(): Promise<Worker> {
 }
 
 export async function call(id: string, method: string, ...args: unknown[]): Promise<any> {
-  const cfg=await loadSiteConfig()
-  const plugin=musicCatalog(cfg.music_plugins).find(p=>p.id===id)
-  if(!plugin||cfg.music_sources!==undefined&&!cfg.music_sources.split(',').includes(id))throw Error('音源已停用')
+  const cfg = await loadSiteConfig()
+  const plugin = musicCatalog(cfg.music_plugins).find((p) => p.id === id)
+  const enabled =
+    cfg.music_sources === undefined ||
+    (cfg.music_sources || '')
+      .split(',')
+      .map((x) => x.trim())
+      .includes(id)
+  if (!plugin || !enabled) throw Object.assign(Error('音源已停用'), { code: 'disabled' })
   const w = await acquire()
   let healthy = false
   try {
     return await new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(Error('音源超时')), 28000)
+      const timer = window.setTimeout(() => reject(Object.assign(Error('音源超时'), { code: 'timeout' })), 65000)
       w.onerror = (e) => {
         clearTimeout(timer)
-        reject(Error(e.message || '加载失败'))
+        reject(Object.assign(Error(e.message || '加载失败'), { code: 'worker' }))
       }
       w.onmessage = ({ data }) => {
         clearTimeout(timer)
         healthy = true
-        if (data.error) reject(Error(data.error))
-        else resolve(data.result)
+        if (data.error) {
+          const error = Error(data.error)
+          if (typeof data.code === 'string') (error as { code?: string }).code = data.code
+          reject(error)
+        } else resolve(data.result)
       }
       w.postMessage(JSON.parse(JSON.stringify({ id, method, args, plugin })))
     })

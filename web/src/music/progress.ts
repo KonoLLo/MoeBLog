@@ -35,7 +35,7 @@ function defaultStorage(): ProgressStorage | null {
   }
 }
 
-function rawChapterId(item: Record<string, any>) {
+export function rawChapterId(item: Record<string, any>) {
   const value = String(item.songId ?? item.id ?? '').trim()
   if (!value) return ''
   return value.startsWith('kwting_song_') ? value.slice('kwting_song_'.length) : value
@@ -51,10 +51,12 @@ export function audiobookAlbumKey(source: string, albumId: string) {
 
 export function audiobookTrack(song: Song): AudiobookTrack | null {
   const entry = song.entries?.[0]
-  if (!entry || entry.source !== 'kwting' || !entry.item) return null
-  const albumId = String(entry.item.albumId ?? '').trim()
+  if (!entry || !entry.item) return null
+  const albumId = String(
+    entry.item.albumId ?? entry.item.__albumId ?? entry.item.__bookId ?? '',
+  ).trim()
   const chapterId = rawChapterId(entry.item)
-  if (!albumId || !chapterId) return null
+  if (!albumId || !chapterId || albumId === chapterId) return null
   const index = Number(entry.item.index)
   const total = Number(entry.item.total)
   return {
@@ -124,20 +126,25 @@ export function saveAudiobookProgress(
 export function readAlbumProgress(
   albumId: string,
   storage?: ProgressStorage,
-  source = 'kwting',
+  source?: string,
 ): AudiobookProgress | null {
+  const keySource = typeof source === 'string' ? source.trim() : ''
+  if (!keySource || !String(albumId ?? '').trim()) return null
   const store = storage ?? defaultStorage()
   if (!store) return null
   try {
-    const parsed = JSON.parse(store.getItem(audiobookAlbumKey(source, String(albumId))) || 'null')
-    if (!parsed || parsed.source !== source || String(parsed.albumId) !== String(albumId)) return null
+    const parsed = JSON.parse(
+      store.getItem(audiobookAlbumKey(keySource, String(albumId))) || 'null',
+    )
+    if (!parsed || parsed.source !== keySource || String(parsed.albumId) !== String(albumId))
+      return null
     const chapterId = String(parsed.chapterId || '').trim()
     const position = Number(parsed.position)
     if (!chapterId || !Number.isFinite(position) || position < 0) return null
     const index = Number(parsed.index)
     const total = Number(parsed.total)
     return {
-      source,
+      source: keySource,
       albumId: String(albumId),
       chapterId,
       position,

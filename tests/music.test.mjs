@@ -1,26 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core'
 import variant from '@jitl/quickjs-wasmfile-release-sync'
-import { createDiscovery } from '../web/src/music/discovery.ts'
-import {
-  ALL_SOURCES,
-  MUSIC_SOURCE_KEY,
-  musicSourceOptions,
-  pickMusicSources,
-  resolveMusicSources,
-} from '../web/src/music/sources.ts'
-import { invokePlugin } from '../web/src/music/runtime.ts'
-import { albumDirectory } from '../web/src/music/album.ts'
-import { songs, mergeTracks, mediaUrl } from '../web/src/music/tracks.ts'
-import {
-  audiobookAlbumKey,
-  audiobookTrack,
-  readAlbumProgress,
-  readChapterPosition,
-  saveAudiobookProgress,
-} from '../web/src/music/progress.ts'
 
 const hook = registerHooks({
   resolve(id, ctx, next) {
@@ -29,362 +14,1925 @@ const hook = registerHooks({
     return next(id, ctx)
   },
 })
+const { musicCatalog } = await import('../src/modules/musicCatalog.ts')
+const {
+  ALL_SOURCES,
+  MUSIC_SOURCE_KEY,
+  musicSourceOptions,
+  pickMusicSources,
+  resolveMusicSources,
+} = await import('../web/src/music/sources.ts')
+const { createDiscovery } = await import('../web/src/music/discovery.ts')
+const { invokePlugin } = await import('../web/src/music/runtime.ts')
+const { songs, mergeTracks, mediaUrl, identity } = await import('../web/src/music/tracks.ts')
+const {
+  audiobookAlbumKey,
+  audiobookProgressKey,
+  audiobookTrack,
+  rawChapterId,
+  readAlbumProgress,
+  readChapterPosition,
+  saveAudiobookProgress,
+} = await import('../web/src/music/progress.ts')
 const { default: music, allowed } = await import('../src/modules/music.ts')
-const {issueSession}=await import('../src/lib/auth.ts')
+const { issueSession } = await import('../src/lib/auth.ts')
 hook.deregister()
 
-test('音乐源按后台启用配置生成列表和默认源，默认不回退到听书', () => {
-  const sources = [
-    { id: 'kw', name: '酷我' },
-    { id: 'qq', name: 'QQ 音乐' },
-    { id: 'wy', name: '网易云' },
-    { id: 'kwting', name: '酷我听书' },
-  ]
-  const resolved = resolveMusicSources(
-    sources,
-    { music_sources: 'wy, qq, kwting', music_default: 'wy' },
-    null,
-  )
-  assert.deepEqual(resolved.sources.map((p) => p.id), ['qq', 'wy'])
-  assert.equal(resolved.listening, true)
-  assert.equal(resolved.source, 'wy')
-  assert.equal(resolved.notice, '')
-  assert.equal(resolved.fallback, false)
-  assert.deepEqual(musicSourceOptions(resolved.sources), [
-    { value: ALL_SOURCES, label: '全部音源' },
-    { value: 'qq', label: 'QQ 音乐' },
-    { value: 'wy', label: '网易云' },
-  ])
+const engine = await newQuickJSWASMModuleFromVariant(variant)
+const emptyLibraries = { cryptoJs: '', bigInt: '' }
+const realLibraries = {
+  cryptoJs: readFileSync(new URL('../node_modules/crypto-js/crypto-js.js', import.meta.url), 'utf8'),
+  bigInt: readFileSync(new URL('../node_modules/big-integer/BigInteger.js', import.meta.url), 'utf8'),
+}
+const invoke = (code, method = 'go', args = [], relay = async () => ({ status: 200 }), libraries = emptyLibraries) =>
+  invokePlugin(engine, libraries, code, method, args, relay)
 
-  const noDefault = resolveMusicSources(
-    sources,
-    { music_sources: 'qq,kwting', music_default: 'kwting' },
-    null,
+const HASH_A = 'a'.repeat(64)
+const HASH_B = 'b'.repeat(64)
+const HASH_C = 'c'.repeat(64)
+
+test('音乐源目录只接受带校验 hash 的用户导入项，并忽略旧内置项', () => {
+  assert.deepEqual(musicCatalog(), [])
+  assert.deepEqual(musicCatalog('not json'), [])
+  assert.deepEqual(musicCatalog(JSON.stringify({ id: 'x' })), [])
+
+  const longName = '名'.repeat(60)
+  const raw = JSON.stringify([
+    { id: 'kw', name: '酷我', hash: HASH_A },
+    { id: 'qq', name: 'QQ', hash: HASH_B, custom: false },
+    { id: 'Bad Id', name: 'bad', hash: HASH_A, custom: true },
+    { id: 'short', name: 'bad hash', hash: 'abc', custom: true },
+    { id: 'upperhash', name: 'bad hash', hash: HASH_A.toUpperCase(), custom: true },
+    {
+      id: 'wy',
+      name: '  网易云  ',
+      hash: HASH_B,
+      custom: true,
+      authHost: 'music.163.com',
+      ignored: true,
+    },
+    { id: 'fm', name: '   ', hash: HASH_C, custom: true },
+    { id: 'long', name: longName, hash: HASH_A, custom: true },
+    { id: 'extra', hash: HASH_B, custom: true, authHost: '' },
+  ])
+  assert.deepEqual(musicCatalog(raw), [
+    { id: 'wy', name: '网易云', hash: HASH_B, custom: true, authHost: 'music.163.com' },
+    { id: 'fm', name: 'fm', hash: HASH_C, custom: true },
+    { id: 'long', name: '名'.repeat(48), hash: HASH_A, custom: true },
+    { id: 'extra', name: 'extra', hash: HASH_B, custom: true },
+  ])
+  assert.deepEqual(
+    musicCatalog(raw, 'extra,wy').map((p) => p.id),
+    ['extra', 'wy', 'fm', 'long'],
   )
-  assert.equal(noDefault.source, 'qq')
-  const allEnabled = resolveMusicSources(sources, { music_sources: undefined, music_default: '' }, null)
-  assert.deepEqual(allEnabled.sources.map((p) => p.id), ['kw', 'qq', 'wy'])
-  assert.equal(allEnabled.listening, true)
-  assert.equal(allEnabled.source, 'kw')
-  const empty = resolveMusicSources(sources, { music_sources: '', music_default: 'wy' }, null)
-  assert.deepEqual(empty.sources, [])
-  assert.equal(empty.listening, false)
-  assert.equal(empty.source, ALL_SOURCES)
-  assert.deepEqual(musicSourceOptions(empty.sources), [])
-  const listeningOnly = resolveMusicSources(sources, { music_sources: 'kwting' }, null)
-  assert.deepEqual(listeningOnly.sources, [])
-  assert.equal(listeningOnly.listening, true)
+  assert.deepEqual(
+    musicCatalog(raw, 'missing').map((p) => p.id),
+    ['wy', 'fm', 'long', 'extra'],
+  )
 })
 
-test('音乐源选择沿用已保存的来源，停用后回退默认源并提示', () => {
+test('音乐源启用和默认选择支持空列表、全禁用与失效回退提示', () => {
   const sources = [
     { id: 'kw', name: '酷我' },
     { id: 'qq', name: 'QQ 音乐' },
     { id: 'wy', name: '网易云' },
-    { id: 'kwting', name: '酷我听书' },
   ]
-  const cfg = { music_sources: 'wy,qq,kw,kwting', music_default: 'wy' }
   assert.equal(MUSIC_SOURCE_KEY, 'music.source')
-  assert.equal(resolveMusicSources(sources, cfg, 'all').source, ALL_SOURCES)
-  assert.equal(resolveMusicSources(sources, cfg, 'qq').source, 'qq')
+  assert.equal(ALL_SOURCES, 'all')
+
+  assert.deepEqual(resolveMusicSources(sources, null, 'wy'), {
+    sources: [],
+    source: ALL_SOURCES,
+    notice: '',
+    fallback: false,
+  })
+  assert.deepEqual(resolveMusicSources(sources, {}, undefined).sources, sources)
+
+  const allEnabled = resolveMusicSources(sources, { music_sources: undefined, music_default: 'wy' }, null)
+  assert.deepEqual(allEnabled.sources.map((p) => p.id), ['kw', 'qq', 'wy'])
+  assert.equal(allEnabled.source, 'wy')
+  assert.equal(allEnabled.notice, '')
+  assert.equal(allEnabled.fallback, false)
+
+  const selected = resolveMusicSources(sources, { music_sources: 'wy, qq,,unknown', music_default: 'wy' }, 'qq')
+  assert.deepEqual(selected.sources.map((p) => p.id), ['qq', 'wy'])
+  assert.equal(selected.source, 'qq')
+  assert.equal(selected.fallback, false)
+
+  assert.equal(resolveMusicSources(sources, { music_sources: 'wy,qq', music_default: 'wy' }, 'all').source, ALL_SOURCES)
+  assert.equal(resolveMusicSources(sources, { music_sources: 'wy,qq', music_default: 'wy' }, '  ').source, 'wy')
+
   const fallback = resolveMusicSources(sources, { music_sources: 'wy,qq', music_default: 'qq' }, 'kw')
   assert.equal(fallback.source, 'qq')
   assert.equal(fallback.fallback, true)
   assert.equal(fallback.notice, '所选音源「酷我」不可用，已切换到「QQ 音乐」')
-  const missing = resolveMusicSources(sources, { music_sources: 'wy', music_default: 'wy' }, 'gone')
-  assert.equal(missing.source, 'wy')
-  assert.equal(missing.fallback, true)
-  assert.match(missing.notice, /gone/)
-  const enabled = resolveMusicSources(sources, cfg, null).sources
-  assert.deepEqual(pickMusicSources(enabled, ALL_SOURCES).map((p) => p.id), ['kw', 'qq', 'wy'])
-  assert.deepEqual(pickMusicSources(enabled, 'qq').map((p) => p.id), ['qq'])
-  assert.deepEqual(pickMusicSources(enabled, 'missing'), [])
+
+  const unknown = resolveMusicSources(sources, { music_sources: 'wy', music_default: 'wy' }, 'gone')
+  assert.equal(unknown.source, 'wy')
+  assert.equal(unknown.fallback, true)
+  assert.match(unknown.notice, /gone/)
+
+  const missingDefault = resolveMusicSources(sources, { music_sources: 'qq,wy', music_default: 'kw' }, 'qq')
+  assert.equal(missingDefault.source, 'qq')
+  assert.equal(missingDefault.fallback, false)
+
+  const empty = resolveMusicSources(sources, { music_sources: '', music_default: 'wy' }, 'wy')
+  assert.deepEqual(empty, { sources: [], source: ALL_SOURCES, notice: '', fallback: false })
+  const none = resolveMusicSources(sources, { music_sources: 'kw', music_default: 'kw' }, 'kw')
+  assert.equal(none.sources[0].id, 'kw')
+  const allDisabled = resolveMusicSources(sources, { music_sources: 'gone' }, 'wy')
+  assert.deepEqual(allDisabled.sources, [])
+  assert.equal(allDisabled.source, ALL_SOURCES)
+  assert.equal(allDisabled.fallback, false)
+
+  assert.deepEqual(musicSourceOptions([]), [])
+  assert.deepEqual(musicSourceOptions(selected.sources), [
+    { value: ALL_SOURCES, label: '全部音源' },
+    { value: 'qq', label: 'QQ 音乐' },
+    { value: 'wy', label: '网易云' },
+  ])
+  assert.equal(pickMusicSources(selected.sources, ALL_SOURCES), selected.sources)
+  assert.deepEqual(pickMusicSources(selected.sources, 'wy').map((p) => p.id), ['wy'])
+  assert.deepEqual(pickMusicSources(selected.sources, 'missing'), [])
+  assert.deepEqual(pickMusicSources([], ALL_SOURCES), [])
+})
+
+test('播放地址只允许公网 HTTPS，歌曲解析与聚合保留来源和必要字段', () => {
+  assert.equal(
+    mediaUrl(' https://m7.music.126.net/a/b.mp3?vuutv=1#part '),
+    'https://m7.music.126.net/a/b.mp3?vuutv=1#part',
+  )
+  assert.equal(mediaUrl('http://cdn5.lizhi.fm/audio/2024/01/02/1_hd.mp3'), 'https://cdn5.lizhi.fm/audio/2024/01/02/1_hd.mp3')
+  for (const value of [
+    null,
+    undefined,
+    123,
+    {},
+    '',
+    '   ',
+    'javascript:void(0)',
+    'ftp://example.com/a.mp3',
+    'data:audio/mpeg;base64,AAAA',
+    'https://localhost/a.mp3',
+    'https://foo.localhost/a.mp3',
+    'https://127.0.0.1/a.mp3',
+    'https://10.0.0.1/a.mp3',
+    'https://172.16.0.1/a.mp3',
+    'https://192.168.1.1/a.mp3',
+    'https://[::1]/a.mp3',
+    'https://[fe80::1]/a.mp3',
+    'https://user:pass@example.com/a.mp3',
+    'https://example.com:8443/a.mp3',
+    '//example.com/a.mp3',
+    'https://example.com/' + 'a'.repeat(4080),
+  ])
+    assert.equal(mediaUrl(value), '', String(value))
+
+  const items = [
+    null,
+    { id: 1, title: '' },
+    { title: '缺 id' },
+    {
+      id: 0,
+      title: '零号',
+      artist: '',
+      artwork: 'http://example.com/cover.jpg?x=1',
+      duration: '12.5',
+    },
+  ]
+  const list = songs('demo', items)
+  assert.equal(list.length, 1)
+  assert.deepEqual(list[0], {
+    name: '零号',
+    artist: '未知歌手',
+    url: '',
+    pic: 'https://example.com/cover.jpg?x=1',
+    lrc: '',
+    duration: 12.5,
+    entries: [{ source: 'demo', item: items[3] }],
+  })
+  assert.equal(songs('demo', [{ id: 1, title: '无封面', artwork: 'http://127.0.0.1/a.jpg' }])[0].pic, '')
+  assert.equal(identity(list[0]), 'demo:0')
+  assert.equal(identity({ name: '无来源', artist: '', url: 'https://example.com/a.mp3', pic: '', lrc: '' }), 'https://example.com/a.mp3')
+
+  const track = { id: 1, title: '晴 天', artist: '周杰伦', duration: 266 }
+  const merged = mergeTracks([
+    ...songs('kw', [track]),
+    ...songs('qq', [
+      { ...track, id: 2, title: '晴天', duration: 269, artwork: 'https://example.com/a.jpg' },
+      { ...track, id: 3, artist: '另一位歌手' },
+      { ...track, id: 4, title: '晴天 (Live)' },
+      { ...track, id: 5, duration: 270 },
+      { ...track, id: 6, title: '晴天', artist: '周杰伦', duration: 266 },
+    ]),
+    ...songs('kw', [
+      { ...track, id: 7, title: '晴天' },
+      { ...track, id: 8, title: '晴天', artist: '未知歌手', duration: 266 },
+    ]),
+  ])
+  assert.equal(merged.length, 6)
+  assert.deepEqual(merged[0].entries.map((e) => [e.source, e.item.id]), [['kw', 1], ['qq', 2]])
+  assert.equal(merged[0].pic, 'https://example.com/a.jpg')
+  assert.deepEqual(merged.map((t) => t.entries[0].item.id), [1, 3, 4, 5, 6, 8])
+  assert.deepEqual(merged[3].entries.map((e) => [e.source, e.item.id]), [['qq', 5]])
+  assert.deepEqual(merged[4].entries.map((e) => [e.source, e.item.id]), [['qq', 6], ['kw', 7]])
+  assert.deepEqual(merged[5].entries.map((e) => [e.source, e.item.id]), [['kw', 8]])
 })
 
 function memoryStorage() {
   const values = new Map()
   return {
+    values,
     getItem: (key) => (values.has(key) ? values.get(key) : null),
     setItem: (key, value) => values.set(key, String(value)),
   }
 }
 
-function audiobookSong(albumId, chapterId, index = 0, total = 30) {
+function audiobookSong(albumId, chapterId, index = 0, total = 30, source = 'ximalaya', field = 'albumId') {
+  const item = {
+    id: field === 'id' ? String(chapterId) : source + '_song_' + chapterId,
+    title: '第' + chapterId + '集',
+    [field]: String(albumId),
+    index,
+    total,
+  }
+  if (field !== 'id') item.songId = String(chapterId)
   return {
     name: '第' + chapterId + '集',
     artist: '主播',
     url: '',
-    pic: 'https://y.gtimg.cn/cover.jpg',
+    pic: 'https://example.com/cover.jpg',
     lrc: '',
-    entries: [
-      {
-        source: 'kwting',
-        item: {
-          id: 'kwting_song_' + chapterId,
-          songId: String(chapterId),
-          albumId,
-          title: '第' + chapterId + '集',
-          index,
-          total,
-        },
-      },
-    ],
+    entries: [{ source, item }],
   }
 }
 
-test('听书进度按音源、专辑和章节分键，暂停和切章后可精确恢复', () => {
+test('听书进度按音源、专辑和章节隔离，并兼容旧键读取', () => {
   const store = memoryStorage()
-  const first = audiobookSong('100', '5001', 4, 30)
-  const otherBook = audiobookSong('200', '5001', 4, 30)
-  assert.notEqual(audiobookTrack(first).key, audiobookTrack(otherBook).key)
-  assert.equal(audiobookTrack({ name: '普通歌曲', artist: '歌手', url: 'https://music.kuwo.cn/a.mp3', pic: '', lrc: '' }), null)
+  assert.equal(rawChapterId({ songId: ' kwting_song_12 ' }), '12')
+  assert.equal(rawChapterId({ songId: '77', id: 'other' }), '77')
+  assert.equal(rawChapterId({ id: ' kwting_song_88 ' }), '88')
+  assert.equal(rawChapterId({ id: 'kwting_song_kwting_song_1' }), 'kwting_song_1')
+  assert.equal(rawChapterId({}), '')
 
-  assert.equal(saveAudiobookProgress(first, 12.34, { storage: store, now: 1 }), true)
-  assert.equal(readChapterPosition(first, store), 12.34)
-  assert.equal(readChapterPosition(otherBook, store), 0)
-  assert.equal(store.getItem(audiobookAlbumKey('kwting', '100')).includes('5001'), true)
-  const record = readAlbumProgress('100', store)
-  assert.equal(record.chapterId, '5001')
-  assert.equal(record.position, 12.34)
-  assert.equal(record.index, 4)
-  assert.equal(record.total, 30)
-  assert.equal(readAlbumProgress('200', store), null)
-
-  saveAudiobookProgress(first, 0, { storage: store, ended: true })
-  assert.equal(readChapterPosition(first, store), 0)
-  assert.equal(readAlbumProgress('100', store).position, 0)
-})
-
-test('听书旧进度键可迁移读取，普通歌曲和其它音源不写听书进度', () => {
-  const store = memoryStorage()
-  const book = audiobookSong('100', '5001', 4, 30)
-  store.setItem('chapter.kwting:kwting_song_5001', '7.25')
-  assert.equal(readChapterPosition(book, store), 7.25)
-  assert.equal(saveAudiobookProgress(book, 8.5, { storage: store }), true)
-  assert.equal(store.getItem('chapter.kwting:100:5001'), '8.5')
-
-  const normal = { name: '普通歌曲', artist: '歌手', url: 'https://music.kuwo.cn/a.mp3', pic: '', lrc: '' }
-  const albumEntry = {
-    ...normal,
-    url: '',
-    entries: [{ source: 'wy', item: { id: '5001', albumId: '100' } }],
-  }
-  assert.equal(saveAudiobookProgress(normal, 3, { storage: store }), false)
-  assert.equal(saveAudiobookProgress(albumEntry, 3, { storage: store }), false)
-  assert.equal(store.getItem('chapter.kwting:100:5001'), '8.5')
-})
-
-test('听书目录切换正倒序翻页时始终记录规范章节序号', async () => {
-  const total = 25
-  const load = async (_id, pn, size) => {
-    const start = pn * size
-    const musiclist = Array.from({ length: Math.max(0, Math.min(size, total - start)) }, (_, i) => {
-      const n = start + i + 1
-      return { id: String(1000 + n), track: String(n), name: '第' + n + '集', artist: '主播', duration: '30' }
-    })
-    return { songnum: String(total), musiclist }
-  }
-  const directory = albumDirectory({ albumId: '9000', title: '专辑' }, load)
-  const asc = await directory(2, 18, false)
-  assert.deepEqual(asc.tracks.map((t) => [t.songId, t.index]), [
-    ['1019', 18],
-    ['1020', 19],
-    ['1021', 20],
-    ['1022', 21],
-    ['1023', 22],
-    ['1024', 23],
-    ['1025', 24],
-  ])
-  const desc1 = await directory(1, 18, true)
-  assert.equal(desc1.tracks[0].songId, '1025')
-  assert.equal(desc1.tracks[0].index, 24)
-  const desc2 = await directory(2, 18, true)
-  assert.equal(desc2.tracks[0].songId, '1007')
-  assert.equal(desc2.tracks[0].index, 6)
-  assert.equal(desc2.tracks[3].songId, '1004')
-  assert.equal(desc2.tracks[3].index, 3)
-})
-
-test('音源与栏目分别缓存，相同列表编号按原音源加载详情', async () => {
-  const calls = []
-  const discovery = createDiscovery(async (source, method, ...args) => {
-    calls.push([source, method, ...args])
-    const data = [{ id: '42', title: source + method }]
-    return method === 'getTopLists' ? [{ data }] : { data }
-  })
-  const [a, b, c, d] = await Promise.all([
-    discovery.load('qq', false),
-    discovery.load('qq', true),
-    discovery.load('wy', false),
-    discovery.load('qq', false),
-  ])
-  assert.equal(calls.length, 3)
-  assert.equal(a, d)
-  assert.notEqual(a[0].title, b[0].title)
-  assert.equal(c[0].provider, 'wy')
-  await discovery.detail(c[0], false, 1)
-  await discovery.detail(b[0], true, 2)
-  assert.deepEqual(calls.slice(-2), [
-    ['wy', 'getMusicSheetInfo', { id: '42', title: 'wygetRecommendSheetsByTag' }, 1],
-    ['qq', 'getTopListDetail', { id: '42', title: 'qqgetTopLists' }, 2],
-  ])
-  assert.equal(await discovery.load('qq', true), b)
-})
-
-test('音源请求失败可以重新加载，不能复用旧平台的数据', async () => {
-  let n = 0
-  const d = createDiscovery(async (id) => {
-    if (++n === 1) throw Error('failed')
-    return { data: [{ id: 1, title: id }] }
-  })
-  await assert.rejects(d.load('kw', false))
-  assert.equal((await d.load('kw', false))[0].provider, 'kw')
-})
-
-test('榜单请求严格限定平台、操作和路径', () => {
-  const qq = new URL('https://u.y.qq.com/cgi-bin/musicu.fcg')
-  const data = { comm: {}, topList: { module: 'musicToplist.ToplistInfoServer', method: 'GetAll' } }
-  qq.searchParams.set('data', JSON.stringify(data))
-  assert.equal(allowed(qq, 'GET', ''), true)
-  qq.searchParams.append('data', '{}')
-  assert.equal(allowed(qq, 'GET', ''), false)
-  const kg = new URL(
-    'http://mobilecdnbj.kugou.com/api/v3/rank/list?version=9108&plat=0&area_code=1&with_res_tag=0&pagesize=100&page=1',
-  )
-  assert.equal(allowed(kg, 'GET', ''), true)
-  assert.equal(allowed(kg, 'POST', ''), false)
-  kg.searchParams.set('page', '2')
-  assert.equal(allowed(kg, 'GET', ''), false)
+  assert.equal(audiobookProgressKey('src', 'a/b c', '1/2'), 'chapter.src:a%2Fb%20c:1%2F2')
+  assert.equal(audiobookAlbumKey('src', 'a/b c'), 'music.audiobook.src:a%2Fb%20c')
   assert.equal(
-    allowed(
-      new URL('https://api5-lq.qishui.com/luna/playlist/detail?charge=0'),
-      'POST',
-      '{"playlist_id":"123"}',
-    ),
-    true,
+    audiobookTrack({ name: '普通歌曲', artist: '歌手', url: 'https://example.com/a.mp3', pic: '', lrc: '' }),
+    null,
   )
-})
+  assert.equal(audiobookTrack({ ...audiobookSong('1', '1'), name: 'x' }), null)
+  const alternate = audiobookSong('100', '5001', 4, 30, 'new-source', '__bookId')
+  const track = audiobookTrack(alternate)
+  assert.equal(track.source, 'new-source')
+  assert.equal(track.albumId, '100')
+  assert.equal(track.chapterId, '5001')
+  assert.equal(track.key, 'chapter.new-source:100:5001')
+  assert.equal(track.albumKey, 'music.audiobook.new-source:100')
+  assert.equal(track.legacyKey, 'chapter.new-source:new-source_song_5001')
+  assert.equal(track.index, 4)
+  assert.equal(track.total, 30)
+  const noNumbers = audiobookTrack(audiobookSong('100', '5001', -1, 0, 'src', '__albumId'))
+  assert.equal('index' in noNumbers, false)
+  assert.equal('total' in noNumbers, false)
 
-test('听书榜单只接受指定标签和有效分页，不向其他音乐接口开放', () => {
-  const url = new URL('https://moro.cn.mt/api/kwting')
-  const payload = (tagId, page = 1) => JSON.stringify({ action: 'sheetsByTag', tagId, page })
-  for (const id of ['top_13_27', 'top_14_28', 'top_1_30'])
-    assert.equal(allowed(url, 'POST', payload(id)), true)
-  for (const page of [2, 19, 50]) assert.equal(allowed(url, 'POST', payload('top_13_27', page)), true)
-  for (const page of [0, -1, 51, '2', 2.5, null]) assert.equal(allowed(url, 'POST', payload('top_13_27', page)), false)
-  assert.equal(allowed(url, 'POST', '{"action":"sheetsByTag","tagId":"top_13_27","extra":1,"page":2}'), false)
-  assert.equal(allowed(url, 'POST', payload('other')), false)
-  assert.equal(allowed(new URL('https://moro.cn.mt/api/kw'), 'POST', payload('top_13_27')), false)
-})
+  const first = audiobookSong('100', '5001', 4, 30)
+  const otherSource = audiobookSong('100', '5001', 4, 30, 'other')
+  const otherBook = audiobookSong('200', '5001', 4, 30)
+  assert.notEqual(audiobookTrack(first).key, audiobookTrack(otherSource).key)
+  assert.notEqual(audiobookTrack(first).albumKey, audiobookTrack(otherBook).albumKey)
 
-test('聚合保留同名歌曲的不同歌手、时长、版本和同源记录', () => {
-  const track = { id: 1, title: '晴 天', artist: '周杰伦', duration: 266 }
-  const list = mergeTracks([
-    ...songs('kw', [track]),
-    ...songs('qq', [
-      { ...track, title: '晴天', duration: 267, artwork: 'https://y.gtimg.cn/a.jpg' },
-      { ...track, id: 2, artist: '另一位歌手' },
-      { ...track, id: 3, title: '晴天 (Live)' },
-      { ...track, id: 4, duration: 299 },
-      { ...track, id: 5 },
-    ]),
-  ])
-  assert.equal(list.length, 5)
-  assert.equal(list[0].entries.length, 2)
-  assert.equal(list[0].pic, 'https://y.gtimg.cn/a.jpg')
-  assert.equal(mediaUrl('https://kuwo.cn.example.org/a'), '')
-  assert.equal(mediaUrl('javascript:void(0)'), '')
-})
-
-test('只接受指定的音乐数据接口，不允许任意站点、端口、重定向和凭据', async (t) => {
-  for (const url of [
-    'https://localhost/r.s',
-    'https://search.kuwo.cn:8443/r.s',
-    'https://user@search.kuwo.cn/r.s',
-    'http://search.kuwo.cn/r.s',
-    'https://search.kuwo.cn/other',
-  ])
-    assert.equal(allowed(new URL(url), 'GET', ''), false)
-  assert.equal(allowed(new URL('https://u.y.qq.com/cgi-bin/musicu.fcg'), 'POST', '{}'), false)
-  assert.equal((await music.request('/plugin/unknown')).status, 404)
-  t.mock.method(globalThis, 'fetch', async (_, init) => {
-    assert.equal(init.redirect, 'manual')
-    assert.equal(init.headers.has('cookie'), false)
-    assert.equal(init.headers.has('authorization'), false)
-    return Response.json({ ok: true })
+  assert.equal(saveAudiobookProgress(first, 12.34, { storage: store, now: 123 }), true)
+  assert.equal(store.getItem('chapter.ximalaya:100:5001'), '12.34')
+  assert.equal(readChapterPosition(first, store), 12.34)
+  assert.equal(readChapterPosition(otherSource, store), 0)
+  assert.equal(readChapterPosition(otherBook, store), 0)
+  const record = readAlbumProgress('100', store, 'ximalaya')
+  assert.deepEqual(record, {
+    source: 'ximalaya',
+    albumId: '100',
+    chapterId: '5001',
+    position: 12.34,
+    updatedAt: 123,
+    name: '第5001集',
+    artist: '主播',
+    artwork: 'https://example.com/cover.jpg',
+    index: 4,
+    total: 30,
   })
-  const res = await music.request('/request', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      url: 'https://search.kuwo.cn/r.s',
-      method: 'GET',
-      body: '',
-      headers: { Cookie: 'test', Authorization: 'test' },
+  assert.equal(readAlbumProgress('200', store, 'ximalaya'), null)
+  assert.equal(readAlbumProgress('100', store), null)
+  assert.equal(readAlbumProgress('100', store, 'other'), null)
+  assert.equal(readAlbumProgress('', store, 'ximalaya'), null)
+  assert.equal(readAlbumProgress('100', store, ' '), null)
+
+  assert.equal(saveAudiobookProgress(first, -9, { storage: store, now: 200 }), true)
+  assert.equal(readChapterPosition(first, store), 0)
+  assert.equal(readAlbumProgress('100', store, 'ximalaya').updatedAt, 200)
+
+  assert.equal(saveAudiobookProgress(first, 99, { storage: store, ended: true }), true)
+  assert.equal(readChapterPosition(first, store), 0)
+  assert.equal(readAlbumProgress('100', store, 'ximalaya').position, 0)
+
+  store.setItem('chapter.ximalaya:100:5001', '7.25')
+  store.setItem('chapter.ximalaya:ximalaya_song_5001', '8.5')
+  assert.equal(readChapterPosition(first, store), 7.25)
+  store.setItem('chapter.ximalaya:100:5001', '')
+  assert.equal(readChapterPosition(first, store), 8.5)
+
+  const legacyStore = memoryStorage()
+  legacyStore.setItem('chapter.ximalaya:ximalaya_song_5001', '7.25')
+  assert.equal(readChapterPosition(first, legacyStore), 7.25)
+  assert.equal(saveAudiobookProgress(first, 8.5, { storage: legacyStore }), true)
+  assert.equal(legacyStore.getItem('chapter.ximalaya:100:5001'), '8.5')
+  assert.equal(legacyStore.getItem('chapter.ximalaya:ximalaya_song_5001'), '7.25')
+  legacyStore.setItem('chapter.ximalaya:100:5001', '-1')
+  assert.equal(readChapterPosition(first, legacyStore), 7.25)
+
+  assert.equal(
+    saveAudiobookProgress({ name: '普通歌曲', artist: '歌手', url: 'https://example.com/a.mp3', pic: '', lrc: '' }, 3, {
+      storage: store,
     }),
-  })
-  assert.equal(res.status, 200)
-  t.mock.method(globalThis, 'fetch', async () => Response.redirect('https://example.org/'))
-  const redirect = await music.request('/plugin/kw')
-  assert.equal(redirect.status, 502)
-  assert.equal(redirect.headers.get('x-music-status'), '302')
-  assert.match(res.headers.get('content-type'), /text\/plain/)
+    false,
+  )
+  const brokenStore = {
+    getItem: () => null,
+    setItem: () => {
+      throw Error('quota')
+    },
+  }
+  assert.equal(saveAudiobookProgress(first, 1, { storage: brokenStore }), false)
+
+  store.setItem('music.audiobook.ximalaya:100', JSON.stringify({ ...record, source: 'other' }))
+  assert.equal(readAlbumProgress('100', store, 'ximalaya'), null)
+  store.setItem('music.audiobook.ximalaya:100', '{broken')
+  assert.equal(readAlbumProgress('100', store, 'ximalaya'), null)
+  store.setItem(
+    'music.audiobook.ximalaya:100',
+    JSON.stringify({ ...record, chapterId: '', position: 1 }),
+  )
+  assert.equal(readAlbumProgress('100', store, 'ximalaya'), null)
 })
 
-test('隔离插件只获得 JSON 和受控请求，听书按文本解析，不为每首歌额外请求封面', async () => {
-  const engine = await newQuickJSWASMModuleFromVariant(variant)
-  const code = `module.exports.search=async q=>{
-    const r=await require("axios").get("https://search.kuwo.cn/r.s",{params:{q},responseType:'text'})
-    await Promise.all(Array.from({length:40},()=>axios.get("https://artistpicserver.kuwo.cn/pic.web").catch(()=>null)))
-    return [JSON.parse(r.data).name,typeof window,typeof document,typeof fetch,typeof process,typeof localStorage]
-  }`
-  let calls = 0
-  const data = await invokePlugin(engine, '', code, 'search', ['三国演义'], async (url) => {
-    calls++
-    assert.equal(new URL(url).searchParams.get('q'), '三国演义')
-    return { name: '三国演义' }
+test('音源能力探测、列表缓存、分页与详情路由兼容新旧插件协议', async () => {
+  const calls = []
+  const rawMeta = {
+    methods: ['search', 7, 'getTopLists', 'getMusicSheetInfo'],
+    searchTypes: ['music', 3, 'album'],
+    defaultSearchType: 'music',
+    name: '测试源',
+    platform: 'demo',
+    qualities: ['64k', null, '128k'],
+    extra: 'ignored',
+  }
+  const d = createDiscovery(async (id, method, ...args) => {
+    calls.push([id, method, ...args])
+    if (method === '__meta') return rawMeta
+    throw Error('unexpected')
   })
-  assert.deepEqual(data, ['三国演义', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined'])
-  assert.equal(calls, 1)
+  const [meta1, meta2] = await Promise.all([d.describe('a'), d.describe('a')])
+  assert.deepEqual(meta1, {
+    methods: ['search', 'getTopLists', 'getMusicSheetInfo'],
+    searchTypes: ['music', 'album'],
+    defaultSearchType: 'music',
+    name: '测试源',
+    platform: 'demo',
+    qualities: ['64k', '128k'],
+  })
+  assert.equal(meta1, meta2)
+  assert.equal(calls.length, 1)
+  assert.equal(await d.describe('a'), meta1)
+  assert.equal(calls.length, 1)
+
+  for (const [label, value] of [
+    ['null', null],
+    ['empty', { methods: [] }],
+    ['object', {}],
+  ]) {
+    const blank = createDiscovery(async () => value)
+    assert.equal(await blank.describe(label), null)
+  }
+  const listMeta = createDiscovery(async () => ({ methods: ['run'], searchTypes: 'music', qualities: null }))
+  assert.deepEqual(await listMeta.describe('b'), {
+    methods: ['run'],
+    searchTypes: [],
+    defaultSearchType: '',
+    name: '',
+    platform: '',
+    qualities: [],
+  })
+
+  for (const error of [
+    Object.assign(Error('unsupported'), { code: 'unsupported' }),
+    Error('接口不支持'),
+  ]) {
+    let count = 0
+    const unsupported = createDiscovery(async () => {
+      count++
+      throw error
+    })
+    assert.equal(await unsupported.describe('c'), null)
+    assert.equal(await unsupported.describe('c'), null)
+    assert.equal(count, 1)
+  }
+
+  let attempts = 0
+  const transient = createDiscovery(async (id, method) => {
+    attempts++
+    if (attempts === 1) throw Error('网络错误')
+    return { methods: ['search'], name: id }
+  })
+  await assert.rejects(transient.describe('d'), /网络错误/)
+  assert.equal((await transient.describe('d')).name, 'd')
+  assert.equal(attempts, 2)
+
+  const topRows = [
+    {
+      title: '组',
+      data: [
+        { id: 1, title: 'A', extra: 'kept' },
+        { id: 2, title: '' },
+        { id: '1', title: '重复' },
+        { title: '无 id' },
+        { id: 0, title: '零' },
+      ],
+    },
+    { data: [null, { id: '3', title: 'C' }] },
+  ]
+  const calls2 = []
+  const top = createDiscovery(async (id, method, ...args) => {
+    calls2.push([id, method, ...args])
+    if (method === '__meta') return { methods: ['getTopLists', 'getTopListDetail'] }
+    if (method === 'getTopLists') return topRows
+    if (method === 'getTopListDetail') return { musicList: [args[0]] }
+    throw Error('unexpected')
+  })
+  const tabs = await top.load('t', true)
+  assert.deepEqual(
+    tabs.map((t) => [t.id, t.title, t.provider, t._top, t.extra]),
+    [
+      [1, 'A', 't', true, 'kept'],
+      [0, '零', 't', true, undefined],
+      ['3', 'C', 't', true, undefined],
+    ],
+  )
+  assert.equal((await top.load('t', true)).length, 3)
+  assert.equal(calls2.length, 2)
+  assert.equal(await top.detail(tabs[0], false, 1) !== null, true)
+  assert.deepEqual(calls2.at(-1), ['t', 'getTopListDetail', { id: 1, title: 'A', extra: 'kept' }, 1])
+
+  const noTop = createDiscovery(async (id, method) => {
+    if (method === '__meta') return { methods: ['search'] }
+    throw Error('unexpected')
+  })
+  await assert.rejects(
+    () => noTop.fetchTiles('x', true),
+    (e) => e.code === 'unsupported' && e.message === '该音源不支持榜单',
+  )
+  await assert.rejects(
+    () => noTop.fetchTiles('x', false),
+    (e) => e.code === 'unsupported' && e.message === '该音源不支持推荐或榜单',
+  )
+
+  const recommendCalls = []
+  const recommend = createDiscovery(async (id, method, ...args) => {
+    recommendCalls.push([id, method, ...args])
+    if (method === '__meta') return { methods: ['getRecommendSheetsByTag'] }
+    if (method === 'getRecommendSheetsByTag') {
+      return args[1] === 2 ? { data: [{ id: 'p2', title: '第二页' }], isEnd: true } : { data: [{ id: 'p1', title: '第一页', cover: 'x' }], isEnd: false }
+    }
+    throw Error('unexpected')
+  })
+  const page1 = await recommend.fetchTiles('r', false, 1)
+  assert.deepEqual(page1.map((t) => [t.id, t.provider, '_top' in t, t.cover]), [['p1', 'r', false, 'x']])
+  assert.equal(recommend.subsequent.get(page1), 2)
+  const page2 = await recommend.fetchTiles('r', false, 2)
+  assert.equal(recommend.subsequent.has(page2), false)
+  assert.deepEqual(recommendCalls[1], ['r', 'getRecommendSheetsByTag', {}, 1])
+
+  const fallback = createDiscovery(async (id, method, ...args) => {
+    if (method === '__meta') return { methods: ['getTopLists'] }
+    if (method === 'getTopLists') return [{ data: [{ id: 'f1', title: '榜单' }] }]
+    throw Error('unexpected')
+  })
+  const fallbackTiles = await fallback.fetchTiles('f', false)
+  assert.deepEqual(fallbackTiles.map((t) => [t.id, t._top]), [['f1', true]])
+  assert.equal(fallback.subsequent.has(fallbackTiles), false)
+
+  const legacyCalls = []
+  const legacy = createDiscovery(async (id, method, ...args) => {
+    legacyCalls.push([id, method, ...args])
+    if (method === '__meta') throw Object.assign(Error('unsupported'), { code: 'unsupported' })
+    if (method === 'getTopLists') return [{ data: [{ id: 'l1', title: '旧榜' }] }]
+    if (method === 'getRecommendSheetsByTag') return [{ id: 'l2', title: '旧推荐' }]
+    throw Error('unexpected')
+  })
+  const legacyTop = await legacy.fetchTiles('old', true)
+  assert.deepEqual(legacyTop.map((t) => [t.id, t._top]), [['l1', true]])
+  const legacyList = await legacy.fetchTiles('old', false, 3)
+  assert.deepEqual(legacyList.map((t) => [t.id, t.provider, '_top' in t]), [['l2', 'old', false]])
+  assert.equal(legacy.subsequent.get(legacyList), 4)
+  assert.deepEqual(legacyCalls[2], ['old', 'getRecommendSheetsByTag', {}, 3])
+
+  let loadCount = 0
+  const loader = createDiscovery(async (id, method) => {
+    if (method === '__meta') throw Object.assign(Error('unsupported'), { code: 'unsupported' })
+    loadCount++
+    return { data: loadCount === 1 ? [] : [{ id: 'n' + loadCount, title: '行' }] }
+  })
+  const [empty1, empty2] = await Promise.all([loader.load('s', false), loader.load('s', false)])
+  assert.deepEqual(empty1, [])
+  assert.equal(empty1, empty2)
+  assert.equal(loadCount, 1)
+  const nonEmpty = await loader.load('s', false)
+  assert.equal(nonEmpty[0].id, 'n2')
+  assert.equal(loadCount, 2)
+  assert.equal(await loader.load('s', false), nonEmpty)
+  assert.equal(await loader.load('s', true) !== null, true)
+  assert.equal(loadCount, 3)
+
+  let failCount = 0
+  const retry = createDiscovery(async (id, method) => {
+    if (method === '__meta') throw Object.assign(Error('unsupported'), { code: 'unsupported' })
+    failCount++
+    if (failCount === 1) throw Error('failed')
+    return { data: [{ id: 1, title: 'ok' }] }
+  })
+  await assert.rejects(() => retry.load('x', false), /failed/)
+  assert.equal((await retry.load('x', false))[0].provider, 'x')
+  assert.equal((await Promise.all([retry.load('x', false), retry.load('x', false)]))[0][0].provider, 'x')
+  assert.equal(failCount, 2)
 })
 
-test('音乐源管理仅管理员可写，订阅相对路径、脚本、登录配置、更新与移除',async t=>{
-  const { DatabaseSync }=await import('node:sqlite')
-  const db=new DatabaseSync(':memory:')
-  t.after(()=>db.close())
-  db.exec('CREATE TABLE site_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)')
-  const DB={
-    prepare(sql){
-      let values=[]
+test('详情加载按插件能力选择方法，剥离列表标记并按顺序回退', async () => {
+  const calls = []
+  const asset = createDiscovery(async (id, method, ...args) => {
+    calls.push([id, method, ...args])
+    if (method === '__meta') return { methods: ['getTopLists', 'getTopListDetail', 'getMusicSheetInfo', 'getAlbumInfo'] }
+    if (method === 'getTopListDetail') return { method: 'top', args }
+    if (method === 'getAlbumInfo') return { method: 'album', args }
+    if (method === 'getMusicSheetInfo') return { method: 'sheet', args }
+    throw Error('unexpected')
+  })
+  const tile = { id: '42', title: '同名', provider: 's', _top: false, extra: 1 }
+  assert.equal((await asset.detail(tile, false, 2)).method, 'sheet')
+  assert.deepEqual(calls.at(-1), ['s', 'getMusicSheetInfo', { id: '42', title: '同名', extra: 1 }, 2])
+  assert.equal((await asset.detail({ ...tile, _top: true }, false, 1)).method, 'top')
+  assert.deepEqual(calls.at(-1), ['s', 'getTopListDetail', { id: '42', title: '同名', extra: 1 }, 1])
+  const noTopDetail = createDiscovery(async (id, method) => {
+    if (method === '__meta') return { methods: ['getMusicSheetInfo'] }
+    throw Error('unexpected')
+  })
+  await assert.rejects(
+    () => noTopDetail.detail({ ...tile, _top: true }, true, 1),
+    (e) => e.code === 'unsupported' && e.message === '该音源不支持榜单详情',
+  )
+
+  let mode = 'null-then-ok'
+  const orderCalls = []
+  const ordered = createDiscovery(async (id, method, ...args) => {
+    if (method === '__meta') return { methods: ['getAlbumInfo', 'getMusicSheetInfo'] }
+    orderCalls.push(method)
+    if (method === 'getMusicSheetInfo') {
+      if (mode === 'throw-then-ok' || mode === 'throw-then-fail' || mode === 'both-fail')
+        throw Object.assign(Error(mode === 'throw-then-ok' ? 'sheet failed' : 'first failed'), {
+          code: mode === 'throw-then-ok' ? 'sheet' : 'first',
+        })
+      if (mode === 'null-then-ok' || mode === 'both-null') return null
+    }
+    if (method === 'getAlbumInfo') {
+      if (mode === 'both-null') return null
+      if (mode === 'throw-then-fail' || mode === 'both-fail') throw Object.assign(Error('album failed'), { code: 'second' })
+    }
+    return { source: method, arg: args[0] }
+  })
+  const both = await ordered.detail(tile, false, 1)
+  assert.equal(both.source, 'getAlbumInfo')
+  assert.deepEqual(orderCalls, ['getMusicSheetInfo', 'getAlbumInfo'])
+  assert.deepEqual(both.arg, { id: '42', title: '同名', extra: 1 })
+  mode = 'both-null'
+  await assert.rejects(() => ordered.detail(tile, false, 1), /列表加载失败/)
+  mode = 'throw-then-ok'
+  assert.equal((await ordered.detail(tile, false, 1)).source, 'getAlbumInfo')
+  mode = 'throw-then-fail'
+  await assert.rejects(() => ordered.detail(tile, false, 1), (e) => e.code === 'first' && e.message === 'first failed')
+  mode = 'both-fail'
+  await assert.rejects(() => ordered.detail(tile, false, 1), (e) => e.code === 'first' && e.message === 'first failed')
+
+  const onlySheet = createDiscovery(async (id, method, ...args) => {
+    if (method === '__meta') return { methods: ['getMusicSheetInfo'] }
+    return { method, args }
+  })
+  assert.equal((await onlySheet.detail(tile, false, 1)).method, 'getMusicSheetInfo')
+  const none = createDiscovery(async (id, method) => {
+    if (method === '__meta') return { methods: ['search'] }
+    throw Error('unexpected')
+  })
+  await assert.rejects(
+    () => none.detail(tile, false, 1),
+    (e) => e.code === 'unsupported' && e.message === '该音源不支持专辑详情',
+  )
+
+  const legacyCalls = []
+  const legacy = createDiscovery(async (id, method, ...args) => {
+    legacyCalls.push([id, method, ...args])
+    if (method === '__meta') throw Object.assign(Error('unsupported'), { code: 'unsupported' })
+    return { method, args }
+  })
+  assert.equal((await legacy.detail(tile, true, 3)).method, 'getTopListDetail')
+  assert.equal((await legacy.detail(tile, false, 4)).method, 'getMusicSheetInfo')
+  assert.deepEqual(legacyCalls[1], ['s', 'getTopListDetail', { id: '42', title: '同名', extra: 1 }, 3])
+  assert.deepEqual(legacyCalls[2], ['s', 'getMusicSheetInfo', { id: '42', title: '同名', extra: 1 }, 4])
+})
+
+test('插件沙箱只暴露必要内置对象，并把 axios/fetch 请求转成受控描述', async () => {
+  const sandbox = await invoke(`module.exports.go=()=>[
+    typeof window,typeof document,typeof process,typeof localStorage,typeof XMLHttpRequest,
+    typeof fetch,typeof location,typeof require('axios').get,typeof require('qs').stringify,
+    typeof atob,typeof btoa,typeof TextEncoder,typeof TextDecoder,typeof URL,
+    typeof URLSearchParams,typeof setTimeout
+  ]`)
+  assert.deepEqual(sandbox, [
+    'undefined', 'undefined', 'undefined', 'undefined', 'undefined', 'function', 'undefined',
+    'function', 'function', 'function', 'function', 'function', 'function', 'function', 'function', 'function',
+  ])
+  await assert.rejects(() => invoke(`module.exports.go=()=>require('fs')`), /unsupported module: fs/)
+
+  const seen = []
+  const relay = async (request) => {
+    seen.push(request)
+    return {
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'application/json' },
+      text: '{"ok":true}',
+    }
+  }
+  const result = await invoke(
+    `module.exports.go=async()=>{
+      const axios=require('axios')
+      const r=await axios({url:'https://x.test/a',method:'post',params:{q:'中 文',tags:['a','b'],skip:undefined,empty:null},headers:{'X-Test':'1'},data:{n:1}})
+      return {data:r.data,status:r.status,headers:r.headers,hasConfig:typeof r.config==='object'}
+    }`,
+    'go',
+    [],
+    relay,
+  )
+  assert.deepEqual(seen, [
+    {
+      url: 'https://x.test/a?q=%E4%B8%AD%20%E6%96%87&tags=a&tags=b',
+      method: 'POST',
+      body: '{"n":1}',
+      headers: { 'x-test': '1' },
+      responseType: 'text',
+    },
+  ])
+  assert.deepEqual(result, {
+    data: { ok: true },
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+    hasConfig: true,
+  })
+
+  const binarySeen = []
+  const binaryResult = await invoke(
+    `module.exports.go=async()=>{
+      const axios=require('axios')
+      const text=await axios.get('https://x.test/json',{responseType:'text'})
+      const bin=await axios.get('https://x.test/file',{responseType:'arraybuffer'})
+      let caught=null
+      try{await axios.get('https://x.test/deny')}catch(e){caught=[e.isAxiosError,e.response&&e.response.status,e.response&&e.response.data&&e.response.data.err]}
+      const soft=await axios.get('https://x.test/redirect',{validateStatus:null})
+      return {text:text.data,bin:Array.from(bin.data),caught,soft:[soft.status,soft.headers.location,soft.data]}
+    }`,
+    'go',
+    [],
+    async (request) => {
+      binarySeen.push(request)
+      if (request.url.endsWith('/json')) return { status: 200, headers: { 'content-type': 'application/json' }, text: '{"a":1}' }
+      if (request.url.endsWith('/file')) return { status: 200, headers: { 'content-type': 'application/octet-stream' }, base64: 'AQID' }
+      if (request.url.endsWith('/deny')) return { status: 403, headers: { 'content-type': 'application/json' }, text: '{"err":"no"}' }
+      return { status: 302, headers: { location: 'https://m7.music.126.net/x.mp3', 'content-type': 'text/plain' }, text: 'moved' }
+    },
+  )
+  assert.deepEqual(binaryResult, {
+    text: '{"a":1}',
+    bin: [1, 2, 3],
+    caught: [true, 403, 'no'],
+    soft: [302, 'https://m7.music.126.net/x.mp3', 'moved'],
+  })
+  assert.equal(binarySeen[1].responseType, 'arraybuffer')
+  assert.equal(binarySeen[0].responseType, 'text')
+  assert.equal(binarySeen[0].method, 'GET')
+  assert.equal(binarySeen[0].body, '')
+
+  const fetchSeen = []
+  const fetchResult = await invoke(
+    `module.exports.go=async()=>{
+      const r=await fetch('https://x.test/api',{method:'POST',headers:{'X-Foo':'bar'},body:'hello'})
+      const hdr=r.headers.get('x-out')
+      const t=await r.text()
+      const b=await fetch('https://x.test/a.mp3')
+      const ab=await b.arrayBuffer()
+      const c=await fetch('https://x.test/raw',{headers:{Range:'bytes=0-1'}})
+      return {status:r.status,ok:r.ok,hdr,t,bin:Array.from(new Uint8Array(ab)),rangeLen:(await c.arrayBuffer()).byteLength}
+    }`,
+    'go',
+    [],
+    async (request) => {
+      fetchSeen.push(request)
+      if (request.url.endsWith('/api')) {
+        return { status: 201, statusText: 'Created', headers: { 'x-out': 'yes', 'content-type': 'text/plain' }, text: 'hello back' }
+      }
+      if (request.url.endsWith('.mp3')) return { status: 200, headers: { 'content-type': 'audio/mpeg' }, base64: 'AQID' }
+      return { status: 200, headers: {}, base64: 'BAUG' }
+    },
+  )
+  assert.deepEqual(fetchResult, {
+    status: 201,
+    ok: true,
+    hdr: 'yes',
+    t: 'hello back',
+    bin: [1, 2, 3],
+    rangeLen: 3,
+  })
+  assert.deepEqual(fetchSeen[0], {
+    url: 'https://x.test/api',
+    method: 'POST',
+    body: 'hello',
+    headers: { 'x-foo': 'bar' },
+    responseType: 'text',
+  })
+  assert.deepEqual(fetchSeen[1], {
+    url: 'https://x.test/a.mp3',
+    method: 'GET',
+    body: '',
+    headers: {},
+    responseType: 'arraybuffer',
+  })
+  assert.deepEqual(fetchSeen[2], {
+    url: 'https://x.test/raw',
+    method: 'GET',
+    body: '',
+    headers: { range: 'bytes=0-1' },
+    responseType: 'arraybuffer',
+  })
+})
+
+test('插件能力元数据、错误码与运行限制', async (t) => {
+  const meta = await invoke(
+    `module.exports={
+      name:'测试源',platform:'test',defaultSearchType:'music',
+      supportedSearchType:'["music","album",3]',supportedQualities:['64k',128],
+      search(){return []},getTopLists(){return []},notFn:42
+    }`,
+    '__meta',
+  )
+  assert.deepEqual(meta, {
+    methods: ['search', 'getTopLists'],
+    searchTypes: ['music', 'album'],
+    defaultSearchType: 'music',
+    name: '测试源',
+    platform: 'test',
+    qualities: ['64k'],
+  })
+  assert.deepEqual(
+    await invoke(
+      `module.exports={name:123,platform:null,defaultSearchType:5,supportedSearchType:'oops',supportedQualities:{},run(){}}`,
+      '__meta',
+    ),
+    { methods: ['run'], searchTypes: [], defaultSearchType: '', name: '', platform: '', qualities: [] },
+  )
+  await assert.rejects(
+    () => invoke(`module.exports={name:'空'}`, '__meta'),
+    (e) => e.code === 'unsupported' && e.message === '插件没有导出可用方法',
+  )
+  await assert.rejects(
+    () => invoke(`module.exports=null`, '__meta'),
+    (e) => e.code === 'unsupported' && e.message === '插件没有导出可用方法',
+  )
+  await assert.rejects(
+    () => invoke(`module.exports={search(){return []}}`, 'getMediaSource'),
+    (e) => e.code === 'unsupported' && e.message === '该音源不支持此功能',
+  )
+  await assert.rejects(
+    () => invoke(`module.exports.go=async()=>{throw Object.assign(Error('需要登录'),{code:'auth'})}`),
+    (e) => e.code === 'auth' && e.message === '需要登录',
+  )
+  await assert.rejects(() => invoke(`module.exports.go=()=>{throw 'boom'}`), /boom/)
+  await assert.rejects(
+    () => invoke(`module.exports.go=()=>{const a={};a.self=a;return a}`),
+    /插件返回结果无法序列化/,
+  )
+  assert.equal(await invoke(`module.exports.go=()=>undefined`), null)
+
+  let relayCalls = 0
+  const timeoutRelay = async () => {
+    relayCalls++
+    throw Object.assign(Error('上游请求超时'), { code: 'timeout' })
+  }
+  const caught = await invoke(
+    `module.exports.go=async()=>{try{await require('axios').get('https://x.test/a')}catch(e){return [e.message,e.code]}}`,
+    'go',
+    [],
+    timeoutRelay,
+  )
+  assert.deepEqual(caught, ['上游请求超时', 'timeout'])
+  await assert.rejects(
+    () => invoke(`module.exports.go=()=>require('axios').get('https://x.test/a')`, 'go', [], timeoutRelay),
+    (e) => e.code === 'timeout' && e.message === '上游请求超时',
+  )
+  assert.equal(relayCalls, 2)
+
+  let badUrlCalls = 0
+  await assert.rejects(
+    () =>
+      invoke(`module.exports.go=()=>fetch('https://x.test/'+'a'.repeat(4100))`, 'go', [], async () => {
+        badUrlCalls++
+        return { status: 200 }
+      }),
+    (e) => e.code === 'forbidden' && e.message === '请求地址无效',
+  )
+  assert.equal(badUrlCalls, 0)
+
+  let limitCalls = 0
+  await assert.rejects(
+    () =>
+      invoke(
+        `module.exports.go=async()=>{for(let i=0;i<81;i++)await require('axios').get('https://x.test/'+i);return 'done'}`,
+        'go',
+        [],
+        async () => {
+          limitCalls++
+          return { status: 200, headers: {}, text: 'ok' }
+        },
+      ),
+    (e) => e.code === 'limit' && e.message === '插件请求过多',
+  )
+  assert.equal(limitCalls, 80)
+
+  await assert.rejects(
+    () => invoke(`module.exports.go=()=>{function f(){return f()}return f()}`),
+    /stack/i,
+  )
+  await assert.rejects(
+    () => invoke(`module.exports.go=()=>new Uint8Array(64*1024*1024).length`),
+    /out of memory/i,
+  )
+  assert.equal(await invoke(`module.exports.go=()=>'still works'`), 'still works')
+
+  let clock = 0
+  t.mock.method(Date, 'now', () => {
+    clock += 1000
+    return clock
+  })
+  const started = performance.now()
+  await assert.rejects(
+    () => invoke(`module.exports.go=()=>{while(true){}}`),
+    /interrupt|插件执行失败/i,
+  )
+  assert.ok(performance.now() - started < 5000)
+})
+
+test('真实 CryptoJS、big-integer、qs 与 Web API 在沙箱内可用', async () => {
+  const expectedSha = createHash('sha256').update('hello 世界').digest('hex')
+  const result = await invoke(
+    `module.exports.go=()=>{
+      const C=require('crypto-js')
+      const sha=C.SHA256('hello 世界').toString(C.enc.Hex)
+      const key=C.enc.Utf8.parse('1234567890123456'),iv=C.enc.Utf8.parse('6543210987654321')
+      const cfg={iv:iv,mode:C.mode.CBC,padding:C.pad.Pkcs7}
+      const cipher=C.AES.encrypt('secret 中文',key,cfg).toString()
+      const plain=C.AES.decrypt(cipher,key,cfg).toString(C.enc.Utf8)
+      const pass=C.AES.encrypt('x','pass').toString()
+      const b64=C.enc.Base64.stringify(C.enc.Utf8.parse('中文abc'))
+      const b64Plain=C.enc.Base64.parse(b64).toString(C.enc.Utf8)
+      const big=require('big-integer')
+      const qs=require('qs')
+      const at=atob('5Lit5paH')
+      const enc=new TextEncoder().encode('中文abc😀')
+      const dec=new TextDecoder().decode(enc)
+      const u=new URL('https://x.test/a?x=1#h')
+      const v=new URL('/b?q=1','https://base.test/x/y')
       return {
-        bind(...args){values=args;return this},
-        first(key){const row=db.prepare(sql).get(...values);return key?row?.[key]:row},
-        all(){return {results:db.prepare(sql).all(...values)}},
-        run(){return db.prepare(sql).run(...values)}
+        sha,plain,passOk:pass.length>0,b64,b64Plain,
+        big:big('12345678901234567890').add(1).toString(),
+        qsStr:qs.stringify({a:'x y',list:['1','2'],nested:{k:'v'}}),
+        qsObj:qs.parse('a=1&a=2&b%5B%5D=x&b%5B%5D=y&x=hello+world'),
+        atobCodes:Array.from(at).map(c=>c.charCodeAt(0)),
+        btoa:btoa('abc'),encLen:enc.length,dec,
+        url:[u.href,u.protocol,u.hostname,u.pathname,u.search,u.hash,u.origin,u.searchParams.get('x'),u.searchParams.toString()],
+        rel:[v.href,v.hostname,v.pathname,v.search]
+      }
+    }`,
+    'go',
+    [],
+    async () => ({ status: 200 }),
+    realLibraries,
+  )
+  assert.equal(result.sha, expectedSha)
+  assert.equal(result.plain, 'secret 中文')
+  assert.equal(result.passOk, true)
+  assert.equal(result.b64, '5Lit5paHYWJj')
+  assert.equal(result.b64Plain, '中文abc')
+  assert.equal(result.big, '12345678901234567891')
+  assert.equal(result.qsStr, 'a=x%20y&list%5B0%5D=1&list%5B1%5D=2&nested%5Bk%5D=v')
+  assert.deepEqual(result.qsObj, { a: ['1', '2'], b: ['x', 'y'], x: 'hello world' })
+  assert.deepEqual(result.atobCodes, [228, 184, 173, 230, 150, 135])
+  assert.equal(result.btoa, 'YWJj')
+  assert.equal(result.encLen, 13)
+  assert.equal(result.dec, '中文abc😀')
+  assert.deepEqual(result.url, [
+    'https://x.test/a?x=1#h',
+    'https:',
+    'x.test',
+    '/a',
+    '?x=1',
+    '#h',
+    'https://x.test',
+    '1',
+    'x=1',
+  ])
+  assert.deepEqual(result.rel, ['https://base.test/b?q=1', 'base.test', '/b', '?q=1'])
+})
+
+test('音乐源请求白名单精确限制域名、路径、方法和查询结构', () => {
+  const ok = (url, method = 'GET', body = '') => assert.equal(allowed(new URL(url), method, body), true, `${method} ${url}`)
+  const no = (url, method = 'GET', body = '') => assert.equal(allowed(new URL(url), method, body), false, `${method} ${url}`)
+  const weapi = 'params=' + 'A'.repeat(30) + '&encSecKey=' + 'a'.repeat(256)
+
+  // 通用限制
+  no('https://evil.example.com/x')
+  no('https://www.ximalaya.com:8443/revision/search?core=track&kw=a&page=1')
+  no('https://user@www.ximalaya.com/revision/search?core=track&kw=a&page=1')
+  no('https://user:pass@www.ximalaya.com/revision/search?core=track&kw=a&page=1')
+  no('https://www.ximalaya.com/revision/search?core=track&kw=a&page=1#frag')
+  no('ftp://www.ximalaya.com/revision/search?core=track&kw=a&page=1')
+  no('https://www.ximalaya.com/revision/play/tracks?trackIds=' + '1'.repeat(4100))
+  no('https://www.ximalaya.com/revision/search?core=track&kw=a&page=1', 'GET', 'x')
+  no('https://music.163.com/weapi/search/get', 'POST', '')
+  no('https://www.ximalaya.com/revision/search?core=track&kw=a&page=1', 'PUT')
+  no('https://www.ximalaya.com/revision/search?core=track&kw=a&page=1', 'DELETE')
+  no('https://music.163.com/weapi/search/get', 'POST', 'a'.repeat(16385))
+  no('https://www.ximalaya.com/revision/search?core=track&kw=a&kw=b&page=1')
+  no('https://music.163.com/weapi/search/get', 'POST', weapi + '&extra=1')
+
+  // 喜马拉雅
+  ok('http://mobile.ximalaya.com/mobile/discovery/v2/rankingList/group?channel=and-a1&device=android&includeActivity=true&includeSpecial=true&scale=2&version=5.4.45')
+  no('https://mobile.ximalaya.com/mobile/discovery/v2/rankingList/group?channel=and-a1&device=android&includeActivity=true&includeSpecial=true&scale=2&version=5.4.45')
+  no('http://mobile.ximalaya.com/mobile/discovery/v2/rankingList/group?device=android&channel=and-a1&includeActivity=true&includeSpecial=true&scale=2&version=5.4.45')
+  no('http://mobile.ximalaya.com/mobile/discovery/v2/rankingList/group?channel=and-a1&device=ios&includeActivity=true&includeSpecial=true&scale=2&version=5.4.45')
+  ok('http://mobwsa.ximalaya.com/mobile/playlist/album/page?albumId=123&pageId=2')
+  no('https://mobwsa.ximalaya.com/mobile/playlist/album/page?albumId=123&pageId=2')
+  no('http://mobwsa.ximalaya.com/mobile/playlist/album/page?albumId=123')
+  ok('https://www.ximalaya.com/revision/search?core=track&kw=三国&page=1')
+  ok('https://www.ximalaya.com/revision/search?core=album&kw=a&page=12')
+  no('https://www.ximalaya.com/revision/search?core=book&kw=a&page=1')
+  no('https://www.ximalaya.com/revision/search?core=track&kw=&page=1')
+  no('https://www.ximalaya.com/revision/search?core=track&kw=' + 'a'.repeat(201) + '&page=1')
+  no('https://www.ximalaya.com/revision/search?core=track&kw=a%0Ab&page=1')
+  no('https://www.ximalaya.com/revision/search?core=track&kw=a&page=abc')
+  no('https://www.ximalaya.com/revision/search?core=track&kw=a&page=1&extra=1')
+  ok('https://www.ximalaya.com/revision/category/queryCategoryPageAlbums?category=youshengshu&subtype=0&state=0_0_ranking:album:abc_1&page=1')
+  no('https://www.ximalaya.com/revision/category/queryCategoryPageAlbums?category=bad&subtype=0&state=0_0_ranking:album:abc_1&page=1')
+  no('https://www.ximalaya.com/revision/category/queryCategoryPageAlbums?category=youshengshu&subtype=1&state=0_0_ranking:album:abc_1&page=1')
+  no('https://www.ximalaya.com/revision/category/queryCategoryPageAlbums?category=youshengshu&subtype=0&state=bad&page=1')
+  ok('https://www.ximalaya.com/revision/play/tracks?trackIds=1,2,3')
+  no('https://www.ximalaya.com/revision/play/tracks?trackIds=1,,2')
+  no('https://www.ximalaya.com/revision/play/tracks?trackIds=' + Array.from({ length: 51 }, (_, i) => i + 1).join(','))
+  no('https://www.ximalaya.com/revision/play/tracks?trackIds=abc')
+  no('https://www.ximalaya.com/revision/other')
+  ok('https://mpay.ximalaya.com/mobile/track/pay/123?device=pc&isBackend=false&_=123')
+  no('http://mpay.ximalaya.com/mobile/track/pay/123?device=pc&isBackend=false&_=123')
+  no('https://mpay.ximalaya.com/mobile/track/pay/123?device=h5&isBackend=false&_=123')
+  no('https://mpay.ximalaya.com/mobile/track/pay/abc?device=pc&isBackend=false&_=123')
+  ok('https://audiopay.cos.tx.xmcdn.com/storages/abc/def.m4a?buy_key=abc123&sign=deadbeef&token=123&timestamp=456&duration=789')
+  ok('http://aod.cos.tx.xmcdn.com/download/1.0.0/storages/a/b.mp3')
+  ok('https://audiofreepay.ali.xmcdn.com/storages/a/b.m4a')
+  no('https://audiopay.cos.tx.xmcdn.com/storages/abc/def.m4a?buy_key=abc123&sign=deadbeef&token=123&timestamp=456')
+  no('https://audiopay.cos.tx.xmcdn.com/storages/abc/def.m4a?buy_key=abc123&sign=deadbeef&token=123&timestamp=456&duration=789&extra=1')
+  no('https://audiopay.cos.tx.xmcdn.com/storages/abc/def.m4a?buy_key=abc-123&sign=deadbeef&token=123&timestamp=456&duration=789')
+  no('https://audiopay.cos.tx.xmcdn.com/storages/abc/def.m4a?buy_key=abc&sign=xyz&token=123&timestamp=456&duration=789')
+  no('https://audiopay.cos.tx.xmcdn.com/other/abc.m4a')
+  no('https://sub.audiopay.cos.tx.xmcdn.com/storages/abc/def.m4a')
+  no('https://audiopay.cos.tx.xmcdn.com/storages/abc/def.m4a', 'POST', '{}')
+  no('https://aod.cos.tx.xmcdn.com/storages/a.mp3', 'POST', '{}')
+
+  // 番茄畅听
+  ok('https://www.novelfm.com/')
+  no('https://www.novelfm.com/x')
+  no('https://www.novelfm.com/?a=1')
+  no('http://www.novelfm.com/')
+  ok('https://m.novelfm.com/music/12345')
+  no('https://m.novelfm.com/music/abc')
+  no('https://m.novelfm.com/music/123?x=1')
+  ok('https://api.novelfm.com/novelfm/bookmall/tab_v2/v1/?aid=3040&update_version_code=123&tab_type=5')
+  no('https://api.novelfm.com/novelfm/bookmall/tab_v2/v1/?aid=1&update_version_code=123&tab_type=5')
+  no('https://api.novelfm.com/novelfm/bookmall/tab_v2/v1/?aid=3040&update_version_code=x&tab_type=5')
+  no('https://api.novelfm.com/novelfm/bookmall/tab_v2/v1/?aid=3040&update_version_code=123&tab_type=0')
+  no('https://api.novelfm.com/novelfm/bookmall/tab_v2/v1/?aid=3040&update_version_code=123&tab_type=51')
+  no('https://api.novelfm.com/novelfm/bookmall/tab_v2/v1/?aid=3040&update_version_code=123&tab_type=5&extra=1')
+  for (const host of ['api5-sinfonlinea.novelfm.com', 'api5-sinfonlineb.novelfm.com']) {
+    ok(`https://${host}/novelfm/bookapi/detail/v1/?book_id=123&aid=3040&device_id=abc`)
+    no(`https://${host}/novelfm/bookapi/detail/v1/?book_id=abc&aid=3040&device_id=abc`)
+    ok(`https://${host}/novelfm/bookapi/detail/v1/?book_id=123&device_id=abc`)
+    no(`https://${host}/novelfm/bookapi/detail/v1/?book_id=123&device_id=abc&extra=1`)
+    no(`https://${host}/novelfm/bookapi/detail/v1/?book_id=123`)
+    no(`https://${host}/novelfm/bookapi/detail/v1/?book_id=123&aid=1&device_id=abc`)
+    no(`https://${host}/novelfm/bookapi/detail/v1/?book_id=123&aid=1&device_id=abc`)
+    ok(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'POST', '{"query":"平凡","limit":20,"offset":0,"search_entrance":"music","tab_type":2}')
+    no(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'POST', '{"query":"平凡","limit":0}')
+    no(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'POST', '{"query":"平凡","limit":101}')
+    no(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'POST', '{"query":"平凡","offset":-1}')
+    no(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'POST', '{"query":"' + 'a'.repeat(201) + '"}')
+    no(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'POST', '{"query":"x","extra":1}')
+    no(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'POST', '{"query":"x","search_id":"' + 'a'.repeat(2001) + '"}')
+    no(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'POST', '[]')
+    no(`https://${host}/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc`, 'GET')
+    ok(`https://${host}/novelfm/playerapi/video_model/mget/v1/?aid=3040&device_id=abc`, 'POST', '{"book_id":"123","item_ids":["1","2"],"source":"x","audio_type":1,"bgm_used":false}')
+    no(`https://${host}/novelfm/playerapi/video_model/mget/v1/?aid=3040&device_id=abc`, 'POST', '{"book_id":"abc","item_ids":["1"]}')
+    no(`https://${host}/novelfm/playerapi/video_model/mget/v1/?aid=3040&device_id=abc`, 'POST', '{"book_id":"123","item_ids":[]}')
+    no(`https://${host}/novelfm/playerapi/video_model/mget/v1/?aid=3040&device_id=abc`, 'POST', '{"book_id":"123","item_ids":["1"],"extra":1}')
+  }
+  ok('https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/directory/all_items/v?book_id=123&aid=3040&device_id=abc')
+  no('https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/directory/all_items/v?book_id=123')
+  no('https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/directory/all_items/v?book_id=123&device_id=abc&extra=1')
+  no('https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/directory/all_items/v?book_id=abc&aid=3040&device_id=abc')
+  ok('https://v5-novelfm.novelfmvod.com/path/to/file.m4a?a=x&ch=abc&mime_type=audio%2Fmp4')
+  ok('https://v5-abc-novelfm.novelfmvod.com/file.mp3')
+  ok('http://v5-novelfm.novelfmvod.com/file.mp3')
+  no('https://v5-novelfm.novelfmvod.com/path/to/file.m4a?extra=1')
+  no('https://v5-novelfm.novelfmvod.com/path/to/file.m4a?a=' + 'a'.repeat(1001))
+  no('https://v5-novelfm.novelfmvod.com/path/to/file.m4a?a=%E4%B8%AD')
+  no('https://v5-novelfm.novelfmvod.com/path/a..b/file.m4a')
+  no('https://v5-novelfm.novelfmvod.com/path/to/file.m4a', 'POST', '{}')
+  no('https://v5.novelfmvod.com/file.mp3')
+  no('https://v5-novelfm.novelfmvod.com.evil.example/file.mp3')
+
+  // 荔枝 FM
+  ok('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=故事&page=1&receiptData=abc')
+  no('http://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=故事&page=1&receiptData=abc')
+  no('https://m.lizhi.fm/vodapi/search/voice?deviceId=abcdefgh&keywords=故事&page=1&receiptData=abc')
+  no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcd&keywords=故事&page=1&receiptData=abc')
+  no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=故事&page=0&receiptData=abc')
+  no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=故事&page=101&receiptData=abc')
+  no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=&page=1&receiptData=abc')
+  no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=故事&page=1')
+  no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=故事&page=1&receiptData=abc&extra=1')
+  ok('https://m.lizhi.fm/vodapi/voice/info/12345')
+  no('https://m.lizhi.fm/vodapi/voice/info/abc')
+  no('https://m.lizhi.fm/vodapi/voice/info/12345?x=1')
+  ok('https://m.lizhi.fm/vodapi/user/123?pageNo=1&pageSize=20')
+  no('https://m.lizhi.fm/vodapi/user/123?pageNo=1')
+  no('https://m.lizhi.fm/vodapi/user/abc?pageNo=1&pageSize=20')
+  no('https://m.lizhi.fm/vodapi/other')
+  ok('https://cdn5.lizhi.fm/audio/2024/01/02/123456_hd.mp3')
+  ok('http://cdn5.lizhi.fm/audio/2024/01/02/123456_sd.m4a')
+  no('https://cdn5.lizhi.fm/audio/2024/01/02/123456_hd.mp3?x=1')
+  no('https://cdn5.lizhi.fm/audio/2024/01/02/123456_hd.m4a')
+  no('https://cdn5.lizhi.fm/audio/2024/1/2/123456_hd.mp3')
+  no('https://cdn5.lizhi.fm/other/123456_hd.mp3')
+
+  // 猫耳 FM
+  ok('https://www.missevan.com/sound/getsearch?s=猫耳&p=1&type=3&page_size=20')
+  no('https://www.missevan.com/sound/getsearch?s=猫耳&p=1&type=2&page_size=20')
+  no('https://www.missevan.com/sound/getsearch?s=猫耳&p=1&type=3')
+  no('https://www.missevan.com/sound/getsearch?s=&p=1&type=3&page_size=20')
+  no('http://www.missevan.com/sound/getsearch?s=猫耳&p=1&type=3&page_size=20')
+  ok('https://www.missevan.com/sound/m/123')
+  no('https://www.missevan.com/sound/m/abc')
+  no('https://www.missevan.com/sound/m/123?x=1')
+  ok('https://www.missevan.com/sound/getsound?soundid=123')
+  no('https://www.missevan.com/sound/getsound?soundid=abc')
+  ok('https://www.missevan.com/dramaapi/getdrama?drama_id=123')
+  no('https://www.missevan.com/dramaapi/getdrama?drama_id=abc')
+  ok('https://www.missevan.com/x/sound/hls.m3u8?sound_id=1&quality_id=64&expire_time=123&token=abcdef12')
+  no('https://www.missevan.com/x/sound/hls.m3u8?sound_id=1&quality_id=32&expire_time=123&token=abcdef12')
+  no('https://www.missevan.com/x/sound/hls.m3u8?sound_id=1&quality_id=64&expire_time=123&token=xyz')
+  no('https://www.missevan.com/x/sound/hls.m3u8?sound_id=1&quality_id=64&expire_time=123&token=abcdef12&x=1')
+  ok('https://www.missevan.com/12345/getusersound?page_size=20&p=1')
+  no('https://www.missevan.com/abc/getusersound?page_size=20&p=1')
+  no('https://www.missevan.com/12345/getusersound?page_size=20')
+  ok('https://bvc-drm.bilivideo.com/cer/bilidrm_pub.key')
+  no('http://bvc-drm.bilivideo.com/cer/bilidrm_pub.key')
+  no('https://bvc-drm.bilivideo.com/cer/bilidrm_pub.key?x=1')
+  ok('https://bvc-drm.bilivideo.com/bilidrm', 'POST', '{"spc":"abcd"}')
+  no('https://bvc-drm.bilivideo.com/bilidrm', 'POST', '{"spc":"abc"}')
+  no('https://bvc-drm.bilivideo.com/bilidrm', 'POST', '{"spc":"abcd","x":1}')
+  no('https://bvc-drm.bilivideo.com/bilidrm', 'POST', '{"spc":"a b"}')
+  no('https://bvc-drm.bilivideo.com/bilidrm', 'GET')
+  no('https://bvc-drm.bilivideo.com/bilidrm?x=1', 'POST', '{"spc":"abcd"}')
+  ok('https://sound-ali-cdn-cn.maoercdn.com/path/drm/file-128k.m4s?bvc=1&deadline=2&trid=abc')
+  ok('http://sound-ali-cdn-cn.maoercdn.com/path/file.mp3')
+  no('https://sound-ali-cdn-cn.maoercdn.com/path/file.mp4')
+  no('https://sound-ali-cdn-cn.maoercdn.com/path/file.m4s?extra=1')
+  no('https://sound-ali-cdn-cn.maoercdn.com/path/file.m4s?deadline=' + 'a'.repeat(4097))
+  no('https://sound-ali-cdn-cn.maoercdn.com/path/file.m4s', 'POST', '{}')
+
+  // 网易云电台
+  for (const path of ['/weapi/search/get', '/weapi/dj/program/byradio', '/weapi/djradio/get/byuser']) {
+    ok('https://music.163.com' + path, 'POST', weapi)
+    no('http://music.163.com' + path, 'POST', weapi)
+    no('https://music.163.com' + path + '?x=1', 'POST', weapi)
+    no('https://music.163.com' + path, 'GET')
+  }
+  no('https://music.163.com/weapi/search/get', 'POST', 'params=' + 'A'.repeat(30) + '&encSecKey=' + 'a'.repeat(255))
+  no('https://music.163.com/weapi/search/get', 'POST', 'params=' + 'A'.repeat(30) + '&encSecKey=' + 'A'.repeat(256))
+  no('https://music.163.com/weapi/search/get', 'POST', 'params=short&encSecKey=' + 'a'.repeat(256))
+  no('https://music.163.com/weapi/search/get', 'POST', 'params=' + '!'.repeat(30) + '&encSecKey=' + 'a'.repeat(256))
+  no('https://music.163.com/weapi/other', 'POST', weapi)
+  ok('https://music.163.com/api/song/enhance/player/url?ids=%5B123%5D&br=128000')
+  ok('https://music.163.com/api/song/enhance/player/url?ids=%5B1%2C2%5D&br=999')
+  no('https://music.163.com/api/song/enhance/player/url?ids=%5B%5D&br=128000')
+  no('https://music.163.com/api/song/enhance/player/url?ids=123&br=128000')
+  no('https://music.163.com/api/song/enhance/player/url?ids=%5B123%5D&br=abc')
+  no('https://music.163.com/api/song/enhance/player/url?ids=%5B123%5D&br=128000&extra=1')
+  no('https://music.163.com/api/song/enhance/player/url?ids=%5B123%5D&br=128000', 'POST', '{}')
+  ok('https://music.163.com/api/song/lyric?id=123')
+  ok('https://music.163.com/api/song/lyric?id=123&lv=-1&tv=0')
+  no('https://music.163.com/api/song/lyric?id=123&lv=-2')
+  no('https://music.163.com/api/song/lyric?id=123&extra=1')
+  no('https://music.163.com/api/song/lyric?lv=-1')
+  ok('https://music.163.com/song/media/outer/url?id=123.mp3')
+  no('https://music.163.com/song/media/outer/url?id=123.m4a')
+  no('https://music.163.com/song/media/outer/url?id=abc.mp3')
+  ok('https://m7.music.126.net/20240101/a/b.mp3?vuutv=abc')
+  ok('https://m8.music.126.net/a.m4a')
+  ok('http://m9.music.126.net/a.flac')
+  no('https://m.music.126.net/a.mp3')
+  no('https://m7.music.126.net/a.mp4')
+  no('https://m7.music.126.net/a.mp3?extra=1')
+  no('https://m7.music.126.net/a.mp3?vuutv=' + 'a'.repeat(2001))
+  no('https://m7.music.126.net/a.mp3?vuutv=%E4%B8%AD')
+  no('https://m7.music.126.net/a.mp3', 'POST', '{}')
+})
+
+function makeEnv() {
+  const db = new DatabaseSync(':memory:')
+  db.exec('CREATE TABLE site_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)')
+  db.exec('CREATE TABLE music_source_data(id TEXT PRIMARY KEY,script TEXT,login TEXT)')
+  const DB = {
+    prepare(sql) {
+      let values = []
+      return {
+        bind(...args) {
+          values = args
+          return this
+        },
+        first(key) {
+          const row = db.prepare(sql).get(...values)
+          return key ? row?.[key] : row
+        },
+        all() {
+          return { results: db.prepare(sql).all(...values) }
+        },
+        run() {
+          return db.prepare(sql).run(...values)
+        },
       }
     },
-    batch(stmts){return stmts.map(s=>s.run())}
+    batch(stmts) {
+      return stmts.map((stmt) => stmt.run())
+    },
   }
-  const env={DB,SESSION_SECRET:'local-only-music-test'}
-  const cookie='moehub_session='+await issueSession(env,DB)
-  const send=(path,method,body)=>music.request(path,{method,headers:{cookie,'content-type':'application/json'},body:JSON.stringify(body)},env)
-  const path='/admin/sources/demo'
-  assert.equal((await music.request(path,{method:'PUT'},env)).status,401)
-  const code='module.exports={platform:"demo",search:()=>({data:[]})}'
-  const remote='https://music.example/plugins/demo.js'
-  t.mock.method(globalThis,'fetch',async url=>new Response(url===remote?code:JSON.stringify({plugins:[{file:'demo.js'}]})))
-  const result=await send('/admin/subscription','POST',{url:'https://music.example/plugins/index.json'})
-  const {items}=await result.json()
-  assert.deepEqual(items,[{id:'demo',name:'demo',url:remote}])
-  assert.equal((await send(path,'PUT',items[0])).status,200)
-  const meta=()=>db.prepare("SELECT value FROM site_config WHERE key='music_plugins'").get().value
-  const hash=JSON.parse(meta())[0].hash
-  assert.equal(await (await music.request('/plugin/demo?v='+hash,{},env)).text(),code)
-  assert.equal((await send(path,'PUT',{login:{host:'search.kuwo.cn',cookie:'sid=private',token:''}})).status,200)
-  assert.ok(!meta().includes('sid=private'))
-  assert.equal((await send(path,'PUT',{script:code+';'})).status,200)
-  assert.equal(db.prepare('SELECT login FROM music_source_data').get().login,null)
-  assert.equal((await send(path,'DELETE')).status,200)
-  assert.equal(meta(),'[]')
-  assert.equal((await music.request('/plugin/demo?v='+hash,{},env)).status,404)
+  return { db, env: { DB, SESSION_SECRET: 'local-only-music-test' } }
+}
+
+function setConfig(db, key, value) {
+  db.prepare(
+    'INSERT INTO site_config (key,value,updated_at) VALUES (?,?,0) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+  ).run(key, value)
+}
+
+function configValue(db, key) {
+  return db.prepare('SELECT value FROM site_config WHERE key=?').get(key)?.value
+}
+
+async function adminCookie(env, DB) {
+  return 'moehub_session=' + (await issueSession(env, DB))
+}
+
+test('旧内置音乐源配置自动隐藏，保存时仅保留用户导入源', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  setConfig(
+    db,
+    'music_plugins',
+    JSON.stringify([
+      { id: 'kw', name: '酷我', hash: HASH_A },
+      { id: 'qq', name: 'QQ 音乐', hash: HASH_B, custom: false },
+      {
+        id: 'kept',
+        name: '已导入',
+        hash: HASH_A,
+        custom: true,
+        authHost: 'api.example.com',
+      },
+    ]),
+  )
+  setConfig(db, 'music_sources', 'kw,qq,kept')
+  setConfig(db, 'music_default', 'kw')
+
+  assert.equal((await music.request('/plugin/kw?v=' + HASH_A, {}, env)).status, 404)
+  assert.equal((await music.request('/plugin/qq?v=' + HASH_B, {}, env)).status, 404)
+
+  const script = 'module.exports={platform:"fresh",search(){return {data:[]}}}'
+  const remote = 'https://music.example/plugins/fresh.js'
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    assert.equal(String(input), remote)
+    assert.equal(init.redirect, 'error')
+    assert.ok(init.signal instanceof AbortSignal)
+    return new Response(script)
+  })
+  const cookie = await adminCookie(env, env.DB)
+  const headers = { cookie, 'content-type': 'application/json' }
+  assert.equal((await music.request('/admin/sources/kept', { method: 'PUT' }, env)).status, 401)
+  assert.equal(
+    (
+      await music.request(
+        '/admin/sources/fresh',
+        { method: 'PUT', headers, body: JSON.stringify({ url: remote, name: ' 新源 ' }) },
+        env,
+      )
+    ).status,
+    200,
+  )
+  const plugins = JSON.parse(configValue(db, 'music_plugins'))
+  assert.deepEqual(plugins.map((p) => [p.id, p.name, p.custom]), [
+    ['kept', '已导入', true],
+    ['fresh', '新源', true],
+  ])
+  assert.equal(configValue(db, 'music_sources'), 'kept,fresh')
+  assert.equal(configValue(db, 'music_default'), '')
+  const hash = plugins.find((p) => p.id === 'fresh').hash
+  assert.equal(hash, createHash('sha256').update(script).digest('hex'))
+
+  const served = await music.request('/plugin/fresh?v=' + hash, {}, env)
+  assert.equal(served.status, 200)
+  assert.equal(await served.text(), script)
+  assert.equal(served.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(served.headers.get('cache-control'), 'public,max-age=86400')
+  for (const path of [
+    '/plugin/fresh',
+    '/plugin/fresh?v=' + HASH_A,
+    '/plugin/fresh?v=' + hash.toUpperCase(),
+    '/plugin/FRESH?v=' + hash,
+  ])
+    assert.equal((await music.request(path, {}, env)).status, 404, path)
+
+  const removeLegacy = await music.request(
+    '/admin/sources/kw',
+    { method: 'DELETE', headers },
+    env,
+  )
+  assert.equal(removeLegacy.status, 400)
+  assert.equal((await removeLegacy.json()).error, '音源不存在')
+  assert.equal(JSON.parse(configValue(db, 'music_plugins')).length, 2)
+
+  const unchanged = await music.request(
+    '/admin/sources/fresh',
+    { method: 'PUT', headers, body: JSON.stringify({ script, name: '改名' }) },
+    env,
+  )
+  assert.deepEqual(await unchanged.json(), { ok: true, unchanged: true })
+  assert.equal(JSON.parse(configValue(db, 'music_plugins')).find((p) => p.id === 'fresh').name, '新源')
+})
+
+test('自定义音源默认启用，缺失脚本或全部停用时按状态返回', async () => {
+  const { db, env } = makeEnv()
+  const script = 'module.exports={search(){return {data:[]}}}'
+  setConfig(db, 'music_plugins', JSON.stringify([{ id: 'solo', name: '独立源', hash: HASH_A, custom: true }]))
+  db.prepare('INSERT INTO music_source_data (id,script,login) VALUES (?,?,NULL)').run('solo', script)
+  const res = await music.request('/plugin/solo?v=' + HASH_A, {}, env)
+  assert.equal(res.status, 200)
+  assert.equal(await res.text(), script)
+
+  setConfig(db, 'music_sources', 'kw,qq')
+  assert.equal((await music.request('/plugin/solo?v=' + HASH_A, {}, env)).status, 404)
+  setConfig(db, 'music_sources', '')
+  assert.equal((await music.request('/plugin/solo?v=' + HASH_A, {}, env)).status, 404)
+  db.prepare('DELETE FROM site_config WHERE key=?').run('music_sources')
+  assert.equal((await music.request('/plugin/solo?v=' + HASH_A, {}, env)).status, 200)
+
+  db.prepare('DELETE FROM music_source_data WHERE id=?').run('solo')
+  const syncing = await music.request('/plugin/solo?v=' + HASH_A, {}, env)
+  assert.equal(syncing.status, 503)
+  assert.equal(syncing.headers.get('cache-control'), 'no-store')
+  assert.equal(syncing.headers.get('x-content-type-options'), 'nosniff')
+  assert.deepEqual(await syncing.json(), { error: '音源同步中，请稍后重试' })
+  db.close()
+})
+
+test('音乐源后台校验脚本、登录配置、更新与移除', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  const cookie = await adminCookie(env, env.DB)
+  const headers = { cookie, 'content-type': 'application/json' }
+  const send = (path, method = 'GET', body) =>
+    music.request(
+      path,
+      {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      },
+      env,
+    )
+
+  assert.equal((await music.request('/admin/sources/demo', { method: 'PUT' }, env)).status, 401)
+  for (const id of ['Bad', 'bad id', 'bad.id'])
+    assert.equal((await send('/admin/sources/' + encodeURIComponent(id), 'PUT', { script: 'x' })).status, 400)
+  const badJson = await music.request(
+    '/admin/sources/demo',
+    { method: 'PUT', headers, body: 'not json' },
+    env,
+  )
+  assert.equal(badJson.status, 400)
+  assert.equal((await badJson.json()).error, '参数无效')
+  for (const body of [[], null, 'x', {}, { script: '' }, { name: 'x' }]) {
+    const res = await send('/admin/sources/demo', 'PUT', body)
+    assert.equal(res.status, 400, JSON.stringify(body))
+  }
+  for (const script of [
+    '<html><script>alert(1)</script></html>',
+    'console.log("no exports")',
+    'module.exports={}' + ' '.repeat(350000),
+  ]) {
+    const res = await send('/admin/sources/demo', 'PUT', { script })
+    assert.equal(res.status, 400)
+    assert.equal((await res.json()).error, '请使用不超过 350 KB 的 MusicFree CommonJS 插件')
+  }
+
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = String(input)
+    if (url === 'https://music.example/plugins/demo.js') return new Response('module.exports={search(){return []}}')
+    if (url === 'https://music.example/plugins/index.json')
+      return Response.json({
+        plugins: [
+          { file: 'demo.js', name: 'Demo' },
+          { url: 'https://cdn.example/other.js', platform: 'Other' },
+          { url: 'http://insecure.example/x.js' },
+        ],
+      })
+    if (url === 'https://music.example/plugins/list.json')
+      return Response.json([{ url: 'sub/path/Sub.js', platform: 'Sub' }, 'ignored'])
+    return new Response('missing', { status: 404 })
+  })
+  const sub = await send('/admin/subscription', 'POST', {
+    url: 'https://music.example/plugins/index.json',
+  })
+  assert.equal(sub.status, 200)
+  assert.deepEqual((await sub.json()).items, [
+    { id: 'demo', name: 'Demo', url: 'https://music.example/plugins/demo.js' },
+    { id: 'other', name: 'Other', url: 'https://cdn.example/other.js' },
+  ])
+  const listSub = await send('/admin/subscription', 'POST', {
+    url: 'https://music.example/plugins/list.json',
+  })
+  assert.deepEqual((await listSub.json()).items, [
+    { id: 'sub', name: 'Sub', url: 'https://music.example/plugins/sub/path/Sub.js' },
+    { id: 'ignored', name: 'ignored', url: 'https://music.example/plugins/ignored' },
+  ])
+  for (const url of [
+    'http://music.example/plugins/index.json',
+    'https://127.0.0.1/plugins/index.json',
+    'https://music.example:8443/plugins/index.json',
+    'https://music.example/plugins/missing.json',
+  ]) {
+    const res = await send('/admin/subscription', 'POST', { url })
+    assert.equal(res.status, 400, url)
+  }
+
+  const scriptV1 = 'module.exports={platform:"demo",search(){return {data:[]}}}'
+  const put = await send('/admin/sources/demo', 'PUT', { script: scriptV1, name: ' 演示源 ' })
+  assert.equal(put.status, 200)
+  assert.deepEqual(await put.json(), { ok: true })
+  let plugins = JSON.parse(configValue(db, 'music_plugins'))
+  assert.deepEqual(
+    plugins.map((p) => [p.id, p.name, p.custom, p.authHost]),
+    [['demo', '演示源', true, undefined]],
+  )
+  const hashV1 = plugins[0].hash
+  assert.equal(hashV1, createHash('sha256').update(scriptV1).digest('hex'))
+  assert.equal(configValue(db, 'music_sources'), 'demo')
+  assert.equal(configValue(db, 'music_default'), '')
+  assert.equal(
+    await (await music.request('/plugin/demo?v=' + hashV1, {}, env)).text(),
+    scriptV1,
+  )
+
+  const invalidLogin = [
+    'x',
+    [],
+    {},
+    { host: 'api.example.com' },
+    { host: 'api.example.com', cookie: '', token: '' },
+    { host: 'https://api.example.com', cookie: 'sid=x' },
+    { host: 'api.example.com/v1', cookie: 'sid=x' },
+    { host: 'api.example.com:8443', cookie: 'sid=x' },
+    { host: 'api.example.com?x=1', cookie: 'sid=x' },
+    { host: 'api.example.com/', cookie: 'sid=x' },
+    { host: '127.0.0.1', cookie: 'sid=x' },
+    { host: 'localhost', cookie: 'sid=x' },
+    { host: 'api.example.com', cookie: 123 },
+    { host: 'api.example.com', cookie: 'a'.repeat(4097) },
+    { host: 'api.example.com', cookie: 'sid=中' },
+    { host: 'api.example.com', cookie: 'a\nb' },
+    { host: 'api.example.com', token: 'a\nb' },
+    { host: 'api.example.com', token: 'a'.repeat(4097) },
+  ]
+  for (const login of invalidLogin) {
+    const res = await send('/admin/sources/demo', 'PUT', { login })
+    assert.equal(res.status, 400, JSON.stringify(login))
+    assert.equal((await res.json()).error, '请填写完整接口域名与有效 Cookie 或令牌')
+  }
+
+  const loginPut = await send('/admin/sources/demo', 'PUT', {
+    login: { host: 'API.Example.com', cookie: 'sid=private', token: '' },
+  })
+  assert.equal(loginPut.status, 200)
+  assert.equal(configValue(db, 'music_plugins').includes('sid=private'), false)
+  plugins = JSON.parse(configValue(db, 'music_plugins'))
+  assert.equal(plugins[0].authHost, 'api.example.com')
+  assert.deepEqual(JSON.parse(db.prepare('SELECT login FROM music_source_data WHERE id=?').get('demo').login), {
+    host: 'api.example.com',
+    cookie: 'sid=private',
+    token: '',
+    hash: hashV1,
+  })
+
+  const tokenPut = await send('/admin/sources/demo', 'PUT', {
+    login: { host: 'api.example.com', cookie: '', token: 'tok123' },
+  })
+  assert.equal(tokenPut.status, 200)
+  assert.deepEqual(JSON.parse(db.prepare('SELECT login FROM music_source_data WHERE id=?').get('demo').login), {
+    host: 'api.example.com',
+    cookie: '',
+    token: 'tok123',
+    hash: hashV1,
+  })
+
+  const scriptV2 = scriptV1 + '\n// v2'
+  const update = await send('/admin/sources/demo', 'PUT', { script: scriptV2, name: '演示源' })
+  assert.equal(update.status, 200)
+  plugins = JSON.parse(configValue(db, 'music_plugins'))
+  const hashV2 = plugins[0].hash
+  assert.notEqual(hashV2, hashV1)
+  assert.equal('authHost' in plugins[0], false)
+  assert.equal(db.prepare('SELECT login FROM music_source_data WHERE id=?').get('demo').login, null)
+  assert.equal((await music.request('/plugin/demo?v=' + hashV1, {}, env)).status, 404)
+  assert.equal(await (await music.request('/plugin/demo?v=' + hashV2, {}, env)).text(), scriptV2)
+
+  await send('/admin/sources/demo', 'PUT', { login: { host: 'api.example.com', cookie: 'sid=x', token: '' } })
+  const cleared = await send('/admin/sources/demo', 'PUT', { login: null })
+  assert.equal(cleared.status, 200)
+  assert.equal(db.prepare('SELECT login FROM music_source_data WHERE id=?').get('demo').login, null)
+  assert.equal('authHost' in JSON.parse(configValue(db, 'music_plugins'))[0], false)
+
+  const removed = await send('/admin/sources/demo', 'DELETE')
+  assert.equal(removed.status, 200)
+  assert.equal(configValue(db, 'music_plugins'), '[]')
+  assert.equal(configValue(db, 'music_sources'), '')
+  assert.equal(db.prepare('SELECT * FROM music_source_data WHERE id=?').get('demo'), undefined)
+  assert.equal((await music.request('/plugin/demo?v=' + hashV2, {}, env)).status, 404)
+  assert.equal((await send('/admin/sources/demo', 'DELETE')).status, 400)
+})
+
+function requestJson(body, extraHeaders = {}) {
+  return {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...extraHeaders },
+    body: JSON.stringify(body),
+  }
+}
+
+const SEARCH_URL = 'https://www.ximalaya.com/revision/search?core=track&kw=abc&page=1'
+
+test('音乐请求接口校验来源、参数、白名单，并只转发安全请求头', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  const base = { url: SEARCH_URL, method: 'GET', body: '', headers: {} }
+
+  assert.equal(
+    (await music.request('/request', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{}' }, env)).status,
+    403,
+  )
+  assert.equal(
+    (await music.request('/request', requestJson(base, { origin: 'https://evil.example' }), env)).status,
+    403,
+  )
+  assert.equal(
+    (await music.request('/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(24577) }, env)).status,
+    400,
+  )
+  for (const raw of ['{', 'null', '[]', '123'])
+    assert.equal(
+      (await music.request('/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: raw }, env)).status,
+      400,
+    )
+  const invalidBodies = [
+    {},
+    { ...base, url: 1 },
+    { ...base, method: 1 },
+    { ...base, method: 'PUT' },
+    { ...base, method: 'DELETE' },
+    { ...base, body: 123 },
+    { ...base, body: 'a'.repeat(16385) },
+    { ...base, responseType: 'blob' },
+    { ...base, responseType: 123 },
+    { ...base, headers: [] },
+    { ...base, headers: 'x' },
+    { ...base, headers: null },
+    { ...base, headers: Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['x' + i, '1'])) },
+    { ...base, url: 'not a url' },
+  ]
+  for (const body of invalidBodies) {
+    const res = await music.request('/request', requestJson(body), env)
+    assert.equal(res.status, 400, JSON.stringify(body).slice(0, 120))
+    assert.equal((await res.json()).code, 'bad_request')
+  }
+  const blocked = await music.request('/request', requestJson({ ...base, url: 'https://evil.example/x' }), env)
+  assert.equal(blocked.status, 403)
+  assert.deepEqual(await blocked.json(), { error: '该请求不在音乐源白名单内', code: 'forbidden' })
+  assert.equal(blocked.headers.get('cache-control'), 'no-store')
+  assert.equal(blocked.headers.get('x-content-type-options'), 'nosniff')
+
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    calls.push({ input, init })
+    return new Response('{"secret":true}', {
+      status: 200,
+      statusText: 'OK',
+      headers: {
+        'content-type': 'application/json',
+        'x-secret': 'hide',
+        'set-cookie': 'bad=1',
+        etag: 'abc',
+      },
+    })
+  })
+  const res = await music.request(
+    '/request',
+    requestJson(
+      {
+        ...base,
+        headers: {
+          'User-Agent': 'CustomUA',
+          Accept: 'application/json',
+          'Accept-Language': 'zh-CN',
+          Range: 'bytes=0-1023',
+          Referer: 'https://evil.example/',
+          Cookie: 'sid=bad',
+          Authorization: 'Bearer bad',
+          'X-Forwarded-For': '1.2.3.4',
+          'X-Argus': 'ignored',
+          'X-Custom': 'ignored',
+        },
+      },
+      { origin: 'http://localhost' },
+    ),
+    env,
+  )
+  assert.equal(res.status, 200)
+  assert.equal(calls.length, 1)
+  const sent = calls[0]
+  assert.equal(String(sent.input), SEARCH_URL)
+  assert.equal(sent.init.method, 'GET')
+  assert.equal(sent.init.body, undefined)
+  assert.equal(sent.init.redirect, 'manual')
+  assert.ok(sent.init.signal instanceof AbortSignal)
+  assert.equal(sent.init.headers.get('user-agent'), 'CustomUA')
+  assert.equal(sent.init.headers.get('accept'), 'application/json')
+  assert.equal(sent.init.headers.get('accept-language'), 'zh-CN')
+  assert.equal(sent.init.headers.get('range'), 'bytes=0-1023')
+  assert.equal(sent.init.headers.get('referer'), 'https://www.ximalaya.com/')
+  for (const name of ['cookie', 'authorization', 'x-forwarded-for', 'x-argus', 'x-custom'])
+    assert.equal(sent.init.headers.get(name), null, name)
+  const payload = await res.json()
+  assert.deepEqual(payload, {
+    status: 200,
+    statusText: 'OK',
+    headers: {
+      'content-type': 'application/json',
+      etag: 'abc',
+    },
+    text: '{"secret":true}',
+  })
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+
+  calls.length = 0
+  await music.request(
+    '/request',
+    requestJson({
+      ...base,
+      headers: { Range: 'bytes=0-', 'User-Agent': 'bad\nua', Accept: '中' },
+    }),
+    env,
+  )
+  assert.equal(calls[0].init.headers.get('range'), null)
+  assert.equal(calls[0].init.headers.get('user-agent'), 'Mozilla/5.0')
+  assert.equal(calls[0].init.headers.get('accept'), null)
+
+  const refererCases = [
+    [
+      'https://m.lizhi.fm/vodapi/voice/info/123',
+      'https://m.lizhi.fm/',
+      null,
+    ],
+    [
+      'https://www.missevan.com/sound/getsound?soundid=1',
+      'https://www.missevan.com/',
+      null,
+    ],
+    [
+      'https://bvc-drm.bilivideo.com/cer/bilidrm_pub.key',
+      'https://www.missevan.com/',
+      null,
+    ],
+    [
+      'https://music.163.com/api/song/lyric?id=1',
+      'https://music.163.com/',
+      'https://music.163.com',
+    ],
+    [
+      'https://m7.music.126.net/a.mp3',
+      'https://music.163.com/',
+      null,
+    ],
+    [
+      'https://api.novelfm.com/novelfm/bookmall/tab_v2/v1/?aid=3040&update_version_code=1&tab_type=2',
+      'https://www.novelfm.com/',
+      null,
+    ],
+  ]
+  for (const [url, referer, origin] of refererCases) {
+    calls.length = 0
+    const r = await music.request('/request', requestJson({ ...base, url }), env)
+    assert.equal(r.status, 200, url)
+    assert.equal(calls[0].init.headers.get('referer'), referer, url)
+    assert.equal(calls[0].init.headers.get('origin'), origin, url)
+  }
+
+  calls.length = 0
+  const fqRes = await music.request(
+    '/request',
+    requestJson({
+      ...base,
+      url: 'https://api.novelfm.com/novelfm/bookmall/tab_v2/v1/?aid=3040&update_version_code=1&tab_type=2',
+      headers: {
+        'X-Argus': 'arg',
+        'X-Ladon': 'lad',
+        'X-Khronos': '123',
+        'X-Ss-Req-Ticket': '456',
+        'X-Ss-Stub': 'stub',
+      },
+    }),
+    env,
+  )
+  assert.equal(fqRes.status, 200)
+  for (const [name, value] of [
+    ['x-argus', 'arg'],
+    ['x-ladon', 'lad'],
+    ['x-khronos', '123'],
+    ['x-ss-req-ticket', '456'],
+    ['x-ss-stub', 'stub'],
+  ])
+    assert.equal(calls[0].init.headers.get(name), value)
+
+  calls.length = 0
+  const neteaseBody = 'params=' + 'A'.repeat(30) + '&encSecKey=' + 'b'.repeat(256)
+  const netease = await music.request(
+    '/request',
+    requestJson({
+      url: 'https://music.163.com/weapi/search/get',
+      method: 'POST',
+      body: neteaseBody,
+      headers: {},
+    }),
+    env,
+  )
+  assert.equal(netease.status, 200)
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.body, neteaseBody)
+  assert.equal(calls[0].init.headers.get('content-type'), 'application/x-www-form-urlencoded')
+  assert.equal(calls[0].init.headers.get('origin'), 'https://music.163.com')
+
+  calls.length = 0
+  const fqPost = await music.request(
+    '/request',
+    requestJson({
+      url: 'https://api5-sinfonlinea.novelfm.com/novelfm/bookmall/search/page/v1/?aid=3040&device_id=abc',
+      method: 'POST',
+      body: '{"query":"x"}',
+      headers: { 'X-Argus': 'arg' },
+    }),
+    env,
+  )
+  assert.equal(fqPost.status, 200)
+  assert.equal(calls[0].init.body, '{"query":"x"}')
+  assert.equal(calls[0].init.headers.get('content-type'), 'application/json')
+  assert.equal(calls[0].init.headers.get('x-argus'), 'arg')
+  assert.equal(calls[0].init.headers.get('referer'), 'https://www.novelfm.com/')
+})
+
+test('音乐请求接口限制响应大小、处理超时与二进制截断', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  let mode = 'timeout'
+  let lastInit = null
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    lastInit = init
+    if (mode === 'timeout') throw Object.assign(Error('aborted'), { name: 'TimeoutError' })
+    if (mode === 'abort') throw Object.assign(Error('aborted'), { name: 'AbortError' })
+    if (mode === 'network') throw Error('connect ECONNREFUSED')
+    if (mode === 'large') return new Response('a'.repeat(1200001))
+    if (mode === 'binary')
+      return new Response(Uint8Array.from([1, 2, 3, 4]), {
+        status: 206,
+        statusText: 'Partial Content',
+        headers: { 'content-type': 'audio/mpeg', 'x-secret': 'no' },
+      })
+    if (mode === 'truncate') return new Response(new Uint8Array(140000))
+    return new Response('ok')
+  })
+  const body = {
+    url: SEARCH_URL,
+    method: 'GET',
+    body: '',
+    headers: {},
+  }
+  const timeout = await music.request('/request', requestJson(body), env)
+  assert.equal(timeout.status, 502)
+  assert.equal(timeout.headers.get('x-music-status'), 'timeout')
+  assert.deepEqual(await timeout.json(), { error: '上游请求超时', code: 'timeout' })
+
+  mode = 'abort'
+  const abort = await music.request('/request', requestJson(body), env)
+  assert.equal(abort.status, 502)
+  assert.equal(abort.headers.get('x-music-status'), 'timeout')
+
+  mode = 'network'
+  const network = await music.request('/request', requestJson(body), env)
+  assert.equal(network.status, 502)
+  assert.equal(network.headers.get('x-music-status'), 'network')
+  assert.deepEqual(await network.json(), { error: '上游请求失败', code: 'network' })
+
+  mode = 'large'
+  const large = await music.request('/request', requestJson(body), env)
+  assert.equal(large.status, 502)
+  assert.equal(large.headers.get('x-music-status'), 'too_large')
+  assert.deepEqual(await large.json(), { error: '上游响应过大', code: 'too_large' })
+
+  mode = 'binary'
+  const binary = await music.request(
+    '/request',
+    requestJson({
+      ...body,
+      url: 'https://cdn5.lizhi.fm/audio/2024/01/02/123_hd.mp3',
+      responseType: 'arraybuffer',
+    }),
+    env,
+  )
+  assert.equal(binary.status, 200)
+  const binaryPayload = await binary.json()
+  assert.equal(binaryPayload.status, 206)
+  assert.equal(binaryPayload.statusText, 'Partial Content')
+  assert.deepEqual(binaryPayload.headers, { 'content-type': 'audio/mpeg' })
+  assert.equal(binaryPayload.base64, 'AQIDBA==')
+  assert.equal('text' in binaryPayload, false)
+
+  mode = 'truncate'
+  const truncated = await music.request(
+    '/request',
+    requestJson({
+      ...body,
+      url: 'https://cdn5.lizhi.fm/audio/2024/01/02/123_hd.mp3',
+      responseType: 'arraybuffer',
+    }),
+    env,
+  )
+  assert.equal(truncated.status, 200)
+  const truncatedPayload = await truncated.json()
+  assert.equal(Buffer.from(truncatedPayload.base64, 'base64').length, 131072)
+  assert.ok(lastInit)
+})
+
+test('插件登录凭据只注入匹配的启用音源与其授权域名', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  const cookie = await adminCookie(env, env.DB)
+  const headers = { cookie, 'content-type': 'application/json' }
+  const script = 'module.exports={platform:"login",search(){return {data:[]}}}'
+  const put = await music.request(
+    '/admin/sources/login-src',
+    { method: 'PUT', headers, body: JSON.stringify({ script, name: '登录源' }) },
+    env,
+  )
+  assert.equal(put.status, 200)
+  const hash = JSON.parse(configValue(db, 'music_plugins'))[0].hash
+  const login = await music.request(
+    '/admin/sources/login-src',
+    {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ login: { host: 'www.ximalaya.com', cookie: 'sid=private', token: 'tok123' } }),
+    },
+    env,
+  )
+  assert.equal(login.status, 200)
+
+  let calls = 0
+  let lastHeaders = null
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    calls++
+    lastHeaders = init.headers
+    return Response.json({ ok: true })
+  })
+  const requestBody = {
+    url: SEARCH_URL,
+    method: 'GET',
+    body: '',
+    headers: {},
+    loginId: 'login-src',
+    hash,
+  }
+  const injected = await music.request('/request', requestJson(requestBody), env)
+  assert.equal(injected.status, 200)
+  assert.equal(calls, 1)
+  assert.equal(lastHeaders.get('cookie'), 'sid=private')
+  assert.equal(lastHeaders.get('authorization'), 'Bearer tok123')
+  assert.equal(lastHeaders.get('referer'), 'https://www.ximalaya.com/')
+
+  calls = 0
+  await music.request('/request', requestJson({ ...requestBody, loginId: undefined, hash: undefined }), env)
+  assert.equal(calls, 1)
+  assert.equal(lastHeaders.get('cookie'), null)
+  assert.equal(lastHeaders.get('authorization'), null)
+
+  const tokenLogin = await music.request(
+    '/admin/sources/login-src',
+    {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ login: { host: 'www.ximalaya.com', cookie: '', token: 'Bearer abc' } }),
+    },
+    env,
+  )
+  assert.equal(tokenLogin.status, 200)
+  calls = 0
+  const tokenOnly = await music.request('/request', requestJson(requestBody), env)
+  assert.equal(tokenOnly.status, 200)
+  assert.equal(lastHeaders.get('cookie'), null)
+  assert.equal(lastHeaders.get('authorization'), 'Bearer abc')
+
+  calls = 0
+  const invalidRequests = [
+    { ...requestBody, hash: undefined },
+    { ...requestBody, loginId: undefined },
+    { ...requestBody, loginId: 'LOGIN-SRC' },
+    { ...requestBody, hash: 'abc' },
+    { ...requestBody, hash: '0'.repeat(64) },
+    { ...requestBody, loginId: 'ghost' },
+    {
+      ...requestBody,
+      url: 'http://mobwsa.ximalaya.com/mobile/playlist/album/page?albumId=1&pageId=2',
+    },
+    {
+      ...requestBody,
+      url: 'https://m.lizhi.fm/vodapi/voice/info/123',
+    },
+  ]
+  for (const invalid of invalidRequests) {
+    const res = await music.request('/request', requestJson(invalid), env)
+    assert.equal(res.status, 403, JSON.stringify(invalid))
+    assert.deepEqual(await res.json(), { error: '登录凭据无效', code: 'forbidden' })
+  }
+  assert.equal(calls, 0)
+
+  db.prepare('UPDATE music_source_data SET login=? WHERE id=?').run(
+    JSON.stringify({ host: 'www.ximalaya.com', cookie: 'sid=private', token: '', hash: '0'.repeat(64) }),
+    'login-src',
+  )
+  calls = 0
+  assert.equal((await music.request('/request', requestJson(requestBody), env)).status, 403)
+  assert.equal(calls, 0)
+
+  db.prepare('UPDATE music_source_data SET login=NULL WHERE id=?').run('login-src')
+  assert.equal((await music.request('/request', requestJson(requestBody), env)).status, 403)
+  assert.equal(calls, 0)
+
+  await music.request(
+    '/admin/sources/login-src',
+    {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ login: { host: 'www.ximalaya.com', cookie: 'sid=private', token: '' } }),
+    },
+    env,
+  )
+  setConfig(db, 'music_sources', '')
+  calls = 0
+  assert.equal((await music.request('/request', requestJson(requestBody), env)).status, 403)
+  assert.equal(calls, 0)
 })

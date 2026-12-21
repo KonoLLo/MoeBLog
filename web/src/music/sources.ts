@@ -23,21 +23,19 @@ export function resolveMusicSources(
             .filter(Boolean),
         )
   const enabled = (id: string) => !!cfg && (allowed === null || allowed.has(id))
-  const sources = catalog.filter((p) => p.id !== 'kwting' && enabled(p.id))
-  const listening = catalog.some((p) => p.id === 'kwting') && enabled('kwting')
+  const sources = catalog.filter((p) => enabled(p.id))
   if (!sources.length)
-    return { sources, listening, source: ALL_SOURCES, notice: '', fallback: false }
+    return { sources, source: ALL_SOURCES, notice: '', fallback: false }
   const preferred = sources.find((p) => p.id === cfg?.music_default) ?? sources[0]
   const stored = (saved || '').trim()
-  if (!stored) return { sources, listening, source: preferred.id, notice: '', fallback: false }
+  if (!stored) return { sources, source: preferred.id, notice: '', fallback: false }
   if (stored === ALL_SOURCES)
-    return { sources, listening, source: ALL_SOURCES, notice: '', fallback: false }
+    return { sources, source: ALL_SOURCES, notice: '', fallback: false }
   if (sources.some((p) => p.id === stored))
-    return { sources, listening, source: stored, notice: '', fallback: false }
+    return { sources, source: stored, notice: '', fallback: false }
   const label = catalog.find((p) => p.id === stored)?.name || stored
   return {
     sources,
-    listening,
     source: preferred.id,
     notice: `所选音源「${label}」不可用，已切换到「${preferred.name}」`,
     fallback: true,

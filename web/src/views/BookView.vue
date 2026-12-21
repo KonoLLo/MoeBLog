@@ -491,13 +491,17 @@ async function clearRecent() {
 
 const curSource = computed(() => sources.value[srcIndex.value])
 
-const sourceOptions = computed(() => [
-  { value: -1, label: '全部书源' },
-  ...sources.value.map((s, i) => ({
-    value: i,
-    label: s.bookSourceName || s.name || `书源 ${i + 1}`,
-  })),
-])
+const sourceOptions = computed(() =>
+  sources.value.length
+    ? [
+        { value: -1, label: '全部书源' },
+        ...sources.value.map((s, i) => ({
+          value: i,
+          label: s.bookSourceName || s.name || `书源 ${i + 1}`,
+        })),
+      ]
+    : [],
+)
 
 /** 分类跟着下拉框选的源走；选「全部书源」时用第一个配了分类的 */
 let pickSeq = 0
@@ -778,6 +782,10 @@ async function boot() {
     sources.value = list
     const index=list.length?Math.max(0,list.findIndex(s=>String(s.sourceId)===cfg?.book_default)):-1
     if(srcIndex.value!==index){skipPick=true;srcIndex.value=index}
+    if (!list.length) {
+      err.value = '还没有添加小说源。请在后台「小说源」中导入 JSON 书源。'
+      return
+    }
     void pickCatSource()
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return

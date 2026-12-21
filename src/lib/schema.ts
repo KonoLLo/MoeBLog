@@ -120,6 +120,11 @@ const STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_book_sources_enabled ON book_sources(enabled)`,
   `CREATE INDEX IF NOT EXISTS idx_book_sources_auth ON book_sources(auth_error)`,
+  `CREATE TABLE IF NOT EXISTS music_source_data (
+    id TEXT PRIMARY KEY,
+    script TEXT,
+    login TEXT
+  )`,
 
   /* ---------- AI 额度 ---------- */
   `CREATE TABLE IF NOT EXISTS ai_usage (

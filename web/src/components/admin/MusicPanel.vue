@@ -36,8 +36,8 @@ const playMode = ref('list')
 const volume = ref('0.7')
 const musicApi = ref('')
 const tracks = ref('')
-const catalog=ref(musicCatalog())
-const sources=ref(catalog.value.map(p=>p.id))
+const catalog=ref<Plugin[]>([])
+const sources=ref<string[]>([])
 const preferred=ref('')
 function move(index:number,step:number){
   const rows=catalog.value
@@ -97,6 +97,7 @@ async function sync(){
   const existing=new Set(catalog.value.map(p=>p.id))
   catalog.value=musicCatalog(cfg.music_plugins,catalog.value.map(p=>p.id).join(','))
   sources.value=catalog.value.filter(p=>existing.has(p.id)?sources.value.includes(p.id):true).map(p=>p.id)
+  if (!sources.value.includes(preferred.value)) preferred.value=''
 }
 async function importSelected(){
   const list=entries.value.filter(x=>x.selected)
@@ -121,7 +122,7 @@ async function importSelected(){
   }finally{busy.value=false}
 }
 async function manage(p:Plugin,action:'remove'|'save'|'clear'){
-  if(action==='remove'&&!window.confirm('移除 '+p.name+' 的导入版本？同名内置源将恢复。'))return
+  if(action==='remove'&&!window.confirm('移除 '+p.name+' 的导入音源？'))return
   busy.value=true
   try{
     if(action==='remove')await del(base+p.id)
@@ -166,7 +167,10 @@ async function load() {
     tracks.value = cfg.music_tracks || ''
     catalog.value=musicCatalog(cfg.music_plugins,cfg.music_order)
     preferred.value=cfg.music_default||''
-    if (cfg.music_sources !== undefined) sources.value = catalog.value.filter(p=>cfg.music_sources.split(',').includes(p.id)).map(p=>p.id)
+    sources.value = catalog.value
+      .filter(p => cfg.music_sources === undefined || (cfg.music_sources || '').split(',').map(x=>x.trim()).includes(p.id))
+      .map(p => p.id)
+    if (!sources.value.includes(preferred.value)) preferred.value = ''
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -216,7 +220,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">音乐源</h1>
-        <p class="src-lead">管理音乐源与侧栏歌单。音源启用、顺序与登录配置在保存后统一生效。</p>
+        <p class="src-lead">管理导入的 MusicFree 音乐源与侧栏歌单。音源启用、顺序与登录配置在保存后统一生效。</p>
         <div class="src-stats" aria-label="音乐源统计">
           <span class="src-stat"><b>{{ catalog.length }}</b> 个音源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ enabledCount }}</b> 个已启用</span>
@@ -249,7 +253,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <label class="src-inline-pick">默认音源
             <select v-model="preferred" class="inp" aria-label="默认音源">
               <option value="">首个已启用的音乐源</option>
-              <option v-for="p in catalog.filter(x=>x.id!=='kwting'&&sources.includes(x.id))" :key="p.id" :value="p.id">{{p.name}}</option>
+              <option v-for="p in catalog.filter(x=>sources.includes(x.id))" :key="p.id" :value="p.id">{{p.name}}</option>
             </select>
           </label>
         </div>
@@ -259,7 +263,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <tr>
                 <th>启用</th>
                 <th>音源</th>
-                <th>类型</th>
                 <th>登录</th>
                 <th>操作</th>
               </tr>
@@ -282,9 +285,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     <strong>{{ p.name }}</strong>
                     <span class="src-sub src-mono">{{ p.id }}</span>
                   </span>
-                </td>
-                <td>
-                  <span class="src-pill" :class="p.custom ? 'info' : ''">{{ p.custom ? '导入' : '内置' }}</span>
                 </td>
                 <td>
                   <span v-if="p.authHost" class="src-pill ok dot">已配登录</span>
@@ -313,17 +313,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                       <ChevronDown class="size-3.5" />
                     </button>
                     <button type="button" class="src-btn accent" @click="openLogin(p)">登录配置</button>
-                    <button v-if="p.custom" type="button" class="src-btn danger" :disabled="busy" @click="manage(p, 'remove')">
+                    <button type="button" class="src-btn danger" :disabled="busy" @click="manage(p, 'remove')">
                       移除
                     </button>
                   </div>
+                </td>
+              </tr>
+              <tr v-if="!catalog.length">
+                <td colspan="4" class="src-empty-cell">
+                  <div class="src-empty">还没有音源，点击右上角「导入音源」添加 MusicFree 插件</div>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
         <p class="src-note">
-          听书使用酷我听书。导入仅支持可信的公开 MusicFree 插件，勿上传含密钥的脚本。相同标识会更新插件并清除旧登录配置。
+          导入仅支持可信的公开 MusicFree 插件，勿上传含密钥的脚本。相同标识会更新插件并清除旧登录配置。
         </p>
       </section>
 
@@ -362,7 +367,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <input v-model="volume" class="inp" type="number" min="0" max="1" step="0.1" placeholder="0.7" />
             </label>
             <label class="field">自定义 Meting 接口
-              <input v-model="musicApi" class="inp" placeholder="留空用内置接口，可含 :server :type :id :r 占位符" />
+              <input v-model="musicApi" class="inp" placeholder="留空用默认公共接口，可含 :server :type :id :r 占位符" />
             </label>
             <div class="src-toggle-row">
               <span>自动播放</span>
@@ -420,7 +425,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <pre class="codebox">{{ snippet }}</pre>
           <p class="src-hint src-mt-8">
             请求由访客浏览器直接发出，音频从音乐平台直连，不消耗本站请求额度，本站也不存任何音频文件。
-            内置接口不可用时，在上方「自定义 Meting 接口」换成自己的 Meting 服务地址，或直接在「固定音源列表」里填直链。
+            默认歌单接口不可用时，在上方「自定义 Meting 接口」换成自己的 Meting 服务地址，或直接在「固定音源列表」里填直链。
           </p>
         </div>
       </details>
@@ -431,7 +436,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div class="src-modal-head">
           <div>
             <h2 id="music-login-title">{{ login.name }} · 登录配置</h2>
-            <p>仅向已支持的 HTTPS 接口发送。留空的字段不会发送，保存将替换原凭据。</p>
+            <p>仅向该音源登录域名发送。留空的字段不会发送，保存将替换原凭据。</p>
           </div>
           <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="busy" @click="cancelLogin">
             <X class="size-4" />
@@ -440,7 +445,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <form class="src-modal-form" @submit.prevent="manage(login, 'save')">
           <div class="src-modal-body">
             <label class="field">接口域名
-              <input v-model="host" class="inp" placeholder="接口域名，如 interface3.music.163.com" />
+              <input v-model="host" class="inp" placeholder="接口域名，如 api.example.com" />
             </label>
             <label class="field">Cookie
               <input type="password" autocomplete="new-password" class="inp" v-model="cookie" placeholder="Cookie" />

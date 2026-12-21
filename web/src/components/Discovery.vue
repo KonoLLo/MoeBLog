@@ -23,7 +23,7 @@ const ordered=computed(()=>props.sections.length===2 && props.sections[1].ranked
      <button v-if="canBrowse" @click="emit('browse')">分类</button>
      <button :class="{active:library}" @click="library=true"><Bookmark :size="16"/>我的收藏<span v-if="shelf.length">{{shelf.length}}</span></button>
    </div>
-   <SearchBar v-model="query" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-model="source" :options="options"/></SearchBar>
+   <SearchBar v-model="query" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" v-model="source" :options="options"/></SearchBar>
  </div>
 
  <div v-if="library" class="d-library">

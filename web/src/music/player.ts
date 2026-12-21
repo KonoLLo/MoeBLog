@@ -180,23 +180,40 @@ async function resolveTrack(song: Song, from: number, position = 0) {
   resolving.value = true
   lrc.value = []
   lrcIdx.value = -1
+  const reasons: string[] = []
   for (let i = from; i < (song.entries?.length || 0); i++) {
     const { source, item } = song.entries![i]
     sourceIndex.value = i
     try {
-      const result = await call(source, 'getMediaSource', item, quality.value)
+      let result
+      try {
+        result = await call(source, 'getMediaSource', item, quality.value)
+      } catch (e) {
+        const message = e instanceof Error ? e.message : ''
+        if (/音频档|音质|quality|不支持.*档/i.test(message))
+          result = await call(source, 'getMediaSource', item)
+        else throw e
+      }
       if (seq !== sequence) return
-      const url = mediaUrl(result?.url)
-      if (!url) continue
+      const rawUrl = typeof result?.url === 'string' ? result.url : ''
+      if (result?.cek || result?.kid || /\/drm\/|\.m4s(\?|$)/i.test(rawUrl)) {
+        reasons.push('该音频受 DRM 保护，浏览器无法直接播放')
+        continue
+      }
+      const url = mediaUrl(rawUrl)
+      if (!url) {
+        reasons.push(rawUrl ? '该播放地址不受支持' : '暂时没有可用的播放地址')
+        continue
+      }
       resolving.value = false
       a.src = url
       a.load()
       loadedSong = song
       let start = Number.isFinite(position) ? Math.max(0, position) : 0
-      if (source === 'kwting' && !start) start = readChapterPosition(song)
+      if (!start) start = readChapterPosition(song)
       lastKnownPosition = start
       lastSavedSecond = Math.floor(start)
-      if (source === 'kwting') saveAudiobookProgress(song, start)
+      saveAudiobookProgress(song, start)
       const begin = () => {
         if (seq !== sequence) return
         if (start > 0) {
@@ -213,24 +230,26 @@ async function resolveTrack(song: Song, from: number, position = 0) {
       }
       if (start > 0 && a.readyState < 1) a.addEventListener('loadedmetadata', begin, { once: true })
       else begin()
-      if (source !== 'kwting')
-        void call(source, 'getLyric', item)
-          .then((r) => {
-            if (seq !== sequence || typeof r?.rawLrc !== 'string') return
-            lrcLoadedIdx = cur.value
-            lrc.value = parseLrc(r.rawLrc)
-            markLrc(a.currentTime)
-          })
-          .catch(() => {})
+      void call(source, 'getLyric', item)
+        .then((r) => {
+          if (seq !== sequence || typeof r?.rawLrc !== 'string') return
+          lrcLoadedIdx = cur.value
+          lrc.value = parseLrc(r.rawLrc)
+          markLrc(a.currentTime)
+        })
+        .catch(() => {})
       return
-    } catch {
+    } catch (e) {
       if (seq !== sequence) return
+      const message = e instanceof Error && e.message ? e.message : '暂时无法播放'
+      reasons.push(message)
     }
   }
   ignorePause = false
   loadedSong = undefined
   resolving.value = false
-  errText.value = '暂时没有可用的播放地址，请尝试其他音源'
+  const unique = [...new Set(reasons.filter(Boolean))]
+  errText.value = unique[0] || '暂时没有可用的播放地址，请尝试其他音源'
   toast(errText.value, 'err')
 }
 export function switchSource(i: number) {
@@ -629,6 +648,8 @@ export function onTimeUpdate() {
 // One audio element lives outside route components; never bind its lifetime to the sidebar.
 const player = audio.value
 player.preload = 'metadata'
+/** 部分音频 CDN 做 Referer 防盗链（校验失败回 403 HTML，浏览器会以 ORB 拦截），媒体请求不带 Referer */
+player.referrerPolicy = 'no-referrer'
 player.ontimeupdate = onTimeUpdate
 player.onplaying = onPlaying
 player.onpause = () => {

@@ -1,3 +1,5 @@
+import { isPublicHost } from '../../../src/lib/net'
+
 export type Entry = { source: string; item: Record<string, any> }
 export interface Song {
   name: string
@@ -11,16 +13,17 @@ export interface Song {
 
 export function mediaUrl(value: unknown) {
   if (typeof value !== 'string') return ''
+  const raw = value.trim()
+  if (!raw) return ''
   try {
-    const url = new URL(value.replace(/^http:/, 'https:'))
+    const url = new URL(raw.replace(/^http:/i, 'https:'))
     if (
       url.protocol !== 'https:' ||
       url.username ||
       url.password ||
       url.port ||
-      !/(^|\.)(kuwo\.cn|kugou\.com|kgimg\.com|qq\.com|gtimg\.cn|126\.net|music\.163\.com|migu\.cn|douyinpic\.com|byteimg\.com|douyinvod\.com|music\.tc\.qq\.com|y\.gtimg\.cn|kwcdn\.kuwo\.cn|kugou\.net)$/.test(
-        url.hostname,
-      )
+      url.href.length > 4096 ||
+      !isPublicHost(url.hostname)
     )
       return ''
     return url.href

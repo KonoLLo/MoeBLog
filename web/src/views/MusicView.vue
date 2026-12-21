@@ -5,17 +5,16 @@ import { watch, computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowLeft, Heart, ListPlus, Loader2, Music, Play } from 'lucide-vue-next'
 import { toast } from '@/lib/toast'
 import { loadSiteConfig } from '@/lib/siteConfig'
-import { albumDirectory, type Album } from '@/music/album'
 import AlbumShelf from '@/components/AlbumShelf.vue'
 import BrowseHero from '@/components/BrowseHero.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
-import { createDiscovery } from '@/music/discovery'
+import { createDiscovery, type SourceMeta } from '@/music/discovery'
 import { ALL_SOURCES, MUSIC_SOURCE_KEY, musicSourceOptions, pickMusicSources, resolveMusicSources } from '@/music/sources'
-import { readAlbumProgress, type AudiobookProgress } from '@/music/progress'
+import { readAlbumProgress, rawChapterId } from '@/music/progress'
 import SearchBar from '@/components/SearchBar.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
-import { musicCatalog, listeningCharts } from '../../../src/modules/musicCatalog'
+import { musicCatalog, type Plugin } from '../../../src/modules/musicCatalog'
 import { call } from '@/music/client'
 import { identity, songs, mergeTracks, mediaUrl, type Song } from '@/music/tracks'
 import {
@@ -30,6 +29,43 @@ import {
   fmt,
 } from '@/music/player'
 
+type ErrorCode = '' | 'no_sources' | 'unsupported' | 'failed' | 'empty' | 'boot'
+type SavedBook = {
+  source: string
+  albumId: string
+  title: string
+  artist?: string
+  artwork?: string
+  worksNum?: number
+}
+type DetailSnapshot = {
+  selected: any
+  source: string
+  top: boolean
+  albumMode: 'chapters' | 'albums' | ''
+  albumTiles: any[]
+  albumMore: boolean
+  albumPageNo: number
+  results: Song[]
+  more: boolean
+  page: number
+  rowPage: number
+  albumPage: number
+  fromSaved: boolean
+  error: string
+  errorCode: ErrorCode
+  retryHint: string
+  title: string
+  count: number
+}
+type AlbumOptions = {
+  source?: string
+  top?: boolean
+  fromSaved?: boolean
+  resume?: boolean
+  keepStack?: boolean
+}
+
 const tabs = ['推荐', '榜单', '听书', '收藏']
 const tab = ref('推荐')
 const query = ref('')
@@ -37,6 +73,7 @@ const results = ref<Song[]>([])
 const tiles = ref<any[]>([])
 const pending = ref(0)
 const error = ref('')
+const errorCode = ref<ErrorCode>('')
 const title = ref('')
 const retryHint = ref('')
 const detail = ref(false)
@@ -94,15 +131,18 @@ const rows = computed(() =>
 )
 const likes = computed(() => new Set(favorites.value.map(identity)))
 let seq = 0
-const catalog=ref(musicCatalog())
-const artist = (id: string) => catalog.value.find((p) => p.id === id)?.name
+const catalog = ref<Plugin[]>([])
+const artist = (id: string) => catalog.value.find((p) => p.id === id)?.name || id
 const same = (song: Song) => active.value && current.value && identity(current.value) === identity(song)
 const play = (i: number) => (same(rows.value[i]) ? toggle() : enqueue(rows.value, i))
 const enabled = ref<string[]>([])
 const configured = ref(false)
 const source = ref(ALL_SOURCES)
 const sourceNotice = ref('')
-const sources = computed(() => catalog.value.filter((p) => p.id !== 'kwting' && enabled.value.includes(p.id)))
+const sources = computed(() => {
+  const ids = new Set(enabled.value)
+  return catalog.value.filter((p) => ids.has(p.id))
+})
 const sourceOptions = computed(() => musicSourceOptions(sources.value))
 const chosenSources = computed(() => pickMusicSources(sources.value, source.value))
 const discovery = createDiscovery(call)
@@ -123,398 +163,813 @@ function switchProvider(value: string | number) {
     else void open('推荐')
   }
 }
-const nextSheets=ref<Record<string,number>>({})
-const nextSongs=ref<Record<string,number>>({})
+function isUnsupportedError(e: unknown) {
+  const err = e as { code?: string; message?: string } | null
+  return err?.code === 'unsupported' || /unsupported|不支持/i.test(err?.message || '')
+}
+function tileKey(item: any) {
+  return String(item?.albumId ?? item?.__albumId ?? item?.__bookId ?? item?.id ?? '')
+}
+function albumIdOf(item: any) {
+  if (!item) return ''
+  return String(item.albumId ?? item.__albumId ?? item.__bookId ?? item.id ?? '').trim()
+}
+function entryKeys(song: Song) {
+  return (song.entries || []).map((e) => e.source + ':' + e.item.id)
+}
+function sortSongs(list: Song[]) {
+  const q = title.value
+  return list.sort(
+    (a, b) =>
+      Number(b.name === q) - Number(a.name === q) ||
+      (b.entries?.length || 0) - (a.entries?.length || 0),
+  )
+}
+const nextSheets = ref<Record<string, number>>({})
+const nextSongs = ref<Record<string, number>>({})
+const searchTypeMap = ref<Record<string, string>>({})
+const songSources = ref<{ id: string; type: string }[]>([])
 const expanded = ref('')
 const groups = computed(() => {
   const map = new Map<string, any[]>()
   for (const tile of tiles.value) {
-    const id = tile.provider || 'kwting'
+    const id = tile.provider
     if (!map.has(id)) map.set(id, [])
     map.get(id)!.push(tile)
   }
-  return Array.from(map, ([id, items]) => ({
-    id,
-    items,
-    label:
-      id === 'kwting' ? '听书专辑' : artist(id) + ' · ' + (tab.value === '推荐' ? '推荐歌单' : '热门榜单'),
-  }))
+  return Array.from(map, ([id, items]) => {
+    const top = tab.value === '榜单' || items.some((x) => x._top === true)
+    return {
+      id,
+      items,
+      label:
+        artist(id) +
+        ' · ' +
+        (tab.value === '听书' ? '听书专辑' : top ? '热门榜单' : '推荐歌单'),
+    }
+  })
 })
-const tilePage=ref(1),rowPage=ref(1)
-const inAlbum=computed(()=>detail.value&&tab.value==='听书')
-const rowStart=computed(()=>inAlbum.value?0:(rowPage.value-1)*PAGE_SIZE)
-watch(chosen,()=>rowPage.value=1)
-watch(expanded,()=>tilePage.value=1)
-watch(()=>rows.value.length,n=>{if(!inAlbum.value)rowPage.value=Math.min(rowPage.value,Math.max(1,Math.ceil(n/PAGE_SIZE)))})
-const upstream=ref(0),hasAlbums=ref(false)
+const tilePage = ref(1)
+const rowPage = ref(1)
+const rowStart = computed(() => (rowPage.value - 1) * PAGE_SIZE)
+watch(chosen, () => (rowPage.value = 1))
+watch(expanded, () => (tilePage.value = 1))
+const canLoadSongs = computed(
+  () => tab.value === '搜索' && Object.values(nextSongs.value).some(Boolean),
+)
+const searchBusy = computed(
+  () => pending.value > 0 && (tab.value === '搜索' || (tab.value === '听书' && !!title.value && !detail.value)),
+)
+function noSources() {
+  errorCode.value = 'no_sources'
+  error.value = '暂无可用的音乐源，请在后台「音乐源」中导入并启用'
+}
 function reset() {
-  nextSheets.value={}
-  nextSongs.value={}
-  upstream.value=0
-  hasAlbums.value=false
-  tilePage.value=rowPage.value=1
-  more.value=false
+  nextSheets.value = {}
+  nextSongs.value = {}
+  searchTypeMap.value = {}
+  songSources.value = []
+  tilePage.value = rowPage.value = 1
+  more.value = false
   expanded.value = ''
   seq++
   pending.value = 0
   retryHint.value = error.value = title.value = ''
+  errorCode.value = ''
   detail.value = false
   results.value = []
   tiles.value = []
+  albumTiles.value = []
+  detailCount.value = 0
+  albumMode.value = ''
+  albumSource.value = ''
+  selectedTop.value = false
+  fromSaved.value = false
+  detailStack.value = []
+  page = 0
   return seq
 }
-const chart = ref(listeningCharts[0])
-const charts = new Map<string, { expires: number; items: any[]; page:number; more:boolean }>()
-const browsingCharts = computed(() => tab.value === '听书' && !title.value && !detail.value)
-
-function returnToChart() {
-  query.value = ''
-  void loadChart(chart.value)
+function emptyMessage() {
+  if (tab.value === '听书')
+    return title.value ? '没有搜到相关的有声书，试试其他关键词' : '暂无听书内容，试试搜索书名或切换音源'
+  if (tab.value === '收藏') return '点击歌曲旁的爱心，收藏到本机'
+  if (tab.value === '搜索') return title.value ? '没有搜到，试试其他关键词或切换音源' : '输入关键词搜索歌曲'
+  return '暂无内容，试试搜索歌曲或切换音源'
 }
-async function loadChart(next: (typeof listeningCharts)[number]) {
-  const n = reset()
-  chart.value = next
-  if (!enabled.value.includes('kwting')) {
-    error.value = '听书暂未开放'
-    return
-  }
-  const cached=charts.get(next.id)
-  if(cached && cached.expires>Date.now()){
-    tiles.value=cached.items.slice()
-    upstream.value=cached.page
-    hasAlbums.value=cached.more
-    return
-  }
-  hasAlbums.value=true
-  await showTiles(1,n)
-}
-async function showTiles(target:number,n=seq){
-  if(pending.value)return
-  error.value=''
-  const provider=expanded.value
-  if(provider && nextSheets.value[provider]){
-    pending.value=1
-    try{
-      const current=tiles.value.filter(t=>t.provider===provider)
-      const seen=new Set(current.map(t=>String(t.id)))
-      while(seen.size<target*PAGE_SIZE&&nextSheets.value[provider]){
-        const batch=await discovery.fetchTiles(provider,false,nextSheets.value[provider])
-        if(seq!==n)return
-        const fresh=batch.filter(t=>!seen.has(String(t.id)))
-        nextSheets.value[provider]=fresh.length?discovery.subsequent.get(batch)||0:0
-        fresh.forEach(t=>seen.add(String(t.id)))
-        tiles.value.push(...fresh)
-      }
-      if(seen.size<=(target-1)*PAGE_SIZE)return
-    }catch{if(n===seq)error.value='歌单加载失败，请重试';return}
-    finally{if(n===seq)pending.value=0}
-  }
-  if(tab.value==='听书'){
-    pending.value=1
-    try{
-      const key=(x:any)=>String(x.albumId??x.id)
-      const seen=new Set(tiles.value.map(key))
-      while(n===seq && hasAlbums.value && tiles.value.length<target*PAGE_SIZE){
-        const batch=upstream.value+1
-        const res=title.value
-          ?await call('kwting','search',title.value,batch,'album')
-          :await call('kwting','getRecommendSheetsByTag',chart.value,batch)
-        if(n!==seq)return
-        const before=tiles.value.length
-        for(const x of res.data||[]){
-          if(!x?.title||(x.albumId??x.id)==null||seen.has(key(x)))continue
-          seen.add(key(x))
-          tiles.value.push({...x,albumId:x.albumId??x.id})
-        }
-        upstream.value=batch
-        hasAlbums.value=res.isEnd!==true && tiles.value.length>before && batch<50
-      }
-      if(!tiles.value.length)error.value=title.value?'没有搜到，试试其他关键词':'榜单暂无内容'
-      else if(!title.value)charts.set(chart.value.id,{items:tiles.value.slice(),expires:Date.now()+600000,page:upstream.value,more:hasAlbums.value})
-    }catch{if(n===seq)error.value='听书加载失败，请稍后重试';return}
-    finally{if(n===seq)pending.value=0}
-  }
-  if(n!==seq)return
-  if(tab.value!=='听书'||tiles.value.length>(target-1)*PAGE_SIZE)tilePage.value=target
-  window.scrollTo(0,0)
-}
-function expand(id:string){expanded.value=id;void showTiles(1)}
-const canLoadSongs=computed(()=>tab.value==='搜索' && Object.values(nextSongs.value).some(Boolean))
-async function showRows(target:number){
-  if(pending.value)return
-  if(inAlbum.value){
-    await episodes(target)
-    if(inAlbum.value&&rowPage.value===target)window.scrollTo(0,0)
-    return
-  }
-  if(canLoadSongs.value && rows.value.length<target*PAGE_SIZE){
-    const n=seq
-    pending.value=1
-    try{
-      while(canLoadSongs.value&&rows.value.length<target*PAGE_SIZE){
-        for(const [id,batch] of Object.entries(nextSongs.value)){
-          if(!batch)continue
-          const r=await call(id,'search',title.value,batch,'music')
-          if(n!==seq)return
-          const incoming=songs(id,r.data||[])
-          const seen=new Set(results.value.map(identity))
-          const merged=mergeTracks([...results.value,...incoming.filter(x=>!seen.has(identity(x)))])
-          nextSongs.value[id]=r.isEnd===true||batch>=50||!merged.some(x=>!seen.has(identity(x)))?0:batch+1
-          results.value=merged
-        }
-      }
-    }catch{if(seq===n)error.value='搜索加载失败，请重试'}
-    finally{if(seq===n)pending.value=0}
-  }
-  while(detail.value&&more.value&&results.value.length<target*PAGE_SIZE){
-    await select(selected.value,true)
-    if(error.value||!detail.value)return
-  }
-  if(rows.value.length>(target-1)*PAGE_SIZE)rowPage.value=target
-  window.scrollTo(0,0)
-}
-async function open(name: string) {
-  tab.value = name
-  if(name==='收藏')chosen.value=-1
-  if (name === '听书') {
-    query.value = ''
-    return loadChart(listeningCharts[0])
-  }
-  const n = reset()
-  if (!['推荐', '榜单'].includes(name)) return
-  const ids = chosenSources.value.map((p) => p.id)
-  if (!ids.length) {
-    error.value = sources.value.length
-      ? '所选音源不可用，请切换音源'
-      : '暂无可用的音乐源，请在后台「音乐源」中启用'
-    return
-  }
+async function loadTiles(n: number, ids: string[], name: string, top: boolean) {
   pending.value = ids.length
   let index = 0
-  const missing: string[] = []
+  const unsupported: string[] = []
+  const failed: string[] = []
   async function task() {
     while (n === seq && index < ids.length) {
       const id = ids[index++]
       try {
-        const list = await discovery.load(id, name === '榜单')
+        const list = await discovery.load(id, top)
         if (n !== seq) return
-        if (!list.length) throw Error()
-        nextSheets.value[id]=discovery.subsequent.get(list)||0
-        tiles.value.push(...list)
-      } catch {
-        missing.push(artist(id) || id)
+        if (list.length) {
+          tiles.value.push(...list)
+          nextSheets.value[id] = discovery.subsequent.get(list) || 0
+        }
+      } catch (e) {
+        if (n !== seq) return
+        if (isUnsupportedError(e)) unsupported.push(artist(id))
+        else failed.push(artist(id))
       } finally {
         if (n === seq) pending.value--
       }
     }
   }
   await Promise.all([task(), task()])
-  if (n !== seq || !missing.length) return
-  const message = missing.join('、') + '的' + name + '暂时不可用'
-  if (tiles.value.length) retryHint.value = message
-  else error.value = message + '，请重试或切换音源'
+  if (n !== seq) return
+  if (!tiles.value.length) {
+    if (failed.length) {
+      errorCode.value = 'failed'
+      error.value = `${failed.join('、')}的${name}暂时不可用，请重试或切换音源`
+    } else if (unsupported.length) {
+      errorCode.value = 'unsupported'
+      error.value = `${unsupported.join('、')}不支持${name}，请切换音源`
+    }
+    return
+  }
+  const parts: string[] = []
+  if (failed.length) parts.push(`${failed.join('、')}的${name}暂时不可用，已显示其余内容`)
+  if (unsupported.length) parts.push(`${unsupported.join('、')}不支持${name}`)
+  if (parts.length) retryHint.value = parts.join('；')
+}
+async function showTiles(target: number) {
+  if (pending.value) return
+  const provider = expanded.value
+  if (!provider) return
+  const n = seq
+  error.value = ''
+  errorCode.value = ''
+  const groupItems = () => tiles.value.filter((t) => t.provider === provider)
+  if (nextSheets.value[provider] && groupItems().length < target * PAGE_SIZE) {
+    pending.value = 1
+    try {
+      while (
+        n === seq &&
+        nextSheets.value[provider] &&
+        groupItems().length < target * PAGE_SIZE
+      ) {
+        const items = groupItems()
+        const seen = new Set(items.map((t) => tileKey(t)))
+        const batch = nextSheets.value[provider]
+        let fresh: any[] = []
+        if (tab.value === '听书' && title.value && searchTypeMap.value[provider]) {
+          const r = await call(provider, 'search', title.value, batch, searchTypeMap.value[provider])
+          if (n !== seq) return
+          const rows = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
+          fresh = rows
+            .filter((x) => x?.id != null && x?.title && !seen.has(tileKey(x)))
+            .map((x) => ({ ...x, provider }))
+          nextSheets.value[provider] = fresh.length && r?.isEnd !== true && batch < 50 ? batch + 1 : 0
+        } else {
+          const providerTop = tab.value === '榜单' || items.some((x) => x._top === true)
+          const batchItems = await discovery.fetchTiles(provider, providerTop, batch)
+          if (n !== seq) return
+          fresh = batchItems.filter((x) => !seen.has(tileKey(x)))
+          nextSheets.value[provider] = fresh.length ? discovery.subsequent.get(batchItems) || 0 : 0
+        }
+        if (n !== seq) return
+        tiles.value.push(...fresh)
+      }
+    } catch (e) {
+      if (n === seq) {
+        errorCode.value = isUnsupportedError(e) ? 'unsupported' : 'failed'
+        error.value = isUnsupportedError(e)
+          ? `${artist(provider)}不支持${tab.value}，请切换音源`
+          : `${artist(provider)}的${tab.value}暂时不可用，请重试或切换音源`
+      }
+      return
+    } finally {
+      if (n === seq) pending.value = 0
+    }
+  }
+  if (n !== seq) return
+  const count = groupItems().length
+  if (count > (target - 1) * PAGE_SIZE) tilePage.value = target
+  else tilePage.value = Math.max(1, Math.min(target, Math.ceil(count / PAGE_SIZE) || 1))
+  window.scrollTo(0, 0)
+}
+function expand(id: string) {
+  expanded.value = id
+  tilePage.value = 1
+  void showTiles(1)
+}
+async function open(name: string) {
+  tab.value = name
+  if (name === '收藏') chosen.value = -1
+  if (name === '听书') query.value = ''
+  const n = reset()
+  if (!['推荐', '榜单', '听书'].includes(name)) return
+  const ids = (name === '听书' ? sources.value : chosenSources.value).map((p) => p.id)
+  if (!ids.length) return noSources()
+  await loadTiles(n, ids, name, name === '榜单')
+}
+async function loadMoreSongsOnce(n: number) {
+  for (const { id } of songSources.value) {
+    if (n !== seq) return
+    const batch = nextSongs.value[id]
+    if (!batch) continue
+    const r = await call(id, 'search', title.value, batch, 'music')
+    if (n !== seq) return
+    const rows = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
+    const incoming = songs(id, rows)
+    const seen = new Set(results.value.flatMap(entryKeys))
+    const fresh = incoming.filter((x) => !seen.has(identity(x)))
+    const merged = mergeTracks([...results.value, ...fresh])
+    nextSongs.value[id] = r?.isEnd === true || batch >= 50 || !fresh.length ? 0 : batch + 1
+    results.value = sortSongs(merged)
+  }
+}
+async function showRows(target: number) {
+  if (pending.value) return
+  if (detail.value) {
+    const n = seq
+    pending.value = 1
+    error.value = ''
+    errorCode.value = ''
+    try {
+      while (n === seq && more.value && results.value.length < target * PAGE_SIZE && page < 50) {
+        await fetchNextDetailPage()
+      }
+      if (n !== seq) return
+      if (results.value.length > (target - 1) * PAGE_SIZE) rowPage.value = target
+      else
+        rowPage.value = Math.max(
+          1,
+          Math.min(target, Math.ceil(results.value.length / PAGE_SIZE) || 1),
+        )
+    } catch {
+      if (n === seq) {
+        error.value = '列表加载失败，请重试'
+        errorCode.value = 'failed'
+      }
+    } finally {
+      if (n === seq) pending.value = 0
+    }
+    if (n === seq) window.scrollTo(0, 0)
+    return
+  }
+  const n = seq
+  if (canLoadSongs.value && results.value.length < target * PAGE_SIZE) {
+    pending.value = 1
+    error.value = ''
+    errorCode.value = ''
+    try {
+      let guard = 0
+      while (
+        n === seq &&
+        canLoadSongs.value &&
+        results.value.length < target * PAGE_SIZE &&
+        guard++ < 50
+      ) {
+        await loadMoreSongsOnce(n)
+      }
+    } catch {
+      if (n === seq) {
+        error.value = '搜索加载失败，请重试'
+        errorCode.value = 'failed'
+      }
+    } finally {
+      if (n === seq) pending.value = 0
+    }
+  }
+  if (n !== seq) return
+  if (results.value.length > (target - 1) * PAGE_SIZE) rowPage.value = target
+  else
+    rowPage.value = Math.max(
+      1,
+      Math.min(target, Math.ceil(results.value.length / PAGE_SIZE) || 1),
+    )
+  window.scrollTo(0, 0)
 }
 async function search() {
   const q = query.value.trim()
-  if (!q) return
   const book = tab.value === '听书'
+  if (!q) return
   const n = reset()
   tab.value = book ? '听书' : '搜索'
   title.value = q
-  const ids = book
-    ? ['kwting']
-    : chosenSources.value.map((p) => p.id)
-  if (book ? !enabled.value.includes('kwting') : !ids.length) {
-    error.value = book
-      ? '听书暂未开放'
-      : sources.value.length
-        ? '所选音源不可用，请切换音源'
-        : '暂无可用的音乐源，请在后台「音乐源」中启用'
+  const ids = (book ? sources.value : chosenSources.value).map((p) => p.id)
+  if (!ids.length) return noSources()
+  const unsupported: string[] = []
+  const failed: string[] = []
+  const eligible: { id: string; type: string }[] = []
+  pending.value = 1
+  let idx = 0
+  async function metaTask() {
+    while (n === seq && idx < ids.length) {
+      const id = ids[idx++]
+      try {
+        const meta: SourceMeta | null = await discovery.describe(id)
+        if (n !== seq) return
+        if (!meta) {
+          eligible.push({ id, type: book ? 'album' : 'music' })
+          continue
+        }
+        if (!meta.methods.includes('search')) {
+          unsupported.push(artist(id))
+          continue
+        }
+        if (book) {
+          if (meta.searchTypes.includes('album')) eligible.push({ id, type: 'album' })
+          else if (meta.searchTypes.includes('sheet')) eligible.push({ id, type: 'sheet' })
+          else unsupported.push(artist(id))
+        } else if (meta.searchTypes.includes('music')) {
+          eligible.push({ id, type: 'music' })
+        } else unsupported.push(artist(id))
+      } catch (e) {
+        if (n !== seq) return
+        if (isUnsupportedError(e)) unsupported.push(artist(id))
+        else failed.push(artist(id))
+      }
+    }
+  }
+  try {
+    await Promise.all([metaTask(), metaTask()])
+  } finally {
+    if (n === seq) pending.value = 0
+  }
+  if (n !== seq) return
+  if (!eligible.length) {
+    if (failed.length) {
+      errorCode.value = 'failed'
+      error.value = `${failed.join('、')}的${book ? '听书搜索' : '搜索'}暂时不可用，请重试或切换音源`
+    } else if (unsupported.length) {
+      errorCode.value = 'unsupported'
+      error.value = `${unsupported.join('、')}不支持${book ? '听书搜索' : '搜索'}，请切换音源`
+    } else {
+      errorCode.value = 'empty'
+      error.value = book ? '没有搜到相关的有声书，试试其他关键词' : '没有搜到，试试其他关键词或切换音源'
+    }
     return
   }
-  if(book){hasAlbums.value=true;return showTiles(1,n)}
-  pending.value = ids.length
+  songSources.value = book ? [] : eligible.map((e) => ({ id: e.id, type: e.type }))
+  for (const e of eligible) searchTypeMap.value[e.id] = e.type
+  pending.value = eligible.length
+  let cursor = 0
+  let answered = 0
   const all: Song[] = []
-  let failed = 0
-  let index = 0
+  const seenKeys = new Set<string>()
   async function task() {
-    while (index < ids.length && n === seq) {
-      const id = ids[index++]
+    while (n === seq && cursor < eligible.length) {
+      const { id, type } = eligible[cursor++]
       try {
-        const data = await call(id, 'search', q, 1, 'music')
+        const r = await call(id, 'search', q, 1, type)
         if (n !== seq) return
-        nextSongs.value[id]=data.data?.length&&data.isEnd!==true?2:0
-        {
-          all.push(...songs(id, data.data || []))
-          results.value = mergeTracks(all).sort(
-            (a, b) =>
-              Number(b.name === q) - Number(a.name === q) ||
-              (b.entries?.length || 0) - (a.entries?.length || 0),
-          )
+        answered++
+        const rows = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
+        if (book) {
+          const fresh = rows
+            .filter((x) => x?.id != null && x?.title)
+            .filter((x) => {
+              const key = id + ':' + tileKey(x)
+              if (seenKeys.has(key)) return false
+              seenKeys.add(key)
+              return true
+            })
+            .map((x) => ({ ...x, provider: id }))
+          tiles.value.push(...fresh)
+          nextSheets.value[id] = fresh.length && r?.isEnd !== true ? 2 : 0
+        } else {
+          const incoming = songs(id, rows)
+          for (const s of incoming) {
+            const key = identity(s)
+            if (seenKeys.has(key)) continue
+            seenKeys.add(key)
+            all.push(s)
+          }
+          nextSongs.value[id] = rows.length && r?.isEnd !== true ? 2 : 0
         }
-      } catch {
-        failed++
+      } catch (e) {
+        if (n !== seq) return
+        if (isUnsupportedError(e)) unsupported.push(artist(id))
+        else failed.push(artist(id))
+        if (book) nextSheets.value[id] = 0
+        else nextSongs.value[id] = 0
       } finally {
         if (n === seq) pending.value--
       }
     }
   }
   await Promise.all([task(), task()])
-  if(n===seq && results.value.length<PAGE_SIZE && canLoadSongs.value)await showRows(1)
-  if (n === seq && failed && failed < ids.length) retryHint.value = failed + ' 个音源未返回，已显示其余结果'
-  if (n === seq && !tiles.value.length && !results.value.length)
-    error.value =
-      failed === ids.length
-        ? book
-          ? '暂时无法连接，请稍后再试'
-          : '暂时无法连接，请重试或切换音源'
-        : book
-          ? '没有搜到，试试其他关键词'
-          : '没有搜到，试试其他关键词或切换音源'
-}
-const selected=ref<any>()
-const savedBooks=ref<Album[]>([])
-const bookPage=ref(1)
-const fromSaved=ref(false)
-const descending=ref(false)
-const episodeCount=ref(0)
-let directory:ReturnType<typeof albumDirectory>
-const hasBook=computed(()=>savedBooks.value.some(b=>String(b.albumId)===String(selected.value?.albumId)))
-try{
-  const stored=JSON.parse(localStorage.getItem('music.books')||'[]')
-  if(Array.isArray(stored))savedBooks.value=stored.filter(b=>b?.albumId&&b.title)
-  descending.value=localStorage.getItem('music.descending')==='1'
-}catch{}
-function saveBook(){
-  const {albumId,title,artist,artwork,worksNum}=selected.value
-  const next=hasBook.value?savedBooks.value.filter(b=>String(b.albumId)!==String(albumId)):
-    [{albumId,title,artist,artwork,worksNum},...savedBooks.value]
-  try{
-    localStorage.setItem('music.books',JSON.stringify(next))
-    savedBooks.value=next
-    bookPage.value=Math.min(bookPage.value,Math.max(1,Math.ceil(next.length/PAGE_SIZE)))
-  }catch{toast('本机存储空间不足，未能保存','err')}
-}
-async function episodes(target:number,desc=descending.value){
-  const n=++seq
-  pending.value=1
-  error.value=''
-  try{
-    const data=await directory(target,PAGE_SIZE,desc)
-    if(n!==seq)return
-    episodeCount.value=data.total
-    rowPage.value=target
-    descending.value=desc
-    results.value=songs('kwting',data.tracks)
-    try{localStorage.setItem('music.descending',desc?'1':'0')}catch{}
-  }catch{
-    if(n===seq)error.value='目录加载失败，请重试'
-  }finally{if(n===seq)pending.value=0}
-}
-function matchesAudiobookTrack(track: any, progress: AudiobookProgress) {
-  const id = String(track?.songId ?? track?.id ?? '').replace(/^kwting_song_/, '')
-  return id === progress.chapterId
-}
-async function resumeAlbum(item: Album) {
-  const progress = readAlbumProgress(item.albumId)
-  if (!progress) return episodes(1)
-  const n = seq
-  pending.value = 1
-  error.value = ''
-  try {
-    let targetPage = 1
-    if (progress.index != null && progress.total) {
-      const visual = descending.value
-        ? Math.max(0, progress.total - 1 - progress.index)
-        : progress.index
-      targetPage = Math.floor(visual / PAGE_SIZE) + 1
+  if (n !== seq) return
+  if (!book) results.value = sortSongs(mergeTracks(all))
+  if (!book && results.value.length < PAGE_SIZE && canLoadSongs.value) await showRows(1)
+  if (n !== seq) return
+  const parts: string[] = []
+  if (failed.length) parts.push(`${failed.join('、')}的搜索暂时不可用，已显示其余结果`)
+  if (unsupported.length) parts.push(`${unsupported.join('、')}不支持${book ? '听书搜索' : '搜索'}`)
+  if (parts.length) retryHint.value = parts.join('；')
+  if (!tiles.value.length && !results.value.length) {
+    if (failed.length) {
+      errorCode.value = 'failed'
+      error.value = `${failed.join('、')}的${book ? '听书搜索' : '搜索'}暂时不可用，请重试或切换音源`
+    } else if (unsupported.length && answered === 0) {
+      errorCode.value = 'unsupported'
+      error.value = `${unsupported.join('、')}不支持${book ? '听书搜索' : '搜索'}，请切换音源`
+    } else {
+      errorCode.value = 'empty'
+      error.value = book ? '没有搜到相关的有声书，试试其他关键词' : '没有搜到，试试其他关键词或切换音源'
     }
-    let data = await directory(targetPage, PAGE_SIZE, descending.value)
-    if (n !== seq) return
-    let found = data.tracks.findIndex((t) => matchesAudiobookTrack(t, progress))
-    if (found < 0 && progress.index != null) {
-      const visual = descending.value
-        ? Math.max(0, data.total - 1 - progress.index)
-        : progress.index
-      const page = Math.floor(visual / PAGE_SIZE) + 1
-      if (page !== targetPage) {
-        data = await directory(page, PAGE_SIZE, descending.value)
-        if (n !== seq) return
-        targetPage = page
-        found = data.tracks.findIndex((t) => matchesAudiobookTrack(t, progress))
-      }
-    }
-    if (found < 0 && targetPage !== 1) {
-      data = await directory(1, PAGE_SIZE, descending.value)
-      if (n !== seq) return
-      targetPage = 1
-      found = data.tracks.findIndex((t) => matchesAudiobookTrack(t, progress))
-    }
-    episodeCount.value = data.total
-    rowPage.value = targetPage
-    results.value = songs('kwting', data.tracks)
-    try{localStorage.setItem('music.descending',descending.value?'1':'0')}catch{}
-    if (found >= 0) enqueue(results.value, found)
-    window.scrollTo(0, 0)
-  } catch {
-    if (n === seq) error.value = '目录加载失败，请重试'
-  } finally {
-    if (n === seq) pending.value = 0
   }
 }
-function openSavedBook(item:Album){
-  if(!enabled.value.includes('kwting'))return toast('听书暂未开放','info')
-  reset()
-  tab.value='听书'
-  void select(item, false, { fromSaved: true, resume: true })
-}
+const selected = ref<any>()
+const albumSource = ref('')
+const selectedTop = ref(false)
+const albumMode = ref<'chapters' | 'albums' | ''>('')
+const detailCount = ref(0)
+const albumTiles = ref<any[]>([])
+const albumMore = ref(false)
+const albumPageNo = ref(0)
+const albumPage = ref(1)
+const detailStack = ref<DetailSnapshot[]>([])
+const fromSaved = ref(false)
 let page = 0
 const more = ref(false)
-async function select(item: any, append = false, opts: { fromSaved?: boolean; resume?: boolean } = {}) {
-  selected.value = item
-  if (!append) {
-    rowPage.value=1
-    page = 0
-    results.value = []
-    more.value = false
-    detail.value = true
-  }
-  if(tab.value==='听书'){
-    fromSaved.value=!!opts.fromSaved
-    episodeCount.value=0
-    const plugin=catalog.value.find(x=>x.id==='kwting')
-    directory=albumDirectory(item,undefined,plugin?.authHost==='search.kuwo.cn'?plugin.hash:undefined)
-    if(opts.resume)return resumeAlbum(item)
-    return episodes(1)
-  }
-  const n = ++seq
-  pending.value = 1
-  error.value = ''
-  const id = item.provider
+const savedBooks = ref<SavedBook[]>([])
+const bookPage = ref(1)
+try {
+  const stored = JSON.parse(localStorage.getItem('music.books') || '[]')
+  if (Array.isArray(stored))
+    savedBooks.value = stored.filter((b) => b?.source && b?.albumId && b?.title)
+} catch {}
+const isBook = computed(
+  () =>
+    detail.value &&
+    !selectedTop.value &&
+    albumMode.value === 'chapters' &&
+    !!albumIdOf(selected.value),
+)
+const hasBook = computed(() =>
+  savedBooks.value.some(
+    (b) => b.source === albumSource.value && String(b.albumId) === albumIdOf(selected.value),
+  ),
+)
+function saveBook() {
+  if (!isBook.value) return
+  const albumId = albumIdOf(selected.value)
+  const sourceId = albumSource.value
+  const exists = savedBooks.value.some(
+    (b) => b.source === sourceId && String(b.albumId) === albumId,
+  )
+  const item = selected.value || {}
+  const next = exists
+    ? savedBooks.value.filter((b) => !(b.source === sourceId && String(b.albumId) === albumId))
+    : [
+        {
+          source: sourceId,
+          albumId,
+          title: String(item.title || ''),
+          artist: String(item.artist || ''),
+          artwork: String(item.artwork || item.coverImg || ''),
+          worksNum: Number(item.worksNum ?? item.total) || 0,
+        },
+        ...savedBooks.value,
+      ]
   try {
-    const res = await discovery.detail(item, tab.value === '榜单', page + 1)
-    if (n !== seq) return
-    const tracks = songs(id, res.musicList || res.data || [])
-    const seen = new Set(results.value.map(identity))
-    const fresh = tracks.filter((s) => !seen.has(identity(s)))
-    results.value.push(...fresh)
-    more.value = !!fresh.length && res.isEnd === false
-    page++
-    if(more.value && results.value.length<PAGE_SIZE)await select(item,true)
-    if (!results.value.length) error.value = '暂无内容'
+    localStorage.setItem('music.books', JSON.stringify(next))
+    savedBooks.value = next
+    bookPage.value = Math.min(bookPage.value, Math.max(1, Math.ceil(next.length / PAGE_SIZE)))
   } catch {
-    if (n === seq) error.value = '列表加载失败，请稍后重试'
+    toast('本机存储空间不足，未能保存', 'err')
+  }
+}
+function openSavedBook(b: SavedBook) {
+  if (!enabled.value.includes(b.source)) return toast('该有声书所属音源已停用或不存在', 'info')
+  reset()
+  tab.value = '听书'
+  query.value = ''
+  void openAlbum(
+    {
+      albumId: b.albumId,
+      id: b.albumId,
+      title: b.title,
+      artist: b.artist,
+      artwork: b.artwork,
+      worksNum: b.worksNum,
+    },
+    { source: b.source, top: false, fromSaved: true, resume: true },
+  )
+}
+function rowsOf(res: any): any[] {
+  if (Array.isArray(res?.musicList)) return res.musicList
+  if (Array.isArray(res?.data)) return res.data
+  return []
+}
+function detailTotal(res: any, item: any) {
+  const v = Number(res?.total ?? res?.totalCount ?? res?.worksNum ?? item?.worksNum ?? item?.total ?? 0)
+  return Number.isFinite(v) && v > 0 ? Math.floor(v) : 0
+}
+function fallbackAlbumId() {
+  if (selectedTop.value) return ''
+  const s = selected.value || {}
+  return String(s.albumId ?? s.__albumId ?? s.__bookId ?? s.id ?? '').trim()
+}
+function decorate(rows: any[], sourceId: string, offset: number, total: number, albumId: string) {
+  const out: any[] = []
+  for (const r of rows) {
+    if (r?.id == null || !r?.title) continue
+    const own = String(r.albumId ?? r.__albumId ?? r.__bookId ?? '').trim()
+    const row: any = { ...r, provider: sourceId, index: offset + out.length }
+    const id = own || albumId
+    if (id) row.albumId = id
+    const t = Number(r.total)
+    if (Number.isSafeInteger(t) && t > 0) row.total = t
+    else if (total > 0) row.total = total
+    out.push(row)
+  }
+  return out
+}
+async function fetchNextDetailPage() {
+  const n = seq
+  const nextPage = page + 1
+  const res = await discovery.detail(
+    { ...selected.value, provider: albumSource.value },
+    selectedTop.value,
+    nextPage,
+  )
+  if (n !== seq) return
+  const rows = rowsOf(res)
+  const total = detailTotal(res, selected.value)
+  if (total > 0) detailCount.value = total
+  const decorated = decorate(rows, albumSource.value, results.value.length, total, fallbackAlbumId())
+  const incoming = songs(albumSource.value, decorated)
+  const seen = new Set(results.value.flatMap(entryKeys))
+  const fresh = incoming.filter((x) => !seen.has(identity(x)))
+  results.value.push(...fresh)
+  page = nextPage
+  more.value = res?.isEnd === false && fresh.length > 0 && page < 50
+}
+async function resumeAlbumProgress() {
+  const sourceId = albumSource.value
+  const albumId = albumIdOf(selected.value)
+  const progress = readAlbumProgress(albumId, undefined, sourceId)
+  if (!progress) return
+  const find = () =>
+    results.value.findIndex(
+      (s) =>
+        s.entries?.[0]?.source === sourceId &&
+        rawChapterId(s.entries[0].item) === progress.chapterId,
+    )
+  let found = find()
+  if (found >= 0) {
+    rowPage.value = Math.floor(found / PAGE_SIZE) + 1
+    enqueue(results.value, found)
+    return
+  }
+  if (progress.index == null || !more.value || !results.value.length) return
+  const n = seq
+  const page1Results = results.value.slice()
+  const page1More = more.value
+  const page1Page = page
+  const page1Row = rowPage.value
+  try {
+    while (
+      n === seq &&
+      more.value &&
+      results.value.length <= progress.index &&
+      page < 50
+    ) {
+      await fetchNextDetailPage()
+      if (n !== seq) return
+      found = find()
+      if (found >= 0) break
+    }
+  } catch {
+    if (n === seq) {
+      results.value = page1Results
+      more.value = page1More
+      page = page1Page
+      rowPage.value = page1Row
+      error.value = '列表加载失败，请重试'
+      errorCode.value = 'failed'
+    }
+    return
+  }
+  if (n !== seq) return
+  if (found < 0) found = find()
+  if (found >= 0) {
+    rowPage.value = Math.floor(found / PAGE_SIZE) + 1
+    enqueue(results.value, found)
+    window.scrollTo(0, 0)
+  } else {
+    results.value = page1Results
+    more.value = page1More
+    page = page1Page
+    rowPage.value = page1Row
+  }
+}
+async function openAlbum(item: any, opts: AlbumOptions = {}) {
+  const sourceId = opts.source || item?.provider || ''
+  if (!sourceId || !item) return
+  if (!opts.keepStack) detailStack.value = []
+  const n = ++seq
+  detail.value = true
+  selected.value = item
+  albumSource.value = sourceId
+  selectedTop.value = opts.top ?? item._top === true
+  fromSaved.value = !!opts.fromSaved
+  albumMode.value = ''
+  detailCount.value = 0
+  albumTiles.value = []
+  albumMore.value = false
+  albumPageNo.value = 0
+  albumPage.value = 1
+  results.value = []
+  more.value = false
+  page = 0
+  rowPage.value = 1
+  error.value = ''
+  errorCode.value = ''
+  retryHint.value = ''
+  pending.value = 1
+  try {
+    const res = await discovery.detail({ ...item, provider: sourceId }, selectedTop.value, 1)
+    if (n !== seq) return
+    const rows = rowsOf(res)
+    if (rows.some((r) => r?.__asAlbum === true)) {
+      albumMode.value = 'albums'
+      const seen = new Set<string>()
+      for (const r of rows) {
+        if (r?.__asAlbum !== true || r?.id == null || !r?.title) continue
+        const key = String(r.id)
+        if (seen.has(key)) continue
+        seen.add(key)
+        albumTiles.value.push({ ...r, provider: sourceId })
+      }
+      albumMore.value = res?.isEnd === false && albumTiles.value.length > 0
+      albumPageNo.value = 1
+      albumPage.value = 1
+      if (!albumTiles.value.length) {
+        error.value = '该列表暂无内容'
+        errorCode.value = 'empty'
+      }
+      return
+    }
+    albumMode.value = 'chapters'
+    const total = detailTotal(res, item)
+    detailCount.value = total
+    results.value = songs(
+      sourceId,
+      decorate(rows, sourceId, 0, total, fallbackAlbumId()),
+    )
+    more.value = res?.isEnd === false && results.value.length > 0
+    page = 1
+    while (n === seq && more.value && results.value.length < PAGE_SIZE && page < 50) {
+      await fetchNextDetailPage()
+    }
+    if (n !== seq) return
+    if (!results.value.length) {
+      error.value = '该列表暂无内容'
+      errorCode.value = 'empty'
+      return
+    }
+    if (opts.resume) await resumeAlbumProgress()
+  } catch {
+    if (n === seq) {
+      error.value = '列表加载失败，请重试'
+      errorCode.value = 'failed'
+    }
   } finally {
     if (n === seq) pending.value = 0
   }
 }
+function select(item: any) {
+  void openAlbum(item)
+}
+async function showAlbums(target: number) {
+  if (pending.value) return
+  if (albumMode.value !== 'albums' || !albumTiles.value.length) return
+  const n = seq
+  error.value = ''
+  errorCode.value = ''
+  if (albumMore.value && albumTiles.value.length < target * PAGE_SIZE) {
+    pending.value = 1
+    try {
+      while (
+        n === seq &&
+        albumMore.value &&
+        albumTiles.value.length < target * PAGE_SIZE &&
+        albumPageNo.value < 50
+      ) {
+        const nextPage = albumPageNo.value + 1
+        const res = await discovery.detail(
+          { ...selected.value, provider: albumSource.value },
+          true,
+          nextPage,
+        )
+        if (n !== seq) return
+        const rows = rowsOf(res)
+        const seen = new Set(albumTiles.value.map((t) => String(t.id)))
+        const fresh: any[] = []
+        for (const r of rows) {
+          if (r?.__asAlbum !== true || r?.id == null || !r?.title || seen.has(String(r.id))) continue
+          seen.add(String(r.id))
+          fresh.push({ ...r, provider: albumSource.value })
+        }
+        albumPageNo.value = nextPage
+        albumTiles.value.push(...fresh)
+        albumMore.value = res?.isEnd === false && fresh.length > 0 && nextPage < 50
+      }
+    } catch {
+      if (n === seq) {
+        error.value = '列表加载失败，请重试'
+        errorCode.value = 'failed'
+      }
+      return
+    } finally {
+      if (n === seq) pending.value = 0
+    }
+  }
+  if (n !== seq) return
+  if (albumTiles.value.length > (target - 1) * PAGE_SIZE) albumPage.value = target
+  else
+    albumPage.value = Math.max(
+      1,
+      Math.min(target, Math.ceil(albumTiles.value.length / PAGE_SIZE) || 1),
+    )
+  window.scrollTo(0, 0)
+}
+function openAlbumRow(item: any) {
+  detailStack.value.push(snapshot())
+  void openAlbum(item, { source: albumSource.value, top: false, keepStack: true })
+}
+function snapshot(): DetailSnapshot {
+  return {
+    selected: selected.value,
+    source: albumSource.value,
+    top: selectedTop.value,
+    albumMode: albumMode.value,
+    albumTiles: albumTiles.value.slice(),
+    albumMore: albumMore.value,
+    albumPageNo: albumPageNo.value,
+    results: results.value.slice(),
+    more: more.value,
+    page,
+    rowPage: rowPage.value,
+    albumPage: albumPage.value,
+    fromSaved: fromSaved.value,
+    error: error.value,
+    errorCode: errorCode.value,
+    retryHint: retryHint.value,
+    title: title.value,
+    count: detailCount.value,
+  }
+}
+function restore(s: DetailSnapshot) {
+  selected.value = s.selected
+  albumSource.value = s.source
+  selectedTop.value = s.top
+  albumMode.value = s.albumMode
+  albumTiles.value = s.albumTiles.slice()
+  albumMore.value = s.albumMore
+  albumPageNo.value = s.albumPageNo
+  results.value = s.results.slice()
+  more.value = s.more
+  page = s.page
+  rowPage.value = s.rowPage
+  albumPage.value = s.albumPage
+  fromSaved.value = s.fromSaved
+  error.value = s.error
+  errorCode.value = s.errorCode
+  retryHint.value = s.retryHint
+  title.value = s.title
+  detailCount.value = s.count
+  detail.value = true
+}
 function back() {
-  if(inAlbum.value&&fromSaved.value)return open('收藏')
+  if (detailStack.value.length) {
+    seq++
+    pending.value = 0
+    restore(detailStack.value.pop()!)
+    return
+  }
+  if (fromSaved.value) return void open('收藏')
   ++seq
   pending.value = 0
   detail.value = false
   results.value = []
+  detailCount.value = 0
+  albumTiles.value = []
+  albumMode.value = ''
+  selected.value = undefined
   error.value = ''
+  errorCode.value = ''
+  retryHint.value = ''
+  more.value = false
+  albumMore.value = false
+  fromSaved.value = false
+  page = 0
+  rowPage.value = 1
+  albumPage.value = 1
+}
+function playAll() {
+  if (!rows.value.length) return
+  enqueue(rows.value, detail.value && isBook.value ? rowStart.value : 0)
 }
 const bootFailed = ref(false)
 function savedSource() {
@@ -528,11 +983,12 @@ async function boot() {
   bootFailed.value = false
   configured.value = false
   error.value = ''
+  errorCode.value = ''
   const cfg = await loadSiteConfig().catch(() => null)
   if (seq) return
   catalog.value = musicCatalog(cfg?.music_plugins, cfg?.music_order)
   const resolved = resolveMusicSources(catalog.value, cfg, savedSource())
-  enabled.value = [...resolved.sources.map((p) => p.id), ...(resolved.listening ? ['kwting'] : [])]
+  enabled.value = resolved.sources.map((p) => p.id)
   source.value = resolved.source
   sourceNotice.value = resolved.notice
   if (resolved.fallback) saveSource(resolved.source)
@@ -540,6 +996,7 @@ async function boot() {
   configured.value = true
   if (!cfg) {
     bootFailed.value = true
+    errorCode.value = 'boot'
     error.value = '音乐设置加载失败，请刷新重试'
     return
   }
@@ -547,8 +1004,22 @@ async function boot() {
 }
 function retry() {
   if (bootFailed.value) return void boot()
-  if (detail.value) return inAlbum.value ? void episodes(1) : void select(selected.value)
-  if (tab.value === '听书') return title.value ? void showTiles(1) : void loadChart(chart.value)
+  if (!canRetry.value) return
+  if (detail.value) {
+    if (albumMode.value === 'albums' && albumTiles.value.length && albumMore.value)
+      return void showAlbums(albumPage.value + 1)
+    if (results.value.length && more.value) return void showRows(rowPage.value + 1)
+    return void openAlbum(selected.value, {
+      source: albumSource.value,
+      top: selectedTop.value,
+      fromSaved: fromSaved.value,
+      resume: fromSaved.value,
+      keepStack: detailStack.value.length > 0,
+    })
+  }
+  if (expanded.value && nextSheets.value[expanded.value])
+    return void showTiles(tilePage.value + 1)
+  if (tab.value === '听书') return title.value ? void search() : void open('听书')
   if (tab.value === '搜索') return query.value.trim() ? void search() : void open('推荐')
   if (tab.value === '推荐' || tab.value === '榜单') return void open(tab.value)
   return void boot()
@@ -556,12 +1027,24 @@ function retry() {
 const canRetry = computed(() => {
   if (!error.value) return false
   if (bootFailed.value) return true
-  if (detail.value) return !rows.value.length
-  if (tab.value === '听书') return error.value !== '听书暂未开放'
-  if (tab.value === '搜索') return !!sources.value.length && !!query.value.trim()
-  if (tab.value === '推荐' || tab.value === '榜单') return !!sources.value.length
+  if (errorCode.value === 'no_sources' || errorCode.value === 'unsupported' || errorCode.value === 'empty')
+    return false
+  if (!sources.value.length) return false
+  if (detail.value) return errorCode.value === 'failed'
+  if (expanded.value && nextSheets.value[expanded.value]) return true
+  if (tab.value === '听书') return true
+  if (tab.value === '搜索') return !!query.value.trim()
+  if (tab.value === '推荐' || tab.value === '榜单') return true
   return false
 })
+watch(
+  () => rows.value.length,
+  (n) => {
+    if (detail.value) return
+    const max = Math.max(1, Math.ceil(n / PAGE_SIZE))
+    if (rowPage.value > max) rowPage.value = max
+  },
+)
 onMounted(() => {
   void boot()
 })
@@ -575,12 +1058,12 @@ onUnmounted(() => {
   <div v-else class="music flex flex-col gap-7">
     <BrowseHero
       title="音乐"
-      description="切换音源可查看对应的推荐歌单和榜单；收藏、歌单和听书进度保存在本机。"
+      description="导入自己的 MusicFree 音源，切换音源可查看对应的推荐、榜单与听书；收藏、歌单和播放进度保存在本机。"
     >
       <template #form>
         <SearchBar
           v-model="query"
-          :busy="pending > 0 && (tab === '搜索' || (tab === '听书' && !browsingCharts))"
+          :busy="searchBusy"
           :placeholder="tab === '听书' ? '搜索有声书、评书…' : '搜索歌曲、歌手…'"
           @submit="search"
         >
@@ -612,7 +1095,7 @@ onUnmounted(() => {
       <section v-if="tab==='收藏' && savedBooks.length && chosen===-1">
         <h2 class="h-sec mb-4">收藏的有声书 · {{ savedBooks.length }}</h2>
         <MediaGrid>
-          <MediaCard v-for="b in savedBooks.slice((bookPage-1)*PAGE_SIZE,bookPage*PAGE_SIZE)" :key="b.albumId"
+          <MediaCard v-for="b in savedBooks.slice((bookPage-1)*PAGE_SIZE,bookPage*PAGE_SIZE)" :key="b.source + ':' + b.albumId"
             square :title="b.title" :cover="mediaUrl(b.artwork)" @click="openSavedBook(b)"/>
         </MediaGrid>
         <PageNav :page="bookPage" :pages="Math.ceil(savedBooks.length/PAGE_SIZE)" @change="bookPage=$event"/>
@@ -632,56 +1115,56 @@ onUnmounted(() => {
           删除空歌单
         </button>
       </div>
-      <nav
-        v-if="browsingCharts && enabled.includes('kwting')"
-        class="card flex gap-1 ranks"
-        aria-label="听书榜单"
-      >
-        <button
-          v-for="item in listeningCharts"
-          :key="item.id"
-          :class="{ chosen: chart.id === item.id }"
-          :aria-pressed="chart.id === item.id"
-          @click="loadChart(item)"
-        >
-          {{ item.title }}
-        </button>
-      </nav>
-      <button
-        v-if="tab === '听书' && title && !detail"
-        class="btn btn-ghost self-start"
-        @click="returnToChart"
-      >
-        <ArrowLeft class="size-4" />返回听书榜单
-      </button>
       <div v-if="detail" class="flex items-center gap-3">
         <button class="btn btn-ghost shrink-0" @click="back"><ArrowLeft class="size-4" />返回</button>
-        <h2 class="font-bold truncate flex-1" :title="selected.title">{{ selected.title }}</h2>
-        <button v-if="inAlbum" class="btn btn-soft shrink-0" :aria-pressed="hasBook" @click="saveBook">
+        <h2 class="font-bold truncate flex-1" :title="selected?.title">{{ selected?.title }}</h2>
+        <button v-if="isBook" class="btn btn-soft shrink-0" :aria-pressed="hasBook" @click="saveBook">
           <Heart class="size-4" :class="hasBook&&'fill-current'"/>{{ hasBook?'已收藏':'收藏整本' }}
         </button>
       </div>
-      <template v-else-if="tiles.length">
+      <section v-if="detail && albumMode === 'albums' && albumTiles.length">
+        <MediaGrid>
+          <MediaCard
+            v-for="item in albumTiles.slice((albumPage-1)*PAGE_SIZE, albumPage*PAGE_SIZE)"
+            :key="item.id"
+            square
+            :title="item.title"
+            :cover="mediaUrl(item.artwork || item.coverImg)"
+            @click="openAlbumRow(item)"
+          />
+        </MediaGrid>
+        <PageNav
+          :page="albumPage"
+          :pages="albumMore ? 0 : Math.ceil(albumTiles.length/PAGE_SIZE)"
+          :has-next="albumMore"
+          @change="showAlbums"
+        />
+      </section>
+      <template v-if="!detail && tiles.length">
         <template v-for="group in groups" :key="group.id + tab">
-          <section v-if="expanded === group.id || tab === '听书'">
+          <section v-if="expanded === group.id">
             <header class="flex justify-between items-center mb-4">
-              <h2 class="h-sec">{{ browsingCharts ? chart.title : group.label }}</h2>
-              <button v-if="expanded" class="btn btn-sm btn-ghost" @click="expanded = ''">收起</button>
+              <h2 class="h-sec">{{ group.label }}</h2>
+              <button class="btn btn-sm btn-ghost" @click="expanded = ''">收起</button>
             </header>
             <MediaGrid>
               <MediaCard
-                v-for="(item, i) in group.items.slice((tilePage-1)*PAGE_SIZE,tilePage*PAGE_SIZE)"
-                :key="item.albumId??item.id"
+                v-for="item in group.items.slice((tilePage-1)*PAGE_SIZE, tilePage*PAGE_SIZE)"
+                :key="group.id + ':' + tileKey(item)"
                 square
                 :title="item.title"
                 :cover="mediaUrl(item.artwork || item.coverImg)"
-                :tag="browsingCharts ? String((tilePage-1)*PAGE_SIZE+i+1) : ''"
                 @click="select(item)"
               />
             </MediaGrid>
-            <PageNav :page="tilePage" :pages="hasAlbums||nextSheets[group.id]?0:Math.ceil(group.items.length/PAGE_SIZE)" :has-next="hasAlbums||!!nextSheets[group.id]" @change="showTiles($event)"/>
+            <PageNav
+              :page="tilePage"
+              :pages="nextSheets[group.id] ? 0 : Math.ceil(group.items.length/PAGE_SIZE)"
+              :has-next="!!nextSheets[group.id]"
+              @change="showTiles"
+            />
           </section>
-          <AlbumShelf v-else-if="!expanded" :key="group.id+tab" :albums="group.items" :label="group.label" @choose="select" @more="expand(group.id)"/>
+          <AlbumShelf v-else :albums="group.items" :label="group.label" @choose="select" @more="expand(group.id)"/>
         </template>
       </template>
       <div v-if="pending" class="text-dim text-sm flex gap-2 items-center" role="status">
@@ -696,16 +1179,11 @@ onUnmounted(() => {
       <section v-if="rows.length" class="card">
         <header class="flex flex-wrap justify-between items-center mb-3 gap-2">
           <h2 class="h-sec truncate">
-            {{ detail ? (tab === '听书' ? '选集' : '歌曲') : tab === '搜索' ? title : tab }}
-            · {{ inAlbum?episodeCount:rows.length }}
+            {{ detail ? (isBook ? '选集' : '歌曲') : tab === '搜索' ? title : tab }}
+            · {{ detail && isBook && detailCount > 0 ? detailCount : rows.length }}
           </h2>
-          <div v-if="inAlbum" class="ml-auto flex gap-1">
-            <button v-for="(label,i) in ['正序','倒序']" :key="label" class="btn btn-sm"
-              :class="descending===!!i?'btn-soft':'btn-ghost'" :aria-pressed="descending===!!i"
-              :disabled="!!pending" @click="descending!==!!i && episodes(1,!!i)">{{ label }}</button>
-          </div>
-          <button class="btn btn-sm shrink-0" @click="enqueue(rows, 0)">
-            <Play class="size-4" />{{ inAlbum?'播放本页':'播放全部' }}
+          <button class="btn btn-sm shrink-0" @click="playAll">
+            <Play class="size-4" />{{ isBook?'播放本页':'播放全部' }}
           </button>
         </header>
         <div class="track-grid">
@@ -742,16 +1220,15 @@ onUnmounted(() => {
           </button>
         </div>
         </div>
-        <PageNav :page="rowPage" :pages="inAlbum?Math.ceil(episodeCount/PAGE_SIZE):(detail&&more)||canLoadSongs?0:Math.ceil(rows.length/PAGE_SIZE)" :has-next="(detail&&more)||canLoadSongs" @change="showRows"/>
+        <PageNav
+          :page="rowPage"
+          :pages="(detail ? more : (!detail && canLoadSongs)) ? 0 : Math.ceil(rows.length/PAGE_SIZE)"
+          :has-next="detail ? more : (!detail && canLoadSongs)"
+          @change="showRows"
+        />
       </section>
-      <div v-else-if="!error && !pending && !tiles.length && !(tab==='收藏' && savedBooks.length)" class="card text-center text-dim">
-        {{
-          tab === '听书'
-            ? '在上方搜索书名或主播，选择专辑后收听'
-            : tab === '收藏'
-              ? '点击歌曲旁的爱心，收藏到本机'
-              : '暂无内容，试试搜索歌曲'
-        }}
+      <div v-else-if="!error && !pending && !tiles.length && !(detail && albumMode === 'albums' && albumTiles.length) && !(tab==='收藏' && savedBooks.length)" class="card text-center text-dim">
+        {{ emptyMessage() }}
       </div>
     <dialog ref="picker" class="card picker">
       <div class="flex items-center justify-between">

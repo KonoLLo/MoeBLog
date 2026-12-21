@@ -9,7 +9,7 @@ import { useSourceOrder } from '@/lib/sourceOrder'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 
 type FilterKey = 'all' | 'enabled' | 'disabled'
-type ModalTab = 'builtin' | 'file' | 'paste'
+type ModalTab = 'file' | 'paste'
 
 interface BookSourceRow {
   id: number
@@ -44,8 +44,7 @@ const json = ref('')
 const fileName = ref('')
 
 const modalOpen = ref(false)
-const modalTab = ref<ModalTab>('builtin')
-const builtin = ref<'jiuxiao' | 'ixdzs8'>('jiuxiao')
+const modalTab = ref<ModalTab>('file')
 const submitting = ref(false)
 
 const filter = ref<FilterKey>('all')
@@ -109,7 +108,7 @@ watch(filtered, () => {
 })
 
 function openImport() {
-  modalTab.value = 'builtin'
+  modalTab.value = 'file'
   modalOpen.value = true
 }
 
@@ -127,23 +126,6 @@ async function readFile(e: Event) {
   if (!f) return
   json.value = await f.text()
   fileName.value = '已读入：' + f.name
-}
-
-async function addBuiltin(key: string): Promise<boolean> {
-  if (submitting.value) return false
-  submitting.value = true
-  try {
-    const rule = await api<any>('/book-sources/' + key + '.json')
-    const result = await post<{ added: number }>(BAPI + '/sources', { sources: [rule] })
-    toast(result.added ? '已导入 ' + rule.bookSourceName : '书源已存在', 'ok')
-    await load()
-    return true
-  } catch {
-    toast('导入失败，请重试', 'err')
-    return false
-  } finally {
-    submitting.value = false
-  }
 }
 
 async function add(): Promise<boolean> {
@@ -179,7 +161,7 @@ async function add(): Promise<boolean> {
 }
 
 async function submitImport() {
-  const ok = modalTab.value === 'builtin' ? await addBuiltin(builtin.value) : await add()
+  const ok = await add()
   if (ok) modalOpen.value = false
 }
 
@@ -236,7 +218,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">小说源</h1>
-        <p class="src-lead">「阅读」App 格式的 JSON 书源，规则驱动，现成的可以直接导入。管理书源、登录状态与默认源。</p>
+        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。管理书源、登录状态与默认源。</p>
         <div class="src-stats" aria-label="小说源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
@@ -406,16 +388,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div class="src-modal-head">
           <div>
             <h2 id="book-modal-title">导入小说源</h2>
-            <p>「阅读」App 格式的 JSON 书源，现成的可以直接导入。</p>
+            <p>导入「阅读」App 格式的 JSON 书源，规则驱动。</p>
           </div>
           <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="submitting" @click="closeModal">
             <X class="size-4" />
           </button>
         </div>
         <div class="src-tabs" role="tablist" aria-label="导入方式">
-          <button type="button" role="tab" :aria-selected="modalTab === 'builtin'" @click="modalTab = 'builtin'">
-            内置书源
-          </button>
           <button type="button" role="tab" :aria-selected="modalTab === 'file'" @click="modalTab = 'file'">
             上传 JSON
           </button>
@@ -425,19 +404,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </div>
         <form class="src-modal-form" @submit.prevent="submitImport">
           <div class="src-modal-body">
-            <div v-show="modalTab === 'builtin'" class="src-tab-panel" role="tabpanel">
-              <div class="src-choice-grid">
-                <label class="src-choice-card">
-                  <input v-model="builtin" type="radio" name="builtin-book" value="jiuxiao" />
-                  <span><b>九霄中文网</b><small>内置书源 · 标识 jiuxiao</small></span>
-                </label>
-                <label class="src-choice-card">
-                  <input v-model="builtin" type="radio" name="builtin-book" value="ixdzs8" />
-                  <span><b>爱下电子书</b><small>内置书源 · 标识 ixdzs8</small></span>
-                </label>
-              </div>
-              <p class="src-modal-note">现成书源可以直接导入；重复添加会自动跳过。</p>
-            </div>
             <div v-show="modalTab === 'file'" class="src-tab-panel" role="tabpanel">
               <div class="src-dropzone">
                 <label class="btn btn-soft">
@@ -469,7 +435,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <Loader2 v-if="submitting" class="size-4 animate-spin" />
               <Upload v-else-if="modalTab === 'file'" class="size-4" />
               <Plus v-else class="size-4" />
-              {{ modalTab === 'builtin' ? '导入内置书源' : modalTab === 'file' ? '上传并导入' : '导入书源' }}
+              {{ modalTab === 'file' ? '上传并导入' : '导入书源' }}
             </button>
           </div>
         </form>

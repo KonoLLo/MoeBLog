@@ -142,7 +142,7 @@ watch(active, (on) => {
             </select></label
           >
           <template v-if="current.entries">
-            <label v-if="current.entries[0].source !== 'kwting'"
+            <label
               >优先音质
               <select class="inp" v-model="quality" @change="switchSource(sourceIndex)">
                 <option value="low">流畅</option>
@@ -157,7 +157,7 @@ watch(active, (on) => {
               :class="i === sourceIndex && 'text-primary'"
               @click="switchSource(i)"
             >
-              {{ catalog.find((p) => p.id === e.source)?.name }}
+              {{ catalog.find((p) => p.id === e.source)?.name || e.source }}
             </button>
           </template>
         </div>

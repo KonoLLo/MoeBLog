@@ -1,65 +1,105 @@
 import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core'
 import variant from '@jitl/quickjs-wasmfile-release-sync'
 import wasmLocation from '@jitl/quickjs-wasmfile-release-sync/wasm?url'
-import library from 'crypto-js/crypto-js.js?raw'
-import { invokePlugin, type Relay } from './runtime'
+import cryptoJs from 'crypto-js/crypto-js.js?raw'
+import bigInt from 'big-integer/BigInteger.js?raw'
+import { invokePlugin, type Relay, type RelayRequest, type RelayResponse } from './runtime'
 import { type Plugin } from '../../../src/modules/musicCatalog'
 
 const engine = newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmLocation }))
-const cache = new Map<string, { expires: number; data: unknown }>()
-const relayFor = (plugin:Plugin):Relay => async (url, method, body, headers) => {
-  // The player endpoint permits anonymous browser reads. Resolve near the listener.
-  if (plugin.authHost!=='nmobi.kuwo.cn' && method === 'GET' && url.startsWith('https://nmobi.kuwo.cn/mobi.s?') && url.length <= 4096) {
+
+function relayFor(plugin: Plugin): Relay {
+  return async (request: RelayRequest) => {
+    let hostname = ''
     try {
-      const response = await fetch(url, {
+      const parsed = new URL(request.url)
+      hostname = parsed.hostname
+      if (parsed.protocol !== 'https:' || parsed.port) hostname = ''
+    } catch {}
+    const login = plugin.authHost && hostname === plugin.authHost ? { loginId: plugin.id, hash: plugin.hash } : {}
+    let response: Response
+    try {
+      response = await fetch('/api/music/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         credentials: 'omit',
-        redirect: 'error',
-        referrerPolicy: 'no-referrer',
-        signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({
+          url: request.url,
+          method: request.method,
+          body: request.body,
+          headers: request.headers,
+          responseType: request.responseType,
+          ...login,
+        }),
+        signal: AbortSignal.timeout(12000),
       })
-      if (response.ok) {
-        const result = await response.json()
-        if (result?.data?.url) return result
-      }
-    } catch {
-      // Browser transport unavailable; use the same bounded endpoint on the server.
+    } catch (e) {
+      const name = (e as { name?: string } | null)?.name
+      if (name === 'TimeoutError' || name === 'AbortError')
+        throw Object.assign(Error('上游请求超时'), { code: 'timeout' })
+      throw Object.assign(Error('上游请求失败'), { code: 'network' })
     }
+    if (!response.ok) {
+      let payload: { error?: unknown; code?: unknown } | null = null
+      try {
+        payload = await response.json()
+      } catch {}
+      const code =
+        typeof payload?.code === 'string'
+          ? payload.code
+          : response.status === 403
+            ? 'forbidden'
+            : response.status === 400
+              ? 'bad_request'
+              : 'network'
+      const message =
+        typeof payload?.error === 'string'
+          ? payload.error
+          : response.status === 403
+            ? '该请求不在音乐源白名单内'
+            : '上游请求失败'
+      throw Object.assign(Error(message), { code })
+    }
+    const text = await response.text()
+    let data: RelayResponse
+    try {
+      data = JSON.parse(text)
+    } catch {
+      throw Object.assign(Error('上游响应格式无效'), { code: 'network' })
+    }
+    if (!data || typeof data.status !== 'number' || !data.headers || typeof data.headers !== 'object')
+      throw Object.assign(Error('上游响应格式无效'), { code: 'network' })
+    return data
   }
-  // Charts share the configuration endpoint but have distinct request bodies.
-  const config = url.startsWith('https://moro.cn.mt/api/') && /^\{"action":"(?:open|plan)"\}$/.test(body)
-  const saved = cache.get(url)
-  if (config && saved && saved.expires > Date.now()) return saved.data
-  const res = await fetch('/api/music/request', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'omit',
-    body: JSON.stringify({ url, method, body, headers, ...(plugin.authHost===new URL(url).hostname?{loginId:plugin.id,hash:plugin.hash}:{}) }),
-    signal: AbortSignal.timeout(11000),
-  })
-  if (!res.ok) throw Error('接口暂不可用')
-  const text = await res.text()
-  let data
-  try {
-    data = JSON.parse(text)
-  } catch {
-    return text
-  }
-  if (config && data?.code === 0) cache.set(url, { expires: Date.now() + 1800000, data })
-  return data
 }
 
 const scripts = new Map<string, string>()
-async function source(plugin:Plugin) {
-  if (!plugin) throw Error('未知音源')
-  const id=plugin.id
+async function source(plugin: Plugin) {
+  if (!plugin) throw Object.assign(Error('未知音源'), { code: 'not_found' })
   const cached = scripts.get(plugin.hash)
   if (cached) return cached
-  const res = await fetch('/api/music/plugin/' + id + '?v=' + plugin.hash + (plugin.custom?'&custom=1':''), { credentials: 'omit' })
-  if (!res.ok) throw Error('插件下载失败')
+  const res = await fetch('/api/music/plugin/' + plugin.id + '?v=' + plugin.hash, {
+    credentials: 'omit',
+  })
+  if (!res.ok) {
+    let payload: { error?: unknown } | null = null
+    try {
+      payload = await res.json()
+    } catch {}
+    const message =
+      typeof payload?.error === 'string'
+        ? payload.error
+        : res.status === 404
+          ? '音源不存在或已停用'
+          : res.status === 503
+            ? '音源同步中，请稍后重试'
+            : '插件下载失败'
+    throw Object.assign(Error(message), { code: res.status === 404 ? 'not_found' : 'download' })
+  }
   const bytes = await res.arrayBuffer()
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   if (Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('') !== plugin.hash)
-    throw Error('插件版本发生变化，已停止加载')
+    throw Object.assign(Error('插件版本发生变化，已停止加载'), { code: 'integrity' })
   const code = new TextDecoder().decode(bytes)
   scripts.set(plugin.hash, code)
   return code
@@ -69,7 +109,7 @@ self.onmessage = async ({ data }) => {
   try {
     const result = await invokePlugin(
       await engine,
-      library,
+      { cryptoJs, bigInt },
       await source(data.plugin),
       data.method,
       data.args,
@@ -77,7 +117,10 @@ self.onmessage = async ({ data }) => {
     )
     self.postMessage({ result })
   } catch (e) {
-    const msg = e instanceof Error ? e.message : ''
-    self.postMessage({ error: msg.startsWith('插件版本') ? msg : '音源暂不可用，请稍后重试' })
+    const error = e as { message?: unknown; code?: unknown } | null
+    const message =
+      typeof error?.message === 'string' && error.message ? error.message : '音源暂不可用，请稍后重试'
+    const code = typeof error?.code === 'string' ? error.code : undefined
+    self.postMessage({ error: message, ...(code ? { code } : {}) })
   }
 }

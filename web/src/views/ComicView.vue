@@ -183,10 +183,14 @@ const curComicSourceName = computed(() => {
   return sources.value.find((s) => s.key === key)?.name || key
 })
 
-const sourceOptions = computed(() => [
-  { value: '', label: '全部书源' },
-  ...sources.value.map((s) => ({ value: s.key, label: s.name || s.key })),
-])
+const sourceOptions = computed(() =>
+  sources.value.length
+    ? [
+        { value: '', label: '全部书源' },
+        ...sources.value.map((s) => ({ value: s.key, label: s.name || s.key })),
+      ]
+    : [],
+)
 
 function readProgress(): Record<string, ProgressItem> {
   try {

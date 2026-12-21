@@ -162,7 +162,18 @@ export default defineConfig(() => {
     server: {
       port: 5173,
       proxy: {
-        '/api': 'http://127.0.0.1:8787',
+        '/api': {
+          target: 'http://127.0.0.1:8787',
+          changeOrigin: true,
+          configure(proxy) {
+            proxy.on('proxyReq', (proxyReq, req) => {
+              const origin = req.headers.origin
+              if (origin === 'http://127.0.0.1:5173' || origin === 'http://localhost:5173') {
+                proxyReq.setHeader('Origin', 'http://127.0.0.1:8787')
+              }
+            })
+          },
+        },
         '/proxy': 'http://127.0.0.1:8787',
       },
     },
