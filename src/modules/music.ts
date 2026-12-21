@@ -939,6 +939,7 @@ type KwtingAlbumData = {
 }
 const KWTING_PAGE_SIZE = 300
 const KWTING_MAX_PAGES = 20
+const KWTING_MAX_FETCHES = 32
 const KWTING_TTL = 600000
 const kwtingCache = new Map<string, { expires: number; data: KwtingAlbumData }>()
 const kwtingInflight = new Map<string, Promise<KwtingAlbumData>>()
@@ -1022,37 +1023,85 @@ async function fetchKwtingAlbum(albumId: string): Promise<KwtingAlbumData> {
   const firstRows = first.musiclist as unknown[]
   if (!firstRows.length) throw Object.assign(Error('empty'), { code: 'empty' })
   const declared = Number(first.songnum)
-  const totalHint =
-    Number.isFinite(declared) && declared > 0 ? Math.floor(declared) : firstRows.length
+  const declaredTotal = Number.isFinite(declared) && declared > 0 ? Math.floor(declared) : 0
+  const target = Math.min(declaredTotal, KWTING_MAX_PAGES * KWTING_PAGE_SIZE)
+  const totalHint = declaredTotal || firstRows.length
   const pages = Math.min(
     Math.max(1, Math.ceil(totalHint / KWTING_PAGE_SIZE)),
     KWTING_MAX_PAGES,
   )
-  const rest =
-    pages > 1
-      ? await Promise.all(
-          Array.from({ length: pages - 1 }, (_, index) => kwtingPage(albumId, index + 1)),
-        )
-      : []
-  const allRows = [firstRows, ...rest.map((page) => page.musiclist as unknown[])].flat()
   const albumArtist = kwtingText(first.artist, 200)
   const seen = new Set<string>()
+  const tracks = new Set<number>()
+  let trackMode = declaredTotal > 0
   const entries: { track: number; order: number; item: KwtingChapter }[] = []
-  for (const raw of allRows) {
-    if (!isObject(raw)) continue
-    const rid = kwtingText(raw.id ?? raw.rid ?? raw.musicrid, 20)
-    if (!/^\d{1,20}$/.test(rid) || seen.has(rid)) continue
-    const title = kwtingText(raw.name ?? raw.songname, 400)
-    if (!title) continue
-    const track = Number(raw.track)
-    const artist = kwtingText(raw.artist, 120) || albumArtist
-    const duration = Math.max(0, Math.round(Number(raw.duration) || 0))
-    seen.add(rid)
-    entries.push({
-      track: Number.isFinite(track) && track > 0 ? track : 0,
-      order: entries.length,
-      item: { id: 'kwting_song_' + rid, title, artist, duration },
-    })
+  const addRows = (rows: unknown[]) => {
+    let added = 0
+    for (const raw of rows) {
+      if (entries.length >= KWTING_MAX_PAGES * KWTING_PAGE_SIZE) break
+      if (!isObject(raw)) continue
+      const rid = kwtingText(raw.id ?? raw.rid ?? raw.musicrid, 20)
+      if (!/^\d{1,20}$/.test(rid) || seen.has(rid)) continue
+      const title = kwtingText(raw.name ?? raw.songname, 400)
+      if (!title) continue
+      const track = Number(raw.track)
+      if (!Number.isInteger(track) || track <= 0 || (declaredTotal && track > declaredTotal)) {
+        trackMode = false
+      } else if (tracks.has(track)) {
+        trackMode = false
+      } else {
+        tracks.add(track)
+      }
+      const artist = kwtingText(raw.artist, 120) || albumArtist
+      const duration = Math.max(0, Math.round(Number(raw.duration) || 0))
+      seen.add(rid)
+      entries.push({
+        track: Number.isFinite(track) && track > 0 ? track : 0,
+        order: entries.length,
+        item: { id: 'kwting_song_' + rid, title, artist, duration },
+      })
+      added++
+    }
+    return added
+  }
+  addRows(firstRows)
+  const fetchPages = async (list: number[]) => {
+    const results = await Promise.allSettled(list.map((pn) => kwtingPage(albumId, pn)))
+    let added = 0
+    for (const result of results) {
+      if (result.status !== 'fulfilled') continue
+      const rows = result.value.musiclist
+      if (Array.isArray(rows)) added += addRows(rows as unknown[])
+    }
+    return added
+  }
+  let fetches = 1
+  if (pages > 1) {
+    fetches += pages - 1
+    await fetchPages(Array.from({ length: pages - 1 }, (_, index) => index + 1))
+  }
+  let zeroRounds = 0
+  for (let round = 0; round < 8 && target > 0 && entries.length < target; round++) {
+    if (zeroRounds >= 4) break
+    const candidates = new Set<number>()
+    if (trackMode) {
+      for (let track = 1; track <= target; track++) {
+        if (tracks.has(track)) continue
+        const ascending = Math.floor((track - 1) / KWTING_PAGE_SIZE)
+        const descending = Math.floor((declaredTotal - track) / KWTING_PAGE_SIZE)
+        if (ascending >= 0 && ascending < pages) candidates.add(ascending)
+        if (descending >= 0 && descending < pages) candidates.add(descending)
+      }
+    }
+    if (!candidates.size) for (let pn = 0; pn < pages; pn++) candidates.add(pn)
+    const budget = KWTING_MAX_FETCHES - fetches
+    if (budget <= 0) break
+    const batch = [...candidates].slice(0, budget)
+    if (!batch.length) break
+    fetches += batch.length
+    const added = await fetchPages(batch)
+    if (added === 0) zeroRounds++
+    else zeroRounds = 0
   }
   if (!entries.length) throw Object.assign(Error('empty'), { code: 'empty' })
   if (entries.every((entry) => entry.track > 0))
@@ -1121,35 +1170,6 @@ music.get('/kwting/album/:id', async (c) => {
       },
       empty ? 404 : timeout ? 504 : 502,
     )
-  }
-})
-
-music.get('/kwting/probe/:id/:pn', async (c) => {
-  const albumId = c.req.param('id')
-  const pn = Number(c.req.param('pn'))
-  if (!/^\d{1,15}$/.test(albumId) || !Number.isInteger(pn) || pn < 0 || pn > 50)
-    return c.json({ error: 'bad' }, 400)
-  const started = Date.now()
-  try {
-    const data = await kwtingPage(albumId, pn)
-    const rows = Array.isArray(data.musiclist) ? (data.musiclist as unknown[]) : []
-    const tracks = rows
-      .map((row) => (isObject(row) ? Number(row.track) : 0))
-      .filter((n) => Number.isFinite(n) && n > 0)
-    const first = rows[0]
-    const last = rows[rows.length - 1]
-    return c.json({
-      pn,
-      ms: Date.now() - started,
-      rows: rows.length,
-      min: tracks.length ? Math.min(...tracks) : 0,
-      max: tracks.length ? Math.max(...tracks) : 0,
-      songnum: data.songnum,
-      first: isObject(first) ? String(first.name).slice(0, 50) : '',
-      last: isObject(last) ? String(last.name).slice(0, 50) : '',
-    })
-  } catch (error) {
-    return c.json({ pn, error: String(error), ms: Date.now() - started }, 500)
   }
 })
 

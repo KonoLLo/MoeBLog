@@ -2362,6 +2362,68 @@ test('酷我听书专辑接口聚合全部页码、去重并按集数排序', as
   assert.equal((await cached.json()).items.length, 302)
 })
 
+test('酷我听书上游升降序翻转时自动补齐缺失章节', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  const total = 605
+  const makeRows = (tracks) =>
+    tracks.map((track) => ({
+      id: String(500000 + track),
+      name: `大苍守夜人-${String(track).padStart(3, '0')}集`,
+      artist: '旗子书屋',
+      duration: '30',
+      track: String(track),
+      pic120: 'http://img3.kuwo.cn/star/albumcover/120/b.png',
+    }))
+  const ascending = (pn) => {
+    const start = pn * 300 + 1
+    const end = Math.min(total, start + 299)
+    return makeRows(Array.from({ length: Math.max(0, end - start + 1) }, (_, i) => start + i))
+  }
+  const descending = (pn) => {
+    const high = total - pn * 300
+    const low = Math.max(1, high - 299)
+    return makeRows(Array.from({ length: Math.max(0, high - low + 1) }, (_, i) => high - i))
+  }
+  const plans = {
+    '0': [descending(0), descending(0), ascending(0)],
+    '1': [descending(1)],
+    '2': [ascending(2), ascending(2), ascending(2)],
+  }
+  const counts = new Map()
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(String(input))
+    const pn = url.searchParams.get('pn')
+    calls.push(pn)
+    const index = counts.get(pn) || 0
+    counts.set(pn, index + 1)
+    const plan = plans[pn] || []
+    return Response.json({
+      songnum: String(total),
+      name: '大苍守夜人',
+      artist: '旗子书屋',
+      hts_img: 'http://img1.kuwo.cn/star/albumcover/240/b.png',
+      musiclist: plan[Math.min(index, plan.length - 1)] || [],
+    })
+  })
+  const res = await music.request('/kwting/album/990106', { method: 'GET' }, env)
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.total, 605)
+  assert.equal(data.items.length, 605)
+  assert.equal(new Set(data.items.map((item) => item.id)).size, 605)
+  assert.equal(data.items[0].title, '大苍守夜人-001集')
+  assert.equal(data.items.at(-1).title, '大苍守夜人-605集')
+  assert.deepEqual(
+    data.items.map((item) => Number(item.title.match(/(\d+)集/)[1])),
+    Array.from({ length: 605 }, (_, i) => i + 1),
+  )
+  assert.ok(calls.length > 3)
+  assert.ok((counts.get('0') || 0) >= 3)
+  assert.ok((counts.get('2') || 0) >= 3)
+})
+
 test('酷我听书专辑接口校验参数、合并并发请求并区分失败状态', async (t) => {
   const { db, env } = makeEnv()
   t.after(() => db.close())
