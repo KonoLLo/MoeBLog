@@ -252,6 +252,88 @@ const paths = new Set([
   'lyrics.kugou.com/download',
 ])
 
+function qqVkeyBody(url: URL, body: string) {
+  if (
+    !checkQuery(url, {
+      format: oneOf('json'),
+      platform: oneOf('yqq'),
+      guid: (value) => /^[0-9a-f]{16}$/i.test(value),
+      uin: oneOf('0'),
+    })
+  )
+    return false
+  const data = parseJson(body)
+  if (!isObject(data) || Object.keys(data).length !== 1) return false
+  const vkey = data.vkey
+  if (!isObject(vkey) || Object.keys(vkey).length !== 3) return false
+  if (vkey.module !== 'vkey.GetVkeyServer' || vkey.method !== 'CgiGetVkey') return false
+  const param = vkey.param
+  if (!isObject(param)) return false
+  const keys = ['guid', 'songmid', 'songtype', 'uin', 'loginflag', 'platform']
+  if (Object.keys(param).length !== keys.length || !keys.every((key) => hasOwn(param, key))) return false
+  if (param.guid !== url.searchParams.get('guid')) return false
+  if (param.uin !== '0' || param.loginflag !== 0 || param.platform !== '11') return false
+  const mids = param.songmid
+  const types = param.songtype
+  if (!Array.isArray(mids) || mids.length < 1 || mids.length > 10) return false
+  if (!mids.every((mid) => typeof mid === 'string' && /^[A-Za-z0-9]{10,20}$/.test(mid))) return false
+  if (!Array.isArray(types) || types.length !== mids.length || !types.every((type) => type === 0)) return false
+  return true
+}
+
+type QQMusicSearch = { query: string; page: number; num: number }
+
+function qqMusicSearch(url: URL, method: string, body: string): QQMusicSearch | null {
+  if (
+    method !== 'POST' ||
+    url.protocol !== 'https:' ||
+    url.hostname !== 'u.y.qq.com' ||
+    url.pathname !== '/cgi-bin/musicu.fcg' ||
+    url.search ||
+    url.port ||
+    url.username ||
+    url.password ||
+    url.hash
+  )
+    return null
+  const data = parseJson(body)
+  if (!isObject(data) || Object.keys(data).length !== 1) return null
+  const req = data.req_1
+  if (!isObject(req) || Object.keys(req).length !== 3) return null
+  if (req.module !== 'music.search.SearchCgiService' || req.method !== 'DoSearchForQQMusicDesktop')
+    return null
+  const param = req.param
+  if (!isObject(param)) return null
+  const keys = ['num_per_page', 'page_num', 'query', 'search_type']
+  if (Object.keys(param).length !== keys.length || !keys.every((key) => hasOwn(param, key))) return null
+  if (param.search_type !== 0) return null
+  if (typeof param.query !== 'string' || !isText(1, 100)(param.query)) return null
+  const page = param.page_num
+  const num = param.num_per_page
+  if (!Number.isInteger(page) || page < 1 || page > 50) return null
+  if (!Number.isInteger(num) || num < 1 || num > 50) return null
+  return { query: param.query, page, num }
+}
+
+function qqMusicSearchResult(payload: unknown, search: QQMusicSearch) {
+  if (!isObject(payload) || !isObject(payload.data) || !isObject(payload.data.song)) return null
+  const song = payload.data.song
+  if (!Array.isArray(song.list)) return null
+  const list = song.list.slice(0, search.num)
+  const totalnum = Number.isFinite(song.totalnum) ? song.totalnum : list.length
+  return {
+    code: 0,
+    req_1: {
+      code: 0,
+      data: {
+        body: { song: { list } },
+        code: 0,
+        meta: { perpage: search.num, curpage: search.page, totalnum },
+      },
+    },
+  }
+}
+
 function pluginEndpoint(url: URL, method: string, body: string) {
   const key = url.hostname + url.pathname
   // The plugin's legacy Kugou public catalog has HTTP-only endpoints. No user headers or credentials.
@@ -294,7 +376,8 @@ function pluginEndpoint(url: URL, method: string, body: string) {
       return checkQuery(url, { keywords: isText(1,200), type: oneOf('single'), page: isDigits })
     return paths.has(key)
   }
-  if (method !== 'POST' || url.search || body.length > 16384) return false
+  if (method !== 'POST' || body.length > 16384) return false
+  if (url.search) return key === 'u.y.qq.com/cgi-bin/musicu.fcg' && qqVkeyBody(url, body)
   if (key === 'moro.cn.mt/api/kwting' && body.startsWith('{"action":"sheetsByTag",')) {
     const match = /,"page":([1-9]|[1-4][0-9]|50)\}$/.exec(body)
     if (!match) return false
@@ -983,6 +1066,43 @@ music.post('/request', async (c) => {
       (url.hostname === 'music.163.com' || url.hostname === 'interface3.music.163.com') ? 'application/x-www-form-urlencoded' : 'application/json',
     )
   try {
+    if (method === 'POST') {
+      const search = qqMusicSearch(url, method, body)
+      if (search) {
+        try {
+          const target = new URL('https://c.y.qq.com/soso/fcgi-bin/client_search_cp')
+          target.searchParams.set('w', search.query)
+          target.searchParams.set('p', String(search.page))
+          target.searchParams.set('n', String(search.num))
+          target.searchParams.set('format', 'json')
+          target.searchParams.set('cr', '1')
+          target.searchParams.set('new_json', '1')
+          const r = await fetch(target, {
+            method: 'GET',
+            headers: new Headers({
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/106.0.0.0 Safari/537.36',
+              Referer: 'https://y.qq.com/',
+              Accept: 'application/json, text/plain, */*',
+            }),
+            signal: AbortSignal.timeout(9000),
+            redirect: 'manual',
+          })
+          if (r.ok) {
+            const converted = qqMusicSearchResult(
+              JSON.parse(await upstreamText(r.body, 1200000)),
+              search,
+            )
+            if (converted)
+              return c.json({
+                status: 200,
+                statusText: 'OK',
+                headers: { 'content-type': 'application/json; charset=utf-8' },
+                text: JSON.stringify(converted),
+              })
+          }
+        } catch {}
+      }
+    }
     const r = await fetch(url, {
       method,
       headers,

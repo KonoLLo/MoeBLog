@@ -480,7 +480,42 @@ const noopConsole={log:noop,warn:noop,error:noop,info:noop,debug:noop,trace:noop
 const console=noopConsole
 const crypto=cryptoObj()
 const performance={now:function(){return Date.now()}}
-const setTimeout=noop,clearTimeout=noop,setInterval=noop,clearInterval=noop
+var timers=[],timerId=0,timerSeq=0
+function setTimeout(fn,delay){
+  if(typeof fn!=='function') return 0
+  if(timers.length>=256) throw Error('定时器数量过多')
+  var id=++timerId
+  var args=Array.prototype.slice.call(arguments,2)
+  timers.push({id:id,fn:fn,args:args,at:Date.now()+Math.max(0,Number(delay)||0),order:++timerSeq})
+  return id
+}
+function clearTimeout(id){
+  timers=timers.filter(function(t){return t.id!==id})
+}
+const setInterval=noop,clearInterval=noop
+function drainTimers(){
+  var now=Date.now(),due=[]
+  timers=timers.filter(function(t){if(t.at<=now){due.push(t);return false}return true})
+  due.sort(function(a,b){return a.at-b.at||a.order-b.order})
+  for(var i=0;i<due.length;i++){
+    try{due[i].fn.apply(null,due[i].args)}
+    catch(e){state.done=true;state.error=e&&e.message!==undefined?String(e.message):String(e);state.code=e&&e.code?String(e.code):''}
+  }
+  return due.length
+}
+function nextTimerDelay(){
+  if(!timers.length) return -1
+  var at=Infinity
+  for(var i=0;i<timers.length;i++) if(timers[i].at<at) at=timers[i].at
+  if(at===Infinity) return -1
+  return Math.max(0,at-Date.now())
+}
+globalThis.__musicTimers=function(){
+  try{return String(drainTimers())}catch(e){return '0'}
+}
+globalThis.__nextTimer=function(){
+  try{return String(nextTimerDelay())}catch(e){return '-1'}
+}
 globalThis.fetch=fetch
 globalThis.Headers=Headers
 globalThis.AbortSignal=AbortSignal
@@ -703,6 +738,22 @@ export async function invokePlugin(
         throw Error(detail || '插件任务失败')
       }
       jobs.dispose()
+      let drained = 0
+      try {
+        drained = Number(run('globalThis.__musicTimers()')) || 0
+      } catch {}
+      if (drained > 0) {
+        const afterTimers = vm.runtime.executePendingJobs()
+        if (afterTimers.error) {
+          let detail = ''
+          try {
+            detail = messageOf(vm.dump(afterTimers.error))
+          } catch {}
+          afterTimers.error.dispose()
+          throw Error(detail || '插件任务失败')
+        }
+        afterTimers.dispose()
+      }
       const snapshot = JSON.parse(
         run(
           '(function(){try{return JSON.stringify({done:!!state.done,error:state.error||"",code:state.code||"",has:hasOwn(state,"data"),data:state.done&&!state.error?state.data:undefined,request:queue.length?queue.shift():null})}catch(e){return JSON.stringify({done:true,error:"插件返回结果无法序列化",code:"",request:null})}})()',
@@ -716,6 +767,14 @@ export async function invokePlugin(
       }
       const request = snapshot.request
       if (!request || !Number.isSafeInteger(request.id)) {
+        let wait = -1
+        try {
+          wait = Number(run('globalThis.__nextTimer()'))
+        } catch {}
+        if (Number.isFinite(wait) && wait >= 0) {
+          await new Promise((resolve) => setTimeout(resolve, Math.min(1000, Math.max(1, wait))))
+          continue
+        }
         const error = Error(failure || '音源未返回数据')
         if (failureCode) (error as { code?: string }).code = failureCode
         throw error

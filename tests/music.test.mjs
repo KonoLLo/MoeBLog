@@ -24,6 +24,7 @@ const {
 } = await import('../web/src/music/sources.ts')
 const { createDiscovery } = await import('../web/src/music/discovery.ts')
 const { invokePlugin } = await import('../web/src/music/runtime.ts')
+const { kuwoMobiUrl, kuwoPreview, relayKuwoDirect } = await import('../web/src/music/relay.ts')
 const { songs, mergeTracks, mediaUrl, identity } = await import('../web/src/music/tracks.ts')
 const {
   audiobookAlbumKey,
@@ -779,6 +780,37 @@ test('插件沙箱只暴露必要内置对象，并把 axios/fetch 请求转成�
   })
 })
 
+test('插件定时器按到期顺序执行、可取消且异常能回传', async () => {
+  const order = await invoke(
+    `module.exports.go=async()=>{
+      const log=[]
+      const cancelled=setTimeout(()=>log.push('bad'),5)
+      clearTimeout(cancelled)
+      const id=setTimeout((a,b)=>log.push(a+b),10,'x',2)
+      await new Promise((resolve)=>setTimeout(()=>{log.push('end');resolve()},25))
+      return [log,typeof id==='number'&&id>0]
+    }`,
+  )
+  assert.deepEqual(order, [['x2', 'end'], true])
+
+  await assert.rejects(
+    () =>
+      invoke(
+        `module.exports.go=async()=>{
+          await new Promise(()=>{setTimeout(()=>{throw Object.assign(Error('定时器出错'),{code:'auth'})},1)})
+        }`,
+      ),
+    (e) => e.code === 'auth' && e.message === '定时器出错',
+  )
+
+  const started = performance.now()
+  await assert.rejects(
+    () => invoke(`module.exports.go=async()=>{await new Promise(()=>{})}`),
+    /音源未返回数据/,
+  )
+  assert.ok(performance.now() - started < 2000)
+})
+
 test('插件能力元数据、错误码与运行限制', async (t) => {
   const meta = await invoke(
     `module.exports={
@@ -954,6 +986,70 @@ test('真实 CryptoJS、big-integer、qs 与 Web API 在沙箱内可用', async 
     'x=1',
   ])
   assert.deepEqual(result.rel, ['https://base.test/b?q=1', 'base.test', '/b', '?q=1'])
+})
+
+test('QQ 音乐 vkey 取链请求白名单只放行精确结构', () => {
+  const ok = (url, method = 'GET', body = '') => assert.equal(allowed(new URL(url), method, body), true, `${method} ${url}`)
+  const no = (url, method = 'GET', body = '') => assert.equal(allowed(new URL(url), method, body), false, `${method} ${url}`)
+  const url = 'https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&platform=yqq&guid=39934da454bc4000&uin=0'
+  const vkey = (patch = {}, remove = []) => {
+    const body = {
+      vkey: {
+        module: 'vkey.GetVkeyServer',
+        method: 'CgiGetVkey',
+        param: {
+          guid: '39934da454bc4000',
+          songmid: ['000yNFYq3eC31z'],
+          songtype: [0],
+          uin: '0',
+          loginflag: 0,
+          platform: '11',
+        },
+      },
+    }
+    for (const [path, value] of Object.entries(patch)) {
+      const keys = path.split('.')
+      let target = body
+      for (const key of keys.slice(0, -1)) target = target[key]
+      if (value === undefined) delete target[keys.at(-1)]
+      else target[keys.at(-1)] = value
+    }
+    for (const path of remove) {
+      const keys = path.split('.')
+      let target = body
+      for (const key of keys.slice(0, -1)) target = target[key]
+      delete target[keys.at(-1)]
+    }
+    return JSON.stringify(body)
+  }
+  ok(url, 'POST', vkey())
+  ok(url, 'POST', vkey({ 'vkey.param.songmid': ['000yNFYq3eC31z', '0039MnYb0qxYhV'], 'vkey.param.songtype': [0, 0] }))
+  no('http://u.y.qq.com/cgi-bin/musicu.fcg?format=json&platform=yqq&guid=39934da454bc4000&uin=0', 'POST', vkey())
+  no(url, 'GET', '')
+  no(url + '&extra=1', 'POST', vkey())
+  no(url.replace('uin=0', 'uin=1'), 'POST', vkey())
+  no(url.replace('platform=yqq', 'platform=other'), 'POST', vkey())
+  no(url.replace('guid=39934da454bc4000', 'guid=zzzz'), 'POST', vkey())
+  no(url + '&guid=39934da454bc4000', 'POST', vkey())
+  no(url.replace('39934da454bc4000', '39934da454bc4001'), 'POST', vkey())
+  no(url, 'POST', vkey({ 'vkey.module': 'vkey.Other' }))
+  no(url, 'POST', vkey({ 'vkey.method': 'Other' }))
+  no(url, 'POST', vkey({ 'vkey.extra': 1 }))
+  no(url, 'POST', vkey({ extra: {} }))
+  no(url, 'POST', vkey({ 'vkey.param.guid': '39934da454bc4001' }))
+  no(url, 'POST', vkey({ 'vkey.param.uin': '1' }))
+  no(url, 'POST', vkey({ 'vkey.param.loginflag': 1 }))
+  no(url, 'POST', vkey({ 'vkey.param.platform': '20' }))
+  no(url, 'POST', vkey({ 'vkey.param.extra': 1 }))
+  no(url, 'POST', vkey({}, ['vkey.param.platform']))
+  no(url, 'POST', vkey({ 'vkey.param.songmid': [] }))
+  no(url, 'POST', vkey({ 'vkey.param.songmid': ['short'], 'vkey.param.songtype': [0] }))
+  no(url, 'POST', vkey({ 'vkey.param.songmid': ['bad/mid-1234'], 'vkey.param.songtype': [0] }))
+  no(url, 'POST', vkey({ 'vkey.param.songmid': Array.from({ length: 11 }, (_, i) => '000yNFYq3eC3' + i), 'vkey.param.songtype': Array(11).fill(0) }))
+  no(url, 'POST', vkey({ 'vkey.param.songtype': [1] }))
+  no(url, 'POST', vkey({ 'vkey.param.songtype': [] }))
+  no(url, 'POST', vkey({ 'vkey.param.songmid': ['000yNFYq3eC31z', '0039MnYb0qxYhV'] }))
+  no('https://u.y.qq.com/cgi-bin/musicu.fcg', 'POST', vkey())
 })
 
 test('音乐源请求白名单精确限制域名、路径、方法和查询结构', () => {
@@ -1543,6 +1639,179 @@ function requestJson(body, extraHeaders = {}) {
 }
 
 const SEARCH_URL = 'https://www.ximalaya.com/revision/search?core=track&kw=abc&page=1'
+
+test('音乐请求接口把 QQ 旧版音乐搜索转换为可用曲库接口并在失败时回退', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  const calls = []
+  let mode = 'ok'
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const href = String(input)
+    calls.push({ href, init })
+    if (href.startsWith('https://c.y.qq.com/soso/fcgi-bin/client_search_cp')) {
+      if (mode === 'throw') throw Error('boom')
+      if (mode === 'bad') return new Response('not json', { status: 200 })
+      return Response.json({
+        data: {
+          song: {
+            totalnum: 123,
+            list: [{ mid: 'a', name: '一' }, { mid: 'b', name: '二' }, { mid: 'c', name: '三' }],
+          },
+        },
+      })
+    }
+    return Response.json({ code: 0, req_1: { code: 2001, data: { body: { song: { list: [] } } } } })
+  })
+  const legacy = {
+    url: 'https://u.y.qq.com/cgi-bin/musicu.fcg',
+    method: 'POST',
+    body: JSON.stringify({
+      req_1: {
+        module: 'music.search.SearchCgiService',
+        method: 'DoSearchForQQMusicDesktop',
+        param: { num_per_page: 2, page_num: 3, query: '周 杰伦', search_type: 0 },
+      },
+    }),
+    headers: {},
+  }
+  const res = await music.request('/request', requestJson(legacy), env)
+  assert.equal(res.status, 200)
+  const payload = await res.json()
+  assert.equal(payload.status, 200)
+  const converted = JSON.parse(payload.text)
+  assert.equal(converted.req_1.code, 0)
+  assert.deepEqual(converted.req_1.data.body.song.list, [{ mid: 'a', name: '一' }, { mid: 'b', name: '二' }])
+  assert.deepEqual(converted.req_1.data.meta, { perpage: 2, curpage: 3, totalnum: 123 })
+  assert.equal(calls.length, 1)
+  const target = new URL(calls[0].href)
+  assert.equal(target.origin + target.pathname, 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp')
+  assert.equal(target.searchParams.get('w'), '周 杰伦')
+  assert.equal(target.searchParams.get('p'), '3')
+  assert.equal(target.searchParams.get('n'), '2')
+  assert.equal(target.searchParams.get('format'), 'json')
+  assert.equal(target.searchParams.get('cr'), '1')
+  assert.equal(target.searchParams.get('new_json'), '1')
+  assert.equal(calls[0].init.method, 'GET')
+  assert.equal(calls[0].init.headers.get('referer'), 'https://y.qq.com/')
+
+  calls.length = 0
+  const album = {
+    ...legacy,
+    body: JSON.stringify({
+      req_1: {
+        module: 'music.search.SearchCgiService',
+        method: 'DoSearchForQQMusicDesktop',
+        param: { num_per_page: 20, page_num: 1, query: '周杰伦', search_type: 2 },
+      },
+    }),
+  }
+  const albumRes = await music.request('/request', requestJson(album), env)
+  assert.equal(albumRes.status, 200)
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].href.startsWith('https://u.y.qq.com/cgi-bin/musicu.fcg'))
+
+  for (const failure of ['throw', 'bad']) {
+    calls.length = 0
+    mode = failure
+    const fallback = await music.request('/request', requestJson(legacy), env)
+    assert.equal(fallback.status, 200)
+    assert.equal(calls.length, 2)
+    assert.ok(calls[0].href.startsWith('https://c.y.qq.com/soso/fcgi-bin/client_search_cp'))
+    assert.ok(calls[1].href.startsWith('https://u.y.qq.com/cgi-bin/musicu.fcg'))
+    assert.equal(JSON.parse((await fallback.json()).text).req_1.code, 2001)
+  }
+})
+
+test('酷我直连取链只放行精确 mobi 请求并重试试听响应', async () => {
+  const eligible = {
+    url: 'https://nmobi.kuwo.cn/mobi.s?f=web&user=0&source=kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk&type=convert_url_with_sign&rid=161633&br=128kmp3',
+    method: 'GET',
+    body: '',
+    headers: { 'user-agent': 'UA', referer: 'https://www.kuwo.cn/' },
+    responseType: 'text',
+  }
+  const canonical = new URL(eligible.url).href
+  assert.equal(kuwoMobiUrl(eligible), canonical)
+  assert.equal(kuwoMobiUrl({ ...eligible, method: 'POST' }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, body: 'x' }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, responseType: 'arraybuffer' }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, headers: { cookie: 'a' } }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('nmobi.kuwo.cn', 'nmobi.kuwo.cn.evil.com') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('https:', 'http:') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace(':443', '') + '#x' }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: 'https://nmobi.kuwo.cn:8443/mobi.s?' + new URL(eligible.url).searchParams }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('/mobi.s', '/other') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('br=128kmp3', 'br=128kmp3&x=1') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('br=128kmp3', 'br=128kmp3&br=128kmp3') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('rid=161633', 'rid=abc') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('f=web', 'f=app') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('user=0', 'user=1') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('convert_url_with_sign', 'other') }), '')
+  assert.equal(kuwoMobiUrl({ ...eligible, url: eligible.url.replace('br=128kmp3', 'br=128%0A') }), '')
+
+  const normal = '{"code":200,"data":{"bitrate":128,"duration":164,"format":"mp3","url":"x"}}'
+  const preview = '{"code":200,"data":{"bitrate":1,"duration":12,"format":"aac","url":"y"}}'
+  assert.equal(kuwoPreview(normal), false)
+  assert.equal(kuwoPreview('{"code":200,"data":{"bitrate":24000,"duration":164,"format":"mgg"}}'), false)
+  assert.equal(kuwoPreview(preview), true)
+  assert.equal(kuwoPreview('{"code":407,"data":null}'), false)
+  assert.equal(kuwoPreview('not json'), false)
+  assert.equal(kuwoPreview('{"code":200,"data":{}}'), true)
+
+  const inits = []
+  const res = await relayKuwoDirect(eligible, async (input, init) => {
+    inits.push({ input, init })
+    if (inits.length === 1)
+      return new Response(preview, { status: 200, headers: { 'content-type': 'application/json' } })
+    return new Response(normal, { status: 200, headers: { 'content-type': 'application/json' } })
+  })
+  assert.equal(res.status, 200)
+  assert.equal(res.headers['content-type'], 'application/json')
+  assert.equal(res.text, normal)
+  assert.equal(inits.length, 2)
+  assert.equal(String(inits[0].input), canonical)
+  assert.equal(inits[0].init.headers, undefined)
+  assert.equal(inits[0].init.method, 'GET')
+  assert.equal(inits[0].init.credentials, 'omit')
+  assert.equal(inits[0].init.cache, 'no-store')
+  assert.equal(inits[0].init.redirect, 'error')
+  assert.equal(inits[0].init.referrerPolicy, 'no-referrer')
+  assert.ok(inits[0].init.signal instanceof AbortSignal)
+
+  let previewCalls = 0
+  const allPreview = await relayKuwoDirect(eligible, async () => {
+    previewCalls++
+    return new Response(preview, { status: 200 })
+  })
+  assert.equal(previewCalls, 4)
+  assert.equal(allPreview.text, preview)
+
+  let blockedCalls = 0
+  assert.equal(
+    await relayKuwoDirect({ ...eligible, headers: { cookie: 'x' } }, async () => {
+      blockedCalls++
+      return new Response(normal)
+    }),
+    null,
+  )
+  assert.equal(blockedCalls, 0)
+
+  let failCalls = 0
+  assert.equal(
+    await relayKuwoDirect(eligible, async () => {
+      failCalls++
+      return new Response('bad', { status: 407 })
+    }),
+    null,
+  )
+  assert.equal(failCalls, 1)
+  assert.equal(
+    await relayKuwoDirect(eligible, async () => {
+      throw Error('cors')
+    }),
+    null,
+  )
+})
 
 test('音乐请求接口校验来源、参数、白名单，并只转发安全请求头', async (t) => {
   const { db, env } = makeEnv()

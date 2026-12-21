@@ -4,6 +4,7 @@ import wasmLocation from '@jitl/quickjs-wasmfile-release-sync/wasm?url'
 import cryptoJs from 'crypto-js/crypto-js.js?raw'
 import bigInt from 'big-integer/BigInteger.js?raw'
 import { invokePlugin, type Relay, type RelayRequest, type RelayResponse } from './runtime'
+import { relayKuwoDirect } from './relay'
 import { type Plugin } from '../../../src/modules/musicCatalog'
 
 const engine = newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmLocation }))
@@ -20,6 +21,8 @@ function relayFor(plugin: Plugin): Relay {
     // It is not a supported relay endpoint. Fail locally so the list uses its embedded covers.
     if (hostname === 'artistpicserver.kuwo.cn' && new URL(request.url).pathname === '/pic.web')
       throw Object.assign(Error('歌手图片接口不支持转发'), { code: 'forbidden' })
+    const direct = await relayKuwoDirect(request)
+    if (direct) return direct
     const login = plugin.authHost && hostname === plugin.authHost ? { loginId: plugin.id, hash: plugin.hash } : {}
     let response: Response
     try {
