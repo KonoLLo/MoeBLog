@@ -160,6 +160,472 @@
       }
     }
 
+    function elementAttrs(raw) {
+      var out = {}
+      if (raw && typeof raw === 'object') {
+        for (var k in raw) {
+          if (Object.prototype.hasOwnProperty.call(raw, k) && raw[k] != null) {
+            out[String(k).toLowerCase()] = toStr(raw[k])
+          }
+        }
+      }
+      return out
+    }
+
+    function BookElement(node, parent) {
+      this.tag = String(node && node.tag ? node.tag : '').toLowerCase()
+      this.attrs = elementAttrs(node && node.attrs)
+      this.nodes = []
+      Object.defineProperty(this, 'parentNode', {
+        value: parent || null,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      })
+      var list = node && Array.isArray(node.children) ? node.children : []
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i]
+        if (typeof c === 'string') this.nodes.push(c)
+        else if (c && typeof c === 'object') this.nodes.push(new BookElement(c, this))
+      }
+    }
+
+    function collectText(node, parts) {
+      for (var i = 0; i < node.nodes.length; i++) {
+        var c = node.nodes[i]
+        if (typeof c === 'string') {
+          if (c) parts.push(c)
+        } else if (c && !/^(script|style)$/.test(c.tag)) {
+          collectText(c, parts)
+        }
+      }
+    }
+
+    function serializeElement(node) {
+      if (typeof node === 'string') return node
+      var out = '<' + node.tag
+      for (var k in node.attrs) {
+        if (Object.prototype.hasOwnProperty.call(node.attrs, k)) {
+          out += ' ' + k + '="' + String(node.attrs[k]).replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"'
+        }
+      }
+      out += '>'
+      for (var i = 0; i < node.nodes.length; i++) out += serializeElement(node.nodes[i])
+      return out + '</' + node.tag + '>'
+    }
+
+    function elementChildren(node) {
+      var out = []
+      for (var i = 0; i < node.nodes.length; i++) {
+        if (typeof node.nodes[i] !== 'string') out.push(node.nodes[i])
+      }
+      return out
+    }
+
+    function elementIndex(node) {
+      var parent = node.parentNode
+      if (!parent) return -1
+      var index = 0
+      for (var i = 0; i < parent.nodes.length; i++) {
+        var c = parent.nodes[i]
+        if (typeof c === 'string' || !c) continue
+        if (c === node) return index
+        index++
+      }
+      return -1
+    }
+
+    function splitSelectorGroups(selector) {
+      var groups = []
+      var depth = 0
+      var quote = ''
+      var start = 0
+      for (var i = 0; i < selector.length; i++) {
+        var c = selector.charAt(i)
+        if (quote) {
+          if (c === quote) quote = ''
+          continue
+        }
+        if (c === '"' || c === "'") {
+          quote = c
+          continue
+        }
+        if (c === '[' || c === '(') {
+          depth++
+          continue
+        }
+        if (c === ']' || c === ')') {
+          if (depth > 0) depth--
+          continue
+        }
+        if (!depth && c === ',') {
+          groups.push(selector.slice(start, i))
+          start = i + 1
+        }
+      }
+      groups.push(selector.slice(start))
+      return groups
+    }
+
+    function parseCompound(text) {
+      var spec = { tag: '', classes: [], id: '', attrs: [], pseudos: [] }
+      var i = 0
+      while (i < text.length) {
+        var c = text.charAt(i)
+        if (c === '*') {
+          spec.tag = '*'
+          i++
+          continue
+        }
+        if (c === '.') {
+          var cm = /^\.([^\s.#[\]>]+)/.exec(text.slice(i))
+          if (!cm) return null
+          spec.classes.push(cm[1])
+          i += cm[0].length
+          continue
+        }
+        if (c === '#') {
+          var im = /^#([^\s.#[\]>]+)/.exec(text.slice(i))
+          if (!im) return null
+          spec.id = im[1]
+          i += im[0].length
+          continue
+        }
+        if (c === '[') {
+          var end = -1
+          var quote = ''
+          for (var j = i + 1; j < text.length; j++) {
+            var ch = text.charAt(j)
+            if (quote) {
+              if (ch === quote) quote = ''
+              continue
+            }
+            if (ch === '"' || ch === "'") {
+              quote = ch
+              continue
+            }
+            if (ch === ']') {
+              end = j
+              break
+            }
+          }
+          if (end < 0) return null
+          var body = text.slice(i + 1, end).trim()
+          var am = /^([^\s~|^$*=\]]+)\s*(?:([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?$/.exec(body)
+          if (!am) return null
+          spec.attrs.push({
+            name: am[1].toLowerCase(),
+            op: am[2] || '',
+            value: am[3] != null ? am[3] : am[4] != null ? am[4] : (am[5] != null ? am[5].trim() : ''),
+          })
+          i = end + 1
+          continue
+        }
+        if (c === ':') {
+          var pm = /^:([\w-]+)(?:\(([^)]*)\))?/.exec(text.slice(i))
+          if (!pm) return null
+          spec.pseudos.push({ name: pm[1].toLowerCase(), arg: pm[2] == null ? '' : pm[2].trim() })
+          i += pm[0].length
+          continue
+        }
+        var tm = /^[a-zA-Z][\w-]*/.exec(text.slice(i))
+        if (tm) {
+          spec.tag = tm[0].toLowerCase()
+          i += tm[0].length
+          continue
+        }
+        return null
+      }
+      return spec
+    }
+
+    function parseSelectorChain(group) {
+      var chain = []
+      var i = 0
+      var n = group.length
+      var pending = ''
+      while (i < n) {
+        while (i < n && /\s/.test(group.charAt(i))) i++
+        if (i >= n) break
+        var c = group.charAt(i)
+        if (c === '>') {
+          pending = '>'
+          i++
+          continue
+        }
+        if (c === '+' || c === '~') return []
+        var start = i
+        var depth = 0
+        var quote = ''
+        while (i < n) {
+          var ch = group.charAt(i)
+          if (quote) {
+            if (ch === quote) quote = ''
+            i++
+            continue
+          }
+          if (ch === '"' || ch === "'") {
+            quote = ch
+            i++
+            continue
+          }
+          if (ch === '[' || ch === '(') {
+            depth++
+            i++
+            continue
+          }
+          if (ch === ']' || ch === ')') {
+            if (depth > 0) depth--
+            i++
+            continue
+          }
+          if (!depth && (/\s/.test(ch) || ch === '>')) break
+          i++
+        }
+        var spec = parseCompound(group.slice(start, i))
+        if (!spec) return []
+        chain.push({ spec: spec, combinator: chain.length ? (pending || ' ') : '' })
+        pending = ''
+      }
+      return chain
+    }
+
+    function parseSelector(selector) {
+      var groups = splitSelectorGroups(String(selector == null ? '' : selector))
+      var chains = []
+      for (var i = 0; i < groups.length; i++) {
+        var chain = parseSelectorChain(groups[i])
+        if (chain.length) chains.push(chain)
+      }
+      return chains
+    }
+
+    function matchAttr(node, attr) {
+      var present = node.hasAttr(attr.name)
+      if (!attr.op) return present
+      if (!present) return false
+      var value = node.attr(attr.name)
+      if (attr.op === '=') return value === attr.value
+      if (attr.op === '^=') return attr.value !== '' && value.indexOf(attr.value) === 0
+      if (attr.op === '$=') {
+        return attr.value !== '' && value.length >= attr.value.length &&
+          value.slice(value.length - attr.value.length) === attr.value
+      }
+      if (attr.op === '*=') return attr.value !== '' && value.indexOf(attr.value) >= 0
+      if (attr.op === '~=') {
+        return (' ' + value.replace(/\s+/g, ' ') + ' ').indexOf(' ' + attr.value + ' ') >= 0
+      }
+      if (attr.op === '|=') return value === attr.value || value.indexOf(attr.value + '-') === 0
+      return false
+    }
+
+    function matchPseudo(node, pseudo) {
+      var name = pseudo.name
+      if (name === 'first-child') return elementIndex(node) === 0
+      if (name === 'last-child') {
+        var siblings = node.parentNode ? elementChildren(node.parentNode) : []
+        return siblings.length > 0 && siblings[siblings.length - 1] === node
+      }
+      if (name === 'nth-child') {
+        var nth = parseInt(pseudo.arg, 10)
+        return nth >= 1 && elementIndex(node) === nth - 1
+      }
+      if (name === 'eq') {
+        var eq = parseInt(pseudo.arg, 10)
+        return eq >= 0 && elementIndex(node) === eq
+      }
+      if (name === 'contains') return node.text().indexOf(pseudo.arg) >= 0
+      return true
+    }
+
+    function matchesCompound(node, spec) {
+      if (spec.tag && spec.tag !== '*' && node.tag !== spec.tag) return false
+      if (spec.id && node.attr('id') !== spec.id) return false
+      if (spec.classes.length) {
+        var classes = node.attr('class')
+        if (!classes) return false
+        var padded = ' ' + classes.replace(/\s+/g, ' ') + ' '
+        for (var i = 0; i < spec.classes.length; i++) {
+          if (padded.indexOf(' ' + spec.classes[i] + ' ') < 0) return false
+        }
+      }
+      for (var j = 0; j < spec.attrs.length; j++) {
+        if (!matchAttr(node, spec.attrs[j])) return false
+      }
+      for (var k = 0; k < spec.pseudos.length; k++) {
+        if (!matchPseudo(node, spec.pseudos[k])) return false
+      }
+      return true
+    }
+
+    function matchesChain(node, chain, index) {
+      if (!node || !matchesCompound(node, chain[index].spec)) return false
+      if (index === 0) return true
+      if (chain[index].combinator === '>') {
+        return node.parentNode ? matchesChain(node.parentNode, chain, index - 1) : false
+      }
+      var parent = node.parentNode
+      while (parent) {
+        if (matchesChain(parent, chain, index - 1)) return true
+        parent = parent.parentNode
+      }
+      return false
+    }
+
+    function collectDescendants(node, out) {
+      for (var i = 0; i < node.nodes.length; i++) {
+        var c = node.nodes[i]
+        if (typeof c === 'string' || !c) continue
+        out.push(c)
+        collectDescendants(c, out)
+      }
+    }
+
+    function selectElements(root, selector) {
+      var chains = parseSelector(selector)
+      if (!chains.length) return []
+      var candidates = [root]
+      collectDescendants(root, candidates)
+      var out = []
+      for (var i = 0; i < candidates.length; i++) {
+        for (var j = 0; j < chains.length; j++) {
+          if (matchesChain(candidates[i], chains[j], chains[j].length - 1)) {
+            out.push(candidates[i])
+            break
+          }
+        }
+      }
+      return out
+    }
+
+    function makeElementList(items) {
+      var list = Array.isArray(items) ? items.slice() : []
+      function define(name, value) {
+        Object.defineProperty(list, name, {
+          value: value,
+          writable: true,
+          configurable: true,
+          enumerable: false,
+        })
+      }
+      // 目录规则会把提示行的链接也拿来取文字，单个节点取不到内容时跳过，不拖垮整页
+      define('forEach', function (fn, thisArg) {
+        for (var i = 0; i < list.length; i++) {
+          try {
+            fn.call(thisArg, list[i], i, list)
+          } catch (_) {}
+        }
+      })
+      define('select', function (selector) {
+        var out = []
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] && typeof list[i].select === 'function') {
+            var found = list[i].select(selector)
+            for (var j = 0; j < found.length; j++) out.push(found[j])
+          }
+        }
+        return makeElementList(out)
+      })
+      define('text', function () {
+        var parts = []
+        for (var i = 0; i < list.length; i++) parts.push(toStringSafe(list[i]))
+        return parts.join(' ').replace(/[\s\u00a0]+/g, ' ').trim()
+      })
+      define('toString', function () {
+        var parts = []
+        for (var i = 0; i < list.length; i++) parts.push(toStringSafe(list[i]))
+        return parts.join('\n')
+      })
+      define('toJSON', function () {
+        var out = []
+        for (var i = 0; i < list.length; i++) out.push(toStringSafe(list[i]))
+        return out
+      })
+      return list
+    }
+
+    function toStringSafe(value) {
+      if (value === null || value === undefined) return ''
+      try {
+        return String(value)
+      } catch (_) {
+        return ''
+      }
+    }
+
+    function deserializeElements(raw) {
+      var out = []
+      if (Array.isArray(raw)) {
+        for (var i = 0; i < raw.length; i++) {
+          var item = raw[i]
+          if (typeof item === 'string') out.push(item)
+          else if (item && typeof item === 'object') out.push(new BookElement(item, null))
+        }
+      }
+      return makeElementList(out)
+    }
+
+    BookElement.prototype.attr = function (name) {
+      var key = String(name == null ? '' : name).toLowerCase()
+      return Object.prototype.hasOwnProperty.call(this.attrs, key) ? this.attrs[key] : ''
+    }
+    BookElement.prototype.hasAttr = function (name) {
+      var key = String(name == null ? '' : name).toLowerCase()
+      return Object.prototype.hasOwnProperty.call(this.attrs, key)
+    }
+    BookElement.prototype.text = function () {
+      var parts = []
+      collectText(this, parts)
+      return parts.join(' ').replace(/[\s\u00a0]+/g, ' ').trim()
+    }
+    BookElement.prototype.ownText = function () {
+      var parts = []
+      for (var i = 0; i < this.nodes.length; i++) {
+        if (typeof this.nodes[i] === 'string' && this.nodes[i]) parts.push(this.nodes[i])
+      }
+      return parts.join(' ').replace(/[\s\u00a0]+/g, ' ').trim()
+    }
+    BookElement.prototype.html = function () {
+      var out = ''
+      for (var i = 0; i < this.nodes.length; i++) out += serializeElement(this.nodes[i])
+      return out
+    }
+    BookElement.prototype.outerHtml = function () {
+      return serializeElement(this)
+    }
+    BookElement.prototype.toString = function () {
+      return serializeElement(this)
+    }
+    BookElement.prototype.toJSON = function () {
+      return serializeElement(this)
+    }
+    BookElement.prototype.tagName = function () {
+      return this.tag
+    }
+    BookElement.prototype.select = function (selector) {
+      return makeElementList(selectElements(this, selector))
+    }
+    BookElement.prototype.children = function () {
+      return makeElementList(elementChildren(this))
+    }
+    BookElement.prototype.parent = function () {
+      return this.parentNode || null
+    }
+    BookElement.prototype.hasClass = function (name) {
+      var classes = this.attr('class')
+      if (!classes) return false
+      return (' ' + classes.replace(/\s+/g, ' ') + ' ').indexOf(' ' + String(name) + ' ') >= 0
+    }
+    BookElement.prototype.getClass = function () {
+      return this.attr('class')
+    }
+    BookElement.prototype.id = function () {
+      return this.attr('id')
+    }
+    BookElement.prototype.val = function () {
+      return this.attr('value')
+    }
+
     var Packages = {
       java: {
         util: { ArrayList: ArrayList, HashMap: HashMap },
@@ -281,12 +747,22 @@
     }
 
     function makeJava() {
+      var stored = {}
       return {
+        put: function (key, value) {
+          var k = String(key)
+          var v = toStr(value)
+          stored[k] = v
+          return v
+        },
         ajax: function (url, opts) {
           var a = parseAjaxArgs(url, opts)
           return netRequest(a.method, a.url, a.method === 'POST' ? a.body : '', a.headers)
         },
         get: function (url, headers) {
+          if (headers === undefined && Object.prototype.hasOwnProperty.call(stored, String(url))) {
+            return stored[String(url)]
+          }
           return netRequest('GET', url, '', headers)
         },
         post: function (url, body, headers) {
@@ -368,6 +844,8 @@
       var variable = typeof msg.variable === 'string' ? msg.variable : ''
       var loginHeader = typeof msg.loginHeader === 'string' ? msg.loginHeader : ''
       var loginInfo = msg.loginInfo && typeof msg.loginInfo === 'object' ? msg.loginInfo : {}
+      var sourceKey = typeof msg.sourceKey === 'string' ? msg.sourceKey : ''
+      var sourceHeader = typeof msg.sourceHeader === 'string' ? msg.sourceHeader : ''
       return {
         getVariable: function () { return variable },
         setVariable: function (v) { variable = toStr(v) },
@@ -375,8 +853,11 @@
         putLoginHeader: function (h) { loginHeader = toStr(h) },
         removeLoginHeader: function () { loginHeader = '' },
         getLoginInfoMap: function () { return new HashMap(loginInfo) },
-        getKey: function () { return '' },
-        getSource: function () { return '' },
+        getKey: function () { return sourceKey },
+        getHeader: function () { return sourceHeader },
+        getSource: function () { return sourceKey },
+        bookSourceUrl: sourceKey,
+        header: sourceHeader,
         toString: function () { return '' },
       }
     }
@@ -435,7 +916,9 @@
         source = makeSource(msg)
         value = runJsExpr(
           String(msg.code == null ? '' : msg.code),
-          String(msg.result == null ? '' : msg.result),
+          Array.isArray(msg.elements)
+            ? deserializeElements(msg.elements)
+            : String(msg.result == null ? '' : msg.result),
           String(msg.baseUrl == null ? '' : msg.baseUrl),
           String(msg.lib == null ? '' : msg.lib),
           java,

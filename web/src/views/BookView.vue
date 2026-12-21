@@ -218,6 +218,33 @@ function fillCovers(){
     return shencouCover(entry.id) || listed?.cover || (await loadBookInfo(src,entry.id,{signal}))?.cover
   })
 }
+
+/** 列表页完全不提供封面字段时（例如台湾小说网），逐本进详情页按 ruleBookInfo.coverUrl 补封面 */
+async function fillMissingCovers(items: (BookItem & { srcIndex: number })[], signal: AbortSignal) {
+  const queue = items.filter((b) => {
+    if (b.cover || !/^https?:\/\//i.test(b.url) || shencouCover(b.url)) return false
+    const src = sources.value[b.srcIndex]
+    return !!src?.ruleBookInfo?.coverUrl && !src.ruleExplore?.coverUrl && !src.ruleSearch?.coverUrl
+  })
+  if (!queue.length) return
+  let next = 0
+  const worker = async () => {
+    while (next < queue.length) {
+      if (signal.aborted) return
+      const b = queue[next++]
+      const src = sources.value[b.srcIndex]
+      if (!src) continue
+      try {
+        const info = await within(signal, 12000, (active) => loadBookInfo(src, b.url, { signal: active }))
+        if (signal.aborted || !info?.cover) continue
+        b.cover = info.cover
+      } catch (e) {
+        if (isAbortError(e) || signal.aborted) return
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, () => worker()))
+}
 const displayShelf=computed(()=>shelf.items.value.map(item=>{
   const legacy=progressAll.value[item.id]
   const progress=progressAll.value[JSON.stringify([item.source,item.id])] ??
@@ -701,6 +728,8 @@ async function loadSections(fresh=false, candidates = catSources.value) {
       rows.push({key:idx+'-'+slot,srcIndex:idx,sourceName:sourceName(idx),title:cat.name,ranked:choose([cat],x=>x.name)[0]?.ranked,cat,
         items:items.map(b=>({...b,srcIndex:idx}))})
       sections.value=rows.slice()
+      const row = sections.value[rows.length - 1]
+      if (row) void fillMissingCovers(row.items.slice(0, 6), signal)
     }
     if(!rows.length) sectionsErr.value=(chosen.length===1&&blocked.get(chosen[0].src))||'当前书源没有返回有效分区，可切换书源或使用搜索'
   } finally {
@@ -757,6 +786,7 @@ async function openSection(sec: BookSection, page = 1) {
     if(page>1&&!batch.items.length)return
     sectionItems.value=batch.items
     sectionPage.value=page
+    void fillMissingCovers(sectionItems.value, signal)
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
     if (seq === sectionSeq) toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
@@ -868,6 +898,7 @@ async function search(page = 1, exclude = -1) {
     results.value = list
     searchPage.value = page
     searchHasNext.value = more
+    void fillMissingCovers(results.value, signal)
     if (stage.value === 'results') {
       err.value = list.length ? '' : searchIssues.value.length === targets.length
         ? '暂时无法搜索，请稍后重试或切换书源'
@@ -1045,6 +1076,7 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
       catItems.value = slice
       catPage.value = page
       catHasNext.value = catAccum.length > start + BROWSE_PAGE_SIZE || !catSourceDone
+      void fillMissingCovers(catItems.value, signal)
       return
     }
 

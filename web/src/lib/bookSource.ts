@@ -166,15 +166,20 @@ interface ReqOptions {
 }
 
 function parseHeaderJson(raw: string): Record<string, string> {
+  let o: any
   try {
-    const o = JSON.parse(raw)
-    if (!o || typeof o !== 'object' || Array.isArray(o)) return {}
-    const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(o)) out[k.toLowerCase()] = String(v)
-    return out
+    o = JSON.parse(raw)
   } catch {
-    return {}
+    try {
+      o = JSON.parse(raw.replace(/'/g, '"'))
+    } catch {
+      return {}
+    }
   }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return {}
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(o)) out[k.toLowerCase()] = String(v)
+  return out
 }
 
 const headerCache = new WeakMap<BookSource, { raw: string; at: number; promise: Promise<Record<string, string>> }>()
@@ -236,8 +241,9 @@ function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
     }
   }
 
+  const headerSource = typeof o?.headers === 'string' ? parseHeaderJson(o.headers) : o?.headers ?? {}
   const headers: Record<string, string> = {}
-  for (const [k, v] of Object.entries(o?.headers ?? {})) headers[k.toLowerCase()] = String(v)
+  for (const [k, v] of Object.entries(headerSource)) headers[k.toLowerCase()] = String(v)
   return {
     url: tpl.slice(0, i),
     opts: {
@@ -707,6 +713,7 @@ function cssNodes(root: any, steps: string[]) {
   for (const step of steps) {
     if (!step) continue
     nodes = nodes.flatMap(node => {
+      if (isReadRule(step)) return selectAll(node, step)
       if (/:eq\(|\.-?\d+$/.test(step)) {
         const one = queryAt(node, step)
         return one ? [one] : []
@@ -777,6 +784,42 @@ function jsInput(root: any): string {
  * 三种写法依次尝试：单个表达式（`return (code)`）、带顶层 return 的语句块、
  * 以及「最后一个表达式的值就是结果」（阅读的规则常常不写 return，用 eval 取完成值）。
  */
+function readAttrs(el: any): Record<string, string> {
+  const out: Record<string, string> = {}
+  const attrs = el?.attributes
+  if (!attrs) return out
+  for (let i = 0; i < attrs.length; i++) {
+    const a = attrs[i]
+    if (a?.name) out[a.name] = String(a.value ?? '')
+  }
+  return out
+}
+
+/** 目录 JS 规则拿到的 result 是元素列表，序列化后交给沙箱里的轻量元素包装。 */
+function serializeElements(elements: any[]): unknown[] {
+  let budget = 6000
+  const walk = (node: any): any => {
+    if (!node || budget <= 0) return null
+    if (typeof node === 'string') {
+      budget -= 1
+      return node
+    }
+    if (node.nodeType === 3) {
+      budget -= 1
+      return String(node.textContent ?? '')
+    }
+    if (!node.tagName || node.nodeType !== 1) return null
+    budget -= 1
+    const children: unknown[] = []
+    for (const child of node.childNodes || []) {
+      const item = walk(child)
+      if (item !== null) children.push(item)
+    }
+    return { tag: String(node.tagName).toLowerCase(), attrs: readAttrs(node), children }
+  }
+  return elements.map(walk).filter((node) => node !== null)
+}
+
 async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: string): Promise<string> {
   if (!code) return ''
   throwIfAborted(ctx.signal)
@@ -785,6 +828,22 @@ async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: st
     state: ctx.rt.state,
     net: (req, signal) => bridgeNet(ctx, req, signal),
     signal: ctx.signal,
+    sourceKey: ctx.src.bookSourceUrl,
+    sourceHeader: String(ctx.src.header ?? ''),
+  })
+}
+
+async function runJsElements(ctx: RuleCtx, code: string, elements: any[], baseUrl: string): Promise<string> {
+  if (!code) return ''
+  throwIfAborted(ctx.signal)
+  return evalBookSourceJs(code, '', baseUrl, {
+    lib: ctx.src.jsLib || '',
+    state: ctx.rt.state,
+    net: (req, signal) => bridgeNet(ctx, req, signal),
+    signal: ctx.signal,
+    sourceKey: ctx.src.bookSourceUrl,
+    sourceHeader: String(ctx.src.header ?? ''),
+    elements: serializeElements(elements),
   })
 }
 
@@ -881,15 +940,30 @@ function splitRead(rule: string): { path: string[]; attr: string } {
   return isAttr ? { path: segs.slice(0, -1), attr: last } : { path: segs, attr: 'text' }
 }
 
+function plainValue(el: any, attr: string, baseUrl: string) {
+  let value: unknown = ''
+  if (attr === 'text') value = el.text ?? el.textContent ?? el.title ?? el.name ?? ''
+  else if (attr === 'html') value = el.html ?? el.innerHTML ?? ''
+  else if (attr === 'ownText' || attr === 'textNodes') value = el.ownText ?? el.text ?? ''
+  else if (Object.prototype.hasOwnProperty.call(el, attr)) value = el[attr]
+  const text = String(value ?? '').trim()
+  return attr === 'href' || attr === 'src' ? abs(text, baseUrl) : text
+}
+
 function nodeValue(el: any, attr: string, baseUrl: string) {
   if (!el) return ''
+  if (typeof el !== 'object' && typeof el !== 'function') {
+    return attr === 'text' ? String(el).trim() : ''
+  }
+  const isDom = typeof el.getAttribute === 'function' || typeof el.querySelectorAll === 'function' || el.nodeType != null
+  if (!isDom) return plainValue(el, attr, baseUrl)
   if (attr === 'text') return (el.textContent || '').trim()
   if (attr === 'html') return (el.innerHTML || '').trim()
   if (attr === 'ownText' || attr === 'textNodes') {
-    return [...(el.childNodes || [])].filter(n => n.nodeType === 3)
-      .map(n => n.textContent).join(attr === 'textNodes' ? '\n' : '').trim()
+    return [...(el.childNodes || [])].filter((n: any) => n.nodeType === 3)
+      .map((n: any) => n.textContent).join(attr === 'textNodes' ? '\n' : '').trim()
   }
-  const value = (el.getAttribute?.(attr) || '').trim()
+  const value = (typeof el.getAttribute === 'function' ? el.getAttribute(attr) || '' : '').trim()
   return attr === 'href' || attr === 'src' ? abs(value, baseUrl) : value
 }
 
@@ -941,10 +1015,35 @@ async function interpolate(ctx: RuleCtx, root: any, text: string, baseUrl: strin
   return out + text.slice(last)
 }
 
+/** 按顶层的 ## 拆正则净化，{{}} 占位符里的 ## 属于内部规则 */
+function splitRuleRegex(rule: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < rule.length; i++) {
+    const c = rule[i]
+    if (c === '{' && rule[i + 1] === '{') { depth++; i++; continue }
+    if (c === '}' && rule[i + 1] === '}' && depth > 0) { depth--; i++; continue }
+    if (!depth && c === '#' && rule[i + 1] === '#') {
+      parts.push(rule.slice(start, i))
+      start = i + 2
+      i++
+    }
+  }
+  parts.push(rule.slice(start))
+  return parts
+}
+
+function isPlainObjectRoot(root: any): boolean {
+  return !!root && typeof root === 'object' && !Array.isArray(root)
+    && root.nodeType == null && typeof root.querySelectorAll !== 'function' && typeof root.getAttribute !== 'function'
+}
+
 /** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等；末尾可以挂 ##正则##替换 或 <js> */
 async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: string, multiple = false): Promise<string> {
   if (!rule) return ''
-  const raw = String(rule).trim()
+  let raw = String(rule).trim()
+  if (raw.startsWith('@@')) raw = raw.slice(2).trim()
 
   if (raw.startsWith('@put:')) {
     const m=raw.match(/^@put:(\{[^{}]*\})(.*)$/s)
@@ -1011,7 +1110,7 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
 
   if (isJsRule(r)) return ''
 
-  const [head, re = '', ...rest] = r.split('##')
+  const [head, re = '', ...rest] = splitRuleRegex(r)
   const rep = rest.join('##')
   // 新版书源的规则带 @css: 前缀（`@css:#hotcontent .item`），剥掉就是普通选择器
   const clean = head.trim().replace(/^@json:/i,'').replace(/^@css:\s*/i, '')
@@ -1040,6 +1139,11 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     const v = jsonPath(root, clean)
     const s = multiple && Array.isArray(v) ? v.join('\n') : String(v ?? '')
     return applyRegex(s, re, rep)
+  }
+
+  // 目录 JS 规则返回的对象列表：bookName/text/href 这类字段直接按属性取
+  if (isPlainObjectRoot(root) && /^[A-Za-z_$][\w$-]*$/.test(clean) && Object.prototype.hasOwnProperty.call(root, clean)) {
+    return applyRegex(nodeValue(root, clean, baseUrl), re, rep)
   }
 
   // 「@text」表示取当前元素自身，没有选择器；直接写 href/src/text 时也按当前节点的属性取
@@ -1099,7 +1203,16 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
     const data = scriptRoot(value)
     return data == null ? [] : pickList(ctx, data, script.tail, baseUrl)
   }
-  if (raw.startsWith('@js:')) return parseListText(await runJsRule(ctx, root, raw.slice(4).trim(), baseUrl))
+  const jsAt = raw.indexOf('@js:')
+  if (jsAt >= 0) {
+    const head = raw.slice(0, jsAt).trim()
+    const expr = raw.slice(jsAt + 4).trim()
+    if (head) {
+      const elements = await pickList(ctx, root, head, baseUrl)
+      return parseListText(await runJsElements(ctx, expr, elements, baseUrl))
+    }
+    return parseListText(await runJsRule(ctx, root, expr, baseUrl))
+  }
   const pair=combine(raw, true)
   if (pair?.op === '%%') {
     // 阅读按第一列行数交错取各列。三列以上也必须一次合并。
@@ -1709,6 +1822,20 @@ export async function toc(
 /** 目录翻页上限：规则写错时别把源站抓爆 */
 const MAX_TOC_PAGES = 20
 
+/** 部分站点的目录分页条只写在脚本模板里（DOM 为空），静态取出模板 HTML，不执行站点脚本 */
+function scriptListPageHtml(doc: Document): string {
+  for (const s of doc.querySelectorAll('script')) {
+    const text = s.textContent || ''
+    const re = /(?:var|let|const)\s+listpageHTML\s*=\s*(`|'|")([\s\S]*?)\1/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text))) {
+      const html = m[2]
+      if (html && html.includes('<')) return html.replace(/\\`/g, '`')
+    }
+  }
+  return ''
+}
+
 async function chaptersOf(
   src: BookSource,
   text: string,
@@ -1739,10 +1866,16 @@ async function chaptersOf(
     return { list: list.filter((c) => c.name && c.url), next: await pick(ctx, data, rt.nextTocUrl, pageUrl) }
   }
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return {
-    list: await readChapters(ctx, doc, pageUrl),
-    next: await pick(ctx, doc, rt.nextTocUrl, pageUrl),
+  const list = await readChapters(ctx, doc, pageUrl)
+  let next = await pick(ctx, doc, rt.nextTocUrl, pageUrl)
+  if (!next && rt.nextTocUrl) {
+    const template = scriptListPageHtml(doc)
+    if (template) {
+      const frag = new DOMParser().parseFromString(template, 'text/html')
+      next = await pick(ctx, frag, rt.nextTocUrl, pageUrl)
+    }
   }
+  return { list, next }
 }
 
 async function readToc(

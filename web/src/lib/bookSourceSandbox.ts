@@ -37,6 +37,11 @@ export interface EvalOptions {
   state?: SandboxState
   net?: (req: SandboxNetRequest, signal?: AbortSignal) => Promise<SandboxNetResponse>
   signal?: AbortSignal
+  /** 书源地址与原始 header，供 source.getKey() / source.header 使用 */
+  sourceKey?: string
+  sourceHeader?: string
+  /** 目录 JS 规则拿到的轻量元素树，存在时沙箱里的 result 是元素数组 */
+  elements?: unknown
 }
 
 interface SandboxMessage {
@@ -298,6 +303,9 @@ export async function evalBookSourceJs(
         loginHeader: state.loginHeader,
         loginInfo: state.loginInfo,
         net: netCache,
+        sourceKey: String(options?.sourceKey ?? ''),
+        sourceHeader: String(options?.sourceHeader ?? ''),
+        ...(options?.elements !== undefined ? { elements: options.elements } : {}),
       },
       signal,
     )

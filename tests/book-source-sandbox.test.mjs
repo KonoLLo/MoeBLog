@@ -216,10 +216,10 @@ function createHarness({ workerWorks = true } = {}) {
     return readyPromise ??= waitFor((m) => m?.flag === FLAG && m.kind === 'ready')
   }
 
-  async function evaluate(code, result = '', baseUrl = 'https://example.test/') {
+  async function evaluate(code, result = '', baseUrl = 'https://example.test/', extra = {}) {
     await ready()
     const id = ++idSeq
-    postFromHost({ flag: FLAG, kind: 'eval', id, code, result, baseUrl })
+    postFromHost({ flag: FLAG, kind: 'eval', id, code, result, baseUrl, ...extra })
     return waitFor((m) => m?.flag === FLAG && m.kind === 'result' && m.id === id)
   }
 
@@ -255,14 +255,18 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
     './legadoRules': rules,
     './abort': { throwIfAborted: signal => signal?.throwIfAborted() },
     './bookSourceSandbox': {
-      async evalBookSourceJs(code, input, url) {
+      async evalBookSourceJs(code, input, url, options) {
         calls++
-        return (await h.evaluate(code, input, url)).value
+        const extra = {}
+        if (options?.sourceKey) extra.sourceKey = options.sourceKey
+        if (options?.sourceHeader) extra.sourceHeader = options.sourceHeader
+        if (options?.elements !== undefined) extra.elements = options.elements
+        return (await h.evaluate(code, input, url, extra)).value
       },
     },
   }
   const source = readFileSync(root + 'web/src/lib/bookSource.ts', 'utf8')
-  const { outputText } = ts.transpileModule(source + '\nexport {pick,pickList,pickBooks,bookInfoRaw,directPages}', {
+  const { outputText } = ts.transpileModule(source + '\nexport {pick,pickList,pickBooks,bookInfoRaw,directPages,chaptersOf,splitUrlOptions}', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   })
   const book = {}
@@ -291,6 +295,58 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
   assert.equal(info.name, '书名')
   assert.equal(info.author, '作者')
   assert.equal(calls - before, 1)
+
+  const page = new DOMParser().parseFromString(
+    '<html><body><div class="catalog1"><p class="p4">小学馆</p><p class="p5">连载中</p></div>' +
+    '<p class="p2">点击</p><p class="p2">更新：2026-11-29</p></body></html>',
+    'text/html',
+  )
+  const kind = await book.pick(ctx, page, '{{@@.catalog1@class.p4@text}},{{@@.p5@text}},{{@@.p2.1@text##：##:}}', url)
+  assert.equal(kind, '小学馆,连载中,更新:2026-11-29')
+  const split = book.splitUrlOptions('https://example.test/search,' + JSON.stringify({
+    method: 'POST', headers: "{'User-Agent':'TestUA'}", body: 'q=1',
+  }))
+  assert.deepEqual(JSON.parse(JSON.stringify({ method: split.opts.method, headers: split.opts.headers, body: split.opts.body })),
+    { method: 'POST', headers: { 'user-agent': 'TestUA' }, body: 'q=1' })
+
+  const tocHtml = `<html><body><div class="info_chapters">
+    <p class="p1">最新章节</p>
+    <ul class="p2"><li><a href="/c.php?cid=9">最新</a></li></ul>
+    <p class="p1">全部章节</p>
+    <ul class="p2">
+      <li class="warning"><a href="/c.php?aid=1&cid=1">章节功能被拦截！将不展示插图!</a></li>
+      <li>&gt;&gt;【第一卷】&lt;&lt;</li>
+      <li><a href="/c.php?aid=1&cid=2">1.第一卷&gt;序</a></li>
+      <li><a href="/c.php?aid=1&cid=3">2.第一卷&gt;后记</a></li>
+    </ul>
+    <div id="listpage"></div>
+  </div><script>
+    function showListPageElement() {
+      var listpageHTML = \`<div class="listpage"><span class="right"><a href="/info.php?aid=1&pagecheck=abc&page=2" class="onclick">下一页</a></span></div>\`;
+    }
+  </script></body></html>`
+  const chapterList = `.info_chapters@.p2.1@li\n\n@js:\n\nlist=[]\nlis=result\nfor(i in lis) {\n` +
+    `    if(String(lis[i]).match(/href/)) {\n        lis[i].select("a").forEach(a=>{\n` +
+    `            list.push({\n                text: a.text().match(/>(.*)/)[1],\n                href: a.attr("href")\n` +
+    `            })\n        })\n    } else {\n        list.push({\n            text: " 🏷️ "+lis[i].text(),\n            vo: true\n` +
+    `        })\n    }\n}\nlist`
+  const tocSrc = {
+    bookSourceUrl: 'https://example.test',
+    ruleToc: {
+      chapterList,
+      chapterName: 'text',
+      chapterUrl: 'href',
+      isVolume: 'vo',
+      nextTocUrl: 'text.下一页@href',
+    },
+  }
+  const toc = await book.chaptersOf(tocSrc, tocHtml, 'https://example.test/info.php?aid=1')
+  assert.deepEqual(JSON.parse(JSON.stringify(toc.list)), [
+    { name: '序', url: 'https://example.test/c.php?aid=1&cid=2' },
+    { name: '后记', url: 'https://example.test/c.php?aid=1&cid=3' },
+  ])
+  assert.equal(toc.next, 'https://example.test/info.php?aid=1&pagecheck=abc&page=2')
+  assert.equal(await book.pick(ctx, { text: '序', href: '/c/1', vo: true }, 'vo', url), 'true')
   assert.equal(h.hits.length, 0)
 })
 
@@ -375,6 +431,72 @@ test('Java 列表、嵌套字典和空集合在两种沙箱里保持结构', asy
     assert.deepEqual(JSON.parse(result.value),[{t:'第一章',u:'/read/1',extra:[]}])
     assert.equal((await h.evaluate('new Packages.java.util.ArrayList()')).value,'[]')
   }
+})
+
+test('目录元素列表在沙箱中支持选择、取文本和跳过异常项，书源上下文可用', async () => {
+  for (const workerWorks of [true, false]) {
+    const h = createHarness({ workerWorks })
+    const elements = [
+      { tag: 'li', attrs: { class: 'warning' }, children: [{ tag: 'a', attrs: { href: '/c.php?cid=1' }, children: ['章节功能被拦截！将不展示插图!'] }] },
+      { tag: 'li', attrs: {}, children: ['>>【第一卷】<<'] },
+      { tag: 'li', attrs: {}, children: [{ tag: 'a', attrs: { href: '/c.php?cid=2' }, children: ['1.第一卷>序'] }] },
+    ]
+    const out = await h.evaluate(
+      `list=[]; lis=result; for (i in lis) { if (String(lis[i]).match(/href/)) { lis[i].select("a").forEach(a => { list.push({ text: a.text().match(/>(.*)/)[1], href: a.attr("href") }) }) } else { list.push({ text: " 🏷️ "+lis[i].text(), vo: true }) } } list`,
+      '', 'https://book.test/', { elements },
+    )
+    assert.equal(out.ok, true)
+    assert.deepEqual(JSON.parse(out.value), [
+      { text: ' 🏷️ >>【第一卷】<<', vo: true },
+      { text: '序', href: '/c.php?cid=2' },
+    ])
+
+    const context = await h.evaluate(
+      `source.getKey() + '|' + source.header + '|' + java.put('url', 'https://book.test/search')`,
+      '', 'https://book.test/', { sourceKey: 'https://book.test', sourceHeader: "{'User-Agent':'TestUA'}" },
+    )
+    assert.equal(context.value, "https://book.test|{'User-Agent':'TestUA'}|https://book.test/search")
+  }
+})
+
+test('列表无封面字段时按详情规则补全封面，跳过已有封面并响应取消', async () => {
+  const view = readFileSync(root + 'web/src/views/BookView.vue', 'utf8')
+  const raw = view.slice(view.indexOf('async function fillMissingCovers'), view.indexOf('const displayShelf'))
+  const js = ts.transpile(raw, { target: ts.ScriptTarget.ES2022 })
+  const calls = []
+  const sources = { value: [
+    {},
+    { sourceId: 103, ruleBookInfo: { coverUrl: 'div.bookcover img@src' }, ruleExplore: { coverUrl: '' }, ruleSearch: { coverUrl: '' } },
+  ] }
+  const ctx = {
+    sources,
+    shencouCover: () => undefined,
+    isAbortError: (e) => e?.name === 'AbortError',
+    within: async (_signal, _ms, run) => run(_signal),
+    loadBookInfo: async (_src, url) => {
+      calls.push(url)
+      return { cover: 'https://img.test/' + url.split('/').pop() + '.webp' }
+    },
+  }
+  const fill = vm.runInNewContext(js + ';fillMissingCovers', ctx)
+  const items = [
+    { url: 'https://tw.btbox.cc/book/1.html', cover: '', srcIndex: 1 },
+    { url: 'https://tw.btbox.cc/book/2.html', cover: 'https://existing/2.webp', srcIndex: 1 },
+    { url: 'https://tw.btbox.cc/book/3.html', cover: '', srcIndex: 1 },
+  ]
+  await fill(items, new AbortController().signal)
+  assert.deepEqual(calls.sort(), ['https://tw.btbox.cc/book/1.html', 'https://tw.btbox.cc/book/3.html'])
+  assert.equal(items[0].cover, 'https://img.test/1.html.webp')
+  assert.equal(items[1].cover, 'https://existing/2.webp')
+  assert.equal(items[2].cover, 'https://img.test/3.html.webp')
+
+  calls.length = 0
+  const aborted = new AbortController()
+  aborted.abort()
+  const pending = { url: 'https://tw.btbox.cc/book/4.html', cover: '', srcIndex: 1 }
+  await fill([pending], aborted.signal)
+  assert.equal(calls.length, 0)
+  assert.equal(pending.cover, '')
 })
 
 test('小说静态分类先显示，慢源完成时不覆盖当前分类，切源后丢弃迟到的结果',async()=>{
