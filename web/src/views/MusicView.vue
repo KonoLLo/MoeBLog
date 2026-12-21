@@ -10,7 +10,7 @@ import BrowseHero from '@/components/BrowseHero.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import { createDiscovery, type SourceMeta } from '@/music/discovery'
-import { ALL_SOURCES, MUSIC_SOURCE_KEY, musicSourceOptions, pickMusicSources, resolveMusicSources } from '@/music/sources'
+import { sourceKinds, ALL_SOURCES, MUSIC_SOURCE_KEY, musicSourceOptions, pickMusicSources, resolveMusicSources } from '@/music/sources'
 import { readAlbumProgress, rawChapterId } from '@/music/progress'
 import SearchBar from '@/components/SearchBar.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -137,18 +137,25 @@ const same = (song: Song) => active.value && current.value && identity(current.v
 const play = (i: number) => (same(rows.value[i]) ? toggle() : enqueue(rows.value, i))
 const enabled = ref<string[]>([])
 const configured = ref(false)
-const source = ref(ALL_SOURCES)
+const kinds = ref(sourceKinds([]))
+const channel = computed(() => tab.value === '听书' ? 'book' : 'song')
+const selections = ref({ song: ALL_SOURCES, book: ALL_SOURCES })
+const source = computed({
+  get: () => selections.value[channel.value],
+  set: (id:string) => { selections.value[channel.value] = id },
+})
+function storageKey(book:boolean) { return MUSIC_SOURCE_KEY + (book ? '.book' : '') }
 const sourceNotice = ref('')
 const sources = computed(() => {
   const ids = new Set(enabled.value)
-  return catalog.value.filter((p) => ids.has(p.id))
+  return catalog.value.filter((p) => ids.has(p.id) && kinds.value[p.id] === channel.value)
 })
 const sourceOptions = computed(() => musicSourceOptions(sources.value))
 const chosenSources = computed(() => pickMusicSources(sources.value, source.value))
 const discovery = createDiscovery(call)
 function saveSource(value: string) {
   try {
-    localStorage.setItem(MUSIC_SOURCE_KEY, value)
+    localStorage.setItem(storageKey(channel.value === 'book'), value)
   } catch {}
 }
 function switchProvider(value: string | number) {
@@ -157,7 +164,10 @@ function switchProvider(value: string | number) {
   source.value = next
   sourceNotice.value = ''
   saveSource(next)
-  if (tab.value === '推荐' || tab.value === '榜单') void open(tab.value)
+  if (tab.value === '听书') {
+    if (title.value && query.value.trim()) void search()
+    else void open('听书')
+  } else if (tab.value === '推荐' || tab.value === '榜单') void open(tab.value)
   else if (tab.value === '搜索') {
     if (query.value.trim()) void search()
     else void open('推荐')
@@ -222,7 +232,7 @@ const searchBusy = computed(
 )
 function noSources() {
   errorCode.value = 'no_sources'
-  error.value = '暂无可用的音乐源，请在后台「音乐源」中导入并启用'
+  error.value = channel.value === 'book' ? '暂无已启用的听书源' : '暂无已启用的歌曲源'
 }
 function reset() {
   nextSheets.value = {}
@@ -295,7 +305,7 @@ async function loadTiles(n: number, ids: string[], name: string, top: boolean) {
   const parts: string[] = []
   if (failed.length) parts.push(`${failed.join('、')}的${name}暂时不可用，已显示其余内容`)
   if (unsupported.length) parts.push(`${unsupported.join('、')}不支持${name}`)
-  if (parts.length) retryHint.value = parts.join('；')
+  if (parts.length) retryHint.value = [retryHint.value,...parts].filter(Boolean).join('；')
 }
 async function showTiles(target: number) {
   if (pending.value) return
@@ -364,7 +374,7 @@ async function open(name: string) {
   if (name === '听书') query.value = ''
   const n = reset()
   if (!['推荐', '榜单', '听书'].includes(name)) return
-  const ids = (name === '听书' ? sources.value : chosenSources.value).map((p) => p.id)
+  const ids = chosenSources.value.map((p) => p.id)
   if (!ids.length) return noSources()
   await loadTiles(n, ids, name, name === '榜单')
 }
@@ -453,7 +463,7 @@ async function search() {
   const n = reset()
   tab.value = book ? '听书' : '搜索'
   title.value = q
-  const ids = (book ? sources.value : chosenSources.value).map((p) => p.id)
+  const ids = chosenSources.value.map((p) => p.id)
   if (!ids.length) return noSources()
   const unsupported: string[] = []
   const failed: string[] = []
@@ -518,9 +528,10 @@ async function search() {
     while (n === seq && cursor < eligible.length) {
       const { id, type } = eligible[cursor++]
       try {
-        const r = await call(id, 'search', q, 1, type)
+        const r = await discovery.searchTracks(id, q, type)
         if (n !== seq) return
         answered++
+        if (r?.previewCount) retryHint.value = 'SpaceDJ 暂不支持全站搜索，已在榜单前 ' + r.previewCount + ' 首中查找'
         const rows = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
         if (book) {
           const fresh = rows
@@ -563,7 +574,7 @@ async function search() {
   const parts: string[] = []
   if (failed.length) parts.push(`${failed.join('、')}的搜索暂时不可用，已显示其余结果`)
   if (unsupported.length) parts.push(`${unsupported.join('、')}不支持${book ? '听书搜索' : '搜索'}`)
-  if (parts.length) retryHint.value = parts.join('；')
+  if (parts.length) retryHint.value = [retryHint.value,...parts].filter(Boolean).join('；')
   if (!tiles.value.length && !results.value.length) {
     if (failed.length) {
       errorCode.value = 'failed'
@@ -639,9 +650,10 @@ function saveBook() {
   }
 }
 function openSavedBook(b: SavedBook) {
-  if (!enabled.value.includes(b.source)) return toast('该有声书所属音源已停用或不存在', 'info')
+  if (!enabled.value.includes(b.source) || kinds.value[b.source] !== 'book') return toast('该有声书所属音源已停用或不存在', 'info')
   reset()
   tab.value = '听书'
+  source.value = b.source
   query.value = ''
   void openAlbum(
     {
@@ -972,9 +984,9 @@ function playAll() {
   enqueue(rows.value, detail.value && isBook.value ? rowStart.value : 0)
 }
 const bootFailed = ref(false)
-function savedSource() {
+function savedSource(book:boolean) {
   try {
-    return localStorage.getItem(MUSIC_SOURCE_KEY)
+    return localStorage.getItem(storageKey(book))
   } catch {
     return null
   }
@@ -987,11 +999,16 @@ async function boot() {
   const cfg = await loadSiteConfig().catch(() => null)
   if (seq) return
   catalog.value = musicCatalog(cfg?.music_plugins, cfg?.music_order)
-  const resolved = resolveMusicSources(catalog.value, cfg, savedSource())
-  enabled.value = resolved.sources.map((p) => p.id)
-  source.value = resolved.source
-  sourceNotice.value = resolved.notice
-  if (resolved.fallback) saveSource(resolved.source)
+  kinds.value = sourceKinds(catalog.value, cfg?.music_kinds)
+  enabled.value = resolveMusicSources(catalog.value, cfg).sources.map(p => p.id)
+  for (const kind of ['song','book'] as const) {
+    const list = catalog.value.filter(p => kinds.value[p.id] === kind)
+    const resolved = resolveMusicSources(list, cfg, savedSource(kind === 'book'))
+    selections.value[kind] = resolved.source
+    if (resolved.fallback) {
+      try { localStorage.removeItem(storageKey(kind === 'book')) } catch {}
+    }
+  }
   if (cfg) applyMusicSettings(cfg)
   configured.value = true
   if (!cfg) {
@@ -1068,7 +1085,7 @@ onUnmounted(() => {
           @submit="search"
         >
           <SelectMenu
-            v-if="tab !== '听书' && sourceOptions.length"
+            v-if="sourceOptions.length"
             :model-value="source"
             :options="sourceOptions"
             sr-label="音源"

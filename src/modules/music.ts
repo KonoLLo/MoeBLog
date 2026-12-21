@@ -288,7 +288,7 @@ function pluginEndpoint(url: URL, method: string, body: string) {
     if (url.hostname === 'downloads.spacedj.cn' && /^\/\d{8}_[a-f0-9]{32}\.mp3$/i.test(url.pathname))
       return checkQuery(url, { _token: isText(1,1024) })
     if (key === 'www.spacedj.cn/music/single' || key === 'www.spacedj.cn/music/cycle')
-      return checkQuery(url, { page: isDigits }, { style: isText(1,100) })
+      return checkQuery(url, { page: isDigits }, { style: isText(1,100), style_name: isText(1,100) })
     if (key === 'www.spacedj.cn/') return !url.search
     if (key === 'www.spacedj.cn/search')
       return checkQuery(url, { keywords: isText(1,200), type: oneOf('single'), page: isDigits })

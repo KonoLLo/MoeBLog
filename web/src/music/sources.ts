@@ -54,3 +54,14 @@ export function pickMusicSources(sources: MusicSource[], source: string) {
   if (!sources.length) return []
   return source === ALL_SOURCES ? sources : sources.filter((p) => p.id === source)
 }
+
+export type SourceKind = 'song' | 'book'
+export function sourceKinds(catalog: MusicSource[], raw?: string): Record<string, SourceKind> {
+  let overrides: Record<string, unknown> = {}
+  try { overrides = JSON.parse(raw || '{}') || {} } catch {}
+  return Object.fromEntries(catalog.map(p => {
+    const kind = overrides[p.id]
+    const fallback = /^(kws|kwting|ximalaya-sourceplugin)$/.test(p.id) || /听书|聽書|有声书|喜马拉雅/.test(p.name)
+    return [p.id, kind === 'song' || kind === 'book' ? kind : fallback ? 'book' : 'song']
+  }))
+}

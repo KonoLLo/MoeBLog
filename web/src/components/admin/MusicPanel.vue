@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ChevronDown, ChevronUp, Download, Loader2, Music, Save, Upload } from 'lucide-vue-next'
 import { api, put, post, del } from '@/lib/api'
+import { sourceKinds } from '@/music/sources'
 import { musicCatalog, type Plugin } from '../../../../src/modules/musicCatalog'
 import { refreshSiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
@@ -37,6 +38,7 @@ const playMode = ref('list')
 const volume = ref('0.7')
 const musicApi = ref('')
 const tracks = ref('')
+const kinds = ref(sourceKinds([]))
 const catalog=ref<Plugin[]>([])
 const sources=ref<string[]>([])
 const preferred=ref('')
@@ -98,6 +100,7 @@ async function sync(){
   const cfg=await refreshSiteConfig()
   const existing=new Set(catalog.value.map(p=>p.id))
   catalog.value=musicCatalog(cfg.music_plugins,catalog.value.map(p=>p.id).join(','))
+  kinds.value=sourceKinds(catalog.value,JSON.stringify(kinds.value))
   sources.value=catalog.value.filter(p=>existing.has(p.id)?sources.value.includes(p.id):true).map(p=>p.id)
   if (!sources.value.includes(preferred.value)) preferred.value=''
 }
@@ -168,6 +171,7 @@ async function load() {
     musicApi.value = cfg.music_api || ''
     tracks.value = cfg.music_tracks || ''
     catalog.value=musicCatalog(cfg.music_plugins,cfg.music_order)
+    kinds.value=sourceKinds(catalog.value,cfg.music_kinds)
     preferred.value=cfg.music_default||''
     sources.value = catalog.value
       .filter(p => cfg.music_sources === undefined || (cfg.music_sources || '').split(',').map(x=>x.trim()).includes(p.id))
@@ -195,6 +199,7 @@ async function save() {
     music_api: musicApi.value.trim(),
     music_tracks: tracks.value.trim(),
     music_sources: sources.value.join(','),
+    music_kinds: JSON.stringify(kinds.value),
     music_order: catalog.value.map(p=>p.id).join(','),
     music_default:sources.value.includes(preferred.value)?preferred.value:'',
   }
@@ -263,6 +268,7 @@ onMounted(() => {
               <tr>
                 <th>启用</th>
                 <th>音源</th>
+                <th>用途</th>
                 <th>登录</th>
                 <th>操作</th>
               </tr>
@@ -285,6 +291,12 @@ onMounted(() => {
                     <strong>{{ p.name }}</strong>
                     <span class="src-sub src-mono">{{ p.id }}</span>
                   </span>
+                </td>
+                <td>
+                  <select class="inp" style="width:6.5rem;min-height:36px;padding:0 10px" v-model="kinds[p.id]" :aria-label="p.name+'用途'" :disabled="busy || saving">
+                    <option value="song">歌曲源</option>
+                    <option value="book">听书源</option>
+                  </select>
                 </td>
                 <td>
                   <span v-if="p.authHost" class="src-pill ok dot">已配登录</span>
@@ -320,7 +332,7 @@ onMounted(() => {
                 </td>
               </tr>
               <tr v-if="!catalog.length">
-                <td colspan="4" class="src-empty-cell">
+                <td colspan="5" class="src-empty-cell">
                   <div class="src-empty">还没有音源，点击右上角「导入音源」添加 MusicFree 插件</div>
                 </td>
               </tr>

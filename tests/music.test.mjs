@@ -1949,3 +1949,33 @@ test('导入版音源可以调用公开曲库，限制插件服务操作和域�
   assert.ok(allowed(new URL('https://interface3.music.163.com/eapi/cloudsearch/pc'),'POST','params=ABC123'))
   assert.ok(allowed(new URL('https://www.spacedj.cn/music/single?page=1'),'GET',''))
 })
+
+test('歌曲和听书按后台用途隔离，忽略另一分区的默认和历史选择', async () => {
+  const { sourceKinds, resolveMusicSources } = await import('../web/src/music/sources.ts')
+  const list = [{id:'kws',name:'酷我听书'}, {id:'dj',name:'SpaceDJ'}]
+  assert.deepEqual(sourceKinds(list), {kws:'book',dj:'song'})
+  const kinds = sourceKinds(list, '{"kws":"song","dj":"book"}')
+  assert.deepEqual(kinds, {kws:'song',dj:'book'})
+  const cfg = {music_sources:'kws,dj', music_default:'dj'}
+  const songs = resolveMusicSources(list.filter(p => kinds[p.id] === 'song'), cfg, 'dj')
+  assert.equal(songs.source, 'kws')
+  assert.deepEqual(songs.sources, [list[0]])
+})
+
+test('SpaceDJ 分类参数和搜索受限时的榜单检索', async () => {
+  assert.ok(allowed(new URL('https://www.spacedj.cn/music/single?page=1&style_name=Tech%20House%2F反拍House'),'GET',''))
+  let attempts = 0
+  const d = createDiscovery(async (id, method, ...args) => {
+    if (method === 'search') { attempts++; throw Error('请求失败（403）') }
+    if (method === '__meta') return {methods:['getTopLists','getTopListDetail']}
+    if (method === 'getTopLists') return [{data:[{id:'single_all',title:'单曲'},{id:'cycle_all',title:'套曲'}]}]
+    if (method === 'getTopListDetail') return {musicList:[{id:args[0].id,title:args[0].id === 'single_all' ? 'Hello World' : 'Other'}]}
+    throw Error(method)
+  })
+  const r = await d.searchTracks('dj','helloworld','music')
+  assert.equal(r.previewCount,2)
+  assert.equal(r.data[0].id,'single_all')
+  assert.equal((await d.searchTracks('dj','other','music')).data[0].id,'cycle_all')
+  assert.equal(attempts,1)
+  await assert.rejects(d.searchTracks('another','other','music'), /403/)
+})

@@ -41,6 +41,7 @@ export interface SiteConfig {
   comic_default?: string
   video_default?: string
   music_default?: string
+  music_kinds?: string
   music_order?: string
   music_plugins?: string
   music_sources?: string

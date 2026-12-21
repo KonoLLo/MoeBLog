@@ -34,7 +34,7 @@ html.edition .d-head .searchbar .inp,html.edition .music .searchbar .inp{height:
 .edition .art{aspect-ratio:1.48}
 .edition .circle{position:absolute;right:16px;bottom:16px;color:white}
 .edition .features b{font-size:19px}
-.edition .features{margin-bottom:30px}
+.edition .features{margin-bottom:30px;align-items:start}
 .edition .album-rows button{display:grid;grid-template-columns:72px 1fr 18px;gap:26px;align-items:center;text-align:left;padding:12px 0;border-top:1px solid var(--rule)}
 .edition .record{position:relative;isolation:isolate}
 .edition .record:after{content:'';inset:2px -13px 2px auto;position:absolute;aspect-ratio:1;border-radius:50%;background:repeating-radial-gradient(#151828,#363746 2px,#151828 3px);z-index:-1;transition:.25s}

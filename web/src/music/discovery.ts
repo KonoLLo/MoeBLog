@@ -167,5 +167,29 @@ export function createDiscovery(call: Request) {
     throw failure ?? Error('列表加载失败')
   }
 
-  return { load, detail, fetchTiles, subsequent, describe }
+  // SpaceDJ's search endpoint can deny a request even when its public charts work.
+  // Search only the two overview pages and keep the scope explicit in the UI.
+  const previews = new Map<string, {until:number; rows:any[]}>()
+  async function searchTracks(id:string, query:string, type:string) {
+    const space = type === 'music' && /^(dj|spacedj)$/i.test(id)
+    const recent = space && previews.get(id)
+    let rows = recent && recent.until > Date.now() ? recent.rows : undefined
+    if (!rows) {
+      try {
+        return await call(id, 'search', query, 1, type)
+      } catch (e) {
+        if (!space || !/403|forbidden/i.test(String(e))) throw e
+        const tiles = (await load(id,true)).filter(t => ['single_all','cycle_all'].includes(String(t.id)))
+        const batches = await Promise.allSettled(tiles.map(t=>detail(t,true,1)))
+        rows = batches.flatMap(b=>b.status === 'fulfilled' && Array.isArray(b.value?.musicList) ? b.value.musicList : [])
+        if (!rows.length) throw e
+        previews.set(id,{until:Date.now()+300000,rows})
+      }
+    }
+    const normalize = (s:string) => s.normalize('NFKC').toLowerCase().replace(/\s+/g,'')
+    const needle = normalize(query)
+    return {data:rows.filter(r=>normalize(String(r.title||'')+' '+String(r.artist||'')).includes(needle)),
+      isEnd:true, previewCount:rows.length}
+  }
+  return { load, detail, fetchTiles, subsequent, describe, searchTracks }
 }
