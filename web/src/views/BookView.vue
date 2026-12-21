@@ -1341,6 +1341,18 @@ function stopPageRequests() {
   prefetchScope.abort()
 }
 
+function findOtherEdition() {
+  const title = book.value?.name
+  if (!title) return
+  backHome()
+  if (srcIndex.value !== -1) {
+    skipPick = true
+    srcIndex.value = -1
+  }
+  q.value = title
+  void search(1)
+}
+
 function backHome() {
   detailSeq += 1
   sectionSeq += 1
@@ -1680,6 +1692,10 @@ onMounted(() => {
       </div>
       <div v-if="err" class="empty">
         {{ err }}
+        <template v-if="book && /^https:\/\/ixdzs8\.com\/read\//i.test(book.url)">
+          <a :href="book.url" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站目录</a>
+          <button v-if="book.name && sources.length > 1" class="btn btn-soft btn-sm" @click="findOtherEdition">搜索同名书</button>
+        </template>
         <button v-if="book" class="btn btn-soft btn-sm" @click="retryToc">重试目录</button>
       </div>
       <div v-else-if="!chapters.length" class="skel h-40"></div>
@@ -1789,6 +1805,7 @@ onMounted(() => {
     <div v-else-if="err" class="card empty" role="alert">
       <p>{{ err }}</p>
       <a v-if="curChapter && /^https?:\/\//i.test(curChapter.url)" :href="curChapter.url" target="_blank" rel="noopener noreferrer" class="btn btn-soft mt-3">原站阅读</a>
+      <button v-if="err.includes('爱下电子书') && book?.name && sources.length > 1" class="btn btn-soft mt-3" @click="findOtherEdition">搜索同名书</button>
       <button v-if="curChapter" class="btn mt-3" @click="read(curChapter, true, true)">重试本章</button>
     </div>
 

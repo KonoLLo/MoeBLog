@@ -1,3 +1,4 @@
+import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine } from './legadoRules'
@@ -303,6 +304,8 @@ async function request(
   fresh = false,
 ): Promise<string> {
   const res = await requestRaw(rawUrl, referer, opts, sourceId, sourceKey, signal, fresh)
+  if (res.status === 403 && /^https:\/\/ixdzs8\.com\//i.test(rawUrl))
+    throw Error('爱下电子书返回 403，暂时无法从本站加载。可前往原站或切换书源。')
   if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
   return res.text
 }
@@ -548,6 +551,10 @@ async function fetchChapterText(
     signal,
     fresh,
   )
+  if (/^https:\/\/ixdzs8\.com\/read\//i.test(url) &&
+      (res.status === 403 || /<title[^>]*>\s*Loading\.\.\./i.test(res.text))) {
+    throw Error('爱下电子书限制了本章的站外阅读。请打开原站阅读，或查找其他书源。')
+  }
   if (res.status === 403 && looksLikeJson(res.text)) {
     let ticketRequired = false
     try {
@@ -1213,11 +1220,15 @@ async function pickBooks(
   const books = await Promise.all(
     list.map(async (item) => {
       const row = rowContext(ctx)
+      const name = await pick(row, item, rules.name, baseUrl)
+      const author = await pick(row, item, rules.author, baseUrl)
+      const url = abs((await pick(row, item, rules.bookUrl, baseUrl)).trim(), baseUrl)
+      const cover = shencouCover(url, item)
       return {
-        name: await pick(row, item, rules.name, baseUrl),
-        author: await pick(row, item, rules.author, baseUrl),
-        url: abs((await pick(row, item, rules.bookUrl, baseUrl)).trim(), baseUrl),
-        cover: abs(await pick(row, item, rules.coverUrl, baseUrl), baseUrl),
+        name,
+        author,
+        url,
+        cover: cover ?? abs(await pick(row, item, rules.coverUrl, baseUrl), baseUrl),
       }
     }),
   )

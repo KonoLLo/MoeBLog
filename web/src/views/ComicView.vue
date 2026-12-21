@@ -1055,6 +1055,15 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
   }
 }
 
+const originalReader = computed(() => {
+  const comic = curComic.value
+  const ep = String(curEp.value?.id ?? '')
+  if (!comic || !/^\d+$/.test(comic.comicId) || !/^\d+$/.test(ep)) return ''
+  if (comic.sourceKey === 'comicabc') return 'https://www.8comic.com/online/new-' + comic.comicId + '.html?ch=' + ep
+  if (comic.sourceKey === 'bilimanga') return 'https://www.bilimanga.net/read/' + comic.comicId + '/' + ep + '.html'
+  return ''
+})
+
 function retryEpisode() {
   if (curEp.value) void openReader(curEp.value, true)
 }
@@ -1064,7 +1073,13 @@ function retryEpisode() {
  * comicWorker 里有按源的会话缓存，这里不再额外缓存 Promise，免得中止时把失败态留住。
  */
 async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
-  return false
+  if (!['bilimanga','baozi','comicabc'].includes(sourceKey)) return false
+  try {
+    return (await imagePipeline(sourceKey, signal)).image
+  } catch (e) {
+    if (signal?.aborted) throw e
+    return false
+  }
 }
 
 type ReaderContext = { sourceKey: string; comicId: string }
@@ -1719,6 +1734,7 @@ onMounted(async () => {
 
     <div v-if="err" class="card empty flex flex-col items-center gap-3">
       <span>{{ err }}</span>
+      <a v-if="curComic?.sourceKey==='comicabc' && /^\d+$/.test(curComic.comicId)" :href="'https://www.8comic.com/html/'+curComic.comicId+'.html'" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站目录</a>
       <button v-if="curComic" class="btn btn-soft btn-sm" type="button" @click="retryDetail">重试</button>
     </div>
 
@@ -1893,6 +1909,7 @@ onMounted(async () => {
     </div>
     <div v-else-if="err" class="c-state">
       <span>{{ err }}</span>
+      <a v-if="originalReader" :href="originalReader" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站阅读</a>
       <button class="btn btn-soft btn-sm" type="button" @click="retryEpisode">重试</button>
     </div>
     <div v-else-if="!images.length" class="c-state">这一话没有图片</div>
@@ -1912,6 +1929,7 @@ onMounted(async () => {
         :src="url"
         :max-width="rprefs.width*rprefs.zoom/100"
         :worker="imageWorker"
+        :direct-first="true"
         :source-key="curComic?.sourceKey"
         :comic-id="curComic?.comicId"
         :ep-id="curEp?.single ? null : curEp?.id ?? curEp?.url ?? curEp?.title"

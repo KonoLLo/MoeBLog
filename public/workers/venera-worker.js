@@ -555,7 +555,7 @@ async function fetchKey(url, referer, sourceKey) {
   } catch {
     throw new Error('地址无效')
   }
-  const cacheKey = `${sourceKey || ''}|${host}`
+  const cacheKey = JSON.stringify([sourceKey || '', host, referer || ''])
   const c = keyCache.get(cacheKey)
   if (c && c.exp > Date.now()) return c.key
 
@@ -738,6 +738,10 @@ function createNetwork(sourceKey) {
     const forward = {}
     let hasCookie = false
     for (const [k, v] of Object.entries(headers || {})) {
+      if (/^cache-time$/i.test(k) && v === 'no') {
+        forward['x-moe-nocache'] = '1'
+        continue
+      }
       if (/^referer$/i.test(k)) continue
       const value = String(await v)
       if (/^cookie$/i.test(k)) hasCookie = true
@@ -806,7 +810,7 @@ function createNetwork(sourceKey) {
     async sendRequest(method, url, headers, data, signal) {
       const r = await netFetch(method, url, headers, data, signal)
       const body=await decodeText(r.res)
-      if((r.status===403||r.status===503)&&/just a moment|cf-chl-|challenge-platform/i.test(body))
+      if((r.status===403||r.status===503)&&/just a moment|cf-chl-|challenge-platform|attention required!.*cloudflare|challenge_required/i.test(body))
         throw new Error('源站要求浏览器验证，请切换漫画源')
       return { status: r.status, headers: r.headers, body }
     },
@@ -1458,10 +1462,6 @@ async function loadInfo(src, sourceKey, comicId) {
 
 const activeCalls = new Map()
 
-function isWorkerAbort(err) {
-  return err?.name === 'AbortError' || err?.code === 20
-}
-
 async function handleMessage(msg, callSignal) {
   try {
     if (msg.cmd === 'load') {
@@ -1829,7 +1829,7 @@ async function handleMessage(msg, callSignal) {
 
     throw new Error('未知指令')
   } catch (err) {
-    if (!callSignal?.aborted && !isWorkerAbort(err)) {
+    if (!callSignal?.aborted) {
       self.postMessage({ id: msg.id, ok: false, error: String(err?.message ?? err) })
     }
   }

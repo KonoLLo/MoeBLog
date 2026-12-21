@@ -96,6 +96,28 @@ function replaceOnce(script: string, from: string, to: string): string {
 
 export function patchComicSourceScript(script: string): string {
   let src = String(script ?? '')
+  // Baozi's catalog links contain the section and slot, which need not be sequential.
+  // Prefer the chapter URL published by the cn.webmota.com redirect (no extra proxy hop).
+  if (src.includes('class Baozi extends ComicSource') && src.includes('baoziStandardReadPages') &&
+      src.includes('try { first = await load(app); }') && src.includes('let chapters = new Map();')) {
+    src = src.replace(/let chapters = new Map\(\);\s*let i = 0;[\s\S]*?(?=let recommend = \[\];)/, String.raw`let chapters = new Map();
+      const list = document.querySelectorAll('#chapter-items a[href], #chapters_other_list a[href]');
+      const links = list.length ? list : Array.from(document.querySelectorAll('div.comics-chapters a[href]')).reverse();
+      for (const link of links) {
+        const href = (link.attributes.href || '').replace(/&amp;/g, '&');
+        const slot = href.match(/[?&]chapter_slot=(\d+)(?:&|$)/);
+        if (!slot) continue;
+        const section = href.match(/[?&]section_slot=(\d+)(?:&|$)/)?.[1] || '0';
+        const title = (link.querySelector('span') || link).text.trim();
+        if (title) chapters.set(section === '0' ? slot[1] : section + '_' + slot[1], title);
+      }
+      `)
+    src = src.replace('let first, start = app;', `let first, start = app;
+      if (this.baseUrl === 'https://cn.webmota.com') {
+        start = 'https://cn.twbzmg.com/comic/chapter/' + comicId + '/' + section + '_' + chapter + '.html';
+        try { first = await load(start); } catch (_) { start = app; }
+      }`).replace('try { first = await load(app); }', 'try { if (!first) first = await load(app); }')
+  }
   // This version rejects every chart if just one of its twelve parallel requests fails.
   if (src.includes('嗶哩漫畫-排行榜') && src.includes('排行榜未完整加载') && src.includes('this.parseBookList(body)')) {
     src = src.replace(/\{\s*title: "嗶哩漫畫-排行榜",\s*type: "mixed",\s*load: async \(page\) => \{\s*let ranks = (\[[^\]]+\]);[\s\S]*?return \{ data: parts, maxPage: 1 \};\s*\},\s*\}/,

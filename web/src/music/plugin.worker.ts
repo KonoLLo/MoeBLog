@@ -16,6 +16,10 @@ function relayFor(plugin: Plugin): Relay {
       hostname = parsed.hostname
       if (parsed.protocol !== 'https:' || parsed.port) hostname = ''
     } catch {}
+    // A Kuwo chart can request one optional portrait per track in series.
+    // It is not a supported relay endpoint. Fail locally so the list uses its embedded covers.
+    if (hostname === 'artistpicserver.kuwo.cn' && new URL(request.url).pathname === '/pic.web')
+      throw Object.assign(Error('歌手图片接口不支持转发'), { code: 'forbidden' })
     const login = plugin.authHost && hostname === plugin.authHost ? { loginId: plugin.id, hash: plugin.hash } : {}
     let response: Response
     try {

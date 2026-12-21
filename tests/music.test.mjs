@@ -1936,3 +1936,16 @@ test('插件登录凭据只注入匹配的启用音源与其授权域名', async
   assert.equal((await music.request('/request', requestJson(requestBody), env)).status, 403)
   assert.equal(calls, 0)
 })
+
+test('导入版音源可以调用公开曲库，限制插件服务操作和域名',()=>{
+  for (const id of ['kw','kwting','wy','tx','kg']) {
+    const url = new URL('https://moro.cn.mt/api/'+id)
+    assert.ok(allowed(url,'POST','{"action":"plan"}'))
+    assert.ok(!allowed(url,'POST','{"action":"other"}'))
+  }
+  assert.ok(allowed(new URL('https://search.kuwo.cn/r.s?ft=music'),'GET',''))
+  assert.ok(!allowed(new URL('https://search.kuwo.cn/admin'),'GET',''))
+  assert.ok(!allowed(new URL('https://moro.cn.mt.example.com/api/kw'),'POST','{"action":"open"}'))
+  assert.ok(allowed(new URL('https://interface3.music.163.com/eapi/cloudsearch/pc'),'POST','params=ABC123'))
+  assert.ok(allowed(new URL('https://www.spacedj.cn/music/single?page=1'),'GET',''))
+})

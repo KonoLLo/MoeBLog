@@ -16,6 +16,7 @@ const props = withDefaults(
     maxWidth?: number
     /** 走 Worker 图片管线：源有 onImageLoad / onThumbnailLoad 时由页面打开 */
     worker?: boolean
+    directFirst?: boolean
     sourceKey?: string
     comicId?: string
     epId?: string | null
@@ -56,14 +57,14 @@ let releaseFn: (() => void) | null = null
 let observer: IntersectionObserver | null = null
 let usingProxy = false
 let deadline: number | undefined
-function watchSlot(current:number) {
+function watchSlot(current:number, direct = false) {
   started = performance.now()
   deadline = window.setTimeout(() => {
     if(current!==token || loaded.value)return
     controller?.abort()
     real.value=''
     scheduleRetry(current)
-  },25000)
+  },direct ? 8000 : 25000)
 }
 let started = 0
 let attempt = 0
@@ -78,7 +79,8 @@ function sniffType(buf: ArrayBuffer): string {
   if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif'
   if (b[0] === 0x42 && b[1] === 0x4d) return 'image/bmp'
   if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) return 'image/webp'
-  return 'image/webp'
+  if (String.fromCharCode(...b.slice(4, 8)) === 'ftyp' && /^avi[fs]$/.test(String.fromCharCode(...b.slice(8, 12)))) return 'image/avif'
+  return 'application/octet-stream'
 }
 
 function clearRetryTimer() {
@@ -185,9 +187,9 @@ function start(keepAttempt = false) {
         release()
         return
       }
-      watchSlot(current)
+      watchSlot(current, !!props.directFirst && props.worker && !keepAttempt)
       releaseFn = release
-      if (props.worker && props.sourceKey) {
+      if (props.worker && props.sourceKey && (!props.directFirst || keepAttempt)) {
         loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal)
           .then((buf) => {
             if (current !== token || ctrl.signal.aborted) return
@@ -195,7 +197,7 @@ function start(keepAttempt = false) {
             showBlob(new Blob([buf], { type: sniffType(buf) }))
           })
           .catch((err) => {
-            if (current !== token || isAbortError(err)) return
+            if (current !== token || ctrl.signal.aborted) return
             scheduleRetry(current)
           })
       } else {
@@ -315,6 +317,8 @@ function onError(event: Event) {
   if ((event.target as HTMLImageElement).getAttribute('src') !== real.value) return
   if (currentImageMissing()) return
   if (props.worker) {
+    // A failed direct request must use the source's headers and shared host signature.
+    if (props.directFirst && real.value === props.src) return start(true)
     scheduleRetry(token)
     return
   }

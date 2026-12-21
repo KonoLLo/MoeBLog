@@ -234,6 +234,111 @@ function weapiBody(body: string) {
   return /^params=[A-Za-z0-9%+_.~=+/\-]{20,4000}&encSecKey=[a-f0-9]{256}$/.test(body)
 }
 
+// External MusicFree plugins still use these public endpoints without any built-in sources.
+const paths = new Set([
+  'search.kuwo.cn/r.s',
+  'nmobi.kuwo.cn/mobi.s',
+  'kbangserver.kuwo.cn/ksong.s',
+  'nplserver.kuwo.cn/pl.svc',
+  'wapi.kuwo.cn/openapi/v1/www/lyric/getlyric',
+  'm.kuwo.cn/newh5/singles/songinfoandlrc',
+  'wapi.kuwo.cn/api/pc/bang/list',
+  'wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList',
+  'c.y.qq.com/splcloud/fcgi-bin/fcg_get_diss_by_tag.fcg',
+  'c.y.qq.com/v8/fcg-bin/fcg_v8_playlist_cp.fcg',
+  'songsearch.kugou.com/song_search_v2',
+  'm.kugou.com/app/i/getSongInfo.php',
+  'lyrics.kugou.com/search',
+  'lyrics.kugou.com/download',
+])
+
+function pluginEndpoint(url: URL, method: string, body: string) {
+  const key = url.hostname + url.pathname
+  // The plugin's legacy Kugou public catalog has HTTP-only endpoints. No user headers or credentials.
+  if (url.protocol === 'http:') {
+    if (method !== 'GET' || body) return false
+    if (key === 'mobilecdnbj.kugou.com/api/v3/rank/list')
+      return url.search === '?version=9108&plat=0&area_code=1&with_res_tag=0&pagesize=100&page=1'
+    if (key === 'mobilecdnbj.kugou.com/api/v3/rank/song')
+      return /^\?[a-z_0-9=&]+$/.test(url.search) && /^\d+$/.test(url.searchParams.get('rankid') || '')
+    if (key === 'www2.kugou.kugou.com/yueku/v9/special/getSpecial')
+      return url.search === '?is_ajax=1&cdn=cdn&t=5&c=&p=1'
+    return !url.search && /^www2\.kugou\.kugou\.com\/yueku\/v9\/special\/single\/\d+-5-9999\.html$/.test(key)
+  }
+  if (url.protocol !== 'https:') return false
+  if (method === 'GET' && !body) {
+    if (key === 'u.y.qq.com/cgi-bin/musicu.fcg') {
+      try {
+        const values = url.searchParams.getAll('data')
+        if (values.length !== 1) return false
+        const data = JSON.parse(values[0])
+        const op = data.topList || data.detail
+        return (
+          Object.keys(data).length === 2 &&
+          !!data.comm &&
+          !data.comm.module &&
+          !data.comm.method &&
+          op?.module === 'musicToplist.ToplistInfoServer' &&
+          op.method === (data.topList ? 'GetAll' : 'GetDetail')
+        )
+      } catch {
+        return false
+      }
+    }
+    if (url.hostname === 'downloads.spacedj.cn' && /^\/\d{8}_[a-f0-9]{32}\.mp3$/i.test(url.pathname))
+      return checkQuery(url, { _token: isText(1,1024) })
+    if (key === 'www.spacedj.cn/music/single' || key === 'www.spacedj.cn/music/cycle')
+      return checkQuery(url, { page: isDigits }, { style: isText(1,100) })
+    if (key === 'www.spacedj.cn/') return !url.search
+    if (key === 'www.spacedj.cn/search')
+      return checkQuery(url, { keywords: isText(1,200), type: oneOf('single'), page: isDigits })
+    return paths.has(key)
+  }
+  if (method !== 'POST' || url.search || body.length > 16384) return false
+  if (key === 'moro.cn.mt/api/kwting' && body.startsWith('{"action":"sheetsByTag",')) {
+    const match = /,"page":([1-9]|[1-4][0-9]|50)\}$/.exec(body)
+    if (!match) return false
+    return /^\{"action":"sheetsByTag","tagId":"[a-zA-Z_0-9-]{0,60}","page":\d+\}$/.test(body)
+  }
+  if (key === 'gateway.kugou.com/v3/album_audio/audio') {
+    try {
+      const value = JSON.parse(body)
+      return Array.isArray(value.data) && value.data.length <= 100 && value.appid === 1005
+    } catch {
+      return false
+    }
+  }
+  if (key.startsWith('moro.cn.mt/api/')) {
+    return (
+      /^moro\.cn\.mt\/api\/(tx|kg|kw|kwting|wy)$/.test(key) &&
+      /^\{"action":"(?:open|plan)"\}$/.test(body)
+    )
+  }
+  if (key === 'u.y.qq.com/cgi-bin/musicu.fcg') {
+    try {
+      const data = JSON.parse(body)
+      return (
+        Object.keys(data).length === 1 &&
+        data.req_1?.module === 'music.search.SearchCgiService' &&
+        data.req_1.method === 'DoSearchForQQMusicDesktop'
+      )
+    } catch {
+      return false
+    }
+  }
+  return (
+    [
+      'interface3.music.163.com/eapi/toplist/detail/v2',
+      'interface3.music.163.com/eapi/playlist/list',
+      'interface3.music.163.com/eapi/v6/playlist/detail',
+      'interface3.music.163.com/eapi/v3/song/detail',
+      'interface3.music.163.com/eapi/cloudsearch/pc',
+      'interface3.music.163.com/eapi/song/lyric/v1',
+      'interface3.music.163.com/eapi/song/enhance/player/url/v1',
+    ].includes(key) && /^params=[\da-f]+$/i.test(body)
+  )
+}
+
 export function allowed(url: URL, method: string, body: string) {
   if (url.username || url.password || url.port || url.hash || url.href.length > 4096) return false
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
@@ -247,6 +352,7 @@ export function allowed(url: URL, method: string, body: string) {
 
   const host = url.hostname
   const path = url.pathname
+  if (pluginEndpoint(url, method, body)) return true
   const http = url.protocol === 'http:'
 
   if (host === 'mobile.ximalaya.com') {
@@ -526,6 +632,9 @@ function responseHeaders(response: Response) {
 }
 
 function refererFor(host: string) {
+  if (host.endsWith('.kuwo.cn')) return 'https://www.kuwo.cn/'
+  if (host === 'c.y.qq.com' || host === 'u.y.qq.com') return 'https://y.qq.com/'
+  if (host === 'www.spacedj.cn' || host === 'downloads.spacedj.cn') return 'https://www.spacedj.cn/'
   if (host.endsWith('.xmcdn.com') || host.endsWith('.ximalaya.com'))
     return 'https://www.ximalaya.com/'
   if (host === 'cdn5.lizhi.fm' || host === 'm.lizhi.fm') return 'https://m.lizhi.fm/'
@@ -768,7 +877,12 @@ music.post('/request', async (c) => {
     return c.json({ error: '请求参数无效', code: 'bad_request' }, 400)
   if (input.body !== undefined && typeof input.body !== 'string')
     return c.json({ error: '请求参数无效', code: 'bad_request' }, 400)
-  const body = input.body ?? ''
+  let body = input.body ?? ''
+  // Some versions send the same eapi field as JSON instead of form data.
+  if (input.url.startsWith('https://interface3.music.163.com/eapi/')) {
+    const params = /^\{"params":"([a-f0-9]+)"\}$/i.exec(body)
+    if (params) body = 'params=' + params[1]
+  }
   if (body.length > 16384) return c.json({ error: '请求参数无效', code: 'bad_request' }, 400)
   const responseType = input.responseType === undefined || input.responseType === ''
     ? 'text'
@@ -797,7 +911,9 @@ music.post('/request', async (c) => {
     if (typeof rawValue !== 'string' && typeof rawValue !== 'number') continue
     const key = rawKey.toLowerCase()
     const value = String(rawValue)
-    if (key === 'user-agent' || key === 'accept') {
+    if (url.hostname === 'moro.cn.mt' && ['x-ts','x-sig'].includes(key) && /^[\x21-\x7e]{1,300}$/.test(value))
+      headers.set(key, value)
+    else if (key === 'user-agent' || key === 'accept') {
       if (/^[\x20-\x7e]{1,300}$/.test(value))
         headers.set(key === 'user-agent' ? 'User-Agent' : 'Accept', value)
     } else if (key === 'accept-language') {
@@ -809,6 +925,8 @@ music.post('/request', async (c) => {
       if (fqHost && /^[\x21-\x7e]{1,4096}$/.test(value)) headers.set(rawKey, value)
     }
   }
+  if (url.hostname === 'gateway.kugou.com') headers.set('x-router', 'kmr.service.kugou.com')
+  if (url.hostname === 'downloads.spacedj.cn') headers.set('Range', 'bytes=0-1023')
   const referer = refererFor(url.hostname)
   if (referer) headers.set('Referer', referer)
   if (url.hostname === 'music.163.com') headers.set('Origin', 'https://music.163.com')
@@ -848,7 +966,7 @@ music.post('/request', async (c) => {
   if (method === 'POST')
     headers.set(
       'Content-Type',
-      url.hostname === 'music.163.com' ? 'application/x-www-form-urlencoded' : 'application/json',
+      (url.hostname === 'music.163.com' || url.hostname === 'interface3.music.163.com') ? 'application/x-www-form-urlencoded' : 'application/json',
     )
   try {
     const r = await fetch(url, {

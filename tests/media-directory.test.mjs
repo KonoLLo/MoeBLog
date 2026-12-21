@@ -17,3 +17,20 @@ test('嗶哩漫畫分榜独立加载并保留源站名称',()=>{
   assert.ok(out.includes('週點擊榜') && out.includes('title: r.title') && !out.includes('排行榜未完整加载'))
   assert.equal(patchComicSourceScript(out),out)
 })
+
+import {shencouCover} from '../web/src/lib/shencouCover.ts'
+
+test('神凑榜单以书籍编号分目录，忽略同一张占位封面',()=>{
+  const row={querySelector:()=>({getAttribute:()=>'/files/article/image/0/1/1s.jpg'})}
+  assert.equal(shencouCover('https://m.shencou.com/info/12345.html',row),'https://www.shencou.com/files/article/image/12/12345/12345s.jpg')
+  assert.equal(shencouCover('https://m.shencou.com/book.php?id=72',row),'https://www.shencou.com/files/article/image/0/72/72s.jpg')
+  assert.equal(shencouCover('https://example.org/info/12345.html'),undefined)
+})
+
+test('包子漫画保留实际章节编号，重复加载不重复注入阅读入口',()=>{
+  const script='class Baozi extends ComicSource {} baoziStandardReadPages; let chapters = new Map(); let i = 0; let recommend = []; let first, start = app; try { first = await load(app); } catch {}'
+  const patched=patchComicSourceScript(script)
+  assert.match(patched,/chapter_slot/)
+  assert.ok(patched.includes('https://cn.twbzmg.com/comic/chapter/'))
+  assert.equal(patchComicSourceScript(patched),patched)
+})

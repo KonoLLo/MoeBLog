@@ -1,3 +1,4 @@
+import { shencouCover } from '../web/src/lib/shencouCover.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -250,6 +251,7 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
   const h = createHarness()
   let calls = 0
   const mocks = {
+    './shencouCover': { shencouCover },
     './legadoRules': rules,
     './abort': { throwIfAborted: signal => signal?.throwIfAborted() },
     './bookSourceSandbox': {
