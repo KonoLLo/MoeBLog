@@ -1079,6 +1079,42 @@ test('音乐源请求白名单精确限制域名、路径、方法和查询结�
   no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=&page=1&receiptData=abc')
   no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=故事&page=1')
   no('https://m.lizhi.fm/vodapi/search/voice?deviceId=h5-abcdefgh&keywords=故事&page=1&receiptData=abc&extra=1')
+  const homeQuery = new URLSearchParams({
+    performanceId: '{"pageNo":1,"moduleNum":0,"position":0}',
+    channelClassId: '90013',
+    deviceId: 'h5-b6ef91a9-3dbb-c716-1fdd-43ba08851150',
+    verCode: '156200',
+    deviceType: 'Android 14',
+  })
+  const home = (patch = {}, remove = []) => {
+    const query = new URLSearchParams(homeQuery)
+    for (const [key, value] of Object.entries(patch)) query.set(key, value)
+    for (const key of remove) query.delete(key)
+    return 'https://m.lizhi.fm/vodapi/topic/getH5Home?' + query
+  }
+  ok(home())
+  no('http://m.lizhi.fm/vodapi/topic/getH5Home?' + homeQuery)
+  no(home({}, ['performanceId']))
+  no(home({ performanceId: '{"pageNo":2,"moduleNum":0,"position":0}' }))
+  no(home({ performanceId: '{"pageNo":1,"moduleNum":0,"position":1}' }))
+  no(home({ channelClassId: '90014' }))
+  no(home({ deviceId: 'abcdefgh' }))
+  no(home({ deviceId: 'h5-abcd' }))
+  no(home({ verCode: '156201' }))
+  no(home({ deviceType: 'iOS' }))
+  no(home() + '&extra=1')
+  no(home() + '&deviceType=Android%2014')
+  ok('https://m.lizhi.fm/vodapi/playsheet/data?id=5411616719504610881&page=1&count=30')
+  ok('https://m.lizhi.fm/vodapi/playsheet/data?id=123&page=50&count=10')
+  no('http://m.lizhi.fm/vodapi/playsheet/data?id=5411616719504610881&page=1&count=30')
+  no('https://m.lizhi.fm/vodapi/playsheet/data?id=abc&page=1&count=30')
+  no('https://m.lizhi.fm/vodapi/playsheet/data?id=123&page=0&count=30')
+  no('https://m.lizhi.fm/vodapi/playsheet/data?id=123&page=51&count=30')
+  no('https://m.lizhi.fm/vodapi/playsheet/data?id=123&page=1&count=0')
+  no('https://m.lizhi.fm/vodapi/playsheet/data?id=123&page=1&count=31')
+  no('https://m.lizhi.fm/vodapi/playsheet/data?id=123&page=1')
+  no('https://m.lizhi.fm/vodapi/playsheet/data?id=123&page=1&count=30&extra=1')
+  no('https://m.lizhi.fm/vodapi/playsheet/data?id=123&id=456&page=1&count=30')
   ok('https://m.lizhi.fm/vodapi/voice/info/12345')
   no('https://m.lizhi.fm/vodapi/voice/info/abc')
   no('https://m.lizhi.fm/vodapi/voice/info/12345?x=1')

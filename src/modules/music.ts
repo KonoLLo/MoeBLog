@@ -457,6 +457,20 @@ export function allowed(url: URL, method: string, body: string) {
         page: (value) => isDigits(value) && Number(value) >= 1 && Number(value) <= 100,
         receiptData: isAscii(2000),
       })
+    if (path === '/vodapi/topic/getH5Home')
+      return checkQuery(url, {
+        performanceId: oneOf('{"pageNo":1,"moduleNum":0,"position":0}'),
+        channelClassId: oneOf('90013'),
+        deviceId: (value) => /^h5-[A-Za-z0-9-]{8,100}$/.test(value),
+        verCode: oneOf('156200'),
+        deviceType: oneOf('Android 14'),
+      })
+    if (path === '/vodapi/playsheet/data')
+      return checkQuery(url, {
+        id: isDigits,
+        page: (value) => isDigits(value) && Number(value) >= 1 && Number(value) <= 50,
+        count: (value) => isDigits(value) && Number(value) >= 1 && Number(value) <= 30,
+      })
     if (/^\/vodapi\/voice\/info\/\d{1,30}$/.test(path)) return !url.search
     if (/^\/vodapi\/user\/\d{1,30}$/.test(path))
       return checkQuery(url, { pageNo: isDigits, pageSize: isDigits })
