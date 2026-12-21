@@ -95,7 +95,19 @@ function replaceOnce(script: string, from: string, to: string): string {
 }
 
 export function patchComicSourceScript(script: string): string {
-  const src = String(script ?? '')
+  let src = String(script ?? '')
+  // This version rejects every chart if just one of its twelve parallel requests fails.
+  if (src.includes('嗶哩漫畫-排行榜') && src.includes('排行榜未完整加载') && src.includes('this.parseBookList(body)')) {
+    src = src.replace(/\{\s*title: "嗶哩漫畫-排行榜",\s*type: "mixed",\s*load: async \(page\) => \{\s*let ranks = (\[[^\]]+\]);[\s\S]*?return \{ data: parts, maxPage: 1 \};\s*\},\s*\}/,
+      `...$1.map(r => ({
+        title: r.title,
+        type: "multiPageComicList",
+        load: async page => {
+          const body = await this.fetchBody("top-" + r.key + "-" + page, this.baseUrl + "/top/" + r.key + "/" + page + ".html")
+          return { comics: this.parseBookList(body) }
+        }
+      }))`)
+  }
   if (!/WEBTOON|webtoons\.com|webtoon-phinf/i.test(src)) return src
   const looksWebtoon =
     src.includes('parseDetail') &&

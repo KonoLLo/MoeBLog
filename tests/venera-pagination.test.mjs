@@ -133,3 +133,21 @@ test('mixed 同时接收数组和分区对象', () => {
   assert.equal(result.parts[0].comics[0].id, 1)
   assert.equal(result.parts[1].title, 'B')
 })
+
+test('封面借用原图的连续换线回调，跳过不可用线路并终止重复地址', async () => {
+  const bytes = Uint8Array.of(137,80,78,71,13,10,26,10).buffer
+  for (const repeated of [false,true]) {
+    const calls=[]
+    let i=0
+    const read=imageReader({
+      onThumbnailLoad:()=>({headers:{Accept:'image/*'}}),
+      onImageLoad:()=>({onLoadFailed:()=>({url:repeated?'original':'cdn'+(++i)})}),
+    },async (_,url)=>{
+      calls.push(url)
+      return {status:url==='cdn4'?200:403,headers:{'content-type':'image/png'},body:bytes}
+    })
+    if(repeated)await assert.rejects(read(true))
+    else assert.equal(await read(true),bytes)
+    assert.deepEqual(calls,repeated?['original']:['original','cdn1','cdn2','cdn3','cdn4'])
+  }
+})

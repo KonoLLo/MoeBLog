@@ -7,6 +7,7 @@ import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import { loginSource } from '@/lib/comicWorker'
 import SelectMenu from '@/components/SelectMenu.vue'
+import ComicSourceOptions from './ComicSourceOptions.vue'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 
 const IMAGE_MODES = [
@@ -35,6 +36,7 @@ interface ComicSourceDetail extends ComicSourceRow {
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
+const optionsTarget = ref<ComicSourceRow>()
 const CAPI = '/api/comic/admin'
 
 const sources = ref<ComicSourceRow[]>([])
@@ -300,6 +302,7 @@ onMounted(load)
                   >
                     <ChevronDown class="size-3.5" />
                   </button>
+                  <button class="btn btn-ghost btn-sm" @click="optionsTarget = s">书源选项</button>
                   <button class="btn btn-ghost btn-sm" @click="openConfig(s)">
                     <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
                     <Settings2 v-else class="size-3.5" />配置
@@ -321,7 +324,7 @@ onMounted(load)
       </section>
     </template>
 
-    <!-- 源配置弹窗 -->
+    <ComicSourceOptions v-if="optionsTarget" :id="optionsTarget.id" :name="optionsTarget.name" @close="optionsTarget = undefined" />
     <SourceConfigModal
       v-if="configTarget"
       :api-base="CAPI"

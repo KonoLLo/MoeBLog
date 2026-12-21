@@ -23,6 +23,11 @@ const comic = new Hono<{ Bindings: Bindings }>()
  * 这里只下发非敏感信息；Cookie/Token/账号密码保存在服务端，由代理层注入。
  * has_token 只告诉 Worker 用占位符填充书源运行时的 token 状态，不会返回真实凭据。
  */
+function parseOptions(raw:unknown) {
+  if(typeof raw!=='string') return {}
+  try { return JSON.parse(raw) } catch { return {} }
+}
+
 comic.get('/sources', async (c) => {
   // 脚本正文很大（整批上百 KB），每进一次漫画页就重读 D1 并重新序列化不划算，
   // 所以整份结果进 KV；后台任何写操作都会清掉这个键，不会读到旧源。
@@ -30,6 +35,7 @@ comic.get('/sources', async (c) => {
   const sources = await cached(c.env, 'comic-sources-v3', 3600, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT id, name, source_key, script, image_mode,
+        (SELECT value FROM site_config WHERE key = 'comic_options:' || comic_sources.id) AS options_json,
         CASE WHEN token IS NOT NULL AND TRIM(token) <> '' THEN 1 ELSE 0 END AS has_token,
         CASE WHEN cookie IS NOT NULL AND TRIM(cookie) <> '' THEN 1 ELSE 0 END AS has_cookie
        FROM comic_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id`,
@@ -42,7 +48,8 @@ comic.get('/sources', async (c) => {
    * stale-while-revalidate 让 5 分钟内再进来直接吃本地缓存，后台静默更新。
    */
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
-  const patched = (sources as { script?: unknown }[]).map((s) => ({
+  const patched = (sources as { script?: unknown; options_json?: string }[]).map(({options_json,...s}) => ({
+    preferences: parseOptions(options_json),
     ...s,
     script: patchComicSourceScript(String(s.script ?? '')),
   }))
@@ -108,6 +115,28 @@ admin.get('/sources', async (c) => {
      FROM comic_sources ORDER BY COALESCE(sort_order, id), id`,
   ).all()
   return c.json({ sources: results ?? [] })
+})
+
+/** 公开的书源选项与私密凭据分开保存，仅管理员可修改。 */
+admin.put('/sources/:id/options', async c=>{
+  const id=Number(c.req.param('id'))
+  const payload=await c.req.json().catch(()=>null)
+  const settings=payload?.settings, search=payload?.search
+  const scalar=(v:unknown)=>typeof v==='boolean'||(typeof v==='number'&&Number.isFinite(v))||
+    (typeof v==='string'&&v.length<=512)
+  if(!Number.isSafeInteger(id)||id<1||!settings||typeof settings!=='object'||Array.isArray(settings)||
+    Object.keys(settings).length>64||Object.entries(settings).some(([key,v])=>key.length>100||!scalar(v))||
+    !Array.isArray(search)||search.length>48||!search.every((v:unknown)=>v===null||typeof v==='string'&&v.length<=1024))
+    return c.json({error:'选项格式无效'},400)
+  const json=JSON.stringify({settings,search})
+  if(json.length>16384)return c.json({error:'选项内容过长'},400)
+  const res=await c.env.DB.prepare(
+    `INSERT INTO site_config (key,value,updated_at)
+     SELECT 'comic_options:' || id, ?, ? FROM comic_sources WHERE id = ?
+     ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`
+  ).bind(json,Math.floor(Date.now()/1000),id).run()
+  if(!res.meta.changes)return c.json({error:'书源不存在'},404)
+  return c.json({ok:true})
 })
 
 /** 更新源配置：缺省或空字符串保持原值，null 清除；响应只返回是否已配置 */
@@ -251,7 +280,8 @@ admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
   const row = await c.env.DB.prepare(
-    `SELECT id, name, source_key, script, enabled, image_mode, ${CONFIG_SUMMARY_COLUMNS}
+    `SELECT id, name, source_key, script, enabled, image_mode,
+     (SELECT value FROM site_config WHERE key = 'comic_options:' || comic_sources.id) AS options_json, ${CONFIG_SUMMARY_COLUMNS}
      FROM comic_sources WHERE id = ?`,
   )
     .bind(id)
@@ -260,6 +290,7 @@ admin.get('/sources/:id', async (c) => {
   return c.json({
     source: {
       ...row,
+      preferences:parseOptions(row.options_json),
       has_account_login: hasAccountLoginMethod(String(row.script ?? '')) ? 1 : 0,
     },
   })
@@ -418,7 +449,10 @@ admin.put('/sources/:id', async (c) => {
 admin.delete('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-  const res = await c.env.DB.prepare('DELETE FROM comic_sources WHERE id = ?').bind(id).run()
+  const [res] = await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM comic_sources WHERE id = ?').bind(id),
+    c.env.DB.prepare("DELETE FROM site_config WHERE key = ?").bind('comic_options:'+id),
+  ])
   if (!res.meta.changes) return c.json({ error: '书源不存在' }, 404)
   await invalidateSourceConfig(c.env, 'comic', id)
   return c.json({ ok: true })

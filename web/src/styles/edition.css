@@ -85,3 +85,9 @@ html.edition .d-head .searchbar .inp,html.edition .music .searchbar .inp{height:
  .edition .d-nav{gap:16px}
 }
 @media(max-width:360px){.edition .d-nav{gap:9px}.edition .d-nav button{gap:3px}}
+
+html.edition #app>main.page{padding-bottom:12px}
+html.edition #app>.ft{margin-top:18px}
+html.edition #app>.dock-space{height:0}
+html.edition #app>.dock-space+.ft{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+html.edition main>.music{padding-bottom:0}

@@ -9,6 +9,7 @@ export interface WorkerSource {
   script: string
   /** 服务端已保存 token 时，Worker 只注入占位符，真实值由代理注入 */
   hasToken?: boolean
+  settings?: Record<string,string|number|boolean>
   hasCookie?: boolean
 }
 
@@ -29,22 +30,6 @@ export interface LoadedSource {
     value: string | number | boolean
     options: Array<{ value: string | number | boolean; text: string }>
   }>
-}
-
-const settingsKey = (key: string) => 'moehub:comic:preferences:' + key
-
-export function saveSourceSettings(source: LoadedSource) {
-  const entries = (source.settings ?? []).filter(s => s.options.some(o => o.value === s.value))
-  localStorage.setItem(settingsKey(source.configuredKey ?? source.key),
-    JSON.stringify(Object.fromEntries(entries.map(s => [s.key, s.value]))))
-}
-
-function readSourceSettings(key: string) {
-  try {
-    return JSON.parse(localStorage.getItem(settingsKey(key)) || '{}')
-  } catch {
-    return {}
-  }
 }
 
 export interface Comic {
@@ -265,7 +250,7 @@ async function send<T>(
 
 export async function loadSources(input: WorkerSource[], signal?: AbortSignal): Promise<LoadedSourcesResult> {
   throwIfAborted(signal)
-  const sources = input.map(s => ({ ...s, settings: readSourceSettings(s.key) }))
+  const sources = input
   const sig = sources
     .map((s) => `${s.key}\u0000${s.hasToken ? '1' : '0'}\u0000${s.hasCookie ? '1' : '0'}\u0000${JSON.stringify(s.settings)}\u0000${s.script}`)
     .join('\u0001')

@@ -204,6 +204,14 @@ const posKey=(url:string)=>JSON.stringify([sourceKey.value,url])
 const activeKey=ref('')
 const pageBox=ref<HTMLElement>()
 let scrollTimer:number|undefined
+function fillCovers(){
+  void shelf.restoreCovers(async(entry,signal)=>{
+    const src=sources.value.find(x=>String(x.sourceId)===entry.source)
+    if(!src)return
+    const listed=sections.value.find(r=>sources.value[r.srcIndex]===src)?.items.find(x=>x.url===entry.id)
+    return listed?.cover || (await loadBookInfo(src,entry.id,{signal}))?.cover
+  })
+}
 const displayShelf=computed(()=>shelf.items.value.map(item=>{
   const legacy=progressAll.value[item.id]
   const progress=progressAll.value[JSON.stringify([item.source,item.id])] ??
@@ -646,6 +654,12 @@ async function loadSections(fresh=false, candidates = catSources.value) {
           const alternate=cats.find(c=>c.url!==cat.url && choose([c],x=>x.name)[0]?.ranked)
           if(alternate)preferredRows.push({src,cats,cat:alternate})
         }
+      }
+      if(choices.length===1){
+        const {src,cats}=choices[0]
+        const used=new Set([...preferredRows,...fallback].map(c=>c.cat.url))
+        for(const cat of cats.filter(c=>c.url&&!used.has(c.url)&&!rows.some(r=>r.cat.url===c.url)).slice(0,2))
+          fallback.push({src,cat,cats})
       }
       const tryRows=(pool:typeof choices)=>firstValid(pool,signal,async ({src,cat,cats},active)=>{
         const list=await measure('小说',src.sourceId??0,'发现',()=>exploreCategory(src,cat.url,1,{signal:active,fresh}),items=>items.length>0)
@@ -1406,7 +1420,7 @@ onMounted(() => {
 
 <template>
   <!-- ===== 首页 ===== -->
-  <Discovery v-if="stage==='home'" kind="小说" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
+  <Discovery v-if="stage==='home'" kind="小说" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">

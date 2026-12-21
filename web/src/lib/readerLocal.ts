@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, onScopeDispose } from 'vue'
 export type Bookmark = { source: string; id: string; title: string; sub: string; cover?: string }
 export function useShelf(kind: 'book' | 'comic') {
   const key = 'moe.shelf.' + kind
@@ -17,6 +17,33 @@ export function useShelf(kind: 'book' | 'comic') {
       localStorage.setItem(key, JSON.stringify(items.value))
     } catch {}
   }
+  // Resolve only missing covers on first shelf visit. Never restore a removed bookmark.
+  const covers = new AbortController()
+  onScopeDispose(()=>covers.abort())
+  const attempted = new Set<string>()
+  async function restoreCovers(resolve:(entry:Bookmark, signal:AbortSignal)=>Promise<string|undefined>){
+    const pending=items.value.filter(entry=>!entry.cover)
+    async function next(){
+      while(pending.length&&!covers.signal.aborted){
+        const entry=pending.shift()!
+        const id=JSON.stringify([entry.source,entry.id])
+        if(attempted.has(id))continue
+        attempted.add(id)
+        try{
+          const cover=await resolve(entry,covers.signal)
+          if(!cover || covers.signal.aborted || !items.value.includes(entry))continue
+          entry.cover=cover
+          const saved:Bookmark[]=JSON.parse(localStorage.getItem(key)||'[]')
+          const stored=saved.find(x=>x.id===entry.id&&x.source===entry.source)
+          if(stored&&!stored.cover){
+            stored.cover=cover
+            localStorage.setItem(key,JSON.stringify(saved))
+          }
+        }catch{ /* keep the bookmark when its source is unavailable */ }
+      }
+    }
+    await Promise.all([next(),next()])
+  }
   function remember(id: string, pos: number) {
     if (!id || !Number.isFinite(pos)) return
     const map = positions.value
@@ -32,7 +59,7 @@ export function useShelf(kind: 'book' | 'comic') {
     positions.value = {}
     localStorage.removeItem(key + '.pos')
   }
-  return { items, contains, toggle, positions, remember, clearPositions }
+  return { items, contains, toggle, restoreCovers, positions, remember, clearPositions }
 }
 
 export type SavedEntry = { key: string; title: string; at: number }

@@ -5,6 +5,7 @@ import { watch, computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowLeft, Heart, ListPlus, Loader2, Music, Play } from 'lucide-vue-next'
 import { toast } from '@/lib/toast'
 import { loadSiteConfig } from '@/lib/siteConfig'
+import { albumDirectory, type Album } from '@/music/album'
 import AlbumShelf from '@/components/AlbumShelf.vue'
 import BrowseHero from '@/components/BrowseHero.vue'
 import MediaCard from '@/components/MediaCard.vue'
@@ -118,10 +119,11 @@ const groups = computed(() => {
   }))
 })
 const tilePage=ref(1),rowPage=ref(1)
-const rowStart=computed(()=>(rowPage.value-1)*PAGE_SIZE)
+const inAlbum=computed(()=>detail.value&&tab.value==='听书')
+const rowStart=computed(()=>inAlbum.value?0:(rowPage.value-1)*PAGE_SIZE)
 watch(chosen,()=>rowPage.value=1)
 watch(expanded,()=>tilePage.value=1)
-watch(()=>rows.value.length,n=>rowPage.value=Math.min(rowPage.value,Math.max(1,Math.ceil(n/PAGE_SIZE))))
+watch(()=>rows.value.length,n=>{if(!inAlbum.value)rowPage.value=Math.min(rowPage.value,Math.max(1,Math.ceil(n/PAGE_SIZE)))})
 const upstream=ref(0),hasAlbums=ref(false)
 function reset() {
   nextSheets.value={}
@@ -218,6 +220,11 @@ function expand(id:string){expanded.value=id;void showTiles(1)}
 const canLoadSongs=computed(()=>tab.value==='搜索' && Object.values(nextSongs.value).some(Boolean))
 async function showRows(target:number){
   if(pending.value)return
+  if(inAlbum.value){
+    await episodes(target)
+    if(inAlbum.value&&rowPage.value===target)window.scrollTo(0,0)
+    return
+  }
   if(canLoadSongs.value && rows.value.length<target*PAGE_SIZE){
     const n=seq
     pending.value=1
@@ -238,7 +245,7 @@ async function showRows(target:number){
     finally{if(seq===n)pending.value=0}
   }
   while(detail.value&&more.value&&results.value.length<target*PAGE_SIZE){
-    await select(selected,true)
+    await select(selected.value,true)
     if(error.value||!detail.value)return
   }
   if(rows.value.length>(target-1)*PAGE_SIZE)rowPage.value=target
@@ -246,6 +253,7 @@ async function showRows(target:number){
 }
 async function open(name: string) {
   tab.value = name
+  if(name==='收藏')chosen.value=-1
   if (name === '听书') {
     query.value = ''
     return loadChart(listeningCharts[0])
@@ -329,11 +337,56 @@ async function search() {
   if (n === seq && !tiles.value.length && !results.value.length)
     error.value = failed === ids.length ? '暂时无法连接，请稍后再试' : '没有搜到，试试其他关键词'
 }
-let selected: any
+const selected=ref<any>()
+const savedBooks=ref<Album[]>([])
+const bookPage=ref(1)
+const fromSaved=ref(false)
+const descending=ref(false)
+const episodeCount=ref(0)
+let directory:ReturnType<typeof albumDirectory>
+const hasBook=computed(()=>savedBooks.value.some(b=>String(b.albumId)===String(selected.value?.albumId)))
+try{
+  const stored=JSON.parse(localStorage.getItem('music.books')||'[]')
+  if(Array.isArray(stored))savedBooks.value=stored.filter(b=>b?.albumId&&b.title)
+  descending.value=localStorage.getItem('music.descending')==='1'
+}catch{}
+function saveBook(){
+  const {albumId,title,artist,artwork,worksNum}=selected.value
+  const next=hasBook.value?savedBooks.value.filter(b=>String(b.albumId)!==String(albumId)):
+    [{albumId,title,artist,artwork,worksNum},...savedBooks.value]
+  try{
+    localStorage.setItem('music.books',JSON.stringify(next))
+    savedBooks.value=next
+    bookPage.value=Math.min(bookPage.value,Math.max(1,Math.ceil(next.length/PAGE_SIZE)))
+  }catch{toast('本机存储空间不足，未能保存','err')}
+}
+async function episodes(target:number,desc=descending.value){
+  const n=++seq
+  pending.value=1
+  error.value=''
+  try{
+    const data=await directory(target,PAGE_SIZE,desc)
+    if(n!==seq)return
+    episodeCount.value=data.total
+    rowPage.value=target
+    descending.value=desc
+    results.value=songs('kwting',data.tracks)
+    try{localStorage.setItem('music.descending',desc?'1':'0')}catch{}
+  }catch{
+    if(n===seq)error.value='目录加载失败，请重试'
+  }finally{if(n===seq)pending.value=0}
+}
+function openSavedBook(item:Album){
+  if(!enabled.value.includes('kwting'))return toast('听书暂未开放','info')
+  reset()
+  tab.value='听书'
+  void select(item)
+  fromSaved.value=true
+}
 let page = 0
 const more = ref(false)
 async function select(item: any, append = false) {
-  selected = item
+  selected.value = item
   if (!append) {
     rowPage.value=1
     page = 0
@@ -341,15 +394,18 @@ async function select(item: any, append = false) {
     more.value = false
     detail.value = true
   }
+  if(tab.value==='听书'){
+    fromSaved.value=false
+    episodeCount.value=0
+    directory=albumDirectory(item)
+    return episodes(1)
+  }
   const n = ++seq
   pending.value = 1
   error.value = ''
-  const book = tab.value === '听书',
-    id = book ? 'kwting' : item.provider
+  const id = item.provider
   try {
-    const res = book
-      ? await call(id, 'getAlbumInfo', item, page + 1)
-      : await discovery.detail(item, tab.value === '榜单', page + 1)
+    const res = await discovery.detail(item, tab.value === '榜单', page + 1)
     if (n !== seq) return
     const tracks = songs(id, res.musicList || res.data || [])
     const seen = new Set(results.value.map(identity))
@@ -366,6 +422,7 @@ async function select(item: any, append = false) {
   }
 }
 function back() {
+  if(inAlbum.value&&fromSaved.value)return open('收藏')
   ++seq
   pending.value = 0
   detail.value = false
@@ -418,6 +475,14 @@ onUnmounted(() => {
         </nav>
       </template>
     </BrowseHero>
+      <section v-if="tab==='收藏' && savedBooks.length && chosen===-1">
+        <h2 class="h-sec mb-4">收藏的有声书 · {{ savedBooks.length }}</h2>
+        <MediaGrid>
+          <MediaCard v-for="b in savedBooks.slice((bookPage-1)*PAGE_SIZE,bookPage*PAGE_SIZE)" :key="b.albumId"
+            square :title="b.title" :cover="mediaUrl(b.artwork)" @click="openSavedBook(b)"/>
+        </MediaGrid>
+        <PageNav :page="bookPage" :pages="Math.ceil(savedBooks.length/PAGE_SIZE)" @change="bookPage=$event"/>
+      </section>
       <div v-if="tab === '收藏' && playlists.length" class="flex gap-2 flex-wrap">
         <button class="btn btn-sm" :class="chosen !== -1 && 'btn-ghost'" @click="chosen = -1">我喜欢</button>
         <button
@@ -457,7 +522,10 @@ onUnmounted(() => {
       </button>
       <div v-if="detail" class="flex items-center gap-3">
         <button class="btn btn-ghost shrink-0" @click="back"><ArrowLeft class="size-4" />返回</button>
-        <h2 class="font-bold truncate">{{ selected.title }}</h2>
+        <h2 class="font-bold truncate flex-1" :title="selected.title">{{ selected.title }}</h2>
+        <button v-if="inAlbum" class="btn btn-soft shrink-0" :aria-pressed="hasBook" @click="saveBook">
+          <Heart class="size-4" :class="hasBook&&'fill-current'"/>{{ hasBook?'已收藏':'收藏整本' }}
+        </button>
       </div>
       <template v-else-if="tiles.length">
         <template v-for="group in groups" :key="group.id + tab">
@@ -488,15 +556,20 @@ onUnmounted(() => {
         }}
       </div>
       <p v-if="retryHint" class="text-dim text-sm">{{ retryHint }}</p>
-      <div v-if="error" class="card text-dim" role="status">{{ error }}</div>
+      <div v-if="error" class="card text-dim" role="status">{{ error }} <button v-if="inAlbum && !rows.length" class="btn btn-sm" @click="episodes(1)">重试</button></div>
       <section v-if="rows.length" class="card">
-        <header class="flex justify-between items-center mb-3 gap-2">
+        <header class="flex flex-wrap justify-between items-center mb-3 gap-2">
           <h2 class="h-sec truncate">
             {{ detail ? (tab === '听书' ? '选集' : '歌曲') : tab === '搜索' ? title : tab }}
-            · {{ rows.length }}
+            · {{ inAlbum?episodeCount:rows.length }}
           </h2>
+          <div v-if="inAlbum" class="ml-auto flex gap-1">
+            <button v-for="(label,i) in ['正序','倒序']" :key="label" class="btn btn-sm"
+              :class="descending===!!i?'btn-soft':'btn-ghost'" :aria-pressed="descending===!!i"
+              :disabled="!!pending" @click="descending!==!!i && episodes(1,!!i)">{{ label }}</button>
+          </div>
           <button class="btn btn-sm shrink-0" @click="enqueue(rows, 0)">
-            <Play class="size-4" />播放全部
+            <Play class="size-4" />{{ inAlbum?'播放本页':'播放全部' }}
           </button>
         </header>
         <div class="track-grid">
@@ -533,9 +606,9 @@ onUnmounted(() => {
           </button>
         </div>
         </div>
-        <PageNav :page="rowPage" :pages="(detail&&more)||canLoadSongs?0:Math.ceil(rows.length/PAGE_SIZE)" :has-next="(detail&&more)||canLoadSongs" @change="showRows"/>
+        <PageNav :page="rowPage" :pages="inAlbum?Math.ceil(episodeCount/PAGE_SIZE):(detail&&more)||canLoadSongs?0:Math.ceil(rows.length/PAGE_SIZE)" :has-next="(detail&&more)||canLoadSongs" @change="showRows"/>
       </section>
-      <div v-else-if="!error && !pending && !tiles.length" class="card text-center text-dim">
+      <div v-else-if="!error && !pending && !tiles.length && !(tab==='收藏' && savedBooks.length)" class="card text-center text-dim">
         {{
           tab === '听书'
             ? '在上方搜索书名或主播，选择专辑后收听'

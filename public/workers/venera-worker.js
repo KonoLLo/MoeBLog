@@ -947,10 +947,17 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
   let headers = baseHeaders
   let activeCfg = cfg
   let emptyRetries = 0
-  const limit = isThumb ? 3 : MAX_IMAGE_ATTEMPTS
+  // A source may return a stateful callback that yields several distinct backup URLs.
+  const triedThumbs = new Set()
+  const limit = MAX_IMAGE_ATTEMPTS
   for (let attempt = 0; attempt < limit; attempt++) {
     signal?.throwIfAborted()
     const method = String(activeCfg?.method || 'GET').toUpperCase()
+    if (isThumb) {
+      const key = JSON.stringify([method, target, headers])
+      if (triedThumbs.has(key)) break
+      triedThumbs.add(key)
+    }
     if (method !== 'GET' && method !== 'POST') throw new Error('图片代理仅支持 GET 和 POST')
     let r, failure
     try {
@@ -992,7 +999,6 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
     target = retry.url || url
     headers = { ...baseHeaders, ...retry.headers }
     if (typeof retry.onLoadFailed === 'function') onLoadFailed = retry.onLoadFailed.bind(retry)
-    else if (isThumb) onLoadFailed = null
     // 切换线路时不把原 POST 请求体发送给新的地址。
     activeCfg = { ...activeCfg, ...retry, method: retry.method, data: retry.data }
     if (failure && okStatus && !retry.onResponse) activeCfg.onResponse = undefined
@@ -1738,7 +1744,7 @@ async function handleMessage(msg, callSignal) {
           if (items.length) out.push({ name: String(p.name ?? p.title ?? ''), items })
         }
         const ranking = src.categoryComics?.ranking
-        if (cat?.enableRankingPage && Array.isArray(ranking?.options) && ranking.options.length &&
+        if (cat?.enableRankingPage !== false && Array.isArray(ranking?.options) && ranking.options.length &&
             (typeof ranking.load === 'function' || typeof ranking.loadWithNext === 'function')) {
           out.push({name: '排行榜', items: ranking.options.map(raw => {
             const {value, label} = parseChoice(raw)

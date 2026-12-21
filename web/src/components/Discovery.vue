@@ -4,12 +4,13 @@ import {ChevronRight,BookOpen,Bookmark,ArrowRight} from 'lucide-vue-next'
 import SearchBar from './SearchBar.vue'
 import SelectMenu from './SelectMenu.vue'
 const props=defineProps<{kind?:string,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[]}>()
-const emit=defineEmits(['retry','browse','search','pick','saved','resume','more'])
+const emit=defineEmits(['library','retry','browse','search','pick','saved','resume','more'])
 const query=defineModel<string>('query')
 const source=defineModel<string|number>('source')
 const library=ref(false)
 function pick(b:any){emit('pick',b.sourceKey,b.id,b.title)}
 const broken=ref(new Set<string>())
+watch([library,()=>props.loading],([active,loading])=>{if(active&&!loading)emit("library")})
 watch(source,()=>{broken.value.clear();library.value=false})
 const split=computed(()=>props.sections.length===2 && props.sections[1].ranked && !props.sections[0].ranked && props.sections[1].items.length>=3)
 const ordered=computed(()=>props.sections.length===2 && props.sections[1].ranked && !props.sections[0].ranked ? [...props.sections].reverse() : props.sections)
@@ -24,7 +25,7 @@ const ordered=computed(()=>props.sections.length===2 && props.sections[1].ranked
    </div>
    <SearchBar v-model="query" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-model="source" :options="options"/></SearchBar>
  </div>
- <slot name="tools"/>
+
  <div v-if="library" class="d-library">
     <div v-if="shelf.length" class="shelf-set">
       <button v-for="(b,i) in shelf" :key="b.source+b.id" @click="b.resume ? emit('resume',i) : emit('saved',i)">
@@ -78,7 +79,7 @@ const ordered=computed(()=>props.sections.length===2 && props.sections[1].ranked
 .split .volumes{grid-template-columns:repeat(3,minmax(0,1fr))}
 .volumes button{text-align:left;position:relative;display:flex;flex-direction:column;gap:13px}
 .jacket{width:100%;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:var(--tint);box-shadow:0 5px 13px #16293714,0 1px 3px #16293714;transition:transform .2s}
-.jacket img{width:100%;height:100%;object-fit:contain}
+.saved-cover img,.jacket img{width:100%;height:100%;object-fit:cover;object-position:center}
 .paper{display:flex;height:100%;align-items:center;justify-content:center;text-align:center;flex-direction:column;gap:16px;padding:12%;background:linear-gradient(150deg,#e6eee9,#bfd5cd);color:#365748;font-family:serif}
 .volumes b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:17px;line-height:1.5;overflow-wrap:anywhere}
 .caption small{margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

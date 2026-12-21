@@ -25,7 +25,7 @@ import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
 import { cached, TTL } from '@/lib/sessionCache'
-import { callSource, imagePipeline, loadSources, saveSourceSettings, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
+import { callSource, imagePipeline, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
@@ -44,6 +44,7 @@ import RecentList from '@/components/RecentList.vue'
 
 const sourceIds = new Map<string,number>()
 interface SourceRow {
+  preferences?:{settings?:Record<string,string|number|boolean>;search?:(string|null)[]}
   id:number
   source_key: string
   script: string
@@ -85,17 +86,6 @@ const booting = ref(true)
 const searching = ref(false)
 const err = ref('')
 
-/** 书源列表默认折叠：源多的时候铺满 chips 会把搜索区挤没 */
-const showSources = ref(false)
-function applySourceSettings(source: LoadedSource) {
-  try {
-    saveSourceSettings(source)
-    window.location.reload()
-  } catch {
-    toast('当前浏览器无法保存书源设置', 'err')
-  }
-}
-
 const results = ref<(Comic & { sourceKey: string })[]>([])
 
 const detail = ref<Comic | null>(null)
@@ -115,6 +105,13 @@ const loadingEp = ref(false)
 import {choose} from '@/lib/discoveryRows'
 import Discovery from '@/components/Discovery.vue'
 const shelf=useShelf('comic')
+function fillCovers(){
+  void shelf.restoreCovers(async(entry,signal)=>{
+    if(!sources.value.some(x=>x.key===entry.source))return
+    const listed=sections.value.flatMap(row=>row.items).find(x=>x.sourceKey===entry.source&&x.id===entry.id)
+    return listed?.cover || (await callSource<Comic>(entry.source,'loadComicDetails',[entry.id],undefined,signal))?.cover
+  })
+}
 const displayShelf = computed(()=>shelf.items.value.map(item=>{
   const progress=recent.value.find(r=>r.sourceKey===item.source&&r.comicId===item.id)
   return {...item,
@@ -229,6 +226,7 @@ const catFilters = ref<CategoryFilter[]>([])
 const catCatalog = ref<{src:LoadedSource; parts:CategoryPart[]}[]>([])
 
 interface CategoryItem {
+  partTitle?:string
   kind?: 'search' | 'ranking'
   options?: (string | null)[]
   label: string
@@ -275,7 +273,7 @@ async function fetchRow(jobs: RowJob[], page: number, signal: AbortSignal, fresh
   let anyMore = false
   let lastError = ''
 
-  type Result={comics?:Comic[];parts?:{comics?:Comic[]}[];maxPage?:number|null}
+  type Result={comics?:Comic[];parts?:{title?:string;comics?:Comic[]}[];maxPage?:number|null}
   await runSources(jobs,signal,async j=>{
     try {
       return await measure('漫画',sourceIds.get(j.src.key)??0,'分区',()=>within(signal,12000,active=>callSource<Result>(
@@ -286,7 +284,7 @@ async function fetchRow(jobs: RowJob[], page: number, signal: AbortSignal, fresh
       throw e
     }
   },(value,j)=>{
-    const list=value?.comics??value?.parts?.flatMap(p=>p.comics??[])??[]
+    const list=value?.comics??value?.parts?.filter(p=>!j.cat?.partTitle||p.title===j.cat.partTitle).flatMap(p=>p.comics??[])??[]
     const got=list.filter(c=>c?.id!=null)
     for(const c of got) items.push({...c,sourceKey:j.src.key})
     if(got.length && items.length-got.length<ROW_SIZE)publish?.(items.slice(0,ROW_SIZE))
@@ -311,7 +309,8 @@ async function loadHome(catsReady?: Promise<void>, fresh = false) {
       await catsReady
       throwIfAborted(signal)
       const candidates=catCatalog.value.map(({src,parts})=>({
-        src,rows:choose(parts.flatMap(p=>p.items),x=>x.label,x=>x.kind==='ranking')
+        src,rows:choose(parts.slice().reverse().flatMap(p=>p.items),x=>x.label,x=>x.kind==='ranking'),
+        alternatives:parts.flatMap(p=>p.items).map(item=>choose([item],x=>x.label,x=>x.kind==='ranking')[0]!)
       }))
       const rows:SectionRow[]=[]
       const seen=new Set<string>()
@@ -323,8 +322,14 @@ async function loadHome(catsReady?: Promise<void>, fresh = false) {
           return /更新|上架/.test(row.title)?2:0
         }
         const pool=candidates.filter(entry=>entry.rows[slot]).sort((a,b)=>priority(b)-priority(a))
-        for(const {src,rows:options} of pool.slice(0,3)){
-          const choice=options[slot]
+        const attempts=pool.slice(0,3).map(entry=>({src:entry.src,choice:entry.rows[slot]}))
+        if(pool.length===1){
+          const entry=pool[0]
+          const others=entry.alternatives.filter(x=>!entry.rows.some(y=>y.value===x.value))
+          if(slot===1)others.sort((a,b)=>Number(b.ranked)-Number(a.ranked))
+          for(const choice of others.slice(0,2))attempts.push({src:entry.src,choice})
+        }
+        for(const {src,choice} of attempts){
           if(!choice)continue
           const jobs=[{src,index:-1,cat:choice.value}]
           const result=await fetchRow(jobs,1,signal,fresh).catch(()=>null)
@@ -457,11 +462,24 @@ async function loadCategories() {
   const queryExplore = async (s: LoadedSource): Promise<CategoryPart[]> => {
     try {
       const list = await callSource<ExplorePage[]>(s.key, '__explorePages', [], undefined, signal)
-      const items: CategoryItem[] = (list ?? []).map((x) => ({
+      const items: CategoryItem[] = []
+      for(const x of list??[]){
+        const item:CategoryItem={
         label: x.title || '全部漫画',
         category: '__explore',
         param: String(x.index),
-      }))
+        }
+        // Open multi-part feeds lazily for a selected source. Reuse the cached response for each section.
+        if(targets.length===1 && ['singlePageWithMultiPart','multiPartPage','mixed'].includes(x.type)){
+          const data=await callSource<{parts?:{title?:string;comics?:Comic[]}[]}>(s.key,'__loadExplore',[x.index,1],undefined,signal).catch(()=>null)
+          const names=new Set(data?.parts?.filter(p=>p.title&&p.comics?.length).map(p=>p.title))
+          if(names.size){
+            for(const name of names)if(name)items.push({...item,label:name,partTitle:name})
+            continue
+          }
+        }
+        items.push(item)
+      }
       return items.length ? [{ name: '探索', items }] : []
     } catch (e) {
       if (isAbortError(e) || signal.aborted) throw e
@@ -499,7 +517,7 @@ function resetCatPool() {
 }
 
 function catItemKey(item: CategoryItem): string {
-  return JSON.stringify([item.kind, item.category, item.param, item.options])
+  return JSON.stringify([item.kind, item.category, item.param, item.options, item.partTitle])
 }
 
 async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean; retainFilters?: boolean }) {
@@ -537,7 +555,7 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
     }
     const runPage = (sourcePage: number, fresh: boolean) => {
       const [method, args] = categoryRequest(item, sourcePage, catFilters.value.map(f => f.value))
-      return callSource<{ comics?: Comic[]; parts?: { comics?: Comic[] }[]; maxPage?: number | null }>(
+      return callSource<{ comics?: Comic[]; parts?: { title?:string; comics?: Comic[] }[]; maxPage?: number | null }>(
         src.key, method, args, undefined, signal, {fresh})
     }
     while (catAccum.length < need && !catSourceDone && catNextSourcePage <= MAX_CAT_SOURCE_PAGES) {
@@ -545,8 +563,8 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
       const sourcePage = catNextSourcePage
       let r = await runPage(sourcePage, false)
       if (seq !== catSeq || signal.aborted) return
-      const extract = (res: { comics?: Comic[]; parts?: { comics?: Comic[] }[] } | null) =>
-        (res?.comics ?? (res?.parts ?? []).flatMap((x) => x.comics ?? [])).filter((c) => c.id)
+      const extract = (res: { comics?: Comic[]; parts?: { title?:string; comics?: Comic[] }[] } | null) =>
+        (res?.comics ?? (res?.parts ?? []).filter(p=>!item.partTitle||p.title===item.partTitle).flatMap((x) => x.comics ?? [])).filter((c) => c.id)
       let list = extract(r)
       if (!list.length && sourcePage === 1 && !signal.aborted) {
         r = await runPage(sourcePage, true)
@@ -674,10 +692,10 @@ function clearResults() {
 
 function loadSourceRows(signal?: AbortSignal) {
   return cached<SourceRow[]>(
-    'comic:sources:v3',
+    'comic:sources:v4',
     TTL.sources,
     async (runSignal) => {
-      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=3', { signal: runSignal })
+      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=4', { signal: runSignal, cache:'reload' })
       return d.sources || []
     },
     signal,
@@ -698,18 +716,19 @@ async function boot() {
     }
     const ids = new Map(rows.map(row => [row.source_key, row.id]))
     const res = await loadSources(
-      rows.map((s) => ({ key: s.source_key, script: s.script, hasToken: !!s.has_token, hasCookie: !!s.has_cookie })),
+      rows.map((s) => ({ key: s.source_key, script: s.script, settings:s.preferences?.settings, hasToken: !!s.has_token, hasCookie: !!s.has_cookie })),
       signal,
     )
     if (signal.aborted) return
-    // 表单草稿与 Worker 的加载缓存隔离，离开页面时丢弃未保存的编辑。
-    sources.value = (res.loaded || []).map(source => ({
-      ...source, settings: source.settings?.map(item => ({ ...item })),
-    }))
+    sources.value = res.loaded || []
     sourceIds.clear()
+    searchDefaults.clear()
     for (const source of sources.value) {
       const id = ids.get(source.configuredKey ?? source.key)
-      if (id != null) sourceIds.set(source.key, id)
+      if (id != null) {
+        sourceIds.set(source.key, id)
+        searchDefaults.set(source.key,rows.find(row=>row.id===id)?.preferences?.search??[])
+      }
     }
     if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
     /**
@@ -739,35 +758,8 @@ async function boot() {
  * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
  * 翻页时每个源各取自己的第 N 页。
  */
-interface SearchFilter {
-  label: string
-  choices: {value:string; label:string}[]
-  type: string
-  value: string | null
-  selected: string[]
-}
-const searchFilters = ref<SearchFilter[]>([])
-let submittedOptions: (string | null)[] = []
-watch(srcKey, async (key, _, onCleanup) => {
-  searchFilters.value = []
-  if (!key) return
-  const controller = new AbortController()
-  onCleanup(() => controller.abort())
-  try {
-    const groups = await callSource<SearchFilter[]>(key, '__searchOptions', [], undefined, controller.signal)
-    if (controller.signal.aborted) return
-    searchFilters.value = groups.map(group => ({
-      ...group, selected: group.type === 'multi-select' ? JSON.parse(group.value ?? '[]') : [],
-    }))
-  } catch {
-    // 可选筛选不可用时仍能用书源默认参数搜索。
-  }
-})
-
-function submitSearch() {
-  submittedOptions = searchFilters.value.map(f => f.type === 'multi-select' ? JSON.stringify(f.selected) : f.value)
-  void search(1)
-}
+const searchDefaults = new Map<string,(string|null)[]>()
+function submitSearch(){void search(1)}
 
 let searchSeq = 0
 
@@ -796,7 +788,7 @@ async function search(page = 1) {
     const list: (Comic & { sourceKey: string })[] = []
     let anyMore = false
     await runSources(targets, signal, (src) =>
-      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, submittedOptions, batchNo], undefined, active)),r=>!!r?.comics?.length),
+      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, searchDefaults.get(src.key)??[], batchNo], undefined, active)),r=>!!r?.comics?.length),
     (value, src) => {
       const got = (value?.comics ?? []).filter((item) => item.id)
       for (const item of got) list.push({ ...item, sourceKey: src.key })
@@ -1464,42 +1456,7 @@ onMounted(async () => {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <Discovery v-if="stage==='home'" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
-    <template #tools>
-      <details v-if="searchFilters.length||sources.some(s=>s.settings?.length)" class="my-3 text-sm text-dim">
-        <summary class="cursor-pointer">书源设置与搜索选项</summary>
-        <div v-if="searchFilters.length" class="mt-3 flex flex-wrap items-center gap-3 text-sm">
-          <div v-for="(filter,i) in searchFilters" :key="i" class="flex flex-wrap items-center gap-2">
-            <span class="text-faint">{{ filter.label || '筛选' }}</span>
-            <template v-if="filter.type === 'multi-select'">
-              <label v-for="choice in filter.choices" :key="choice.value" class="chip cursor-pointer"
-                :class="{on:filter.selected.includes(choice.value)}">
-                <input type="checkbox" v-model="filter.selected" :value="choice.value" />
-                {{ choice.label }}
-              </label>
-            </template>
-            <SelectMenu v-else :model-value="filter.choices.findIndex(c => c.value === filter.value)"
-              :options="[
-                ...(filter.type === 'dropdown' ? [{value:-1,label:'不限'}] : []),
-                ...filter.choices.map((c,index) => ({value:index,label:c.label}))
-              ]"
-              @update:model-value="index => filter.value = filter.choices[Number(index)]?.value ?? null" />
-          </div>
-        </div>
-              <template v-for="source in sources" :key="'settings-' + source.key">
-                <details v-if="source.settings?.length" class="source-options w-full text-sm">
-                  <summary>{{ source.name || source.key }} · 本机设置</summary>
-                  <label v-for="item in source.settings" :key="item.key" class="flex items-center gap-2">
-                    {{ item.title }}
-                    <select v-model="item.value" class="chip">
-                      <option v-for="option in item.options" :key="String(option.value)" :value="option.value">{{ option.text }}</option>
-                    </select>
-                  </label>
-                  <button type="button" class="btn btn-soft btn-sm" @click="applySourceSettings(source)">保存此源并刷新</button>
-                </details>
-              </template>
-      </details>
-    </template>
+  <Discovery v-if="stage==='home'" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
     <template #cover="{item}">
       <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
@@ -2250,11 +2207,6 @@ onMounted(async () => {
     min-width: 84px;
   }
 }
-.source-options { border-top: 1px solid var(--color-border); padding-block: 4px; }
-.source-options summary { cursor: pointer; font-weight: 600; padding-block: 10px; }
-.source-options label { justify-content: space-between; margin-bottom: 8px; overflow-wrap: anywhere; }
-.source-options select { max-width: 55%; min-height: 40px; }
-.source-options button { min-height: 40px; width: 100%; }
 
 @media (max-width: 639px) {
   .c-detail { gap: 12px; }

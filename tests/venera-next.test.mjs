@@ -105,18 +105,17 @@ test('compute 使用独立线程，无法直接联网或引用源上下文，拒
   assert.equal(rt.live(),0)
 })
 
-test('本机偏好按配置标识隔离，保留 false，过滤无效值，兼容损坏存储',()=>{
-  const source=file('web/src/lib/comicWorker.ts')
-  const js=ts.transpile(source.slice(source.indexOf('const settingsKey'),source.indexOf('export interface Comic {'))+
-    '\nexport {readSourceSettings}',{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS})
-  const saved = new Map(), api={}
-  vm.runInNewContext(js,{exports:api,localStorage:{getItem:k=>saved.get(k),setItem:(k,v)=>saved.set(k,v)}})
-  api.saveSourceSettings({key:'source',configuredKey:'a',settings:[
-    {key:'compact',value:false,options:[{value:false}]},{key:'invalid',value:'other',options:[]}]})
-  assert.deepEqual(structuredClone(api.readSourceSettings('a')),{compact:false})
-  assert.deepEqual(structuredClone(api.readSourceSettings('source')),{})
-  saved.set([...saved.keys()][0],'{')
-  assert.deepEqual(structuredClone(api.readSourceSettings('a')),{})
+test('书源选项由后台下发，旧本机配置不再覆盖，关闭开关与非法选项分别处理',async()=>{
+  const rt=runtime()
+  const script=`class Options extends ComicSource {
+    key='opts'
+    name='opts'
+    settings={enabled:{type:'switch',default:true},route:{type:'select',default:1,options:[{value:1},{value:2}]}}
+  }`
+  const res=await rt.send({cmd:'load',sources:[{key:'a',script,settings:{enabled:false,route:99}}]})
+  assert.deepEqual(res.loaded[0].settings.map(x=>x.value),[false,1])
+  assert.doesNotMatch(file('web/src/lib/comicWorker.ts'),/saveSourceSettings|readSourceSettings/)
+  assert.doesNotMatch(file('web/src/views/ComicView.vue'),/书源设置与搜索选项/)
 })
 
 test('缩略图处理失败切换线路，备用 GET 不带 POST 内容，不执行正文重排', async()=>{
