@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
+const sectionPool=mediaPages<Comic & {sourceKey:string}>(x=>JSON.stringify([x.sourceKey,x.id]))
+const searchPool=mediaPages<Comic & {sourceKey:string}>(x=>JSON.stringify([x.sourceKey,x.id]))
+
 import {measure,within} from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
@@ -108,7 +112,20 @@ const thumbWorker = reactive<Record<string, boolean>>({})
 const curEp = ref<Chapter | null>(null)
 const loadingEp = ref(false)
 
+import {choose} from '@/lib/discoveryRows'
+import Discovery from '@/components/Discovery.vue'
 const shelf=useShelf('comic')
+const displayShelf = computed(()=>shelf.items.value.map(item=>{
+  const progress=recent.value.find(r=>r.sourceKey===item.source&&r.comicId===item.id)
+  return {...item,
+    sub:progress?.ep ? item.sub+' · '+progress.ep:item.sub, resume:!!progress}
+}))
+async function resumeSaved(i:number) {
+  const item=shelf.items.value[i]
+  await openComic(item.source,item.id)
+  if (curComic.value?.comicId===item.id && curComic.value?.sourceKey===item.source && stage.value==='detail' && recentEp.value) resumeComic()
+}
+
 function openSaved(i:number) {
   const item=shelf.items.value[i]
   if(!sources.value.some(x=>x.key===item.source))return toast('书源不可用','err')
@@ -190,21 +207,17 @@ interface SectionRow {
   title: string
   items: (Comic & { sourceKey: string })[]
   jobs: RowJob[]
+  sourceName?:string
+  ranked?:boolean
 }
 
 const sections = ref<SectionRow[]>([])
 const loadingHome = ref(false)
 const homeErr = ref('')
 
-/** 两行标题固定，内容按分区标题的语义从源里挑，见 pickRowJobs */
-const ROW_TITLES = ['热门榜单', '最近更新']
 /** 首页每行卡片数：一屏六七张，给够横向滑一会的量 */
 const ROW_SIZE = 18
-/** 分区页每页卡片数：聚合了多个源，给一屏多几行 */
-const PAGE_SIZE = 60
-/** 源里哪些分区算「更新」、哪些算「热门」，只能按标题认 */
-const UPDATE_RE = /更新|最新|近期|连载|上架/
-const HOT_RE = /热门|人气|排行|榜|必看|最热|点击/
+
 
 /** 书源自己定义的分类。explore 只有两三排，category 才是完整的分类树 */
 interface CategoryFilter {
@@ -255,49 +268,6 @@ const searchPage = ref(1)
 const searchMaxPage = ref(0)
 const searchHasNext = ref(false)
 
-/**
- * 首页两行（热门榜单 / 最近更新）的取数。
- *
- * Venera 书源的 explore 是数组属性（每项有 title、type 和 load），不是方法。
- * 实测八个源里五个只配了一个 explore 分区、标题就是源名，按序号贴标题会把
- * 松子漫画的「全部漫画 / 热血 / 玄幻」标成「最近更新 / 热门榜单」。
- * 所以改成按标题认：人气类进第一行，更新类进第二行，认不出来就顺位取下一个
- * 可用分区。
- */
-async function pickRowJobs(
-  catsReady?: Promise<void>,
-  signal?: AbortSignal,
-): Promise<{ upd: RowJob[]; hot: RowJob[] }> {
-  throwIfAborted(signal)
-  // 选了具体源就只看那个源，选「全部书源」才并发拉前 8 个
-  const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value.slice(0, 8)
-  const pages = await Promise.allSettled(
-    targets.map((s) => callSource<ExplorePage[]>(s.key, '__explorePages', [], undefined, signal)),
-  )
-  if (catsReady) await catsReady
-  throwIfAborted(signal)
-
-  const upd: RowJob[] = []
-  const hot: RowJob[] = []
-
-  pages.forEach((p, i) => {
-    const list = p.status === 'fulfilled' ? (p.value ?? []) : []
-    if (!list.length) return
-    const s = targets[i]
-    const u = list.find((x) => UPDATE_RE.test(x.title)) ?? list[0]
-    const h = list.find((x) => x !== u && HOT_RE.test(x.title)) ?? list.find((x) => x !== u)
-    upd.push({ src: s, index: u.index })
-    if (h) hot.push({ src: s, index: h.index })
-    // 只配了一个 explore 分区的源（漫蛙吧、紳士漫畫那种）没有第二个分区可用，
-    // 热门这行就改用分类树里的分类顶上去：先认名字带人气排行的，认不出取第一个
-    if (!h && catSource.value?.key === s.key && flatCats.value.some(x=>x.category!=='__explore')) {
-      hot.push({ src: s, index: -1, cat: flatCats.value.find((x) => HOT_RE.test(x.label)) ?? flatCats.value[0] })
-    }
-  })
-
-  return { upd, hot }
-}
-
 /** 某一行各源的第 N 页聚合起来；maxPage 取各源里最大的，anyMore 表示还有源能往后翻 */
 async function fetchRow(jobs: RowJob[], page: number, signal: AbortSignal, fresh = false, publish?:(items:SectionRow['items'])=>void) {
   const items: (Comic & { sourceKey: string })[] = []
@@ -338,33 +308,37 @@ async function loadHome(catsReady?: Promise<void>, fresh = false) {
   loadingHome.value = true
   homeErr.value = ''
   try {
-    const { upd, hot } = await pickRowJobs(catsReady, signal)
-    throwIfAborted(signal)
-    const makeRow = async (jobs: RowJob[], slot: number): Promise<SectionRow | null> => {
-      if (!jobs.length) return null
-      let row:SectionRow|null=null
-      await fetchRow(jobs,1,signal,fresh,items=>{
-        if(seq!==homeSeq || signal.aborted)return
-        row={key:'slot-'+slot,slot,title:ROW_TITLES[slot],items,jobs}
-        sections.value=[...sections.value.filter(s=>s.slot!==slot),row].sort((a,b)=>a.slot-b.slot)
-      })
-      return row
-    }
-    // 两行并行拉，行内再分批；一行失败不拖垮另一行，串行两轮首屏要多等十几秒
-    const settled = await Promise.allSettled([makeRow(hot, 0), makeRow(upd, 1)])
-    throwIfAborted(signal)
-    if (seq !== homeSeq || signal.aborted) return
-    const rows: SectionRow[] = []
-    let firstError = ''
-    for (const r of settled) {
-      if (r.status === 'fulfilled') {
-        if (r.value) rows.push(r.value)
-      } else if (!isAbortError(r.reason) && !firstError) {
-        firstError = r.reason instanceof Error ? r.reason.message : '分区加载失败'
+      await catsReady
+      throwIfAborted(signal)
+      const candidates=catCatalog.value.map(({src,parts})=>({
+        src,rows:choose(parts.flatMap(p=>p.items),x=>x.label,x=>x.kind==='ranking')
+      }))
+      const rows:SectionRow[]=[]
+      const seen=new Set<string>()
+      for(const slot of [0,1]){
+        const priority=(entry:typeof candidates[number])=>{
+          const row=entry.rows[slot]
+          if(!row)return -1
+          if(slot===1)return row.ranked?2:0
+          return /更新|上架/.test(row.title)?2:0
+        }
+        const pool=candidates.filter(entry=>entry.rows[slot]).sort((a,b)=>priority(b)-priority(a))
+        for(const {src,rows:options} of pool.slice(0,3)){
+          const choice=options[slot]
+          if(!choice)continue
+          const jobs=[{src,index:-1,cat:choice.value}]
+          const result=await fetchRow(jobs,1,signal,fresh).catch(()=>null)
+          if(seq!==homeSeq||signal.aborted)return
+          if(!result?.items.length)continue
+          const signature=src.key+JSON.stringify(result.items.map(x=>x.id))
+          if(seen.has(signature))continue
+          seen.add(signature)
+          rows.push({key:src.key+'-'+slot,slot,title:choice.title||'探索',sourceName:src.name,ranked:choice.ranked,jobs,items:result.items.slice(0,ROW_SIZE)})
+          sections.value=rows.slice()
+          break
+        }
       }
-    }
-    sections.value = rows
-    homeErr.value = firstError
+      if(!rows.length && candidates.length)homeErr.value='书源暂未返回可用内容'
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
     if (seq === homeSeq) {
@@ -387,8 +361,6 @@ const sectionItems = ref<(Comic & { sourceKey: string })[]>([])
 const sectionPage = ref(1)
 const sectionMaxPage = ref(0)
 const sectionHasNext = ref(false)
-/** 上一页的首本 id，用来识别源站翻页后还是同一批内容 */
-const prevSectionFirst = ref('')
 const loadingSection = ref(false)
 /** 分区页也沿用站点页签 + 筛选 + 网格的浏览布局 */
 const sectionSort = ref<'default' | 'name'>('default')
@@ -425,20 +397,19 @@ async function openSection(row: SectionRow, page = 1) {
     sectionJobs.value = row.jobs
     sectionItems.value = []
     sectionSrcFilter.value = ''
-    prevSectionFirst.value = ''
   }
   loadingSection.value = true
   try {
-    const { items, maxPage, anyMore } = await fetchRow(sectionJobs.value, page, signal)
-    if (seq !== sectionSeq || signal.aborted) return
-    const firstId = String(items[0]?.id ?? '')
-    const repeated = page > 1 && firstId !== '' && firstId === prevSectionFirst.value
-    prevSectionFirst.value = firstId
-
-    sectionItems.value = items.slice(0, PAGE_SIZE)
-    sectionPage.value = page
-    sectionMaxPage.value = maxPage
-    sectionHasNext.value = items.length > 0 && page < 50 && anyMore && !repeated
+    const batch=await sectionPool(page,signal,async n=>{
+      const r=await fetchRow(sectionJobs.value,n,signal)
+      return {items:r.items,more:r.anyMore}
+    })
+    if(seq!==sectionSeq||signal.aborted)return
+    sectionHasNext.value=batch.more
+    sectionMaxPage.value=0
+    if(page>1&&!batch.items.length)return
+    sectionItems.value=batch.items
+    sectionPage.value=page
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
     if (seq === sectionSeq) toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
@@ -507,7 +478,7 @@ async function loadCategories() {
   catSource.value = (available.find(x => x.hasCategories) ?? available[0])?.src ?? null
 }
 
-const BROWSE_PAGE_SIZE = 12
+const BROWSE_PAGE_SIZE = PAGE_SIZE
 const MAX_CAT_SOURCE_PAGES = 50
 
 let catAccum: (Comic & { sourceKey: string })[] = []
@@ -821,18 +792,18 @@ async function search(page = 1) {
 
   type SearchOut = { comics?: Comic[]; maxPage?: number | null }
   try {
+    const {items:list,more}=await searchPool(page,signal,async batchNo=>{
     const list: (Comic & { sourceKey: string })[] = []
-    let maxPage = 0
     let anyMore = false
     await runSources(targets, signal, (src) =>
-      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, submittedOptions, page], undefined, active)),r=>!!r?.comics?.length),
+      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, submittedOptions, batchNo], undefined, active)),r=>!!r?.comics?.length),
     (value, src) => {
       const got = (value?.comics ?? []).filter((item) => item.id)
       for (const item of got) list.push({ ...item, sourceKey: src.key })
       const mp = value?.maxPage
-      if (typeof mp === 'number') maxPage = Math.max(mp, maxPage)
-      if (got.length && (mp == null || page < mp)) anyMore = true
-      if (page === 1 && got.length) results.value = list.slice()
+      if (got.length && (mp == null || batchNo < mp)) anyMore = true
+    })
+      return {items:list,more:anyMore}
     })
     if (seq !== searchSeq || signal.aborted) return
 
@@ -844,8 +815,8 @@ async function search(page = 1) {
 
     results.value = list
     searchPage.value = page
-    searchMaxPage.value = maxPage
-    searchHasNext.value = page < 50 && anyMore
+    searchMaxPage.value = 0
+    searchHasNext.value = more
     if (stage.value === 'results') err.value = list.length ? '' : '这些书源都没搜到相关内容'
   } finally {
     if (seq === searchSeq) searching.value = false
@@ -877,6 +848,7 @@ function relatedComics(list: Comic[] | undefined, current: string) {
   })
 }
 interface TagResults {target: CategoryItem; list:Comic[]; page:number; max:number; more:boolean}
+const tagPool=mediaPages<Comic>(x=>String(x.id))
 const tagResults = ref<TagResults | null>(null)
 const related = computed(() => tagResults.value?.list ?? relatedComics(detail.value?.recommend, curComic.value?.comicId ?? ''))
 const relatedPanel = ref<HTMLElement | null>(null)
@@ -897,16 +869,18 @@ async function findTag(namespace:string, tag:string, page=1) {
       : tagResults.value?.target
     if (signal.aborted) return
     if (!target) return toast('此书源没有为该标签提供跳转', 'info')
-    const [method,args] = categoryRequest(target,page)
-    const result = await callSource<{comics?:Comic[];maxPage?:number}>(ctx.sourceKey,method,args,undefined,signal)
+    const {items:rows,more}=await tagPool(page,signal,async n=>{
+      const [method,args] = categoryRequest(target,n)
+      const result = await callSource<{comics?:Comic[];maxPage?:number}>(ctx.sourceKey,method,args,undefined,signal)
+      return {items:relatedComics(result?.comics??[],ctx.comicId),more:result?.maxPage==null||n<result.maxPage}
+    })
     if (signal.aborted) return
-    const rows = result?.comics ?? []
     if (!rows.length && page > 1 && tagResults.value) {
       tagResults.value.more = false
       tagResults.value.max = page - 1
       return
     }
-    tagResults.value = {target,page,list:relatedComics(rows,ctx.comicId),max:result?.maxPage ?? 0,more:!!rows.length}
+    tagResults.value = {target,page,list:rows,max:0,more}
     await nextTick()
     if (!signal.aborted) relatedPanel.value?.scrollIntoView({block:'start', behavior:'instant'})
   } catch (error) {
@@ -1055,8 +1029,7 @@ function retryEpisode() {
  * comicWorker 里有按源的会话缓存，这里不再额外缓存 Promise，免得中止时把失败态留住。
  */
 async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
-  const r = await imagePipeline(sourceKey, signal)
-  return r.image
+  return false
 }
 
 type ReaderContext = { sourceKey: string; comicId: string }
@@ -1491,25 +1464,10 @@ onMounted(async () => {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <div v-if="stage === 'home'" class="flex flex-col gap-7">
-    <BrowseHero
-      title="漫画"
-      description="书源脚本在浏览器里执行，服务器只做网络转发。图片优先直连，被拦才走代理。"
-    >
-      <template #form>
-        <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
-          <Loader2 class="size-4 animate-spin" />加载书源…
-        </div>
-        <div v-else-if="!sources.length" class="empty !py-6">{{ err || '还没有可用的漫画源' }}</div>
-        <SearchBar
-          v-else
-          v-model="q"
-          placeholder="搜索漫画…"
-          :busy="searching"
-          @submit="submitSearch"
-        >
-          <SelectMenu v-model="srcKey" :options="sourceOptions" />
-        </SearchBar>
+  <Discovery v-if="stage==='home'" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
+    <template #tools>
+      <details v-if="searchFilters.length||sources.some(s=>s.settings?.length)" class="my-3 text-sm text-dim">
+        <summary class="cursor-pointer">书源设置与搜索选项</summary>
         <div v-if="searchFilters.length" class="mt-3 flex flex-wrap items-center gap-3 text-sm">
           <div v-for="(filter,i) in searchFilters" :key="i" class="flex flex-wrap items-center gap-2">
             <span class="text-faint">{{ filter.label || '筛选' }}</span>
@@ -1528,26 +1486,6 @@ onMounted(async () => {
               @update:model-value="index => filter.value = filter.choices[Number(index)]?.value ?? null" />
           </div>
         </div>
-      </template>
-
-      <template #meta>
-        <div v-if="sources.length" class="source-actions flex flex-wrap items-center gap-x-4 gap-y-2">
-          <button v-if="flatCats.length" class="btn btn-soft btn-sm" type="button" @click="openBrowseCat(0)">
-            <Compass class="size-4" />浏览全部漫画
-          </button>
-          <div class="source-list">
-            <button
-              type="button"
-              class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
-              :aria-expanded="showSources"
-              @click="showSources = !showSources"
-            >
-              <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
-              已加载 {{ sources.length }} 个书源
-            </button>
-            <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
-              <span v-for="s in sources.filter(item => !item.settings?.length)" :key="s.key" class="chip">{{ s.name || s.key }}</span>
-              <span v-if="srcKey" class="c-cur">当前：{{ curSourceName || srcKey }}</span>
               <template v-for="source in sources" :key="'settings-' + source.key">
                 <details v-if="source.settings?.length" class="source-options w-full text-sm">
                   <summary>{{ source.name || source.key }} · 本机设置</summary>
@@ -1560,64 +1498,13 @@ onMounted(async () => {
                   <button type="button" class="btn btn-soft btn-sm" @click="applySourceSettings(source)">保存此源并刷新</button>
                 </details>
               </template>
-            </div>
-          </div>
-        </div>
-      </template>
-    </BrowseHero>
-
-    <RecentList title="我的收藏" :items="shelf.items.value" @select="openSaved"/>
-    <RecentList v-if="recent.length" title="最近阅读" :items="recentEntries" @select="openRecent">
-      <template #action>
-        <button class="btn btn-ghost btn-sm text-err" @click="clearRecent">
-          <Trash2 class="size-3.5" />清除
-        </button>
-      </template>
-    </RecentList>
-
-    <!-- 分区行：热门榜单、最近更新，点「查看全部」进网格页 -->
-    <div class="flex flex-col gap-7">
-      <div v-if="loadingHome && !sections.length" class="flex flex-col gap-7">
-        <div v-for="r in 2" :key="r" class="flex flex-col gap-4">
-          <div class="skel h-8 w-40"></div>
-          <MediaGrid loading :skeleton="6" />
-        </div>
-      </div>
-
-      <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="onMore(s)">
-        <MediaCard
-          v-for="c in s.items"
-          :key="s.key + '-' + c.id"
-          :title="c.title || c.id"
-          :cover="c.cover"
-          :sub="c.subTitle"
-          @click="openComic(c.sourceKey, c.id)"
-        >
-          <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
-            <ComicImage
-              :src="c.cover"
-              worker
-              thumb
-              :source-key="c.sourceKey"
-              :comic-id="c.id"
-              ep-id=""
-              wrap-class="h-full"
-              img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
-            />
-          </template>
-        </MediaCard>
-      </MediaRow>
-
-      <div v-if="homeErr && !loadingHome" class="card empty flex flex-col items-center gap-3">
-        <span>{{ homeErr }}</span>
-        <button class="btn btn-soft btn-sm" type="button" @click="retryHome">重新加载</button>
-      </div>
-      <div v-if="!loadingHome && !sections.length && !flatCats.length && !homeErr" class="empty">
-        这些书源没有可用的分区
-      </div>
-    </div>
-  </div>
-
+      </details>
+    </template>
+    <template #cover="{item}">
+      <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
+        :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
+    </template>
+  </Discovery>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
@@ -1826,7 +1713,7 @@ onMounted(async () => {
   <div v-else-if="stage === 'detail'" class="c-detail">
     <DetailActions :origin="historyStack.length ? 'detail' : fromStage" unit="收藏"
       :ready="!!curComic && !!detail && !err" :saved="!!curComic && shelf.contains(curComic.sourceKey,curComic.comicId)"
-      @back="backHome" @toggle="curComic && detail && shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName})" />
+      @back="backHome" @toggle="curComic && detail && shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName,cover:detail.cover})" />
 
     <div v-if="err" class="card empty flex flex-col items-center gap-3">
       <span>{{ err }}</span>

@@ -112,7 +112,7 @@ onMounted(load)
     <div class="adm-head">
       <div>
         <h2>音乐</h2>
-        <p>设置侧栏歌单与音乐页默认音源</p>
+        <p>设置侧栏歌单与音乐页音源</p>
       </div>
       <div class="adm-tools">
         <button class="btn btn-sm" :disabled="saving" @click="save">
@@ -130,11 +130,11 @@ onMounted(load)
 
     <div v-else class="grid grid-cols-1 gap-4 xl:grid-cols-2">
       <section class="card p-5 xl:col-span-2">
-        <h3 class="h-sec mb-3">音乐页默认音源</h3>
+        <h3 class="h-sec mb-3">音乐页音源</h3>
         <div class="flex gap-4 flex-wrap">
           <label v-for="p in catalog" :key="p.id"><input type="checkbox" v-model="sources" :value="p.id"/> {{p.name}}</label>
         </div>
-        <p class="mt-3 text-sm text-dim">onemusic 1.2.0 · 访客可在本机调整。推荐和榜单跟随所选音源，听书使用酷我听书。插件按需加载，搜索及地址解析会使用 Worker 请求，音频直连。</p>
+        <p class="mt-3 text-sm text-dim">onemusic 1.2.0 · 推荐、榜单和搜索使用此处勾选的音乐源，听书使用酷我听书。插件按需加载，搜索及地址解析会使用 Worker 请求，音频直连。</p>
       </section>
       <section class="card p-5">
         <h3 class="h-sec mb-4">歌单配置</h3>

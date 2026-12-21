@@ -5,19 +5,22 @@ type Tile = { id: string | number; title: string; provider: string; [key: string
 export function createDiscovery(call: Request) {
   const cache = new Map<string, { expires: number; items: Tile[] }>()
   const inflight = new Map<string, Promise<Tile[]>>()
-  async function fetchTiles(id: string, top: boolean) {
+  const subsequent = new WeakMap<Tile[],number>()
+  async function fetchTiles(id: string, top: boolean, page=1) {
     const tag = id === 'mg' ? { id: '1001076096' } : {}
-    const data = top ? await call(id, 'getTopLists') : await call(id, 'getRecommendSheetsByTag', tag, 1)
+    const data = top ? await call(id, 'getTopLists') : await call(id, 'getRecommendSheetsByTag', tag, page)
     const rows = top ? data.flatMap((group: any) => group.data || []) : data.data
     const seen = new Set<string>()
-    return rows
+    const result = rows
       .filter((row: any) => {
         if (!row?.title || row.id == null || seen.has(String(row.id))) return false
         seen.add(String(row.id))
         return true
       })
-      .slice(0, top ? 24 : 12)
+
       .map((row: any) => ({ ...row, provider: id })) as Tile[]
+    if(!top&&result.length&&data.isEnd!==true)subsequent.set(result,page+1)
+    return result
   }
   function load(id: string, top: boolean) {
     const key = id + (top ? ':top' : ':sheets')
@@ -38,5 +41,5 @@ export function createDiscovery(call: Request) {
     const { provider, ...item } = tile
     return call(provider, top ? 'getTopListDetail' : 'getMusicSheetInfo', item, page)
   }
-  return { load, detail }
+  return { load, detail, fetchTiles, subsequent }
 }

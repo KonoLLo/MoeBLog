@@ -77,12 +77,14 @@ test('榜单请求严格限定平台、操作和路径', () => {
   )
 })
 
-test('听书榜单只接受指定标签和首页，不向其他音乐接口开放', () => {
+test('听书榜单只接受指定标签和有效分页，不向其他音乐接口开放', () => {
   const url = new URL('https://moro.cn.mt/api/kwting')
   const payload = (tagId, page = 1) => JSON.stringify({ action: 'sheetsByTag', tagId, page })
   for (const id of ['top_13_27', 'top_14_28', 'top_1_30'])
     assert.equal(allowed(url, 'POST', payload(id)), true)
-  assert.equal(allowed(url, 'POST', payload('top_13_27', 2)), false)
+  for (const page of [2, 19, 50]) assert.equal(allowed(url, 'POST', payload('top_13_27', page)), true)
+  for (const page of [0, -1, 51, '2', 2.5, null]) assert.equal(allowed(url, 'POST', payload('top_13_27', page)), false)
+  assert.equal(allowed(url, 'POST', '{"action":"sheetsByTag","tagId":"top_13_27","extra":1,"page":2}'), false)
   assert.equal(allowed(url, 'POST', payload('other')), false)
   assert.equal(allowed(new URL('https://moro.cn.mt/api/kw'), 'POST', payload('top_13_27')), false)
 })

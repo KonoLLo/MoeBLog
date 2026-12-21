@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
+const sectionPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
+const searchPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
+
 import { chapterUrls, findChapter, readable } from '@/lib/chapterChoice'
 import { measure, firstValid, within, problem } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
@@ -12,13 +16,9 @@ import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
 import { cached, TTL } from '@/lib/sessionCache'
-import {
-  bookInfo as loadBookInfo,
-  chapterContent, sanitize,
-  explore as exploreCategory,
-  parseExploreUrl,
-  search as searchBooks,
-  toc as loadToc,
+import Discovery from '@/components/Discovery.vue'
+import {choose} from '@/lib/discoveryRows'
+import {bookInfo as loadBookInfo,chapterContent,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
   type BookInfo,
   type BookItem,
   type BookSource,
@@ -204,11 +204,19 @@ const posKey=(url:string)=>JSON.stringify([sourceKey.value,url])
 const activeKey=ref('')
 const pageBox=ref<HTMLElement>()
 let scrollTimer:number|undefined
-function openSaved(i:number){
+const displayShelf=computed(()=>shelf.items.value.map(item=>{
+  const legacy=progressAll.value[item.id]
+  const progress=progressAll.value[JSON.stringify([item.source,item.id])] ??
+    (legacy && String(legacy.sourceId??sources.value[legacy.srcIndex]?.sourceId)===item.source ? legacy : undefined)
+  return {...item,resume:!!progress,
+    sub:progress?.chapter?[item.sub,progress.chapter].filter(Boolean).join(' · '):item.sub}
+}))
+async function openSaved(i:number,resume=false){
   const entry=shelf.items.value[i]
   const idx=sources.value.findIndex(s=>String(s.sourceId)===entry.source)
   if(idx<0)return toast('书源不可用','err')
-  void openBook(idx,entry.id,entry.title)
+  await openBook(idx,entry.id,entry.title)
+  if(resume && stage.value==='detail' && sourceKey.value===entry.source && book.value?.url===entry.id && recentChapter.value)resumeBook()
 }
 async function viewSaved(key:string) {
   savedOpen.value=await savedChapter(key).catch(()=>undefined)
@@ -583,6 +591,7 @@ async function pickCatSource() {
 /* ---------- 分区行：热门榜单、最近更新，点「查看全部」进网格页 ---------- */
 
 interface BookSection {
+  ranked?:boolean
   key: string
   srcIndex: number
   sourceName: string
@@ -593,13 +602,8 @@ interface BookSection {
 
 const sections = ref<BookSection[]>([])
 const loadingSections = ref(false)
-/** 两行标题固定，内容按分类名的语义挑，见 loadSections */
-const ROW_TITLES = ['热门榜单', '最近更新']
 /** 每行卡片数：一屏六七张，给够横向滑一会的量 */
 const ROW_SIZE = 18
-/** 哪些分类算「更新」、哪些算「热门」，只能按名字认 */
-const UPDATE_RE = /更新|最新|近期|连载|上架|完本/
-const HOT_RE = /热门|人气|排行|榜|必看|最热|点击|推荐/
 
 let sectionsSeq = 0
 const sectionsErr = ref('')
@@ -627,12 +631,11 @@ async function loadSections(fresh=false, candidates = catSources.value) {
     const rows: BookSection[]=[]
     for(let slot=0;slot<2;slot++) {
       const choices=chosen.flatMap(({src,cats})=>{
-        const hot=cats.find(c=>HOT_RE.test(c.name))??cats.find(c=>!UPDATE_RE.test(c.name))??cats[0]
-        const update=cats.find(c=>c!==hot && UPDATE_RE.test(c.name))??cats.find(c=>c!==hot)
-        const cat=slot===0 ? hot??{name:'首页',url:''} : update
+        const cat=choose(cats,x=>x.name)[slot]?.value ?? (slot===0 && !cats.length ? {name:'书源首页',url:''}:undefined)
         if(!cat)return []
         return [{src,cat,cats}]
       })
+      if(slot===1)choices.sort((a,b)=>Number(choose([b.cat],x=>x.name)[0]?.ranked)-Number(choose([a.cat],x=>x.name)[0]?.ranked))
       const hit=await firstValid(choices,signal,async ({src,cat,cats},active)=>{
         const list=await measure('小说',src.sourceId??0,'发现',()=>exploreCategory(src,cat.url,1,{signal:active,fresh}),items=>items.length>0)
         const items=list.filter(b=>b.name && b.url).slice(0,ROW_SIZE)
@@ -648,7 +651,7 @@ async function loadSections(fresh=false, candidates = catSources.value) {
         try {localStorage.setItem('moe.explore.last',String(src.sourceId))} catch {}
       }
       seen.add(listSignature(items))
-      rows.push({key:idx+'-'+slot,srcIndex:idx,sourceName:sourceName(idx),title:ROW_TITLES[slot],cat,
+      rows.push({key:idx+'-'+slot,srcIndex:idx,sourceName:sourceName(idx),title:cat.name,ranked:choose([cat],x=>x.name)[0]?.ranked,cat,
         items:items.map(b=>({...b,srcIndex:idx}))})
       sections.value=rows.slice()
     }
@@ -696,27 +699,17 @@ async function openSection(sec: BookSection, page = 1) {
   }
   loadingSection.value = true
   try {
-    const load = (fresh: boolean) => exploreCategory(src, sec.cat.url, page, { signal, fresh })
-    let raw = await load(false).catch((e) => {
-      if (isAbortError(e) || signal.aborted) throw e
-      return [] as BookItem[]
+    const batch=await sectionPool(page,signal,async n=>{
+      let list=await exploreCategory(src,sec.cat.url,n,{signal})
+      if(n===1&&!list.length)list=await exploreCategory(src,sec.cat.url,n,{signal,fresh:true})
+      return {items:list.filter(x=>x.name&&x.url).map(x=>({...x,srcIndex:sec.srcIndex})),more:!!list.length}
     })
-    if (!raw.length && page === 1 && !signal.aborted) {
-      raw = await load(true).catch((e) => {
-        if (isAbortError(e) || signal.aborted) throw e
-        return [] as BookItem[]
-      })
-    }
-    if (seq !== sectionSeq || signal.aborted) return
-    const list = raw.filter((b) => b.name)
-    // 「阅读」书源不告诉我们总页数，翻页只能靠探：翻到空页就是到底了
-    if (page > 1 && !list.length) {
-      sectionHasNext.value = false
-      return
-    }
-    sectionItems.value = list.map((b) => ({ ...b, srcIndex: sec.srcIndex }))
-    sectionPage.value = page
-    sectionHasNext.value = list.length > 0
+    if(seq!==sectionSeq||signal.aborted)return
+    sectionHasNext.value=batch.more
+
+    if(page>1&&!batch.items.length)return
+    sectionItems.value=batch.items
+    sectionPage.value=page
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
     if (seq === sectionSeq) toast(e instanceof Error ? e.message : '这个分类加载失败', 'err')
@@ -787,11 +780,12 @@ async function search(page = 1) {
     srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
 
   try {
+    const {items:list,more}=await searchPool(page,signal,async batchNo=>{
     const list: (BookItem & { srcIndex: number })[] = []
     await runSources(targets, signal, async src => {
       try {
         return await measure('小说', src.sourceId ?? 0, '搜索',
-          () => within(signal, 15000, active => searchBooks(src, kw, page, { signal: active })),
+          () => within(signal, 15000, active => searchBooks(src, kw, batchNo, { signal: active })),
           items => items.length > 0)
       } catch (error) {
         if (!signal.aborted && seq === searchSeq && !isAbortError(error)) {
@@ -804,7 +798,8 @@ async function search(page = 1) {
     }, (books, src) => {
       const idx = sources.value.indexOf(src)
       for (const item of books) if (item.name) list.push({ ...item, srcIndex: idx })
-      if (page === 1 && list.length) results.value = list.slice()
+    })
+      return {items:list,more:list.length>0}
     })
     if (seq !== searchSeq || signal.aborted) return
 
@@ -816,7 +811,7 @@ async function search(page = 1) {
 
     results.value = list
     searchPage.value = page
-    searchHasNext.value = list.length > 0
+    searchHasNext.value = more
     if (stage.value === 'results') {
       err.value = list.length ? '' : searchIssues.value.length === targets.length
         ? '暂时无法搜索，请稍后重试或切换书源'
@@ -838,10 +833,10 @@ function gotoSearchPage(page: number) {
  * 不少书站对服务器 IP 有挑战页，只试一个源的话整块分类就永远是空的。
  * 翻页时认准当前这个源，不再换。
  */
-const BROWSE_PAGE_SIZE = 12
+const BROWSE_PAGE_SIZE = PAGE_SIZE
 const MAX_SOURCE_PAGES = 50
 
-/** 浏览全部按本地每页 12 本切；源站一页可能给 20~60 本，攒够 12 本再切，多出来的留给下一页 */
+/** 浏览全部按本地每页 18 本切；源站一页可能给 20~60 本，攒够 18 本再切，多出来的留给下一页 */
 let catAccum: (BookItem & { srcIndex: number })[] = []
 let catSeen = new Set<string>()
 let catNextSourcePage = 1
@@ -922,7 +917,7 @@ async function fillCatPool(
 /**
  * 分类浏览：地址用分类里给的，解析规则走那个书源的 ruleExplore。
  * 当前源被源站拦了、或者规则解析不出东西时，顺着备选源往下试。
- * 翻页时认准当前这个源，不再换；本地每页固定 12 本。
+ * 翻页时认准当前这个源，不再换；本地每页固定 18 本。
  */
 async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: boolean }) {
   if (!catSources.value.length) return
@@ -1361,6 +1356,7 @@ function backToDetail() {
   })
 }
 
+const bookRows=computed(()=>sections.value.map(row=>({...row,items:row.items.map(b=>({...b,id:b.url,title:b.name,sourceKey:b.srcIndex,subTitle:b.author}))})))
 watch(srcIndex, () => {
   if (skipPick) {
     skipPick = false
@@ -1398,102 +1394,7 @@ onMounted(() => {
 
 <template>
   <!-- ===== 首页 ===== -->
-  <div v-if="stage === 'home'" class="flex flex-col gap-7">
-    <BrowseHero
-      title="小说"
-      description="书源规则在浏览器里解析，服务器只做网络转发。正文提取后只保留白名单标签。"
-    >
-      <template #form>
-        <div v-if="booting" class="flex items-center gap-2 text-[14px] text-faint">
-          <Loader2 class="size-4 animate-spin" />加载书源…
-        </div>
-        <div v-else-if="!sources.length" class="empty !py-6">
-          {{ err || '还没有添加书源。在后台「书源」里导入「阅读」App 格式的书源 JSON。' }}
-        </div>
-        <SearchBar
-          v-else
-          v-model="q"
-          placeholder="搜索小说…"
-          :busy="searching"
-          @submit="search(1)"
-        >
-          <SelectMenu v-model="srcIndex" :options="sourceOptions" />
-        </SearchBar>
-      </template>
-
-      <template #meta>
-        <div v-if="sources.length" class="source-actions flex flex-wrap items-center gap-x-4 gap-y-2">
-          <button v-if="categories.length" class="btn btn-soft btn-sm" type="button" @click="openBrowseCat(0)">
-            <Compass class="size-4" />浏览全部小说
-          </button>
-          <div class="source-list">
-            <button
-              type="button"
-              class="flex items-center gap-1.5 text-[12.5px] text-faint transition-colors hover:text-dim"
-              :aria-expanded="showSources"
-              @click="showSources = !showSources"
-            >
-              <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': showSources }" />
-              已加载 {{ sources.length }} 个书源
-            </button>
-            <div v-if="showSources" class="mt-2 flex flex-wrap items-center gap-1.5">
-              <span v-for="(s, i) in sources" :key="i" class="chip">{{ s.bookSourceName || s.name || `书源 ${i + 1}` }}</span>
-            </div>
-          </div>
-        </div>
-      </template>
-    </BrowseHero>
-
-    <RecentList title="我的书架" :items="shelf.items.value" @select="openSaved" />
-    <details v-if="saved.length" class="card p-4">
-      <summary class="cursor-pointer">已保存正文 · {{saved.length}} / 40</summary>
-      <div v-for="x in saved" :key="x.key" class="flex gap-2 justify-between py-2">
-        <button class="truncate" @click="viewSaved(x.key)">{{x.title}}</button>
-        <button class="chip" @click="texts('remove',x)">删除</button>
-      </div>
-      <button class="chip" @click="texts('clear')">清空本地正文</button>
-      <Teleport to="body"><section v-if="savedOpen" class="fixed inset-0 z-[9999] overflow-auto bg-surface p-6">
-        <button class="btn sticky top-0" @click="savedOpen=undefined">返回书架</button>
-        <article class="prose mx-auto" v-html="sanitize(savedOpen.html)"></article>
-      </section></Teleport>
-    </details>
-    <RecentList v-if="recent.length" title="继续阅读" :items="recentEntries" @select="openRecent">
-      <template #action>
-        <button class="btn btn-ghost btn-sm text-err" @click="clearRecent">
-          <Trash2 class="size-3.5" />清除
-        </button>
-      </template>
-    </RecentList>
-
-    <!-- 分区行：热门榜单、最近更新，点「查看全部」进网格页 -->
-    <div v-if="loadingSections && !sections.length" class="flex flex-col gap-7">
-      <div v-for="r in 2" :key="r" class="flex flex-col gap-4">
-        <div class="skel h-8 w-40"></div>
-        <MediaGrid loading :skeleton="6" />
-      </div>
-    </div>
-    <div v-else-if="sections.length" class="flex flex-col gap-7">
-      <MediaRow v-for="s in sections" :key="s.key" :title="s.title" more @more="onMore(s)">
-        <MediaCard
-          v-for="(b, i) in s.items"
-          :key="i"
-          :title="b.name"
-          :cover="b.cover"
-          :sub="b.author"
-          @click="openBook(b.srcIndex, b.url, b.name)"
-        />
-      </MediaRow>
-      <div v-if="sectionsErr" class="flex items-center gap-3 text-[12.5px] text-faint">
-        <span>{{ sectionsErr }}</span>
-        <button class="btn btn-ghost btn-sm" type="button" @click="loadSections(true)">重新加载</button>
-      </div>
-    </div>
-    <div v-else-if="sources.length && !loadingSections" class="card empty flex flex-col items-center gap-3 !py-10">
-      <p>{{ sectionsErr || '暂时没有可展示的分区内容' }}</p>
-      <button class="btn btn-soft btn-sm" type="button" @click="loadSections(true)">重新加载</button>
-    </div>
-  </div>
-
+  <Discovery v-if="stage==='home'" kind="小说" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
@@ -1656,7 +1557,7 @@ onMounted(() => {
   <div v-else-if="stage === 'detail'" class="book-detail space-y-5">
     <DetailActions :origin="fromStage" unit="书架" :ready="!!book && !!chapters.length"
       :saved="!!book && shelf.contains(sourceKey,book.url)" @back="backFromBook"
-      @toggle="book && shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex)})" />
+      @toggle="book && shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex),cover:info?.cover})" />
     <section class="card p-6">
       <div class="book-overview flex gap-5">
         <div

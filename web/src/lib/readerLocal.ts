@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-export type Bookmark = { source: string; id: string; title: string; sub: string }
+export type Bookmark = { source: string; id: string; title: string; sub: string; cover?: string }
 export function useShelf(kind: 'book' | 'comic') {
   const key = 'moe.shelf.' + kind
   const items = ref<Bookmark[]>([])

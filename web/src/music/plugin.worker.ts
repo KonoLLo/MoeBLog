@@ -78,6 +78,6 @@ self.onmessage = async ({ data }) => {
     self.postMessage({ result })
   } catch (e) {
     const msg = e instanceof Error ? e.message : ''
-    self.postMessage({ error: msg.startsWith('插件版本') ? msg : '音源暂不可用，请切换音源' })
+    self.postMessage({ error: msg.startsWith('插件版本') ? msg : '音源暂不可用，请稍后重试' })
   }
 }

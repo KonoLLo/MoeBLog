@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ChevronDown } from 'lucide-vue-next'
-import { ref, useSlots, watch } from 'vue'
+import { ChevronDown, X } from 'lucide-vue-next'
+import { ref, useSlots, watch, onMounted, onUnmounted } from 'vue'
 
 /**
  * 「分类 / 筛选」面板：分类页签 + 筛选下拉的公共外壳。
@@ -13,21 +13,29 @@ const props = withDefaults(defineProps<{ title?: string; filterLabel?: string; c
 
 const slots = useSlots()
 const expanded = ref(false)
+function dismiss(e:KeyboardEvent) {if(e.key==='Escape' && !document.querySelector('.sel-list'))expanded.value=false}
+onMounted(()=>window.addEventListener('keydown',dismiss))
+onUnmounted(()=>window.removeEventListener('keydown',dismiss))
 watch(() => props.category, () => { expanded.value = false })
 </script>
 
 <template>
-  <section class="browse card">
+  <section class="browse card" :class="{compactFilters:category}">
+    <button v-if="category && expanded" type="button" class="shade" aria-label="关闭筛选" @click="expanded=false"></button>
     <header class="browse-heading">
       <h2 class="browse-title">{{ title }}</h2>
       <button v-if="category" type="button" class="category-toggle" :aria-expanded="expanded"
         @click="expanded = !expanded">
-        <span>{{ expanded ? '收起分类' : '分类 · ' + category }}</span>
+        <span>{{'筛选 · '+category}}</span>
         <ChevronDown class="size-4 shrink-0" :class="{ 'rotate-180': expanded }" />
       </button>
     </header>
 
-    <div v-if="slots.pills" class="browse-pills" :class="{ 'category-closed': category && !expanded, 'category-open': category && expanded }">
+    <div v-if="slots.pills" class="browse-pills" :class="{ 'category-closed': category }" :inert="!!(category && expanded)">
+      <slot name="pills" />
+    </div>
+    <div v-if="category && expanded" class="browse-pills category-open" role="dialog" aria-label="分类筛选">
+      <button type="button" class="done" @click="expanded=false">收起筛选 <X :size="16"/></button>
       <slot name="pills" />
     </div>
 

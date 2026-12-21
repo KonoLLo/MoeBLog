@@ -75,11 +75,14 @@ export function allowed(url: URL, method: string, body: string) {
     return key === 'api5-lq.qishui.com/luna/playlist/detail' && /^\{"playlist_id":"\d+"\}$/.test(body)
   }
   if (method !== 'POST' || url.search || body.length > 16384) return false
-  if (
-    key === 'moro.cn.mt/api/kwting' &&
-    listeningCharts.some(({ id }) => body === JSON.stringify({ action: 'sheetsByTag', tagId: id, page: 1 }))
-  )
-    return true
+  if (key === 'moro.cn.mt/api/kwting' && body.startsWith('{"action":"sheetsByTag",')) {
+    const match = /,"page":([1-9]|[1-4][0-9]|50)\}$/.exec(body)
+    if (!match) return false
+    const page = Number(match[1])
+    return listeningCharts.some(({ id }) =>
+      body === JSON.stringify({ action: 'sheetsByTag', tagId: id, page }),
+    )
+  }
   if (key === 'gateway.kugou.com/v3/album_audio/audio') {
     try {
       const value = JSON.parse(body)

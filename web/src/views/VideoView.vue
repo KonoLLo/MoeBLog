@@ -83,6 +83,10 @@ const anime = ref<AnimeItem[]>([])
 
 /** 按站点浏览：'all' 聚合全部站，数字为单个采集站 */
 const browseSite = ref<'all' | number>('all')
+import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
+const browsePool=mediaPages<VideoItem>(x=>JSON.stringify([x.siteId,x.vodId]))
+const resultPage=ref(1)
+function showPage(n:number){resultPage.value=n;window.scrollTo(0,0)}
 const browseItems = ref<VideoItem[]>([])
 const browsePage = ref(1)
 const browseHasNext = ref(false)
@@ -269,7 +273,7 @@ async function fetchSites(signal: AbortSignal) {
   }
 }
 
-/** 不搜索也能找片：按采集站翻最新列表，全部站聚合时每页 60 条 */
+/** 不搜索也能找片：按采集站翻最新列表，按展示页缓存各批次的剩余条目 */
 let browseSeq = 0
 
 async function openBrowse(site: 'all' | number = 'all', page = 1) {
@@ -282,12 +286,15 @@ async function openBrowse(site: 'all' | number = 'all', page = 1) {
   browseErr.value = ''
   if (page === 1) browseItems.value = []
   try {
-    const qs = 'page=' + page + (site === 'all' ? '' : '&site=' + site)
+    const batch=await browsePool(page,signal,async n=>{
+    const qs = 'page=' + n + (site === 'all' ? '' : '&site=' + site)
       + (browseCategory.value && catalogNames.value.length ? '&category=' + encodeURIComponent(browseCategory.value) : '')
     const r = await api<{ items: VideoItem[]; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
+    return {items:r.items||[],more:!!r.hasNext}
+    })
     if (seq !== browseSeq || signal.aborted) return
-    browseItems.value = r.items || []
-    browseHasNext.value = !!r.hasNext
+    browseItems.value = batch.items
+    browseHasNext.value = batch.more
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
     if (seq !== browseSeq) return
@@ -330,6 +337,7 @@ async function search() {
   searching.value = true
   stage.value = 'search'
   err.value = ''
+  resultPage.value=1
   results.value = []
   searchDone.value = 0
   searchTotal.value = 0
@@ -864,7 +872,7 @@ onBeforeUnmount(() => {
         :empty="!results.length && !err ? '没有找到相关内容' : ''"
       >
         <MediaCard
-          v-for="v in results"
+          v-for="v in results.slice((resultPage-1)*PAGE_SIZE,resultPage*PAGE_SIZE)"
           :key="JSON.stringify([v.name,v.year])"
           :title="v.name"
           :cover="v.pic ?? ''"
@@ -873,6 +881,7 @@ onBeforeUnmount(() => {
           @click="openDetail(v.sources, 'search')"
         />
       </MediaGrid>
+      <PageNav :page="resultPage" :pages="Math.ceil(results.length/PAGE_SIZE)" @change="showPage"/>
     </BrowsePanel>
   </div>
 

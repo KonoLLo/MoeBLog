@@ -5,6 +5,16 @@ import { applyPrefs, applySiteDefaults } from './lib/prefs'
 import { loadSiteConfig } from './lib/siteConfig'
 import { attachOverlayScroll } from './lib/overlayScroll'
 import './styles/main.css'
+import './styles/polish.css'
+import './styles/edition.css'
+
+const mediaRoutes = new Set(['read','comic','music','video'])
+router.afterEach((to, _from, failure) => {
+  if (failure) return
+  const enabled = mediaRoutes.has(String(to.name))
+  document.documentElement.classList.toggle('polish', enabled)
+  document.documentElement.classList.toggle('edition', enabled)
+})
 
 // 挂载前先落主题和色相，避免首屏闪一下默认配色
 applyPrefs()

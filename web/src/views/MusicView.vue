@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ArrowLeft, Heart, ListPlus, Loader2, Music, Play, Settings2 } from 'lucide-vue-next'
+import PageNav from "@/components/PageNav.vue"
+import {PAGE_SIZE} from "@/lib/mediaPages"
+import { watch, computed, onMounted, onUnmounted, ref } from 'vue'
+import { ArrowLeft, Heart, ListPlus, Loader2, Music, Play } from 'lucide-vue-next'
 import { toast } from '@/lib/toast'
 import { loadSiteConfig } from '@/lib/siteConfig'
+import AlbumShelf from '@/components/AlbumShelf.vue'
 import BrowseHero from '@/components/BrowseHero.vue'
-import SelectMenu from '@/components/SelectMenu.vue'
-import MediaRow from '@/components/MediaRow.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import { createDiscovery } from '@/music/discovery'
@@ -26,10 +27,9 @@ import {
   fmt,
 } from '@/music/player'
 
-const tabs = ['推荐', '榜单', '听书', '收藏', '最近', '音源']
+const tabs = ['推荐', '榜单', '听书', '收藏', '最近']
 const tab = ref('推荐')
 const query = ref('')
-const source = ref('kw')
 const results = ref<Song[]>([])
 const tiles = ref<any[]>([])
 const pending = ref(0)
@@ -37,7 +37,6 @@ const error = ref('')
 const title = ref('')
 const retryHint = ref('')
 const detail = ref(false)
-const status = ref<Record<string, string>>({})
 const playlists = ref<{ name: string; songs: Song[] }[]>([])
 const chosen = ref(-1)
 const editing = ref<Song>()
@@ -97,25 +96,12 @@ let seq = 0
 const artist = (id: string) => catalog.find((p) => p.id === id)?.name
 const same = (song: Song) => active.value && current.value && identity(current.value) === identity(song)
 const play = (i: number) => (same(rows.value[i]) ? toggle() : enqueue(rows.value, i))
-let customized = false
-const enabled = ref(catalog.map((p) => p.id))
-try {
-  const saved = JSON.parse(localStorage.getItem('music.enabled') || 'null')
-  if (Array.isArray(saved)) {
-    customized = true
-    enabled.value = enabled.value.filter((id) => saved.includes(id))
-  }
-} catch {}
+const enabled = ref<string[]>([])
+const configured = ref(false)
 const options = computed(() => catalog.filter((p) => p.id !== 'kwting' && enabled.value.includes(p.id)))
-function change(id: string) {
-  customized = true
-  enabled.value = enabled.value.includes(id) ? enabled.value.filter((x) => x !== id) : [...enabled.value, id]
-  try {
-    localStorage.setItem('music.enabled', JSON.stringify(enabled.value))
-  } catch {}
-  if (!enabled.value.includes(source.value)) source.value = options.value[0]?.id || 'all'
-}
 const discovery = createDiscovery(call)
+const nextSheets=ref<Record<string,number>>({})
+const nextSongs=ref<Record<string,number>>({})
 const expanded = ref('')
 const groups = computed(() => {
   const map = new Map<string, any[]>()
@@ -131,20 +117,19 @@ const groups = computed(() => {
       id === 'kwting' ? '听书专辑' : artist(id) + ' · ' + (tab.value === '推荐' ? '推荐歌单' : '热门榜单'),
   }))
 })
-const menuOptions = computed(() => [
-  { value: 'all', label: '全部音源' },
-  ...options.value.map((p) => ({ value: p.id, label: p.name })),
-])
-function switchProvider(value: string | number) {
-  if (value === source.value) return
-  source.value = String(value)
-  if (tab.value === '推荐' || tab.value === '榜单') void open(tab.value)
-  else if (tab.value === '搜索') {
-    if (query.value.trim()) void search()
-    else void open('推荐')
-  }
-}
+const tilePage=ref(1),rowPage=ref(1)
+const rowStart=computed(()=>(rowPage.value-1)*PAGE_SIZE)
+watch(chosen,()=>rowPage.value=1)
+watch(expanded,()=>tilePage.value=1)
+watch(()=>rows.value.length,n=>rowPage.value=Math.min(rowPage.value,Math.max(1,Math.ceil(n/PAGE_SIZE))))
+const upstream=ref(0),hasAlbums=ref(false)
 function reset() {
+  nextSheets.value={}
+  nextSongs.value={}
+  upstream.value=0
+  hasAlbums.value=false
+  tilePage.value=rowPage.value=1
+  more.value=false
   expanded.value = ''
   seq++
   pending.value = 0
@@ -155,7 +140,7 @@ function reset() {
   return seq
 }
 const chart = ref(listeningCharts[0])
-const charts = new Map<string, { expires: number; items: any[] }>()
+const charts = new Map<string, { expires: number; items: any[]; page:number; more:boolean }>()
 const browsingCharts = computed(() => tab.value === '听书' && !title.value && !detail.value)
 
 function returnToChart() {
@@ -166,27 +151,98 @@ async function loadChart(next: (typeof listeningCharts)[number]) {
   const n = reset()
   chart.value = next
   if (!enabled.value.includes('kwting')) {
-    error.value = '请在音源中启用酷我听书'
+    error.value = '听书暂未开放'
     return
   }
-  const cached = charts.get(next.id)
-  if (cached && cached.expires > Date.now()) {
-    tiles.value = cached.items
+  const cached=charts.get(next.id)
+  if(cached && cached.expires>Date.now()){
+    tiles.value=cached.items.slice()
+    upstream.value=cached.page
+    hasAlbums.value=cached.more
     return
   }
-  pending.value = 1
-  try {
-    const res = await call('kwting', 'getRecommendSheetsByTag', next, 1)
-    if (n !== seq) return
-    const items = res.data.filter((x: any) => x?.albumId && x.title).slice(0, 20)
-    if (!items.length) throw Error()
-    charts.set(next.id, { items, expires: Date.now() + 10 * 60_000 })
-    tiles.value = items
-  } catch {
-    if (n === seq) error.value = '听书榜单暂时无法加载，仍可搜索书名或主播'
-  } finally {
-    if (n === seq) pending.value = 0
+  hasAlbums.value=true
+  await showTiles(1,n)
+}
+async function showTiles(target:number,n=seq){
+  if(pending.value)return
+  error.value=''
+  const provider=expanded.value
+  if(provider && nextSheets.value[provider]){
+    pending.value=1
+    try{
+      const current=tiles.value.filter(t=>t.provider===provider)
+      const seen=new Set(current.map(t=>String(t.id)))
+      while(seen.size<target*PAGE_SIZE&&nextSheets.value[provider]){
+        const batch=await discovery.fetchTiles(provider,false,nextSheets.value[provider])
+        if(seq!==n)return
+        const fresh=batch.filter(t=>!seen.has(String(t.id)))
+        nextSheets.value[provider]=fresh.length?discovery.subsequent.get(batch)||0:0
+        fresh.forEach(t=>seen.add(String(t.id)))
+        tiles.value.push(...fresh)
+      }
+      if(seen.size<=(target-1)*PAGE_SIZE)return
+    }catch{if(n===seq)error.value='歌单加载失败，请重试';return}
+    finally{if(n===seq)pending.value=0}
   }
+  if(tab.value==='听书'){
+    pending.value=1
+    try{
+      const key=(x:any)=>String(x.albumId??x.id)
+      const seen=new Set(tiles.value.map(key))
+      while(n===seq && hasAlbums.value && tiles.value.length<target*PAGE_SIZE){
+        const batch=upstream.value+1
+        const res=title.value
+          ?await call('kwting','search',title.value,batch,'album')
+          :await call('kwting','getRecommendSheetsByTag',chart.value,batch)
+        if(n!==seq)return
+        const before=tiles.value.length
+        for(const x of res.data||[]){
+          if(!x?.title||(x.albumId??x.id)==null||seen.has(key(x)))continue
+          seen.add(key(x))
+          tiles.value.push({...x,albumId:x.albumId??x.id})
+        }
+        upstream.value=batch
+        hasAlbums.value=res.isEnd!==true && tiles.value.length>before && batch<50
+      }
+      if(!tiles.value.length)error.value=title.value?'没有搜到，试试其他关键词':'榜单暂无内容'
+      else if(!title.value)charts.set(chart.value.id,{items:tiles.value.slice(),expires:Date.now()+600000,page:upstream.value,more:hasAlbums.value})
+    }catch{if(n===seq)error.value='听书加载失败，请稍后重试';return}
+    finally{if(n===seq)pending.value=0}
+  }
+  if(n!==seq)return
+  if(tab.value!=='听书'||tiles.value.length>(target-1)*PAGE_SIZE)tilePage.value=target
+  window.scrollTo(0,0)
+}
+function expand(id:string){expanded.value=id;void showTiles(1)}
+const canLoadSongs=computed(()=>tab.value==='搜索' && Object.values(nextSongs.value).some(Boolean))
+async function showRows(target:number){
+  if(pending.value)return
+  if(canLoadSongs.value && rows.value.length<target*PAGE_SIZE){
+    const n=seq
+    pending.value=1
+    try{
+      while(canLoadSongs.value&&rows.value.length<target*PAGE_SIZE){
+        for(const [id,batch] of Object.entries(nextSongs.value)){
+          if(!batch)continue
+          const r=await call(id,'search',title.value,batch,'music')
+          if(n!==seq)return
+          const incoming=songs(id,r.data||[])
+          const seen=new Set(results.value.map(identity))
+          const merged=mergeTracks([...results.value,...incoming.filter(x=>!seen.has(identity(x)))])
+          nextSongs.value[id]=r.isEnd===true||batch>=50||!merged.some(x=>!seen.has(identity(x)))?0:batch+1
+          results.value=merged
+        }
+      }
+    }catch{if(seq===n)error.value='搜索加载失败，请重试'}
+    finally{if(seq===n)pending.value=0}
+  }
+  while(detail.value&&more.value&&results.value.length<target*PAGE_SIZE){
+    await select(selected,true)
+    if(error.value||!detail.value)return
+  }
+  if(rows.value.length>(target-1)*PAGE_SIZE)rowPage.value=target
+  window.scrollTo(0,0)
 }
 async function open(name: string) {
   tab.value = name
@@ -196,9 +252,9 @@ async function open(name: string) {
   }
   const n = reset()
   if (!['推荐', '榜单'].includes(name)) return
-  const ids = options.value.filter((p) => source.value === 'all' || p.id === source.value).map((p) => p.id)
+  const ids = options.value.map((p) => p.id)
   if (!ids.length) {
-    error.value = '请先在音源中启用音乐插件'
+    error.value = '暂未开放音乐内容'
     return
   }
   pending.value = ids.length
@@ -211,6 +267,7 @@ async function open(name: string) {
         const list = await discovery.load(id, name === '榜单')
         if (n !== seq) return
         if (!list.length) throw Error()
+        nextSheets.value[id]=discovery.subsequent.get(list)||0
         tiles.value.push(...list)
       } catch {
         missing.push(artist(id) || id)
@@ -223,7 +280,7 @@ async function open(name: string) {
   if (n !== seq || !missing.length) return
   const message = missing.join('、') + '的' + name + '暂时不可用'
   if (tiles.value.length) retryHint.value = message
-  else error.value = message + '，请重试或切换音源'
+  else error.value = message + '，请稍后重试'
 }
 async function search() {
   const q = query.value.trim()
@@ -234,11 +291,12 @@ async function search() {
   title.value = q
   const ids = book
     ? ['kwting']
-    : options.value.filter((p) => source.value === 'all' || p.id === source.value).map((p) => p.id)
+    : options.value.map((p) => p.id)
   if (!ids.length || (book && !enabled.value.includes('kwting'))) {
-    error.value = '请先在音源中启用对应插件'
+    error.value = '此功能暂未开放'
     return
   }
+  if(book){hasAlbums.value=true;return showTiles(1,n)}
   pending.value = ids.length
   const all: Song[] = []
   let failed = 0
@@ -247,10 +305,10 @@ async function search() {
     while (index < ids.length && n === seq) {
       const id = ids[index++]
       try {
-        const data = await call(id, 'search', q, 1, book ? 'album' : 'music')
+        const data = await call(id, 'search', q, 1, 'music')
         if (n !== seq) return
-        if (book) tiles.value = data.data || []
-        else {
+        nextSongs.value[id]=data.data?.length&&data.isEnd!==true?2:0
+        {
           all.push(...songs(id, data.data || []))
           results.value = mergeTracks(all).sort(
             (a, b) =>
@@ -258,19 +316,18 @@ async function search() {
               (b.entries?.length || 0) - (a.entries?.length || 0),
           )
         }
-        status.value[id] = '搜索正常'
       } catch {
         failed++
-        status.value[id] = '暂不可用'
       } finally {
         if (n === seq) pending.value--
       }
     }
   }
   await Promise.all([task(), task()])
+  if(n===seq && results.value.length<PAGE_SIZE && canLoadSongs.value)await showRows(1)
   if (n === seq && failed && failed < ids.length) retryHint.value = failed + ' 个音源未返回，已显示其余结果'
   if (n === seq && !tiles.value.length && !results.value.length)
-    error.value = failed === ids.length ? '音源暂时无法连接，请更换音源' : '没有搜到，试试其他关键词'
+    error.value = failed === ids.length ? '暂时无法连接，请稍后再试' : '没有搜到，试试其他关键词'
 }
 let selected: any
 let page = 0
@@ -278,6 +335,7 @@ const more = ref(false)
 async function select(item: any, append = false) {
   selected = item
   if (!append) {
+    rowPage.value=1
     page = 0
     results.value = []
     more.value = false
@@ -299,6 +357,7 @@ async function select(item: any, append = false) {
     results.value.push(...fresh)
     more.value = !!fresh.length && res.isEnd === false
     page++
+    if(more.value && results.value.length<PAGE_SIZE)await select(item,true)
     if (!results.value.length) error.value = '暂无内容'
   } catch {
     if (n === seq) error.value = '列表加载失败，请稍后重试'
@@ -313,30 +372,14 @@ function back() {
   results.value = []
   error.value = ''
 }
-async function test(id: string) {
-  status.value[id] = '检测中'
-  try {
-    const r = await call(
-      id,
-      'search',
-      id === 'kwting' ? '三国演义' : '晴天',
-      1,
-      id === 'kwting' ? 'album' : 'music',
-    )
-    status.value[id] = r?.data?.length ? '搜索正常' : '未返回结果'
-  } catch (e) {
-    status.value[id] = e instanceof Error ? e.message : '暂不可用'
-  }
-}
 onMounted(async () => {
   const cfg = await loadSiteConfig().catch(() => null)
   if (seq) return
-  if (!customized && cfg?.music_sources !== undefined) {
-    const ids = cfg.music_sources.split(',')
-    enabled.value = enabled.value.filter((id) => ids.includes(id))
-  }
-  if (!enabled.value.includes(source.value)) source.value = options.value[0]?.id || 'all'
+  const ids = cfg?.music_sources?.split(',').map(id=>id.trim())
+  enabled.value = cfg ? catalog.filter(p=>!ids || ids.includes(p.id)).map(p=>p.id) : []
   if (cfg) applyMusicSettings(cfg)
+  configured.value = true
+  if (!cfg) {error.value='音乐设置加载失败，请刷新重试'; return}
   void open('推荐')
 })
 onUnmounted(() => {
@@ -345,10 +388,11 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="music flex flex-col gap-7">
+  <div v-if="!configured" class="empty">正在加载音乐…</div>
+  <div v-else class="music flex flex-col gap-7">
     <BrowseHero
       title="音乐"
-      description="切换音源可查看对应的推荐歌单和榜单。收藏、歌单和播放记录保存在本机。"
+      description="收藏、歌单和播放记录保存在本机。"
     >
       <template #form>
         <SearchBar
@@ -357,12 +401,6 @@ onUnmounted(() => {
           :placeholder="tab === '听书' ? '搜索有声书、评书…' : '搜索歌曲、歌手…'"
           @submit="search"
         >
-          <SelectMenu
-            v-if="tab !== '听书'"
-            :model-value="source"
-            :options="menuOptions"
-            @update:model-value="switchProvider"
-          />
         </SearchBar>
       </template>
       <template #meta>
@@ -380,23 +418,7 @@ onUnmounted(() => {
         </nav>
       </template>
     </BrowseHero>
-    <section v-if="tab === '音源'" class="card">
-      <h2 class="h-sec flex gap-2"><Settings2 /> 本机音源</h2>
-      <p class="text-sm text-dim my-3">onemusic · 1.2.0　按需加载，检测仅检查搜索。</p>
-      <div v-for="p in catalog" :key="p.id" class="row">
-        <label class="flex-1"
-          ><input type="checkbox" :checked="enabled.includes(p.id)" @change="change(p.id)" />　{{
-            p.name
-          }}</label
-        >
-        <small class="text-dim max-w-[34%]">{{ status[p.id] }}</small>
-        <button class="btn btn-ghost btn-sm" :disabled="status[p.id] === '检测中'" @click="test(p.id)">
-          检测
-        </button>
-      </div>
-    </section>
-    <template v-else>
-      <div v-if="tab === '收藏'" class="flex gap-2 flex-wrap">
+      <div v-if="tab === '收藏' && playlists.length" class="flex gap-2 flex-wrap">
         <button class="btn btn-sm" :class="chosen !== -1 && 'btn-ghost'" @click="chosen = -1">我喜欢</button>
         <button
           class="btn btn-sm max-w-full"
@@ -446,26 +468,18 @@ onUnmounted(() => {
             </header>
             <MediaGrid>
               <MediaCard
-                v-for="(item, i) in group.items"
-                :key="item.id"
+                v-for="(item, i) in group.items.slice((tilePage-1)*PAGE_SIZE,tilePage*PAGE_SIZE)"
+                :key="item.albumId??item.id"
                 square
                 :title="item.title"
                 :cover="mediaUrl(item.artwork || item.coverImg)"
-                :tag="browsingCharts ? String(i + 1) : ''"
+                :tag="browsingCharts ? String((tilePage-1)*PAGE_SIZE+i+1) : ''"
                 @click="select(item)"
               />
             </MediaGrid>
+            <PageNav :page="tilePage" :pages="hasAlbums||nextSheets[group.id]?0:Math.ceil(group.items.length/PAGE_SIZE)" :has-next="hasAlbums||!!nextSheets[group.id]" @change="showTiles($event)"/>
           </section>
-          <MediaRow v-else-if="!expanded" :title="group.label" more @more="expanded = group.id">
-            <MediaCard
-              v-for="item in group.items"
-              :key="item.id"
-              square
-              :title="item.title"
-              :cover="mediaUrl(item.artwork || item.coverImg)"
-              @click="select(item)"
-            />
-          </MediaRow>
+          <AlbumShelf v-else-if="!expanded" :key="group.id+tab" :albums="group.items" :label="group.label" @choose="select" @more="expand(group.id)"/>
         </template>
       </template>
       <div v-if="pending" class="text-dim text-sm flex gap-2 items-center" role="status">
@@ -485,8 +499,9 @@ onUnmounted(() => {
             <Play class="size-4" />播放全部
           </button>
         </header>
-        <div v-for="(s, i) in rows" :key="identity(s) + i" class="row">
-          <button class="track" @click="play(i)">
+        <div class="track-grid">
+        <div v-for="(s, i) in rows.slice(rowStart,rowStart+PAGE_SIZE)" :key="identity(s) + i" class="row">
+          <button class="track" @click="play(rowStart+i)">
             <span class="thumb"
               ><Music class="size-5" /><img
                 v-if="s.pic"
@@ -517,14 +532,8 @@ onUnmounted(() => {
             <Heart :class="likes.has(identity(s)) ? 'text-primary fill-current' : ''" />
           </button>
         </div>
-        <button
-          v-if="detail && more"
-          class="btn btn-ghost w-full"
-          :disabled="!!pending"
-          @click="select(selected, true)"
-        >
-          加载更多
-        </button>
+        </div>
+        <PageNav :page="rowPage" :pages="(detail&&more)||canLoadSongs?0:Math.ceil(rows.length/PAGE_SIZE)" :has-next="(detail&&more)||canLoadSongs" @change="showRows"/>
       </section>
       <div v-else-if="!error && !pending && !tiles.length" class="card text-center text-dim">
         {{
@@ -534,10 +543,9 @@ onUnmounted(() => {
               ? '点击歌曲旁的爱心，收藏到本机'
               : tab === '最近'
                 ? '还没有播放记录'
-                : '搜索歌曲，或在音源中启用音乐插件'
+                : '暂无内容，试试搜索歌曲'
         }}
       </div>
-    </template>
     <dialog ref="picker" class="card picker">
       <div class="flex items-center justify-between">
         <h2 class="h-sec">我的歌单</h2>
@@ -605,7 +613,7 @@ onUnmounted(() => {
   }
   .sections {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
   }
   .sections button {
@@ -666,5 +674,13 @@ input {
     width: 40px;
     height: 44px;
   }
+}
+@media(min-width:1024px){
+ .track-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px}
+ .track-grid .row{display:grid;grid-template-columns:1fr auto auto;gap:5px;border:0}
+ .track-grid .track{display:grid;grid-template-columns:minmax(0,1fr);grid-column:1/-1;gap:8px;position:relative}
+ .track-grid .thumb{width:100%;border-radius:12px}
+ .track-grid .track>small{position:absolute;top:7px;right:7px;color:white;background:#101824bf;padding:2px 6px;border-radius:5px}
+ .track-grid .track+.ico{grid-column:2}
 }
 </style>

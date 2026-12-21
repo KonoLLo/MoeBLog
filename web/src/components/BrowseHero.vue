@@ -1,12 +1,15 @@
 <script setup lang="ts">
+import {Info} from 'lucide-vue-next'
+import {ref} from 'vue'
+const explain=ref(false)
 withDefaults(defineProps<{ title: string; description?: string }>(), { description: '' })
 </script>
 
 <template>
   <section class="browse-hero card">
     <div>
-      <h1 class="browse-hero__title">{{ title }}</h1>
-      <p v-if="description" class="browse-hero__desc">{{ description }}</p>
+      <h1 class="browse-hero__title">{{ title }}<button v-if="description" class="help" type="button" :aria-expanded="explain" aria-label="查看说明" @click="explain=!explain"><Info :size="16"/></button></h1>
+      <p v-if="description && explain" class="browse-hero__desc">{{ description }}</p>
     </div>
     <slot name="form" />
     <slot name="meta" />
@@ -51,12 +54,12 @@ withDefaults(defineProps<{ title: string; description?: string }>(), { descripti
   .browse-hero > :first-child, .browse-hero :deep(.searchbar), .browse-hero :deep(.source-list),
   .browse-hero :deep(.v-discover), .browse-hero > :deep(.mt-3) { grid-column: 1 / -1; min-width: 0; }
   .browse-hero__desc, .browse-hero :deep(.v-discover > span:not(.v-hint)) { display: none; }
-  .browse-hero :deep(.source-actions) { display: contents; }
-  .browse-hero:has(.source-actions > button) :deep(.searchbar) { display: contents; }
-  .browse-hero:has(.source-actions > button) :deep(.searchbar__field) { grid-row: 2; grid-column: 1; }
-  .browse-hero:has(.source-actions > button) :deep(.searchbar > button) { grid-row: 2; grid-column: 2; justify-content: center; }
-  .browse-hero:has(.source-actions > button) :deep(.searchbar > .inline-block) { grid-column: 1; grid-row: 3; }
-  .browse-hero:has(.source-actions > button) :deep(.source-actions > button) { grid-column: 2; grid-row: 3; }
+  .browse-hero.baseline :deep(.source-actions) { display: contents; }
+  .browse-hero.baseline:has(.source-actions > button) :deep(.searchbar) { display: contents; }
+  .browse-hero.baseline:has(.source-actions > button) :deep(.searchbar__field) { grid-row: 2; grid-column: 1; }
+  .browse-hero.baseline:has(.source-actions > button) :deep(.searchbar > button) { grid-row: 2; grid-column: 2; justify-content: center; }
+  .browse-hero.baseline:has(.source-actions > button) :deep(.searchbar > .inline-block) { grid-column: 1; grid-row: 3; }
+  .browse-hero.baseline:has(.source-actions > button) :deep(.source-actions > button) { grid-column: 2; grid-row: 3; }
   .browse-hero :deep(.source-list > button) { min-height: 36px; }
   .browse-hero :deep(.source-actions > button), .browse-hero :deep(.v-discover > button) { min-height: 42px; justify-content: center; }
   .browse-hero :deep(.source-list .chip) { white-space: normal; overflow-wrap: anywhere; }
