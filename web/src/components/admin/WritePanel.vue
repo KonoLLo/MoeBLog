@@ -200,7 +200,7 @@ onMounted(() => {
             </div>
             <div class="field !mb-0">
               <label>置顶</label>
-              <button type="button" class="sw" :class="{ on: pinned }" @click="pinned = !pinned"><i></i></button>
+              <button type="button" role="switch" class="sw" :class="{ on: pinned }" :aria-checked="pinned" aria-label="置顶" @click="pinned = !pinned"><i></i></button>
             </div>
           </div>
         </div>

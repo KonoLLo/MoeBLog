@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { Loader2, Save } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ChevronDown, ChevronUp, Download, Loader2, Music, Save, Upload, X } from 'lucide-vue-next'
 import { api, put, post, del } from '@/lib/api'
 import { musicCatalog, type Plugin } from '../../../../src/modules/musicCatalog'
 import { refreshSiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
-import SelectMenu from '@/components/SelectMenu.vue'
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
@@ -27,10 +26,6 @@ const MODES = [
   { v: 'one', n: '单曲循环' },
   { v: 'random', n: '随机播放' },
 ]
-
-const SERVER_OPTIONS = SERVERS.map((s) => ({ value: s.v, label: s.n }))
-const TYPE_OPTIONS = TYPES.map((t) => ({ value: t.v, label: t.n }))
-const MODE_OPTIONS = MODES.map((m) => ({ value: m.v, label: m.n }))
 
 const server = ref('netease')
 const type = ref('playlist')
@@ -57,7 +52,24 @@ const host=ref(''),cookie=ref(''),token=ref('')
 type Entry={name:string;id:string;url?:string;script?:string;selected:boolean}
 const entries=ref<Entry[]>([])
 const base='/api/music/admin/sources/'
+const modalOpen=ref(false)
+const modalTab=ref<'js'|'feed'>('js')
+const fileInput=ref<HTMLInputElement|null>(null)
 function closeLogin(){login.value=undefined;host.value=cookie.value=token.value=''}
+function cancelLogin(){if(!busy.value)closeLogin()}
+function openLogin(p:Plugin){closeLogin();login.value=p;host.value=p.authHost||''}
+function openImport(){modalTab.value='js';modalOpen.value=true}
+function closeImportModal(){if(busy.value)return;modalOpen.value=false;report.value=''}
+function pickFiles(){if(!busy.value)fileInput.value?.click()}
+function onKey(e:KeyboardEvent){
+  if(e.key!=='Escape')return
+  if(login.value)cancelLogin()
+  else if(modalOpen.value)closeImportModal()
+}
+function toggleSource(id:string){
+  if(sources.value.includes(id))sources.value=sources.value.filter(x=>x!==id)
+  else sources.value=[...sources.value,id]
+}
 async function readFiles(e:Event){
   const input=e.target as HTMLInputElement
   const files=Array.from(input.files||[])
@@ -125,6 +137,9 @@ const loading = ref(true)
 const err = ref('')
 const saving = ref(false)
 
+const enabledCount = computed(() => catalog.value.filter((p) => sources.value.includes(p.id)).length)
+const customCount = computed(() => catalog.value.filter((p) => p.custom).length)
+
 const snippet = computed(
   () => `GET https://api.i-meto.com/meting/api
     ?server=${server.value}
@@ -188,18 +203,30 @@ async function save() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', onKey)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div>
-    <div class="adm-head">
-      <div>
-        <h2>音乐</h2>
-        <p>设置侧栏歌单与音乐页音源</p>
+  <div class="adm-src">
+    <div class="src-head">
+      <div class="src-head-copy">
+        <p class="src-eyebrow">Content Sources · 内容源</p>
+        <h1 class="src-title">音乐</h1>
+        <p class="src-lead">设置侧栏歌单与音乐页音源。音源启用、顺序与登录配置在保存后统一生效。</p>
+        <div class="src-stats" aria-label="音乐源统计">
+          <span class="src-stat"><b>{{ catalog.length }}</b> 个音源</span>
+          <span class="src-stat"><i class="src-dot ok"></i><b>{{ enabledCount }}</b> 个已启用</span>
+          <span class="src-stat"><i class="src-dot muted"></i><b>{{ catalog.length - enabledCount }}</b> 个已停用</span>
+          <span class="src-stat"><b>{{ customCount }}</b> 个导入插件</span>
+        </div>
       </div>
-      <div class="adm-tools">
-        <button class="btn btn-sm" :disabled="saving||busy" @click="save">
+      <div class="src-head-actions">
+        <button type="button" class="btn" @click="openImport"><Upload class="size-4" />导入音源</button>
+        <button type="button" class="btn src-primary" :disabled="saving || busy" @click="save">
           <Loader2 v-if="saving" class="size-4 animate-spin" />
           <Save v-else class="size-4" />
           保存
@@ -212,115 +239,297 @@ onMounted(load)
     </div>
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
-    <div v-else class="grid grid-cols-1 gap-4 xl:grid-cols-2">
-      <section class="card p-5 xl:col-span-2">
-        <h3 class="h-sec mb-3">音乐页音源</h3>
-        <div class="grid gap-3 text-sm">
-          <label>默认音源
-            <select v-model="preferred" class="inp">
+    <template v-else>
+      <section class="card src-card" aria-labelledby="music-sources-title">
+        <div class="src-card-head">
+          <div class="src-card-title">
+            <h2 id="music-sources-title">音乐页音源</h2>
+            <span class="src-card-meta">勾选启用后点顶部「保存」</span>
+          </div>
+          <label class="src-inline-pick">默认音源
+            <select v-model="preferred" class="inp" aria-label="默认音源">
               <option value="">首个已启用的音乐源</option>
               <option v-for="p in catalog.filter(x=>x.id!=='kwting'&&sources.includes(x.id))" :key="p.id" :value="p.id">{{p.name}}</option>
             </select>
           </label>
-          <div v-for="(p,i) in catalog" :key="p.id" class="flex items-center gap-2 flex-wrap">
-            <label class="flex gap-2 items-center flex-1"><input type="checkbox" v-model="sources" :value="p.id"/> {{p.name}}</label>
-            <small class="text-dim">{{p.custom?'导入':'内置'}} · {{p.id}}</small>
-            <button class="btn btn-ghost btn-sm" :disabled="!i||busy" :aria-label="'上移'+p.name" @click="move(i,-1)">↑</button>
-            <button class="btn btn-ghost btn-sm" :disabled="i===catalog.length-1||busy" :aria-label="'下移'+p.name" @click="move(i,1)">↓</button>
-            <button class="btn btn-ghost btn-sm" @click="closeLogin();login=p;host=p.authHost||''">{{p.authHost?'已配登录':'登录配置'}}</button>
-            <button v-if="p.custom" :disabled="busy" class="btn btn-ghost btn-sm text-err" @click="manage(p,'remove')">移除</button>
-          </div>
-          <section v-if="login" class="grid gap-2">
-            <b>{{login.name}} · 登录配置</b>
-            <p class="text-dim">仅向已支持的 HTTPS 接口发送。留空的字段不会发送，保存将替换原凭据。</p>
-            <input class="inp" v-model="host" placeholder="接口域名，如 interface3.music.163.com"/>
-            <input type="password" autocomplete="new-password" class="inp" v-model="cookie" placeholder="Cookie"/>
-            <input type="password" autocomplete="new-password" class="inp" v-model="token" placeholder="Bearer 令牌"/>
-            <div class="flex flex-wrap gap-2"><button :disabled="busy" class="btn btn-sm" @click="manage(login,'save')">保存登录</button>
-              <button v-if="login.authHost" :disabled="busy" class="btn btn-ghost btn-sm" @click="manage(login,'clear')">清除登录</button>
-              <button class="btn btn-ghost btn-sm" @click="closeLogin">取消</button></div>
-          </section>
-          <p class="text-dim">勾选启用后点顶部保存。听书使用酷我听书。导入仅支持可信的公开 MusicFree 插件，勿上传含密钥的脚本。</p>
-          <div class="flex gap-2 flex-wrap">
-            <label class="btn btn-soft btn-sm">导入 JS<input type="file" accept=".js" multiple class="hidden" :disabled="busy" @change="readFiles"/></label>
-            <input class="inp min-w-0 flex-1" v-model="feed" placeholder="HTTPS 订阅地址"/>
-            <button class="btn btn-soft btn-sm" :disabled="busy||!feed.trim()" @click="subscription">读取订阅</button>
-          </div>
-          <template v-if="entries.length">
-            <p>确认名称和标识。相同标识会更新插件并清除旧登录配置。</p>
-            <label v-for="(x,i) in entries" :key="i" class="flex gap-2 items-center">
-              <input type="checkbox" v-model="x.selected"/><input class="inp min-w-0" v-model="x.name" aria-label="名称"/>
-              <input class="inp min-w-0" v-model="x.id" aria-label="标识" maxlength="48"/>
-              <small v-if="catalog.some(p=>p.id===x.id)" class="shrink-0">更新</small>
-            </label>
-            <button class="btn btn-sm" :disabled="busy" @click="importSelected">导入选中项</button>
-          </template>
-          <p role="status" v-if="report">{{report}}</p>
         </div>
-      </section>
-      <section class="card p-5">
-        <h3 class="h-sec mb-4">歌单配置</h3>
-
-        <div class="field">
-          <label>音乐平台</label>
-          <SelectMenu v-model="server" block :options="SERVER_OPTIONS" />
+        <div class="src-scroll" tabindex="0" role="region" aria-label="音乐音源列表">
+          <table class="tbl src-tbl-music">
+            <thead>
+              <tr>
+                <th>启用</th>
+                <th>音源</th>
+                <th>类型</th>
+                <th>登录</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(p, i) in catalog" :key="p.id">
+                <td>
+                  <button
+                    type="button"
+                    class="sw"
+                    :class="{ on: sources.includes(p.id) }"
+                    role="switch"
+                    :aria-checked="sources.includes(p.id)"
+                    :aria-label="'启用 ' + p.name"
+                    @click="toggleSource(p.id)"
+                  ><i></i></button>
+                </td>
+                <td>
+                  <span class="src-name">
+                    <strong>{{ p.name }}</strong>
+                    <span class="src-sub src-mono">{{ p.id }}</span>
+                  </span>
+                </td>
+                <td>
+                  <span class="src-pill" :class="p.custom ? 'info' : ''">{{ p.custom ? '导入' : '内置' }}</span>
+                </td>
+                <td>
+                  <span v-if="p.authHost" class="src-pill ok dot">已配登录</span>
+                  <span v-else class="src-muted">未配置</span>
+                </td>
+                <td>
+                  <div class="src-row-actions">
+                    <button
+                      type="button"
+                      class="src-btn icon-only"
+                      :disabled="!i || busy"
+                      :aria-label="'上移' + p.name"
+                      title="上移"
+                      @click="move(i, -1)"
+                    >
+                      <ChevronUp class="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="src-btn icon-only"
+                      :disabled="i === catalog.length - 1 || busy"
+                      :aria-label="'下移' + p.name"
+                      title="下移"
+                      @click="move(i, 1)"
+                    >
+                      <ChevronDown class="size-3.5" />
+                    </button>
+                    <button type="button" class="src-btn accent" @click="openLogin(p)">登录配置</button>
+                    <button v-if="p.custom" type="button" class="src-btn danger" :disabled="busy" @click="manage(p, 'remove')">
+                      移除
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-
-        <div class="field">
-          <label>类型</label>
-          <SelectMenu v-model="type" block :options="TYPE_OPTIONS" />
-        </div>
-
-        <div class="field">
-          <label>歌单 ID</label>
-          <input v-model="musicId" class="inp" placeholder="填你的歌单 ID" />
-        </div>
-
-        <div class="kv"><span>自动播放</span><button class="sw" :class="{ on: autoplay }" @click="autoplay = !autoplay"><i></i></button></div>
-        <div class="kv"><span>固定在底部</span><button class="sw" :class="{ on: fixed }" @click="fixed = !fixed"><i></i></button></div>
-        <p class="mt-2 text-[12px] leading-relaxed text-faint">
-          「固定在底部」是旧 APlayer 形态的开关，现在的侧栏播放器不读它，留着只为兼容你之前的配置。
+        <p class="src-note">
+          听书使用酷我听书。导入仅支持可信的公开 MusicFree 插件，勿上传含密钥的脚本。相同标识会更新插件并清除旧登录配置。
         </p>
+      </section>
 
-        <div class="field mt-4">
-          <label>播放模式</label>
-          <SelectMenu v-model="playMode" block :options="MODE_OPTIONS" />
-        </div>
-
-        <div class="field">
-          <label>默认音量（0–1）</label>
-          <input v-model="volume" class="inp" type="number" min="0" max="1" step="0.1" placeholder="0.7" />
-        </div>
-
-        <div class="field">
-          <label>自定义 Meting 接口</label>
-          <input v-model="musicApi" class="inp" placeholder="留空用内置接口，可含 :server :type :id :r 占位符" />
-        </div>
-
-        <div class="field">
-          <label>固定音源列表（优先于歌单）</label>
-          <textarea
-            v-model="tracks"
-            class="inp min-h-32 py-2 leading-relaxed"
-            placeholder="每行一首：歌名|歌手|音频地址|封面地址|歌词地址&#10;例：Example|Someone|https://cdn.example.com/a.mp3|https://cdn.example.com/a.jpg"
-          ></textarea>
-          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+      <details class="card src-card src-fold">
+        <summary>
+          <span class="src-fold-title">
+            <Music class="size-4" aria-hidden="true" />歌单配置
+            <span class="src-pill">旧版兼容</span>
+          </span>
+          <span class="src-fold-right">
+            <span class="src-card-meta">平台、歌单 ID 与固定音源</span>
+            <ChevronDown class="size-4 src-fold-chev" aria-hidden="true" />
+          </span>
+        </summary>
+        <div class="src-fold-body">
+          <div class="src-music-grid">
+            <label class="field">音乐平台
+              <select v-model="server" class="inp">
+                <option v-for="s in SERVERS" :key="s.v" :value="s.v">{{ s.n }}</option>
+              </select>
+            </label>
+            <label class="field">类型
+              <select v-model="type" class="inp">
+                <option v-for="t in TYPES" :key="t.v" :value="t.v">{{ t.n }}</option>
+              </select>
+            </label>
+            <label class="field">歌单 ID
+              <input v-model="musicId" class="inp" placeholder="填你的歌单 ID" />
+            </label>
+            <label class="field">播放模式
+              <select v-model="playMode" class="inp">
+                <option v-for="m in MODES" :key="m.v" :value="m.v">{{ m.n }}</option>
+              </select>
+            </label>
+            <label class="field">默认音量（0–1）
+              <input v-model="volume" class="inp" type="number" min="0" max="1" step="0.1" placeholder="0.7" />
+            </label>
+            <label class="field">自定义 Meting 接口
+              <input v-model="musicApi" class="inp" placeholder="留空用内置接口，可含 :server :type :id :r 占位符" />
+            </label>
+            <div class="src-toggle-row">
+              <span>自动播放</span>
+              <button
+                type="button"
+                class="sw"
+                :class="{ on: autoplay }"
+                role="switch"
+                :aria-checked="autoplay"
+                aria-label="自动播放"
+                @click="autoplay = !autoplay"
+              ><i></i></button>
+            </div>
+            <div class="src-toggle-row">
+              <span>固定在底部</span>
+              <button
+                type="button"
+                class="sw"
+                :class="{ on: fixed }"
+                role="switch"
+                :aria-checked="fixed"
+                aria-label="固定在底部"
+                @click="fixed = !fixed"
+              ><i></i></button>
+            </div>
+          </div>
+          <p class="src-hint src-mt">
+            「固定在底部」是旧 APlayer 形态的开关，现在的侧栏播放器不读它，留着只为兼容你之前的配置。
+          </p>
+          <label class="field src-mt">固定音源列表（优先于歌单）
+            <textarea
+              v-model="tracks"
+              class="ta src-tracks"
+              placeholder="每行一首：歌名|歌手|音频地址|封面地址|歌词地址&#10;例：Example|Someone|https://cdn.example.com/a.mp3|https://cdn.example.com/a.jpg"
+            ></textarea>
+          </label>
+          <p class="src-hint src-mt-8">
             填了这里就不请求第三方歌单接口，适合放自己的 MP3 / R2 地址。音频需要 HTTPS，封面和歌词可留空。
           </p>
         </div>
-      </section>
+      </details>
 
-      <section class="card p-5">
-        <h3 class="h-sec mb-3">数据来源</h3>
-        <p class="mb-3 text-[12.5px] leading-relaxed text-faint">
-          侧栏播放器是站内自己实现的，不用第三方皮肤。它按下面的方式取歌单：
-        </p>
-        <div class="codebox">{{ snippet }}</div>
-        <p class="mt-3 border-t border-line pt-3 text-[12px] leading-relaxed text-faint">
-          请求由访客浏览器直接发出，音频从音乐平台直连，不消耗本站请求额度，本站也不存任何音频文件。
-          内置接口不可用时，在上方「自定义 Meting 接口」换成自己的 Meting 服务地址，或直接在「固定音源列表」里填直链。
-        </p>
-      </section>
+      <details class="card src-card src-fold">
+        <summary>
+          <span class="src-fold-title">
+            <Download class="size-4" aria-hidden="true" />数据来源
+          </span>
+          <span class="src-fold-right">
+            <span class="src-card-meta">侧栏播放器的取歌单方式</span>
+            <ChevronDown class="size-4 src-fold-chev" aria-hidden="true" />
+          </span>
+        </summary>
+        <div class="src-fold-body">
+          <p class="src-hint">侧栏播放器是站内自己实现的，不用第三方皮肤。它按下面的方式取歌单：</p>
+          <pre class="codebox">{{ snippet }}</pre>
+          <p class="src-hint src-mt-8">
+            请求由访客浏览器直接发出，音频从音乐平台直连，不消耗本站请求额度，本站也不存任何音频文件。
+            内置接口不可用时，在上方「自定义 Meting 接口」换成自己的 Meting 服务地址，或直接在「固定音源列表」里填直链。
+          </p>
+        </div>
+      </details>
+    </template>
+
+    <div v-if="login" class="src-overlay" @click.self="cancelLogin">
+      <div class="src-modal src-modal-sm" role="dialog" aria-modal="true" aria-labelledby="music-login-title">
+        <div class="src-modal-head">
+          <div>
+            <h2 id="music-login-title">{{ login.name }} · 登录配置</h2>
+            <p>仅向已支持的 HTTPS 接口发送。留空的字段不会发送，保存将替换原凭据。</p>
+          </div>
+          <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="busy" @click="cancelLogin">
+            <X class="size-4" />
+          </button>
+        </div>
+        <form class="src-modal-form" @submit.prevent="manage(login, 'save')">
+          <div class="src-modal-body">
+            <label class="field">接口域名
+              <input v-model="host" class="inp" placeholder="接口域名，如 interface3.music.163.com" />
+            </label>
+            <label class="field">Cookie
+              <input type="password" autocomplete="new-password" class="inp" v-model="cookie" placeholder="Cookie" />
+            </label>
+            <label class="field">Bearer 令牌
+              <input type="password" autocomplete="new-password" class="inp" v-model="token" placeholder="Bearer 令牌" />
+            </label>
+          </div>
+          <div class="src-modal-foot">
+            <button type="button" class="btn" :disabled="busy" @click="cancelLogin">取消</button>
+            <span class="src-spacer"></span>
+            <button v-if="login.authHost" type="button" :disabled="busy" class="btn" @click="manage(login, 'clear')">清除登录</button>
+            <button type="submit" class="btn src-primary" :disabled="busy">
+              <Loader2 v-if="busy" class="size-4 animate-spin" />
+              保存登录
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div v-if="modalOpen" class="src-overlay" @click.self="closeImportModal">
+      <div class="src-modal" role="dialog" aria-modal="true" aria-labelledby="music-modal-title">
+        <div class="src-modal-head">
+          <div>
+            <h2 id="music-modal-title">导入音乐音源</h2>
+            <p>导入 MusicFree 插件脚本，或读取订阅后确认名称和标识。</p>
+          </div>
+          <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="busy" @click="closeImportModal">
+            <X class="size-4" />
+          </button>
+        </div>
+        <div class="src-tabs" role="tablist" aria-label="导入方式">
+          <button type="button" role="tab" :aria-selected="modalTab === 'js'" @click="modalTab = 'js'">
+            JS 插件
+          </button>
+          <button type="button" role="tab" :aria-selected="modalTab === 'feed'" @click="modalTab = 'feed'">
+            订阅地址
+          </button>
+        </div>
+        <form class="src-modal-form" @submit.prevent="modalTab === 'js' ? pickFiles() : subscription()">
+          <div class="src-modal-body">
+            <div v-show="modalTab === 'js'" class="src-tab-panel" role="tabpanel">
+              <div class="src-dropzone">
+                <button type="button" class="btn btn-soft" :disabled="busy" @click="pickFiles">选择 .js 插件</button>
+                <span>支持同时选择多个脚本，单个不超过 350 KB</span>
+              </div>
+              <input ref="fileInput" type="file" accept=".js" multiple class="hidden" :disabled="busy" @change="readFiles" />
+              <p class="src-modal-note">
+                仅支持可信的公开 MusicFree 插件，勿上传含密钥的脚本。导入后可在列表里确认名称、标识、顺序与登录配置；相同标识会更新插件并清除旧登录配置。
+              </p>
+            </div>
+            <div v-show="modalTab === 'feed'" class="src-tab-panel" role="tabpanel">
+              <label class="field">HTTPS 订阅地址
+                <input v-model="feed" class="inp" inputmode="url" placeholder="HTTPS 订阅地址" spellcheck="false" />
+              </label>
+              <p class="src-modal-note">
+                读取订阅后确认名称和标识，再导入选中项。相同标识会更新插件并清除旧登录配置。
+              </p>
+            </div>
+            <div v-if="entries.length" class="src-entry-list">
+              <p class="src-modal-note">确认名称和标识。相同标识会更新插件并清除旧登录配置。</p>
+              <label v-for="(x, i) in entries" :key="i" class="src-entry-row">
+                <input type="checkbox" v-model="x.selected" :aria-label="'选择 ' + x.name" />
+                <input v-model="x.name" class="inp" aria-label="名称" />
+                <input v-model="x.id" class="inp" aria-label="标识" maxlength="48" />
+                <span v-if="catalog.some(p=>p.id===x.id)" class="src-pill warn">更新</span>
+              </label>
+            </div>
+            <p v-if="report" role="status" class="src-import-report">{{ report }}</p>
+          </div>
+          <div class="src-modal-foot">
+            <button type="button" class="btn" :disabled="busy" @click="closeImportModal">取消</button>
+            <button v-if="entries.length" type="button" class="btn src-primary" :disabled="busy" @click="importSelected">
+              <Loader2 v-if="busy" class="size-4 animate-spin" />
+              <Upload v-else class="size-4" />
+              导入选中项
+            </button>
+            <button v-else-if="modalTab === 'feed'" type="button" class="btn src-primary" :disabled="busy || !feed.trim()" @click="subscription">
+              <Loader2 v-if="busy" class="size-4 animate-spin" />
+              <Download v-else class="size-4" />
+              读取订阅
+            </button>
+            <button v-else type="button" class="btn src-primary" :disabled="busy" @click="pickFiles">
+              <Upload class="size-4" />导入 JS 插件
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   </div>
 </template>

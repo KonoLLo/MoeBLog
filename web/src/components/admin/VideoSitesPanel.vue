@@ -1,17 +1,13 @@
 <script setup lang="ts">
 import DefaultSource from "./DefaultSource.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { onMounted, ref } from 'vue'
-import { ChevronDown, ChevronUp, Download, Loader2, Plus, Trash2 } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ChevronDown, ChevronUp, Download, Layers, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
-import SelectMenu from '@/components/SelectMenu.vue'
 
-const PROTOCOLS = [
-  { value: 'json', label: 'JSON' },
-  { value: 'xml', label: 'XML' },
-]
+type FilterKey = 'all' | 'enabled' | 'disabled'
 
 interface VideoSite {
   id: number
@@ -51,6 +47,12 @@ const userAgent = ref('')
 
 const subUrl = ref('')
 const importing = ref(false)
+const adding = ref(false)
+const modalOpen = ref(false)
+const modalTab = ref<'manual' | 'sub'>('manual')
+
+const filter = ref<FilterKey>('all')
+const query = ref('')
 
 async function load() {
   loading.value = true
@@ -71,23 +73,85 @@ async function load() {
   }
 }
 
-const { selected, allSelected, toggleSel, toggleAll, clearSel, pruneSelected, move, batch } = useSourceOrder(
+const { selected, toggleSel, clearSel, pruneSelected, move, batch } = useSourceOrder(
   sites,
   VAPI + '/sites',
   '采集站',
   load,
 )
 
+const counts = computed(() => {
+  const enabled = sites.value.filter((s) => s.enabled).length
+  return { all: sites.value.length, enabled, disabled: sites.value.length - enabled }
+})
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return sites.value.filter((s) => {
+    if (filter.value === 'enabled' && !s.enabled) return false
+    if (filter.value === 'disabled' && s.enabled) return false
+    if (!q) return true
+    return (
+      s.name.toLowerCase().includes(q) ||
+      s.api_url.toLowerCase().includes(q) ||
+      s.protocol.toLowerCase().includes(q)
+    )
+  })
+})
+
+const allVisibleSelected = computed(
+  () => filtered.value.length > 0 && filtered.value.every((s) => selected.value.has(s.id)),
+)
+
+function toggleAllVisible() {
+  const next = new Set(selected.value)
+  if (allVisibleSelected.value) {
+    for (const s of filtered.value) next.delete(s.id)
+  } else {
+    for (const s of filtered.value) next.add(s.id)
+  }
+  selected.value = next
+}
+
+watch(filtered, () => {
+  const visible = new Set(filtered.value.map((s) => s.id))
+  const next = new Set([...selected.value].filter((id) => visible.has(id)))
+  if (next.size !== selected.value.size) selected.value = next
+})
+
+function openAdd() {
+  modalTab.value = 'manual'
+  modalOpen.value = true
+}
+
+function closeModal() {
+  if (adding.value || importing.value) return
+  modalOpen.value = false
+}
+
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && modalOpen.value) closeModal()
+}
+
 async function addSite() {
-  if (!name.value.trim() || !apiUrl.value.trim()) return toast('名称和接口地址都要填', 'err')
+  if (adding.value) return false
+  if (!name.value.trim() || !apiUrl.value.trim()) {
+    toast('名称和接口地址都要填', 'err')
+    return false
+  }
+  adding.value = true
   try {
     await post(VAPI + '/sites', { name: name.value, apiUrl: apiUrl.value, protocol: protocol.value })
     name.value = ''
     apiUrl.value = ''
     toast('已添加', 'ok')
     await load()
+    return true
   } catch (e) {
     toast(e instanceof Error ? e.message : '添加失败', 'err')
+    return false
+  } finally {
+    adding.value = false
   }
 }
 
@@ -126,6 +190,13 @@ async function saveTimeout(s: VideoSite, ms: number) {
   }
 }
 
+function onTimeoutChange(s: VideoSite, e: Event) {
+  const el = e.target as HTMLInputElement
+  const sec = Math.min(10, Math.max(1, Number(el.value) || 3))
+  el.value = String(sec)
+  saveTimeout(s, Math.round(sec * 1000))
+}
+
 async function check(s: VideoSite) {
   checking.value = s.id
   try {
@@ -156,18 +227,25 @@ async function removeSite(id: number) {
 /** 从 TVBox 风格的配置订阅里批量导入采集站 */
 async function importSub() {
   const url = subUrl.value.trim()
-  if (!url || importing.value) return
+  if (!url || importing.value) return false
   importing.value = true
   try {
     const r = await post<{ added: number; skipped: number; total: number }>(VAPI + '/sites/import', { url })
     toast(`订阅里有 ${r.total} 个站，导入 ${r.added} 个，跳过 ${r.skipped} 个（已存在或地址无效）`, 'ok')
     subUrl.value = ''
     await load()
+    return true
   } catch (e) {
     toast(e instanceof Error ? e.message : '导入失败', 'err')
+    return false
   } finally {
     importing.value = false
   }
+}
+
+async function submitAdd() {
+  const ok = modalTab.value === 'manual' ? await addSite() : await importSub()
+  if (ok) modalOpen.value = false
 }
 
 async function addRule() {
@@ -209,15 +287,29 @@ async function removeRule(r: ProxyRule) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', onKey)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div>
-    <div class="adm-head">
-      <div>
-        <h2>视频采集站</h2>
-        <p>苹果 CMS 协议，填接口地址即可，不用写适配器</p>
+  <div class="adm-src">
+    <div class="src-head">
+      <div class="src-head-copy">
+        <p class="src-eyebrow">Content Sources · 内容源</p>
+        <h1 class="src-title">视频源</h1>
+        <p class="src-lead">苹果 CMS 协议采集站，填接口地址即可，不用写适配器。管理接口地址、响应延迟与单源超时。</p>
+        <div class="src-stats" aria-label="视频源统计">
+          <span class="src-stat"><b>{{ counts.all }}</b> 个采集站</span>
+          <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
+          <span class="src-stat"><i class="src-dot muted"></i><b>{{ counts.disabled }}</b> 个已停用</span>
+        </div>
+      </div>
+      <div class="src-head-actions">
+        <DefaultSource kind="video" :items="sites" />
+        <button type="button" class="btn src-primary" @click="openAdd"><Plus class="size-4" />添加源</button>
       </div>
     </div>
 
@@ -227,198 +319,302 @@ onMounted(load)
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <template v-else>
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">添加采集站</h3>
-        <div class="flex flex-wrap items-end gap-2">
-          <div class="field !mb-0">
-            <label>名称</label>
-            <input v-model="name" class="inp !w-auto min-w-[140px]" maxlength="40" />
+      <section class="card src-card" aria-labelledby="video-list-title">
+        <div class="src-card-head">
+          <div class="src-card-title">
+            <h2 id="video-list-title">采集站列表</h2>
+            <span class="src-card-meta">{{ sites.length }} 个采集站</span>
           </div>
-          <div class="field !mb-0 min-w-[220px] flex-1">
-            <label>接口地址</label>
-            <input v-model="apiUrl" class="inp" placeholder="如 https://xxx/api.php/provide/vod/" />
-          </div>
-          <div class="field !mb-0">
-            <label>协议</label>
-            <SelectMenu v-model="protocol" :options="PROTOCOLS" />
-          </div>
-          <button class="btn" @click="addSite"><Plus class="size-4" />添加</button>
         </div>
-        <p class="mt-3 text-[12.5px] leading-relaxed text-faint">
-          搜索走 <code>?ac=list&amp;wd=关键词</code>，详情走 <code>?ac=videolist&amp;ids=ID</code>。播放地址取
-          <code>vod_play_url</code>，用 # 分集、$ 分集名和地址。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">从订阅导入</h3>
-        <div class="flex flex-wrap gap-2">
-          <input
-            v-model="subUrl"
-            class="inp min-w-[240px] flex-1"
-            placeholder="TVBox 配置订阅地址，如 https://xxx?format=0&source=full"
-          />
-          <button class="btn" :disabled="importing || !subUrl.trim()" @click="importSub">
-            <Loader2 v-if="importing" class="size-4 animate-spin" />
-            <Download v-else class="size-4" />
-            导入
-          </button>
-        </div>
-        <p class="mt-3 text-[12.5px] leading-relaxed text-faint">
-          会把订阅里 <code>api_site</code> 字段下的采集站全部加进来，地址重复的自动跳过。
-        </p>
-      </section>
-
-      <section class="card mb-4 overflow-x-auto">
-        <div class="flex flex-wrap items-center justify-between gap-2 px-5 pt-5">
-          <h3 class="h-sec">采集站列表</h3>
-          <div v-if="selected.size" class="flex flex-wrap items-center gap-1.5">
-            <span class="text-[12.5px] text-faint">已选 {{ selected.size }} 个</span>
-            <button class="btn btn-ghost btn-sm" @click="batch('enable')">启用</button>
-            <button class="btn btn-ghost btn-sm" @click="batch('disable')">停用</button>
-            <button class="btn btn-ghost btn-sm text-err" @click="batch('delete')">
-              <Trash2 class="size-3.5" />删除
-            </button>
-            <button class="btn btn-ghost btn-sm" @click="clearSel">取消选择</button>
+        <div class="src-toolbar">
+          <div class="src-toolbar-left">
+            <div class="src-seg" role="group" aria-label="按启用状态筛选">
+              <button type="button" :aria-pressed="filter === 'all'" @click="filter = 'all'">
+                全部<span class="n">{{ counts.all }}</span>
+              </button>
+              <button type="button" :aria-pressed="filter === 'enabled'" @click="filter = 'enabled'">
+                已启用<span class="n">{{ counts.enabled }}</span>
+              </button>
+              <button type="button" :aria-pressed="filter === 'disabled'" @click="filter = 'disabled'">
+                已停用<span class="n">{{ counts.disabled }}</span>
+              </button>
+            </div>
+            <label class="src-search">
+              <Search aria-hidden="true" />
+              <input
+                v-model="query"
+                class="inp"
+                type="search"
+                placeholder="搜索名称或接口地址"
+                aria-label="搜索采集站"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
           </div>
-          <span v-else class="text-[12.5px] text-faint">{{ sites.length }} 个</span>
         </div>
-        <DefaultSource kind="video" :items="sites"/>
-        <table class="tbl mt-3">
-          <thead>
-            <tr>
-              <th class="w-12">
-                <input type="checkbox" class="adm-cb" :checked="allSelected" @change="toggleAll" />
-              </th>
-              <th>名称</th>
-              <th class="hidden md:table-cell">接口地址</th>
-              <th>协议</th>
-              <th class="hidden md:table-cell">响应</th>
-              <th class="hidden lg:table-cell">超时</th>
-              <th>启用</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(s, i) in sites" :key="s.id">
-              <td>
-                <input type="checkbox" class="adm-cb" :checked="selected.has(s.id)" @change="toggleSel(s.id)" />
-              </td>
-              <td><b class="font-bold">{{ s.name }}</b></td>
-              <td class="hidden max-w-[260px] truncate text-[13px] text-dim md:table-cell">{{ s.api_url }}</td>
-              <td><span class="chip">{{ s.protocol === 'xml' ? 'XML' : 'JSON' }}</span></td>
-              <td class="hidden md:table-cell">
-                <span class="chip" :class="s.last_latency_ms != null ? 'text-ok' : ''">
-                  {{ s.last_latency_ms != null ? `${s.last_latency_ms} ms` : '未检测' }}
-                </span>
-              </td>
-              <td class="hidden lg:table-cell">
-                <input
-                  type="number"
-                  class="inp !w-[78px] !py-1 text-[13px]"
-                  min="1000"
-                  max="10000"
-                  step="500"
-                  :value="s.timeout_ms"
-                  title="单源搜索超时，1–10 秒。整批耗时由最慢的源决定"
-                  @change="saveTimeout(s, Number(($event.target as HTMLInputElement).value))"
-                />
-              </td>
-              <td>
-                <button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button>
-              </td>
-              <td>
-                <div class="flex flex-wrap gap-1">
-                  <button class="btn btn-ghost btn-sm" :disabled="i === 0" title="上移" @click="move(s, -1)">
-                    <ChevronUp class="size-3.5" />
-                  </button>
+        <div v-if="selected.size" class="src-bulk" aria-live="polite">
+          <span>已选 <b>{{ selected.size }}</b> 个</span>
+          <button type="button" class="src-btn" @click="batch('enable')">启用</button>
+          <button type="button" class="src-btn" @click="batch('disable')">停用</button>
+          <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
+          <span class="src-spacer"></span>
+          <button type="button" class="src-btn" @click="clearSel">取消选择</button>
+        </div>
+        <div class="src-scroll" tabindex="0" role="region" aria-label="视频采集站列表">
+          <table class="tbl src-tbl-video">
+            <thead>
+              <tr>
+                <th class="src-check-col">
+                  <input
+                    type="checkbox"
+                    class="src-check"
+                    :checked="allVisibleSelected"
+                    :disabled="!filtered.length"
+                    aria-label="全选当前采集站"
+                    @change="toggleAllVisible"
+                  />
+                </th>
+                <th>名称</th>
+                <th>接口地址</th>
+                <th>协议</th>
+                <th>响应</th>
+                <th>超时</th>
+                <th>启用</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in filtered" :key="s.id">
+                <td class="src-check-col">
+                  <input
+                    type="checkbox"
+                    class="src-check"
+                    :checked="selected.has(s.id)"
+                    :aria-label="'选择 ' + s.name"
+                    @change="toggleSel(s.id)"
+                  />
+                </td>
+                <td><span class="src-name"><strong>{{ s.name }}</strong></span></td>
+                <td>
+                  <span class="src-mono src-ellipsis" :title="s.api_url">{{ s.api_url }}</span>
+                </td>
+                <td><span class="src-pill">{{ s.protocol === 'xml' ? 'XML' : 'JSON' }}</span></td>
+                <td>
+                  <span class="src-pill" :class="{ ok: s.last_latency_ms != null, dot: s.last_latency_ms != null }">
+                    {{ s.last_latency_ms != null ? `${s.last_latency_ms} ms` : '未检测' }}
+                  </span>
+                </td>
+                <td>
+                  <span class="src-timeout">
+                    <input
+                      type="number"
+                      min="1"
+                      max="10"
+                      step="0.5"
+                      :value="s.timeout_ms / 1000"
+                      :aria-label="s.name + ' 单源超时（秒）'"
+                      title="单源搜索超时，1–10 秒。整批耗时由最慢的源决定"
+                      @change="onTimeoutChange(s, $event)"
+                    />
+                    <span>秒</span>
+                  </span>
+                </td>
+                <td>
                   <button
-                    class="btn btn-ghost btn-sm"
-                    :disabled="i === sites.length - 1"
-                    title="下移"
-                    @click="move(s, 1)"
-                  >
-                    <ChevronDown class="size-3.5" />
-                  </button>
-                  <button class="btn btn-ghost btn-sm" :disabled="checking === s.id" @click="check(s)">
-                    {{ checking === s.id ? '检测中…' : '检测' }}
-                  </button>
-                  <button class="btn btn-ghost btn-sm text-err" @click="removeSite(s.id)">
-                    <Trash2 class="size-3.5" />删除
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!sites.length">
-              <td colspan="7" class="empty">还没有采集站</td>
-            </tr>
-          </tbody>
-        </table>
-        <p class="px-5 pb-4 pt-2 text-[12.5px] text-faint">
+                    type="button"
+                    class="sw"
+                    :class="{ on: s.enabled }"
+                    role="switch"
+                    :aria-checked="!!s.enabled"
+                    :aria-label="'启用 ' + s.name"
+                    @click="toggle(s)"
+                  ><i></i></button>
+                </td>
+                <td>
+                  <div class="src-row-actions">
+                    <button
+                      type="button"
+                      class="src-btn icon-only"
+                      :disabled="sites.indexOf(s) === 0"
+                      title="上移"
+                      :aria-label="'上移 ' + s.name"
+                      @click="move(s, -1)"
+                    >
+                      <ChevronUp class="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="src-btn icon-only"
+                      :disabled="sites.indexOf(s) === sites.length - 1"
+                      title="下移"
+                      :aria-label="'下移 ' + s.name"
+                      @click="move(s, 1)"
+                    >
+                      <ChevronDown class="size-3.5" />
+                    </button>
+                    <button type="button" class="src-btn accent" :disabled="checking === s.id" @click="check(s)">
+                      {{ checking === s.id ? '检测中…' : '检测' }}
+                    </button>
+                    <button type="button" class="src-btn danger" @click="removeSite(s.id)">
+                      <Trash2 class="size-3.5" />删除
+                    </button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!filtered.length">
+                <td colspan="8" class="src-empty-cell">
+                  <div class="src-empty">{{ sites.length ? '没有匹配的采集站' : '还没有采集站' }}</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="src-note">
           搜索按每 6 个站一批并发发出，「超时」就是单源等多久（1–10 秒）。一批的总时长由这批里最慢的源决定——
           常年不通的源把超时调小或直接停用，单源失败不影响其他采集站。
         </p>
       </section>
 
-      <section class="card overflow-x-auto">
-        <h3 class="h-sec mb-3 px-5 pt-5">代理规则</h3>
-        <div class="flex flex-wrap items-end gap-2 px-5 pb-4">
-          <div class="field !mb-0">
-            <label>域名</label>
-            <input v-model="domain" class="inp !w-auto min-w-[200px]" placeholder="如 cdn.example.com" />
+      <details class="card src-card src-fold">
+        <summary>
+          <span class="src-fold-title">
+            <Layers class="size-4" aria-hidden="true" />代理规则
+            <span class="src-pill">{{ rules.length }} 条</span>
+          </span>
+          <span class="src-fold-right">
+            <span class="src-card-meta">按域名注入 Referer / Origin / UA</span>
+            <ChevronDown class="size-4 src-fold-chev" aria-hidden="true" />
+          </span>
+        </summary>
+        <div class="src-fold-body">
+          <div class="src-form-grid">
+            <label class="field">域名
+              <input v-model="domain" class="inp" placeholder="如 cdn.example.com" />
+            </label>
+            <label class="field">Referer（留空＝用播放地址）
+              <input v-model="referer" class="inp" placeholder="https://example.com/" />
+            </label>
+            <label class="field">Origin（可空）
+              <input v-model="ruleOrigin" class="inp" placeholder="https://example.com" />
+            </label>
+            <label class="field">User-Agent（留空＝用默认 Chrome）
+              <input v-model="userAgent" class="inp" placeholder="某些站只认指定播放器 UA" />
+            </label>
+            <button type="button" class="btn btn-soft src-field-btn" @click="addRule">
+              <Plus class="size-4" />添加规则
+            </button>
           </div>
-          <div class="field !mb-0">
-            <label>Referer（留空＝用播放地址）</label>
-            <input v-model="referer" class="inp !w-auto min-w-[200px]" placeholder="https://example.com/" />
+          <div class="src-scroll" tabindex="0" role="region" aria-label="视频代理规则列表">
+            <table class="tbl src-tbl-rules">
+              <thead>
+                <tr>
+                  <th>域名</th>
+                  <th>Referer</th>
+                  <th>Origin</th>
+                  <th>User-Agent</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="r in rules" :key="r.id">
+                  <td><span class="src-name"><strong class="src-mono-strong">{{ r.domain }}</strong></span></td>
+                  <td><span class="src-mono src-ellipsis" :title="r.referer || ''">{{ r.referer || '播放地址' }}</span></td>
+                  <td><span class="src-mono src-ellipsis" :title="r.origin || ''">{{ r.origin || '—' }}</span></td>
+                  <td><span class="src-mono src-ellipsis" :title="r.user_agent || ''">{{ r.user_agent || '默认 Chrome' }}</span></td>
+                  <td>
+                    <button type="button" class="src-btn danger" @click="removeRule(r)">
+                      <Trash2 class="size-3.5" />删除
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="!rules.length">
+                  <td colspan="5" class="src-empty-cell">
+                    <div class="src-empty">没有规则时只靠签名保护，域名不限制</div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <div class="field !mb-0">
-            <label>Origin（可空）</label>
-            <input v-model="ruleOrigin" class="inp !w-auto min-w-[160px]" placeholder="https://example.com" />
-          </div>
-          <div class="field !mb-0">
-            <label>User-Agent（留空＝用默认 Chrome）</label>
-            <input v-model="userAgent" class="inp !w-auto min-w-[240px]" placeholder="某些站只认指定播放器 UA" />
-          </div>
-          <button class="btn btn-sm" @click="addRule"><Plus class="size-4" />添加规则</button>
+          <p class="src-hint">
+            播放地址由本站签名，签名无效的请求一律拒绝。规则按域名最长匹配生效：填了任意一条，代理就只放行名单内的域名；
+            Referer / Origin / User-Agent 留空则用默认值。
+          </p>
         </div>
-        <table class="tbl">
-          <thead>
-            <tr>
-              <th>域名</th>
-              <th>Referer</th>
-              <th>Origin</th>
-              <th>User-Agent</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in rules" :key="r.id">
-              <td><b class="font-bold">{{ r.domain }}</b></td>
-              <td class="max-w-[220px] truncate text-[13px] text-dim" :title="r.referer || ''">
-                {{ r.referer || '播放地址' }}
-              </td>
-              <td class="max-w-[180px] truncate text-[13px] text-dim" :title="r.origin || ''">
-                {{ r.origin || '—' }}
-              </td>
-              <td class="max-w-[220px] truncate text-[13px] text-dim" :title="r.user_agent || ''">
-                {{ r.user_agent || '默认 Chrome' }}
-              </td>
-              <td>
-                <button class="btn btn-ghost btn-sm text-err" @click="removeRule(r)">
-                  <Trash2 class="size-3.5" />删除
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!rules.length">
-              <td colspan="5" class="empty">没有规则时只靠签名保护，域名不限制</td>
-            </tr>
-          </tbody>
-        </table>
-        <p class="px-5 pb-5 pt-2 text-[12.5px] text-faint">
-          播放地址由本站签名，签名无效的请求一律拒绝。规则按域名最长匹配生效：填了任意一条，代理就只放行名单内的域名；
-          Referer / Origin / User-Agent 留空则用默认值。
-        </p>
-      </section>
+      </details>
     </template>
+
+    <div v-if="modalOpen" class="src-overlay" @click.self="closeModal">
+      <div class="src-modal" role="dialog" aria-modal="true" aria-labelledby="video-modal-title">
+        <div class="src-modal-head">
+          <div>
+            <h2 id="video-modal-title">添加视频源</h2>
+            <p>苹果 CMS 协议，填接口地址即可，不用写适配器。</p>
+          </div>
+          <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="adding || importing" @click="closeModal">
+            <X class="size-4" />
+          </button>
+        </div>
+        <div class="src-tabs" role="tablist" aria-label="添加方式">
+          <button type="button" role="tab" :aria-selected="modalTab === 'manual'" @click="modalTab = 'manual'">
+            手动添加
+          </button>
+          <button type="button" role="tab" :aria-selected="modalTab === 'sub'" @click="modalTab = 'sub'">
+            订阅导入
+          </button>
+        </div>
+        <form class="src-modal-form" @submit.prevent="submitAdd">
+          <div class="src-modal-body">
+            <div v-show="modalTab === 'manual'" class="src-tab-panel" role="tabpanel">
+              <div class="src-form-row">
+                <label class="field">名称
+                  <input v-model="name" class="inp" placeholder="采集站名称" maxlength="40" />
+                </label>
+                <label class="field">协议
+                  <select v-model="protocol" class="inp">
+                    <option value="json">JSON</option>
+                    <option value="xml">XML</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field">接口地址
+                <input v-model="apiUrl" class="inp" inputmode="url" placeholder="https://xxx/api.php/provide/vod/" spellcheck="false" />
+              </label>
+              <p class="src-modal-note">
+                搜索走 <code>?ac=list&amp;wd=关键词</code>，详情走 <code>?ac=videolist&amp;ids=ID</code>。播放地址取
+                <code>vod_play_url</code>，用 # 分集、$ 分集名和地址。
+              </p>
+            </div>
+            <div v-show="modalTab === 'sub'" class="src-tab-panel" role="tabpanel">
+              <label class="field">TVBox 配置订阅地址
+                <input
+                  v-model="subUrl"
+                  class="inp"
+                  inputmode="url"
+                  placeholder="TVBox 配置订阅地址，如 https://xxx?format=0&source=full"
+                  spellcheck="false"
+                />
+              </label>
+              <p class="src-modal-note">
+                会把订阅里 <code>api_site</code> 字段下的采集站全部加进来，地址重复的自动跳过。
+              </p>
+            </div>
+          </div>
+          <div class="src-modal-foot">
+            <button type="button" class="btn" :disabled="adding || importing" @click="closeModal">取消</button>
+            <button
+              type="submit"
+              class="btn src-primary"
+              :disabled="modalTab === 'manual' ? adding || importing : importing || !subUrl.trim()"
+            >
+              <Loader2 v-if="modalTab === 'manual' ? adding : importing" class="size-4 animate-spin" />
+              <Plus v-else-if="modalTab === 'manual'" class="size-4" />
+              <Download v-else class="size-4" />
+              {{ modalTab === 'manual' ? '添加采集站' : '导入采集站' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 </template>

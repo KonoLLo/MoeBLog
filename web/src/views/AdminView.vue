@@ -63,11 +63,10 @@ const MENU: MenuGroup[] = [
   {
     group: '内容源',
     items: [
-      { id: 'health', label: '源诊断', icon: Activity },
       { id: 'vsites', label: '视频源', icon: Film },
       { id: 'csrc', label: '漫画源', icon: Server },
       { id: 'bsrc', label: '小说源', icon: BookOpen },
-      { id: 'music', label: '音乐歌单', icon: Music },
+      { id: 'music', label: '音乐', icon: Music },
     ],
   },
   {
@@ -92,7 +91,6 @@ const PANELS: Record<string, any> = {
   posts: PostsPanel,
   write: WritePanel,
   cmt: CommentsPanel,
-  health: defineAsyncComponent(()=>import('@/components/admin/SourceHealthPanel.vue')),
   vsites: VideoSitesPanel,
   drive: DrivePanel,
   img: ImagesPanel,
@@ -121,7 +119,9 @@ const pwd = ref('')
 const logging = ref(false)
 const loginMsg = ref('')
 
+const SOURCE_TABS = ['vsites', 'csrc', 'bsrc', 'music']
 const panel = computed(() => PANELS[tab.value])
+const isSourceTab = computed(() => SOURCE_TABS.includes(tab.value))
 const currentLabel = computed(
   () => MENU.flatMap((g) => g.items).find((m) => m.id === tab.value)?.label ?? '',
 )
@@ -267,7 +267,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </div>
     </aside>
 
-    <div class="adm-work">
+    <div class="adm-work" :class="{ 'is-source': isSourceTab }">
       <header class="adm-top">
         <button class="adm-burger" aria-label="打开菜单" @click="drawer = true">
           <Menu class="size-5" />

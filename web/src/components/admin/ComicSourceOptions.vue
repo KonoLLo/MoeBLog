@@ -68,11 +68,11 @@ async function save(){
       <h2 class="h-sec">{{ name }} · 书源选项</h2>
       <p class="text-sm text-dim">{{ error || (busy?'处理中…':settings.length+filters.length?'以下选项对所有访客生效。请勿填写账号或密钥。':'该书源没有可配置选项。') }}</p>
       <label v-for="s in settings" :key="s.key" class="grid gap-1">{{ s.title }}
-        <select v-model="s.value" class="input min-w-0"><option v-for="(o,i) in s.options" :key="i" :value="o.value">{{ o.text }}</option></select>
+        <select v-model="s.value" class="inp min-w-0"><option v-for="(o,i) in s.options" :key="i" :value="o.value">{{ o.text }}</option></select>
       </label>
       <h3 v-if="filters.length">搜索选项</h3>
       <label v-for="(f,i) in filters" :key="i" class="grid gap-1">{{ f.label || '选项 '+(i+1) }}
-        <select v-model="f.value" class="input min-w-0" :style="f.type==='multi-select'?{height:'8rem'}:undefined" :multiple="f.type==='multi-select'">
+        <select v-model="f.value" class="inp min-w-0" :style="f.type==='multi-select'?{height:'8rem'}:undefined" :multiple="f.type==='multi-select'">
           <option v-if="f.type==='dropdown'" :value="null">默认</option>
           <option v-for="o in f.choices" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>

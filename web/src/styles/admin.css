@@ -126,32 +126,75 @@
     border-bottom: 0;
   }
 
-  /* 开关 */
+  /* 开关：柔和轨道 + 绿色开启态，保留其它后台与前台偏好面板复用 */
   .sw {
     position: relative;
+    display: inline-flex;
+    align-items: center;
     flex: none;
     width: 40px;
     height: 22px;
+    padding: 0;
+    border: 1px solid color-mix(in oklch, var(--color-border-strong) 80%, var(--color-border));
     border-radius: 999px;
-    background: var(--color-border-strong);
+    background: color-mix(in oklch, var(--color-surface-muted) 76%, var(--color-border-strong));
+    vertical-align: middle;
     cursor: pointer;
-    transition: background var(--dur-fast) var(--ease-out);
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
   }
   .sw i {
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
     background: var(--color-surface);
-    box-shadow: var(--sh-1);
-    transition: transform var(--dur-normal) var(--ease);
+    box-shadow:
+      0 1px 2px oklch(30% 0.03 var(--hue) / 0.18),
+      0 0 0 0.5px color-mix(in oklch, var(--color-border-strong) 65%, transparent);
+    transition:
+      transform var(--dur-normal) var(--ease),
+      background var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
+  }
+  .sw:hover:not(:disabled) {
+    border-color: color-mix(in oklch, var(--color-primary) 38%, var(--color-border-strong));
+  }
+  .sw:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+  .sw:focus-visible {
+    outline: none;
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 3px color-mix(in oklch, var(--color-primary) 24%, transparent);
+  }
+  .sw:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   .sw.on {
-    background: var(--color-primary);
+    border-color: color-mix(in oklch, var(--ok) 42%, var(--color-border));
+    background: var(--ok-soft);
+  }
+  .sw.on:hover:not(:disabled) {
+    border-color: color-mix(in oklch, var(--ok) 60%, var(--color-border));
   }
   .sw.on i {
     transform: translateX(18px);
+    background: var(--ok);
+    box-shadow: 0 1px 2px oklch(30% 0.05 155 / 0.24);
+  }
+  html[data-theme='dark'] .sw {
+    background: color-mix(in oklch, var(--color-surface-muted) 84%, var(--color-border-strong));
+  }
+  html[data-theme='dark'] .sw.on {
+    border-color: color-mix(in oklch, var(--ok) 46%, var(--color-border));
+    background: var(--ok-soft);
   }
 }

@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import DefaultSource from "./DefaultSource.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onMounted, ref } from 'vue'
-import { ChevronDown, ChevronUp, Download, Loader2, Plus, Settings2, Trash2, Upload } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ChevronDown, ChevronUp, Download, Loader2, Search, Settings2, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import { loginSource } from '@/lib/comicWorker'
-import SelectMenu from '@/components/SelectMenu.vue'
 import ComicSourceOptions from './ComicSourceOptions.vue'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
+
+type FilterKey = 'all' | 'enabled' | 'disabled'
 
 const IMAGE_MODES = [
   { value: 'direct', label: '图片直连' },
@@ -52,19 +53,27 @@ const fileName = ref('')
 
 const subUrl = ref('')
 const importing = ref(false)
+const adding = ref(false)
+const modalOpen = ref(false)
+const modalTab = ref<'js' | 'sub'>('js')
+
+const filter = ref<FilterKey>('all')
+const query = ref('')
 
 /** 从 Venera 的配置订阅批量导入书源 */
-async function importSub() {
+async function importSub(): Promise<boolean> {
   const url = subUrl.value.trim()
-  if (!url || importing.value) return
+  if (!url || importing.value) return false
   importing.value = true
   try {
     const r = await post<{ added: number; skipped: number; total: number }>(CAPI + '/sources/import', { url })
     toast(`订阅里有 ${r.total} 项，导入 ${r.added} 个，跳过 ${r.skipped} 个（已存在或拉不到）`, 'ok')
     subUrl.value = ''
     await load()
+    return true
   } catch (e) {
     toast(e instanceof Error ? e.message : '导入失败', 'err')
+    return false
   } finally {
     importing.value = false
   }
@@ -85,12 +94,66 @@ async function load() {
   }
 }
 
-const { selected, allSelected, toggleSel, toggleAll, clearSel, pruneSelected, move, batch } = useSourceOrder(
+const { selected, toggleSel, clearSel, pruneSelected, move, batch } = useSourceOrder(
   sources,
   CAPI + '/sources',
   '漫画源',
   load,
 )
+
+const counts = computed(() => {
+  const enabled = sources.value.filter((s) => s.enabled).length
+  return { all: sources.value.length, enabled, disabled: sources.value.length - enabled }
+})
+
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return sources.value.filter((s) => {
+    if (filter.value === 'enabled' && !s.enabled) return false
+    if (filter.value === 'disabled' && s.enabled) return false
+    if (!q) return true
+    const mode = s.image_mode === 'direct' ? '直连' : '代理'
+    return (
+      s.name.toLowerCase().includes(q) ||
+      s.source_key.toLowerCase().includes(q) ||
+      mode.includes(q)
+    )
+  })
+})
+
+const allVisibleSelected = computed(
+  () => filtered.value.length > 0 && filtered.value.every((s) => selected.value.has(s.id)),
+)
+
+function toggleAllVisible() {
+  const next = new Set(selected.value)
+  if (allVisibleSelected.value) {
+    for (const s of filtered.value) next.delete(s.id)
+  } else {
+    for (const s of filtered.value) next.add(s.id)
+  }
+  selected.value = next
+}
+
+watch(filtered, () => {
+  const visible = new Set(filtered.value.map((s) => s.id))
+  const next = new Set([...selected.value].filter((id) => visible.has(id)))
+  if (next.size !== selected.value.size) selected.value = next
+})
+
+function openImport() {
+  modalTab.value = 'js'
+  modalOpen.value = true
+}
+
+function closeModal() {
+  if (adding.value || importing.value) return
+  modalOpen.value = false
+}
+
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape' && modalOpen.value) closeModal()
+}
 
 async function readFile(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
@@ -100,8 +163,13 @@ async function readFile(e: Event) {
   if (!name.value) name.value = f.name.replace(/\.js$/i, '').slice(0, 40)
 }
 
-async function add() {
-  if (!script.value.trim()) return toast('先填脚本内容', 'err')
+async function add(): Promise<boolean> {
+  if (adding.value) return false
+  if (!script.value.trim()) {
+    toast('先填脚本内容', 'err')
+    return false
+  }
+  adding.value = true
   try {
     await post(CAPI + '/sources', {
       name: name.value,
@@ -115,9 +183,18 @@ async function add() {
     sourceKey.value = ''
     fileName.value = ''
     await load()
+    return true
   } catch (e) {
     toast(e instanceof Error ? e.message : '导入失败', 'err')
+    return false
+  } finally {
+    adding.value = false
   }
+}
+
+async function submitImport() {
+  const ok = modalTab.value === 'js' ? await add() : await importSub()
+  if (ok) modalOpen.value = false
 }
 
 async function toggle(s: ComicSourceRow) {
@@ -173,15 +250,29 @@ const configLogin = computed(() => {
     )
 })
 
-onMounted(load)
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', onKey)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div>
-    <div class="adm-head">
-      <div>
-        <h2>漫画源</h2>
-        <p>导入 Venera 的 .js 书源文件，脚本在浏览器里执行，服务器只做网络转发</p>
+  <div class="adm-src">
+    <div class="src-head">
+      <div class="src-head-copy">
+        <p class="src-eyebrow">Content Sources · 内容源</p>
+        <h1 class="src-title">漫画源</h1>
+        <p class="src-lead">Venera .js 书源，脚本在浏览器 Web Worker 沙箱里运行。管理书源、图片策略与默认源。</p>
+        <div class="src-stats" aria-label="漫画源统计">
+          <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
+          <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
+          <span class="src-stat"><i class="src-dot muted"></i><b>{{ counts.disabled }}</b> 个已停用</span>
+        </div>
+      </div>
+      <div class="src-head-actions">
+        <DefaultSource kind="comic" :items="sources" />
+        <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
       </div>
     </div>
 
@@ -191,140 +282,248 @@ onMounted(load)
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <template v-else>
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">导入书源</h3>
-
-        <div class="mb-3 flex flex-wrap items-center gap-3">
-          <label class="btn btn-sm cursor-pointer">
-            <Upload class="size-4" />选择 .js 文件
-            <input type="file" accept=".js,.txt" class="hidden" @change="readFile" />
-          </label>
-          <span class="text-[12.5px] text-faint">{{ fileName || '或直接把脚本内容粘贴到下面' }}</span>
-        </div>
-
-        <div class="field">
-          <label>脚本内容</label>
-          <textarea v-model="script" class="ta" placeholder="class MySource extends ComicSource { ... }"></textarea>
-        </div>
-
-        <div class="flex flex-wrap items-end gap-2">
-          <div class="field !mb-0">
-            <label>名称</label>
-            <input v-model="name" class="inp !w-auto min-w-[140px]" maxlength="40" />
+      <section class="card src-card" aria-labelledby="comic-list-title">
+        <div class="src-card-head">
+          <div class="src-card-title">
+            <h2 id="comic-list-title">书源列表</h2>
+            <span class="src-card-meta">{{ sources.length }} 个书源</span>
           </div>
-          <div class="field !mb-0">
-            <label>标识（可空）</label>
-            <input v-model="sourceKey" class="inp !w-auto min-w-[140px]" maxlength="40" />
-          </div>
-          <div class="field !mb-0">
-            <label>图片策略</label>
-            <SelectMenu v-model="imageMode" :options="IMAGE_MODES" />
-          </div>
-          <button class="btn" @click="add"><Plus class="size-4" />导入</button>
         </div>
-
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          导入时会预检脚本里用到的接口。不支持的（XPath、JS 规则、登录、收藏）会在运行时提示。
-        </p>
-      </section>
-
-      <section class="card mb-4 p-5">
-        <h3 class="h-sec mb-4">从订阅导入</h3>
-        <div class="flex flex-wrap gap-2">
-          <input
-            v-model="subUrl"
-            class="inp min-w-[240px] flex-1"
-            placeholder="Venera 配置订阅地址，如 https://cdn.jsdelivr.net/gh/xxx/config@main/index.json"
-          />
-          <button class="btn" :disabled="importing || !subUrl.trim()" @click="importSub">
-            <Loader2 v-if="importing" class="size-4 animate-spin" />
-            <Download v-else class="size-4" />
-            导入
-          </button>
-        </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          会把订阅里所有 <code>.js</code> 脚本拉下来导入，标识重复的跳过。一次最多 20 个，剩下的再点一次导入。
-        </p>
-      </section>
-
-      <section class="card overflow-x-auto">
-        <div class="flex flex-wrap items-center justify-between gap-2 px-5 pt-5">
-          <h3 class="h-sec">书源列表</h3>
-          <div v-if="selected.size" class="flex flex-wrap items-center gap-1.5">
-            <span class="text-[12.5px] text-faint">已选 {{ selected.size }} 个</span>
-            <button class="btn btn-ghost btn-sm" @click="batch('enable')">启用</button>
-            <button class="btn btn-ghost btn-sm" @click="batch('disable')">停用</button>
-            <button class="btn btn-ghost btn-sm text-err" @click="batch('delete')">
-              <Trash2 class="size-3.5" />删除
-            </button>
-            <button class="btn btn-ghost btn-sm" @click="clearSel">取消选择</button>
+        <div class="src-toolbar">
+          <div class="src-toolbar-left">
+            <div class="src-seg" role="group" aria-label="按启用状态筛选">
+              <button type="button" :aria-pressed="filter === 'all'" @click="filter = 'all'">
+                全部<span class="n">{{ counts.all }}</span>
+              </button>
+              <button type="button" :aria-pressed="filter === 'enabled'" @click="filter = 'enabled'">
+                已启用<span class="n">{{ counts.enabled }}</span>
+              </button>
+              <button type="button" :aria-pressed="filter === 'disabled'" @click="filter = 'disabled'">
+                已停用<span class="n">{{ counts.disabled }}</span>
+              </button>
+            </div>
+            <label class="src-search">
+              <Search aria-hidden="true" />
+              <input
+                v-model="query"
+                class="inp"
+                type="search"
+                placeholder="搜索名称或标识"
+                aria-label="搜索漫画书源"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
           </div>
-          <span v-else class="text-[12.5px] text-faint">{{ sources.length }} 个</span>
         </div>
-        <DefaultSource kind="comic" :items="sources"/>
-        <table class="tbl mt-3">
-          <thead>
-            <tr>
-              <th class="w-12">
-                <input type="checkbox" class="adm-cb" :checked="allSelected" @change="toggleAll" />
-              </th>
-              <th>名称</th>
-              <th class="hidden md:table-cell">大小</th>
-              <th>图片策略</th>
-              <th>启用</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(s, i) in sources" :key="s.id">
-              <td>
-                <input type="checkbox" class="adm-cb" :checked="selected.has(s.id)" @change="toggleSel(s.id)" />
-              </td>
-              <td>
-                <b class="font-bold">{{ s.name }}</b>
-                <div class="text-[12px] text-faint">{{ s.source_key }}</div>
-              </td>
-              <td class="hidden text-[13px] text-dim md:table-cell">{{ (s.script_size / 1024).toFixed(1) }} KB</td>
-              <td>
-                <span class="chip" :class="s.image_mode === 'direct' ? 'text-ok' : 'text-warn'">
-                  {{ s.image_mode === 'direct' ? '直连' : '代理' }}
-                </span>
-              </td>
-              <td><button class="sw" :class="{ on: s.enabled }" @click="toggle(s)"><i></i></button></td>
-              <td>
-                <div class="flex flex-wrap items-center gap-1">
-                  <button class="btn btn-ghost btn-sm" :disabled="i === 0" title="上移" @click="move(s, -1)">
-                    <ChevronUp class="size-3.5" />
-                  </button>
+        <div v-if="selected.size" class="src-bulk" aria-live="polite">
+          <span>已选 <b>{{ selected.size }}</b> 个</span>
+          <button type="button" class="src-btn" @click="batch('enable')">启用</button>
+          <button type="button" class="src-btn" @click="batch('disable')">停用</button>
+          <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
+          <span class="src-spacer"></span>
+          <button type="button" class="src-btn" @click="clearSel">取消选择</button>
+        </div>
+        <div class="src-scroll" tabindex="0" role="region" aria-label="漫画书源列表">
+          <table class="tbl src-tbl-comic">
+            <thead>
+              <tr>
+                <th class="src-check-col">
+                  <input
+                    type="checkbox"
+                    class="src-check"
+                    :checked="allVisibleSelected"
+                    :disabled="!filtered.length"
+                    aria-label="全选当前漫画书源"
+                    @change="toggleAllVisible"
+                  />
+                </th>
+                <th>名称</th>
+                <th>大小</th>
+                <th>图片策略</th>
+                <th>启用</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="s in filtered" :key="s.id">
+                <td class="src-check-col">
+                  <input
+                    type="checkbox"
+                    class="src-check"
+                    :checked="selected.has(s.id)"
+                    :aria-label="'选择 ' + s.name"
+                    @change="toggleSel(s.id)"
+                  />
+                </td>
+                <td>
+                  <span class="src-name">
+                    <strong>{{ s.name }}</strong>
+                    <span class="src-sub src-mono">{{ s.source_key }}</span>
+                  </span>
+                </td>
+                <td><span class="src-muted src-num">{{ (s.script_size / 1024).toFixed(1) }} KB</span></td>
+                <td>
+                  <span class="src-pill" :class="s.image_mode === 'direct' ? 'ok' : 'warn'">
+                    {{ s.image_mode === 'direct' ? '直连' : '代理' }}
+                  </span>
+                </td>
+                <td>
                   <button
-                    class="btn btn-ghost btn-sm"
-                    :disabled="i === sources.length - 1"
-                    title="下移"
-                    @click="move(s, 1)"
-                  >
-                    <ChevronDown class="size-3.5" />
-                  </button>
-                  <button class="btn btn-ghost btn-sm" @click="optionsTarget = s">书源选项</button>
-                  <button class="btn btn-ghost btn-sm" @click="openConfig(s)">
-                    <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
-                    <Settings2 v-else class="size-3.5" />配置
-                  </button>
-                  <button class="btn btn-ghost btn-sm text-err" @click="remove(s.id)">
-                    <Trash2 class="size-3.5" />删除
-                  </button>
-                </div>
-              </td>
-            </tr>
-            <tr v-if="!sources.length">
-              <td colspan="6" class="empty">还没有书源</td>
-            </tr>
-          </tbody>
-        </table>
-        <p class="px-5 pb-5 pt-2 text-[12px] text-faint">
+                    type="button"
+                    class="sw"
+                    :class="{ on: s.enabled }"
+                    role="switch"
+                    :aria-checked="!!s.enabled"
+                    :aria-label="'启用 ' + s.name"
+                    @click="toggle(s)"
+                  ><i></i></button>
+                </td>
+                <td>
+                  <div class="src-row-actions">
+                    <button
+                      type="button"
+                      class="src-btn icon-only"
+                      :disabled="sources.indexOf(s) === 0"
+                      title="上移"
+                      :aria-label="'上移 ' + s.name"
+                      @click="move(s, -1)"
+                    >
+                      <ChevronUp class="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      class="src-btn icon-only"
+                      :disabled="sources.indexOf(s) === sources.length - 1"
+                      title="下移"
+                      :aria-label="'下移 ' + s.name"
+                      @click="move(s, 1)"
+                    >
+                      <ChevronDown class="size-3.5" />
+                    </button>
+                    <button type="button" class="src-btn accent" @click="optionsTarget = s">书源选项</button>
+                    <button type="button" class="src-btn accent" @click="openConfig(s)">
+                      <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
+                      <Settings2 v-else class="size-3.5" />配置
+                    </button>
+                    <button type="button" class="src-btn danger" @click="remove(s.id)">
+                      <Trash2 class="size-3.5" />删除
+                    </button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="!filtered.length">
+                <td colspan="6" class="src-empty-cell">
+                  <div class="src-empty">{{ sources.length ? '没有匹配的书源' : '还没有书源' }}</div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="src-note">
           书源脚本在浏览器的 Web Worker 里跑，拿不到 DOM。某个书源失效不影响其他书源。
         </p>
       </section>
+
+      <details class="card src-card src-fold">
+        <summary>
+          <span class="src-fold-title">
+            <Upload class="size-4" aria-hidden="true" />导入说明
+          </span>
+          <span class="src-fold-right">
+            <span class="src-card-meta">JS 书源 / Venera 订阅</span>
+            <ChevronDown class="size-4 src-fold-chev" aria-hidden="true" />
+          </span>
+        </summary>
+        <div class="src-fold-body">
+          <p class="src-hint">
+            从订阅导入会把订阅里所有 <code>.js</code> 脚本拉下来导入，标识重复的跳过。一次最多 20 个，剩下的再点一次导入。
+            导入时会预检脚本里用到的接口。不支持的（XPath、JS 规则、登录、收藏）会在运行时提示。
+          </p>
+        </div>
+      </details>
     </template>
+
+    <div v-if="modalOpen" class="src-overlay" @click.self="closeModal">
+      <div class="src-modal" role="dialog" aria-modal="true" aria-labelledby="comic-modal-title">
+        <div class="src-modal-head">
+          <div>
+            <h2 id="comic-modal-title">导入漫画源</h2>
+            <p>导入 Venera .js 书源，或从配置订阅批量拉取。</p>
+          </div>
+          <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="adding || importing" @click="closeModal">
+            <X class="size-4" />
+          </button>
+        </div>
+        <div class="src-tabs" role="tablist" aria-label="导入方式">
+          <button type="button" role="tab" :aria-selected="modalTab === 'js'" @click="modalTab = 'js'">
+            JS 书源
+          </button>
+          <button type="button" role="tab" :aria-selected="modalTab === 'sub'" @click="modalTab = 'sub'">
+            订阅导入
+          </button>
+        </div>
+        <form class="src-modal-form" @submit.prevent="submitImport">
+          <div class="src-modal-body">
+            <div v-show="modalTab === 'js'" class="src-tab-panel" role="tabpanel">
+              <div class="src-dropzone">
+                <label class="btn btn-soft">
+                  选择 .js 文件
+                  <input type="file" accept=".js,.txt" class="hidden" @change="readFile" />
+                </label>
+                <span>{{ fileName || '或直接把脚本内容粘贴到下面' }}</span>
+              </div>
+              <label class="field">脚本内容
+                <textarea v-model="script" class="ta" placeholder="class MySource extends ComicSource { ... }"></textarea>
+              </label>
+              <div class="src-form-row three">
+                <label class="field">名称
+                  <input v-model="name" class="inp" placeholder="不超过 40 字" maxlength="40" />
+                </label>
+                <label class="field">标识（可空）
+                  <input v-model="sourceKey" class="inp" placeholder="英文 / 数字 / 下划线" maxlength="40" spellcheck="false" />
+                </label>
+                <label class="field">图片策略
+                  <select v-model="imageMode" class="inp">
+                    <option v-for="m in IMAGE_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
+                  </select>
+                </label>
+              </div>
+              <p class="src-modal-note">
+                导入时会预检脚本里用到的接口。不支持的（XPath、JS 规则、登录、收藏）会在运行时提示。
+              </p>
+            </div>
+            <div v-show="modalTab === 'sub'" class="src-tab-panel" role="tabpanel">
+              <label class="field">Venera 配置订阅地址
+                <input
+                  v-model="subUrl"
+                  class="inp"
+                  inputmode="url"
+                  placeholder="Venera 配置订阅地址，如 https://cdn.jsdelivr.net/gh/xxx/config@main/index.json"
+                  spellcheck="false"
+                />
+              </label>
+              <p class="src-modal-note">
+                会把订阅里所有 <code>.js</code> 脚本拉下来导入，标识重复的跳过。一次最多 20 个，剩下的再点一次导入。
+              </p>
+            </div>
+          </div>
+          <div class="src-modal-foot">
+            <button type="button" class="btn" :disabled="adding || importing" @click="closeModal">取消</button>
+            <button
+              type="submit"
+              class="btn src-primary"
+              :disabled="modalTab === 'js' ? adding || importing : importing || adding || !subUrl.trim()"
+            >
+              <Loader2 v-if="modalTab === 'js' ? adding : importing" class="size-4 animate-spin" />
+              <Upload v-else-if="modalTab === 'js'" class="size-4" />
+              <Download v-else class="size-4" />
+              {{ modalTab === 'js' ? '导入书源' : '导入订阅' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <ComicSourceOptions v-if="optionsTarget" :id="optionsTarget.id" :name="optionsTarget.name" @close="optionsTarget = undefined" />
     <SourceConfigModal

@@ -135,15 +135,15 @@ onBeforeUnmount(() => {
             <div class="space-y-1">
               <label class="sw-row">
                 <span>卡片边框和阴影</span>
-                <button type="button" role="switch" class="sw" :class="{ on: prefs.border }" @click="prefs.border = !prefs.border"><i></i></button>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.border }" :aria-checked="prefs.border" aria-label="卡片边框和阴影" @click="prefs.border = !prefs.border"><i></i></button>
               </label>
               <label class="sw-row">
                 <span>卡片跟随主题色</span>
-                <button type="button" role="switch" class="sw" :class="{ on: prefs.tint }" @click="prefs.tint = !prefs.tint"><i></i></button>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.tint }" :aria-checked="prefs.tint" aria-label="卡片跟随主题色" @click="prefs.tint = !prefs.tint"><i></i></button>
               </label>
               <label class="sw-row">
                 <span>高级材质</span>
-                <button type="button" role="switch" class="sw" :class="{ on: prefs.glass }" @click="prefs.glass = !prefs.glass"><i></i></button>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.glass }" :aria-checked="prefs.glass" aria-label="高级材质" @click="prefs.glass = !prefs.glass"><i></i></button>
               </label>
             </div>
           </div>
@@ -183,11 +183,11 @@ onBeforeUnmount(() => {
             <div class="space-y-1">
               <label class="sw-row">
                 <span>波浪</span>
-                <button type="button" role="switch" class="sw" :class="{ on: prefs.wave }" @click="prefs.wave = !prefs.wave"><i></i></button>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.wave }" :aria-checked="prefs.wave" aria-label="波浪" @click="prefs.wave = !prefs.wave"><i></i></button>
               </label>
               <label class="sw-row">
                 <span>头图轮播</span>
-                <button type="button" role="switch" class="sw" :class="{ on: prefs.carousel }" @click="prefs.carousel = !prefs.carousel"><i></i></button>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.carousel }" :aria-checked="prefs.carousel" aria-label="头图轮播" @click="prefs.carousel = !prefs.carousel"><i></i></button>
               </label>
             </div>
           </div>
@@ -200,11 +200,11 @@ onBeforeUnmount(() => {
             <div class="space-y-1">
               <label class="sw-row">
                 <span>樱花特效</span>
-                <button type="button" role="switch" class="sw" :class="{ on: prefs.petals }" @click="prefs.petals = !prefs.petals"><i></i></button>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.petals }" :aria-checked="prefs.petals" aria-label="樱花特效" @click="prefs.petals = !prefs.petals"><i></i></button>
               </label>
               <label class="sw-row">
                 <span>头图天空装饰</span>
-                <button type="button" role="switch" class="sw" :class="{ on: prefs.decor }" @click="prefs.decor = !prefs.decor"><i></i></button>
+                <button type="button" role="switch" class="sw" :class="{ on: prefs.decor }" :aria-checked="prefs.decor" aria-label="头图天空装饰" @click="prefs.decor = !prefs.decor"><i></i></button>
               </label>
             </div>
           </div>
