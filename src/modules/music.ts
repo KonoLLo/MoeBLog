@@ -1124,6 +1124,35 @@ music.get('/kwting/album/:id', async (c) => {
   }
 })
 
+music.get('/kwting/probe/:id/:pn', async (c) => {
+  const albumId = c.req.param('id')
+  const pn = Number(c.req.param('pn'))
+  if (!/^\d{1,15}$/.test(albumId) || !Number.isInteger(pn) || pn < 0 || pn > 50)
+    return c.json({ error: 'bad' }, 400)
+  const started = Date.now()
+  try {
+    const data = await kwtingPage(albumId, pn)
+    const rows = Array.isArray(data.musiclist) ? (data.musiclist as unknown[]) : []
+    const tracks = rows
+      .map((row) => (isObject(row) ? Number(row.track) : 0))
+      .filter((n) => Number.isFinite(n) && n > 0)
+    const first = rows[0]
+    const last = rows[rows.length - 1]
+    return c.json({
+      pn,
+      ms: Date.now() - started,
+      rows: rows.length,
+      min: tracks.length ? Math.min(...tracks) : 0,
+      max: tracks.length ? Math.max(...tracks) : 0,
+      songnum: data.songnum,
+      first: isObject(first) ? String(first.name).slice(0, 50) : '',
+      last: isObject(last) ? String(last.name).slice(0, 50) : '',
+    })
+  } catch (error) {
+    return c.json({ pn, error: String(error), ms: Date.now() - started }, 500)
+  }
+})
+
 // Always serve third-party script as inert data; the client checks the pinned digest before use.
 music.get('/plugin/:id', async (c) => {
   const id = c.req.param('id')
