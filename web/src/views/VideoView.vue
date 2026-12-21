@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {loadSiteConfig} from "@/lib/siteConfig"
 import { confirmDialog } from '@/lib/confirm'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
@@ -267,7 +268,11 @@ function loadSites() {
 async function fetchSites(signal: AbortSignal) {
   try {
     const r = await api<{ sites: { id: number; name: string }[] }>('/api/video/sites', { signal })
-    if (!signal?.aborted) siteList.value = r.sites || []
+    const cfg=await loadSiteConfig().catch(()=>null)
+    if (!signal?.aborted) {
+      siteList.value=r.sites||[]
+      browseSite.value=(siteList.value.find(x=>String(x.id)===cfg?.video_default)??siteList.value[0])?.id??'all'
+    }
   } catch {
     if (!signal?.aborted) siteList.value = []
   }
@@ -345,7 +350,7 @@ async function search() {
   try {
     if (!siteList.value.length) await loadSites()
     if (seq !== searchSeq || signal.aborted) return
-    const ids = siteList.value.map((s) => s.id)
+    const ids = siteList.value.filter(s=>browseSite.value==='all'||s.id===browseSite.value).map(s=>s.id)
     if (!ids.length) {
       err.value = '还没有启用任何采集站，去后台「视频源」里加几个'
       return
@@ -703,7 +708,7 @@ async function openAnime(it: AnimeItem) {
   try {
     if (!siteList.value.length) await loadSites()
     if (signal?.aborted) return
-    const found = await aggregateSearch(it.title, siteList.value.map((s) => s.id), undefined, signal)
+    const found = await aggregateSearch(it.title, siteList.value.filter(s=>browseSite.value==='all'||s.id===browseSite.value).map(s=>s.id), undefined, signal)
     if (signal?.aborted) return
     const want = searchKey(it.title)
     const hit = found.find(x => searchKey(x.name) === want)
@@ -792,7 +797,7 @@ onBeforeUnmount(() => {
 
       <template #meta>
         <div class="v-discover">
-          <button class="btn btn-soft btn-sm" type="button" @click="pickBrowseSite('all')">
+          <button class="btn btn-soft btn-sm" type="button" :disabled="!siteList.length" @click="pickBrowseSite(browseSite)">
             <Compass class="size-4" />浏览全部视频
           </button>
           <span>不知道看什么？按采集站翻最新上架，不用搜片名。</span>

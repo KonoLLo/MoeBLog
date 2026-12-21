@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {loadSiteConfig} from "@/lib/siteConfig"
 import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
 const sectionPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
 const searchPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
@@ -141,6 +142,8 @@ const showSources = ref(false)
 
 const tocQuery = ref('')
 const tocDesc = ref(false)
+try { tocDesc.value=localStorage.getItem('book.toc.desc')==='1' } catch {}
+watch(tocDesc,v=>{try{localStorage.setItem('book.toc.desc',v?'1':'0')}catch{}})
 const tocPage = ref(1)
 const tocStart = ref<HTMLElement>()
 const tocPageSize = 120
@@ -513,6 +516,11 @@ function loadSourceList(signal?: AbortSignal) {
         } catch {
           /* 规则损坏就当空规则 */
         }
+        // The site's /top/lastupdate page returns the same data as allvisit.
+        if(s.source_url==='https://www.sudugu.cc'&&typeof rule.exploreUrl==='string')
+          rule.exploreUrl=rule.exploreUrl.replace('/top/lastupdate/{{page}}.html','/')
+        if(s.source_url==='https://m.shencou.com'&&typeof rule.exploreUrl==='string')
+          rule.exploreUrl=rule.exploreUrl.replaceAll('http://m.shencou.com/','https://m.shencou.com/')
         return {
           ...rule,
           bookSourceName: (rule.bookSourceName as string) || s.name,
@@ -631,6 +639,7 @@ async function loadSections(fresh=false, candidates = catSources.value) {
   sections.value=[]
   loadingSections.value=true
   const chosen=candidates.slice()
+  const blocked=new Map<BookSource,string>()
   try {
     let preferred=''
     try { preferred=localStorage.getItem('moe.explore.last')||'' } catch {}
@@ -662,7 +671,12 @@ async function loadSections(fresh=false, candidates = catSources.value) {
           fallback.push({src,cat,cats})
       }
       const tryRows=(pool:typeof choices)=>firstValid(pool,signal,async ({src,cat,cats},active)=>{
+        if(blocked.has(src))throw Error(blocked.get(src))
         const list=await measure('小说',src.sourceId??0,'发现',()=>exploreCategory(src,cat.url,1,{signal:active,fresh}),items=>items.length>0)
+          .catch(e=>{
+            if(e instanceof Error&&/浏览器验证|需要登录|返回 403/.test(e.message))blocked.set(src,e.message)
+            throw e
+          })
         const items=list.filter(b=>b.name && b.url).slice(0,ROW_SIZE)
         return {src,cat,cats,items}
       },x=>x.items.length>0&&!seen.has(listSignature(x.items)))
@@ -681,7 +695,7 @@ async function loadSections(fresh=false, candidates = catSources.value) {
         items:items.map(b=>({...b,srcIndex:idx}))})
       sections.value=rows.slice()
     }
-    if(!rows.length) sectionsErr.value='当前书源没有返回有效分区，可切换书源或使用搜索'
+    if(!rows.length) sectionsErr.value=(chosen.length===1&&blocked.get(chosen[0].src))||'当前书源没有返回有效分区，可切换书源或使用搜索'
   } finally {
     if(seq===sectionsSeq && !signal.aborted) loadingSections.value=false
   }
@@ -759,9 +773,11 @@ async function boot() {
   err.value = ''
   const signal = bootScope.next()
   try {
-    const list = await loadSourceList(signal)
+    const [list,cfg] = await Promise.all([loadSourceList(signal),loadSiteConfig().catch(()=>null)])
     if (signal.aborted) return
     sources.value = list
+    const index=list.length?Math.max(0,list.findIndex(s=>String(s.sourceId)===cfg?.book_default)):-1
+    if(srcIndex.value!==index){skipPick=true;srcIndex.value=index}
     void pickCatSource()
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
@@ -1201,6 +1217,8 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
     const [bi] = await Promise.all([infoTask, tocTask.then((list) => {
       if (seq !== detailSeq || signal.aborted) return
       chapters.value = list
+      const at=recentChapter.value?shownChapters.value.indexOf(recentChapter.value):-1
+      tocPage.value=at<0?1:Math.floor(at/tocPageSize)+1
       if (!list.length) err.value = '书源未返回可用章节，请重试或切换书源。'
     })])
     if (seq !== detailSeq || signal.aborted) return
@@ -1762,6 +1780,7 @@ onMounted(() => {
     </div>
     <div v-else-if="err" class="card empty" role="alert">
       <p>{{ err }}</p>
+      <a v-if="curChapter && /^https?:\/\//i.test(curChapter.url)" :href="curChapter.url" target="_blank" rel="noopener noreferrer" class="btn btn-soft mt-3">原站阅读</a>
       <button v-if="curChapter" class="btn mt-3" @click="read(curChapter, true, true)">重试本章</button>
     </div>
 

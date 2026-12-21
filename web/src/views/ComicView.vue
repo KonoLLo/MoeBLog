@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {loadSiteConfig} from "@/lib/siteConfig"
 import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
 const sectionPool=mediaPages<Comic & {sourceKey:string}>(x=>JSON.stringify([x.sourceKey,x.id]))
 const searchPool=mediaPages<Comic & {sourceKey:string}>(x=>JSON.stringify([x.sourceKey,x.id]))
@@ -90,6 +91,37 @@ const results = ref<(Comic & { sourceKey: string })[]>([])
 
 const detail = ref<Comic | null>(null)
 const episodes = ref<Chapter[]>([])
+// Only reverse clearly descending feeds. Preserve specials, grouped volumes and stable source IDs.
+function readingOrder(list:Chapter[]){
+  if(list.some(x=>x.group))return list
+  const nums=list.map(x=>Number(x.title?.normalize('NFKC').match(/(?:第\s*)?(\d+(?:\.\d+)?)\s*[話话章回集]/)?.[1])).filter(Number.isFinite)
+  if(nums.length>=2&&nums[0]>nums[nums.length-1]&&nums.every((n,i)=>!i||n<=nums[i-1]))return list.slice().reverse()
+  return list
+}
+const chapterPage = ref(1)
+const descending = ref(false)
+try { descending.value = localStorage.getItem('comic.chapter.desc') === '1' } catch {}
+const chapterPages = computed(()=>Math.ceil(episodes.value.length/PAGE_SIZE))
+const chapterSlice = computed(()=>{
+  const start=(chapterPage.value-1)*PAGE_SIZE
+  const end=episodes.value.length-start
+  return descending.value ? episodes.value.slice(Math.max(0,end-PAGE_SIZE),end).reverse()
+    : episodes.value.slice(start,start+PAGE_SIZE)
+})
+function changeChapterPage(page:number){
+  if(page<1||page>chapterPages.value)return
+  chapterPage.value=page
+  void nextTick(()=>document.querySelector('.chapter-heading')?.scrollIntoView({block:'start'}))
+}
+function setChapterOrder(reverse:boolean){
+  descending.value=reverse
+  chapterPage.value=1
+  try { localStorage.setItem('comic.chapter.desc',reverse?'1':'0') } catch {}
+}
+function locateEpisode(ep?:Chapter|null){
+  const i=ep?episodes.value.indexOf(ep):-1
+  chapterPage.value=i<0?1:1+Math.floor((descending.value?episodes.value.length-i-1:i)/PAGE_SIZE)
+}
 const curComic = ref<{ sourceKey: string; comicId: string } | null>(null)
 
 const images = ref<string[]>([])
@@ -280,7 +312,7 @@ async function fetchRow(jobs: RowJob[], page: number, signal: AbortSignal, fresh
         j.src.key, ...(j.cat ? categoryRequest(j.cat, page) : ['__loadExplore', [j.index, page]] as [string,unknown[]]),
         undefined,active,{fresh})))
     } catch(e) {
-      if(!isAbortError(e))lastError='部分分区不可用'
+      if(!isAbortError(e))lastError=String(e).includes('浏览器验证')?'源站要求浏览器验证，请切换漫画源':'部分分区不可用'
       throw e
     }
   },(value,j)=>{
@@ -332,7 +364,10 @@ async function loadHome(catsReady?: Promise<void>, fresh = false) {
         for(const {src,choice} of attempts){
           if(!choice)continue
           const jobs=[{src,index:-1,cat:choice.value}]
-          const result=await fetchRow(jobs,1,signal,fresh).catch(()=>null)
+          const result=await fetchRow(jobs,1,signal,fresh).catch(e=>{
+            if(String(e).includes('浏览器验证')&&candidates.length===1)throw e
+            return null
+          })
           if(seq!==homeSeq||signal.aborted)return
           if(!result?.items.length)continue
           const signature=src.key+JSON.stringify(result.items.map(x=>x.id))
@@ -730,6 +765,9 @@ async function boot() {
         searchDefaults.set(source.key,rows.find(row=>row.id===id)?.preferences?.search??[])
       }
     }
+    const cfg=await loadSiteConfig().catch(()=>null)
+    if(signal.aborted)return
+    srcKey.value=(sources.value.find(s=>String(sourceIds.get(s.key))===cfg?.comic_default)??sources.value[0])?.key??''
     if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
     /**
      * 封面管线要逐个源问，问不出来的按直连处理。
@@ -842,7 +880,7 @@ function relatedComics(list: Comic[] | undefined, current: string) {
 interface TagResults {target: CategoryItem; list:Comic[]; page:number; max:number; more:boolean}
 const tagPool=mediaPages<Comic>(x=>String(x.id))
 const tagResults = ref<TagResults | null>(null)
-const related = computed(() => tagResults.value?.list ?? relatedComics(detail.value?.recommend, curComic.value?.comicId ?? ''))
+const related = computed(() => tagResults.value?.list ?? relatedComics(detail.value?.recommend, curComic.value?.comicId ?? '').slice(0,6))
 const relatedPanel = ref<HTMLElement | null>(null)
 const tagScope = new RequestScope()
 const tagBusy = ref(false)
@@ -883,7 +921,7 @@ async function findTag(namespace:string, tag:string, page=1) {
 }
 
 function detailPosition() {
-  return {top:window.scrollY, chapters:document.querySelector('.c-eps')?.scrollTop ?? 0}
+  return {top:window.scrollY, page:chapterPage.value, chapters:document.querySelector('.c-eps')?.scrollTop ?? 0}
 }
 function restorePosition(position: ReturnType<typeof detailPosition>) {
   const target = stage.value
@@ -894,8 +932,8 @@ function restorePosition(position: ReturnType<typeof detailPosition>) {
     window.scrollTo({top:position.top,behavior:'instant'})
   })
 }
-let beforeDetail = {top:0, chapters:0}
-let beforeReader = {top:0, chapters:0}
+let beforeDetail = {top:0, page:1, chapters:0}
+let beforeReader = {top:0, page:1, chapters:0}
 const historyStack: {ctx:ReaderContext; info:Comic; chapters:Chapter[]; tags:TagResults|null; position:ReturnType<typeof detailPosition>}[] = []
 
 let openToken = 0
@@ -937,7 +975,8 @@ async function openComic(sourceKey: string, comicId: string, retry = false) {
     )
       return
     detail.value = d
-    episodes.value = eps?.episodes ?? []
+    episodes.value = readingOrder(eps?.episodes ?? [])
+    locateEpisode(recentEp.value)
   } catch (e) {
     if (isAbortError(e) || signal.aborted || token !== openToken) return
     err.value = e instanceof Error ? e.message : '加载详情失败'
@@ -1084,6 +1123,7 @@ function backHome() {
     curComic.value = previous.ctx
     detail.value = previous.info
     episodes.value = previous.chapters
+    chapterPage.value=previous.position.page||1
     tagResults.value = previous.tags
     err.value = ''
     restorePosition(previous.position)
@@ -1144,6 +1184,7 @@ function backDetail() {
   readerSeq += 1
   loadingEp.value = false
   stage.value = 'detail'
+  locateEpisode(curEp.value)
   restorePosition(beforeReader)
   images.value = []
   setOpen.value = false
@@ -1440,7 +1481,7 @@ async function reloadHome(fresh = false) {
 }
 
 watch(srcKey, () => {
-  void reloadHome()
+  if(!booting.value)void reloadHome()
 })
 
 onMounted(async () => {
@@ -1714,20 +1755,24 @@ onMounted(async () => {
     <div v-else class="skel h-56"></div>
 
     <section v-if="detail" class="card c-chapters">
-      <div class="c-block-head">
+      <div class="c-block-head chapter-heading flex-wrap scroll-mt-24">
         <h2 class="h-sec">章节目录</h2>
         <span class="text-[12.5px] text-faint">{{ episodes.length }} 话</span>
+        <div v-if="episodes.length>1" class="flex gap-1 ml-auto">
+          <button v-for="(label,i) in ['正序','倒序']" :key="label" class="btn btn-sm"
+            :class="descending===!!i?'btn-soft':'btn-ghost'" :aria-pressed="descending===!!i" @click="setChapterOrder(!!i)">{{label}}</button>
+        </div>
       </div>
-      <div v-if="episodes.length" v-oscroll class="c-eps">
+      <div v-if="episodes.length" class="c-eps">
         <button
-          v-for="(e, i) in episodes"
-          :key="i"
+          v-for="e in chapterSlice"
+          :key="episodes.indexOf(e)"
           class="c-ep"
           :class="{ on: recentEp === e }"
           :title="e.title"
           @click="openReader(e)"
         >
-          {{curComic&&shelf.positions.value[episodeKey(curComic,e)]!=null?"✓ ":""}}{{ e.group ? e.group + ' · ' : '' }}{{ e.title || `第 ${i + 1} 话` }}
+          {{curComic&&shelf.positions.value[episodeKey(curComic,e)]!=null?"✓ ":""}}{{ e.group ? e.group + ' · ' : '' }}{{ e.title || `第 ${episodes.indexOf(e) + 1} 话` }}
         </button>
       </div>
       <div v-else class="empty !py-8">
@@ -1741,6 +1786,7 @@ onMounted(async () => {
           直接阅读
         </button>
       </div>
+      <PageNav :page="chapterPage" :pages="chapterPages" @change="changeChapterPage"/>
     </section>
 
     <section v-if="detail && curComic && (tagResults || related.length)" ref="relatedPanel"
@@ -1974,8 +2020,7 @@ onMounted(async () => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  max-height: 420px;
-  overflow-y: auto;
+
 }
 @media (min-width: 640px) {
   .c-eps {
@@ -1984,7 +2029,7 @@ onMounted(async () => {
 }
 @media (min-width: 1024px) {
   .c-eps {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 .c-ep {

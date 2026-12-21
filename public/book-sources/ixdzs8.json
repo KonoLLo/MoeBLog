@@ -1,0 +1,38 @@
+{
+  "bookSourceName": "爱下电子书",
+  "bookSourceUrl": "https://ixdzs8.com",
+  "bookSourceType": 0,
+  "enabled": true,
+  "exploreUrl": "[{\"title\": \"热门总榜\", \"url\": \"/hot/?page={{page}}\"}, {\"title\": \"最近更新\", \"url\": \"/new/?page={{page}}\"}, {\"title\": \"日榜\", \"url\": \"/hot/day/?page={{page}}\"}, {\"title\": \"月榜\", \"url\": \"/hot/month/?page={{page}}\"}, {\"title\": \"完结\", \"url\": \"/end/?page={{page}}\"}, {\"title\": \"玄幻\", \"url\": \"/sort/1/index-0-0-0-{{page}}.html\"}, {\"title\": \"仙侠\", \"url\": \"/sort/2/index-0-0-0-{{page}}.html\"}, {\"title\": \"都市\", \"url\": \"/sort/3/index-0-0-0-{{page}}.html\"}, {\"title\": \"历史\", \"url\": \"/sort/4/index-0-0-0-{{page}}.html\"}, {\"title\": \"游戏\", \"url\": \"/sort/5/index-0-0-0-{{page}}.html\"}, {\"title\": \"科幻\", \"url\": \"/sort/6/index-0-0-0-{{page}}.html\"}, {\"title\": \"言情\", \"url\": \"/sort/7/index-0-0-0-{{page}}.html\"}, {\"title\": \"耽美\", \"url\": \"/sort/8/index-0-0-0-{{page}}.html\"}, {\"title\": \"古言\", \"url\": \"/sort/9/index-0-0-0-{{page}}.html\"}, {\"title\": \"武侠\", \"url\": \"/sort/10/index-0-0-0-{{page}}.html\"}, {\"title\": \"悬疑\", \"url\": \"/sort/12/index-0-0-0-{{page}}.html\"}, {\"title\": \"同人\", \"url\": \"/sort/18/index-0-0-0-{{page}}.html\"}]",
+  "searchUrl": "/bsearch?q={{key}}&page={{page}}",
+  "ruleSearch": {
+    "bookList": "@css:li.burl",
+    "name": ".bname a@text",
+    "bookUrl": ".bname a@href",
+    "author": ".bauthor@text",
+    "coverUrl": ".l-img img@src"
+  },
+  "ruleExplore": {
+    "bookList": "@css:li.burl",
+    "name": ".bname a@text",
+    "bookUrl": ".bname a@href",
+    "author": ".bauthor@text",
+    "coverUrl": ".l-img img@src"
+  },
+  "ruleBookInfo": {
+    "name": "h1@text",
+    "author": ".n-text .bauthor@text",
+    "intro": ".pintro@text",
+    "coverUrl": ".n-img img@src"
+  },
+  "ruleToc": {
+    "catalogUrl": "/novel/html",
+    "catalogPost": "bid={{bookId}}",
+    "chapterList": "@css:li a[href*=\"/read/\"]",
+    "chapterName": "text",
+    "chapterUrl": "href"
+  },
+  "ruleContent": {
+    "content": "@css:.page-content, .chapter-content, .content, #content@html"
+  }
+}

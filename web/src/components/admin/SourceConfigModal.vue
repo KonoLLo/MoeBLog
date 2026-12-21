@@ -60,6 +60,7 @@ const props = defineProps<{
   apiBase: string
   sourceId: number
   sourceName: string
+  definition?:string
   initial: ConfigFlags
   supportsLogin?: boolean
   hasAccountLogin?: boolean
@@ -95,6 +96,17 @@ const loggingIn = ref(false)
 const fetchingCaptcha = ref(false)
 const busy = computed(() => saving.value || loggingIn.value || clearing.value !== null || fetchingCaptcha.value)
 const errMsg = ref('')
+// Links are read from source metadata; no source JavaScript runs in the admin page.
+const loginPage=computed(()=>{
+  const raw=props.definition||''
+  try{
+    const config=raw.trim().startsWith('{')?JSON.parse(raw):null
+    const link=config?.loginUrl||raw.match(/loginWithWebview\s*[:=]\s*\{[^}]*?\burl\s*:\s*["'](https:\/\/[^"']+)["']/i)?.[1]
+    if(!link||/^(?:@js:|<js>)/i.test(link))return ''
+    const url=new URL(link,config?.bookSourceUrl)
+    return url.protocol==='https:'&&!url.username&&!url.password?url.href:''
+  }catch{return ''}
+})
 const canLogin = computed(() => !!(props.supportsLogin && props.hasAccountLogin && props.login))
 const canCaptchaLogin = computed(() => !!props.captchaLogin)
 
@@ -335,6 +347,10 @@ function handleCaptchaLoginClick() {
         </button>
       </div>
 
+      <p v-if="loginPage" class="mt-3 text-sm">
+        <a class="btn btn-soft btn-sm" :href="loginPage" target="_blank" rel="noopener noreferrer">前往源站登录</a>
+        登录后可在下方保存该源的 Cookie 或令牌，本站无法自动读取其他网站的登录信息。
+      </p>
       <div class="mt-4 space-y-4">
         <div v-for="f in visibilityFields" :key="f.key" class="field !mb-0">
           <div class="flex flex-wrap items-center gap-2">

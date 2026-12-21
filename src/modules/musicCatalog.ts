@@ -42,3 +42,19 @@ export const catalog = [
     hash: '2029346f1ce908e9ee07dccfc222906e24afe156e8f25a378794047580d8ecdb',
   },
 ]
+
+export type Plugin = {id:string;name:string;hash:string;custom?:boolean;authHost?:string}
+export function musicCatalog(raw?:string, order?:string):Plugin[]{
+  const map = new Map<string,Plugin>(catalog.map(p=>[p.id,p]))
+  try{
+    for(const row of JSON.parse(raw||'[]')){
+      if(/^[a-z0-9_-]{1,48}$/.test(row.id)&&/^[a-f0-9]{64}$/.test(row.hash))
+        map.set(row.id,{...row})
+    }
+  }catch{}
+  const list=[...map.values()]
+  if(!order)return list
+  const ids=order.split(',')
+  const pos=(p:Plugin)=>ids.includes(p.id)?ids.indexOf(p.id):ids.length
+  return list.sort((a,b)=>pos(a)-pos(b))
+}

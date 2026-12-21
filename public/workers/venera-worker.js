@@ -748,7 +748,7 @@ function createNetwork(sourceKey) {
       if (jar) forward['x-proxy-cookie'] = jar
     }
 
-    // GET 请求遇到限流 / 临时网关错误 / 403 时退避重试；重试带 no-cache 绕过边缘缓存。
+    // GET 请求遇到限流 / 临时网关错误时退避重试；重试带 no-cache 绕过边缘缓存。
     const maxAttempts = isPost ? 1 : 3
     let lastError = null
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -777,7 +777,8 @@ function createNetwork(sourceKey) {
       }
       const status = res.status
       // 图片有自己的备用配置时，明确拒绝直接交还上层；限流仍按原策略退避。
-      const retryable = (status === 403 && !hasImageFallback) || status === 408 || status === 425 || status === 429 || status >= 500
+      const deniedPage = status === 403 && /text\/html/i.test(res.headers.get('content-type') || '')
+      const retryable = (status === 403 && !hasImageFallback && !deniedPage) || status === 408 || status === 425 || status === 429 || status >= 500
       if (retryable && attempt + 1 < maxAttempts) {
         try {
           await res.arrayBuffer()
@@ -804,7 +805,10 @@ function createNetwork(sourceKey) {
     },
     async sendRequest(method, url, headers, data, signal) {
       const r = await netFetch(method, url, headers, data, signal)
-      return { status: r.status, headers: r.headers, body: await decodeText(r.res) }
+      const body=await decodeText(r.res)
+      if((r.status===403||r.status===503)&&/just a moment|cf-chl-|challenge-platform/i.test(body))
+        throw new Error('源站要求浏览器验证，请切换漫画源')
+      return { status: r.status, headers: r.headers, body }
     },
     async get(url, headers) {
       return network.sendRequest('GET', url, headers)

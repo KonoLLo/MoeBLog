@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DefaultSource from "./DefaultSource.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { onMounted, ref } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Settings2, Trash2, Upload } from 'lucide-vue-next'
@@ -68,6 +69,14 @@ async function readFile(e: Event) {
   fileName.value = '已读入：' + f.name
 }
 
+async function addBuiltin(key:string){
+  try{
+    const rule=await api('/book-sources/'+key+'.json')
+    const result=await post<{added:number}>(BAPI+'/sources',{sources:[rule]})
+    toast(result.added?'已导入 '+rule.bookSourceName:'书源已存在','ok')
+    await load()
+  }catch{toast('导入失败，请重试','err')}
+}
 async function add() {
   const raw = json.value.trim()
   if (!raw) return toast('先填 JSON 内容', 'err')
@@ -150,6 +159,10 @@ onMounted(load)
     <template v-else>
       <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">导入书源</h3>
+        <div class="flex flex-wrap gap-2 mb-3">
+          <button class="btn btn-soft btn-sm" @click="addBuiltin('jiuxiao')">导入九霄中文网</button>
+          <button class="btn btn-soft btn-sm" @click="addBuiltin('ixdzs8')">导入爱下电子书</button>
+        </div>
 
         <div class="mb-3 flex flex-wrap items-center gap-3">
           <label class="btn btn-sm cursor-pointer">
@@ -189,6 +202,7 @@ onMounted(load)
           </div>
           <span v-else class="text-[12.5px] text-faint">{{ sources.length }} 个</span>
         </div>
+        <DefaultSource kind="book" :items="sources"/>
         <table class="tbl mt-3">
           <thead>
             <tr>
@@ -255,6 +269,7 @@ onMounted(load)
       :source-id="configTarget.id"
       :source-name="configTarget.name"
       :initial="configTarget"
+      :definition="configTarget.rule_json"
       :captcha-login="!!configTarget.has_account_login"
       @close="configTarget = null"
       @saved="load"

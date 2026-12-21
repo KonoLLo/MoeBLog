@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DefaultSource from "./DefaultSource.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onMounted, ref } from 'vue'
 import { ChevronDown, ChevronUp, Download, Loader2, Plus, Settings2, Trash2, Upload } from 'lucide-vue-next'
@@ -260,6 +261,7 @@ onMounted(load)
           </div>
           <span v-else class="text-[12.5px] text-faint">{{ sources.length }} 个</span>
         </div>
+        <DefaultSource kind="comic" :items="sources"/>
         <table class="tbl mt-3">
           <thead>
             <tr>
@@ -331,6 +333,7 @@ onMounted(load)
       :source-id="configTarget.id"
       :source-name="configTarget.name"
       :initial="configTarget"
+      :definition="configTarget.script"
       :supports-login="true"
       :has-account-login="!!configTarget.has_account_login"
       :login="configLogin"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ChevronDown, Music, Play, Pause, SkipBack, SkipForward, X, Loader2, Timer } from 'lucide-vue-next'
 import {
   active,
@@ -33,7 +33,10 @@ import {
   setTimer,
   sleepMinutes,
 } from '@/music/player'
-import { catalog } from '@/music/client'
+import { musicCatalog } from '../../../src/modules/musicCatalog'
+import { useSiteConfig } from '@/lib/siteConfig'
+const site=useSiteConfig()
+const catalog=computed(()=>musicCatalog(site.value.music_plugins))
 
 const dialog = ref<HTMLDialogElement>()
 const tab = ref('歌词')

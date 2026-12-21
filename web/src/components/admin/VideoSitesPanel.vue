@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DefaultSource from "./DefaultSource.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { onMounted, ref } from 'vue'
 import { ChevronDown, ChevronUp, Download, Loader2, Plus, Trash2 } from 'lucide-vue-next'
@@ -282,6 +283,7 @@ onMounted(load)
           </div>
           <span v-else class="text-[12.5px] text-faint">{{ sites.length }} 个</span>
         </div>
+        <DefaultSource kind="video" :items="sites"/>
         <table class="tbl mt-3">
           <thead>
             <tr>

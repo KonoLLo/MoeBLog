@@ -37,6 +37,12 @@ export interface SiteConfig {
   music_volume?: string
   music_api?: string
   music_tracks?: string
+  book_default?: string
+  comic_default?: string
+  video_default?: string
+  music_default?: string
+  music_order?: string
+  music_plugins?: string
   music_sources?: string
   /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空使用内置默认 Whale（小鲸鱼） */
   live2d_model?: string

@@ -71,7 +71,7 @@ export interface BookSource {
     wordCount?: string
     tocUrl?: string
   }
-  ruleToc?: { chapterList?: string; chapterName?: string; chapterUrl?: string; reverse?: boolean; nextTocUrl?: string }
+  ruleToc?: { catalogUrl?:string; catalogPost?:string; chapterList?: string; chapterName?: string; chapterUrl?: string; reverse?: boolean; nextTocUrl?: string }
   ruleContent?: { content?: string; replaceRegex?: string; nextContentUrl?: string; title?: string }
 }
 
@@ -308,6 +308,8 @@ async function request(
 }
 
 function errorFromBody(status: number, text: string): Error {
+  if(status===401)return new Error('书源需要登录，请在后台更新登录配置')
+  if(status===403&&/just a moment|cf-chl-|challenge-platform/i.test(text))return new Error('源站要求浏览器验证，请换源或前往原站')
   const trimmed = text.trim()
   if (trimmed.startsWith('{')) {
     try {
@@ -1611,6 +1613,12 @@ function chapterAddress(raw: string, pageUrl: string) {
 async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promise<Chapter[]> {
   const rt = ctx.src.ruleToc || {}
   const items = await pickList(ctx, doc, rt.chapterList, pageUrl)
+  // Avoid a sandbox round trip per chapter when the source already supplied canonical links.
+  if(/^https:\/\/www\.sudugu\.cc\//.test(pageUrl)&&rt.chapterList==='#list li a'&&
+    rt.chapterName==='@text'&&rt.chapterUrl?.includes('href')&&rt.chapterUrl.includes('data-enc')&&
+    items.length&&items.every(a=>/^https:\/\/www\.sudugu\.cc\/\d+\/\d+\.html$/.test(a.getAttribute?.('href')||''))){
+    return items.map(a=>({name:a.textContent.trim(),url:a.getAttribute('href')})).filter(c=>c.name)
+  }
   const list = await Promise.all(
     items.map(async (el) => {
       const row = rowContext(ctx)
@@ -1735,6 +1743,31 @@ async function readToc(
 ): Promise<Chapter[]> {
   throwIfAborted(signal)
   const headers = await resolveHeaders(src, signal)
+  const rt=src.ruleToc
+  if(rt?.catalogUrl){
+    const bookId=new URL(bookUrl).pathname.split('/').filter(Boolean).pop()||''
+    if(!/^[a-z0-9_-]+$/i.test(bookId))throw Error('书籍编号无效')
+    const fill=(s:string)=>s.replaceAll('{{bookId}}',bookId)
+    const rules={...src,ruleToc:{...rt,chapterUrl:fill(rt.chapterUrl||'')}}
+    const out:Chapter[]=[]
+    const unique=new Set<string>()
+    let offset=0
+    for(let i=0;i<MAX_TOC_PAGES;i++){
+      const url=abs(fill(rt.catalogUrl).replaceAll('{{offset}}',String(offset)),bookUrl)
+      const body=rt.catalogPost?fill(rt.catalogPost):undefined
+      const text=await request(url,bookUrl,{method:body?'POST':'GET',body,headers},src.sourceId,src.bookSourceUrl,signal,fresh)
+      const {list}=await chaptersOf(rules,text,url,signal,fresh)
+      const before=out.length
+      for(const c of list)if(!unique.has(c.url)){unique.add(c.url);out.push(c)}
+      if(!rt.catalogUrl.includes('{{offset}}'))break
+      const data=JSON.parse(text)
+      if(!Array.isArray(data.rows)||out.length===before)throw Error('目录分页异常，请刷新重试')
+      offset+=data.rows.length
+      if(offset>=Number(data.total))break
+      if(i===MAX_TOC_PAGES-1)throw Error('目录过长，未能完整载入')
+    }
+    return out
+  }
   const firstUrl = tocUrl ? abs(tocUrl, bookUrl) : bookUrl
   const text = await bookPage(src, firstUrl, headers, signal, fresh)
 
@@ -1868,6 +1901,8 @@ async function contentRaw(
     seen.add(url)
 
     const text = await fetchChapterText(url, src, headers, signal, fresh)
+    if(/<title[^>]*>\s*(?:Loading\.{3}|Just a moment\.\.\.)\s*<\/title>/i.test(text))
+      throw Error('源站要求浏览器验证，请前往原站阅读或更换书源。')
     let html = ''
     let next = ''
     const baseUrl = url

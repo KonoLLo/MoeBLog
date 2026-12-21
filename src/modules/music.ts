@@ -1,6 +1,10 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../lib/types'
-import { catalog, listeningCharts } from './musicCatalog'
+import { requireAdmin } from '../lib/auth'
+import { parsePublicHttpUrl } from '../lib/net'
+import { invalidate } from '../lib/cache'
+import { readSiteConfig } from '../lib/site'
+import { musicCatalog, type Plugin, catalog, listeningCharts } from './musicCatalog'
 
 const music = new Hono<{ Bindings: Bindings }>()
 const paths = new Set([
@@ -139,8 +143,112 @@ async function limited(stream: ReadableStream | null, limit: number) {
   }
 }
 
+const admin = new Hono<{Bindings: Bindings}>()
+admin.use('*',requireAdmin())
+async function remoteText(raw:string,limit:number){
+  const url=parsePublicHttpUrl(raw)
+  if(!url||url.protocol!=='https:'||url.port)throw Error('请输入公开 HTTPS 地址')
+  const res=await fetch(url.href,{redirect:'error',signal:AbortSignal.timeout(10000)})
+  if(!res.ok)throw Error('下载失败')
+  return limited(res.body,limit)
+}
+admin.post('/subscription',async c=>{
+  try{
+    const {url}=await c.req.json()
+    const feed=JSON.parse(await remoteText(url,500000))
+    const entries=Array.isArray(feed)?feed:feed.plugins??feed.data
+    if(!Array.isArray(entries))throw Error()
+    const base=new URL(feed.baseUrl||url,url)
+    const items=entries.slice(0,100).flatMap(entry=>{
+      try{
+        const raw=typeof entry==='string'?entry:entry.url||entry.file||entry.srcUrl
+        if(!raw)return []
+        const link=parsePublicHttpUrl(new URL(raw,base).href)
+        if(link?.protocol!=='https:'||link.port)return []
+        const id=link.pathname.split('/').pop()!.replace(/\.js$/i,'').toLowerCase()
+        return [{id,name:entry.name||entry.platform||id,url:link.href}]
+      }catch{return []}
+    })
+    return c.json({items})
+  }catch{return c.json({error:'无法读取订阅，请检查 JSON 地址及格式'},400)}
+})
+
+async function manifest(env:Bindings){
+  const cfg=await readSiteConfig(env.DB,['music_plugins','music_sources','music_default'])
+  return {cfg,items:musicCatalog(cfg.music_plugins),enabled:new Set(cfg.music_sources?.split(',')??catalog.map(p=>p.id))}
+}
+async function saveManifest(env:Bindings,items:Plugin[],enabled:Set<string>,preferred:string,changes:D1PreparedStatement[]){
+  // Only installations using imported plugins or credentials need this table.
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS music_source_data (id TEXT PRIMARY KEY, script TEXT, login TEXT)').run()
+  const all=musicCatalog(JSON.stringify(items.filter(p=>p.custom||p.authHost)))
+  const ids=all.filter(p=>enabled.has(p.id)).map(p=>p.id)
+  const values={music_plugins:JSON.stringify(items.filter(p=>p.custom||p.authHost)),
+    music_sources:ids.join(','),music_default:ids.includes(preferred)?preferred:''}
+  await env.DB.batch([...changes,...Object.entries(values).map(([key,value])=>env.DB.prepare(
+    'INSERT INTO site_config (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at'
+  ).bind(key,value,Math.floor(Date.now()/1000)))])
+  await invalidate(env,'site-config')
+}
+admin.put('/sources/:id',async c=>{
+  const id=c.req.param('id')
+  if(!/^[a-z0-9_-]{1,48}$/.test(id))return c.json({error:'标识仅支持小写字母、数字、下划线和短横线'},400)
+  const changes:D1PreparedStatement[]=[]
+  const input=await c.req.json().catch(()=>null)
+  if(!input)return c.json({error:'参数无效'},400)
+  const {items,enabled,cfg}=await manifest(c.env)
+  const old=items.find(x=>x.id===id)
+  let item=old
+  if(input.script||input.url){
+    let script=''
+    try{script=String(input.script||await remoteText(input.url,350000))}catch{return c.json({error:'插件下载失败'},400)}
+    const bytes=new TextEncoder().encode(script)
+    if(bytes.length>350000||!/(module\s*(?:\.|\[)|exports\s*[.\[])/.test(script)||/^\s*</.test(script))
+      return c.json({error:'请使用不超过 350 KB 的 MusicFree CommonJS 插件'},400)
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')
+    if(old?.hash===hash&&old.custom)return c.json({ok:true,unchanged:true})
+    changes.push(c.env.DB.prepare('INSERT OR REPLACE INTO music_source_data (id,script) VALUES (?,?)').bind(id,script))
+    item={id,name:String(input.name||id).trim().slice(0,48),hash,custom:true}
+    if(!old)enabled.add(id)
+  }else if(old&&input.login!==undefined){
+    if(input.login===null){
+      changes.push(c.env.DB.prepare('UPDATE music_source_data SET login=NULL WHERE id=?').bind(id))
+      delete old.authHost
+    }else{
+      const {host,cookie,token}=input.login
+      const url=parsePublicHttpUrl('https://'+host)
+      if(!url||url.hostname!==host||!(cookie||token)||[cookie,token].some(v=>typeof v!=='string'||v.length>4096||/[^ -~]/.test(v)))
+        return c.json({error:'请填写完整接口域名与有效 Cookie 或令牌'},400)
+      changes.push(c.env.DB.prepare('INSERT INTO music_source_data (id,login) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET login=excluded.login')
+        .bind(id,JSON.stringify({host,cookie,token,hash:old.hash})))
+      old.authHost=host
+    }
+  }else return c.json({error:'缺少插件或登录配置'},400)
+  await saveManifest(c.env,[...items.filter(x=>x.id!==id),item!],enabled,cfg.music_default,changes)
+  return c.json({ok:true})
+})
+admin.delete('/sources/:id',async c=>{
+  const id=c.req.param('id')
+  const {items,enabled,cfg}=await manifest(c.env)
+  const old=items.find(x=>x.id===id)
+  if(!old?.custom)return c.json({error:'内置源可停用'},400)
+  if(!catalog.some(x=>x.id===id))enabled.delete(id)
+  await saveManifest(c.env,items.filter(x=>x!==old),enabled,cfg.music_default,[
+    c.env.DB.prepare('DELETE FROM music_source_data WHERE id=?').bind(id)
+  ])
+  return c.json({ok:true})
+})
+music.route('/admin',admin)
+
 // Always serve third-party script as inert data; the client checks the pinned digest before use.
 music.get('/plugin/:id', async (c) => {
+  const hash=c.req.query('v')
+  if(hash&&/^[a-f0-9]{64}$/.test(hash)&&(c.req.query('custom')==='1'||!catalog.some(x=>x.id===c.req.param('id')&&x.hash===hash))){
+    const {items,enabled}=await manifest(c.env)
+    if(!items.some(x=>x.custom&&x.id===c.req.param('id')&&x.hash===hash&&enabled.has(x.id)))return c.notFound()
+    const script=await c.env.DB.prepare('SELECT script FROM music_source_data WHERE id=?').bind(c.req.param('id')).first<string>('script')
+    if(!script)return c.json({error:'音源同步中，请稍后重试'},503)
+    return c.text(script,200,{'X-Content-Type-Options':'nosniff','Cache-Control':'public,max-age=86400'})
+  }
   const item = catalog.find((x) => x.id === c.req.param('id'))
   if (!item) return c.notFound()
   try {
@@ -184,6 +292,16 @@ music.post('/request', async (c) => {
       /^[\x20-\x7e]{1,300}$/.test(String(v))
     )
       headers.set(k, String(v))
+  }
+  // Credentials are injected only for an existing allowed endpoint, never exposed to plugin code.
+  if(input.loginId && /^[a-z0-9_-]{1,48}$/.test(input.loginId) && url.protocol==='https:'&&!url.port){
+    const {items,enabled}=await manifest(c.env)
+    if(!enabled.has(input.loginId)||!items.some(p=>p.id===input.loginId&&p.hash===input.hash&&p.authHost===url.hostname))return c.body(null,403)
+    const login=JSON.parse(await c.env.DB.prepare('SELECT login FROM music_source_data WHERE id=?').bind(input.loginId).first<string>('login')||'null')
+    if(login?.host===url.hostname&&login.hash===input.hash){
+      if(login.cookie)headers.set('Cookie',login.cookie)
+      if(login.token)headers.set('Authorization',/^Bearer /i.test(login.token)?login.token:'Bearer '+login.token)
+    }
   }
   if (url.hostname.endsWith('.kuwo.cn')) headers.set('Referer', 'https://www.kuwo.cn/')
   if (url.hostname === 'gateway.kugou.com') headers.set('x-router', 'kmr.service.kugou.com')

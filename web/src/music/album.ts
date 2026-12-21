@@ -3,12 +3,12 @@ export type Album = {albumId:string; title:string; artist?:string; artwork?:stri
 type Track = { id:string; track:string; name:string; artist?:string; duration?:string; formats?:string }
 type Directory = { songnum:string; musiclist:Track[] }
 
-async function request(id:string, page:number, size:number):Promise<Directory>{
+async function request(id:string, page:number, size:number,loginHash?:string):Promise<Directory>{
   if(!/^\d+$/.test(id))throw Error('专辑编号无效')
   const url='https://search.kuwo.cn/r.s?pn='+page+'&rn='+size+'&stype=albuminfo&albumid='+id+'&show_copyright_off=0&encoding=utf&vipver=MUSIC_9.1.0'
   const response=await fetch('/api/music/request',{
     method:'POST', headers:{'Content-Type':'application/json'}, credentials:'omit',
-    body:JSON.stringify({url,method:'GET',headers:{},body:''}),signal:AbortSignal.timeout(12000)
+    body:JSON.stringify({url,method:'GET',headers:{},body:'',...(loginHash?{loginId:'kwting',hash:loginHash}:{})}),signal:AbortSignal.timeout(12000)
   })
   if(!response.ok)throw Error('目录加载失败')
   const {default:JSON5}=await import('json5')
@@ -17,7 +17,7 @@ async function request(id:string, page:number, size:number):Promise<Directory>{
 
 // Kuwo replicas can return opposite orders for the same album. Index each batch
 // in canonical order, using track only for direction (deleted tracks leave gaps).
-export function albumDirectory(album:Album, load=request){
+export function albumDirectory(album:Album, load=request, loginHash?:string){
   let total=0, reversed=false
   const entries=new Map<number,Track>()
   const clean=(s:string)=>String(s||'').replaceAll('&nbsp;',' ').replaceAll('&amp;','&')
@@ -37,7 +37,7 @@ export function albumDirectory(album:Album, load=request){
       while(tried.has(count+':'+Math.floor(target/count)))count+=size
       const pn=Math.floor(target/count)
       tried.add(count+':'+pn)
-      const data=await load(String(album.albumId),pn,count)
+      const data=await load(String(album.albumId),pn,count,loginHash)
       const list=data.musiclist
       if(!Number.isSafeInteger(+data.songnum)||+data.songnum<1||!list?.length)throw Error('专辑目录为空')
       if(total!==+data.songnum)entries.clear()

@@ -12,8 +12,8 @@ import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import { createDiscovery } from '@/music/discovery'
 import SearchBar from '@/components/SearchBar.vue'
-import { listeningCharts } from '../../../src/modules/musicCatalog'
-import { catalog, call } from '@/music/client'
+import { musicCatalog, listeningCharts } from '../../../src/modules/musicCatalog'
+import { call } from '@/music/client'
 import { identity, songs, mergeTracks, mediaUrl, type Song } from '@/music/tracks'
 import {
   enqueue,
@@ -94,12 +94,13 @@ const rows = computed(() =>
 )
 const likes = computed(() => new Set(favorites.value.map(identity)))
 let seq = 0
-const artist = (id: string) => catalog.find((p) => p.id === id)?.name
+const catalog=ref(musicCatalog())
+const artist = (id: string) => catalog.value.find((p) => p.id === id)?.name
 const same = (song: Song) => active.value && current.value && identity(current.value) === identity(song)
 const play = (i: number) => (same(rows.value[i]) ? toggle() : enqueue(rows.value, i))
 const enabled = ref<string[]>([])
 const configured = ref(false)
-const options = computed(() => catalog.filter((p) => p.id !== 'kwting' && enabled.value.includes(p.id)))
+const options = computed(() => catalog.value.filter((p) => p.id !== 'kwting' && enabled.value.includes(p.id)))
 const discovery = createDiscovery(call)
 const nextSheets=ref<Record<string,number>>({})
 const nextSongs=ref<Record<string,number>>({})
@@ -397,7 +398,8 @@ async function select(item: any, append = false) {
   if(tab.value==='听书'){
     fromSaved.value=false
     episodeCount.value=0
-    directory=albumDirectory(item)
+    const plugin=catalog.value.find(x=>x.id==='kwting')
+    directory=albumDirectory(item,undefined,plugin?.authHost==='search.kuwo.cn'?plugin.hash:undefined)
     return episodes(1)
   }
   const n = ++seq
@@ -433,7 +435,10 @@ onMounted(async () => {
   const cfg = await loadSiteConfig().catch(() => null)
   if (seq) return
   const ids = cfg?.music_sources?.split(',').map(id=>id.trim())
-  enabled.value = cfg ? catalog.filter(p=>!ids || ids.includes(p.id)).map(p=>p.id) : []
+  catalog.value=musicCatalog(cfg?.music_plugins,cfg?.music_order)
+  const available=catalog.value.filter(p=>!ids || ids.includes(p.id))
+  const preferred=available.find(p=>p.id===cfg?.music_default&&p.id!=='kwting')??available.find(p=>p.id!=='kwting')
+  enabled.value=cfg?available.filter(p=>p===preferred||p.id==='kwting').map(p=>p.id):[]
   if (cfg) applyMusicSettings(cfg)
   configured.value = true
   if (!cfg) {error.value='音乐设置加载失败，请刷新重试'; return}

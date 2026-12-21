@@ -302,19 +302,20 @@ test('详情返回恢复书目、标签和目录位置，再返回恢复原列�
   const view=file('web/src/views/ComicView.vue')
   const code=view.slice(view.indexOf('function detailPosition'),view.indexOf('let openToken'))+
     view.slice(view.indexOf('function backHome()'),view.indexOf('// 正文页收起'))
-  const state = {stage:{value:'detail'},fromStage:{value:'results'},curComic:{},detail:{},episodes:{},
+  const state = {chapterPage:{value:1},stage:{value:'detail'},fromStage:{value:'results'},curComic:{},detail:{},episodes:{},
     tagResults:{},err:{},images:{},stopContentRequests(){},closeTags(){state.tagResults.value=null},
     nextTick:fn=>Promise.resolve().then(fn),document:{querySelector:()=>list},window:{scrollTo:({top})=>offset=top}}
   let offset=0
   const list={scrollTop:0}
   const back=vm.runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022})+
-    ';beforeDetail={top:345,chapters:0};historyStack.push({ctx:{comicId:"A"},info:{title:"A"},chapters:[{}],tags:{page:2},position:{top:800,chapters:56}});backHome',state)
+    ';beforeDetail={top:345,chapters:0};historyStack.push({ctx:{comicId:"A"},info:{title:"A"},chapters:[{}],tags:{page:2},position:{top:800,chapters:56,page:3}});backHome',state)
   back()
   await Promise.resolve()
   assert.equal(state.detail.value.title,'A')
   assert.equal(state.tagResults.value.page,2)
   assert.equal(offset,800)
   assert.equal(list.scrollTop,56)
+  assert.equal(state.chapterPage.value,3)
   back()
   await Promise.resolve()
   assert.equal(state.stage.value,'results')

@@ -1,5 +1,5 @@
-import { catalog } from '../../../src/modules/musicCatalog'
-export { catalog }
+import {loadSiteConfig} from '@/lib/siteConfig'
+import { musicCatalog } from '../../../src/modules/musicCatalog'
 
 let count = 0
 const idle: Worker[] = []
@@ -18,6 +18,9 @@ function acquire(): Promise<Worker> {
 }
 
 export async function call(id: string, method: string, ...args: unknown[]): Promise<any> {
+  const cfg=await loadSiteConfig()
+  const plugin=musicCatalog(cfg.music_plugins).find(p=>p.id===id)
+  if(!plugin||cfg.music_sources!==undefined&&!cfg.music_sources.split(',').includes(id))throw Error('音源已停用')
   const w = await acquire()
   let healthy = false
   try {
@@ -33,7 +36,7 @@ export async function call(id: string, method: string, ...args: unknown[]): Prom
         if (data.error) reject(Error(data.error))
         else resolve(data.result)
       }
-      w.postMessage(JSON.parse(JSON.stringify({ id, method, args })))
+      w.postMessage(JSON.parse(JSON.stringify({ id, method, args, plugin })))
     })
   } finally {
     w.onmessage = w.onerror = null

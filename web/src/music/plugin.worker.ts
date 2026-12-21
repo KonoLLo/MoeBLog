@@ -3,13 +3,13 @@ import variant from '@jitl/quickjs-wasmfile-release-sync'
 import wasmLocation from '@jitl/quickjs-wasmfile-release-sync/wasm?url'
 import library from 'crypto-js/crypto-js.js?raw'
 import { invokePlugin, type Relay } from './runtime'
-import { catalog } from '../../../src/modules/musicCatalog'
+import { type Plugin } from '../../../src/modules/musicCatalog'
 
 const engine = newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmLocation }))
 const cache = new Map<string, { expires: number; data: unknown }>()
-const relay: Relay = async (url, method, body, headers) => {
+const relayFor = (plugin:Plugin):Relay => async (url, method, body, headers) => {
   // The player endpoint permits anonymous browser reads. Resolve near the listener.
-  if (method === 'GET' && url.startsWith('https://nmobi.kuwo.cn/mobi.s?') && url.length <= 4096) {
+  if (plugin.authHost!=='nmobi.kuwo.cn' && method === 'GET' && url.startsWith('https://nmobi.kuwo.cn/mobi.s?') && url.length <= 4096) {
     try {
       const response = await fetch(url, {
         credentials: 'omit',
@@ -33,7 +33,7 @@ const relay: Relay = async (url, method, body, headers) => {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'omit',
-    body: JSON.stringify({ url, method, body, headers }),
+    body: JSON.stringify({ url, method, body, headers, ...(plugin.authHost===new URL(url).hostname?{loginId:plugin.id,hash:plugin.hash}:{}) }),
     signal: AbortSignal.timeout(11000),
   })
   if (!res.ok) throw Error('接口暂不可用')
@@ -49,19 +49,19 @@ const relay: Relay = async (url, method, body, headers) => {
 }
 
 const scripts = new Map<string, string>()
-async function source(id: string) {
-  const plugin = catalog.find((p) => p.id === id)
+async function source(plugin:Plugin) {
   if (!plugin) throw Error('未知音源')
-  const cached = scripts.get(id)
+  const id=plugin.id
+  const cached = scripts.get(plugin.hash)
   if (cached) return cached
-  const res = await fetch('/api/music/plugin/' + id + '?v=' + plugin.hash, { credentials: 'omit' })
+  const res = await fetch('/api/music/plugin/' + id + '?v=' + plugin.hash + (plugin.custom?'&custom=1':''), { credentials: 'omit' })
   if (!res.ok) throw Error('插件下载失败')
   const bytes = await res.arrayBuffer()
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   if (Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('') !== plugin.hash)
     throw Error('插件版本发生变化，已停止加载')
   const code = new TextDecoder().decode(bytes)
-  scripts.set(id, code)
+  scripts.set(plugin.hash, code)
   return code
 }
 
@@ -70,10 +70,10 @@ self.onmessage = async ({ data }) => {
     const result = await invokePlugin(
       await engine,
       library,
-      await source(data.id),
+      await source(data.plugin),
       data.method,
       data.args,
-      relay,
+      relayFor(data.plugin),
     )
     self.postMessage({ result })
   } catch (e) {

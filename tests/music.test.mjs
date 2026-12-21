@@ -15,6 +15,7 @@ const hook = registerHooks({
   },
 })
 const { default: music, allowed } = await import('../src/modules/music.ts')
+const {issueSession}=await import('../src/lib/auth.ts')
 hook.deregister()
 
 test('音源与栏目分别缓存，相同列表编号按原音源加载详情', async () => {
@@ -158,4 +159,45 @@ test('隔离插件只获得 JSON 和受控请求，听书按文本解析，不�
   })
   assert.deepEqual(data, ['三国演义', 'undefined', 'undefined', 'undefined', 'undefined', 'undefined'])
   assert.equal(calls, 1)
+})
+
+test('音乐源管理仅管理员可写，订阅相对路径、脚本、登录配置、更新与移除',async t=>{
+  const { DatabaseSync }=await import('node:sqlite')
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  db.exec('CREATE TABLE site_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)')
+  const DB={
+    prepare(sql){
+      let values=[]
+      return {
+        bind(...args){values=args;return this},
+        first(key){const row=db.prepare(sql).get(...values);return key?row?.[key]:row},
+        all(){return {results:db.prepare(sql).all(...values)}},
+        run(){return db.prepare(sql).run(...values)}
+      }
+    },
+    batch(stmts){return stmts.map(s=>s.run())}
+  }
+  const env={DB,SESSION_SECRET:'local-only-music-test'}
+  const cookie='moehub_session='+await issueSession(env,DB)
+  const send=(path,method,body)=>music.request(path,{method,headers:{cookie,'content-type':'application/json'},body:JSON.stringify(body)},env)
+  const path='/admin/sources/demo'
+  assert.equal((await music.request(path,{method:'PUT'},env)).status,401)
+  const code='module.exports={platform:"demo",search:()=>({data:[]})}'
+  const remote='https://music.example/plugins/demo.js'
+  t.mock.method(globalThis,'fetch',async url=>new Response(url===remote?code:JSON.stringify({plugins:[{file:'demo.js'}]})))
+  const result=await send('/admin/subscription','POST',{url:'https://music.example/plugins/index.json'})
+  const {items}=await result.json()
+  assert.deepEqual(items,[{id:'demo',name:'demo',url:remote}])
+  assert.equal((await send(path,'PUT',items[0])).status,200)
+  const meta=()=>db.prepare("SELECT value FROM site_config WHERE key='music_plugins'").get().value
+  const hash=JSON.parse(meta())[0].hash
+  assert.equal(await (await music.request('/plugin/demo?v='+hash,{},env)).text(),code)
+  assert.equal((await send(path,'PUT',{login:{host:'search.kuwo.cn',cookie:'sid=private',token:''}})).status,200)
+  assert.ok(!meta().includes('sid=private'))
+  assert.equal((await send(path,'PUT',{script:code+';'})).status,200)
+  assert.equal(db.prepare('SELECT login FROM music_source_data').get().login,null)
+  assert.equal((await send(path,'DELETE')).status,200)
+  assert.equal(meta(),'[]')
+  assert.equal((await music.request('/plugin/demo?v='+hash,{},env)).status,404)
 })
