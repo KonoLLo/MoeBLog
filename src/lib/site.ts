@@ -102,7 +102,7 @@ function decodePathSafe(value: string): string {
   }
 }
 
-/** 旧版「圣嘉然」看板娘的默认模型地址，运行时已不再加载，配置里出现时直接丢弃。 */
+/** 已下架的内置看板娘地址，运行时已不再加载，配置里出现时直接丢弃。 */
 function isLegacyLive2dModelUrl(raw: string): boolean {
   let pathname = ''
   if (/^https?:\/\//i.test(raw)) {
@@ -116,7 +116,7 @@ function isLegacyLive2dModelUrl(raw: string): boolean {
     const cut = raw.search(/[?#]/)
     pathname = decodePathSafe(cut >= 0 ? raw.slice(0, cut) : raw).toLowerCase()
   }
-  return /(^|\/)live2d\/(diana|ava)\//.test(pathname)
+  return /(^|\/)live2d\/(diana|ava)\//.test(pathname) || /\/deco\/deepseek\/大肥鱼\.model3\.json$/.test(pathname)
 }
 
 /** 仓库 public/ 文件在 jsDelivr 系 CDN 上的地址还原为站内根路径，再由前端映射到后台配置的资源 CDN。 */

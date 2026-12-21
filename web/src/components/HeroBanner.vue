@@ -41,6 +41,15 @@ function ctaProps(item: { text: string; url: string }) {
   return isInternalLink(item.url) ? { to: item.url } : { href: item.url }
 }
 
+const sky = '/deco/hero-sky.jpg'
+function isSky(url:string) {
+  return url === publicAssetUrl(sky)
+}
+function skySources(url:string) {
+  if (!isSky(url)) return undefined
+  return publicAssetUrl('/deco/hero-sky-mobile.webp') + ' 1200w, ' +
+    publicAssetUrl('/deco/hero-sky-hd.webp') + ' 2172w'
+}
 const covers = ref<string[]>([])
 const loaded = ref<boolean[]>([])
 const cur = ref(0)
@@ -211,6 +220,10 @@ onBeforeUnmount(() => {
         <img
           v-if="loaded[i]"
           :src="u"
+          :srcset="skySources(u)"
+          :sizes="isSky(u) ? '100vw' : undefined"
+          :data-sky="isSky(u) || undefined"
+          @error="($event.target as HTMLImageElement).removeAttribute('srcset')"
           alt=""
           referrerpolicy="no-referrer"
           decoding="async"
@@ -388,6 +401,24 @@ onBeforeUnmount(() => {
 }
 .hero.is-slim {
   height: clamp(180px, 24vh, 260px);
+}
+/* 内置头图的视线在图高约 21%，给悬浮导航留出空间。 */
+.hero:not(.is-bg) img[data-sky] {
+  object-position: 50% 0;
+  background: #2389ee;
+}
+.hero.is-slim img[data-sky] {
+  object-position: 50% min(0px, 124px - 7vw);
+}
+@media (max-width: 1440px) {
+  .hero:not(.is-bg) img[data-sky] {
+    padding-top: clamp(0px, 103px - 7vw, 52px);
+  }
+}
+@media (max-width: 640px) {
+  .hero.is-slim img[data-sky] {
+    padding-top: clamp(36px, 80px - 7vw, 56px);
+  }
 }
 /* 全屏壁纸：铺满视口并固定在内容下面 */
 .hero.is-bg {

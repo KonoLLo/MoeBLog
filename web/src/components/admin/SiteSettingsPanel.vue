@@ -16,7 +16,6 @@ import { toast } from '@/lib/toast'
 import {
   assetDisplayUrl,
   assetUrl,
-  DEEPSEEK_LIVE2D_MODEL,
   DEFAULT_LIVE2D_MODEL,
   linkUrl,
   live2dModelSelection,
@@ -303,17 +302,8 @@ const rawModels = computed(() => live2dModelUrls(modelText.value))
 const modelPreview = computed(() => live2dModelSelection(modelText.value))
 const modelHint = computed(() => {
   const raw = rawModels.value
-  if (!raw.length) return '留空默认使用内置 Whale（小鲸鱼）+ DeepSeek（大肥鱼），Whale 排在首位'
-  if (
-    raw.length === 1 &&
-    (raw[0] === DEFAULT_LIVE2D_MODEL || raw[0] === DEEPSEEK_LIVE2D_MODEL)
-  ) {
-    return '会自动归一为 Whale（小鲸鱼）优先 + DeepSeek（大肥鱼）双角色'
-  }
-  if (raw.length === 1) return '只配了 1 个自定义模型，换角色按钮会提示仅一个角色'
-  if (raw.length === 2 && raw[0] === DEFAULT_LIVE2D_MODEL && raw[1] === DEEPSEEK_LIVE2D_MODEL) {
-    return '当前为内置默认双角色：Whale 优先，可切换 DeepSeek'
-  }
+  if (!raw.length || (raw.length === 1 && raw[0] === DEFAULT_LIVE2D_MODEL)) return '默认使用小鲸鱼（Whale）'
+  if (raw.length === 1) return '使用单个自定义模型'
   return '自定义多模型会按填写顺序加载'
 })
 
@@ -1004,9 +994,7 @@ onMounted(load)
               placeholder="/deco/Whale/whale.model3.json"
             ></textarea>
             <p class="mt-2 text-[12px] leading-relaxed text-faint">
-              留空默认加载内置 Whale（小鲸鱼）与 DeepSeek（大肥鱼），Whale 排在首位；只填旧默认 DeepSeek 单行
-              （<code>/deco/DeepSeek/大肥鱼.model3.json</code>）或 Whale
-              单行会自动归一为 Whale 优先的双内置角色，自定义多模型配置保持填写顺序不变。支持站内根路径或完整
+              留空使用小鲸鱼（Whale）。支持站内根路径或完整
               http(s) 地址，填多个时点模型旁的换角色按钮可以轮流切换。仓库 <code>public/</code>
               下的模型会自动映射到「集成与代理」里配置的资源 CDN 基址，未配置时走站内路径；旧版看板娘模型地址会被自动过滤。
             </p>

@@ -98,16 +98,10 @@ interface OutfitPreset {
   params: Record<string, number>
 }
 
-interface FaceExpressionPreset {
-  name: string
-  params: Record<string, number>
-}
-
 interface ModelProfile {
-  id: 'deepseek' | 'whale' | 'generic'
+  id: 'whale' | 'generic'
   displayName: string
   outfits: OutfitPreset[]
-  faceExpressions?: FaceExpressionPreset[]
   motionGroup?: string
   motionNames?: string[]
 }
@@ -154,55 +148,6 @@ const OUTFIT_KEY = 'pioOutfits'
 const MAX_RENDER_DPR = 2
 const MOBILE_MAX_WIDTH = 768
 const ACTIONS_AUTO_HIDE_MS = 4000
-
-const DEEPSEEK_FACE_PARAMS = [
-  'key1',
-  'key2',
-  'key3',
-  'key4',
-  'key5',
-  'key6',
-  'key7',
-  'key8',
-  'key9',
-  'key10',
-  'key11',
-  'key12',
-  'key13',
-  'LeanInput',
-]
-
-const DEEPSEEK_FACE_EXPRESSIONS: FaceExpressionPreset[] = [
-  { name: '兔牙', params: { key9: 1 } },
-  { name: '前倾', params: { LeanInput: -30 } },
-  { name: '加载', params: { key8: 1 } },
-  { name: '单片眼镜', params: { key12: 1 } },
-  { name: '圈圈眼', params: { key3: 1, key4: 0, key5: 0, key6: 0 } },
-  { name: '屑屑眼', params: { key3: 0, key5: 0, key6: 1 } },
-  { name: '流冷汗', params: { key13: 1 } },
-  { name: '流泪', params: { key2: 1 } },
-  { name: '爱心眼', params: { key4: 1 } },
-  { name: '脸红', params: { key7: 1 } },
-  { name: '钢盆', params: { key10: 1 } },
-  { name: '黑框眼镜', params: { key11: 1 } },
-  { name: '黑脸', params: { key1: 1 } },
-  { name: '＞＜', params: { key3: 0, key4: 0, key5: 1, key6: 0 } },
-]
-
-const DEEPSEEK_OUTFITS: OutfitPreset[] = [
-  {
-    name: '日常短裙',
-    params: { Clothes1: 1, Clothes2: 0, Clothes3: 0, Clothes4: 0, Clothes5: 1 },
-  },
-  {
-    name: '优雅长裙',
-    params: { Clothes1: 0, Clothes2: 0, Clothes3: 0, Clothes4: 0, Clothes5: 1 },
-  },
-  {
-    name: '短裙光脚',
-    params: { Clothes1: 1, Clothes2: 0, Clothes3: 0, Clothes4: 1, Clothes5: 1 },
-  },
-]
 
 const WHALE_OUTFITS: OutfitPreset[] = [
   {
@@ -494,11 +439,7 @@ function readModelIndex(urls: string[]): number {
     const raw = localStorage.getItem(MODEL_INDEX_KEY)
     const n = raw === null ? NaN : Number.parseInt(raw, 10)
     if (Number.isInteger(n) && n >= 0 && n < urls.length) {
-      const builtinPair =
-        urls.length === 2 &&
-        modelIdentityKey(urls[0]) === 'deco/Whale/whale.model3.json' &&
-        modelIdentityKey(urls[1]) === 'deco/DeepSeek/大肥鱼.model3.json'
-      const index = builtinPair ? 1 - n : n
+      const index = n
       writeModelSelection(urls[index], index)
       return index
     }
@@ -610,25 +551,7 @@ function setCoreParameters(core: Live2DCoreModelLike | undefined, params: Record
   }
 }
 
-function hidePart(core: Live2DCoreModelLike | undefined, id: string) {
-  if (!core) return
-  try {
-    if (typeof core.getPartIndex === 'function') {
-      const index = core.getPartIndex(id)
-      const count = typeof core.getPartCount === 'function' ? core.getPartCount() : null
-      if (index < 0 || (count !== null && index >= count)) return
-      if (typeof core.setPartOpacityById === 'function') core.setPartOpacityById(id, 0)
-      else if (typeof core.setPartOpacityByIndex === 'function') core.setPartOpacityByIndex(index, 0)
-    } else if (typeof core.setPartOpacityById === 'function') {
-      core.setPartOpacityById(id, 0)
-    }
-  } catch {
-    // Part 不存在时忽略
-  }
-}
-
 function modelDisplayName(url: string, settingName?: string): string {
-  if (settingName === 'DeepSeek' || /\/deco\/DeepSeek\//i.test(url)) return '大肥鱼'
   if (settingName === 'Whale' || /\/deco\/Whale\//i.test(url)) return '小鲸鱼'
   const clean = (url.split(/[?#]/)[0] || '').split('/').pop() || ''
   let name = clean.replace(/\.model3\.json$/i, '')
@@ -643,19 +566,9 @@ function modelDisplayName(url: string, settingName?: string): string {
 function resolveProfile(url: string, model: Live2DModelLike): ModelProfile {
   const core = model.internalModel?.coreModel
   const settingName = model.internalModel?.settings?.name
-  const isDeepSeekName = settingName === 'DeepSeek' || /\/deco\/DeepSeek\//i.test(url)
   const isWhaleName = settingName === 'Whale' || /\/deco\/Whale\//i.test(url)
-  const hasDeepSeekParams = hasParameter(core, 'Clothes1') && hasParameter(core, 'Clothes4')
   const hasWhaleParams = hasParameter(core, 'ParamHatToggle') && hasParameter(core, 'ParamShoesToggle')
 
-  if ((isDeepSeekName || hasDeepSeekParams) && hasDeepSeekParams) {
-    return {
-      id: 'deepseek',
-      displayName: '大肥鱼',
-      outfits: DEEPSEEK_OUTFITS,
-      faceExpressions: DEEPSEEK_FACE_EXPRESSIONS,
-    }
-  }
   if ((isWhaleName || hasWhaleParams) && hasWhaleParams) {
     return {
       id: 'whale',
@@ -883,10 +796,6 @@ export function mountLive2D(models: string[], compact = false): Live2dController
   }
 
   function applyModelSetup(target: Live2DModelLike, profile: ModelProfile, modelKey: string) {
-    const core = target.internalModel?.coreModel
-    if (profile.id === 'deepseek') {
-      hidePart(core, 'Part46')
-    }
     if (profile.outfits.length) {
       activeOutfitIndex = readOutfitIndex(modelKey, profile.outfits.length)
       applyOutfitPreset(target, profile, activeOutfitIndex)
@@ -912,22 +821,6 @@ export function mountLive2D(models: string[], compact = false): Live2dController
         // 个别模型版本不允许改 autoUpdate，隐藏 CSS 已经足够
       }
     }
-  }
-
-  function cycleFaceExpression() {
-    if (!model || !currentProfile) return
-    const list = currentProfile.faceExpressions
-    if (!list || !list.length) return
-    expressionIndex = (expressionIndex + 1) % list.length
-    const item = list[expressionIndex]
-    const core = model.internalModel?.coreModel
-    if (core) {
-      const reset: Record<string, number> = {}
-      for (const id of DEEPSEEK_FACE_PARAMS) reset[id] = 0
-      setCoreParameters(core, reset)
-      setCoreParameters(core, item.params)
-    }
-    render('表情：' + item.name)
   }
 
   function playWhaleMotion() {
@@ -968,9 +861,7 @@ export function mountLive2D(models: string[], compact = false): Live2dController
     const touch = canvasPointerType === 'touch' || canvasPointerType === 'pen'
     canvasPointerType = ''
     if (!model || !currentProfile) return
-    if (currentProfile.faceExpressions?.length) {
-      cycleFaceExpression()
-    } else if (currentProfile.motionGroup && currentProfile.motionNames?.length) {
+    if (currentProfile.motionGroup && currentProfile.motionNames?.length) {
       playWhaleMotion()
     } else {
       const expressions = model.internalModel?.settings?.expressions ?? []

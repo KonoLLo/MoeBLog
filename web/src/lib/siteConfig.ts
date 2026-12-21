@@ -38,7 +38,7 @@ export interface SiteConfig {
   music_api?: string
   music_tracks?: string
   music_sources?: string
-  /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空使用内置默认 Whale + DeepSeek 双模型 */
+  /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空使用内置默认 Whale（小鲸鱼） */
   live2d_model?: string
   live2d_enabled?: string
   /** 旧版外部脚本目录字段，已废弃并会在服务端/前台自动忽略 */
@@ -212,10 +212,8 @@ export function live2dModelUrl(v?: string | null): string {
 
 /** 默认/首屏看板娘模型：小鲸鱼 Q 版，随仓库 public/ 走固定 commit 的 CDN，无需后台填写 */
 export const WHALE_LIVE2D_MODEL = '/deco/Whale/whale.model3.json'
-/** 内置第二个看板娘模型：大肥鱼 DeepSeek */
-export const DEEPSEEK_LIVE2D_MODEL = '/deco/DeepSeek/大肥鱼.model3.json'
 export const DEFAULT_LIVE2D_MODEL = WHALE_LIVE2D_MODEL
-export const BUILTIN_LIVE2D_MODELS = [WHALE_LIVE2D_MODEL, DEEPSEEK_LIVE2D_MODEL] as const
+export const BUILTIN_LIVE2D_MODELS = [WHALE_LIVE2D_MODEL] as const
 
 function decodePathSafe(value: string): string {
   try {
@@ -225,7 +223,7 @@ function decodePathSafe(value: string): string {
   }
 }
 
-/** 旧版「圣嘉然」看板娘的默认模型地址，运行时已不再加载，配置里出现时直接丢弃 */
+/** 已下架的内置看板娘地址，运行时已不再加载，配置里出现时直接丢弃 */
 export function isLegacyLive2dModelUrl(raw?: string | null): boolean {
   const s = live2dModelUrl(raw)
   if (!s) return false
@@ -241,7 +239,7 @@ export function isLegacyLive2dModelUrl(raw?: string | null): boolean {
     const cut = s.search(/[?#]/)
     pathname = decodePathSafe(cut >= 0 ? s.slice(0, cut) : s).toLowerCase()
   }
-  return /(^|\/)live2d\/(diana|ava)\//.test(pathname)
+  return /(^|\/)live2d\/(diana|ava)\//.test(pathname) || /\/deco\/deepseek\/大肥鱼\.model3\.json$/.test(pathname)
 }
 
 /**
@@ -301,20 +299,9 @@ export function siteCoverUrls(raw?: string, max = 24): string[] {
   return out
 }
 
-/**
- * 配置归一：空配置、只填内置模型（含旧默认 DeepSeek 单行）统一为 Whale 优先的双内置角色；
- * 自定义多模型保持填写顺序不变。
- */
 export function live2dModelSelection(raw?: string): string[] {
   const urls = live2dModelUrls(raw)
-  if (!urls.length) return [...BUILTIN_LIVE2D_MODELS]
-  if (
-    urls.length === 1 &&
-    (urls[0] === WHALE_LIVE2D_MODEL || urls[0] === DEEPSEEK_LIVE2D_MODEL)
-  ) {
-    return [...BUILTIN_LIVE2D_MODELS]
-  }
-  return urls
+  return urls.length ? urls : [...BUILTIN_LIVE2D_MODELS]
 }
 
 /** 前台加载用：仓库里的 model3.json 自动走 CDN，模型内的相对资源也会跟着走 CDN；默认 Whale 优先 */

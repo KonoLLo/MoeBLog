@@ -7,9 +7,9 @@ import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 
 /**
- * `public/deco/DeepSeek`、`public/deco/Whale` 的模型资源体积较大，留在仓库里方便本地调试，
+ * `public/deco/Whale` 的模型资源体积较大，留在仓库里方便本地调试，
  * 但正式构建不能进 dist，否则会超出 Worker 静态资源体积限制。
- * `wrangler dev` 本地预览时保留它们，方便直接验证模型加载。
+ * `wrangler dev` 本地预览时保留模型，方便直接验证模型加载。
  */
 function excludeHeavyDeco(): Plugin {
   let outDir = ''
@@ -21,9 +21,7 @@ function excludeHeavyDeco(): Plugin {
     },
     closeBundle() {
       if (process.env.WRANGLER_COMMAND === 'dev') return
-      for (const dir of ['deco/DeepSeek', 'deco/Whale']) {
-        rmSync(resolve(outDir, dir), { recursive: true, force: true })
-      }
+      rmSync(resolve(outDir, 'deco/Whale'), { recursive: true, force: true })
     },
   }
 }
