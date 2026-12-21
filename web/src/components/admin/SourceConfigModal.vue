@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
-import { Loader2, X } from 'lucide-vue-next'
+import { Loader2 } from 'lucide-vue-next'
 import { post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import SourceModal from './SourceModal.vue'
 
 interface ConfigFlags {
   headers_configured: number | boolean
@@ -327,158 +328,168 @@ function handleCaptchaLoginClick() {
   if (captcha.value) void submitCaptchaLogin()
   else void requestCaptcha()
 }
+
+function onCaptchaEnter() {
+  if (busy.value || !loginAccount.value.trim() || !loginPassword.value) return
+  if (captcha.value && !captchaAnswer.value.trim()) return
+  handleCaptchaLoginClick()
+}
 </script>
 
 <template>
-  <div
-    class="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4"
-    @click.self="!busy && emit('close')"
+  <SourceModal
+    :title="sourceName + ' · 配置'"
+    description="配置保存在服务端，代理请求源站时注入。敏感字段不会回显，留空表示不修改。"
+    :busy="busy"
+    @close="emit('close')"
+    @submit="save"
   >
-    <div class="card my-auto max-h-[calc(100dvh-2rem)] w-full max-w-2xl overflow-y-auto p-5">
-      <div class="mb-1 flex items-start justify-between gap-3">
-        <div class="min-w-0">
-          <h3 class="h-sec truncate">配置「{{ sourceName }}」</h3>
-          <p class="mt-1 text-[12.5px] leading-relaxed text-faint">
-            配置保存在服务端，代理请求源站时注入。敏感字段不会回显，留空表示不修改。
-          </p>
-        </div>
-        <button class="btn btn-ghost btn-sm shrink-0" :disabled="busy" aria-label="关闭" @click="emit('close')">
-          <X class="size-4" />
-        </button>
-      </div>
+    <p v-if="loginPage" class="src-cfg-login">
+      <a class="btn btn-soft btn-sm" :href="loginPage" target="_blank" rel="noopener noreferrer">前往源站登录</a>
+      <span>登录后可在下方保存该源的 Cookie 或令牌，本站无法自动读取其他网站的登录信息。</span>
+    </p>
 
-      <p v-if="loginPage" class="mt-3 text-sm">
-        <a class="btn btn-soft btn-sm" :href="loginPage" target="_blank" rel="noopener noreferrer">前往源站登录</a>
-        登录后可在下方保存该源的 Cookie 或令牌，本站无法自动读取其他网站的登录信息。
-      </p>
-      <div class="mt-4 space-y-4">
-        <div v-for="f in visibilityFields" :key="f.key" class="field !mb-0">
-          <div class="flex flex-wrap items-center gap-2">
-            <label :for="'src-cfg-' + f.key" class="text-[12.5px] font-bold text-dim">{{ f.label }}</label>
-            <span class="chip" :class="flags[f.key] ? 'text-ok' : 'text-faint'">
-              {{ flags[f.key] ? '已配置' : '未配置' }}
-            </span>
-            <button
-              v-if="flags[f.key]"
-              type="button"
-              class="btn btn-ghost btn-sm ml-auto text-err"
-              :disabled="busy"
-              @click="clearField(f.key)"
-            >
-              <Loader2 v-if="clearing === f.key" class="size-3.5 animate-spin" />
-              清除
-            </button>
-          </div>
-          <textarea
-            v-if="f.multiline"
-            :id="'src-cfg-' + f.key"
-            v-model="form[f.key]"
-            class="ta !min-h-[76px]"
-            :placeholder="placeholderOf(f)"
-            autocomplete="off"
-            spellcheck="false"
-          ></textarea>
-          <input
-            v-else
-            :id="'src-cfg-' + f.key"
-            v-model="form[f.key]"
-            :type="f.secret ? 'password' : 'text'"
-            class="inp w-full"
-            :placeholder="placeholderOf(f)"
-            autocomplete="new-password"
-            spellcheck="false"
-          />
-          <p v-if="f.hint" class="text-[12px] leading-relaxed text-faint">{{ f.hint }}</p>
-        </div>
-      </div>
-
-      <div v-if="canCaptchaLogin" class="mt-4 rounded-[var(--r-s)] border border-line p-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <b class="text-[13px]">账号密码登录</b>
-          <span class="chip text-faint">图片验证码</span>
-          <span v-if="refreshConfigured" class="chip text-ok">自动续期已配置</span>
-          <span v-if="reloginRequired" class="chip text-err">需要重新登录</span>
-        </div>
-        <p v-if="reloginRequired" class="mt-2 text-[12px] leading-relaxed text-err">
-          书源登录已失效或 refresh_token 已被清除，请输入邮箱和密码重新登录；也可在下方手动填写 Token。
-        </p>
-        <p v-else class="mt-1.5 text-[12px] leading-relaxed text-faint">
-          输入邮箱和密码后点击「登录」获取图片验证码，再填写验证码完成登录。登录成功后会保存
-          access_token 和 refresh_token 到服务端并自动续期，浏览器和访客不会拿到 Token。
-        </p>
-        <p v-if="refreshConfigured && tokenExpiresLabel && !reloginRequired" class="mt-1 text-[12px] text-faint">
-          当前 access_token 有效期至约 {{ tokenExpiresLabel }}，过期或遇到 401 会自动续期。
-        </p>
-        <div class="mt-2 grid gap-2 sm:grid-cols-2">
-          <input
-            v-model="loginAccount"
-            type="email"
-            class="inp w-full"
-            placeholder="邮箱"
-            autocomplete="username"
-            spellcheck="false"
-          />
-          <input
-            v-model="loginPassword"
-            type="password"
-            class="inp w-full"
-            placeholder="密码"
-            autocomplete="current-password"
-          />
-        </div>
-        <div v-if="captcha" class="mt-2 rounded border border-line p-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-[12px] text-faint">请输入图片中的验证码</span>
-            <button type="button" class="btn btn-ghost btn-sm ml-auto" :disabled="busy" @click="requestCaptcha">
-              <Loader2 v-if="fetchingCaptcha" class="size-3.5 animate-spin" />换一张
-            </button>
-          </div>
-          <img :src="captcha.image" alt="图片验证码" class="mt-2 max-h-24 rounded border border-line bg-white p-1" />
-          <input
-            v-model="captchaAnswer"
-            type="text"
-            class="inp mt-2 w-full"
-            placeholder="图片验证码"
-            autocomplete="off"
-            spellcheck="false"
-            @keydown.enter="submitCaptchaLogin"
-          />
-        </div>
-        <div class="mt-2 flex flex-wrap items-center gap-2">
+    <div class="src-cfg-list">
+      <div v-for="f in visibilityFields" :key="f.key" class="field">
+        <div class="src-cfg-label">
+          <label :for="'src-cfg-' + f.key">{{ f.label }}</label>
+          <span class="src-pill" :class="{ ok: flags[f.key], dot: flags[f.key] }">
+            {{ flags[f.key] ? '已配置' : '未配置' }}
+          </span>
           <button
-            class="btn btn-sm"
-            :disabled="busy || !loginAccount.trim() || !loginPassword || (!!captcha && !captchaAnswer.trim())"
-            @click="handleCaptchaLoginClick"
+            v-if="flags[f.key]"
+            type="button"
+            class="src-btn danger src-cfg-clear"
+            :disabled="busy"
+            @click="clearField(f.key)"
           >
-            <Loader2 v-if="fetchingCaptcha || loggingIn" class="size-3.5 animate-spin" />
-            {{ fetchingCaptcha ? '获取验证码…' : loggingIn ? '登录中…' : '登录' }}
+            <Loader2 v-if="clearing === f.key" class="size-3.5 animate-spin" />
+            清除
           </button>
         </div>
+        <textarea
+          v-if="f.multiline"
+          :id="'src-cfg-' + f.key"
+          v-model="form[f.key]"
+          class="ta src-cfg-ta"
+          :placeholder="placeholderOf(f)"
+          autocomplete="off"
+          spellcheck="false"
+        ></textarea>
+        <input
+          v-else
+          :id="'src-cfg-' + f.key"
+          v-model="form[f.key]"
+          :type="f.secret ? 'password' : 'text'"
+          class="inp"
+          :placeholder="placeholderOf(f)"
+          autocomplete="new-password"
+          spellcheck="false"
+        />
+        <p v-if="f.hint" class="src-hint">{{ f.hint }}</p>
       </div>
+    </div>
 
-      <div v-if="canLogin" class="mt-4 rounded-[var(--r-s)] border border-line p-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <b class="text-[13px]">账号密码登录</b>
-          <span class="chip text-faint">源脚本 account.login</span>
+    <section v-if="canCaptchaLogin" class="src-cfg-panel">
+      <div class="src-cfg-panel-head">
+        <b>账号密码登录</b>
+        <span class="src-pill">图片验证码</span>
+        <span v-if="refreshConfigured" class="src-pill ok">自动续期已配置</span>
+        <span v-if="reloginRequired" class="src-pill bad">需要重新登录</span>
+      </div>
+      <p v-if="reloginRequired" class="src-cfg-warn" role="alert">
+        书源登录已失效或 refresh_token 已被清除，请输入邮箱和密码重新登录；也可在下方手动填写 Token。
+      </p>
+      <p v-else class="src-cfg-desc">
+        输入邮箱和密码后点击「登录」获取图片验证码，再填写验证码完成登录。登录成功后会保存
+        access_token 和 refresh_token 到服务端并自动续期，浏览器和访客不会拿到 Token。
+      </p>
+      <p v-if="refreshConfigured && tokenExpiresLabel && !reloginRequired" class="src-cfg-desc">
+        当前 access_token 有效期至约 {{ tokenExpiresLabel }}，过期或遇到 401 会自动续期。
+      </p>
+      <div class="src-cfg-grid">
+        <input
+          v-model="loginAccount"
+          type="email"
+          class="inp"
+          placeholder="邮箱"
+          aria-label="邮箱"
+          autocomplete="username"
+          spellcheck="false"
+          @keydown.enter.prevent="onCaptchaEnter"
+        />
+        <input
+          v-model="loginPassword"
+          type="password"
+          class="inp"
+          placeholder="密码"
+          aria-label="密码"
+          autocomplete="current-password"
+          @keydown.enter.prevent="onCaptchaEnter"
+        />
+      </div>
+      <div v-if="captcha" class="src-cfg-captcha">
+        <div class="src-cfg-captcha-head">
+          <span>请输入图片中的验证码</span>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="requestCaptcha">
+            <Loader2 v-if="fetchingCaptcha" class="size-3.5 animate-spin" />换一张
+          </button>
         </div>
-        <p class="mt-1.5 text-[12px] leading-relaxed text-faint">
-          填写上面的账号和密码后点击登录：浏览器 Worker 会用源脚本登录一次，换到的 Token/Cookie
-          自动保存到服务端，之后访客通过代理使用，不会拿到凭据。
-        </p>
-        <button class="btn btn-sm mt-2" :disabled="busy || !form.account.trim() || !form.password" @click="saveAndLogin">
+        <img :src="captcha.image" alt="图片验证码" class="src-cfg-captcha-img" />
+        <input
+          v-model="captchaAnswer"
+          type="text"
+          class="inp"
+          placeholder="图片验证码"
+          aria-label="图片验证码"
+          autocomplete="off"
+          spellcheck="false"
+          @keydown.enter.prevent="submitCaptchaLogin"
+        />
+      </div>
+      <div class="src-cfg-actions">
+        <button
+          type="button"
+          class="btn"
+          :disabled="busy || !loginAccount.trim() || !loginPassword || (!!captcha && !captchaAnswer.trim())"
+          @click="handleCaptchaLoginClick"
+        >
+          <Loader2 v-if="fetchingCaptcha || loggingIn" class="size-3.5 animate-spin" />
+          {{ fetchingCaptcha ? '获取验证码…' : loggingIn ? '登录中…' : '登录' }}
+        </button>
+      </div>
+    </section>
+
+    <section v-if="canLogin" class="src-cfg-panel">
+      <div class="src-cfg-panel-head">
+        <b>账号密码登录</b>
+        <span class="src-pill">源脚本 account.login</span>
+      </div>
+      <p class="src-cfg-desc">
+        填写上面的账号和密码后点击登录：浏览器 Worker 会用源脚本登录一次，换到的 Token/Cookie
+        自动保存到服务端，之后访客通过代理使用，不会拿到凭据。
+      </p>
+      <div class="src-cfg-actions">
+        <button
+          type="button"
+          class="btn"
+          :disabled="busy || !form.account.trim() || !form.password"
+          @click="saveAndLogin"
+        >
           <Loader2 v-if="loggingIn" class="size-3.5 animate-spin" />
           {{ loggingIn ? '登录中…' : '保存并登录' }}
         </button>
       </div>
+    </section>
 
-      <p v-if="errMsg" class="mt-3 text-[12.5px] leading-relaxed text-err">{{ errMsg }}</p>
+    <p v-if="errMsg" class="src-cfg-err" role="alert">{{ errMsg }}</p>
 
-      <div class="mt-5 flex flex-wrap items-center justify-end gap-2">
-        <button class="btn btn-ghost" :disabled="busy" @click="emit('close')">关闭</button>
-        <button class="btn" :disabled="busy" @click="save">
-          <Loader2 v-if="saving" class="size-4 animate-spin" />保存配置
-        </button>
-      </div>
-    </div>
-  </div>
+    <template #footer>
+      <button type="button" class="btn" :disabled="busy" @click="emit('close')">关闭</button>
+      <span class="src-spacer"></span>
+      <button type="submit" class="btn src-primary" :disabled="busy">
+        <Loader2 v-if="saving" class="size-4 animate-spin" />保存配置
+      </button>
+    </template>
+  </SourceModal>
 </template>

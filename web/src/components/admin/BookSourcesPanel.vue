@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import DefaultSource from "./DefaultSource.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload, X } from 'lucide-vue-next'
+import { computed, onMounted, ref, watch } from 'vue'
+import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
+import SourceModal from './SourceModal.vue'
 
 type FilterKey = 'all' | 'enabled' | 'disabled'
 type ModalTab = 'file' | 'paste'
@@ -117,10 +118,6 @@ function closeModal() {
   modalOpen.value = false
 }
 
-function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape' && modalOpen.value) closeModal()
-}
-
 async function readFile(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
   if (!f) return
@@ -207,9 +204,7 @@ async function openConfig(s: BookSourceRow) {
 
 onMounted(() => {
   load()
-  window.addEventListener('keydown', onKey)
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
@@ -383,17 +378,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </section>
     </template>
 
-    <div v-if="modalOpen" class="src-overlay" @click.self="closeModal">
-      <div class="src-modal" role="dialog" aria-modal="true" aria-labelledby="book-modal-title">
-        <div class="src-modal-head">
-          <div>
-            <h2 id="book-modal-title">导入小说源</h2>
-            <p>导入「阅读」App 格式的 JSON 书源，规则驱动。</p>
-          </div>
-          <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="submitting" @click="closeModal">
-            <X class="size-4" />
-          </button>
-        </div>
+    <SourceModal
+      v-if="modalOpen"
+      title="导入小说源"
+      description="导入「阅读」App 格式的 JSON 书源，规则驱动。"
+      :busy="submitting"
+      @close="closeModal"
+      @submit="submitImport"
+    >
+      <template #tabs>
         <div class="src-tabs" role="tablist" aria-label="导入方式">
           <button type="button" role="tab" :aria-selected="modalTab === 'file'" @click="modalTab = 'file'">
             上传 JSON
@@ -402,45 +395,42 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             粘贴 JSON
           </button>
         </div>
-        <form class="src-modal-form" @submit.prevent="submitImport">
-          <div class="src-modal-body">
-            <div v-show="modalTab === 'file'" class="src-tab-panel" role="tabpanel">
-              <div class="src-dropzone">
-                <label class="btn btn-soft">
-                  选择 JSON 文件
-                  <input type="file" accept=".json,.txt" class="hidden" @change="readFile" />
-                </label>
-                <span>{{ fileName || '支持单个书源对象或书源数组（.json / .txt）' }}</span>
-              </div>
-              <p class="src-modal-note">选择文件后由浏览器读取内容，确认后即可导入。</p>
-            </div>
-            <div v-show="modalTab === 'paste'" class="src-tab-panel" role="tabpanel">
-              <label class="field">JSON 内容
-                <textarea
-                  v-model="json"
-                  class="ta"
-                  placeholder='{"bookSourceName":"…","bookSourceUrl":"…","ruleSearch":{…}}'
-                ></textarea>
-              </label>
-              <p class="src-modal-note">支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。</p>
-            </div>
-          </div>
-          <div class="src-modal-foot">
-            <button type="button" class="btn" :disabled="submitting" @click="closeModal">取消</button>
-            <button
-              type="submit"
-              class="btn src-primary"
-              :disabled="submitting || (modalTab === 'file' && !json.trim())"
-            >
-              <Loader2 v-if="submitting" class="size-4 animate-spin" />
-              <Upload v-else-if="modalTab === 'file'" class="size-4" />
-              <Plus v-else class="size-4" />
-              {{ modalTab === 'file' ? '上传并导入' : '导入书源' }}
-            </button>
-          </div>
-        </form>
+      </template>
+      <div v-show="modalTab === 'file'" class="src-tab-panel" role="tabpanel">
+        <div class="src-dropzone">
+          <label class="btn btn-soft">
+            选择 JSON 文件
+            <input type="file" accept=".json,.txt" class="hidden" @change="readFile" />
+          </label>
+          <span>{{ fileName || '支持单个书源对象或书源数组（.json / .txt）' }}</span>
+        </div>
+        <p class="src-modal-note">选择文件后由浏览器读取内容，确认后即可导入。</p>
       </div>
-    </div>
+      <div v-show="modalTab === 'paste'" class="src-tab-panel" role="tabpanel">
+        <label class="field">JSON 内容
+          <textarea
+            v-model="json"
+            class="ta"
+            placeholder='{"bookSourceName":"…","bookSourceUrl":"…","ruleSearch":{…}}'
+          ></textarea>
+        </label>
+        <p class="src-modal-note">支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。</p>
+      </div>
+      <template #footer>
+        <button type="button" class="btn" :disabled="submitting" @click="closeModal">取消</button>
+        <span class="src-spacer"></span>
+        <button
+          type="submit"
+          class="btn src-primary"
+          :disabled="submitting || (modalTab === 'file' && !json.trim())"
+        >
+          <Loader2 v-if="submitting" class="size-4 animate-spin" />
+          <Upload v-else-if="modalTab === 'file'" class="size-4" />
+          <Plus v-else class="size-4" />
+          {{ modalTab === 'file' ? '上传并导入' : '导入书源' }}
+        </button>
+      </template>
+    </SourceModal>
 
     <!-- 源配置弹窗 -->
     <SourceConfigModal

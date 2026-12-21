@@ -345,7 +345,7 @@ html[data-theme="dark"] .adm-src {
   padding: 10px 12px;
   border: 1px solid var(--src-line);
   border-radius: 7px;
-  background: var(--src-wash);
+  background: var(--src-paper);
   color: var(--src-ink);
   font-family: var(--font-code);
   font-size: 12px;
@@ -990,6 +990,15 @@ html[data-theme="dark"] .adm-src .card {
   background: var(--src-overlay);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
+  animation: src-fade 0.16s ease;
+}
+@keyframes src-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 .src-modal {
   display: flex;
@@ -1002,6 +1011,10 @@ html[data-theme="dark"] .adm-src .card {
   box-shadow: var(--src-shadow-pop);
   overflow: hidden;
   animation: src-pop 0.18s ease;
+}
+.src-modal:focus,
+.src-modal:focus-visible {
+  outline: none;
 }
 .src-modal.src-modal-sm {
   width: min(100%, 480px);
@@ -1023,12 +1036,16 @@ html[data-theme="dark"] .adm-src .card {
   gap: 12px;
   padding: 17px 20px 10px;
 }
+.src-modal-head > div {
+  min-width: 0;
+}
 .src-modal-head h2 {
   margin: 0;
   color: var(--src-ink);
   font-size: 17px;
   font-weight: 750;
   letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
 }
 .src-modal-head p {
   margin: 4px 0 0;
@@ -1216,6 +1233,147 @@ html[data-theme="dark"] .adm-src .card {
   font-size: 12px;
   line-height: 1.6;
 }
+.src-cfg-list {
+  display: grid;
+  gap: 14px;
+}
+.src-cfg-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+.src-cfg-label label {
+  color: var(--src-muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.src-cfg-clear {
+  margin-left: auto;
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.adm-src textarea.src-cfg-ta {
+  min-height: 78px;
+}
+.src-cfg-login {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  color: var(--src-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.src-cfg-panel {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--src-line);
+  border-radius: 10px;
+  background: var(--src-wash);
+}
+.src-cfg-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.src-cfg-panel-head b {
+  color: var(--src-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+.src-cfg-desc {
+  margin: 0;
+  color: var(--src-muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.src-cfg-warn {
+  margin: 0;
+  color: var(--src-bad);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.src-cfg-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.src-cfg-captcha {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  padding: 10px;
+  border: 1px solid var(--src-line);
+  border-radius: 8px;
+  background: var(--src-paper);
+}
+.src-cfg-captcha-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  color: var(--src-muted);
+  font-size: 12px;
+}
+.src-cfg-captcha-img {
+  display: block;
+  max-width: 100%;
+  max-height: 96px;
+  padding: 4px;
+  border: 1px solid var(--src-line);
+  border-radius: 7px;
+  background: #fff;
+}
+.src-cfg-captcha .inp {
+  width: 100%;
+}
+.src-cfg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.src-cfg-err {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--src-bad) 30%, var(--src-line));
+  border-radius: 8px;
+  background: var(--src-bad-bg);
+  color: var(--src-bad);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.src-cfg-err-inline {
+  color: var(--src-bad);
+}
+.src-opt-sub {
+  margin: 2px 0 0;
+  color: var(--src-ink);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.adm-src select.src-opt-multi {
+  height: 8rem;
+  min-height: 8rem;
+  padding: 6px 8px;
+  overflow-y: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .src-overlay,
+  .src-modal {
+    animation: none;
+  }
+}
 
 /* ---------- responsive ---------- */
 @media (max-width: 900px) {
@@ -1316,5 +1474,11 @@ html[data-theme="dark"] .adm-src .card {
   }
   .src-modal-foot {
     padding: 10px 14px 13px;
+  }
+  .src-cfg-grid {
+    grid-template-columns: 1fr;
+  }
+  .src-cfg-panel {
+    padding: 10px 12px;
   }
 }

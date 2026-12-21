@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ChevronDown, ChevronUp, Download, Loader2, Music, Save, Upload, X } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
+import { ChevronDown, ChevronUp, Download, Loader2, Music, Save, Upload } from 'lucide-vue-next'
 import { api, put, post, del } from '@/lib/api'
 import { musicCatalog, type Plugin } from '../../../../src/modules/musicCatalog'
 import { refreshSiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
+import SourceModal from './SourceModal.vue'
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
@@ -61,10 +62,11 @@ function openLogin(p:Plugin){closeLogin();login.value=p;host.value=p.authHost||'
 function openImport(){modalTab.value='js';modalOpen.value=true}
 function closeImportModal(){if(busy.value)return;modalOpen.value=false;report.value=''}
 function pickFiles(){if(!busy.value)fileInput.value?.click()}
-function onKey(e:KeyboardEvent){
-  if(e.key!=='Escape')return
-  if(login.value)cancelLogin()
-  else if(modalOpen.value)closeImportModal()
+function submitImport(){
+  if(busy.value)return
+  if(entries.value.length){void importSelected();return}
+  if(modalTab.value==='feed'){void subscription();return}
+  pickFiles()
 }
 function toggleSource(id:string){
   if(sources.value.includes(id))sources.value=sources.value.filter(x=>x!==id)
@@ -209,9 +211,7 @@ async function save() {
 
 onMounted(() => {
   load()
-  window.addEventListener('keydown', onKey)
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
@@ -431,53 +431,44 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </details>
     </template>
 
-    <div v-if="login" class="src-overlay" @click.self="cancelLogin">
-      <div class="src-modal src-modal-sm" role="dialog" aria-modal="true" aria-labelledby="music-login-title">
-        <div class="src-modal-head">
-          <div>
-            <h2 id="music-login-title">{{ login.name }} · 登录配置</h2>
-            <p>仅向该音源登录域名发送。留空的字段不会发送，保存将替换原凭据。</p>
-          </div>
-          <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="busy" @click="cancelLogin">
-            <X class="size-4" />
-          </button>
-        </div>
-        <form class="src-modal-form" @submit.prevent="manage(login, 'save')">
-          <div class="src-modal-body">
-            <label class="field">接口域名
-              <input v-model="host" class="inp" placeholder="接口域名，如 api.example.com" />
-            </label>
-            <label class="field">Cookie
-              <input type="password" autocomplete="new-password" class="inp" v-model="cookie" placeholder="Cookie" />
-            </label>
-            <label class="field">Bearer 令牌
-              <input type="password" autocomplete="new-password" class="inp" v-model="token" placeholder="Bearer 令牌" />
-            </label>
-          </div>
-          <div class="src-modal-foot">
-            <button type="button" class="btn" :disabled="busy" @click="cancelLogin">取消</button>
-            <span class="src-spacer"></span>
-            <button v-if="login.authHost" type="button" :disabled="busy" class="btn" @click="manage(login, 'clear')">清除登录</button>
-            <button type="submit" class="btn src-primary" :disabled="busy">
-              <Loader2 v-if="busy" class="size-4 animate-spin" />
-              保存登录
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <SourceModal
+      v-if="login"
+      size="sm"
+      :title="login.name + ' · 登录配置'"
+      description="仅向该音源登录域名发送。留空的字段不会发送，保存将替换原凭据。"
+      :busy="busy"
+      @close="cancelLogin"
+      @submit="manage(login, 'save')"
+    >
+      <label class="field">接口域名
+        <input v-model="host" class="inp" placeholder="接口域名，如 api.example.com" />
+      </label>
+      <label class="field">Cookie
+        <input type="password" autocomplete="new-password" class="inp" v-model="cookie" placeholder="Cookie" />
+      </label>
+      <label class="field">Bearer 令牌
+        <input type="password" autocomplete="new-password" class="inp" v-model="token" placeholder="Bearer 令牌" />
+      </label>
+      <template #footer>
+        <button type="button" class="btn" :disabled="busy" @click="cancelLogin">取消</button>
+        <span class="src-spacer"></span>
+        <button v-if="login.authHost" type="button" :disabled="busy" class="btn" @click="manage(login, 'clear')">清除登录</button>
+        <button type="submit" class="btn src-primary" :disabled="busy">
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
+          保存登录
+        </button>
+      </template>
+    </SourceModal>
 
-    <div v-if="modalOpen" class="src-overlay" @click.self="closeImportModal">
-      <div class="src-modal" role="dialog" aria-modal="true" aria-labelledby="music-modal-title">
-        <div class="src-modal-head">
-          <div>
-            <h2 id="music-modal-title">导入音乐源</h2>
-            <p>导入 MusicFree 插件脚本，或读取订阅后确认名称和标识。</p>
-          </div>
-          <button type="button" class="src-modal-close" aria-label="关闭弹窗" :disabled="busy" @click="closeImportModal">
-            <X class="size-4" />
-          </button>
-        </div>
+    <SourceModal
+      v-if="modalOpen"
+      title="导入音乐源"
+      description="导入 MusicFree 插件脚本，或读取订阅后确认名称和标识。"
+      :busy="busy"
+      @close="closeImportModal"
+      @submit="submitImport"
+    >
+      <template #tabs>
         <div class="src-tabs" role="tablist" aria-label="导入方式">
           <button type="button" role="tab" :aria-selected="modalTab === 'js'" @click="modalTab = 'js'">
             JS 插件
@@ -486,55 +477,52 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             订阅地址
           </button>
         </div>
-        <form class="src-modal-form" @submit.prevent="modalTab === 'js' ? pickFiles() : subscription()">
-          <div class="src-modal-body">
-            <div v-show="modalTab === 'js'" class="src-tab-panel" role="tabpanel">
-              <div class="src-dropzone">
-                <button type="button" class="btn btn-soft" :disabled="busy" @click="pickFiles">选择 .js 插件</button>
-                <span>支持同时选择多个脚本，单个不超过 350 KB</span>
-              </div>
-              <input ref="fileInput" type="file" accept=".js" multiple class="hidden" :disabled="busy" @change="readFiles" />
-              <p class="src-modal-note">
-                仅支持可信的公开 MusicFree 插件，勿上传含密钥的脚本。导入后可在列表里确认名称、标识、顺序与登录配置；相同标识会更新插件并清除旧登录配置。
-              </p>
-            </div>
-            <div v-show="modalTab === 'feed'" class="src-tab-panel" role="tabpanel">
-              <label class="field">HTTPS 订阅地址
-                <input v-model="feed" class="inp" inputmode="url" placeholder="HTTPS 订阅地址" spellcheck="false" />
-              </label>
-              <p class="src-modal-note">
-                读取订阅后确认名称和标识，再导入选中项。相同标识会更新插件并清除旧登录配置。
-              </p>
-            </div>
-            <div v-if="entries.length" class="src-entry-list">
-              <p class="src-modal-note">确认名称和标识。相同标识会更新插件并清除旧登录配置。</p>
-              <label v-for="(x, i) in entries" :key="i" class="src-entry-row">
-                <input type="checkbox" v-model="x.selected" :aria-label="'选择 ' + x.name" />
-                <input v-model="x.name" class="inp" aria-label="名称" />
-                <input v-model="x.id" class="inp" aria-label="标识" maxlength="48" />
-                <span v-if="catalog.some(p=>p.id===x.id)" class="src-pill warn">更新</span>
-              </label>
-            </div>
-            <p v-if="report" role="status" class="src-import-report">{{ report }}</p>
-          </div>
-          <div class="src-modal-foot">
-            <button type="button" class="btn" :disabled="busy" @click="closeImportModal">取消</button>
-            <button v-if="entries.length" type="button" class="btn src-primary" :disabled="busy" @click="importSelected">
-              <Loader2 v-if="busy" class="size-4 animate-spin" />
-              <Upload v-else class="size-4" />
-              导入选中项
-            </button>
-            <button v-else-if="modalTab === 'feed'" type="button" class="btn src-primary" :disabled="busy || !feed.trim()" @click="subscription">
-              <Loader2 v-if="busy" class="size-4 animate-spin" />
-              <Download v-else class="size-4" />
-              读取订阅
-            </button>
-            <button v-else type="button" class="btn src-primary" :disabled="busy" @click="pickFiles">
-              <Upload class="size-4" />导入 JS 插件
-            </button>
-          </div>
-        </form>
+      </template>
+      <div v-show="modalTab === 'js'" class="src-tab-panel" role="tabpanel">
+        <div class="src-dropzone">
+          <button type="button" class="btn btn-soft" :disabled="busy" @click="pickFiles">选择 .js 插件</button>
+          <span>支持同时选择多个脚本，单个不超过 350 KB</span>
+        </div>
+        <input ref="fileInput" type="file" accept=".js" multiple class="hidden" :disabled="busy" @change="readFiles" />
+        <p class="src-modal-note">
+          仅支持可信的公开 MusicFree 插件，勿上传含密钥的脚本。导入后可在列表里确认名称、标识、顺序与登录配置；相同标识会更新插件并清除旧登录配置。
+        </p>
       </div>
-    </div>
+      <div v-show="modalTab === 'feed'" class="src-tab-panel" role="tabpanel">
+        <label class="field">HTTPS 订阅地址
+          <input v-model="feed" class="inp" inputmode="url" placeholder="HTTPS 订阅地址" spellcheck="false" />
+        </label>
+        <p class="src-modal-note">
+          读取订阅后确认名称和标识，再导入选中项。相同标识会更新插件并清除旧登录配置。
+        </p>
+      </div>
+      <div v-if="entries.length" class="src-entry-list">
+        <p class="src-modal-note">确认名称和标识。相同标识会更新插件并清除旧登录配置。</p>
+        <label v-for="(x, i) in entries" :key="i" class="src-entry-row">
+          <input type="checkbox" v-model="x.selected" :aria-label="'选择 ' + x.name" />
+          <input v-model="x.name" class="inp" aria-label="名称" />
+          <input v-model="x.id" class="inp" aria-label="标识" maxlength="48" />
+          <span v-if="catalog.some(p=>p.id===x.id)" class="src-pill warn">更新</span>
+        </label>
+      </div>
+      <p v-if="report" role="status" class="src-import-report">{{ report }}</p>
+      <template #footer>
+        <button type="button" class="btn" :disabled="busy" @click="closeImportModal">取消</button>
+        <span class="src-spacer"></span>
+        <button v-if="entries.length" type="submit" class="btn src-primary" :disabled="busy">
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
+          <Upload v-else class="size-4" />
+          导入选中项
+        </button>
+        <button v-else-if="modalTab === 'feed'" type="submit" class="btn src-primary" :disabled="busy || !feed.trim()">
+          <Loader2 v-if="busy" class="size-4 animate-spin" />
+          <Download v-else class="size-4" />
+          读取订阅
+        </button>
+        <button v-else type="submit" class="btn src-primary" :disabled="busy">
+          <Upload class="size-4" />导入 JS 插件
+        </button>
+      </template>
+    </SourceModal>
   </div>
 </template>
