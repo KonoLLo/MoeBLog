@@ -2,7 +2,7 @@
 import PageNav from "@/components/PageNav.vue"
 import {PAGE_SIZE} from "@/lib/mediaPages"
 import { watch, computed, onMounted, onUnmounted, ref } from 'vue'
-import { ArrowLeft, Heart, ListPlus, Loader2, Music, Play } from 'lucide-vue-next'
+import { ArrowLeft, Heart, ListPlus, Loader2, Music, Play, Search } from 'lucide-vue-next'
 import { toast } from '@/lib/toast'
 import { loadSiteConfig } from '@/lib/siteConfig'
 import AlbumShelf from '@/components/AlbumShelf.vue'
@@ -17,6 +17,7 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import { musicCatalog, type Plugin } from '../../../src/modules/musicCatalog'
 import { call } from '@/music/client'
 import { identity, songs, mergeTracks, mediaUrl, type Song } from '@/music/tracks'
+import { searchChapters } from '@/lib/chapterSearch'
 import {
   enqueue,
   favorite,
@@ -134,7 +135,16 @@ let seq = 0
 const catalog = ref<Plugin[]>([])
 const artist = (id: string) => catalog.value.find((p) => p.id === id)?.name || id
 const same = (song: Song) => active.value && current.value && identity(current.value) === identity(song)
-const play = (i: number) => (same(rows.value[i]) ? toggle() : enqueue(rows.value, i))
+function play(i: number) {
+  const song = displayRows.value[i]
+  if (!song) return
+  if (same(song)) return toggle()
+  if (chapterSearching.value) {
+    const original = results.value.findIndex((item) => identity(item) === identity(song))
+    if (original >= 0) return enqueue(results.value, original)
+  }
+  enqueue(displayRows.value, i)
+}
 const enabled = ref<string[]>([])
 const configured = ref(false)
 const kinds = ref(sourceKinds([]))
@@ -221,9 +231,11 @@ const groups = computed(() => {
 })
 const tilePage = ref(1)
 const rowPage = ref(1)
+const chapterQuery = ref('')
 const rowStart = computed(() => (rowPage.value - 1) * PAGE_SIZE)
 watch(chosen, () => (rowPage.value = 1))
 watch(expanded, () => (tilePage.value = 1))
+watch(chapterQuery, () => { rowPage.value = 1 }, { flush: 'sync' })
 const canLoadSongs = computed(
   () => tab.value === '搜索' && Object.values(nextSongs.value).some(Boolean),
 )
@@ -240,6 +252,7 @@ function reset() {
   searchTypeMap.value = {}
   songSources.value = []
   tilePage.value = rowPage.value = 1
+  chapterQuery.value = ''
   more.value = false
   expanded.value = ''
   seq++
@@ -397,6 +410,14 @@ async function loadMoreSongsOnce(n: number) {
 async function showRows(target: number) {
   if (pending.value) return
   if (detail.value) {
+    if (chapterSearching.value) {
+      rowPage.value = Math.max(
+        1,
+        Math.min(target, Math.ceil(displayRows.value.length / PAGE_SIZE) || 1),
+      )
+      window.scrollTo(0, 0)
+      return
+    }
     const n = seq
     pending.value = 1
     error.value = ''
@@ -615,6 +636,18 @@ const isBook = computed(
     albumMode.value === 'chapters' &&
     !!albumIdOf(selected.value),
 )
+const chapterSearching = computed(
+  () => detail.value && isBook.value && !!chapterQuery.value.trim(),
+)
+const displayRows = computed(() =>
+  chapterSearching.value ? searchChapters(results.value, chapterQuery.value) : rows.value,
+)
+const listMore = computed(() =>
+  detail.value ? !chapterSearching.value && more.value : !detail.value && canLoadSongs.value,
+)
+const listPages = computed(() =>
+  listMore.value ? 0 : Math.ceil(displayRows.value.length / PAGE_SIZE),
+)
 const hasBook = computed(() =>
   savedBooks.value.some(
     (b) => b.source === albumSource.value && String(b.albumId) === albumIdOf(selected.value),
@@ -795,6 +828,7 @@ async function openAlbum(item: any, opts: AlbumOptions = {}) {
   more.value = false
   page = 0
   rowPage.value = 1
+  chapterQuery.value = ''
   error.value = ''
   errorCode.value = ''
   retryHint.value = ''
@@ -954,6 +988,7 @@ function restore(s: DetailSnapshot) {
   detail.value = true
 }
 function back() {
+  chapterQuery.value = ''
   if (detailStack.value.length) {
     seq++
     pending.value = 0
@@ -980,8 +1015,9 @@ function back() {
   albumPage.value = 1
 }
 function playAll() {
-  if (!rows.value.length) return
-  enqueue(rows.value, detail.value && isBook.value ? rowStart.value : 0)
+  const list = displayRows.value
+  if (!list.length) return
+  enqueue(list, detail.value && isBook.value ? rowStart.value : 0)
 }
 const bootFailed = ref(false)
 function savedSource(book:boolean) {
@@ -1203,46 +1239,71 @@ onUnmounted(() => {
             <Play class="size-4" />{{ isBook?'播放本页':'播放全部' }}
           </button>
         </header>
-        <div class="track-grid">
-        <div v-for="(s, i) in rows.slice(rowStart,rowStart+PAGE_SIZE)" :key="identity(s) + i" class="row">
-          <button class="track" @click="play(rowStart+i)">
-            <span class="thumb"
-              ><Music class="size-5" /><img
-                v-if="s.pic"
-                :src="s.pic"
-                loading="lazy"
-                alt=""
-                referrerpolicy="no-referrer"
-                @error="($event.target as HTMLElement).hidden = true"
-            /></span>
-            <span class="min-w-0 flex-1">
-              <b class="block truncate" :class="same(s) && 'text-primary'"
-                >{{ same(s) && playing ? '♫ ' : '' }}{{ s.name }}</b
-              >
-              <small class="block truncate text-dim"
-                >{{ s.artist }}
-                {{
-                  s.entries
-                    ? ' · ' +
-                      (s.entries.length > 1 ? s.entries.length + ' 个源' : artist(s.entries[0].source))
-                    : ''
-                }}</small
-              >
+        <div v-if="isBook" class="toc-tools">
+          <div class="toc-search relative">
+            <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
+            <input
+              v-model="chapterQuery"
+              type="search"
+              class="inp !pl-9"
+              placeholder="搜索章节名或集数"
+              aria-label="搜索章节名或集数"
+              enterkeyhint="search"
+              @keydown.enter="($event.target as HTMLInputElement).blur()"
+            />
+          </div>
+          <div v-if="chapterQuery.trim()" class="toc-range">
+            <span role="status" class="text-[12.5px] text-faint">
+              找到 {{ displayRows.length }} 章
             </span>
-            <small v-if="s.duration" class="text-faint">{{ fmt(s.duration) }}</small>
-          </button>
-          <button class="ico" aria-label="管理歌单" @click="pick(s)"><ListPlus /></button>
-          <button class="ico" :aria-label="likes.has(identity(s)) ? '取消收藏' : '收藏'" @click="favorite(s)">
-            <Heart :class="likes.has(identity(s)) ? 'text-primary fill-current' : ''" />
-          </button>
+            <button v-if="chapterQuery" class="text-sm text-primary-deep" @click="chapterQuery = ''">
+              清空
+            </button>
+          </div>
         </div>
-        </div>
-        <PageNav
-          :page="rowPage"
-          :pages="(detail ? more : (!detail && canLoadSongs)) ? 0 : Math.ceil(rows.length/PAGE_SIZE)"
-          :has-next="detail ? more : (!detail && canLoadSongs)"
-          @change="showRows"
-        />
+        <div v-if="!displayRows.length" class="empty !py-8">没有匹配的章节</div>
+        <template v-else>
+          <div class="track-grid">
+          <div v-for="(s, i) in displayRows.slice(rowStart,rowStart+PAGE_SIZE)" :key="identity(s) + i" class="row">
+            <button class="track" @click="play(rowStart+i)">
+              <span class="thumb"
+                ><Music class="size-5" /><img
+                  v-if="s.pic"
+                  :src="s.pic"
+                  loading="lazy"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  @error="($event.target as HTMLElement).hidden = true"
+              /></span>
+              <span class="min-w-0 flex-1">
+                <b class="block truncate" :class="same(s) && 'text-primary'"
+                  >{{ same(s) && playing ? '♫ ' : '' }}{{ s.name }}</b
+                >
+                <small class="block truncate text-dim"
+                  >{{ s.artist }}
+                  {{
+                    s.entries
+                      ? ' · ' +
+                        (s.entries.length > 1 ? s.entries.length + ' 个源' : artist(s.entries[0].source))
+                      : ''
+                  }}</small
+                >
+              </span>
+              <small v-if="s.duration" class="text-faint">{{ fmt(s.duration) }}</small>
+            </button>
+            <button class="ico" aria-label="管理歌单" @click="pick(s)"><ListPlus /></button>
+            <button class="ico" :aria-label="likes.has(identity(s)) ? '取消收藏' : '收藏'" @click="favorite(s)">
+              <Heart :class="likes.has(identity(s)) ? 'text-primary fill-current' : ''" />
+            </button>
+          </div>
+          </div>
+          <PageNav
+            :page="rowPage"
+            :pages="listPages"
+            :has-next="listMore"
+            @change="showRows"
+          />
+        </template>
       </section>
       <div v-else-if="!error && !pending && !tiles.length && !(detail && albumMode === 'albums' && albumTiles.length) && !(tab==='收藏' && savedBooks.length)" class="card text-center text-dim">
         {{ emptyMessage() }}
@@ -1289,6 +1350,28 @@ onUnmounted(() => {
 .sections button[aria-pressed='true'] {
   border-color: var(--color-primary);
 }
+.toc-tools,
+.toc-range {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.toc-tools {
+  margin-bottom: 14px;
+}
+.toc-search {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+.toc-search input {
+  width: 100%;
+  height: 44px;
+  font-size: 16px;
+}
+.toc-range > button {
+  min-height: 44px;
+}
 .ranks button {
   flex: 1;
   min-height: 40px;
@@ -1322,6 +1405,15 @@ onUnmounted(() => {
     min-height: 40px;
     justify-content: center;
     font-size: 13px;
+  }
+  .toc-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    margin-bottom: 8px;
+  }
+  .toc-range {
+    justify-content: space-between;
+    gap: 6px;
   }
 }
 .thumb {

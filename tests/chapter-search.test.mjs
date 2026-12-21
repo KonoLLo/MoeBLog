@@ -16,3 +16,17 @@ test('目录章名搜索忽略大小写和空格，清空后恢复原始顺序',
   assert.deepEqual(searchChapters(list, '小 雨'), [list[2]])
   assert.equal(searchChapters(list, ' '), list)
 })
+test('听书章节支持集数、集字后缀与前导零精确匹配', () => {
+  const audio = [
+    '大苍守夜人-001集 穿越',
+    '大苍守夜人-029集 试探',
+    '大苍守夜人-1895章 尾声',
+    '大苍守夜人-第一百八十九集 番外',
+  ].map(name => ({name}))
+  assert.deepEqual(searchChapters(audio, '29'), [audio[1]])
+  assert.deepEqual(searchChapters(audio, '第29集'), [audio[1]])
+  assert.deepEqual(searchChapters(audio, '0029集'), [audio[1]])
+  assert.deepEqual(searchChapters(audio, '1895'), [audio[2]])
+  assert.deepEqual(searchChapters(audio, '第一百八十九集'), [audio[3]])
+  assert.deepEqual(searchChapters(audio, '尾声'), [audio[2]])
+})

@@ -23,6 +23,7 @@ const {
   resolveMusicSources,
 } = await import('../web/src/music/sources.ts')
 const { createDiscovery } = await import('../web/src/music/discovery.ts')
+const { fetchKwtingAlbum, isKwtingMeta, kwtingAlbumId } = await import('../web/src/music/kwting.ts')
 const { invokePlugin } = await import('../web/src/music/runtime.ts')
 const { kuwoMobiUrl, kuwoPreview, relayKuwoDirect } = await import('../web/src/music/relay.ts')
 const { songs, mergeTracks, mediaUrl, identity } = await import('../web/src/music/tracks.ts')
@@ -2283,4 +2284,280 @@ test('SpaceDJ 分类参数和搜索受限时的榜单检索', async () => {
   assert.equal((await d.searchTracks('dj','other','music')).data[0].id,'cycle_all')
   assert.equal(attempts,1)
   await assert.rejects(d.searchTracks('another','other','music'), /403/)
+})
+
+test('酷我听书专辑接口聚合全部页码、去重并按集数排序', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  const makeRows = (tracks) =>
+    tracks.map((track) => ({
+      id: String(100000 + track),
+      name: `第${track}集 &amp; 测试`,
+      artist: '播讲者',
+      duration: String(60 + track),
+      track: String(track),
+      pic120: 'http://img2.kuwo.cn/star/albumcover/120/a.png',
+    }))
+  const page0 = [...makeRows(Array.from({ length: 300 }, (_, i) => 300 - i)), makeRows([1])[0]]
+  const page1 = makeRows([302, 301])
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(String(input))
+    calls.push({ url, init })
+    const pn = url.searchParams.get('pn')
+    return Response.json({
+      songnum: '302',
+      name: '大苍守夜人 &amp; 测试',
+      artist: '旗子书屋',
+      hts_img: 'http://img1.kuwo.cn/star/albumcover/240/a.png',
+      musiclist: pn === '0' ? page0 : pn === '1' ? page1 : [],
+    })
+  })
+  const res = await music.request('/kwting/album/990101', { method: 'GET' }, env)
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=600')
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].url.origin + calls[0].url.pathname, 'https://searchlist.kuwo.cn/r.s')
+  for (const [key, value] of Object.entries({
+    stype: 'albuminfo',
+    albumid: '990101',
+    show_copyright_off: '1',
+    alflac: '1',
+    vipver: '1',
+    sortby: '1',
+    newver: '1',
+    mobi: '1',
+    rn: '300',
+  }))
+    assert.equal(calls[0].url.searchParams.get(key), value)
+  assert.deepEqual(calls.map((call) => call.url.searchParams.get('pn')).sort(), ['0', '1'])
+  assert.equal(calls[0].init.redirect, 'manual')
+  assert.equal(calls[0].init.headers.Referer, 'https://www.kuwo.cn/')
+  assert.ok(calls[0].init.headers['User-Agent'].includes('Mozilla/5.0'))
+  const data = await res.json()
+  assert.equal(data.albumId, '990101')
+  assert.equal(data.title, '大苍守夜人 & 测试')
+  assert.equal(data.artist, '旗子书屋')
+  assert.equal(data.artwork, 'https://img1.kuwo.cn/star/albumcover/500/a.png')
+  assert.equal(data.total, 302)
+  assert.equal(data.items.length, 302)
+  assert.deepEqual(data.items[0], {
+    id: 'kwting_song_100001',
+    title: '第1集 & 测试',
+    artist: '播讲者',
+    duration: 61,
+  })
+  assert.deepEqual(data.items.at(-1), {
+    id: 'kwting_song_100302',
+    title: '第302集 & 测试',
+    artist: '播讲者',
+    duration: 362,
+  })
+
+  calls.length = 0
+  const cached = await music.request('/kwting/album/990101', { method: 'GET' }, env)
+  assert.equal(cached.status, 200)
+  assert.equal(calls.length, 0)
+  assert.equal((await cached.json()).items.length, 302)
+})
+
+test('酷我听书专辑接口校验参数、合并并发请求并区分失败状态', async (t) => {
+  const { db, env } = makeEnv()
+  t.after(() => db.close())
+  const counts = new Map()
+  let release
+  const gate = new Promise((resolve) => {
+    release = resolve
+  })
+  let markStarted
+  const started = new Promise((resolve) => {
+    markStarted = resolve
+  })
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(String(input))
+    const albumId = url.searchParams.get('albumid')
+    counts.set(albumId, (counts.get(albumId) || 0) + 1)
+    if (albumId === '990102') {
+      markStarted()
+      await gate
+      return Response.json({
+        songnum: '1',
+        name: '并发专辑',
+        artist: '作者',
+        musiclist: [{ id: '9001', name: '001集', track: '1', duration: '30' }],
+      })
+    }
+    if (albumId === '990104')
+      return Response.json({ songnum: '0', name: '空专辑', musiclist: [] })
+    if (albumId === '990105') throw new DOMException('timeout', 'TimeoutError')
+    return new Response('upstream error', { status: 500 })
+  })
+  for (const id of ['abc', '12abc', '1234567890123456']) {
+    const bad = await music.request('/kwting/album/' + id, { method: 'GET' }, env)
+    assert.equal(bad.status, 400)
+    assert.equal((await bad.json()).code, 'bad_request')
+  }
+  assert.equal(counts.size, 0)
+
+  const first = music.request('/kwting/album/990102', { method: 'GET' }, env)
+  const second = music.request('/kwting/album/990102', { method: 'GET' }, env)
+  await started
+  release()
+  const [r1, r2] = await Promise.all([first, second])
+  assert.equal(r1.status, 200)
+  assert.equal(r2.status, 200)
+  assert.equal((await r1.json()).items[0].id, 'kwting_song_9001')
+  assert.equal((await r2.json()).total, 1)
+  assert.equal(counts.get('990102'), 1)
+
+  const failed = await music.request('/kwting/album/990103', { method: 'GET' }, env)
+  assert.equal(failed.status, 502)
+  assert.equal((await failed.json()).code, 'network')
+  assert.equal(failed.headers.get('cache-control'), 'no-store')
+  assert.equal(counts.get('990103'), 2)
+
+  const empty = await music.request('/kwting/album/990104', { method: 'GET' }, env)
+  assert.equal(empty.status, 404)
+  assert.equal((await empty.json()).code, 'empty')
+
+  const timeout = await music.request('/kwting/album/990105', { method: 'GET' }, env)
+  assert.equal(timeout.status, 504)
+  assert.equal((await timeout.json()).code, 'timeout')
+  assert.equal(counts.get('990105'), 2)
+})
+
+test('听书详情优先使用全量章节接口并在失败时回退插件', async () => {
+  assert.equal(isKwtingMeta({ platform: 'one-酷我听书', name: '' }), true)
+  assert.equal(isKwtingMeta({ platform: 'demo', name: '音乐' }), false)
+  assert.equal(kwtingAlbumId({ id: 'kwting_album_41234172' }), '41234172')
+  assert.equal(kwtingAlbumId({ albumId: '41234172' }), '41234172')
+  assert.equal(kwtingAlbumId({ id: 'kwting_album_bad' }), '')
+
+  const loaded = []
+  const pluginCalls = []
+  const meta = {
+    methods: ['search', 'getMusicSheetInfo', 'getAlbumInfo'],
+    searchTypes: ['album'],
+    defaultSearchType: 'album',
+    name: '',
+    platform: 'one-酷我听书',
+    qualities: [],
+  }
+  const d = createDiscovery(
+    async (id, method, ...args) => {
+      pluginCalls.push([id, method, ...args])
+      if (method === '__meta') return meta
+      if (method === 'getMusicSheetInfo') return { musicList: [{ id: 'fallback', title: '旧章节' }], isEnd: true }
+      throw Error(method)
+    },
+    {
+      loadKwtingAlbum: async (albumId) => {
+        loaded.push(albumId)
+        return {
+          albumId,
+          title: '大苍守夜人',
+          artist: '旗子书屋',
+          artwork: 'https://img1.kuwo.cn/a.png',
+          total: 2,
+          items: [
+            { id: 'kwting_song_101', title: '001集', artist: '旗子书屋', duration: 100 },
+            { id: 'kwting_song_102', title: '002集', artist: '旗子书屋', duration: 110 },
+          ],
+        }
+      },
+    },
+  )
+  const tile = {
+    id: 'kwting_album_41234172',
+    albumId: '41234172',
+    title: '大苍守夜人',
+    artist: '旗子',
+    provider: 'kws',
+  }
+  const result = await d.detail(tile, false, 1)
+  assert.deepEqual(loaded, ['41234172'])
+  assert.equal(pluginCalls.some((call) => call[1] === 'getMusicSheetInfo'), false)
+  assert.equal(result.isEnd, true)
+  assert.equal(result.total, 2)
+  assert.deepEqual(result.musicList, [
+    {
+      id: 'kwting_song_101',
+      title: '001集',
+      artist: '旗子书屋',
+      duration: 100,
+      artwork: 'https://img1.kuwo.cn/a.png',
+      albumId: '41234172',
+    },
+    {
+      id: 'kwting_song_102',
+      title: '002集',
+      artist: '旗子书屋',
+      duration: 110,
+      artwork: 'https://img1.kuwo.cn/a.png',
+      albumId: '41234172',
+    },
+  ])
+  assert.equal(result.albumItem.id, 'kwting_album_41234172')
+  assert.equal(result.sheetItem.worksNum, 2)
+  const nextPage = await d.detail(tile, false, 2)
+  assert.deepEqual(nextPage.musicList, [])
+  assert.equal(nextPage.isEnd, true)
+
+  const fallbackCalls = []
+  const fallback = createDiscovery(
+    async (id, method) => {
+      fallbackCalls.push(method)
+      if (method === '__meta') return meta
+      if (method === 'getMusicSheetInfo') return { musicList: [{ id: 'plugin', title: '插件回退' }], isEnd: false }
+      throw Error(method)
+    },
+    {
+      loadKwtingAlbum: async () => {
+        throw Error('全量接口不可用')
+      },
+    },
+  )
+  const fallbackResult = await fallback.detail(tile, false, 1)
+  assert.equal(fallbackResult.musicList[0].id, 'plugin')
+  assert.ok(fallbackCalls.includes('getMusicSheetInfo'))
+})
+
+test('听书客户端接口校验返回章节并复用缓存', async (t) => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    calls++
+    assert.equal(String(input), '/api/music/kwting/album/990201')
+    assert.equal(init.credentials, 'omit')
+    assert.equal(init.headers.Accept, 'application/json')
+    return Response.json({
+      albumId: '990201',
+      title: '测试有声书',
+      artist: '播讲者',
+      artwork: 'https://img1.kuwo.cn/a.png',
+      total: 2,
+      items: [
+        { id: 'kwting_song_1', title: '001集', artist: '甲', duration: '61.4' },
+        { id: 'invalid', title: '忽略', artist: '乙', duration: 1 },
+        { id: 'kwting_song_2', title: '002集', artist: '', duration: 0 },
+      ],
+    })
+  })
+  const album = await fetchKwtingAlbum('990201')
+  assert.deepEqual(album, {
+    albumId: '990201',
+    title: '测试有声书',
+    artist: '播讲者',
+    artwork: 'https://img1.kuwo.cn/a.png',
+    total: 2,
+    items: [
+      { id: 'kwting_song_1', title: '001集', artist: '甲', duration: 61 },
+      { id: 'kwting_song_2', title: '002集', artist: '', duration: 0 },
+    ],
+  })
+  assert.equal(calls, 1)
+  assert.equal(await fetchKwtingAlbum('990201'), album)
+  assert.equal(calls, 1)
+  await assert.rejects(fetchKwtingAlbum('bad'), /专辑标识无效/)
+  assert.equal(calls, 1)
 })

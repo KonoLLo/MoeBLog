@@ -928,6 +928,202 @@ admin.delete('/sources/:id', async (c) => {
 })
 music.route('/admin', admin)
 
+type KwtingChapter = { id: string; title: string; artist: string; duration: number }
+type KwtingAlbumData = {
+  albumId: string
+  title: string
+  artist: string
+  artwork: string
+  total: number
+  items: KwtingChapter[]
+}
+const KWTING_PAGE_SIZE = 300
+const KWTING_MAX_PAGES = 20
+const KWTING_TTL = 600000
+const kwtingCache = new Map<string, { expires: number; data: KwtingAlbumData }>()
+const kwtingInflight = new Map<string, Promise<KwtingAlbumData>>()
+
+function kwtingText(value: unknown, max: number) {
+  if (typeof value !== 'string' && typeof value !== 'number') return ''
+  return String(value)
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/[\x00-\x1f\x7f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max)
+}
+
+function kwtingArtwork(value: unknown) {
+  const text = kwtingText(value, 500)
+  if (!text) return ''
+  try {
+    const url = new URL(text.replace(/^http:/i, 'https:'))
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !url.hostname.endsWith('.kuwo.cn')
+    )
+      return ''
+    url.pathname = url.pathname.replace(/\/(?:120|240)\//, '/500/')
+    return url.href
+  } catch {
+    return ''
+  }
+}
+
+async function kwtingPage(albumId: string, pn: number) {
+  let last: unknown
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const url = new URL('https://searchlist.kuwo.cn/r.s')
+      url.searchParams.set('stype', 'albuminfo')
+      url.searchParams.set('albumid', albumId)
+      url.searchParams.set('show_copyright_off', '1')
+      url.searchParams.set('alflac', '1')
+      url.searchParams.set('vipver', '1')
+      url.searchParams.set('sortby', '1')
+      url.searchParams.set('newver', '1')
+      url.searchParams.set('mobi', '1')
+      url.searchParams.set('pn', String(pn))
+      url.searchParams.set('rn', String(KWTING_PAGE_SIZE))
+      const response = await fetch(url.href, {
+        method: 'GET',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Referer: 'https://www.kuwo.cn/',
+          Accept: 'application/json, text/plain, */*',
+        },
+        signal: AbortSignal.timeout(8000),
+        redirect: 'manual',
+      })
+      if (!response.ok) throw Error('upstream status ' + response.status)
+      const data = parseJson(await upstreamText(response.body, 1500000))
+      if (!isObject(data) || !Array.isArray(data.musiclist)) throw Error('upstream payload')
+      return data
+    } catch (error) {
+      last = error
+      if (error instanceof BodyTooLarge) break
+    }
+  }
+  throw last
+}
+
+async function fetchKwtingAlbum(albumId: string): Promise<KwtingAlbumData> {
+  const first = await kwtingPage(albumId, 0)
+  const firstRows = first.musiclist as unknown[]
+  if (!firstRows.length) throw Object.assign(Error('empty'), { code: 'empty' })
+  const declared = Number(first.songnum)
+  const totalHint =
+    Number.isFinite(declared) && declared > 0 ? Math.floor(declared) : firstRows.length
+  const pages = Math.min(
+    Math.max(1, Math.ceil(totalHint / KWTING_PAGE_SIZE)),
+    KWTING_MAX_PAGES,
+  )
+  const rest =
+    pages > 1
+      ? await Promise.all(
+          Array.from({ length: pages - 1 }, (_, index) => kwtingPage(albumId, index + 1)),
+        )
+      : []
+  const allRows = [firstRows, ...rest.map((page) => page.musiclist as unknown[])].flat()
+  const albumArtist = kwtingText(first.artist, 200)
+  const seen = new Set<string>()
+  const entries: { track: number; order: number; item: KwtingChapter }[] = []
+  for (const raw of allRows) {
+    if (!isObject(raw)) continue
+    const rid = kwtingText(raw.id ?? raw.rid ?? raw.musicrid, 20)
+    if (!/^\d{1,20}$/.test(rid) || seen.has(rid)) continue
+    const title = kwtingText(raw.name ?? raw.songname, 400)
+    if (!title) continue
+    const track = Number(raw.track)
+    const artist = kwtingText(raw.artist, 120) || albumArtist
+    const duration = Math.max(0, Math.round(Number(raw.duration) || 0))
+    seen.add(rid)
+    entries.push({
+      track: Number.isFinite(track) && track > 0 ? track : 0,
+      order: entries.length,
+      item: { id: 'kwting_song_' + rid, title, artist, duration },
+    })
+  }
+  if (!entries.length) throw Object.assign(Error('empty'), { code: 'empty' })
+  if (entries.every((entry) => entry.track > 0))
+    entries.sort((a, b) => a.track - b.track || a.order - b.order)
+  const items = entries.map((entry) => entry.item)
+  const fallbackPic = firstRows.find((row) => isObject(row) && row.pic120)
+  const artwork =
+    kwtingArtwork(first.hts_img || first.img || first.pic) ||
+    kwtingArtwork(isObject(fallbackPic) ? fallbackPic.pic120 : '')
+  return {
+    albumId,
+    title: kwtingText(first.name || first.title, 200) || '有声书',
+    artist: albumArtist,
+    artwork,
+    total: items.length,
+    items,
+  }
+}
+
+function loadKwtingAlbum(albumId: string) {
+  const recent = kwtingCache.get(albumId)
+  if (recent && recent.expires > Date.now()) return Promise.resolve(recent.data)
+  const waiting = kwtingInflight.get(albumId)
+  if (waiting) return waiting
+  const task = fetchKwtingAlbum(albumId)
+    .then((data) => {
+      const now = Date.now()
+      for (const [key, entry] of kwtingCache) {
+        if (entry.expires <= now) kwtingCache.delete(key)
+      }
+      while (kwtingCache.size >= 24) {
+        const oldest = kwtingCache.keys().next().value
+        if (oldest === undefined) break
+        kwtingCache.delete(oldest)
+      }
+      kwtingCache.set(albumId, { expires: now + KWTING_TTL, data })
+      return data
+    })
+    .finally(() => kwtingInflight.delete(albumId))
+  kwtingInflight.set(albumId, task)
+  return task
+}
+
+music.get('/kwting/album/:id', async (c) => {
+  c.header('X-Content-Type-Options', 'nosniff')
+  const albumId = c.req.param('id')
+  if (!/^\d{1,15}$/.test(albumId))
+    return c.json({ error: '专辑标识无效', code: 'bad_request' }, 400)
+  try {
+    const data = await loadKwtingAlbum(albumId)
+    c.header('Cache-Control', 'public, max-age=600')
+    return c.json(data)
+  } catch (error) {
+    const empty = (error as { code?: string } | null)?.code === 'empty'
+    const timeout = !empty && isTimeout(error)
+    const code = empty ? 'empty' : timeout ? 'timeout' : 'network'
+    c.header('Cache-Control', 'no-store')
+    return c.json(
+      {
+        error: empty
+          ? '未找到该有声书'
+          : timeout
+            ? '听书章节加载超时'
+            : '听书章节加载失败',
+        code,
+      },
+      empty ? 404 : timeout ? 504 : 502,
+    )
+  }
+})
+
 // Always serve third-party script as inert data; the client checks the pinned digest before use.
 music.get('/plugin/:id', async (c) => {
   const id = c.req.param('id')

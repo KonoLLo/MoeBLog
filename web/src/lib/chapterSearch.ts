@@ -23,12 +23,12 @@ const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace
 export function searchChapters<T extends {name:string}>(list:T[], query:string) {
   const kw = normalize(query)
   if (!kw) return list
-  const number = kw.match(/^(?:第)?(\d+)(?:章|话|回|节)?$/)
+  const number = kw.match(/^(?:第)?(\d+)(?:章|话|回|节|集)?$/)
   if (number) {
     let numbered = false
     const exact = list.filter(item => {
       const title = normalize(item.name || '')
-      const match = title.match(/第?(\d+|[零〇一二两三四五六七八九十百千万]+)[章话回节]/) ||
+      const match = title.match(/第?(\d+|[零〇一二两三四五六七八九十百千万]+)[章话回节集]/) ||
         title.match(/^(\d+)(?!\d)/)
       if (match) numbered = true
       return match && chapterNumber(match[1]) === Number(number[1])

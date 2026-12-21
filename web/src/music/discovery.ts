@@ -1,3 +1,5 @@
+import { fetchKwtingAlbum, isKwtingMeta, kwtingAlbumId, type KwtingAlbum } from './kwting'
+
 type Request = (id: string, method: string, ...args: any[]) => Promise<any>
 type Tile = { id: string | number; title: string; provider: string; _top?: boolean; [key: string]: any }
 
@@ -19,8 +21,13 @@ function isUnsupported(error: unknown) {
   return e?.code === 'unsupported' || /unsupported|不支持/.test(e?.message || '')
 }
 
+export type DiscoveryOptions = {
+  loadKwtingAlbum?: (albumId: string) => Promise<KwtingAlbum>
+}
+
 // The same numeric list ID can represent different content on each platform.
-export function createDiscovery(call: Request) {
+export function createDiscovery(call: Request, options: DiscoveryOptions = {}) {
+  const loadKwtingAlbum = options.loadKwtingAlbum ?? fetchKwtingAlbum
   const cache = new Map<string, { expires: number; items: Tile[] }>()
   const inflight = new Map<string, Promise<Tile[]>>()
   const metas = new Map<string, SourceMeta | null>()
@@ -154,6 +161,39 @@ export function createDiscovery(call: Request) {
       return call(provider, 'getTopListDetail', item, page)
     }
     const methods = ['getMusicSheetInfo', 'getAlbumInfo'].filter(has)
+    if (isKwtingMeta(meta)) {
+      const albumId = kwtingAlbumId(item)
+      if (albumId) {
+        try {
+          const album = await loadKwtingAlbum(albumId)
+          if (album && Array.isArray(album.items) && album.items.length) {
+            const artwork = album.artwork || String(tile.artwork || tile.coverImg || '')
+            const albumItem = {
+              id: 'kwting_album_' + albumId,
+              albumId,
+              title: album.title || tile.title,
+              artist: album.artist || String(tile.artist || ''),
+              artwork,
+              worksNum: album.total || album.items.length,
+            }
+            return {
+              musicList:
+                page > 1
+                  ? []
+                  : album.items.map((chapter) => ({
+                      ...chapter,
+                      artwork,
+                      albumId,
+                    })),
+              isEnd: true,
+              total: album.total || album.items.length,
+              albumItem,
+              sheetItem: albumItem,
+            }
+          }
+        } catch {}
+      }
+    }
     if (!methods.length) throw unsupported('该音源不支持专辑详情')
     let failure: unknown
     for (const method of methods) {
