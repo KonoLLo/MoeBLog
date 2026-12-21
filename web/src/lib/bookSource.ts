@@ -1492,7 +1492,7 @@ export async function explore(
   opts?: BookFetchOptions,
 ): Promise<BookItem[]> {
   const id = src.sourceId ?? src.bookSourceUrl
-  const cacheKey = `book:explore:v2:${id}:${hashText(categoryUrl)}:${page}`
+  const cacheKey = `book:explore:${/\b(shencou|wowenku)\.com/i.test(src.bookSourceUrl) ? 'v3' : 'v2'}:${id}:${hashText(categoryUrl)}:${page}`
   if (opts?.fresh) cacheDelete(cacheKey)
   return cached(
     cacheKey,
@@ -1574,7 +1574,7 @@ async function bookInfoRaw(
     author,
     kind,
     intro,
-    cover,
+    cover: shencouCover(bookUrl) || cover,
     lastChapter,
     updateTime,
     wordCount,

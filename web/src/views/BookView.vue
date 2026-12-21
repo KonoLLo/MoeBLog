@@ -17,6 +17,8 @@ import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
 import { cached, TTL } from '@/lib/sessionCache'
+import {bookKind} from '@/lib/sourceSnapshot'
+import { shencouCover } from '@/lib/shencouCover'
 import Discovery from '@/components/Discovery.vue'
 import {choose} from '@/lib/discoveryRows'
 import {bookInfo as loadBookInfo,chapterContent,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
@@ -131,6 +133,7 @@ const book = ref<{ url: string; name: string } | null>(null)
 const info = ref<BookInfo | null>(null)
 const infoLoading = ref(false)
 const coverBroken = ref(false)
+const bookCover = computed(() => shencouCover(book.value?.url || '') || info.value?.cover)
 const chapters = ref<Chapter[]>([])
 const curChapter = ref<Chapter | null>(null)
 const html = ref('')
@@ -212,14 +215,14 @@ function fillCovers(){
     const src=sources.value.find(x=>String(x.sourceId)===entry.source)
     if(!src)return
     const listed=sections.value.find(r=>sources.value[r.srcIndex]===src)?.items.find(x=>x.url===entry.id)
-    return listed?.cover || (await loadBookInfo(src,entry.id,{signal}))?.cover
+    return shencouCover(entry.id) || listed?.cover || (await loadBookInfo(src,entry.id,{signal}))?.cover
   })
 }
 const displayShelf=computed(()=>shelf.items.value.map(item=>{
   const legacy=progressAll.value[item.id]
   const progress=progressAll.value[JSON.stringify([item.source,item.id])] ??
     (legacy && String(legacy.sourceId??sources.value[legacy.srcIndex]?.sourceId)===item.source ? legacy : undefined)
-  return {...item,resume:!!progress,
+  return {...item,cover:shencouCover(item.id) || item.cover,resume:!!progress,
     sub:progress?.chapter?[item.sub,progress.chapter].filter(Boolean).join(' · '):item.sub}
 }))
 async function openSaved(i:number,resume=false){
@@ -803,12 +806,13 @@ const resultQuery = ref('')
 function repeatSearch() {
   if (!resultQuery.value.trim()) return
   q.value = resultQuery.value.trim()
-  void search(1)
+  void search(1, excludedSource.value)
 }
 
 let searchSeq = 0
 
-async function search(page = 1) {
+const excludedSource = ref(-1)
+async function search(page = 1, exclude = -1) {
   const kw = q.value.trim()
   if (!kw || !sources.value.length) return
   const seq = ++searchSeq
@@ -816,6 +820,7 @@ async function search(page = 1) {
   searching.value = true
   searchIssues.value = []
   if (page === 1) {
+    excludedSource.value = exclude
     resultQuery.value = kw
     searchPage.value = 1
     searchHasNext.value = false
@@ -827,7 +832,8 @@ async function search(page = 1) {
   }
 
   const targets =
-    srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
+    excludedSource.value !== -1 ? sources.value.filter((_,i)=>i!==excludedSource.value)
+      : srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
 
   try {
     const {items:list,more}=await searchPool(page,signal,async batchNo=>{
@@ -873,7 +879,7 @@ async function search(page = 1) {
 }
 
 function gotoSearchPage(page: number) {
-  search(page)
+  search(page, excludedSource.value)
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
@@ -1345,12 +1351,8 @@ function findOtherEdition() {
   const title = book.value?.name
   if (!title) return
   backHome()
-  if (srcIndex.value !== -1) {
-    skipPick = true
-    srcIndex.value = -1
-  }
   q.value = title
-  void search(1)
+  void search(1, srcIndex.value)
 }
 
 function backHome() {
@@ -1458,14 +1460,14 @@ onMounted(() => {
 
 <template>
   <!-- ===== 首页 ===== -->
-  <Discovery v-if="stage==='home'" kind="小说" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
+  <Discovery v-if="stage==='home'" kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
       <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 本</span>
       <span v-if="q.trim()" class="chip on hidden sm:inline-flex">{{ q.trim() }}</span>
       <span class="text-[12.5px] text-faint">
-        已选 {{ srcIndex === -1 ? '全部书源' : sourceName(srcIndex) }}
+        已选 {{ excludedSource !== -1 ? '其他书源' : srcIndex === -1 ? '全部书源' : sourceName(srcIndex) }}
       </span>
     </BrowseBar>
 
@@ -1474,6 +1476,10 @@ onMounted(() => {
       <p v-if="searchIssues.length" role="status" class="text-[13px] text-dim">
         {{ searchIssues.join('、') }}
       </p>
+      <div v-if="!searching && searchIssues.length && excludedSource===-1 && bookKind(curSource?.bookSourceUrl)" class="flex gap-2 flex-wrap">
+        <button v-if="sources.length>1" class="btn btn-soft btn-sm" @click="search(1,srcIndex)">用其他书源搜索</button>
+        <a v-if="bookKind(curSource?.bookSourceUrl)==='ixdzs8'" :href="'https://ixdzs8.com/bsearch?q='+encodeURIComponent(q.trim())+'&page=1'" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">原站搜索</a>
+      </div>
       <template #pills>
         <button class="chip" :class="{ on: resultSrcFilter === -1 }" @click="resultSrcFilter = -1">
           全部书源
@@ -1621,15 +1627,15 @@ onMounted(() => {
   <div v-else-if="stage === 'detail'" class="book-detail space-y-5">
     <DetailActions :origin="fromStage" unit="书架" :ready="!!book && !!chapters.length"
       :saved="!!book && shelf.contains(sourceKey,book.url)" @back="backFromBook"
-      @toggle="book && shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex),cover:info?.cover})" />
+      @toggle="book && shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex),cover:bookCover})" />
     <section class="card p-6">
       <div class="book-overview flex gap-5">
         <div
-          v-if="info?.cover && !coverBroken"
+          v-if="bookCover && !coverBroken"
           class="h-[136px] w-[96px] shrink-0 overflow-hidden rounded-[var(--r-s)] border border-line bg-surface-2"
         >
           <LazyImage
-            :src="info.cover"
+            :src="bookCover"
             alt=""
             class="h-full w-full object-cover"
             @error="coverBroken = true"

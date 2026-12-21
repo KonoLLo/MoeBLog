@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import {originals,snapshot,type SnapshotKind} from '@/lib/sourceSnapshot'
 import {computed,ref,watch} from 'vue'
 import {ChevronRight,BookOpen,Bookmark,ArrowRight} from 'lucide-vue-next'
 import SearchBar from './SearchBar.vue'
 import SelectMenu from './SelectMenu.vue'
-const props=defineProps<{kind?:string,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[]}>()
+const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[]}>()
 const emit=defineEmits(['library','retry','browse','search','pick','saved','resume','more'])
 const query=defineModel<string>('query')
 const source=defineModel<string|number>('source')
@@ -12,8 +13,15 @@ function pick(b:any){emit('pick',b.sourceKey,b.id,b.title)}
 const broken=ref(new Set<string>())
 watch([library,()=>props.loading],([active,loading])=>{if(active&&!loading)emit("library")})
 watch(source,()=>{broken.value.clear();library.value=false})
-const split=computed(()=>props.sections.length===2 && props.sections[1].ranked && !props.sections[0].ranked && props.sections[1].items.length>=3)
-const ordered=computed(()=>props.sections.length===2 && props.sections[1].ranked && !props.sections[0].ranked ? [...props.sections].reverse() : props.sections)
+const previous=ref<any[]>([])
+watch(()=>[props.snapshotKind,source.value,props.loading,props.sections,props.error],()=>{
+  previous.value=[]
+  if(!props.snapshotKind || props.loading || source.value==null || (!props.sections.length&&!props.error))return
+  try{previous.value=snapshot(props.snapshotKind,source.value,props.sections,localStorage)}catch{}
+},{immediate:true})
+const displayed=computed(()=>props.sections.length?props.sections:previous.value)
+const split=computed(()=>displayed.value.length===2 && displayed.value[1].ranked && !displayed.value[0].ranked && displayed.value[1].items.length>=3)
+const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].ranked && !displayed.value[0].ranked ? [...displayed.value].reverse() : displayed.value)
 </script>
 <template>
 <section class="discovery">
@@ -26,6 +34,11 @@ const ordered=computed(()=>props.sections.length===2 && props.sections[1].ranked
    <SearchBar v-model="query" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" v-model="source" :options="options"/></SearchBar>
  </div>
 
+ <div v-if="!library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">
+   <span>{{ error }}{{ previous.length ? ' · 显示本机上次加载的榜单' : '' }}</span>
+   <a :href="originals[snapshotKind]" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站榜单</a>
+   <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button>
+ </div>
  <div v-if="library" class="d-library">
     <div v-if="shelf.length" class="shelf-set">
       <button v-for="(b,i) in shelf" :key="b.source+b.id" @click="b.resume ? emit('resume',i) : emit('saved',i)">
@@ -40,11 +53,11 @@ const ordered=computed(()=>props.sections.length===2 && props.sections[1].ranked
     </div>
     <p v-if="!shelf.length" class="empty">收藏喜欢的作品后，就能在这里找到它。</p>
  </div>
- <div v-else-if="sections.length" class="bookcase" :class="{split}">
+ <div v-else-if="displayed.length" class="bookcase" :class="{split}">
   <section v-for="row in ordered" :key="row.key" :class="{rail:split&&!row.ranked, paired:row.items.length>=5}">
    <div class="ed-heading">
     <h2>{{row.title}}<small>{{row.sourceName}}</small></h2>
-    <button @click="emit('more',row)">查看全部<ChevronRight :size="15"/></button>
+    <button v-if="sections.length" @click="emit('more',row)">查看全部<ChevronRight :size="15"/></button>
    </div>
    <div class="volumes">
     <button v-for="(b,i) in row.items.slice(0,split?(row.ranked?3:6):6)" :key="b.id" @click="pick(b)">
@@ -60,8 +73,8 @@ const ordered=computed(()=>props.sections.length===2 && props.sections[1].ranked
    </div>
   </section>
  </div>
- <div v-else-if="!loading&&error" class="empty">{{error}} <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button></div>
- <p v-else class="empty" role="status">{{loading?'正在读取书源…':'暂无可展示的栏目，试试搜索作品或切换书源。'}}</p>
+ <div v-else-if="!loading&&error&&!snapshotKind" class="empty">{{error}} <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button></div>
+ <p v-else-if="loading||!error" class="empty" role="status">{{loading?'正在读取书源…':'暂无可展示的栏目，试试搜索作品或切换书源。'}}</p>
 </section>
 </template>
 <style scoped>

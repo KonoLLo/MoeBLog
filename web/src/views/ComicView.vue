@@ -804,14 +804,18 @@ const searchDefaults = new Map<string,(string|null)[]>()
 function submitSearch(){void search(1)}
 
 let searchSeq = 0
+const otherSources = ref(false)
+const comicBlocked = ref(false)
 
-async function search(page = 1) {
+async function search(page = 1, others = false) {
   const kw = q.value.trim()
   if (!kw || !sources.value.length) return
   const seq = ++searchSeq
   const signal = searchScope.next()
   searching.value = true
   if (page === 1) {
+    otherSources.value = others
+    comicBlocked.value = false
     searchPage.value = 1
     searchHasNext.value = false
     searchMaxPage.value = 0
@@ -822,7 +826,8 @@ async function search(page = 1) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const targets = srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
+  const targets = otherSources.value ? sources.value.filter(s => s.key !== 'comicabc')
+    : srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
 
   type SearchOut = { comics?: Comic[]; maxPage?: number | null }
   try {
@@ -830,7 +835,11 @@ async function search(page = 1) {
     const list: (Comic & { sourceKey: string })[] = []
     let anyMore = false
     await runSources(targets, signal, (src) =>
-      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, searchDefaults.get(src.key)??[], batchNo], undefined, active)),r=>!!r?.comics?.length),
+      measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, searchDefaults.get(src.key)??[], batchNo], undefined, active)),r=>!!r?.comics?.length).catch(e=>{
+        if(seq===searchSeq && !signal.aborted && src.key==='comicabc' && srcKey.value==='comicabc' && /浏览器验证|403/.test(String(e)))
+          comicBlocked.value=true
+        throw e
+      }),
     (value, src) => {
       const got = (value?.comics ?? []).filter((item) => item.id)
       for (const item of got) list.push({ ...item, sourceKey: src.key })
@@ -851,14 +860,14 @@ async function search(page = 1) {
     searchPage.value = page
     searchMaxPage.value = 0
     searchHasNext.value = more
-    if (stage.value === 'results') err.value = list.length ? '' : '这些书源都没搜到相关内容'
+    if (stage.value === 'results') err.value = list.length ? '' : comicBlocked.value ? '无限动漫要求浏览器验证，本站未取得搜索结果' : '这些书源都没搜到相关内容'
   } finally {
     if (seq === searchSeq) searching.value = false
   }
 }
 
 function gotoSearchPage(page: number) {
-  search(page)
+  search(page, otherSources.value)
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
@@ -1073,7 +1082,9 @@ function retryEpisode() {
  * comicWorker 里有按源的会话缓存，这里不再额外缓存 Promise，免得中止时把失败态留住。
  */
 async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
-  if (!['bilimanga','baozi','comicabc'].includes(sourceKey)) return false
+  // Bilimanga needs the chapter Referer and AVIF validation even for the first image.
+  if (sourceKey === 'bilimanga') return true
+  if (!['baozi','comicabc'].includes(sourceKey)) return false
   try {
     return (await imagePipeline(sourceKey, signal)).image
   } catch (e) {
@@ -1516,7 +1527,7 @@ onMounted(async () => {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <Discovery v-if="stage==='home'" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
+  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
     <template #cover="{item}">
       <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
@@ -1528,10 +1539,14 @@ onMounted(async () => {
       <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 部</span>
       <span v-if="q.trim()" class="chip on">{{ q.trim() }}</span>
       <span class="text-[12.5px] text-faint">
-        已选 {{ srcKey ? sourceName(srcKey) : '全部书源' }}
+        已选 {{ otherSources ? '其他漫画源' : srcKey ? sourceName(srcKey) : '全部书源' }}
       </span>
     </BrowseBar>
 
+    <div v-if="comicBlocked && !searching" class="flex gap-2 flex-wrap">
+      <button v-if="sources.length>1" class="btn btn-soft btn-sm" @click="search(1,true)">用其他漫画源搜索</button>
+      <a :href="'https://www.8comic.com/member/search.aspx?key='+encodeURIComponent(q.trim())+'&page=1'" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">原站搜索</a>
+    </div>
     <BrowsePanel title="搜索结果">
       <template #pills>
         <button class="chip" :class="{ on: !resultSrcFilter }" @click="resultSrcFilter = ''">
@@ -1929,7 +1944,7 @@ onMounted(async () => {
         :src="url"
         :max-width="rprefs.width*rprefs.zoom/100"
         :worker="imageWorker"
-        :direct-first="true"
+        :direct-first="curComic?.sourceKey !== 'bilimanga'"
         :source-key="curComic?.sourceKey"
         :comic-id="curComic?.comicId"
         :ep-id="curEp?.single ? null : curEp?.id ?? curEp?.url ?? curEp?.title"
