@@ -1,0 +1,147 @@
+// Existing auth integration job imports this test-only entry; no new runner.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { build } from 'esbuild'
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
+import { randomUUID } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { setTimeout as pause } from 'node:timers/promises'
+
+const bundle=await build({entryPoints:['tests/fixtures/provider-account/worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
+const password='synthetic-account-poc-password'
+const path='/__fixture/account'
+function fixture(t){
+  let clock=1000, outbound=0
+  const grants=new Map(),events=[]
+  const mf=new Miniflare({...convertV4MiniflareOptions({
+    modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-01',host:'127.0.0.1',port:0,
+    d1Databases:{DB:'fixture-account-database'},kvNamespaces:{CACHE:'fixture-account-cache'},
+    bindings:{ADMIN_PASSWORD:password,SESSION_SECRET:'fixture-only-session-secret',STREAM_SECRET:'fixture-only-stream-secret'},
+    serviceBindings:{
+      ASSETS:async()=>new Response('',{status:404}),
+      FIXTURE_CLOCK:async request=>{
+        assert.equal(request.url,'https://fixture-clock.invalid/now')
+        return new Response(String(clock))
+      },
+      FIXTURE_PROVIDER:async request=>{
+        const url=new URL(request.url)
+        assert.equal(url.origin,'https://fixture-provider.invalid')
+        assert.equal(request.method,'POST')
+        assert.ok(['/authorize','/verify','/revoke'].includes(url.pathname))
+        const input=await request.json()
+        events.push(url.pathname)
+        if(url.pathname==='/authorize'){
+          assert.deepEqual(input,{})
+          const grant=randomUUID(),expiresAt=clock+45
+          grants.set(grant,{subject:'fixture-reader',scope:'fixture.read',expiresAt})
+          return Response.json({ok:true,grant,...grants.get(grant)})
+        }
+        assert.deepEqual(Object.keys(input),['grant'])
+        if(url.pathname==='/revoke'){grants.delete(input.grant);return Response.json({ok:true})}
+        const item=grants.get(input.grant)
+        return Response.json(item&&item.expiresAt>clock?{ok:true,...item}:{ok:false})
+      }
+    },
+    outboundService:async()=>{outbound++;assert.fail('fixture must not access an external network')}
+  }),telemetry:{enabled:false}})
+  t.after(async()=>{try{assert.equal(outbound,0)}finally{await mf.dispose()}})
+  return {mf,events,grants,advance(seconds){clock+=seconds}}
+}
+const extract=r=>r.headers.get('Set-Cookie')?.split(';')[0]
+async function caller(mf){
+  const root=(await mf.ready).origin
+  const req=(endpoint,body,cookie='')=>mf.dispatchFetch(root+endpoint,body===undefined?{headers:{Cookie:cookie}}:{method:'POST',headers:{Origin:root,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)})
+  return req
+}
+test('合成个人阅读授权：真实 Worker 管理门、确认、验证、独立浏览器、过期、退出',async t=>{
+  const f=fixture(t),req=await caller(f.mf)
+  assert.equal((await req(path+'/read')).status,401)
+  assert.equal((await req(path+'/begin',{})).status,401)
+  const login=await req('/api/auth/login',{password})
+  assert.equal(login.status,200)
+  const admin=extract(login)
+  assert.ok(admin)
+  assert.equal((await req('/api/read/sources')).status,200,'public catalog unchanged')
+  const begin=await req(path+'/begin',{},admin)
+  assert.equal(begin.status,200)
+  const owner=extract(begin)
+  const {state}=await begin.json()
+  assert.ok(owner&&state)
+  assert.match(begin.headers.get('Set-Cookie'),/HttpOnly/i)
+  assert.match(begin.headers.get('Set-Cookie'),/SameSite=Strict/i)
+  // The same existing admin gate is not an independent reader authorization.
+  assert.equal((await req(path+'/approve',{state},admin)).status,403)
+  assert.equal((await req(path+'/read',undefined,admin)).status,403)
+  const browser=admin+'; '+owner
+  assert.equal((await req(path+'/approve',{state:'wrong'},browser)).status,403)
+  assert.deepEqual(await (await req(path+'/status',undefined,browser)).json(),{verified:false})
+  assert.equal((await req(path+'/approve',{state},browser)).status,200)
+  assert.equal((await req(path+'/approve',{state},browser)).status,403)
+  assert.deepEqual(await (await req(path+'/status',undefined,browser)).json(),{verified:true})
+  const reading=await req(path+'/read',undefined,browser)
+  assert.equal(reading.status,200);assert.match((await reading.json()).chapter,/原创合成正文/)
+  assert.match(reading.headers.get('Cache-Control'),/no-store/)
+  assert.equal((await req(path+'/read',undefined,admin)).status,403)
+  f.advance(46)
+  assert.deepEqual(await (await req(path+'/status',undefined,browser)).json(),{verified:false})
+  assert.equal((await req(path+'/read',undefined,browser)).status,403)
+  const renewed=await req(path+'/begin',{},browser)
+  const browser2=admin+'; '+extract(renewed)
+  assert.equal((await req(path+'/approve',{state:(await renewed.json()).state},browser2)).status,200)
+  assert.equal((await req(path+'/exit',{},browser2)).status,200)
+  assert.equal((await req(path+'/read',undefined,browser2)).status,403)
+  assert.ok(f.events.includes('/revoke'))
+  assert.equal(f.grants.size,0)
+  // No fixture endpoints in production entrance: app delegation only has
+  // exact existing auth/public endpoints, and no proxy source configuration.
+  assert.equal((await req('/api/read/sources')).status,200)
+})
+
+test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览器、过期、退出',{skip:process.env.GITHUB_ACTIONS!=='true'&&process.env.MOE_ACCOUNT_CHROME!=='1'},async t=>{
+  const f=fixture(t),root=(await f.mf.ready).origin
+  assert.match(root,/^http:\/\/127\.0\.0\.1:\d+$/)
+  const port=9519,driver=spawn('chromedriver',['--port='+port,'--allowed-ips=127.0.0.1'],{stdio:'ignore'})
+  t.after(()=>driver.kill())
+  const endpoint='http://127.0.0.1:'+port,sessions=[]
+  async function wd(p,body,method=body===undefined?'GET':'POST'){
+    const r=await fetch(endpoint+p,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)})
+    const {value}=await r.json();if(!r.ok||value?.error)throw Error(value?.message||r.status);return value
+  }
+  t.after(async()=>{for(const s of sessions)await wd('/session/'+s,undefined,'DELETE').catch(()=>{})})
+  let ready=false
+  for(let i=0;i<60;i++){try{if((await wd('/status')).ready){ready=true;break}}catch{}await pause(100)}
+  assert.ok(ready,'ChromeDriver ready')
+  async function browser(){
+    const s=await wd('/session',{capabilities:{alwaysMatch:{browserName:'chrome','goog:chromeOptions':{args:[
+      '--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-component-update',
+      '--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1;localhost','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'
+    ]}}}})
+    const session=s.sessionId;sessions.push(session)
+    const call=(p,body)=>wd('/session/'+session+p,body)
+    const js=(script)=>call('/execute/sync',{script,args:[]})
+    const elem=async selector=>(await call('/element',{using:'css selector',value:selector}))['element-6066-11e4-a52e-4f735466cecf']
+    const click=async selector=>call('/element/'+await elem(selector)+'/click',{})
+    const wait=async(text)=>{for(let i=0;i<80;i++){if(await js('return document.querySelector("#status")?.textContent.includes('+JSON.stringify(text)+')'))return;await pause(100)}throw Error('missing state: '+text)}
+    await call('/url',{url:root+path})
+    await call('/element/'+await elem('#password')+'/value',{text:password})
+    await click('#login');await wait('测试管理员已登录')
+    return {click,wait,js,version:s.capabilities.browserVersion}
+  }
+  const a=await browser()
+  await a.click('#read');await a.wait('阅读未授权')
+  await a.click('#begin');await a.wait('待本人同意')
+  await a.click('#approve');await a.wait('授权已获得')
+  await a.click('#verify');await a.wait('合成授权已验证')
+  await a.click('#read');await a.wait('已获授权');assert.match(await a.js('return document.querySelector("#chapter").textContent'),/原创合成正文/)
+  const b=await browser()
+  await b.click('#read');await b.wait('阅读未授权')
+  assert.equal(await b.js('return document.querySelector("#chapter").textContent'),'')
+  f.advance(46)
+  await a.click('#verify');await a.wait('未验证或已过期')
+  await a.click('#read');await a.wait('阅读未授权')
+  await a.click('#begin');await a.wait('待本人同意');await a.click('#approve');await a.wait('授权已获得')
+  await a.click('#exit');await a.wait('已退出授权')
+  await a.click('#read');await a.wait('阅读未授权')
+  assert.equal(f.grants.size,0)
+  console.log('PASS test-only provider account lifecycle, explicit Chrome user actions, independent browser, expiration and revocation; Chrome',a.version)
+})

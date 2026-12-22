@@ -5,7 +5,8 @@ import test from 'node:test'
 import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 
-const bundle=await build({entryPoints:['src/index.ts'],bundle:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
+const bundle=await build({entryPoints:['src/index.ts'],bundle:true,metafile:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
+assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('fixtures/provider-account')), 'test-only provider must not enter production module graph')
 const run=(bindings,outboundService=async()=>{assert.fail('auth fixture must never make external requests')})=>new Miniflare({...convertV4MiniflareOptions({
   modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-01',
   d1Databases:{DB:'isolated-auth-db'},kvNamespaces:{CACHE:'isolated-auth-cache'},
@@ -161,3 +162,6 @@ test('真实 Worker：复用现有后台验证码登录及摘要，凭据不会�
     assert.ok(!body.includes('fixture-access-token-123456')&&!body.includes('fixture-refresh-token-123456')&&!body.includes('fixture-password'))
   }
 })
+
+// Isolated test-only personal account provider prototype; no production import.
+import "./fixtures/provider-account/acceptance.mjs"
