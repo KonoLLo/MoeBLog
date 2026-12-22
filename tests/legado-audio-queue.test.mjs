@@ -12,12 +12,12 @@ const book = { sourceId: 4, albumUrl: 'data:private-opaque-album', title:'测试
 
 test('Legado 有声书只建队列元数据，点击/切集才解析单个音频；原始地址不写入音乐记录', async () => {
   const calls = []
-  const loader = async ch => {calls.push(ch.url); return {kind:'audio',url:'https://audio.example.org/track.mp3'}}
+  const loader = async ch => {calls.push(ch.url); return {kind:'audio',url:'https://audio.example.org/track.mp3',rawLrc:'[00:00.00]原创瞬时歌词'}}
   const q = await prepareLegadoAudioQueue(book,1,loader)
   assert.equal(q.index,1); assert.equal(q.rows.length,2); assert.equal(calls.length,0)
   assert.ok(q.rows.every(isLegadoAudioSong))
-  assert.doesNotMatch(JSON.stringify(q.rows),/data:|private-opaque|opaque-chapter/)
-  assert.equal((await resolveLegadoAudioEntry(q.rows[1].entries[0])).url,'https://audio.example.org/track.mp3')
+  assert.doesNotMatch(JSON.stringify(q.rows),/data:|private-opaque|opaque-chapter|原创瞬时歌词/)
+  assert.deepEqual(await resolveLegadoAudioEntry(q.rows[1].entries[0]),{url:'https://audio.example.org/track.mp3',rawLrc:'[00:00.00]原创瞬时歌词'})
   assert.deepEqual(calls,['data:opaque-chapter-two'])
   const again = await prepareLegadoAudioQueue(book,0,loader)
   assert.equal(again.rows[1].entries[0].item.id,q.rows[1].entries[0].item.id)
@@ -28,7 +28,7 @@ test('Legado 有声书只建队列元数据，点击/切集才解析单个音频
   const progress=readAlbumProgress(albumId,storage,source)
   assert.equal(progress.index,1)
   assert.equal(progress.chapterId,await legadoChapterIdentity(albumId,book.chapters[1]))
-  assert.doesNotMatch(JSON.stringify([...memory]),/opaque-chapter|private-opaque/)
+  assert.doesNotMatch(JSON.stringify([...memory]),/opaque-chapter|private-opaque|原创瞬时歌词/)
   clearLegadoAudioQueue()
   await assert.rejects(resolveLegadoAudioEntry(q.rows[0].entries[0]),/重新打开/)
 })

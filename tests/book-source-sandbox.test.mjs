@@ -894,6 +894,8 @@ test('文字副文：既有首次响应提取、分页后一次追加、不增�
     '/markup':JSON.stringify({content:'JSON正文',note:'<img src="https://supplement.invalid/p.png">'}),
     '/audio':JSON.stringify({content:'https://audio.example.org/sample.mp3',note:'https://supplement.invalid/lyrics.lrc'}),
     '/image':JSON.stringify({content:['https://img.example.org/page.png'],note:'https://supplement.invalid/comment'}),
+    '/lrc':JSON.stringify({content:'https://audio.example.org/sample.mp3',note:'[00:00.00]原创开场\n[00:01.50]原创第二行'}),
+    '/bad-audio':JSON.stringify({content:'https://audio.example.org/drm/sample.mp3',note:'[00:00.00]不得显示'}),
   }
   const requests=[];let cancel
   const book=loadTs('bookSource',{'./legadoSelection':selection,'./legadoAddress':addresses,'./legadoRules':rules,'./chapterChoice':choice,'./abort':abort,'./sessionCache':session,'./shencouCover':{shencouCover},'./bookSourceSandbox':{evalBookSourceJs:()=>assert.fail('副文不可执行脚本')}},{DOMParser:BrowserLikeParser,
@@ -902,7 +904,7 @@ test('文字副文：既有首次响应提取、分页后一次追加、不增�
       const u=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'))
       assert.equal(u.origin,'https://catalog.example.org');assert.equal(init.method||'GET','GET')
       assert.ok(Object.hasOwn(pages,u.pathname),'unexpected supplemental request '+u.pathname)
-      requests.push(u.pathname);if(cancel&&u.pathname==='/one')cancel.abort()
+      requests.push(u.pathname);if(cancel&&(u.pathname==='/one'||u.pathname==='/lrc'))cancel.abort()
       return new Response(pages[u.pathname],{headers:{'content-type':pages[u.pathname].startsWith('{')?'application/json':'text/html'}})
     }
   })
@@ -927,6 +929,16 @@ test('文字副文：既有首次响应提取、分页后一次追加、不增�
   assert.match(alternate,/备用正文.*备用附注/);assert.ok(!alternate.includes('不能替代主文'));assert.deepEqual(requests.slice(before),['/empty','/alt'])
   cancel=new AbortController();await assert.rejects(book.chapterContent(src,chapter,{fresh:true,signal:cancel.signal}),/abort|Abort/i);cancel=undefined
   const audio=await book.chapterMediaResource({...json,bookSourceType:1},{name:'公开音频',mediaKind:'audio',url:base+'/audio'});assert.deepEqual({...audio},{kind:'audio',url:'https://audio.example.org/sample.mp3'})
+  const lrcSrc={...json,bookSourceType:1},lrcChapter={name:'本地歌词',mediaKind:'audio',url:base+'/lrc'}
+  const beforeLrc=requests.length
+  const lrc=await book.chapterMediaResource(lrcSrc,lrcChapter)
+  assert.equal(lrc.rawLrc,'[00:00.00]原创开场\n[00:01.50]原创第二行')
+  assert.deepEqual(requests.slice(beforeLrc),['/lrc'])
+  await assert.rejects(book.chapterMediaResource(lrcSrc,{...lrcChapter,url:base+'/bad-audio'}),/公开 HTTPS/)
+  cancel=new AbortController();await assert.rejects(book.chapterMediaResource(lrcSrc,lrcChapter,{fresh:true,signal:cancel.signal}),/abort|Abort/i);cancel=undefined
+  const direct=await book.chapterMediaResource({...lrcSrc,ruleContent:{subContent:'$.note'}},{...lrcChapter,url:'https://audio.example.org/sample.mp3'})
+  assert.equal(direct.rawLrc,undefined)
+  await book.chapterMediaResource(lrcSrc,{...lrcChapter,url:base+'/audio'})
   const image=await book.chapterImageResources({...json,bookSourceType:2},{name:'公开图片',mediaKind:'image',url:base+'/image'});assert.deepEqual(Array.from(image.urls),['https://img.example.org/page.png'])
   assert.deepEqual(requests.slice(-2),['/audio','/image'])
 })
@@ -941,4 +953,11 @@ test('纯文字副文预算、危险字段或内容、无效数据全部失败�
   assert.equal(textSupplement('$.note','{"note":'), '')
   assert.equal(textSupplement('$.note',JSON.stringify({note:'x'.repeat(130000),padding:'z'.repeat(3000)})),'')
   assert.equal(textSupplement('$.note',JSON.stringify({note:'a'.repeat(16*1024)})).length,16*1024)
+})
+
+test('本地LRC只支持有界时间标签与纯文字，不解析地址脚本或标记',()=>{
+  const {localTimedLyrics}=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const read=note=>localTimedLyrics('$.note',JSON.stringify({note}))
+  assert.equal(read(['[00:00.00][00:01.500] 原创','[00:02.00]结尾']),'[00:00.00][00:01.500] 原创\n[00:02.00]结尾')
+  for(const note of ['https://supplement.invalid/lyrics.lrc','[00:60.00]错','[00:01.0]错','[00:01.00]https://supplement.invalid','[00:01.00]/lyrics','[00:01.00]../lyrics.lrc','[00:01.00]<b>字</b>','[00:01.00]javascript:alert(1)','[00:01.00]'.repeat(5)+'字',Array(65).fill('[00:01.00]字'),Array(33).fill('[00:01.00]'.repeat(4)+'字')])assert.equal(read(note),'')
 })

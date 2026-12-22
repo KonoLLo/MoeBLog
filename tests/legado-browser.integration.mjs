@@ -106,16 +106,17 @@ const uiModes=[['text',0,'合成文字书'],['image',2,'合成图片书'],['audi
 const sources=uiModes.map(([mode,type,title],i)=>({id:i+1,name:title+'源',source_url:'https://catalog.example.org/ui-'+mode,is_special:0,rule_json:JSON.stringify({
   bookSourceName:title+'源',bookSourceUrl:'https://catalog.example.org/ui-'+mode,bookSourceType:type,searchUrl:'https://catalog.example.org/ui-'+mode+'/search?q={{key}}&page={{page}}',
   ruleSearch:{bookList:'$.items[*]',name:mode==='text'?'<js>java.getString("class.title.-1@text",result.markup)</js>':'$.name',author:mode==='text'?'<js>java.getString("tag.p@children.1@text",result.authorMarkup)</js>':'$.author',bookUrl:'$.url'},ruleBookInfo:{name:mode==='text'?'<js>java.getString("class.title[1,0]@text",result.markup).split("\\n")[0]</js>':'$.name',author:'$.author',intro:'$.intro',tocUrl:'$.toc'},
-  ruleToc:{chapterList:'$.chapters[*]',chapterName:mode==='text'?'<js>java.getStringList(".prefix@text%%.suffix@text",result.interleaveMarkup).join(" ")</js>':'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:mode==='text'?'<js>java.getStringList("$.left[*]%%$.right[*]",result).join("\\n")</js>':'$.content',...(mode==='text'?{subContent:'$.note'}:{})}
+  ruleToc:{chapterList:'$.chapters[*]',chapterName:mode==='text'?'<js>java.getStringList(".prefix@text%%.suffix@text",result.interleaveMarkup).join(" ")</js>':'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:mode==='text'?'<js>java.getStringList("$.left[*]%%$.right[*]",result).join("\\n")</js>':'$.content',...(mode!=='image'?{subContent:'$.note'}:{})}
 })}))
 const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
 function uiDocument(url){
-  const m=/^\/ui-(text|audio|image)\/(search|book|toc|chapter|protected|formats\/[a-z0-9-]+)$/.exec(url.pathname)
+  const m=/^\/ui-(text|audio|image)\/(search|book|toc|chapter|protected|slow-lrc|formats\/[a-z0-9-]+)$/.exec(url.pathname)
   assert.ok(m,'unknown UI fixture address');const [,mode,part]=m,title=uiModes.find(x=>x[0]===mode)[2],prefix='/ui-'+mode+'/'
   uiHits.push([mode,part]);assert.notEqual(part,'protected','VIP chapter must not be resolved')
   if(part==='search')return {items:url.searchParams.get('page')==='1'?[{name:mode==='text'?'wrong title':title,author:mode==='text'?'wrong author':'合成作者',markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',authorMarkup:'<p><b>wrong</b><b>合成作者</b></p>',url:prefix+'book'}]:[]}
   if(part==='book')return {name:mode==='text'?'wrong detail':title,markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',author:'合成作者',intro:'用于浏览器验收的原创内容',toc:prefix+'toc'}
-  if(part==='toc')return {chapters:[{name:mode==='text'?'wrong chapter':'第1章 '+title,markup:'<p>wrong</p><p>第1章 '+title+'</p>',interleaveMarkup:'<p class=prefix>第1章</p><p class=suffix>'+title+'</p><p class=suffix>不应出现的目录尾项</p>',url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}]),...(mode==='audio'?audioFixtures.map((f,i)=>({name:'第'+(i+3)+'章 '+f.id,url:prefix+'formats/'+f.id,vip:false})):[])]}
+  if(part==='toc')return {chapters:[{name:mode==='text'?'wrong chapter':'第1章 '+title,markup:'<p>wrong</p><p>第1章 '+title+'</p>',interleaveMarkup:'<p class=prefix>第1章</p><p class=suffix>'+title+'</p><p class=suffix>不应出现的目录尾项</p>',url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}]),...(mode==='audio'?[...audioFixtures.map((f,i)=>({name:'第'+(i+3)+'章 '+f.id,url:prefix+'formats/'+f.id,vip:false})),{name:'缓慢歌词取消测试',url:prefix+'slow-lrc',vip:false}]:[])]}
+  if(part==='slow-lrc')return {content:'https://media.example.org/ui.wav',note:'[00:00.00]不得延迟回填歌词'}
   if(part.startsWith('formats/')){
     assert.equal(mode,'audio')
     const f=audioFixtures.find(f=>f.id===part.slice(8))
@@ -123,7 +124,7 @@ function uiDocument(url){
     return {content:f.url}
   }
   if(mode==='text')return {content:'错误旧正文',left:['这是合成章节正文，用于实际阅读器验收。'.repeat(30),'交错正文第二行甲'],right:['交错正文第一行乙','交错正文第二行乙','不应出现的正文尾项'],note:['这是首次响应的合成副文','副文 & 原创说明']}
-  return {content:mode==='image'?JSON.stringify(['https://media.example.org/ui.png']):'https://media.example.org/ui.wav'}
+  return {content:mode==='image'?JSON.stringify(['https://media.example.org/ui.png']):'https://media.example.org/ui.wav',...(mode==='audio'?{note:'[00:00.00]原创歌词开场\n[00:01.00]原创歌词中段\n[00:03.00]原创歌词尾段'}:{})}
 }
 const uiMedia=[]
 const fail=[]
@@ -148,7 +149,10 @@ const fixture = {
         try{
           const url=new URL(u.searchParams.get('u'));assert.equal(url.origin,'https://catalog.example.org')
           assert.equal(u.searchParams.get('k'),'fixture');assert.equal(req.method,'GET')
-          if(url.pathname.startsWith('/ui-'))return send(JSON.stringify(uiDocument(url)),'application/json; charset=utf-8')
+          if(url.pathname.startsWith('/ui-')){
+            const body=JSON.stringify(uiDocument(url));if(url.pathname==='/ui-audio/slow-lrc'){setTimeout(()=>{if(!res.destroyed)send(body,'application/json; charset=utf-8')},1500);return}
+            return send(body,'application/json; charset=utf-8')
+          }
           assert.ok(Object.hasOwn(documents,url.pathname));received.push(url.pathname)
           return send(documents[url.pathname],'text/html; charset=utf-8')
         }catch{fail.push('invalid proxy request');return send('denied','text/plain',403)}
@@ -372,8 +376,18 @@ try {
     await click('.dock button[aria-label=播放]')
   }
   await wait('const a=window.__fixturePlayer.audio.value;return !a.paused&&a.currentTime>0.1&&!!document.querySelector(".dock button[aria-label=暂停]")&&parseFloat(document.querySelector(".dock > i")?.style.width||"0")>0','actual dock audio playing/progress')
+  await click('.dock .info')
+  await wait('return [...document.querySelectorAll("dialog[open] .pane button.text-primary")].some(e=>e.textContent.includes("原创歌词中段"))','timed playback highlight')
+  await click('dialog[open] button[aria-label=收起]')
   await click('.dock button[aria-label=暂停]')
   await wait('return window.__fixturePlayer.audio.value.paused','actual dock paused')
+  await click('.dock .info')
+  await wait('return [...document.querySelectorAll("dialog[open] button")].some(e=>e.textContent.includes("原创歌词开场"))','local lyrics rendered')
+  await click('dialog[open] .pane button','原创歌词中段')
+  await wait('const p=window.__fixturePlayer;return Math.abs(p.audio.value.currentTime-1)<0.1&&[...document.querySelectorAll("dialog[open] .pane button.text-primary")].some(e=>e.textContent.includes("原创歌词中段"))','lyric seek and highlight')
+  await click('dialog[open] button[aria-label=收起]')
+  assert.equal(uiHits.filter(([mode,part])=>mode==='audio'&&part==='chapter').length,1,'lyrics must not request chapter again')
+  console.log('PASS Legado local timed LRC on actual Vue dock, seek/highlight, one chapter request')
   const audioFormatResults=[]
   // Each format must use the real TOC user gesture, exact HTTPS resource and
   // actual playback state. A format failing and skipping to another cannot pass.
@@ -381,6 +395,7 @@ try {
     console.log('AUDIO FORMAT CHECK '+JSON.stringify({id:f.id,mime:f.mime,canPlayType:await js('return new Audio().canPlayType(arguments[0])',[f.mime])}))
     await click('.toc-list button',f.id)
     await wait('const p=window.__fixturePlayer,a=p.audio.value;return !p.resolving.value&&a.readyState>=2&&a.currentSrc===arguments[0]','resolved '+f.id,[f.url])
+    assert.equal(await js('return window.__fixturePlayer.lrc.value.length'),0,'previous chapter lyrics cleared')
     const capability=await js('const a=window.__fixturePlayer.audio.value;return {canPlayType:a.canPlayType(arguments[0]),duration:a.duration,src:a.currentSrc,paused:a.paused}',[f.mime])
     assert.ok(capability.duration>3.5&&capability.duration<5,'unexpected duration '+f.id+' '+JSON.stringify(capability))
     if(capability.paused){
@@ -400,6 +415,15 @@ try {
     console.log('AUDIO FORMAT PASS '+JSON.stringify(audioFormatResults.at(-1)))
   }
   assert.equal(audioFormatResults.length,audioFixtures.length)
+  await click('.toc-list button','缓慢歌词取消测试')
+  await wait('return window.__fixturePlayer.resolving.value','slow lyric chapter pending')
+  for(let i=0;i<30&&!uiHits.some(([mode,part])=>mode==='audio'&&part==='slow-lrc');i++)await delay(25)
+  assert.ok(uiHits.some(([mode,part])=>mode==='audio'&&part==='slow-lrc'),'slow fixture actually requested before cancellation')
+  await click('.dock button[aria-label=关闭播放器]')
+  await delay(1800)
+  assert.equal(await js('const p=window.__fixturePlayer;return p.lrc.value.length===0&&p.lrcIdx.value===-1&&!p.active.value'),true,'closing clears lyrics and no late refill')
+  assert.equal(uiHits.filter(([mode,part])=>mode==='audio'&&part==='slow-lrc').length,1,'one canceled chapter response')
+  console.log('PASS local LRC canceled during actual Vue pending chapter, no late refill')
   result.value.audioFormats=audioFormatResults
   assert.ok(uiMedia.includes('https://media.example.org/ui.png')&&uiMedia.includes('https://media.example.org/ui.wav'))
   for(const mode of ['text','image','audio'])for(const part of ['search','book','toc','chapter'])assert.ok(uiHits.some(h=>h[0]===mode&&h[1]===part),mode+' '+part)
