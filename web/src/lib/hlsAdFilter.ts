@@ -3,7 +3,8 @@
  * 在 hls 解析之前把播放列表改写掉，所以分片本身不用动，直连和走本站代理两条路都自动生效。
  *
  * 默认规则：分段地址命中广告关键字的连同前面的 #EXTINF 一起丢掉，
- * #EXT-X-DISCONTINUITY 也一并跳过；其余标签和分段原样保留。
+ * 保留所有 discontinuity / discontinuity-sequence 边界，避免破坏时间轴。
+ * 对直播、密钥、字节范围等依赖原始媒体序号的清单不自动删片。
  */
 
 const AD_KEYWORDS = ['sponsor', '/ad/', '/ads/', 'advert', 'advertisement', '/adjump', 'redtraffic']
@@ -25,7 +26,7 @@ function runCustom(code: string, m3u8: string): string | null {
 }
 
 /**
- * 改写播放列表：丢掉命中广告关键字的分段和 #EXT-X-DISCONTINUITY，其余内容原样保留；
+ * 改写简单 VOD 播放列表：丢掉命中广告关键字的分段，保留所有边界和其他标签；
  * 空输入返回空串。
  */
 export function filterAdsFromM3U8(m3u8: string, customCode?: string): string {
@@ -34,6 +35,9 @@ export function filterAdsFromM3U8(m3u8: string, customCode?: string): string {
   const custom = runCustom(customCode || '', m3u8)
   if (custom) return custom
 
+  // 删除片段会移动媒体序号。对直播/加密（尤其隐式 IV）/字节范围/低延迟
+  // 和精确日期时间的清单保守透传，不能为去广告而让整条流不可播放。
+  if (!/^#EXT-X-ENDLIST\s*$/m.test(m3u8) || /^#EXT-X-(?:KEY|MAP|BYTERANGE|I-FRAMES-ONLY|PART|PRELOAD-HINT|SKIP|PROGRAM-DATE-TIME|DATERANGE)(?::|\s*$)/m.test(m3u8)) return m3u8
   const lines = m3u8.split('\n')
   const filteredLines: string[] = []
 
@@ -41,16 +45,12 @@ export function filterAdsFromM3U8(m3u8: string, customCode?: string): string {
   while (i < lines.length) {
     const line = lines[i]
 
-    if (line.includes('#EXT-X-DISCONTINUITY')) {
-      i++
-      continue
-    }
-
-    if (line.includes('#EXTINF:')) {
+    if (line.startsWith('#EXTINF:')) {
       if (i + 1 < lines.length) {
         const nextLine = lines[i + 1]
-        const containsAdKeyword = AD_KEYWORDS.some((keyword) =>
-          nextLine.toLowerCase().includes(keyword.toLowerCase()),
+        const uri = nextLine.trim()
+        const containsAdKeyword = !!uri && !uri.startsWith('#') && AD_KEYWORDS.some((keyword) =>
+          uri.toLowerCase().includes(keyword),
         )
         if (containsAdKeyword) {
           i += 2
@@ -63,6 +63,7 @@ export function filterAdsFromM3U8(m3u8: string, customCode?: string): string {
     i++
   }
 
+  if (!filteredLines.some(line => line.startsWith('#EXTINF:'))) return m3u8
   return filteredLines.join('\n')
 }
 

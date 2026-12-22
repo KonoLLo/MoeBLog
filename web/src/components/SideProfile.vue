@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
 import {
   BookOpen,
   Cloud,
@@ -16,7 +16,6 @@ import {
   Sun,
   Tv,
   Twitter,
-  type Component,
 } from 'lucide-vue-next'
 import Avatar from '@/components/Avatar.vue'
 import Hitokoto from '@/components/Hitokoto.vue'
@@ -60,7 +59,7 @@ interface StatusDef {
   cls: string
   anim: string
   /** site_config 里对应的自定义文案键 */
-  textKey: string
+  textKey: keyof typeof cfg.value
 }
 const STATUSES: StatusDef[] = [
   { key: 'online', label: '在线中', icon: Leaf, cls: 'text-ok', anim: 'st-pulse', textKey: 'status_text_online' },

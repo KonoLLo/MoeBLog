@@ -9,8 +9,8 @@ import SelectMenu from './SelectMenu.vue'
 import LazyImage from './LazyImage.vue'
 const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[]}>()
 const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more'])
-const query=defineModel<string>('query')
-const source=defineModel<string|number>('source')
+const query=defineModel<string>('query',{required:true})
+const source=defineModel<string|number>('source',{required:true})
 const library=ref(false)
 const backupKind = computed(()=>props.kind==='小说'?'book':'comic')
 const fileInput = ref<HTMLInputElement>()
@@ -99,7 +99,7 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
       </slot>
       <span v-else class="paper"><BookOpen :size="20"/><b>{{b.title}}</b></span>
      </span>
-     <em v-if="row.ranked">{{String(i+1).padStart(2,'0')}}</em>
+     <em v-if="row.ranked">{{String(Number(i)+1).padStart(2,'0')}}</em>
      <span class="caption"><b>{{b.title}}</b><small>{{b.subTitle||b.author}}</small></span>
     </button>
    </div>

@@ -215,6 +215,7 @@ const STATEMENTS: string[] = [
     token TEXT NOT NULL UNIQUE,
     note TEXT,
     last_seen INTEGER,
+    interval_sec INTEGER NOT NULL DEFAULT 60,
     created_at INTEGER NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS monitor_records (
@@ -259,10 +260,11 @@ const NEED_COLUMNS: [string, string, string][] = [
   ['book_sources', 'token_expires_at', 'INTEGER'],
   ['book_sources', 'auth_error', 'TEXT'],
   ['video_sites', 'sort_order', 'INTEGER'],
+  ['monitor_nodes', 'interval_sec', 'INTEGER NOT NULL DEFAULT 60'],
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '2'
+const SCHEMA_VERSION = '3'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 
