@@ -11,7 +11,7 @@ import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import { createDiscovery, type SourceMeta } from '@/music/discovery'
 import { sourceKinds, ALL_SOURCES, MUSIC_SOURCE_KEY, musicSourceOptions, pickMusicSources, resolveMusicSources } from '@/music/sources'
-import { readAlbumProgress, rawChapterId } from '@/music/progress'
+import { findAudiobookChapter, readAlbumProgress, type AudiobookProgress } from '@/music/progress'
 import SearchBar from '@/components/SearchBar.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import { musicCatalog, type Plugin } from '../../../src/modules/musicCatalog'
@@ -28,6 +28,7 @@ import {
   active,
   toggle,
   fmt,
+  flushMusicProgress,
 } from '@/music/player'
 
 type ErrorCode = '' | 'no_sources' | 'unsupported' | 'failed' | 'empty' | 'boot'
@@ -269,6 +270,8 @@ function reset() {
   selectedTop.value = false
   fromSaved.value = false
   detailStack.value = []
+  albumProgress.value = null
+  resumingBook.value = false
   page = 0
   return seq
 }
@@ -620,6 +623,8 @@ const albumPageNo = ref(0)
 const albumPage = ref(1)
 const detailStack = ref<DetailSnapshot[]>([])
 const fromSaved = ref(false)
+const albumProgress = ref<AudiobookProgress | null>(null)
+const resumingBook = ref(false)
 let page = 0
 const more = ref(false)
 const savedBooks = ref<SavedBook[]>([])
@@ -636,6 +641,17 @@ const isBook = computed(
     albumMode.value === 'chapters' &&
     !!albumIdOf(selected.value),
 )
+function refreshAlbumProgress() {
+  if (!isBook.value) {
+    albumProgress.value = null
+    return
+  }
+  albumProgress.value = readAlbumProgress(albumIdOf(selected.value), undefined, albumSource.value)
+}
+watch([isBook, selected, albumSource], refreshAlbumProgress)
+watch([playing, active, current], () => {
+  if (isBook.value) refreshAlbumProgress()
+})
 const chapterSearching = computed(
   () => detail.value && isBook.value && !!chapterQuery.value.trim(),
 )
@@ -749,64 +765,70 @@ async function fetchNextDetailPage() {
   page = nextPage
   more.value = res?.isEnd === false && fresh.length > 0 && page < 50
 }
-async function resumeAlbumProgress() {
+function continueListening() {
+  void resumeAlbumProgress(true)
+}
+async function resumeAlbumProgress(notify = false) {
+  if (resumingBook.value) return
   const sourceId = albumSource.value
   const albumId = albumIdOf(selected.value)
   const progress = readAlbumProgress(albumId, undefined, sourceId)
-  if (!progress) return
-  const find = () =>
-    results.value.findIndex(
-      (s) =>
-        s.entries?.[0]?.source === sourceId &&
-        rawChapterId(s.entries[0].item) === progress.chapterId,
-    )
-  let found = find()
-  if (found >= 0) {
-    rowPage.value = Math.floor(found / PAGE_SIZE) + 1
-    enqueue(results.value, found)
+  albumProgress.value = progress
+  if (!progress) {
+    if (notify) toast('暂无上次收听进度', 'info')
     return
   }
-  if (progress.index == null || !more.value || !results.value.length) return
-  const n = seq
-  const page1Results = results.value.slice()
-  const page1More = more.value
-  const page1Page = page
-  const page1Row = rowPage.value
-  try {
-    while (
-      n === seq &&
-      more.value &&
-      results.value.length <= progress.index &&
-      page < 50
-    ) {
-      await fetchNextDetailPage()
-      if (n !== seq) return
-      found = find()
-      if (found >= 0) break
+  const find = () => findAudiobookChapter(results.value, sourceId, progress.chapterId)
+  let found = find()
+  if (found < 0 && progress.index != null && more.value && results.value.length) {
+    resumingBook.value = true
+    const n = seq
+    const page1Results = results.value.slice()
+    const page1More = more.value
+    const page1Page = page
+    const page1Row = rowPage.value
+    try {
+      while (
+        n === seq &&
+        more.value &&
+        results.value.length <= progress.index &&
+        page < 50
+      ) {
+        await fetchNextDetailPage()
+        if (n !== seq) return
+        found = find()
+        if (found >= 0) break
+      }
+    } catch {
+      if (n === seq) {
+        results.value = page1Results
+        more.value = page1More
+        page = page1Page
+        rowPage.value = page1Row
+        error.value = '列表加载失败，请重试'
+        errorCode.value = 'failed'
+      }
+      return
+    } finally {
+      resumingBook.value = false
     }
-  } catch {
-    if (n === seq) {
+    if (n !== seq) return
+    if (found < 0) found = find()
+    if (found < 0) {
       results.value = page1Results
       more.value = page1More
       page = page1Page
       rowPage.value = page1Row
-      error.value = '列表加载失败，请重试'
-      errorCode.value = 'failed'
     }
+  }
+  if (found < 0) {
+    if (notify) toast('未找到上次收听的章节', 'info')
     return
   }
-  if (n !== seq) return
-  if (found < 0) found = find()
-  if (found >= 0) {
-    rowPage.value = Math.floor(found / PAGE_SIZE) + 1
-    enqueue(results.value, found)
-    window.scrollTo(0, 0)
-  } else {
-    results.value = page1Results
-    more.value = page1More
-    page = page1Page
-    rowPage.value = page1Row
-  }
+  chapterQuery.value = ''
+  rowPage.value = Math.floor(found / PAGE_SIZE) + 1
+  enqueue(results.value, found, progress.position)
+  window.scrollTo(0, 0)
 }
 async function openAlbum(item: any, opts: AlbumOptions = {}) {
   const sourceId = opts.source || item?.provider || ''
@@ -829,6 +851,8 @@ async function openAlbum(item: any, opts: AlbumOptions = {}) {
   page = 0
   rowPage.value = 1
   chapterQuery.value = ''
+  albumProgress.value = null
+  resumingBook.value = false
   error.value = ''
   errorCode.value = ''
   retryHint.value = ''
@@ -874,6 +898,7 @@ async function openAlbum(item: any, opts: AlbumOptions = {}) {
       errorCode.value = 'empty'
       return
     }
+    refreshAlbumProgress()
     if (opts.resume) await resumeAlbumProgress()
   } catch {
     if (n === seq) {
@@ -986,6 +1011,7 @@ function restore(s: DetailSnapshot) {
   title.value = s.title
   detailCount.value = s.count
   detail.value = true
+  refreshAlbumProgress()
 }
 function back() {
   chapterQuery.value = ''
@@ -1013,6 +1039,8 @@ function back() {
   page = 0
   rowPage.value = 1
   albumPage.value = 1
+  albumProgress.value = null
+  resumingBook.value = false
 }
 function playAll() {
   const list = displayRows.value
@@ -1102,6 +1130,7 @@ onMounted(() => {
   void boot()
 })
 onUnmounted(() => {
+  flushMusicProgress()
   seq++
 })
 </script>
@@ -1239,6 +1268,17 @@ onUnmounted(() => {
             <Play class="size-4" />{{ isBook?'播放本页':'播放全部' }}
           </button>
         </header>
+        <div v-if="isBook && albumProgress" class="resume-bar">
+          <span class="resume-icon" aria-hidden="true"><Play class="size-4" /></span>
+          <span class="resume-copy">
+            <small>上次听到 · {{ fmt(albumProgress.position) }}</small>
+            <b class="truncate">{{ albumProgress.name || '第 ' + albumProgress.chapterId + ' 集' }}</b>
+          </span>
+          <button class="btn btn-soft resume-btn" :disabled="resumingBook" @click="continueListening">
+            <Loader2 v-if="resumingBook" class="size-4 animate-spin" />
+            <Play v-else class="size-4" />继续收听
+          </button>
+        </div>
         <div v-if="isBook" class="toc-tools">
           <div class="toc-search relative">
             <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
@@ -1301,6 +1341,7 @@ onUnmounted(() => {
             :page="rowPage"
             :pages="listPages"
             :has-next="listMore"
+            :jumpable="isBook"
             @change="showRows"
           />
         </template>
@@ -1359,6 +1400,50 @@ onUnmounted(() => {
 }
 .toc-tools {
   margin-bottom: 14px;
+}
+.resume-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--primary-line);
+  border-radius: 14px;
+  background: color-mix(in oklch, var(--primary) 8%, var(--surface));
+  color: var(--color-text);
+}
+.resume-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.resume-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.resume-copy small {
+  color: var(--dim);
+  font-size: 12px;
+}
+.resume-copy b {
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resume-btn {
+  flex: none;
+  height: 40px;
 }
 .toc-search {
   min-width: 0;

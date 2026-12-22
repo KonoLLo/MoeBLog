@@ -159,3 +159,11 @@ export function readAlbumProgress(
     return null
   }
 }
+
+export function findAudiobookChapter(rows: Song[], source: string, chapterId: string) {
+  if (!source || !chapterId) return -1
+  return rows.findIndex((song) => {
+    const entry = song.entries?.[0]
+    return entry?.source === source && rawChapterId(entry.item) === chapterId
+  })
+}

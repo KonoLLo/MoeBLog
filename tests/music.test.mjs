@@ -31,6 +31,7 @@ const {
   audiobookAlbumKey,
   audiobookProgressKey,
   audiobookTrack,
+  findAudiobookChapter,
   rawChapterId,
   readAlbumProgress,
   readChapterPosition,
@@ -374,6 +375,55 @@ test('听书进度按音源、专辑和章节隔离，并兼容旧键读取', ()
     JSON.stringify({ ...record, chapterId: '', position: 1 }),
   )
   assert.equal(readAlbumProgress('100', store, 'ximalaya'), null)
+})
+
+test('继续收听按音源和章节定位并保留精确秒数', () => {
+  const store = memoryStorage()
+  const chapter = {
+    name: '大苍守夜人-1895章 你老不是正常人',
+    artist: '主播',
+    url: '',
+    pic: 'https://example.com/cover.jpg',
+    lrc: '',
+    entries: [
+      {
+        source: 'kws',
+        item: {
+          id: 'kwting_song_1895',
+          title: '大苍守夜人-1895章 你老不是正常人',
+          albumId: '41234172',
+          index: 1894,
+          total: 1925,
+        },
+      },
+    ],
+  }
+  assert.equal(saveAudiobookProgress(chapter, 83.6, { storage: store, now: 456 }), true)
+  const progress = readAlbumProgress('41234172', store, 'kws')
+  assert.equal(progress.chapterId, '1895')
+  assert.equal(progress.position, 83.6)
+  assert.equal(progress.index, 1894)
+  assert.equal(progress.total, 1925)
+  const rows = [audiobookSong('41234172', '1', 0, 1925, 'kws'), chapter]
+  assert.equal(findAudiobookChapter(rows, 'kws', '1895'), 1)
+  assert.equal(findAudiobookChapter(rows, 'other', '1895'), -1)
+  assert.equal(findAudiobookChapter(rows, 'kws', '1896'), -1)
+  assert.equal(findAudiobookChapter(rows, '', '1895'), -1)
+  assert.equal(findAudiobookChapter(rows, 'kws', ''), -1)
+})
+
+test('听书详情接入分页跳转、显式秒数续播与离页保存', () => {
+  const nav = readFileSync(new URL('../web/src/components/PageNav.vue', import.meta.url), 'utf8')
+  assert.match(nav, /jumpable\?: boolean/)
+  assert.match(nav, /parsePageJump/)
+  const view = readFileSync(new URL('../web/src/views/MusicView.vue', import.meta.url), 'utf8')
+  assert.match(view, /:jumpable="isBook"/)
+  assert.match(view, /继续收听/)
+  assert.match(view, /enqueue\(results\.value, found, progress\.position\)/)
+  assert.match(view, /onUnmounted\(\(\) => \{\s*flushMusicProgress\(\)/)
+  const player = readFileSync(new URL('../web/src/music/player.ts', import.meta.url), 'utf8')
+  assert.match(player, /export function enqueue\(rows: Song\[\], i: number, position\?: number\)/)
+  assert.match(player, /resolveTrack\(list\.value\[idx\], 0, position\)/)
 })
 
 test('音源能力探测、列表缓存、分页与详情路由兼容新旧插件协议', async () => {

@@ -109,10 +109,10 @@ export function favorite(song: Song) {
   favorites.value = rows
   save('favorites', rows)
 }
-export function enqueue(rows: Song[], i: number) {
+export function enqueue(rows: Song[], i: number, position?: number) {
   list.value = rows.slice()
   configured.value = true
-  play(i)
+  play(i, true, 0, position)
 }
 export const sleepMinutes = ref(0)
 let clock = 0
@@ -489,14 +489,14 @@ export function onPlaying() {
 }
 
 /** 有些条目地址是空的，往后顺延最多 5 个 */
-export function play(idx: number, autoplay = true, tries = 0) {
+export function play(idx: number, autoplay = true, tries = 0, position?: number) {
   if (idx < 0 || idx >= list.value.length) return
   active.value = true
   resolving.value = false
   ++sequence
   if (list.value[idx].entries) {
     show(idx, false, false)
-    void resolveTrack(list.value[idx], 0)
+    void resolveTrack(list.value[idx], 0, position)
     return
   }
   if (!ok(list.value[idx].url) && tries < 5) {

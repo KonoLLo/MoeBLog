@@ -2,6 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mediaPages} from '../web/src/lib/mediaPages.ts'
 import {choose} from '../web/src/lib/discoveryRows.ts'
+import {parsePageJump} from '../web/src/lib/pageJump.ts'
 
 test('每批 20 条时按 18 条翻页，回翻不丢余项',async()=>{
   const read=mediaPages(String)
@@ -36,4 +37,24 @@ test('书源分类保留原名，显式榜单和更新分开',()=>{
   assert.equal(choose(['总点击榜'],String)[0].ranked,true)
   assert.equal(choose(['编辑推荐'],String)[0].ranked,false)
   assert.equal(choose(['即時熱門'],String,()=>true)[0].ranked,true)
+})
+
+test('分页跳转接受数字与全角数字，越界和非法输入给出提示',()=>{
+  assert.deepEqual(parsePageJump('107',107),{ok:true,page:107})
+  assert.deepEqual(parsePageJump(' 2 ',107),{ok:true,page:2})
+  assert.deepEqual(parsePageJump('１０７',107),{ok:true,page:107})
+  assert.deepEqual(parsePageJump('0105',107),{ok:true,page:105})
+  for (const raw of ['', '   ', 'abc', '1.5', '页']) {
+    const result=parsePageJump(raw,107)
+    assert.equal(result.ok,false,raw)
+    assert.match(result.message,/页码/)
+  }
+  for (const raw of ['0', '108', '-1', '99999999999999999999']) {
+    const result=parsePageJump(raw,107)
+    assert.equal(result.ok,false,raw)
+    assert.match(result.message,/1–107/)
+  }
+  const single=parsePageJump('1',1)
+  assert.equal(single.ok,false)
+  assert.match(single.message,/暂无可跳转/)
 })
