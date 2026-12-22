@@ -10,6 +10,16 @@ export class ComicPageCache {
     this.maxBytes = (lowMemory ? 4 : 12) * 1024 * 1024
   }
 
+  // Retain compressed bytes until eviction even when a new decode is cancelled.
+  get(key: string) {
+    const blob = this.pages.get(key)
+    if (blob) {
+      this.pages.delete(key)
+      this.pages.set(key, blob)
+    }
+    return blob
+  }
+
   take(key: string) {
     const blob = this.pages.get(key)
     if (blob) {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import {readBackup,importBackup} from '@/lib/readerBackup'
+import {toast} from '@/lib/toast'
 import {originals,snapshot,type SnapshotKind} from '@/lib/sourceSnapshot'
 import {computed,ref,watch} from 'vue'
 import {ChevronRight,BookOpen,Bookmark,ArrowRight} from 'lucide-vue-next'
@@ -6,10 +8,34 @@ import SearchBar from './SearchBar.vue'
 import SelectMenu from './SelectMenu.vue'
 import LazyImage from './LazyImage.vue'
 const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[]}>()
-const emit=defineEmits(['library','retry','browse','search','pick','saved','resume','more'])
+const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more'])
 const query=defineModel<string>('query')
 const source=defineModel<string|number>('source')
 const library=ref(false)
+const backupKind = computed(()=>props.kind==='小说'?'book':'comic')
+const fileInput = ref<HTMLInputElement>()
+function downloadBackup(){
+  try {
+    const data = readBackup(backupKind.value,localStorage)
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
+    link.download = 'KLein-'+backupKind.value+'-'+new Date().toISOString().slice(0,10)+'.json'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(link.href),15000)
+  } catch { toast('读取本机数据失败','err') }
+}
+async function restoreBackup(event:Event){
+  const input=event.target as HTMLInputElement
+  const file=input.files?.[0]
+  input.value=''
+  if(!file)return
+  if(file.size>8*1024*1024)return toast('文件超过 8 MB','err')
+  try {
+    importBackup(backupKind.value,await file.text(),localStorage)
+    emit('restored')
+    toast('已合并收藏和进度，重复项保留本机记录','ok')
+  } catch(e){toast(e instanceof Error && !(e instanceof SyntaxError)?e.message:'无法读取备份文件','err')}
+}
 function pick(b:any){emit('pick',b.sourceKey,b.id,b.title)}
 const broken=ref(new Set<string>())
 watch([library,()=>props.loading],([active,loading])=>{if(active&&!loading)emit("library")})
@@ -41,6 +67,11 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
    <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button>
  </div>
  <div v-if="library" class="d-library">
+    <div class="flex items-center justify-end gap-3 mb-3 text-sm text-primary-deep">
+      <button type="button" @click="downloadBackup">导出收藏和进度</button>
+      <button type="button" @click="fileInput?.click()">导入备份</button>
+      <input ref="fileInput" hidden type="file" accept=".json,application/json" @change="restoreBackup">
+    </div>
     <div v-if="shelf.length" class="shelf-set">
       <button v-for="(b,i) in shelf" :key="b.source+b.id" @click="b.resume ? emit('resume',i) : emit('saved',i)">
        <span class="saved-cover">

@@ -13,6 +13,8 @@ test('漫画图片缓存同时限制数量与字节，切话清空，超大单�
     const max = (low ? 4 : 12) * 1024 * 1024
     const small = new Blob(['abc'])
     for (let i = 0; i < count; i++) cache.put(String(i), small)
+    assert.equal(cache.get('0'), small)
+    assert.equal(cache.get('0'), small)
     cache.put('0', cache.take('0'))
     cache.put('extra', small)
     assert.equal(cache.take('1'), undefined)

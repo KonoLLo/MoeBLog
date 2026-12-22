@@ -4,10 +4,22 @@ export function useShelf(kind: 'book' | 'comic') {
   const key = 'moe.shelf.' + kind
   const items = ref<Bookmark[]>([])
   const positions = ref<Record<string, number>>({})
-  try {
-    items.value = JSON.parse(localStorage.getItem(key) || '[]')
-    positions.value = JSON.parse(localStorage.getItem(key + '.pos') || '{}')
-  } catch {}
+  function reload() {
+    try {
+      const rows = JSON.parse(localStorage.getItem(key) || '[]')
+      if (Array.isArray(rows)) items.value = rows.filter(b => b && b.source && b.id)
+    } catch {}
+    try {
+      const saved = JSON.parse(localStorage.getItem(key+'.pos') || '{}')
+      if (saved && typeof saved==='object' && !Array.isArray(saved)) positions.value = saved
+    } catch {}
+  }
+  reload()
+  const sync = (event:StorageEvent) => {
+    if(event.key===key || event.key===key+'.pos' || event.key===null) reload()
+  }
+  window.addEventListener('storage',sync)
+  onScopeDispose(()=>window.removeEventListener('storage',sync))
   const contains = (source: string, id: string) => items.value.some((x) => x.source === source && x.id === id)
   function toggle(item: Bookmark) {
     items.value = contains(item.source, item.id)
@@ -57,9 +69,9 @@ export function useShelf(kind: 'book' | 'comic') {
   }
   function clearPositions() {
     positions.value = {}
-    localStorage.removeItem(key + '.pos')
+    try { localStorage.removeItem(key + '.pos') } catch {}
   }
-  return { items, contains, toggle, restoreCovers, positions, remember, clearPositions }
+  return { reload, items, contains, toggle, restoreCovers, positions, remember, clearPositions }
 }
 
 export type SavedEntry = { key: string; title: string; at: number }

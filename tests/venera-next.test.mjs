@@ -68,7 +68,7 @@ test('源初始化前恢复有效设置，区分无分章与空目录，并兼�
     init() { this.quality = this.loadSetting('q') }
     comic = {
       loadInfo: id => new ComicDetails({title:this.quality, subTitle:'副标题', chapters:id==='one'?null:[]}),
-      loadEp: (id,ep) => ({images:ep===null?['full']:[]}),
+      loadEp: (id,ep) => id==='mixed' ? {pages:[{url:' //example.org/a '},{src:'b'},{imageUrl:'c'},null,'']} : ({images:ep===null?['full']:[]}),
       onImageLoad: () => new ImageLoadingConfig({method:'POST', data:'payload', headers:{X:'yes'}})
     }
   }`
@@ -83,6 +83,7 @@ test('源初始化前恢复有效设置，区分无分章与空目录，并兼�
   const [ep] = (await call('loadEpisodes','one')).episodes
   assert.equal(ep.single,true)
   assert.deepEqual(await call('loadImages','one',ep.single?null:ep.id),{images:['full']})
+  assert.deepEqual(await call('loadImages','mixed',5),{images:['https://example.org/a','b','c']})
   assert.deepEqual((await call('loadEpisodes','empty')).episodes,[])
   const net = rt.instanceMeta.get(rt.sources.get('demo')).net
   let request

@@ -15,7 +15,7 @@ export function mediaPages<T>(key:(item:T)=>string, grouped=false){
        if(!seen.has(id)){seen.add(id);items.push(item)}
      }
      empty=count===items.length ? empty+1 : 0
-     done=!batch.more || (grouped ? empty>=5 : empty>=1 || next>=50)
+     done=!batch.more || (grouped ? empty>=5 : empty>=2)
      next++
    }
    return {items:items.slice(end-PAGE_SIZE,end),more:items.length>end||!done}

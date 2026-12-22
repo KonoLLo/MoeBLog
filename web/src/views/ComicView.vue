@@ -154,6 +154,7 @@ const displayShelf = computed(()=>shelf.items.value.map(item=>{
 }))
 async function resumeSaved(i:number) {
   const item=shelf.items.value[i]
+  if (!sources.value.some(x=>x.key===item.source)) return toast('书源不可用','err')
   await openComic(item.source,item.id)
   if (curComic.value?.comicId===item.id && curComic.value?.sourceKey===item.source && stage.value==='detail' && recentEp.value) resumeComic()
 }
@@ -197,7 +198,9 @@ const sourceOptions = computed(() =>
 
 function readProgress(): Record<string, ProgressItem> {
   try {
-    return JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
+    const records = JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
+    if (!records || Array.isArray(records) || typeof records!=='object') return {}
+    return Object.fromEntries(Object.entries<ProgressItem>(records).filter(([,item])=>item && Number.isFinite(item.at)))
   } catch {
     return {}
   }
@@ -208,10 +211,18 @@ function saveProgress(comicId: string, data: Partial<ProgressItem>) {
   const key=JSON.stringify([data.sourceKey,comicId])
   if(all[comicId]?.sourceKey===data.sourceKey)delete all[comicId]
   all[key]={...data,at:Date.now()} as ProgressItem
-  try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch { return }
+  try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch {
+    toast('本机空间不足或浏览器禁止保存，未能记录阅读进度','err')
+    return
+  }
   loadRecent()
 }
 
+function syncProgress(event: StorageEvent) {
+  if (event.key===PROG_KEY || event.key===null) loadRecent()
+}
+onMounted(()=>window.addEventListener('storage',syncProgress))
+onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
 function loadRecent() {
   recent.value = Object.values(readProgress())
     .sort((a, b) => b.at - a.at)
@@ -220,7 +231,7 @@ function loadRecent() {
 async function clearRecent() {
   if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
   shelf.clearPositions()
-  localStorage.removeItem(PROG_KEY)
+  try { localStorage.removeItem(PROG_KEY) } catch {}
   recent.value = []
   toast('已清除', 'ok')
 }
@@ -1040,7 +1051,8 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
       imagePipelineFor(ctx.sourceKey, signal),
     ])
     if (seq !== readerSeq || signal.aborted) return
-    images.value = r?.images ?? []
+    if (!r?.images?.length) throw new Error('书源未返回有效图片，请重试或切换章节。')
+    images.value = r.images
     imageWorker.value = pipelineReady
     if (images.value.length) saveProgress(ctx.comicId, {
       title: detail.value?.title || ctx.comicId,
@@ -1079,6 +1091,7 @@ const originalReader = computed(() => {
 })
 
 function retryEpisode() {
+  prefetchScope.abort()
   if (curEp.value) void openReader(curEp.value, true)
 }
 
@@ -1091,7 +1104,6 @@ async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
   if (sourceKey === 'bilimanga') return true
   // GoDa 图床不带站内 Referer 会返回 200 的防盗链占位图，必须走 Worker 带源请求头
   if (sourceKey === 'goda') return true
-  if (!['baozi','comicabc'].includes(sourceKey)) return false
   try {
     return (await imagePipeline(sourceKey, signal)).image
   } catch (e) {
@@ -1505,7 +1517,7 @@ function loadPrefs() {
   }
 }
 function savePrefs() {
-  localStorage.setItem(PREF_KEY, JSON.stringify(rprefs))
+  try { localStorage.setItem(PREF_KEY, JSON.stringify(rprefs)) } catch { /* 仅本次生效 */ }
 }
 
 function onScroll() {
@@ -1576,7 +1588,7 @@ onMounted(async () => {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
+  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
     <template #cover="{item}">
       <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
@@ -1940,7 +1952,7 @@ onMounted(async () => {
             :src="url"
             :max-width="rprefs.width*rprefs.zoom/100"
             :worker="imageWorker"
-            :direct-first="curComic?.sourceKey !== 'bilimanga' && curComic?.sourceKey !== 'goda'"
+            :direct-first="!imageWorker"
             :source-key="curComic?.sourceKey"
             :comic-id="curComic?.comicId"
             :ep-id="curEp?.single ? null : curEp?.id ?? curEp?.url ?? curEp?.title"

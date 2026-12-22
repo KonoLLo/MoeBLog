@@ -1683,7 +1683,14 @@ async function handleMessage(msg, callSignal) {
         if (typeof fn !== 'function') throw new Error('书源没有实现图片加载')
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const out = await fn.apply(comic?.loadEp ? comic : src, msg.args ?? [])
-        self.postMessage({ id: msg.id, ok: true, result: Array.isArray(out)?{images:out}:out ?? null })
+        const rows = Array.isArray(out) ? out : out?.images ?? out?.pages ?? out?.urls
+        const images = Array.isArray(rows) ? rows.map(row => {
+          const value = typeof row === 'string' ? row : row?.url ?? row?.src ?? row?.imageUrl
+          if (typeof value !== 'string') return ''
+          const url = value.trim()
+          return url.startsWith('//') ? 'https:' + url : url
+        }).filter(Boolean) : []
+        self.postMessage({ id: msg.id, ok: true, result: {images} })
         return
       }
 

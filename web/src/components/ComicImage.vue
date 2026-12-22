@@ -154,6 +154,7 @@ function resetState() {
 function scheduleRetry(current: number) {
   if (current !== token) return
   lastProxy = ''
+  if (decoding) props.pageCache?.take(props.src)
   abortCurrent()
   dropBlob()
   real.value = ''
@@ -172,6 +173,7 @@ function scheduleRetry(current: number) {
 }
 
 function retryNow() {
+  props.pageCache?.take(props.src)
   start(false)
 }
 
@@ -193,7 +195,7 @@ function start(keepAttempt = false) {
   if (!src) return
   started = 0
   if (props.worker && !keepAttempt) {
-    const hit = props.pageCache?.take(src)
+    const hit = props.pageCache?.get(src)
     if (hit) {
       ensureBlobDecode(current)
       showBlob(hit)

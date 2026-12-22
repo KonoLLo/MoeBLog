@@ -28,7 +28,19 @@ test('源站重复返回相同内容时去重并停止',async()=>{
     return {items:[1,1,2],more:true}
   })
   assert.deepEqual(result,{items:[1,2],more:false})
-  assert.equal(requests,2)
+  assert.equal(requests,3)
+})
+
+test('跨过重复批次后仍能访问第 51 个源页',async()=>{
+  const read=mediaPages(String)
+  const signal=new AbortController().signal
+  const load=async n=>({items:[n===20?19:n],more:n<55})
+  const items=[]
+  for(let i=1;i<=3;i++) items.push(...(await read(i,signal,load)).items)
+  assert.equal(items.length,54)
+  assert.equal(new Set(items).size,54)
+  assert.ok(items.includes(51))
+  assert.equal(items.at(-1),55)
 })
 
 test('书源分类保留原名，显式榜单和更新分开',()=>{

@@ -539,7 +539,9 @@ function toggleNight() {
 
 function readProgress(): Record<string, ProgressItem> {
   try {
-    return JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
+    const records = JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
+    if (!records || Array.isArray(records) || typeof records!=='object') return {}
+    return Object.fromEntries(Object.entries<ProgressItem>(records).filter(([,item])=>item && Number.isFinite(item.at)))
   } catch {
     return {}
   }
@@ -549,9 +551,17 @@ function saveProgress(bookUrl: string, data: Partial<ProgressItem>) {
   const old=all[bookUrl]
   if(old && (old.sourceId==null?old.srcIndex===data.srcIndex:old.sourceId===data.sourceId)) delete all[bookUrl]
   all[posKey(bookUrl)] = { ...data, at: Date.now() } as ProgressItem
-  try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch { return }
+  try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch {
+    toast('本机空间不足或浏览器禁止保存，未能记录阅读进度','err')
+    return
+  }
   loadRecent()
 }
+function syncProgress(event: StorageEvent) {
+  if (event.key===PROG_KEY || event.key===null) loadRecent()
+}
+onMounted(()=>window.addEventListener('storage',syncProgress))
+onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
 function loadRecent() {
   const all = readProgress()
   progressAll.value = all
@@ -564,7 +574,7 @@ async function clearRecent() {
   if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
   shelf.clearPositions()
   progressAll.value={}
-  localStorage.removeItem(PROG_KEY)
+  try { localStorage.removeItem(PROG_KEY) } catch {}
   recent.value = []
   toast('已清除', 'ok')
 }
@@ -1356,7 +1366,7 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
     const positionKey = keys.find(k => shelf.positions.value[k] != null)
     const offset = fromEnd ? 1 : resume && positionKey ? bounded(shelf.positions.value[positionKey]) : 0
     const savedKey = keys.find(k => saved.value.some(x => x.key === k))
-    const local = savedKey ? await savedChapter(savedKey).catch(() => undefined) : undefined
+    const local = !fresh && savedKey ? await savedChapter(savedKey).catch(() => undefined) : undefined
     if (seq !== readSeq || signal.aborted) return
     const stored = local ? sanitize(local.html) : ''
     if (fresh || readable(stored)) prefetchScope.abort()
@@ -1568,7 +1578,7 @@ onMounted(() => {
 
 <template>
   <!-- ===== 首页 ===== -->
-  <Discovery v-if="stage==='home'" kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
+  <Discovery v-if="stage==='home'" kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
