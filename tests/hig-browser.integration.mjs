@@ -27,6 +27,9 @@ const api = p => {
   if (p.endsWith('/comments')) return {comments:[]}
   if (p === '/api/blog/meta') return {categories:[{category:'测试',n:1}],tags:[{name:'验收'}]}
   if (p.startsWith('/api/blog/')) return {posts:[post],total:1,size:10}
+  if (p === '/api/monitor/nodes') return {nodes:[]}
+  if (p === '/api/drive/list') return {files:[],total:0,provider:'fixture'}
+  if (p === '/api/extra/albums') return {more:false,images:[],folders:[]}
   if (p === '/api/read/sources') return {sources}
   if (p === '/api/read/source-levels') return {sources:[{id:1,is_special:0}]}
   if (p === '/api/read/sign') return {key:'synthetic',ttl:3600}
@@ -130,7 +133,7 @@ try{
       const actual=await js('return document.documentElement.dataset.theme')
       if(actual!==theme)await click('.site-nav button[aria-label="'+(theme==='dark'?'切到暗色':'切到亮色')+'"]')
       await wait('return document.documentElement.dataset.theme==='+JSON.stringify(theme),'theme '+theme)
-      for(const [path,sel] of [['/','.home'],['/blog/','h1'],['/blog/post?slug=fixture','article'],['/video/','.searchbar'],['/comic/','.discovery'],['/read/','.discovery'],['/music/','main input']]){
+      for(const [path,sel] of [['/','.home'],['/blog/','h1'],['/blog/post?slug=fixture','article'],['/video/','.searchbar'],['/comic/','.discovery'],['/read/','.discovery'],['/music/','main input'],['/drive/','h1'],['/gallery/','h1'],['/monitor/','h1'],['/play/','h1'],['/gba/','.emu-heading'],['/links/','h1'],['/about/','.profile'],['/tavern/','.tavern-page'],['/visual-fixture-missing','h1']]){
         await check(mode+' '+theme+' '+path,async()=>{await goto(path,sel);await wait(visible(sel),sel);assert.equal(await js('return document.documentElement.dataset.theme'),theme);await layout(path)})
       }
     }
