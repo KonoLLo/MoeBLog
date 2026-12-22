@@ -207,7 +207,15 @@ async function pickElement(selector,match=''){
   assert.ok(element,'visible target '+selector+' '+match)
   return element['element-6066-11e4-a52e-4f735466cecf']
 }
-async function click(selector,match){await sess('/element/'+await pickElement(selector,match)+'/click',{})}
+async function click(selector,match){
+  // Real users scroll controls out from under the sticky navigation before
+  // interacting. Scroll only if necessary; keep the actual WebDriver click.
+  const id=await pickElement(selector,match)
+  await js(`const e=arguments[0],r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    if(hit!==e&&!e.contains(hit))e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});`,[{'element-6066-11e4-a52e-4f735466cecf':id}])
+  await pause(120)
+  await sess('/element/'+await pickElement(selector,match)+'/click',{})
+}
 async function fill(selector,text){const id=await pickElement(selector);await sess('/element/'+id+'/clear',{});await sess('/element/'+id+'/value',{text})}
 async function selectSource(label){
   await click('.discovery .sel-btn')
