@@ -4,6 +4,7 @@ import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { ComicPageCache } from '../web/src/lib/comicPageCache.ts'
+import { spreadEnd } from '../web/src/lib/comicReading.ts'
 import { sniffImageMime } from '../src/modules/proxy/guards.ts'
 
 test('漫画图片缓存同时限制数量与字节，切话清空，超大单图不挤出其他页', () => {
@@ -194,7 +195,7 @@ test('沉浸页码仅在当前有效解码页隐藏控件时显示；双页范�
     computed:fn=>({get value(){return fn()}}),
     immersivePageNumber:{value:true},chromeVisible:{value:false},loadingEp:{value:false},err:{value:''},
     images:{value:Array.from({length:274},()=>null)},page:{value:136},rprefs:{pages:0},
-    decodedReaderPages:new Set([136])
+    decodedReaderPages:new Set([136]),singleCover:{value:false},spreadEnd
   }
   const badge=vm.runInNewContext(body+';showImmersivePage',scope)
   assert.equal(badge.value,true)
@@ -212,6 +213,9 @@ test('沉浸页码仅在当前有效解码页隐藏控件时显示；双页范�
   scope.rprefs.pages=2;assert.equal(badge.value,false)
   scope.decodedReaderPages.add(137);assert.equal(badge.value,true)
   scope.page.value=273;scope.decodedReaderPages.add(273);assert.equal(badge.value,true)
+  scope.page.value=0;scope.singleCover.value=true
+  scope.decodedReaderPages.clear();scope.decodedReaderPages.add(0);assert.equal(badge.value,true)
+  scope.singleCover.value=false;assert.equal(badge.value,false)
   scope.images.value=[];assert.equal(badge.value,false)
   const savePrefs=source.slice(source.indexOf('function savePrefs()'),source.indexOf('function onScroll()'))
   assert.doesNotMatch(savePrefs,/immersivePageNumber/)

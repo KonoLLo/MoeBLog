@@ -82,8 +82,10 @@ test('漫画当前屏加载完才预取一屏，省流和后台不预取，条�
   const script = source.slice(source.indexOf('const readyPages ='), source.indexOf('const setOpen ='))
   const rprefs = reactive({pages:2}), page = ref(0), images = ref(['a','b','c','d','e'])
   const document = {hidden:false}, navigator = {connection:{saveData:false}}
+  const singleCover=ref(false),coverAnchor=ref(null),coverRetained=ref([]),decodedReaderPages=reactive(new Set())
   const {pages, readyPages} = runInNewContext(ts.transpile(script, {target:ts.ScriptTarget.ES2022}) +
-    ';({pages,readyPages})', {reactive, computed, watch, images, page, rprefs, document, navigator})
+    ';({pages,readyPages})', {reactive, computed, watch, images, page, rprefs, document, navigator,
+      singleCover,coverAnchor,coverRetained,decodedReaderPages,spreadEnd})
   const visible = () => pages.value.map(x => x.ahead ? x.url.toUpperCase() : x.url).join('')
   readyPages.add(0)
   assert.equal(visible(),'ab')
@@ -109,6 +111,29 @@ test('漫画当前屏加载完才预取一屏，省流和后台不预取，条�
   assert.equal(visible(),'aB')
   rprefs.pages = 0
   assert.equal(visible(),'abcde')
+  // The optional cover layout waits for the actual current decoded range;
+  // the old ready count alone cannot start its next spread.
+  images.value=['a','b','c','d','e','f']
+  rprefs.pages=2
+  page.value=0
+  singleCover.value=true
+  readyPages.add(0)
+  assert.equal(visible(),'a')
+  decodedReaderPages.add(0)
+  assert.equal(visible(),'aBC')
+  decodedReaderPages.add(1);decodedReaderPages.add(2)
+  coverAnchor.value=0
+  coverRetained.value=[0,1,2]
+  singleCover.value=false
+  assert.equal(visible(),'abCD')
+  decodedReaderPages.add(3)
+  coverRetained.value=[0,1,2,3]
+  singleCover.value=true
+  assert.equal(visible(),'aBCD') // D remains hidden/decoded through regrouping.
+  navigator.connection.saveData=true
+  assert.equal(visible(),'aBCD') // retained decoded nodes, no new prefetch.
+  coverAnchor.value=null;coverRetained.value=[]
+  assert.equal(visible(),'a')
 })
 
 test('closing the reader cancels transferred work without retrying', async () => {
@@ -265,10 +290,11 @@ test('跨话回翻定位末屏，双页恢复不跳过首页，正向翻页从�
   const {runInNewContext} = await import('node:vm')
   const source = readFileSync(new URL('../web/src/views/ComicView.vue', import.meta.url),'utf8')
   const extract = (start,end) => source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)))
-  const code = extract('function spreadStart','async function openReader') + extract('function goPage','const seekPreview')
+  const code = extract('function goPage','const seekPreview')
   const calls = [], page = {value:0}
-  const {spreadStart, goPage} = runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022}) +
-    ';({spreadStart,goPage})',{page,images:{value:['a','b','c']},rprefs:{pages:2},stepEpisode:(...args)=>calls.push(args)})
+  const {goPage} = runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022}) +
+    ';({goPage})',{page,images:{value:['a','b','c']},rprefs:{pages:2},singleCover:{value:false},
+      adjacentSpread,clearCoverTransition:()=>{},stepEpisode:(...args)=>calls.push(args)})
   assert.equal(spreadStart(3,4,2),2)
   assert.equal(spreadStart(4,5,2),4)
   assert.equal(spreadStart(1,4,2),0)
@@ -280,7 +306,7 @@ test('跨话回翻定位末屏，双页恢复不跳过首页，正向翻页从�
   assert.deepEqual(calls,[[-1,true],[1,false]])
 })
 
-import {stripOffset, swipeStep, nearChapterEnd} from '../web/src/lib/comicReading.ts'
+import {stripOffset, swipeStep, nearChapterEnd, spreadStart, spreadEnd, adjacentSpread} from '../web/src/lib/comicReading.ts'
 
 test('千张条漫定位长图内部，兼容旧页码且只测量少数节点', () => {
   let checks = 0, y = 900500

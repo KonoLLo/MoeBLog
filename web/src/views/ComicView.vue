@@ -33,7 +33,7 @@ import ComicImage from '@/components/ComicImage.vue'
 import ComicPreview from '@/components/ComicPreview.vue'
 import { exploreTarget, type ExploreTarget } from '@/lib/comicExploreTarget'
 import { publicImageUrl } from '@/lib/legadoAddress'
-import { stripOffset, swipeStep, nearChapterEnd } from '@/lib/comicReading'
+import { stripOffset, swipeStep, nearChapterEnd, spreadStart, spreadEnd, adjacentSpread, coverRetainedIndices } from '@/lib/comicReading'
 import { ComicPageCache } from '@/lib/comicPageCache'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -150,6 +150,22 @@ const chromeVisible = ref(true)
 // Session only: never included in the existing persisted reader preferences.
 const immersivePageNumber = ref(true)
 const tapToTurnPages = ref(true)
+const singleCover = ref(false)
+const coverAnchor = ref<number | null>(null)
+const coverRetained = ref<number[]>([])
+function clearCoverTransition() {
+  const hadTransition=coverAnchor.value !== null
+  coverAnchor.value = null
+  coverRetained.value = []
+  // An explicit seek to the same default spread can end retention without
+  // changing page.value. Reuse its real decoded readiness instead of waiting
+  // for a second ready event from the very same mounted images.
+  if(hadTransition && !singleCover.value && rprefs.pages===2) {
+    readyPages.clear()
+    for(let i=page.value;i<spreadEnd(page.value,images.value.length,2,false);i++)
+      if(decodedReaderPages.has(i))readyPages.add(i)
+  }
+}
 const decodedReaderPages = reactive(new Set<number>())
 function imageDecoded(index:number, valid:boolean) {
   if (valid) decodedReaderPages.add(index)
@@ -1153,11 +1169,6 @@ function jumpPreview(index:number){
   void openReader(episodes.value[0],false,false,index)
 }
 
-function spreadStart(offset: number, length: number, count: number) {
-  const index = Math.max(0, Math.min(Math.floor(offset), length - 1))
-  return count > 1 ? index - index % count : index
-}
-
 async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex?:number) {
   stopAuto()
   saveImagePosition()
@@ -1208,7 +1219,7 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex
     })
     const key=episodeKey(ctx,ep)
     const offset=previewIndex ?? (resume ? shelf.positions.value[key]||0 : 0)
-    page.value = spreadStart(fromEnd ? images.value.length - 1 : offset, images.value.length, rprefs.pages)
+    page.value = spreadStart(fromEnd ? images.value.length - 1 : offset, images.value.length, rprefs.pages, singleCover.value)
     loadingEp.value=false
     await nextTick()
     if(seq!==readerSeq||signal.aborted)return
@@ -1283,7 +1294,7 @@ function fetchEpisode(ctx: ReaderContext, ep: Chapter, signal: AbortSignal) {
 let prepared = false
 function maybePrepareNext() {
   if (prepared || !curEp.value || document.hidden || !readingKey.value ||
-      !nearChapterEnd(page.value, images.value.length, rprefs.pages)) return
+      !nearChapterEnd(page.value, images.value.length, spreadEnd(page.value,images.value.length,rprefs.pages,singleCover.value)-page.value)) return
   if ((navigator as Navigator & {connection?:{saveData?:boolean}}).connection?.saveData) return
   prepared = true
   prefetchNextEp(curEp.value)
@@ -1486,7 +1497,7 @@ function toggleAuto() {
 let lastWrite = 0
 function recordPosition(force:boolean) {
   if (!readingKey.value || stage.value !== 'reader' || !images.value.length) return
-  let offset = page.value
+  let offset = coverAnchor.value ?? page.value
   if (!rprefs.pages) {
     if (!strip.value?.children.length) return
     if (pendingOffset) return
@@ -1577,8 +1588,9 @@ function swipeEnd(e:TouchEvent) {
 }
 
 function goPage(delta:number) {
-  const next=page.value+delta*rprefs.pages
+  const next=adjacentSpread(page.value,images.value.length,rprefs.pages,delta,singleCover.value)
   if(next<0||next>=images.value.length)return stepEpisode(delta, delta < 0)
+  clearCoverTransition()
   page.value=next
   positionReader()
   saveImagePosition()
@@ -1588,7 +1600,8 @@ const seekPreview = ref<number | null>(null)
 async function seekImage(event:Event) {
   seekPreview.value = null
   stopAuto()
-  page.value = spreadStart(Number((event.target as HTMLInputElement).value) - 1,images.value.length,rprefs.pages)
+  clearCoverTransition()
+  page.value = spreadStart(Number((event.target as HTMLInputElement).value) - 1,images.value.length,rprefs.pages,singleCover.value)
   const input = event.target as HTMLInputElement
   input.value = String(page.value + 1)
   await nextTick()
@@ -1600,11 +1613,25 @@ async function seekImage(event:Event) {
 async function layout(n:number){
   saveImagePosition()
   stopAuto()
-  page.value = spreadStart(page.value, images.value.length, n)
+  const anchor=coverAnchor.value ?? page.value
+  clearCoverTransition()
+  page.value = spreadStart(anchor, images.value.length, n, singleCover.value)
   rprefs.pages=n
   savePrefs()
   await nextTick()
   positionReader()
+}
+function toggleSingleCover() {
+  if (rprefs.pages !== 2 || loadingEp.value || err.value || !images.value.length) return
+  // Freeze the currently mounted, successfully decoded images through the
+  // user-initiated regrouping. Their unchanged keys retain the actual img/Blob.
+  // Repeated toggles use the original logical image anchor, never drift.
+  const anchor = coverAnchor.value ?? page.value
+  coverRetained.value = coverRetainedIndices(anchor,images.value.length,
+    pages.value.filter(p=>decodedReaderPages.has(p.i)).map(p=>p.i))
+  coverAnchor.value = anchor
+  singleCover.value = !singleCover.value
+  page.value = spreadStart(anchor,images.value.length,rprefs.pages,singleCover.value)
 }
 function readerVisibility() {
   if (document.hidden) saveImagePosition()
@@ -1628,39 +1655,54 @@ onBeforeUnmount(()=>{
 })
 onBeforeUnmount(()=>{saveImagePosition();stopAuto();clearTimeout(scrollTimer);window.removeEventListener('pagehide',saveImagePosition)})
 const rprefs = reactive({ pages:0,rtl:false,zoom:100,width: 900, gap: 6, autoHide: true })
-watch([images, () => rprefs.pages], () => decodedReaderPages.clear(), { flush: 'sync' })
+watch([images, () => rprefs.pages], () => {decodedReaderPages.clear();clearCoverTransition()}, { flush: 'sync' })
 const readyPages = reactive(new Set<number>())
 watch([images, page, () => rprefs.pages], () => readyPages.clear(), { flush: 'sync' })
 const pages = computed(() => {
   const count = rprefs.pages
   const start = count ? page.value : 0
-  const end = count ? Math.min(images.value.length, start + count) : images.value.length
+  const end = count ? spreadEnd(start,images.value.length,count,singleCover.value) : images.value.length
   const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
-  // 当前跨页全部显示后才请求下一屏，翻页时复用原组件和已解码图片。
-  const ahead = count && readyPages.size === end - start && !connection?.saveData && !document.hidden
-  return images.value.slice(start, ahead ? end + count : end).map((url, offset) => ({
-    url, i: start + offset, ahead: start + offset >= end,
-  }))
+  // Preserve the existing readiness gate by default. A cover regroup can reuse
+  // current decoded nodes without a second ready event, so check their actual
+  // decoded state only in the cover/transition modes.
+  let currentReady = readyPages.size === end - start
+  if (count === 2 && (singleCover.value || coverAnchor.value !== null)) {
+    currentReady = end > start
+    for(let i=start;i<end;i++) if(!decodedReaderPages.has(i))currentReady=false
+  }
+  const ahead = count && currentReady && !connection?.saveData && !document.hidden
+  const limit = ahead ? spreadEnd(end,images.value.length,count,singleCover.value) : end
+  const rows=images.value.slice(start,limit).map((url,offset)=>({url,i:start+offset,ahead:start+offset>=end}))
+  if (count !== 2 || coverAnchor.value === null) return rows
+  // Only retain previously mounted/decoded, bounded neighbours; never mount
+  // a missing historical image merely to keep it hidden.
+  const indices=new Set(rows.map(row=>row.i))
+  for(const i of coverRetained.value) {
+    if(indices.has(i)||!decodedReaderPages.has(i))continue
+    rows.push({url:images.value[i],i,ahead:true})
+  }
+  return rows.sort((a,b)=>a.i-b.i)
 })
 const pageLabel = computed(() => {
   const len = images.value.length
   if (!len) return ''
   const start = Math.min(len, page.value + 1)
-  if (rprefs.pages === 2 && start < len) return `${start}–${Math.min(len, start + 1)}`
+  const end=spreadEnd(page.value,len,rprefs.pages,singleCover.value)
+  if (rprefs.pages === 2 && end > start) return `${start}–${end}`
   return String(start)
 })
 const showImmersivePage = computed(() => {
   if (!immersivePageNumber.value || chromeVisible.value || loadingEp.value || err.value ||
       !images.value.length || !Number.isInteger(page.value) || page.value < 0 || page.value >= images.value.length) return false
-  const count = rprefs.pages === 2 ? 2 : 1
-  for(let i=page.value;i<Math.min(images.value.length,page.value+count);i++)
+  for(let i=page.value;i<spreadEnd(page.value,images.value.length,rprefs.pages,singleCover.value);i++)
     if(!decodedReaderPages.has(i)) return false
   return true
 })
 const progressPct = computed(() => {
   const len = images.value.length
   if (!len) return 0
-  if (rprefs.pages) return Math.min(100, Math.max(0, ((page.value + rprefs.pages) / len) * 100))
+  if (rprefs.pages) return Math.min(100, Math.max(0, (spreadEnd(page.value,len,rprefs.pages,singleCover.value) / len) * 100))
   return Math.min(100, Math.max(0, (page.value / Math.max(1, len - 1)) * 100))
 })
 const setOpen = ref(false)
@@ -2210,6 +2252,12 @@ onMounted(async () => {
               <span class="c-set-label">{{ rprefs.pages ? '翻页方向' : '自动阅读' }}</span>
               <button v-if="rprefs.pages" class="c-chip" @click="rprefs.rtl = !rprefs.rtl; savePrefs()">{{ rprefs.rtl ? '从右到左' : '从左到右' }}</button>
               <button v-else class="c-chip" @click="toggleAuto(); setOpen = false">{{ auto ? '停止滚动' : '自动滚动' }}</button>
+            </div>
+            <div v-if="rprefs.pages === 2" class="c-set-row">
+              <span class="c-set-label">双页首页单图</span>
+              <button class="c-chip" type="button" role="switch" aria-label="双页首页单图"
+                :aria-checked="singleCover" :disabled="loadingEp || !!err || !images.length"
+                @click="toggleSingleCover">{{ singleCover ? '开启' : '关闭' }}</button>
             </div>
             <div v-if="rprefs.pages" class="c-set-row">
               <span class="c-set-label">轻点两侧翻页</span>
