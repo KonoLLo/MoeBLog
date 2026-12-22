@@ -634,3 +634,70 @@ test('取消当前网络请求能够中止源自定义子信号，释放队列�
   assert.equal(next.result.title,'ok')
   assert.equal(nextSignal.aborted,false)
 })
+
+
+test('原版单页探索两种类型均无页码且末页不重复请求，mixed 从索引0开始', async () => {
+  const rt=runtime()
+  const script=`class Demo extends ComicSource {
+    calls=[]
+    explore=[
+      {type:'singlePageWithMultiPart',load:(...args)=>{this.calls.push(args);return {'旧版':[{id:'a'}]}}},
+      {type:'multiPartPage',load:(...args)=>{this.calls.push(args);return [{title:'新版',comics:[{id:'b'}]}]}},
+      {type:'mixed',load:index=>{this.calls.push([index]);return {data:[[{id:'m'+index}]],maxPage:2}}},
+      {type:'multiPageComicList',load:page=>{this.calls.push([page]);return {comics:[{id:'p'+page}],maxPage:2}}}
+    ]
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=async(index,page)=>(await rt.send({cmd:'call',sourceKey:'demo',method:'__loadExplore',args:[index,page]})).result
+  assert.equal((await call(0,1)).maxPage,1)
+  assert.equal((await call(1,1)).maxPage,1)
+  for(const index of [0,1])assert.deepEqual(await call(index,2),{parts:[],maxPage:1})
+  assert.equal((await call(2,1)).parts[0].comics[0].id,'m0')
+  assert.equal((await call(2,2)).parts[0].comics[0].id,'m1')
+  assert.equal((await call(3,1)).comics[0].id,'p1')
+  assert.deepEqual(structuredClone(rt.sources.get('demo').calls),[[],[],[0],[1],[1]])
+})
+
+test('原版缺省 chapters 和 null 同属无章节漫画，空目录仍为空且 loadEp 收到 null', async () => {
+  const rt=runtime()
+  const script=`class Demo extends ComicSource {
+    comic={
+      loadInfo:id=>id==='missing'?{id,title:'短篇'}:id==='null'?{id,title:'短篇',chapters:null}:id==='empty'?{id,title:'空目录',chapters:{}}:null,
+      loadEp:(id,ep)=>({images:[ep===null?'https://example.org/full.png':'wrong']})
+    }
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=async(method,...args)=>(await rt.send({cmd:'call',sourceKey:'demo',method,args})).result
+  for(const id of ['missing','null']){
+    const [episode]=(await call('loadEpisodes',id)).episodes
+    assert.equal(episode.single,true)
+    assert.equal((await call('loadImages',id,episode.single?null:episode.id)).images[0],'https://example.org/full.png')
+  }
+  assert.deepEqual((await call('loadEpisodes','empty')).episodes,[])
+  assert.deepEqual((await call('loadEpisodes','invalid')).episodes,[])
+})
+
+
+test('原版旧分类关键字、命名空间搜索与动态分区支持本地分页，不识别外部跳转',async()=>{
+  const rt=runtime()
+  const script=`class Demo extends ComicSource {
+    category={title:'分类',parts:[
+      {name:'author',type:'fixed',categories:['A:B'],itemType:'search_with_namespace'},
+      {name:'group',type:'fixed',categories:['G'],itemType:'category',groupParam:'group',categoryParams:['wrong']},
+      {name:'dynamic',type:'dynamic',loader:async()=>[
+        {label:'keyword',target:{page:'search',attributes:{keyword:'old'}}},
+        {label:'legacy',target:'category:genre@all'},
+        {label:'legacySearch',target:'search:author:A'},
+        {label:'oldAction',target:{action:'category',keyword:'old',param:'p'}},
+        {label:'external',target:{page:'url',attributes:{text:'https://example.org'}}}
+      ]}
+    ]}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const result=(await rt.send({cmd:'call',sourceKey:'demo',method:'__categoryParts',args:[]})).result
+  assert.deepEqual(result.parts[0].items,[{label:'A:B',category:'author:A:B',kind:'search',param:null}])
+  assert.deepEqual(result.parts[1].items,[{label:'G',category:'G',param:'group'}])
+  assert.deepEqual(result.parts[2].items.map(x=>[x.category,x.param,x.kind??'category']),[
+    ['old',null,'search'],['genre','all','category'],['author:A',null,'search'],['old','p','category']
+  ])
+})

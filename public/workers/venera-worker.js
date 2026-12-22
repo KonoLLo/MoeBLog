@@ -1387,12 +1387,14 @@ const randomDouble = (min, max) => Math.random() * (max - min) + min
 const cursorPages = new Map()
 async function cursorPage(key, page, load, signal) {
   if (!Number.isSafeInteger(page) || page < 1) throw Error('页码无效')
-  let pages=cursorPages.get(key)
-  if (!pages || page===1) {
+  let state=cursorPages.get(key)
+  if (!state || page===1) {
     if(cursorPages.size>=64) cursorPages.delete(cursorPages.keys().next().value)
-    pages=new Map([[1,null]])
-    cursorPages.set(key,pages)
+    state={pages:new Map([[1,null]]),endPage:null}
+    cursorPages.set(key,state)
   }
+  const {pages}=state
+  if (state.endPage != null && page > state.endPage) return {comics:[],maxPage:state.endPage}
   let start=page
   while(start>1 && !pages.has(start) && page-start<2) start--
   if(!pages.has(start)) throw Error('分页已过期，请返回第一页')
@@ -1403,17 +1405,29 @@ async function cursorPage(key, page, load, signal) {
     const result=await load(token)
     signal?.throwIfAborted()
     const next=result?.next
-    const more=next!=null && next!=='' && next!==token
-    pages.set(i+1,more?next:null)
-    if(pages.size>100) pages.delete(pages.keys().next().value)
-    if(i===page) return {comics:result?.comics??[],maxPage:more?null:i}
+    // A cursor may cycle through several tokens, not merely repeat the adjacent one.
+    const more=next!=null && next!=='' && ![...pages].some(([n,t])=>n<=i && t===next)
+    const nextToken=more?next:null
+    // Reloading an earlier page can change its cursor. Do not reuse subsequent
+    // page tokens from the superseded chain.
+    if(!pages.has(i+1) || pages.get(i+1)!==nextToken){
+      for(const n of pages.keys()) if(n>i+1) pages.delete(n)
+      state.endPage=null
+    }
+    pages.set(i+1,nextToken)
+    if(!more)state.endPage=i
+    if(pages.size>100)pages.delete(pages.keys().next().value)
+    if(i===page)return {comics:result?.comics??[],maxPage:more?state.endPage:i}
   }
 }
 
 function normalizeExplore(out) {
   if (!out) return null
   // 有的直接返回 parts 数组
-  if (Array.isArray(out?.data)) return {parts:out.data.map(x=>Array.isArray(x)?{comics:x}:x?.comics?x:{comics:[x]}).filter(x=>x.comics.some(Boolean)),maxPage:out.maxPage}
+  if (Array.isArray(out?.data)) return {
+    parts:out.data.flatMap(x=>Array.isArray(x)?[{comics:x}]:Array.isArray(x?.comics)?[x]:x?.id!=null?[{comics:[x]}]:[]).filter(x=>x.comics.some(Boolean)),
+    maxPage:out.maxPage,
+  }
   if (Array.isArray(out)) return out[0]?.id!=null ? {comics:out,maxPage:1} : { parts: out,maxPage:1 }
   if (Array.isArray(out.comics) || Array.isArray(out.parts)) return out
   // singlePageWithMultiPart 返回 { 分区名: [漫画] }
@@ -1779,10 +1793,20 @@ async function handleMessage(msg, callSignal) {
         const [index, page] = msg.args ?? []
         const item = Array.isArray(src.explore) ? src.explore[index] : null
         if (!item || (typeof item.load !== 'function' && typeof item.loadNext !== 'function')) throw new Error('这个分类没有 load 方法')
-        // multiPartPage 的 load 不吃页码，普通 page 的是 load(page)
+        const pageNumber = page ?? 1
+        if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) throw Error('页码无效')
+        const singlePage = item.type === 'multiPartPage' || item.type === 'singlePageWithMultiPart'
+        // Both Venera single-page formats invoke load() without arguments and
+        // must not reload the same feed on attempts to advance beyond page 1.
+        if(singlePage){
+          if(typeof item.load !== 'function') throw Error('单页探索没有 load 方法')
+          const result=pageNumber===1 ? normalizeExplore(await item.load()) : null
+          reply({id:msg.id,ok:true,result:{...(result??{parts:[]}),maxPage:1}})
+          return
+        }
         const out = typeof item.load !== 'function'
-          ? await cursorPage(JSON.stringify([msg.sourceKey,'explore',index,msg.referer || '']),page??1,t=>item.loadNext(t),callSignal)
-          : item.type==='multiPartPage' ? await item.load() : await item.load(item.type==='mixed'?(page??1)-1:page??1)
+          ? await cursorPage(JSON.stringify([msg.sourceKey,'explore',index,msg.referer || '']),pageNumber,t=>item.loadNext(t),callSignal)
+          : await item.load(item.type==='mixed'?pageNumber-1:pageNumber)
         reply({ id: msg.id, ok: true, result: normalizeExplore(out) })
         return
       }
@@ -1797,7 +1821,7 @@ async function handleMessage(msg, callSignal) {
       if (msg.method === 'loadEpisodes') {
         const [comicId] = msg.args ?? []
         const info = await loadInfo(src, msg.sourceKey, comicId, msg.referer, callSignal)
-        const episodes = src.comic?.loadInfo && info?.chapters === null
+        const episodes = src.comic?.loadInfo && info && typeof info === 'object' && info.chapters == null
           ? [{ id: comicId, title: '正文', single: true }]
           : chaptersToEpisodes(info?.chapters)
         const legacy=!episodes.length && !src.comic?.loadInfo && typeof src.loadEpisodes==='function'
@@ -1850,33 +1874,53 @@ async function handleMessage(msg, callSignal) {
         const out = []
         for (const p of parts) {
           let cats
+          callSignal?.throwIfAborted()
           try {
-            cats = p?.type === 'dynamic' && typeof p.loader === 'function'
-              ? p.loader() : typeof p.categories === 'function' ? p.categories() : p.categories
-          } catch { continue }
+            cats = await (p?.type === 'dynamic' && typeof p.loader === 'function'
+              ? p.loader() : typeof p.categories === 'function' ? p.categories() : p.categories)
+          } catch (err) {
+            callSignal?.throwIfAborted()
+            if(err?.name==='AbortError')throw err
+            continue
+          }
+          callSignal?.throwIfAborted()
           if (!Array.isArray(cats)) continue
           const items = []
           cats.forEach((c, i) => {
             if (typeof c === 'string') {
-              if (p.itemType === 'search') {
-                items.push({ label: c, category: c, kind: 'search', param: null })
+              if (p.itemType === 'search' || p.itemType === 'search_with_namespace') {
+                const namespace=String(p.name??p.title??'')
+                items.push({label:c,category:p.itemType==='search_with_namespace'&&namespace?namespace+':'+c:c,kind:'search',param:null})
                 return
               }
+              if (p.itemType && p.itemType !== 'category') return
               const params = typeof p.categoryParams === 'function' ? p.categoryParams(c) : p.categoryParams
-              items.push({ label: c, category: c, param: (Array.isArray(params) ? params[i] : params) ?? p.groupParam ?? null })
-            } else if (c?.target?.attributes) {
-              const a = c.target.attributes
-              if (c.target.page === 'search') {
-                if (a.text) items.push({ label: String(c.label ?? a.text), category: String(a.text),
-                  kind: 'search', param: null, options: Array.isArray(a.options) ? a.options : [] })
-                return
+              items.push({ label: c, category: c, param: p.groupParam ?? (Array.isArray(params) ? params[i] : params) ?? null })
+            } else if (c?.target) {
+              const target=c.target
+              let page, a
+              if(typeof target==='string'){
+                const sep=target.indexOf(':')
+                if(sep<0)return
+                page=target.slice(0,sep)
+                const value=target.slice(sep+1)
+                if(page==='search')a={text:value}
+                else if(page==='category'){
+                  const at=value.indexOf('@')
+                  a=at<0?{category:value}:{category:value.slice(0,at),param:value.slice(at+1)}
+                }
+              }else{
+                page=target.page??target.action??'category'
+                a=target.attributes??target
               }
-              if (c.target.page && c.target.page !== 'category') return
-              items.push({
-                label: String(c.label ?? a.category ?? ''),
-                category: String(a.category ?? ''),
-                param: a.param ?? null,
-              })
+              if(!a)return
+              if(page==='search'){
+                const keyword=a.text??a.keyword
+                if(typeof keyword==='string'&&keyword.trim())items.push({label:String(c.label??keyword),category:keyword,kind:'search',param:null,options:Array.isArray(a.options)?a.options:[]})
+              }else if(page==='category'){
+                const category=a.category??a.keyword
+                if(typeof category==='string'&&category.trim())items.push({label:String(c.label??category),category,param:a.param??null})
+              }
             }
           })
           if (p.type === 'random' && Number.isInteger(p.randomNumber) && p.randomNumber > 0 && p.randomNumber < items.length) {

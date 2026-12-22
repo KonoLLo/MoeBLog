@@ -132,6 +132,9 @@ test('mixed 同时接收数组和分区对象', () => {
   const result = normalizeExplore({ data: [[{ id: 1 }], { title: 'B', comics: [{ id: 2 }] }] })
   assert.equal(result.parts[0].comics[0].id, 1)
   assert.equal(result.parts[1].title, 'B')
+  const malformed = normalizeExplore({data:[null,{comics:'invalid'},{comics:[{id:'ok'}]},{id:'legacy'}],maxPage:2})
+  assert.equal(malformed.maxPage,2)
+  assert.deepEqual(JSON.parse(JSON.stringify(malformed.parts)),[{comics:[{id:'ok'}]},{comics:[{id:'legacy'}]}])
 })
 
 test('封面借用原图的连续换线回调，跳过不可用线路并终止重复地址', async () => {
@@ -150,4 +153,31 @@ test('封面借用原图的连续换线回调，跳过不可用线路并终止�
     else assert.equal(await read(true),bytes)
     assert.deepEqual(calls,repeated?['original']:['original','cdn1','cdn2','cdn3','cdn4'])
   }
+})
+
+
+test('不相邻的重复游标终止，回退页游标变化后不复用过时的后续 token',async()=>{
+  const cycle=[]
+  const loop=async token=>{
+    cycle.push(token)
+    return {comics:[{id:cycle.length}],next:token===null?'a':token==='a'?'b':'a'}
+  }
+  assert.equal((await cursorPage('cycle',1,loop)).maxPage,null)
+  assert.equal((await cursorPage('cycle',2,loop)).maxPage,null)
+  assert.equal((await cursorPage('cycle',3,loop)).maxPage,3)
+  assert.equal((await cursorPage('cycle',50,loop)).maxPage,3)
+  assert.deepEqual(cycle,[null,'a','b'])
+  let changed=false
+  const calls=[]
+  const load=async token=>{
+    calls.push(token)
+    return {comics:[{id:token}],next:token===null?'a':token==='a'?(changed?'new':'old'):token+'-next'}
+  }
+  await cursorPage('changed',1,load)
+  await cursorPage('changed',2,load)
+  await cursorPage('changed',3,load)
+  changed=true
+  await cursorPage('changed',2,load)
+  await cursorPage('changed',4,load)
+  assert.deepEqual(calls,[null,'a','old','a','new','new-next'])
 })
