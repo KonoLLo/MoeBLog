@@ -2,7 +2,7 @@ import * as addresses from '../web/src/lib/legadoAddress.ts'
 import { shencouCover } from '../web/src/lib/shencouCover.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { jsonPath, combine, xpath, isXPathRule } from '../web/src/lib/legadoRules.ts'
+import { jsonPath, combine, xpath, isXPathRule, readIndexes } from '../web/src/lib/legadoRules.ts'
 test('路径支持切片、递归、过滤及通配，拒绝执行脚本', () => {
   const root = {
     data: [
@@ -44,7 +44,7 @@ test('并行提取书目时每行的 @put 和 @get 独立', async () => {
   const exports = {}
   runInNewContext(outputText, {
     exports, URL,
-    require: (name) => (name === './shencouCover' ? { shencouCover } : name === './legadoRules' ? { jsonPath, combine, xpath, isXPathRule } : name === './legadoAddress' ? addresses : {}),
+    require: (name) => (name === './shencouCover' ? { shencouCover } : name === './legadoRules' ? { jsonPath, combine, xpath, isXPathRule, readIndexes } : name === './legadoAddress' ? addresses : {}),
   })
   const rows = await exports.pickBooks(
     { src: {}, rt: { state: { variable: '', loginHeader: '', loginInfo: {} }, books: new Map() }, book: { type: 8, values: {} } },

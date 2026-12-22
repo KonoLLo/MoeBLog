@@ -105,17 +105,17 @@ const uiHits=[]
 const uiModes=[['text',0,'合成文字书'],['image',2,'合成图片书'],['audio',1,'合成音频书']]
 const sources=uiModes.map(([mode,type,title],i)=>({id:i+1,name:title+'源',source_url:'https://catalog.example.org/ui-'+mode,is_special:0,rule_json:JSON.stringify({
   bookSourceName:title+'源',bookSourceUrl:'https://catalog.example.org/ui-'+mode,bookSourceType:type,searchUrl:'https://catalog.example.org/ui-'+mode+'/search?q={{key}}&page={{page}}',
-  ruleSearch:{bookList:'$.items[*]',name:'$.name',author:'$.author',bookUrl:'$.url'},ruleBookInfo:{name:'$.name',author:'$.author',intro:'$.intro',tocUrl:'$.toc'},
-  ruleToc:{chapterList:'$.chapters[*]',chapterName:'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:'$.content'}
+  ruleSearch:{bookList:'$.items[*]',name:mode==='text'?'<js>java.getString("class.title.-1@text",result.markup)</js>':'$.name',author:mode==='text'?'<js>java.getString("tag.p@children.1@text",result.authorMarkup)</js>':'$.author',bookUrl:'$.url'},ruleBookInfo:{name:mode==='text'?'<js>java.getString("class.title[1,0]@text",result.markup).split("\\n")[0]</js>':'$.name',author:'$.author',intro:'$.intro',tocUrl:'$.toc'},
+  ruleToc:{chapterList:'$.chapters[*]',chapterName:mode==='text'?'<js>java.setContent(result.markup);java.getElement("tag.p.-1").text()</js>':'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:'$.content'}
 })}))
 const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
 function uiDocument(url){
   const m=/^\/ui-(text|audio|image)\/(search|book|toc|chapter|protected|formats\/[a-z0-9-]+)$/.exec(url.pathname)
   assert.ok(m,'unknown UI fixture address');const [,mode,part]=m,title=uiModes.find(x=>x[0]===mode)[2],prefix='/ui-'+mode+'/'
   uiHits.push([mode,part]);assert.notEqual(part,'protected','VIP chapter must not be resolved')
-  if(part==='search')return {items:url.searchParams.get('page')==='1'?[{name:title,author:'合成作者',url:prefix+'book'}]:[]}
-  if(part==='book')return {name:title,author:'合成作者',intro:'用于浏览器验收的原创内容',toc:prefix+'toc'}
-  if(part==='toc')return {chapters:[{name:'第1章 '+title,url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}]),...(mode==='audio'?audioFixtures.map((f,i)=>({name:'第'+(i+3)+'章 '+f.id,url:prefix+'formats/'+f.id,vip:false})):[])]}
+  if(part==='search')return {items:url.searchParams.get('page')==='1'?[{name:mode==='text'?'wrong title':title,author:mode==='text'?'wrong author':'合成作者',markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',authorMarkup:'<p><b>wrong</b><b>合成作者</b></p>',url:prefix+'book'}]:[]}
+  if(part==='book')return {name:mode==='text'?'wrong detail':title,markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',author:'合成作者',intro:'用于浏览器验收的原创内容',toc:prefix+'toc'}
+  if(part==='toc')return {chapters:[{name:mode==='text'?'wrong chapter':'第1章 '+title,markup:'<p>wrong</p><p>第1章 '+title+'</p>',url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}]),...(mode==='audio'?audioFixtures.map((f,i)=>({name:'第'+(i+3)+'章 '+f.id,url:prefix+'formats/'+f.id,vip:false})):[])]}
   if(part.startsWith('formats/')){
     assert.equal(mode,'audio')
     const f=audioFixtures.find(f=>f.id===part.slice(8))
@@ -248,6 +248,9 @@ try {
       const html='<div><a href="/a"><b>Native bridge</b></a></div>';
       const js=await evalBookSourceJs('JSON.stringify([java.getString("a b@text"),java.getString("@xpath://a/@href",null,true)])',html,'https://catalog.example.org/');
       ck(JSON.stringify(JSON.parse(js))===JSON.stringify(['Native bridge','https://catalog.example.org/a']),'native CSS/XPath/JS bridge');
+      const ix='<section><p class=title>A</p><p class=title>B</p></section><section><p class=title>C</p><p class=title>D</p></section>';
+      const selected=await evalBookSourceJs('JSON.stringify([java.getStringList("class.title[2,0,2,99]@text"),java.getStringList("tag.section@children.-1@text"),java.getStringList("class.title!1@text"),java.getElement("class.title.-1").text()])',ix,'https://catalog.example.org/');
+      ck(JSON.stringify(JSON.parse(selected))===JSON.stringify([['C','A'],['B','D'],['A','C','D'],'D']),'native indexed selector bridge');
       const source={bookSourceUrl:'https://catalog.example.org',bookSourceType:0,
        searchUrl:'https://catalog.example.org/search?q={{key}}',
        ruleSearch:{bookList:'.book',name:'<js>java.getString("a@text")</js>',author:'span@text',bookUrl:'a@href'},
@@ -326,6 +329,7 @@ try {
     await wd(session+'/element/'+field+'/value','POST',{text:title})
     await click('.searchbar button[type=submit]')
     await wait('return [...document.querySelectorAll(".book-results .mcard")].some(e=>e.textContent.includes(arguments[0]))','search '+title,[title])
+    if(title==='合成文字书')assert.equal(await js('return [...document.querySelectorAll(".book-results .mcard")].some(e=>e.textContent.includes("合成作者"))'),true,'indexed author in actual card')
     await click('.book-results .mcard',title)
     await wait('return document.querySelector(".book-detail h1")?.textContent.includes(arguments[0])&&!!document.querySelector(".toc-list button")','TOC '+title,[title])
   }
