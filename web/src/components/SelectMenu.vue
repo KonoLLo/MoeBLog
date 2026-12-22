@@ -134,18 +134,20 @@ function onScroll(e: Event) {
   close()
 }
 
+const onResize = () => close(true)
+
 onMounted(() => {
   document.addEventListener('click', onDocClick)
   document.addEventListener('keydown', onKeydown)
   // 面板坐标是打开那一刻算的，一滚动就该失效
   window.addEventListener('scroll', onScroll, true)
-  window.addEventListener('resize', close)
+  window.addEventListener('resize', onResize)
 })
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('keydown', onKeydown)
   window.removeEventListener('scroll', onScroll, true)
-  window.removeEventListener('resize', close)
+  window.removeEventListener('resize', onResize)
 })
 </script>
 

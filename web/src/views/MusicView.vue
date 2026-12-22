@@ -348,7 +348,7 @@ async function showTiles(target: number) {
         if (tab.value === '听书' && title.value && searchTypeMap.value[provider]) {
           const r = await call(provider, 'search', title.value, batch, searchTypeMap.value[provider])
           if (n !== seq) return
-          const rows = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
+          const rows: any[] = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
           fresh = rows
             .filter((x) => x?.id != null && x?.title && !seen.has(tileKey(x)))
             .map((x) => ({ ...x, provider }))
@@ -403,7 +403,7 @@ async function loadMoreSongsOnce(n: number) {
     if (!batch) continue
     const r = await call(id, 'search', title.value, batch, 'music')
     if (n !== seq) return
-    const rows = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
+    const rows: any[] = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
     const incoming = songs(id, rows)
     const seen = new Set(results.value.flatMap(entryKeys))
     const fresh = incoming.filter((x) => !seen.has(identity(x)))
@@ -562,7 +562,7 @@ async function search() {
         if (n !== seq) return
         answered++
         if (r?.previewCount) retryHint.value = 'SpaceDJ 暂不支持全站搜索，已在榜单前 ' + r.previewCount + ' 首中查找'
-        const rows = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
+        const rows: any[] = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
         if (book) {
           const fresh = rows
             .filter((x) => x?.id != null && x?.title)

@@ -17,11 +17,24 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   // 模拟核心从 EmulatorJS 的 CDN 加载，需要联网。
   const CORE = { gba: 'gba', gb: 'gb', gbc: 'gbc', nes: 'nes', sfc: 'snes', smc: 'snes', zip: 'gba', bin: 'gba' }
 
+  const DATA_PATH = 'https://cdn.emulatorjs.org/4.2.3/data/'
+  let romUrl = null
+  let started = false
+  function releaseRom() {
+    if (romUrl) URL.revokeObjectURL(romUrl)
+    romUrl = null
+  }
+  window.addEventListener('pagehide', (e) => { if (!e.persisted) releaseRom() })
   window.addEventListener('message', (e) => {
     const d = e.data
-    if (!d || d.type !== 'rom') return
-    const ext = (d.name.split('.').pop() || '').toLowerCase()
-    start(d.url, d.name, CORE[ext] || 'gba')
+    if (e.origin !== location.origin || e.source !== parent || parent === window || !d) return
+    if (d.type === 'gba-ping') { parent.postMessage({ type: 'gba-ready' }, location.origin); return }
+    if (started || d.type !== 'rom' || !(d.file instanceof File)) return
+    const ext = (d.file.name.split('.').pop() || '').toLowerCase()
+    if (!Object.hasOwn(CORE, ext)) return
+    started = true
+    romUrl = URL.createObjectURL(d.file)
+    start(romUrl, d.file.name, CORE[ext])
   })
 
   function start(url, name, core) {
@@ -31,20 +44,21 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
     window.EJS_core = core
     window.EJS_gameUrl = url
     window.EJS_gameName = name
-    window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/'
+    window.EJS_pathtodata = DATA_PATH
     window.EJS_startOnLoaded = true
     window.EJS_color = '#3b82f6'
 
     const s = document.createElement('script')
-    s.src = 'https://cdn.emulatorjs.org/stable/data/loader.js'
+    s.src = DATA_PATH + 'loader.js'
     s.onerror = () => {
+      releaseRom()
       document.getElementById('game').innerHTML = '<div id="msg">模拟器核心加载失败，检查网络后刷新重试</div>'
     }
     document.body.appendChild(s)
   }
 
   // 告诉父页面已经就绪
-  parent.postMessage({ type: 'gba-ready' }, '*')
+  if (parent !== window) parent.postMessage({ type: 'gba-ready' }, location.origin)
 </script>
 </body>
 </html>

@@ -31,6 +31,8 @@ monitor.post('/report', async (c) => {
 
   if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式错误' }, 400)
   const now = Math.floor(Date.now() / 1000)
+  const interval = Number(body.interval_sec ?? 60)
+  const intervalSec = Number.isInteger(interval) && interval >= 60 && interval <= 120 ? interval : 60
   if (node.last_seen && now - node.last_seen < 30) return c.json({ ok: true, throttled: true })
 
   const [record] = await c.env.DB.batch([c.env.DB.prepare(
@@ -58,7 +60,7 @@ monitor.post('/report', async (c) => {
       num(body.uptime),
       node.id, now - 30,
     ),
-    c.env.DB.prepare('UPDATE monitor_nodes SET last_seen = ? WHERE id = ? AND COALESCE(last_seen, 0) <= ?').bind(now, node.id, now - 30),
+    c.env.DB.prepare('UPDATE monitor_nodes SET last_seen = ?, interval_sec = ? WHERE id = ? AND COALESCE(last_seen, 0) <= ?').bind(now, intervalSec, node.id, now - 30),
   ])
   if (!record.meta.changes) return c.json({ ok: true, throttled: true })
 
@@ -77,7 +79,7 @@ monitor.post('/report', async (c) => {
 monitor.get('/nodes', async (c) => {
   const data = await cacheJson(c.executionCtx, 'monitor-nodes', 45, async () => {
     const { results } = await c.env.DB.prepare(
-      `SELECT n.id, n.name, n.note, n.last_seen, n.created_at,
+      `SELECT n.id, n.name, n.note, n.last_seen, n.interval_sec, n.created_at,
             r.ts, r.cpu, r.load1, r.load5, r.load15,
             r.mem_used, r.mem_total, r.swap_used, r.swap_total,
             r.disk_used, r.disk_total, r.net_in, r.net_out, r.uptime

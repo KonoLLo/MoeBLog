@@ -20,6 +20,7 @@ interface Node {
   name: string
   note: string | null
   last_seen: number | null
+  interval_sec?: number
   ts: number | null
   cpu: number | null
   load1: number | null
@@ -67,6 +68,7 @@ const RANGES = [
   { hours: 1, label: '1 小时' },
   { hours: 6, label: '6 小时' },
   { hours: 24, label: '24 小时' },
+  { hours: 168, label: '7 天' },
 ]
 
 const metric = ref<(typeof METRICS)[number]['id']>('cpu')
@@ -74,7 +76,8 @@ const hours = ref(1)
 
 let timer: number | undefined
 
-const online = (n: Node) => !!n.last_seen && now.value - n.last_seen < 180
+// 保持旧探针 180 秒判定；120 秒探针额外容纳 60 秒的正常间隔。
+const online = (n: Node) => !!n.last_seen && now.value - n.last_seen < 120 + Math.min(120, Math.max(60, n.interval_sec ?? 60))
 
 const pct = (used: number | null, total: number | null) =>
   used != null && total ? Math.min(100, Math.round((used / total) * 100)) : 0
@@ -156,7 +159,19 @@ function open(n: Node) {
 }
 
 // 节点列表会创建新对象，只有采样时间或查询范围变化才需要更新图表。
-watch([() => active.value?.id, () => active.value?.last_seen, hours], loadRecords)
+let lastLongRefresh = 0
+watch([() => active.value?.id, () => active.value?.last_seen, hours], ([id, , range], [previousId, , previousRange]) => {
+  if (!id) { recordsScope.abort(); records.value = []; return }
+  // 七天查询较重，只在切换时立即读；持续观看时最多每15分钟一次。
+  if (range === 168 && id === previousId && range === previousRange && Date.now() - lastLongRefresh < 900_000) return
+  if (range === 168) lastLongRefresh = Date.now()
+  void loadRecords()
+})
+async function manualRefresh() {
+  if (hours.value === 168 && active.value) lastLongRefresh = Date.now()
+  await loadNodes()
+  if (active.value) await loadRecords()
+}
 
 function syncPolling() {
   clearInterval(timer)
@@ -184,10 +199,10 @@ onBeforeUnmount(() => {
       <div class="tool-heading flex flex-wrap items-center gap-3">
         <div class="min-w-0 flex-1">
           <h1 class="text-[21px] font-extrabold">服务器</h1>
-          <p class="mt-1 text-[13.5px] text-dim">探针每分钟上报一次，30 秒自动刷新。</p>
+          <p class="mt-1 text-[13.5px] text-dim">探针默认每分钟上报，可设置 60–120 秒；45 秒自动刷新，七天趋势每 15 分钟刷新。</p>
         </div>
         <span class="chip">{{ nodes.filter(online).length }} / {{ nodes.length }} 在线</span>
-        <button class="btn btn-ghost btn-sm" @click="loadNodes">
+        <button class="btn btn-ghost btn-sm" @click="manualRefresh">
           <RefreshCw class="size-4" :class="{ 'animate-spin': loading }" />刷新
         </button>
       </div>

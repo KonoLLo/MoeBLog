@@ -7,24 +7,43 @@ const ready = ref(false)
 const failed = ref(false)
 const romName = ref('')
 let timer: number | undefined
+let pendingRom: File | undefined
+const frameVersion = ref(0)
 
 /** gba-frame.html 起来后会 postMessage 一条 gba-ready；它一直没来就说明页面没加载出来 */
 function onMessage(e: MessageEvent) {
-  if (e.data?.type !== 'gba-ready') return
+  if (e.origin !== window.location.origin || e.source !== frame.value?.contentWindow || e.data?.type !== 'gba-ready') return
   ready.value = true
   failed.value = false
   clearTimeout(timer)
+  if (pendingRom) {
+    frame.value?.contentWindow?.postMessage({ type: 'rom', file: pendingRom }, window.location.origin)
+    pendingRom = undefined
+  }
+}
+
+function pingFrame() {
+  frame.value?.contentWindow?.postMessage({ type: 'gba-ping' }, window.location.origin)
+}
+
+function waitForFrame() {
+  clearTimeout(timer)
+  timer = window.setTimeout(() => { if (!ready.value) failed.value = true }, 15000)
 }
 
 function pickRom(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
   if (!file) return
   romName.value = file.name
-  // 游戏文件只在浏览器本地用 ObjectURL 传给 iframe，不上传
-  frame.value?.contentWindow?.postMessage(
-    { type: 'rom', url: URL.createObjectURL(file), name: file.name },
-    '*',
-  )
+  // 通过结构化克隆传递本地 File，不接受远程 URL。更换游戏时重建 iframe，
+  // 让旧核心与 Blob URL 一起释放；待新 frame 完成握手才传文件。
+  pendingRom = file
+  ready.value = false
+  failed.value = false
+  frameVersion.value++
+  waitForFrame()
 }
 
 function fullscreen() {
@@ -34,14 +53,13 @@ function fullscreen() {
 
 onMounted(() => {
   window.addEventListener('message', onMessage)
-  timer = window.setTimeout(() => {
-    if (!ready.value) failed.value = true
-  }, 15000)
+  waitForFrame()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
   clearTimeout(timer)
+  pendingRom = undefined
 })
 </script>
 
@@ -67,7 +85,7 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="stage">
-      <iframe ref="frame" src="/gba-frame.html" title="模拟器" class="block h-full w-full border-0"></iframe>
+      <iframe :key="frameVersion" ref="frame" src="/gba-frame.html" @load="pingFrame" title="模拟器" class="block h-full w-full border-0"></iframe>
       <div v-if="failed" class="veil">模拟器页面没有加载出来，检查网络后刷新重试</div>
       <div v-else-if="!ready" class="veil"><Loader2 class="size-5 animate-spin" />加载模拟器…</div>
     </div>

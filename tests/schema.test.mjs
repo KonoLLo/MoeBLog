@@ -48,7 +48,7 @@ test('空库建好后，下一实例只按主键查一次，热请求不查库',
   await start(db)
   await start(db)
   assert.equal(calls.length, 1)
-  const plan = sql.prepare('EXPLAIN QUERY PLAN ' + calls[0]).get('2', 0)
+  const plan = sql.prepare('EXPLAIN QUERY PLAN ' + calls[0]).get('3', 0)
   assert.match(plan.detail, /SEARCH site_config USING INDEX .*key=/)
 })
 
@@ -103,4 +103,15 @@ test('长寿命实例次日重新检查数据库结构', async t => {
   clock += 86401 * 1000
   await start(db)
   assert.ok(sql.prepare("SELECT 1 FROM sqlite_master WHERE name='idx_book_sources_auth'").get())
+})
+
+test('运行时为旧监控节点补上采样周期，保留节点与自定义值', async t => {
+  const { sql, db } = fixture(t)
+  sql.exec(readFileSync(new URL('../migrations/0005_monitor.sql', import.meta.url), 'utf8'))
+  sql.exec("INSERT INTO monitor_nodes (name,token,created_at) VALUES ('existing','a',1)")
+  await (await coldStart())(db)
+  assert.equal(sql.prepare("SELECT interval_sec FROM monitor_nodes WHERE token='a'").get().interval_sec, 60)
+  sql.exec("UPDATE monitor_nodes SET interval_sec=120 WHERE token='a'")
+  await (await coldStart())(db)
+  assert.equal(sql.prepare("SELECT interval_sec FROM monitor_nodes WHERE token='a'").get().interval_sec, 120)
 })
