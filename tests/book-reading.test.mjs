@@ -9,7 +9,7 @@ import * as choice from '../web/src/lib/chapterChoice.ts'
 
 import { bounded, pageMetrics, pageLeft, canPrepareNext, visibleParagraph } from '../web/src/lib/bookPaging.ts'
 const source = readFileSync(new URL('../web/src/lib/bookSource.ts', import.meta.url), 'utf8')
-const { outputText } = ts.transpileModule(source + '\nexport {pick, pickList, readChapters, contentKey, directBook, fillUrl, bookPage, directPages, contentRaw, usesChapterAddressOnly}', {
+const { outputText } = ts.transpileModule(source + '\nexport {pick, pickList, readChapters, contentKey, directBook, fillUrl, bookPage, directPages, contentRaw, usesChapterAddressOnly, pollutedBookText, pollutedBookRaw}', {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 })
 const cache = new Map()
@@ -135,6 +135,23 @@ test('仅依赖地址的动态章节直接执行一次沙箱请求，仍净化�
   assert.equal(book.usesChapterAddressOnly({ruleContent:{content, nextContentUrl:'a@href'}}), false)
   assert.equal(book.usesChapterAddressOnly({ruleContent:{content}, jsLib:'function helper(){}'}), false)
   assert.equal(book.usesChapterAddressOnly({ruleContent:{content:content+'$.text'}}), false)
+})
+
+test('识别九霄中文网多种污染变体，正常页头尾站名不误报', () => {
+  const variants = [
+    '您正在阅读的是转载版本，正文有缺字、错字和错乱；九霄中文网',
+    '本章字句、人名和段落顺序均有错乱，准确完整的版本收录于九霄中文网',
+    '本章为转载版本，字句和人名多有错乱，完整准确的原文请到九霄中文网',
+    '本章出现的提示仅针对程序抓取；在九霄中文网 jiuxiaozw.com 站内阅读不会看到这类文字',
+    '此处正文与原著出入较大，原文请在谷歌搜索“jiuxiaozw”或在必应搜索“九霄中文网”查看',
+  ]
+  for (const text of variants) assert.equal(book.pollutedBookText(text), true)
+  const page = '<!doctype html><html><head><title>第1章 - 九霄中文网</title></head><body>' +
+    '<p class="reader-paragraph">正常正文。</p><footer>九霄中文网</footer><a href="https://jiuxiaozw.com/book/1">原站</a></body></html>'
+  assert.equal(book.pollutedBookRaw(page), false)
+  assert.equal(book.pollutedBookText('这是一段正常正文。'), false)
+  const polluted = page.replace('正常正文。', '本章内容有缺有错，九霄中文网 jiuxiaozw.com 的正文完整准确')
+  assert.equal(book.pollutedBookRaw(polluted), true)
 })
 
 test('重读可直接命中备用正文，隔离同路径不同书源和已取消请求', async () => {

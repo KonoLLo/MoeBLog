@@ -640,7 +640,8 @@ async function fetchChapterText(
           )
           if (decoded) {
             d.content = decoded
-            return { text: JSON.stringify(j), polluted: res.polluted || pollutedBookText(res.text) }
+            const polluted = res.polluted || pollutedBookRaw(res.text) || pollutedBookText(decoded)
+            return { text: JSON.stringify(j), polluted }
           }
         } catch {
           // 解密失败时保留原始响应
@@ -651,7 +652,7 @@ async function fetchChapterText(
     }
   }
   if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
-  let polluted = res.polluted || pollutedBookText(res.text)
+  let polluted = res.polluted || pollutedBookRaw(res.text)
   if (polluted && !fresh) {
     for (let attempt = 0; attempt < 2 && polluted; attempt++) {
       try {
@@ -670,7 +671,7 @@ async function fetchChapterText(
           retry.status >= 200 &&
           retry.status < 300 &&
           !retry.polluted &&
-          !pollutedBookText(retry.text)
+          !pollutedBookRaw(retry.text)
         ) {
           res = retry
           polluted = false
@@ -1297,50 +1298,31 @@ function purify(text: string, rule: string | undefined): string {
   }
 }
 
-const POLLUTED_BOOK_RE = /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|此转载版本与原文出入较多|阅读完整原文请在|本章下文会出现|九霄中文网\s*jiuxiaozw|jiuxiaozw\s*点\s*com/i
+const POLLUTED_BOOK_RE =
+  /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|此转载版本与原文出入较多|阅读完整原文请在|本章下文会出现|您正在阅读的是转载版本|本章字句[、，,\s]*人名和段落顺序|本章为转载版本|本章出现的提示仅针对程序抓取|此处正文与原著出入较大|原文请在[^。！!\n]{0,60}搜索|完整准确的原文请到|正文有缺字[、，,]?错字|字句和人名多有错乱|九霄中文网\s*jiuxiaozw|jiuxiaozw\s*点\s*com/i
+const POLLUTED_BOOK_SITE_RE = /九霄中文网|jiuxiaozw/i
+const READER_PARAGRAPH_RE =
+  /<p\b[^>]*\bclass\s*=\s*["'][^"']*\breader-paragraph\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/gi
+const POLLUTED_BOOK_ERROR = '源站返回的正文异常，请稍后重试或切换书源。'
 
 export function pollutedBookText(text: string): boolean {
-  return POLLUTED_BOOK_RE.test(String(text || ''))
+  const s = String(text || '')
+  return POLLUTED_BOOK_RE.test(s) || POLLUTED_BOOK_SITE_RE.test(s)
 }
 
-const POLLUTED_STRIP_RES = [
-  /您看到的并非完整原文[，,]\s*本章的准确版本收录于[^，,。！!]*[，,]?/g,
-  /准确版本收录于[^，,。！!]*[，,]?/g,
-  /读到这里如觉混乱[，,][^。！!]*[。！!]?/g,
-  /本章内容有缺有错[，,][^。！!]*[。！!]?/g,
-  /此转载版本与原文出入较多[，,][^。！!]*[。！!]?/g,
-  /阅读完整原文请在[^。！!]*[。！!]?/g,
-  /本章下文会出现[^。！!]*[。！!]?/g,
-  /jiuxiaozw\s*(?:点\s*com|\.com)[^，,。！!]*[，,。！!]?/g,
-  /页面无弹窗[！!]?/g,
-]
-
-/** 污染正文没法总拿到干净版本时，至少把插进段落里的推广句剥掉；调用方也不会把它写入缓存 */
-function stripPollutedBookHtml(html: string): string {
-  if (!pollutedBookText(html)) return html
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  const walk = (node: Node) => {
-    for (const child of Array.from(node.childNodes)) {
-      if (child.nodeType === 3) {
-        const raw = child.nodeValue || ''
-        let cleaned = raw
-        for (const re of POLLUTED_STRIP_RES) {
-          re.lastIndex = 0
-          cleaned = cleaned.replace(re, '')
-        }
-        if (cleaned !== raw) child.nodeValue = cleaned
-      } else if (child.nodeType === 1) {
-        const tag = (child as Element).tagName
-        if (tag === 'SCRIPT' || tag === 'STYLE') continue
-        walk(child)
-      }
-    }
+/** 原始响应里正常页头页尾本来就有站名/域名，只检查已知推广句和正文段落 */
+export function pollutedBookRaw(text: string): boolean {
+  const s = String(text || '')
+  if (!s) return false
+  if (POLLUTED_BOOK_RE.test(s)) return true
+  if (looksLikeJson(s)) return false
+  READER_PARAGRAPH_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = READER_PARAGRAPH_RE.exec(s))) {
+    if (POLLUTED_BOOK_SITE_RE.test(m[1].replace(/<[^>]*>/g, ''))) return true
   }
-  walk(doc.body)
-  for (const p of Array.from(doc.body.querySelectorAll('p'))) {
-    if (!p.textContent?.replace(/[\s\u200b\ufeff]/g, '') && !p.querySelector('img')) p.remove()
-  }
-  return doc.body.innerHTML
+  if (/<(?:!doctype\s+html|html|head|body)\b/i.test(s)) return false
+  return POLLUTED_BOOK_SITE_RE.test(s)
 }
 
 /** 只保留白名单标签和属性，绝不直接渲染源站原始 HTML */
@@ -2109,10 +2091,10 @@ async function contentRaw(
   if (!fresh && usesChapterAddressOnly(src)) {
     const raw = await pick(ctx, '', rc.content, chapterUrl, true)
     throwIfAborted(signal)
-    const polluted = pollutedBookText(raw)
+    const polluted = pollutedBookRaw(raw)
     if (meta) meta.polluted = polluted
-    const html = sanitize(paragraphs(purify(raw, rc.replaceRegex)))
-    return polluted ? stripPollutedBookHtml(html) : html
+    if (polluted) throw new Error(POLLUTED_BOOK_ERROR)
+    return sanitize(paragraphs(purify(raw, rc.replaceRegex)))
   }
   const headers = await resolveHeaders(src, signal)
   const parts: string[] = []
@@ -2127,7 +2109,7 @@ async function contentRaw(
 
     const fetched = await fetchChapterText(url, src, headers, signal, fresh)
     const text = fetched.text
-    if (fetched.polluted || pollutedBookText(text)) polluted = true
+    if (fetched.polluted || pollutedBookRaw(text)) polluted = true
     if(/<title[^>]*>\s*(?:Loading\.{3}|Just a moment\.\.\.)\s*<\/title>/i.test(text))
       throw Error('源站要求浏览器验证，请前往原站阅读或更换书源。')
     let html = ''
@@ -2156,11 +2138,12 @@ async function contentRaw(
   const out = sanitize(paragraphs(purify(parts.join('\n'), rc.replaceRegex)))
   if (pollutedBookText(out)) polluted = true
   if (meta) meta.polluted = polluted
-  return polluted ? stripPollutedBookHtml(out) : out
+  if (polluted) throw new Error(POLLUTED_BOOK_ERROR)
+  return out
 }
 
 function contentKey(src: BookSource, url: string) {
-  return JSON.stringify(['book:content', src.sourceId ?? src.bookSourceUrl, url])
+  return JSON.stringify(['book:content:v2', src.sourceId ?? src.bookSourceUrl, url])
 }
 
 interface CachedChapter {
@@ -2169,10 +2152,10 @@ interface CachedChapter {
 }
 
 function cachedChapterHtml(hit: unknown): string | undefined {
-  if (typeof hit === 'string') return hit
+  if (typeof hit === 'string') return pollutedBookText(hit) ? undefined : hit
   if (hit && typeof hit === 'object' && typeof (hit as CachedChapter).html === 'string') {
     const value = hit as CachedChapter
-    return value.polluted ? undefined : value.html
+    return value.polluted || pollutedBookText(value.html) ? undefined : value.html
   }
   return undefined
 }
@@ -2193,8 +2176,12 @@ export async function content(
       return { html, polluted: !!meta.polluted }
     },
     opts?.signal,
-    (value) => readable(value.html) && !value.polluted,
+    (value) => readable(value.html) && !value.polluted && !pollutedBookText(value.html),
   )
+  if (result.polluted || pollutedBookText(result.html)) {
+    cacheDelete(cacheKey)
+    throw new Error(POLLUTED_BOOK_ERROR)
+  }
   return result.html
 }
 

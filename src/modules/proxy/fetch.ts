@@ -160,6 +160,18 @@ const FORWARDABLE = new Set([
 
 const CACHE_TTL_SECONDS = 600
 const MAX_CACHE_BYTES = 8 * 1024 * 1024
+const HTML_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8'
+const NON_DOCUMENT_EXT_RE =
+  /\.(?:js|mjs|css|json|xml|txt|rss|atom|map|ico|svg|woff2?|ttf|otf|eot|mp3|wav|ogg|m4a|mp4|webm|pdf|zip|jpe?g|png|gif|webp|avif|bmp)$/i
+
+/** 九霄中文网把非浏览器整页导航的请求识别为抓取，会返回改字/插推广的污染正文 */
+function needsBrowserNavigation(url: URL): boolean {
+  return (
+    /(?:^|\.)jiuxiaozw\.com$/i.test(url.hostname) &&
+    !/\/api(?:\/|$)/i.test(url.pathname) &&
+    !NON_DOCUMENT_EXT_RE.test(url.pathname)
+  )
+}
 const SENSITIVE_HEADERS = new Set([
   'authorization',
   'cookie',
@@ -430,6 +442,18 @@ export async function handleFetch(c: Context<Env>) {
     }
     const initial = parsePublicHttpUrl(finalUrl)
     if (!initial || !sameHost(initial, base)) return null
+    if (method === 'GET' && needsBrowserNavigation(initial)) {
+      const accept = (headers.get('accept') || '').toLowerCase()
+      if (!accept || accept === '*/*' || /text\/html|application\/xhtml/.test(accept)) {
+        headers.set('Accept', HTML_ACCEPT)
+        if (!headers.has('accept-language')) headers.set('Accept-Language', 'zh-CN,zh;q=0.9')
+        if (!headers.has('sec-fetch-dest')) headers.set('Sec-Fetch-Dest', 'document')
+        if (!headers.has('sec-fetch-mode')) headers.set('Sec-Fetch-Mode', 'navigate')
+        if (!headers.has('sec-fetch-site')) headers.set('Sec-Fetch-Site', 'none')
+        if (!headers.has('sec-fetch-user')) headers.set('Sec-Fetch-User', '?1')
+        if (!headers.has('upgrade-insecure-requests')) headers.set('Upgrade-Insecure-Requests', '1')
+      }
+    }
     return { headers, initial, body: finalBody }
   }
 
