@@ -3,6 +3,7 @@ import type { Bindings } from '../lib/types'
 import { requireAdmin } from '../lib/auth'
 import { parsePublicHttpUrl } from '../lib/net'
 import { invalidate } from '../lib/cache'
+import { MORO_GATEWAY, retryDeadline } from '../lib/musicCooldown'
 import { readSiteConfig } from '../lib/site'
 import { musicCatalog, type Plugin } from './musicCatalog'
 
@@ -729,23 +730,17 @@ function responseHeaders(response: Response) {
 }
 
 // A limited upstream must not be hammered by repeated plugin attempts. This is
-// an isolate-local cooldown, scoped to the actual API endpoint and login scope.
+// an isolate-local cooldown; independent upstreams retain their endpoint/login
+// scope, but Moro is one shared gateway for playback and audiobook discovery.
 const upstreamCooldowns = new Map<string, number>()
+let moroCooldownUntil = 0
 const RATE_LIMIT_MESSAGE = '上游音乐服务请求过于频繁，请稍后重试或切换音源'
-function retryDeadline(value: string | null, now = Date.now()) {
-  if (value && /^\d+$/.test(value)) {
-    const seconds = Number(value)
-    if (Number.isSafeInteger(seconds) && seconds > 0)
-      return Math.min(Number.MAX_SAFE_INTEGER, now + seconds * 1000)
-  }
-  if (value && !/^\d+$/.test(value)) {
-    const date = Date.parse(value)
-    if (Number.isFinite(date) && date > now) return date
-  }
-  return now + 60_000
-}
 function rememberRateLimit(key: string, header: string | null) {
   const now = Date.now()
+  if (key === MORO_GATEWAY) {
+    moroCooldownUntil = Math.max(moroCooldownUntil, retryDeadline(header, now))
+    return moroCooldownUntil
+  }
   for (const [k, until] of upstreamCooldowns) if (until <= now) upstreamCooldowns.delete(k)
   if (upstreamCooldowns.size >= 256 && !upstreamCooldowns.has(key)) {
     const oldest = upstreamCooldowns.keys().next().value
@@ -1339,13 +1334,14 @@ music.post('/request', async (c) => {
       (url.hostname === 'music.163.com' || url.hostname === 'interface3.music.163.com') ? 'application/x-www-form-urlencoded' : 'application/json',
     )
   const scope = typeof input.loginId === 'string' ? input.loginId + ':' + input.hash : 'public'
-  const cooldownKey = (target: URL) => target.origin + target.pathname + '|' + scope
+  const cooldownKey = (target: URL) => target.origin === MORO_GATEWAY ? MORO_GATEWAY : target.origin + target.pathname + '|' + scope
+  const cooldownUntil = (key: string) => key === MORO_GATEWAY ? moroCooldownUntil : upstreamCooldowns.get(key) || 0
   const limitedResult = (until: number) => {
     c.header('Retry-After', String(Math.max(1, Math.ceil((until - Date.now()) / 1000))))
     c.header('X-Music-Status', 'rate_limited')
     return c.json({ error: RATE_LIMIT_MESSAGE, code: 'rate_limited' }, 429)
   }
-  const cooldown = upstreamCooldowns.get(cooldownKey(url)) || 0
+  const cooldown = cooldownUntil(cooldownKey(url))
   if (cooldown > Date.now()) return limitedResult(cooldown)
   try {
     if (method === 'POST') {
@@ -1359,7 +1355,7 @@ music.post('/request', async (c) => {
           target.searchParams.set('format', 'json')
           target.searchParams.set('cr', '1')
           target.searchParams.set('new_json', '1')
-          const searchCooldown = upstreamCooldowns.get(cooldownKey(target)) || 0
+          const searchCooldown = cooldownUntil(cooldownKey(target))
           if (searchCooldown > Date.now()) return limitedResult(searchCooldown)
           const r = await fetch(target, {
             method: 'GET',

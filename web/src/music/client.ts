@@ -1,9 +1,12 @@
 import { loadSiteConfig } from '@/lib/siteConfig'
 import { abortError, onAbort, raceAbort, throwIfAborted } from '@/lib/abort'
 import { musicCatalog } from '../../../src/modules/musicCatalog'
+import { mergeCooldown } from '../../../src/lib/musicCooldown'
 
 let count = 0
 const idle: Worker[] = []
+const workers = new Set<Worker>()
+let moroCooldownUntil = 0
 const cleanup = new WeakMap<Worker, number>()
 type Waiter = { signal?: AbortSignal; resolve: (w: Worker) => void; reject: (e: unknown) => void; cleanup: () => void }
 const waiting: Waiter[] = []
@@ -18,6 +21,7 @@ function acquire(signal?: AbortSignal): Promise<Worker> {
   if (count < 2) {
     const worker = new Worker(new URL('./plugin.worker.ts', import.meta.url), { type: 'module' })
     count++
+    workers.add(worker)
     return Promise.resolve(worker)
   }
   return new Promise((resolve, reject) => {
@@ -50,11 +54,13 @@ function release(w: Worker, healthy: boolean) {
       if (i === -1) return
       idle.splice(i, 1)
       w.terminate()
+      workers.delete(w)
       count--
       dispatch()
     }, 120000))
   } else {
     w.terminate()
+    workers.delete(w)
     count--
   }
   dispatch()
@@ -86,6 +92,14 @@ export async function callWithSignal(signal: AbortSignal | undefined, id: string
       w.onerror = (e) => reject(Object.assign(Error(e.message || '加载失败'), { code: 'worker' }))
       w.onmessageerror = () => reject(Object.assign(Error('音源消息解析失败'), { code: 'worker' }))
       w.onmessage = ({ data }) => {
+        if (data?.kind === 'moroCooldown') {
+          const next = mergeCooldown(moroCooldownUntil, data.until)
+          if (next > moroCooldownUntil) {
+            moroCooldownUntil = next
+            for (const worker of workers) if (worker !== w) worker.postMessage({kind:'moroCooldown',until:next})
+          }
+          return
+        }
         healthy = true
         if (data.error) {
           const error = Error(data.error)
@@ -93,7 +107,7 @@ export async function callWithSignal(signal: AbortSignal | undefined, id: string
           reject(error)
         } else resolve(data.result)
       }
-      if (!signal?.aborted) w.postMessage(JSON.parse(JSON.stringify({ id, method, args, plugin })))
+      if (!signal?.aborted) w.postMessage(JSON.parse(JSON.stringify({ id, method, args, plugin, moroCooldownUntil })))
     })
   } finally {
     if (timer !== undefined) window.clearTimeout(timer)
