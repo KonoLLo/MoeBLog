@@ -1293,7 +1293,7 @@ function purify(text: string, rule: string | undefined): string {
   }
 }
 
-const POLLUTED_BOOK_RE = /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|jiuxiaozw\s*点\s*com/i
+const POLLUTED_BOOK_RE = /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|此转载版本与原文出入较多|阅读完整原文请在|jiuxiaozw\s*点\s*com/i
 
 export function pollutedBookText(text: string): boolean {
   return POLLUTED_BOOK_RE.test(String(text || ''))
@@ -1304,6 +1304,8 @@ const POLLUTED_STRIP_RES = [
   /准确版本收录于[^，,。！!]*[，,]?/g,
   /读到这里如觉混乱[，,][^。！!]*[。！!]?/g,
   /本章内容有缺有错[，,][^。！!]*[。！!]?/g,
+  /此转载版本与原文出入较多[，,][^。！!]*[。！!]?/g,
+  /阅读完整原文请在[^。！!]*[。！!]?/g,
   /jiuxiaozw\s*(?:点\s*com|\.com)[^，,。！!]*[，,。！!]?/g,
   /页面无弹窗[！!]?/g,
 ]

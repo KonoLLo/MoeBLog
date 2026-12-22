@@ -26,7 +26,7 @@ export function sniffImageMime(buf: ArrayBuffer): string | null {
 }
 
 const POLLUTED_HTML_RE =
-  /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|jiuxiaozw\s*点\s*com/i
+  /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|此转载版本与原文出入较多|阅读完整原文请在|jiuxiaozw\s*点\s*com/i
 
 /** 九霄中文网等站点会按请求返回夹带推广句/改字的污染正文，不能进任何缓存 */
 export function looksLikePollutedHtml(buf: ArrayBuffer, contentType: string): boolean {
