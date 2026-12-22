@@ -28,7 +28,7 @@
 ## 复杂选择规则
 
 - JSONPath 解析器支持带引号、逗号、方括号和转义的对象键，多属性/下标联合，深层递归，含正负步长的切片，含嵌套属性和字面量的过滤条件。保留原有数组、组合、变量及逐行隔离语义。过滤表达式仍不执行 JavaScript；规则/token/遍历操作都有预算，超过上限完整失败而非返回半截数据。
-- XPath 继续调用浏览器原生引擎，增加绝对和相对单斜线路径、轴语法识别，同时避免把 CSS 伪元素误认为 XPath。无效规则可交给后备选择器，结果超过一万项不静默截断。测试覆盖路由识别、节点和标量返回、无效表达式；更多实际浏览器源回归仍需验收。
+- XPath 继续调用浏览器原生引擎，增加绝对和相对单斜线路径、轴语法识别，同时避免把 CSS 伪元素误认为 XPath。无效规则可交给后备选择器，结果超过一万项不静默截断。测试覆盖路由识别、节点和标量返回、无效表达式；已在真实 Chrome 验收受限 XPath 路径；更复杂真实书源仍需回归。
 - 本轮未实现任意原生 Java 选择器执行或 Java 类能力，后续专门补齐沙箱内的通用 JS 选择接口。
 
 ## JS 内部纯选择器
@@ -36,14 +36,14 @@
 - 新增 java.getString、getStringList、getElement、getElements、setContent，可在当前 result、显式传入的 JSON/HTML 或新的临时内容上运行有界纯选择。支持 JSONPath、常用 CSS/基础 class、tag、id 简写、属性取值及纯组合；列表提供 get/size/isEmpty 和 JavaScript 数组行为，HTML 元素为原来的轻量元素包装。isUrl 只解析合法 HTTP(S) 或有效内部 typed data 地址，不额外发请求。
 - HTML 在独立空文档的惰性 template 中解析；内部 XPath 将模板节点投影为无命名空间 XML 文档，调用浏览器原生 evaluator 的受限子集。不附加到用户页面、不提供真实 DOM/Cookie/储存或主线程脚本执行。命名空间和复杂原生语义、正则脚本/插值、高级简写/交错列表仍未接入。
 - 一次求值最多 16 个不同的局部选择、单次输入和输出各 128KiB、累计 512KiB、最多 2048 个结果及 6000 节点，并保留原网络请求/POST 预算，不静默截断大目录。读请求和局部选择先收敛，未解析的占位值不能提前触发 POST；失败/取消不提交状态。
-- 合成端到端样本的搜索、详情和章节标题实际经 JS 选择器计算；测试 Worker/iframe 回退、JSON/HTML、模拟原生 XPath、并发、取消、POST 顺序、1025 项目录与超限。真实浏览器 XPath 和现网代表性源仍须最终验收。
+- 合成端到端样本的搜索、详情和章节标题实际经 JS 选择器计算；测试 Worker/iframe 回退、JSON/HTML、模拟原生 XPath、并发、取消、POST 顺序、1025 项目录与超限。真实浏览器 XPath 已通过以下隔离验收；现网代表性源仍未验证。
 
 ## 公开图片章节与直接音频格式
 
 - Legado 图片型章节走独立资源解析，不把图片表当作文字或音频。允许最多 200 项公开 HTTPS 栅格地址（JSON 字符串列表或逐行地址），保持目录顺序、重复页；遇到无效、疑似受保护或不支持的地址明确拒绝整章，不从中静默过滤页面。会员、付费及分卷章节不进入直接图片或音频播放。
 - 前台图片类型复用阅读工具栏与现有懒加载组件的独立 public-only 模式，页面内竖向滚动、当前会话内记忆位置。图片直接走浏览器匿名 CORS GET，禁止凭据、Referer、重定向、签名代理或原生插件；检查栅格魔数、响应类型与 8 MiB 单张字节上限，拒绝 SVG/HTML/非图像。离开可视区释放 Blob；无 IntersectionObserver 时逐页手动加载，不主动下载整章。该模式无额外 D1/KV/Worker 媒体流量、无本地持久图片或媒体地址缓存，不复用付费章节的授权信息。
 - 音频直链扩展名兼容 M4B、OGA、WEBA，实际解码仍取决于浏览器，保持既有直链、凭据、DRM/付费约束；不接入 HLS、受保护流及任意凭据代理。
-- 已以合成图片目录和音频全链路、重复页、会员拒绝、超限、格式/字节/匿名请求、取消与现有阅读回归验证；2026-12-22 夜间低频真实公开资源验收：Wikimedia Commons [公有领域 Example image.png](https://commons.wikimedia.org/wiki/File:Example_image.png) 经新匿名读取函数取得 PNG 6310 字节，站方 CORS 为 *；[CC BY-SA 3.0 Example.ogg](https://commons.wikimedia.org/wiki/File:Example.ogg) 验证 HTTPS 公开直链、HTTP 206、bytes 0–4095/104793、OggS 魔数和 CORS *。这些是实际合法公开资源的 HTTP/字节验证，不代表已在真实浏览器播放或显示，也不是会员源验收。实际浏览器界面和播放器仍需最终验收。CORS 或重定向受限的图源不会尝试绕过。
+- 已以合成图片目录和音频全链路、重复页、会员拒绝、超限、格式/字节/匿名请求、取消与现有阅读回归验证；2026-12-22 夜间低频真实公开资源验收：Wikimedia Commons [公有领域 Example image.png](https://commons.wikimedia.org/wiki/File:Example_image.png) 经新匿名读取函数取得 PNG 6310 字节，站方 CORS 为 *；[CC BY-SA 3.0 Example.ogg](https://commons.wikimedia.org/wiki/File:Example.ogg) 验证 HTTPS 公开直链、HTTP 206、bytes 0–4095/104793、OggS 魔数和 CORS *。这些是实际合法公开资源的 HTTP/字节验证，不代表已在真实浏览器播放或显示，也不是会员源验收。真实浏览器界面和合成媒体播放器已完成下述隔离验收；这里的 HTTP 记录仍不等于远程浏览器播放。CORS 或重定向受限的图源不会尝试绕过。
 
 ## 仍不支持的原生宿主能力
 
@@ -67,4 +67,18 @@
 
 当前公开 `GET /api/read/sources` 会发布启用源规则，`POST /api/read/sign` 能签发公开代理范围；后台登录仅保护配置操作，不自动限制所有匿名代理请求。特殊源分级也不是访问控制。一般公开源不新增限制，但个人会员凭据或受限音频不能通过公开签名借给未获授权的访客。仅在源站明确允许的共享方案下开启该能力；否则用其官方个人入口。现有后台保存状态不能证明会员登录或实际播放有效。
 
-本阶段测试只使用合成数据，无实际账号、支付或会员播放测试；未导入原始用户书源。
+本阶段书源、账号和 UI fixture 只用合成数据；无实际账号、支付或会员播放测试；未导入原始用户书源。公开示例素材有单独的低频 HTTP 及可选浏览器验收记录，不代表会员源。
+
+## 实际 Chrome / Vue 阅读器验收（2026-12-22）
+
+- 使用标准 GitHub Actions 公共仓库的既有 `ubuntu-latest` check job，实际预装 Chrome 159.0.8154.58 / ChromeDriver 159.0.8154.59；不下载浏览器、不新增 runner、依赖、Cloudflare 资源或部署。浏览器指向隔离本地 Vite，并限制所有业务请求为合成源，不访问生产或原始私有书源。
+- [正常 CI #51093742688](https://github.com/KonoLLo/MoeBLog/actions/runs/51093742688) 全部通过：244 项常规测试、4 项实际 Workerd 测试、TypeScript 检查、真实 Chrome、Vite 构建。浏览器执行真实 CSS、XPath 和原沙箱 JS 规则，完成搜索、详情、目录与正文解析。真实 Vue `/read/` 在桌面尺寸以 WebDriver 用户输入和点击验证三种书源：文字正文及返回、图片章渲染及返回、听书选集、Dock 真实播放进度及暂停。图片、音频的 VIP 条目不可点击，保护地址未被请求。
+- 自制 PNG 1×1 与 WAV 5 秒通过精确 synthetic HTTPS 地址的 CDP 应答进入真实浏览器网络和解码栈（图像检查实际 MIME/字节与匿名头、blob 图片 naturalWidth/Height；音频检查实际播放及进度）。另有 Canvas 自制 PNG 2×3 的真实解码、WAV 本机 HTTP 实际点击播放记录。这不是真实外站、iOS/Safari或会员源兼容保证。可复用 `tests/legado-browser.integration.mjs`，正常运行不请求外部媒体。
+
+### 单次公开授权媒体尝试
+
+- [Example image.png（Jahoe，公有领域）](https://commons.wikimedia.org/wiki/File:Example_image.png)：[原文件](https://upload.wikimedia.org/wikipedia/commons/c/ce/Example_image.png)。[Example.ogg（JesseW，CC BY-SA 3.0）](https://commons.wikimedia.org/wiki/File:Example.ogg)：[原文件](https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg)，[许可证](https://creativecommons.org/licenses/by-sa/3.0/)；不修改、保存或再分发媒体文件。此处保留作者与许可归属。
+- 默认关闭的 `LEGADO_WIKIMEDIA_ONCE=1` 且 `GITHUB_RUN_ATTEMPT=1` 才启用专用浏览器 session。普通 HTTPS CONNECT 仅准 `upload.wikimedia.org:443`，CDP 只准上述精确原始 URL 各一次匿名 GET，拒绝重定向及带凭据/Referer 请求，其余外部连接拒绝；首次失败即止，禁止重试。图片使用实际匿名读取及浏览器解码；音频设计为真实浏览器一次 CORS GET，再使用 Blob 作真实用户点击和解码，避免 Range 多次回源。这是测试设施，不改变生产网络策略。
+
+- [单次受控尝试 CI #51095041933](https://github.com/KonoLLo/MoeBLog/actions/runs/51095041933)：真实外站 PNG 通过匿名 CORS GET、字节校验、Chrome 显示解码，6310 bytes、image/png、600×400。音频在公开 URL 校验后执行了一次真实浏览器 CORS GET；HTTP 成功且无重定向，已读取 Blob，但本次测试的严格音频大小/Content-Type 联合检查失败（日志未保留具体哪项），因此未完成 Ogg 魔数/浏览器解码/点击播放验收。两条精确 URL 总计各允许一次 GET，未重试、未改头或绕过任何限制。合成 WAV 播放和真实 Vue 听书进度/暂停仍通过。该次 CI 的此前一轮仅在本地 Dock 解析/点击时序失败，未打开外网；在测试中等待真实 Audio 就绪后点击避免取消尚未收敛的请求，无生产代码改动。
+- 远端尝试后立即恢复工作流默认隔离（移除临时环境开关）；保留可选脚本和明确的 STOPPED 记录，常规 PR/主分支 CI 不再次访问两份资源。没有会员账号、原始书源或第三方业务地址进入测试。
