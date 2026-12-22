@@ -51,24 +51,36 @@ export async function resolveConfig(env: Bindings, db: D1Database): Promise<Open
 }
 
 async function loginToken(env: Bindings, url: string, user: string, pass: string): Promise<string> {
-  const hit = await env.CACHE?.get('openlist-token')
-  if (hit) return hit
+  // resolveConfig 已统一移除服务地址尾斜杠。缓存必须绑定完整登录身份，
+  // 不能依赖 KV 删除即时生效；旧的固定键绝不读取。
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([url, user, pass])))
+  const key = 'openlist-token-v2:' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+  try {
+    const hit = await env.CACHE?.get(key)
+    if (hit) return hit
+  } catch { /* KV 限额或瞬时故障不阻止本次登录 */ }
 
   const res = await fetch(url + '/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MoeBLog/1.0)' },
     body: JSON.stringify({ username: user, password: pass }),
     signal: AbortSignal.timeout(12_000),
+    redirect: 'manual',
   })
+  // 不把登录 POST 正文转发到重定向目标，也不自动重复请求。
+  if (res.status >= 300 && res.status < 400) {
+    void res.body?.cancel().catch(() => undefined)
+    throw new Error('OpenList 登录地址发生重定向，请检查服务地址')
+  }
   const data = (await res.json().catch(() => null)) as
     | { code?: number; message?: string; data?: { token?: string } }
     | null
   const token = data?.data?.token
-  if (!token) {
+  if (!res.ok || typeof token !== 'string' || !token) {
     throw new Error('OpenList 登录没通过：' + String(data?.message || 'HTTP ' + res.status).slice(0, 60))
   }
 
-  await env.CACHE?.put('openlist-token', token, { expirationTtl: 600 })
+  try { await env.CACHE?.put(key, token, { expirationTtl: 600 }) } catch { /* 已取得的令牌仍可供本次请求使用 */ }
   return token
 }
 
@@ -91,9 +103,14 @@ async function call<T>(cfg: OpenListConfig, endpoint: string, body: unknown): Pr
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
+    redirect: 'manual',
   })
 
-  if (!res.ok) throw new Error(`OpenList 返回 ${res.status}`)
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => undefined)
+    if (res.status >= 300 && res.status < 400) throw new Error('OpenList 接口发生重定向，请检查服务地址')
+    throw new Error(`OpenList 返回 ${res.status}`)
+  }
 
   const data = (await res.json()) as { code?: number; message?: string; data?: T }
   if (data.code !== 200) throw new Error(data.message || 'OpenList 报错')
