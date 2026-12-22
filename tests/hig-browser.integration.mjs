@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 
 const dist = resolve('dist')
-const post = {slug:'fixture',title:'视觉验收文章',excerpt:'This is synthetic sample content.',category:'测试',tags:['验收'],pinned:false,views:0,comments:0,cover:null,createdAt:1700000000000,content:'# 合成正文\n\n用于布局测试的独立文章。',aiSummary:null}
+const post = {slug:'fixture',title:'视觉验收文章',excerpt:'This is synthetic sample content.',category:'测试',tags:['验收'],pinned:false,views:0,comments:0,cover:null,createdAt:1700000000,content:'# 合成正文\n\n用于布局测试的独立文章。',aiSummary:null}
 const sources = [{id:1,name:'本地视觉书源',source_url:'https://fixture.invalid',is_special:0,rule_json:JSON.stringify({
   bookSourceName:'本地视觉书源',bookSourceUrl:'https://fixture.invalid',searchUrl:'/search?q={{key}}',
   ruleSearch:{bookList:'$.items[*]',name:'$.name',author:'$.author',bookUrl:'$.url'},
@@ -116,7 +116,13 @@ const textIs=(sel,t)=>'return Array.from(document.querySelectorAll('+JSON.string
 async function click(sel,match){
   const element=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height&&(!arguments[1]||e.textContent.includes(arguments[1])))||null',[sel,match??''])
   assert.ok(element,'visible click target '+sel+' '+(match??''))
-  await sess('/element/'+element['element-6066-11e4-a52e-4f735466cecf']+'/click',{})
+  const path='/element/'+element['element-6066-11e4-a52e-4f735466cecf']+'/click'
+  for(let i=0;i<8;i++){
+    try{await sess(path,{});return}catch(e){
+      if(i===7||!/not interactable|click intercepted/i.test(e.message))throw Error(sel+': '+e.message)
+      await pause(100)
+    }
+  }
 }
 async function fill(sel,value){
   const element=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height)||null',[sel])
@@ -132,7 +138,7 @@ async function check(label,fn){
 }
 async function capture(label){
   // Only synthetic page viewport crops, no artifacts or sensitive data.
-  const data=(await cdp('Page.captureScreenshot',{format:'jpeg',quality:20,clip:{x:0,y:0,width:390,height:400,scale:0.8}})).data
+  const data=(await cdp('Page.captureScreenshot',{format:'jpeg',quality:20,clip:{x:0,y:0,width:390,height:844,scale:0.6}})).data
   if(Buffer.from(data,'base64').length<=10000)console.log('HIG_SYNTHETIC_JPEG '+label+' '+data)
   else console.log('Synthetic screenshot omitted: size cap '+label)
 }
@@ -236,7 +242,7 @@ try{
     await check(mode+' music saved track, audio and dock controls',async()=>{
       await goto('/music/','.music');await click('nav[aria-label="音乐功能"] button','收藏')
       await wait(textIs('.music .track','本地合成音频'),'music fixture track');await click('.music .track','本地合成音频')
-      await wait(visible('.dock'),'music dock');await click('.dock button[aria-label="展开播放器"]')
+      await wait(visible('.dock'),'music dock');await wait(exists('.dock button[aria-label="暂停"]'),'local audio playback');await click('.dock button[aria-label="展开播放器"]')
       await wait(visible('dialog[open].sheet'),'music sheet');await layout('music sheet')
       if(mode==='phone')await capture('music-sheet')
       await click('dialog.sheet button','队列');await wait(textIs('dialog.sheet','本地合成第二集'),'audio queue')
