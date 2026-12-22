@@ -48,7 +48,7 @@ test('空库建好后，下一实例只按主键查一次，热请求不查库',
   await start(db)
   await start(db)
   assert.equal(calls.length, 1)
-  const plan = sql.prepare('EXPLAIN QUERY PLAN ' + calls[0]).get('1', 0)
+  const plan = sql.prepare('EXPLAIN QUERY PLAN ' + calls[0]).get('2', 0)
   assert.match(plan.detail, /SEARCH site_config USING INDEX .*key=/)
 })
 
@@ -89,4 +89,18 @@ test('多个实例同时升级旧库，落后者复核已提交的版本', async
   const starts = await Promise.all([coldStart(), coldStart()])
   await Promise.all(starts.map(start => start(db)))
   assert.equal(sql.prepare("SELECT count(*) AS n FROM site_config WHERE key='_schema_version'").get().n, 1)
+})
+
+test('长寿命实例次日重新检查数据库结构', async t => {
+  const { sql, db } = fixture(t)
+  const originalNow = Date.now
+  let clock = originalNow()
+  Date.now = () => clock
+  t.after(() => { Date.now = originalNow })
+  const start = await coldStart()
+  await start(db)
+  sql.exec('DROP INDEX idx_book_sources_auth')
+  clock += 86401 * 1000
+  await start(db)
+  assert.ok(sql.prepare("SELECT 1 FROM sqlite_master WHERE name='idx_book_sources_auth'").get())
 })

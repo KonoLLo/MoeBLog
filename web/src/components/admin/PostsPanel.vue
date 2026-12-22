@@ -20,20 +20,29 @@ const emit = defineEmits<{ edit: [post: AdminPost]; unauthorized: [] }>()
 
 const posts = ref<AdminPost[]>([])
 const filter = ref('')
+const page = ref(1)
+const total = ref(0)
+const pageSize = 30
+let sequence = 0
 const loading = ref(true)
 const err = ref('')
 
 async function load() {
+  const current = ++sequence
   loading.value = true
   err.value = ''
   try {
-    const r = await api<{ posts: AdminPost[] }>('/api/blog/admin/posts' + (filter.value ? '?status=' + filter.value : ''))
+    const params = new URLSearchParams({ page: String(page.value), size: String(pageSize), status: filter.value })
+    const r = await api<{ posts: AdminPost[]; total: number }>('/api/blog/admin/posts?' + params)
+    if (current !== sequence) return
+    total.value = r.total
     posts.value = r.posts
   } catch (e: any) {
+    if (current !== sequence) return
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
   } finally {
-    loading.value = false
+    if (current === sequence) loading.value = false
   }
 }
 
@@ -42,7 +51,8 @@ async function remove(id: number) {
   try {
     await del('/api/blog/admin/posts/' + id)
     toast('已删除', 'ok')
-    await load()
+    if (posts.value.length === 1 && page.value > 1) page.value--
+    else await load()
   } catch (e) {
     toast(e instanceof Error ? e.message : '删除失败', 'err')
   }
@@ -57,7 +67,8 @@ async function edit(id: number) {
   }
 }
 
-watch(filter, load)
+watch(filter, () => { if (page.value === 1) void load(); else page.value = 1 })
+watch(page, load)
 onMounted(load)
 </script>
 
@@ -66,7 +77,7 @@ onMounted(load)
     <div class="adm-head">
       <div>
         <h2>文章</h2>
-        <p>共 {{ posts.length }} 篇</p>
+        <p>共 {{ total }} 篇</p>
       </div>
       <div class="adm-tools">
         <button class="chip" :class="{ on: filter === '' }" @click="filter = ''">全部</button>
@@ -119,6 +130,11 @@ onMounted(load)
           </tr>
         </tbody>
       </table>
+      <div v-if="total > pageSize" class="flex items-center justify-center gap-3 py-3">
+        <button class="btn btn-ghost btn-sm" :disabled="page === 1" @click="page--">上一页</button>
+        <span>{{ page }} / {{ Math.ceil(total / pageSize) }}</span>
+        <button class="btn btn-ghost btn-sm" :disabled="page * pageSize >= total" @click="page++">下一页</button>
+      </div>
     </div>
   </div>
 </template>

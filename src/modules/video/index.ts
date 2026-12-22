@@ -376,7 +376,8 @@ video.get('/sites', async (c) => {
 
 /** 播放记录列表 */
 video.get('/progress', async (c) => {
-  const key = (c.req.query('key') ?? '').trim().slice(0, 64)
+  c.header('Cache-Control', 'private, no-store')
+  const key = (c.req.header('X-Video-Progress-Key') ?? c.req.query('key') ?? '').trim().slice(0, 64)
   if (!key) return c.json({ items: [] })
 
   const { results } = await c.env.DB.prepare(
@@ -391,6 +392,7 @@ video.get('/progress', async (c) => {
 
 /** 上报播放进度。前端每 10 秒一次，不要每秒都发。 */
 video.post('/progress', async (c) => {
+  c.header('Cache-Control', 'private, no-store')
   let body: Record<string, unknown>
   try {
     body = await c.req.json()
@@ -398,12 +400,14 @@ video.post('/progress', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
-  const userKey = String(body.key ?? '').trim().slice(0, 64)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式错误' }, 400)
+  const userKey = String(c.req.header('X-Video-Progress-Key') ?? body.key ?? '').trim().slice(0, 64)
   const siteName = String(body.siteName ?? '').trim().slice(0, 40)
   const videoId = String(body.videoId ?? '').trim().slice(0, 40)
   const episode = String(body.episode ?? '').trim().slice(0, 60)
   const position = Math.max(0, Math.trunc(Number(body.position) || 0))
   const duration = Math.max(0, Math.trunc(Number(body.duration) || 0))
+  if (!Number.isFinite(position) || !Number.isFinite(duration)) return c.json({ error: '播放进度无效' }, 400)
   const title = String(body.title ?? '').trim().slice(0, 120) || null
 
   if (!userKey || !siteName || !videoId) return c.json({ error: '参数不完整' }, 400)
@@ -425,7 +429,8 @@ video.post('/progress', async (c) => {
 
 /** 清空某个访客的播放记录 */
 video.delete('/progress', async (c) => {
-  const key = (c.req.query('key') ?? '').trim().slice(0, 64)
+  c.header('Cache-Control', 'private, no-store')
+  const key = (c.req.header('X-Video-Progress-Key') ?? c.req.query('key') ?? '').trim().slice(0, 64)
   if (!key) return c.json({ ok: true })
 
   await c.env.DB.prepare('DELETE FROM watch_progress WHERE user_key = ?').bind(key).run()

@@ -20,22 +20,30 @@ const emit = defineEmits<{ changed: []; unauthorized: [] }>()
 
 const list = ref<AdminComment[]>([])
 const filter = ref('')
+const page = ref(1)
+const total = ref(0)
+const pageSize = 30
+let sequence = 0
 const loading = ref(true)
 const err = ref('')
 
 async function load() {
+  const current = ++sequence
   loading.value = true
   err.value = ''
   try {
-    const r = await api<{ comments: AdminComment[] }>(
-      '/api/blog/admin/comments' + (filter.value === 'pending' ? '?pending=1' : ''),
-    )
+    const params = new URLSearchParams({ page: String(page.value), size: String(pageSize) })
+    if (filter.value === 'pending') params.set('pending', '1')
+    const r = await api<{ comments: AdminComment[]; total: number }>('/api/blog/admin/comments?' + params)
+    if (current !== sequence) return
+    total.value = r.total
     list.value = r.comments
   } catch (e: any) {
+    if (current !== sequence) return
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
   } finally {
-    loading.value = false
+    if (current === sequence) loading.value = false
   }
 }
 
@@ -44,7 +52,8 @@ async function approve(id: number) {
     await put('/api/blog/admin/comments/' + id)
     toast('已通过', 'ok')
     emit('changed')
-    await load()
+    if (filter.value === 'pending' && list.value.length === 1 && page.value > 1) page.value--
+    else await load()
   } catch (e) {
     toast(e instanceof Error ? e.message : '操作失败', 'err')
   }
@@ -56,13 +65,15 @@ async function remove(id: number) {
     await del('/api/blog/admin/comments/' + id)
     toast('已删除', 'ok')
     emit('changed')
-    await load()
+    if (list.value.length === 1 && page.value > 1) page.value--
+    else await load()
   } catch (e) {
     toast(e instanceof Error ? e.message : '删除失败', 'err')
   }
 }
 
-watch(filter, load)
+watch(filter, () => { if (page.value === 1) void load(); else page.value = 1 })
+watch(page, load)
 onMounted(load)
 </script>
 
@@ -71,7 +82,7 @@ onMounted(load)
     <div class="adm-head">
       <div>
         <h2>评论</h2>
-        <p>共 {{ list.length }} 条</p>
+        <p>共 {{ total }} 条</p>
       </div>
       <div class="adm-tools">
         <button class="chip" :class="{ on: filter === '' }" @click="filter = ''">全部</button>
@@ -126,6 +137,11 @@ onMounted(load)
           </tr>
         </tbody>
       </table>
+      <div v-if="total > pageSize" class="flex items-center justify-center gap-3 py-3">
+        <button class="btn btn-ghost btn-sm" :disabled="page === 1" @click="page--">上一页</button>
+        <span>{{ page }} / {{ Math.ceil(total / pageSize) }}</span>
+        <button class="btn btn-ghost btn-sm" :disabled="page * pageSize >= total" @click="page++">下一页</button>
+      </div>
     </div>
   </div>
 </template>

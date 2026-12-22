@@ -2,7 +2,7 @@ import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { isAppleTouch } from '@/lib/iosPresentation'
 import { qualityKey, rememberQuality, targetBuffer } from '@/lib/videoQuality'
 import { within } from '@/lib/mediaRuntime'
-import type { ProgressItem } from '@/lib/videoHistory'
+import { cloudSyncEnabled, storedUserKey, writeVideoSetting, type ProgressItem } from '@/lib/videoHistory'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
@@ -32,10 +32,10 @@ export interface VideoDetail {
 
 /** 播放记录按浏览器存的随机 key 归属，不登录也能续播 */
 export function userKey() {
-  let k = localStorage.getItem('moehub_uk')
+  let k = storedUserKey()
   if (!k) {
     k = crypto.randomUUID()
-    localStorage.setItem('moehub_uk', k)
+    if (!writeVideoSetting('moehub_uk', k)) throw new Error('无法保存同步密钥')
   }
   return k
 }
@@ -324,7 +324,7 @@ export function useVideoPlayer(opts: {
         if (advanced || switching || token !== playback || art !== player) return
         advanced = true
         clearTimeout(watchdog)
-        report()
+        report(true)
         if (!current.episodes[i+1]) return toast('本片播完','ok')
         void play(i+1)
       }
@@ -360,7 +360,7 @@ export function useVideoPlayer(opts: {
         const tail=Math.min(600,Number(skipEnd.value)||0)
         if (tail>0 && tail<video.duration/2 && video.duration-video.currentTime<=tail && current.episodes[i+1]) advance()
       })
-      player.on('video:pause', () => { if (art === player) report() })
+      player.on('video:pause', () => { if (art === player) report(true) })
       player.on('ready', () => {
         if (token !== playback || art !== player) return
         applyInline(player.video as HTMLVideoElement)
@@ -381,18 +381,27 @@ export function useVideoPlayer(opts: {
 
     // 代理回退会替换播放器。始终从当前实例取进度，切源时按原视频身份保存。
     let lastPosition = -1
-    const report = () => {
+    let lastCloudPosition = -1
+    let lastCloudReport = 0
+    const report = (force = false) => {
       const video = art?.video as HTMLVideoElement | undefined
       if (token !== playback || !video || !Number.isFinite(video.duration) || !video.duration) return
       const position = Math.floor(video.currentTime)
-      if (position === lastPosition || position <= 0) return
-      lastPosition = position
-      opts.onProgress({
-        site_name: current.siteName, video_id: current.vodId, title: current.name,
-        episode: raw.name, position_sec: position, duration_sec: Math.floor(video.duration),
-      })
+      if (position <= 0) return
+      if (position !== lastPosition) {
+        lastPosition = position
+        opts.onProgress({
+          site_name: current.siteName, video_id: current.vodId, title: current.name,
+          episode: raw.name, position_sec: position, duration_sec: Math.floor(video.duration),
+        })
+      }
+      if (!cloudSyncEnabled() || lastCloudPosition === position || (!force && Date.now() - lastCloudReport < 120_000)) return
+      let key: string
+      try { key = userKey() } catch { return }
+      lastCloudPosition = position
+      lastCloudReport = Date.now()
       post('/api/video/progress', {
-        key: userKey(),
+        key,
         siteName: current.siteName,
         videoId: current.vodId,
         title: current.name,
@@ -400,13 +409,13 @@ export function useVideoPlayer(opts: {
         position,
         duration: Math.floor(video.duration),
       }, { keepalive: true }).catch(() => {
-        if (lastPosition === position) lastPosition = -1
+        if (lastCloudPosition === position) lastCloudPosition = -1
       })
     }
 
     build(ep.direct, 'direct')
-    flushProgress = report
-    reportTimer = window.setInterval(report, 30_000)
+    flushProgress = () => report(true)
+    reportTimer = window.setInterval(() => report(), 30_000)
   }
 
   /** 换源时用它把当前进度带过去 */

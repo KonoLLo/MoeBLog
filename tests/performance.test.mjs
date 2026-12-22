@@ -71,31 +71,32 @@ test('文章缓存共用版本，列表未同步时撤稿也能切换版本', as
     async match(req) { return edge.get(req.url)?.clone() },
     async put(req, res) { edge.set(req.url, res) },
   } }
-  let published = true
+  let published = true, revision = 'initial'
   const env = {
     CACHE: {
       async get(k) { return kv.get(k) },
       async put(k, v) { kv.set(k, JSON.parse(v)) },
-      async list() { return { keys: [], list_complete: true } },
+      async list() { throw new Error('blog invalidation must not list KV keys') },
       async delete(k) { kv.delete(k) },
     },
     DB: {
-      prepare: () => ({
+      prepare: (sql) => ({
+        first: async () => ({ value: revision }),
         bind: (slug) => ({
           first: async () => published ? { id: 1, slug, title: slug, content: 'test' } : null,
-          run: async () => ({}),
+          run: async () => { if (sql.includes('_blog_revision')) revision = slug; return {} },
         }),
       }),
     },
   }
   const read = slug => blog.request('/posts/' + slug, {}, env, { waitUntil() {} })
   for (const slug of ['test-a', 'test-b', 'test-c']) assert.equal((await read(slug)).status, 200)
-  assert.deepEqual([...kv.keys()], ['blog-posts:revision'])
+  assert.deepEqual([...kv.keys()], [])
   assert.equal(edge.size, 3)
-  const rev = kv.get('blog-posts:revision')
+  const rev = revision
   published = false
-  await invalidatePrefix(env, 'blog-posts:')
+  await invalidatePrefix(env, 'blog-posts:v1:')
   assert.equal((await read('test-a')).status, 404)
-  assert.notEqual(kv.get('blog-posts:revision'), rev)
+  assert.notEqual(revision, rev)
   assert.equal(edge.size, 3)
 })

@@ -17,9 +17,9 @@ monitor.post('/report', async (c) => {
   const token = auth.replace(/^Bearer\s+/i, '').trim()
   if (!token) return c.json({ error: '缺少密钥' }, 401)
 
-  const node = await c.env.DB.prepare('SELECT id FROM monitor_nodes WHERE token = ?')
+  const node = await c.env.DB.prepare('SELECT id, last_seen FROM monitor_nodes WHERE token = ?')
     .bind(token)
-    .first<{ id: number }>()
+    .first<{ id: number; last_seen: number | null }>()
   if (!node) return c.json({ error: '密钥无效' }, 401)
 
   let body: Record<string, unknown>
@@ -29,13 +29,16 @@ monitor.post('/report', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式错误' }, 400)
   const now = Math.floor(Date.now() / 1000)
+  if (node.last_seen && now - node.last_seen < 30) return c.json({ ok: true, throttled: true })
 
-  await c.env.DB.prepare(
+  const [record] = await c.env.DB.batch([c.env.DB.prepare(
     `INSERT OR REPLACE INTO monitor_records
      (node_id, ts, cpu, load1, load5, load15, mem_used, mem_total, swap_used, swap_total,
       disk_used, disk_total, net_in, net_out, uptime)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+     WHERE EXISTS (SELECT 1 FROM monitor_nodes WHERE id = ? AND COALESCE(last_seen, 0) <= ?)`,
   )
     .bind(
       node.id,
@@ -53,16 +56,17 @@ monitor.post('/report', async (c) => {
       num(body.net_in),
       num(body.net_out),
       num(body.uptime),
-    )
-    .run()
-
-  await c.env.DB.prepare('UPDATE monitor_nodes SET last_seen = ? WHERE id = ?').bind(now, node.id).run()
+      node.id, now - 30,
+    ),
+    c.env.DB.prepare('UPDATE monitor_nodes SET last_seen = ? WHERE id = ? AND COALESCE(last_seen, 0) <= ?').bind(now, node.id, now - 30),
+  ])
+  if (!record.meta.changes) return c.json({ ok: true, throttled: true })
 
   // 按节点走 (node_id, ts) 索引，离线节点也清理，避免每次上报扫描全部历史
-  c.executionCtx.waitUntil(
+  if (!node.last_seen || Math.floor(node.last_seen / 3600) < Math.floor(now / 3600)) c.executionCtx.waitUntil(
     c.env.DB.prepare('DELETE FROM monitor_records WHERE node_id IN (SELECT id FROM monitor_nodes) AND ts < ?')
       .bind(now - 7 * 86400)
-      .run(),
+      .run().catch(() => undefined),
   )
 
   return c.json({ ok: true })
@@ -97,13 +101,16 @@ monitor.get('/records', async (c) => {
 
   const data = await cacheJson(c.executionCtx, `monitor-records:${id}:${hours}`, 30, async () => {
     const since = Math.floor(Date.now() / 1000) - hours * 3600
+    const step = Math.max(1, Math.ceil(hours * 3600 / 2000))
     const { results } = await c.env.DB.prepare(
       `SELECT ts, cpu, load1, mem_used, mem_total, swap_used, swap_total,
             disk_used, disk_total, net_in, net_out
-     FROM monitor_records WHERE node_id = ? AND ts >= ?
-     ORDER BY ts ASC LIMIT 5000`,
+     FROM monitor_records WHERE node_id = ? AND ts IN (
+       SELECT MAX(ts) FROM monitor_records WHERE node_id = ? AND ts >= ?
+       GROUP BY CAST((ts - ?) / ? AS INTEGER)
+     ) ORDER BY ts ASC`,
     )
-      .bind(id, since)
+      .bind(id, id, since, since, step)
       .all()
     return { records: results ?? [] }
   })
