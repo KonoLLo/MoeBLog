@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { registerHooks } from 'node:module'
 
@@ -18,7 +19,7 @@ const { default: read } = await import('../src/modules/read/index.ts')
 const { issueSession } = await import('../src/lib/auth.ts')
 const { ensureSchema } = await import('../src/lib/schema.ts')
 const { chooseSearchSources, levelMap } = await import('../web/src/lib/sourceSearch.ts')
-const { aggregateSearch } = await import('../web/src/lib/videoSearch.ts')
+const { aggregateSearch, loadVideoSearchScope } = await import('../web/src/lib/videoSearch.ts')
 hook.deregister()
 
 const rows = [{id:1},{id:2},{id:3},{id:4}]
@@ -105,6 +106,7 @@ test('真实 Hono 管理/公开/搜索接口保留源配置，默认请求不命
   const mark = (app,path,body,headers=auth) => app.request(path,{method:'PUT',headers,body:JSON.stringify(body)},env,ctx)
   const videoCalls = []
   t.mock.method(globalThis,'fetch',async input=>{
+    if (String(input).startsWith('/api/video/')) return video.request(String(input).slice('/api/video'.length), {}, env, ctx)
     const u = new URL(String(input))
     const id = Number(u.pathname.slice(1))
     videoCalls.push(id)
@@ -148,4 +150,35 @@ test('真实 Hono 管理/公开/搜索接口保留源配置，默认请求不命
     assert.equal((await (await get(app,'/source-levels')).json()).sources[0].is_special,0)
   }
   assert.ok(deleted.includes('video-sites-v2'))
+
+  // Legacy administrator default still exists, but front-end video search uses
+  // current enabled IDs instead of that persisted value or a browsed site.
+  sql.exec(`
+    INSERT OR REPLACE INTO site_config(key,value,updated_at) VALUES('video_default','2',1);
+    INSERT INTO video_sites(id,name,api_url,enabled,created_at) VALUES(6,'另一普通站','https://example.org/6',1,1);
+  `)
+  videoCalls.length = 0
+  const normalScope = await loadVideoSearchScope()
+  assert.deepEqual(normalScope.ids,[1,6])
+  assert.equal(normalScope.allowSpecial,false)
+  await aggregateSearch('聚合测试',normalScope.ids,undefined,undefined,normalScope.allowSpecial)
+  assert.deepEqual(videoCalls.splice(0),[1,6])
+  const allScope = await loadVideoSearchScope(true)
+  assert.deepEqual(allScope.ids,[1,2,6])
+  assert.equal(allScope.allowSpecial,true)
+  await aggregateSearch('聚合测试',allScope.ids,undefined,undefined,allScope.allowSpecial)
+  assert.deepEqual(videoCalls.splice(0),[1,2,6])
+  assert.equal(sql.prepare("SELECT value FROM site_config WHERE key='video_default'").get().value,'2')
+})
+
+test('视频搜索和单站浏览使用独立入口；后台不再提供默认视频源设置', () => {
+  const view = readFileSync(new URL('../web/src/views/VideoView.vue',import.meta.url),'utf8')
+  const admin = readFileSync(new URL('../web/src/components/admin/VideoSitesPanel.vue',import.meta.url),'utf8')
+  const targets = view.match(/async function searchTargets[\s\S]*?\n}/)?.[0]
+  assert.ok(targets)
+  assert.match(targets,/loadVideoSearchScope/)
+  assert.doesNotMatch(targets,/browseSite|siteList|video_default/)
+  assert.doesNotMatch(view,/video_default/)
+  assert.match(view,/pickBrowseSite\(s.id\)/)
+  assert.doesNotMatch(admin,/DefaultSource/)
 })
