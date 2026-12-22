@@ -22,6 +22,7 @@ export interface BookFetchOptions {
 export interface BookSource {
   /** 服务端书源 ID，用于申请带源身份的转发密钥（代理据此注入配置） */
   sourceId?: number
+  isSpecial?: boolean
   bookSourceUrl: string
   bookSourceName?: string
   name?: string

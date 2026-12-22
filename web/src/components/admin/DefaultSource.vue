@@ -3,7 +3,7 @@ import { computed, ref, onMounted } from 'vue'
 import { loadSiteConfig, refreshSiteConfig } from '@/lib/siteConfig'
 import { put } from '@/lib/api'
 import { toast } from '@/lib/toast'
-const props=defineProps<{kind:'book'|'comic'|'video'; items:{id:number;name:string;enabled:number}[]}>()
+const props=defineProps<{kind:'book'|'comic'|'video'; items:{id:number;name:string;enabled:number;is_special?:number}[]}>()
 const active=computed(()=>props.items.filter(s=>s.enabled))
 const key=(props.kind+'_default') as 'book_default'|'comic_default'|'video_default'
 const selected=ref('')
@@ -26,7 +26,7 @@ async function set(event:Event){
   <label class="src-default-pick">默认源
     <select class="inp" :disabled="busy" :value="active.some(s=>String(s.id)===selected)?selected:''" :aria-label="kind==='video'?'默认视频源':kind==='comic'?'默认漫画源':'默认小说源'" @change="set">
       <option value="">首个已启用的源</option>
-      <option v-for="s in active" :key="s.id" :value="s.id">{{s.name}}</option>
+      <option v-for="s in active" :key="s.id" :value="s.id">{{s.name}}{{s.is_special ? ' · 特殊源' : ''}}</option>
     </select>
   </label>
 </template>

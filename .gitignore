@@ -20,3 +20,7 @@ Thumbs.db
 
 # Qoder 运行时
 .qoder-credits/
+
+# Generated production config (never commit resource IDs)
+.wrangler.production.toml
+.wrangler.production.*.tmp

@@ -6,10 +6,11 @@ import { adminRoutes } from './admin'
 import { cacheJson, cached } from '../../lib/cache'
 import { parsePublicHttpUrl } from '../../lib/net'
 import { doubanTags } from './douban'
+import { publicSourceLevels } from '../../lib/sourceLevel'
 
 const video = new Hono<{ Bindings: Bindings }>()
 
-const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms'
+const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, is_special'
 const MAX_EPISODES = 60
 // 采集站全给前台用，不再截到 6 个：分批并发，慢的源超时跳过
 const SITE_LIMIT = 30
@@ -21,7 +22,7 @@ async function siteVersion(sites: SiteRow[]) {
 
 /** 启用的采集站列表进 KV，后台站点增删改后清键。 */
 async function loadPublicSites(env: Bindings): Promise<SiteRow[]> {
-  return cached<SiteRow[]>(env, 'video-sites', 600, async () => {
+  return cached<SiteRow[]>(env, 'video-sites-v2', 600, async () => {
     const { results } = await env.DB.prepare(
       `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id`,
     ).all<SiteRow>()
@@ -149,10 +150,14 @@ video.get('/search', async (c) => {
   if (!ids.length) return c.json({ error: '要指定查哪几个采集站（一次最多 6 个）' }, 400)
 
   // 采集站普遍要几秒才响应，结果缓存 5 分钟，重复搜同一个词不用再等一遍
-  const enabledSites = await loadPublicSites(c.env)
-  const payload = await cacheJson(c.executionCtx, `video-search:${await siteVersion(enabledSites)}:${q}:${ids.join('.')}`, 300, async () => {
-    const wanted = new Set(ids)
-    const sites = enabledSites.filter((s) => wanted.has(s.id))
+  const includeSpecial = c.req.query('includeSpecial') === '1'
+  // 分类必须以本次请求的 D1 状态为准，旧浏览器源列表/KV 不能绕过默认搜索范围。
+  const { results } = await c.env.DB.prepare(
+    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 AND id IN (${ids.map(() => '?').join(',')}) AND (is_special = 0 OR ? = 1) ORDER BY COALESCE(sort_order, id), id`,
+  ).bind(...ids, includeSpecial ? 1 : 0).all<SiteRow>()
+  const wanted = new Set(ids)
+  const sites = (results ?? []).filter(s => wanted.has(s.id) && (!s.is_special || includeSpecial))
+  const payload = await cacheJson(c.executionCtx, `video-search:v2:${await siteVersion(sites)}:${includeSpecial ? 1 : 0}:${q}:${ids.join('.')}`, 300, async () => {
     const settled = await Promise.allSettled(sites.map((s) => searchSite(s, q)))
 
     const items: VideoItem[] = []
@@ -369,9 +374,14 @@ video.get('/browse', async (c) => {
 
 /** 启用的采集站（公开，只给名称，前端用来显示来源） */
 video.get('/sites', async (c) => {
-  const sites = (await loadPublicSites(c.env)).map((s) => ({ id: s.id, name: s.name }))
+  const sites = (await loadPublicSites(c.env)).map((s) => ({ id: s.id, name: s.name, is_special: s.is_special ?? 0 }))
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
   return c.json({ sites })
+})
+
+video.get('/source-levels', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  return c.json({ sources: await publicSourceLevels(c.env.DB, 'video_sites') })
 })
 
 /** 播放记录列表 */
