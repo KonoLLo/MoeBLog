@@ -74,9 +74,15 @@ test('探针拒绝过于频密或导致离线误判的间隔，并可安全接�
       assert.equal(result.status, 1, interval)
       assert.match(result.stderr, /60–120/)
     }
-    assert.equal(spawnSync('bash', [...args, '120'], { env, timeout: 10000 }).status, 0)
+    const valid = spawnSync('bash', [...args, '120'], { env, timeout: 10000, encoding: 'utf8' })
+    assert.equal(valid.status, 0, valid.stderr || String(valid.error ?? ''))
     const report = readFileSync(capture, 'utf8')
     assert.match(report, /example\.invalid\/api\/monitor\/report/)
     assert.match(report, /"interval_sec":120/)
+    const payload = JSON.parse(report.match(/--data (\{.*\})$/s)[1])
+    const memTotal = Number(readFileSync('/proc/meminfo', 'utf8').match(/^MemTotal:\s+(\d+)/m)[1]) * 1024
+    assert.equal(payload.mem_total, memTotal)
+    assert.ok(payload.mem_used >= 0 && payload.mem_used <= memTotal)
+    assert.ok(payload.disk_total > 0 && payload.disk_used <= payload.disk_total)
   } finally { rmSync(temp, { recursive: true, force: true }) }
 })

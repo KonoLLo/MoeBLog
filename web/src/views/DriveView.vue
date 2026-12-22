@@ -102,15 +102,29 @@ function fmtTime(s: string | null): string {
 
 const loadScope = new RequestScope()
 
+// 只在当前网盘路由实例的内存中短暂复用公开目录元数据，不保存令牌或下载直链。
+const directoryCache = new Map<string, { until: number; value: ListResult }>()
 const dirPage = ref(1), total = ref(0)
-async function load(p: string, page = 1) {
+async function load(p: string, page = 1, fresh = false) {
   const signal = loadScope.next()
   path.value = p || '/'
   loading.value = true
   err.value = ''
   try {
-    const d = await api<ListResult>('/api/drive/list?path=' + encodeURIComponent(path.value) + '&page=' + page, { signal })
+    const key = JSON.stringify([path.value, page])
+    if (fresh) directoryCache.clear()
+    const hit = directoryCache.get(key)
+    const valid = hit && hit.until > Date.now()
+    const d = valid ? hit.value : await api<ListResult>(
+      '/api/drive/list?path=' + encodeURIComponent(path.value) + '&page=' + page,
+      { signal, cache: 'no-store' },
+    )
     if (signal.aborted) return
+    if (!valid) {
+      directoryCache.delete(key)
+      directoryCache.set(key, { until: Date.now() + 30_000, value: d })
+      while (directoryCache.size > 12) directoryCache.delete(directoryCache.keys().next().value!)
+    }
     dirPage.value = page
     total.value = d.total
     files.value = d.files || []
@@ -140,7 +154,7 @@ watch(
   (v) => load(String(v || '/')),
   { immediate: true },
 )
-onBeforeUnmount(() => loadScope.abort())
+onBeforeUnmount(() => { loadScope.abort(); directoryCache.clear() })
 </script>
 
 <template>
@@ -152,7 +166,7 @@ onBeforeUnmount(() => loadScope.abort())
           目录结构由 OpenList 提供。点文件会跳到直链，文件内容不经过本站服务器。
         </p>
       </div>
-      <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load(path)">
+      <button class="btn btn-ghost btn-sm" :disabled="loading" @click="load(path, dirPage, true)">
         <RefreshCw class="size-4" :class="{ 'animate-spin': loading }" />刷新
       </button>
     </div>

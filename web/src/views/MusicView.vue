@@ -16,7 +16,7 @@ import { findAudiobookChapter, readAlbumProgress, type AudiobookProgress } from 
 import SearchBar from '@/components/SearchBar.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import { musicCatalog, type Plugin } from '../../../src/modules/musicCatalog'
-import { call } from '@/music/client'
+import { call, callWithSignal } from '@/music/client'
 import { identity, songs, mergeTracks, mediaUrl, type Song } from '@/music/tracks'
 import { searchChapters } from '@/lib/chapterSearch'
 import {
@@ -134,6 +134,22 @@ const rows = computed(() =>
 )
 const likes = computed(() => new Set(favorites.value.map(identity)))
 let seq = 0
+let searchController: AbortController | undefined
+function searchSignal() {
+  searchController ??= new AbortController()
+  return searchController.signal
+}
+function cancelSearch() {
+  searchController?.abort()
+  searchController = undefined
+}
+function stopSearch() {
+  if (!searchController || !searchBusy.value) return
+  cancelSearch()
+  seq++
+  pending.value = 0
+  retryHint.value = '已停止搜索，保留已加载结果'
+}
 const catalog = ref<Plugin[]>([])
 const artist = (id: string) => catalog.value.find((p) => p.id === id)?.name || id
 const same = (song: Song) => active.value && current.value && identity(current.value) === identity(song)
@@ -164,7 +180,7 @@ const sources = computed(() => {
 })
 const sourceOptions = computed(() => musicSourceOptions(sources.value))
 const chosenSources = computed(() => pickMusicSources(sources.value, source.value))
-const discovery = createDiscovery(call)
+const discovery = createDiscovery(call, { callWithSignal: (signal,id,method,...args) => callWithSignal(signal,id,method,...args) })
 function saveSource(value: string) {
   try {
     localStorage.setItem(storageKey(channel.value === 'book'), value)
@@ -244,11 +260,13 @@ const canLoadSongs = computed(
 const searchBusy = computed(
   () => pending.value > 0 && (tab.value === '搜索' || (tab.value === '听书' && !!title.value && !detail.value)),
 )
+watch(query, value => { if (searchController && searchBusy.value && value.trim() !== title.value) stopSearch() })
 function noSources() {
   errorCode.value = 'no_sources'
   error.value = channel.value === 'book' ? '暂无已启用的听书源' : '暂无已启用的歌曲源'
 }
 function reset() {
+  cancelSearch()
   resetBookPages()
   nextSheets.value = {}
   nextSongs.value = {}
@@ -346,7 +364,7 @@ async function showTiles(target: number) {
         const batch = nextSheets.value[provider]
         let fresh: any[] = []
         if (tab.value === '听书' && title.value && searchTypeMap.value[provider]) {
-          const r = await call(provider, 'search', title.value, batch, searchTypeMap.value[provider])
+          const r = await callWithSignal(searchSignal(), provider, 'search', title.value, batch, searchTypeMap.value[provider])
           if (n !== seq) return
           const rows: any[] = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
           fresh = rows
@@ -401,7 +419,7 @@ async function loadMoreSongsOnce(n: number) {
     if (n !== seq) return
     const batch = nextSongs.value[id]
     if (!batch) continue
-    const r = await call(id, 'search', title.value, batch, 'music')
+    const r = await callWithSignal(searchSignal(), id, 'search', title.value, batch, 'music')
     if (n !== seq) return
     const rows: any[] = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
     const incoming = songs(id, rows)
@@ -497,69 +515,29 @@ async function search() {
   if (!ids.length) return noSources()
   const unsupported: string[] = []
   const failed: string[] = []
-  const eligible: { id: string; type: string }[] = []
-  pending.value = 1
-  let idx = 0
-  async function metaTask() {
-    while (n === seq && idx < ids.length) {
-      const id = ids[idx++]
-      try {
-        const meta: SourceMeta | null = await discovery.describe(id)
-        if (n !== seq) return
-        if (!meta) {
-          eligible.push({ id, type: book ? 'album' : 'music' })
-          continue
-        }
-        if (!meta.methods.includes('search')) {
-          unsupported.push(artist(id))
-          continue
-        }
-        if (book) {
-          if (meta.searchTypes.includes('album')) eligible.push({ id, type: 'album' })
-          else if (meta.searchTypes.includes('sheet')) eligible.push({ id, type: 'sheet' })
-          else unsupported.push(artist(id))
-        } else if (meta.searchTypes.includes('music')) {
-          eligible.push({ id, type: 'music' })
-        } else unsupported.push(artist(id))
-      } catch (e) {
-        if (n !== seq) return
-        if (isUnsupportedError(e)) unsupported.push(artist(id))
-        else failed.push(artist(id))
-      }
-    }
-  }
-  try {
-    await Promise.all([metaTask(), metaTask()])
-  } finally {
-    if (n === seq) pending.value = 0
-  }
-  if (n !== seq) return
-  if (!eligible.length) {
-    if (failed.length) {
-      errorCode.value = 'failed'
-      error.value = `${failed.join('、')}的${book ? '听书搜索' : '搜索'}暂时不可用，请重试或切换音源`
-    } else if (unsupported.length) {
-      errorCode.value = 'unsupported'
-      error.value = `${unsupported.join('、')}不支持${book ? '听书搜索' : '搜索'}，请切换音源`
-    } else {
-      errorCode.value = 'empty'
-      error.value = book ? '没有搜到相关的有声书，试试其他关键词' : '没有搜到，试试其他关键词或切换音源'
-    }
-    return
-  }
-  songSources.value = book ? [] : eligible.map((e) => ({ id: e.id, type: e.type }))
-  for (const e of eligible) searchTypeMap.value[e.id] = e.type
-  pending.value = eligible.length
+  const signal = searchSignal()
+  pending.value = ids.length
   let cursor = 0
   let answered = 0
   const all: Song[] = []
   const seenKeys = new Set<string>()
   async function task() {
-    while (n === seq && cursor < eligible.length) {
-      const { id, type } = eligible[cursor++]
+    while (n === seq && !signal.aborted && cursor < ids.length) {
+      const id = ids[cursor++]
       try {
-        const r = await discovery.searchTracks(id, q, type)
-        if (n !== seq) return
+        // 元数据和搜索串成同一条源任务：首个快源无需等待其他源的元数据。
+        const meta: SourceMeta | null = await discovery.describe(id, signal)
+        if (n !== seq || signal.aborted) return
+        let type = book ? 'album' : 'music'
+        if (meta) {
+          if (!meta.methods.includes('search')) { unsupported.push(artist(id)); continue }
+          if (book && !meta.searchTypes.includes('album')) type = 'sheet'
+          if (!meta.searchTypes.includes(type)) { unsupported.push(artist(id)); continue }
+        }
+        if (!book) songSources.value.push({ id, type })
+        searchTypeMap.value[id] = type
+        const r = await discovery.searchTracks(id, q, type, signal)
+        if (n !== seq || signal.aborted) return
         answered++
         if (r?.previewCount) retryHint.value = 'SpaceDJ 暂不支持全站搜索，已在榜单前 ' + r.previewCount + ' 首中查找'
         const rows: any[] = Array.isArray(r?.data) ? r.data : Array.isArray(r?.musicList) ? r.musicList : []
@@ -584,21 +562,22 @@ async function search() {
             all.push(s)
           }
           nextSongs.value[id] = rows.length && r?.isEnd !== true ? 2 : 0
+          // 每批保留去重与多源合并，不将搜索结果的列表变更写入播放队列。
+          results.value = sortSongs(mergeTracks(all))
         }
       } catch (e) {
-        if (n !== seq) return
+        if (n !== seq || signal.aborted) return
         if (isUnsupportedError(e)) unsupported.push(artist(id))
         else failed.push(artist(id))
         if (book) nextSheets.value[id] = 0
         else nextSongs.value[id] = 0
       } finally {
-        if (n === seq) pending.value--
+        if (n === seq && !signal.aborted) pending.value--
       }
     }
   }
   await Promise.all([task(), task()])
-  if (n !== seq) return
-  if (!book) results.value = sortSongs(mergeTracks(all))
+  if (n !== seq || signal.aborted) return
   if (!book && results.value.length < PAGE_SIZE && canLoadSongs.value) await showRows(1)
   if (n !== seq) return
   const parts: string[] = []
@@ -940,6 +919,7 @@ async function openAlbum(item: any, opts: AlbumOptions = {}) {
   if (!sourceId || !item) return
   if (!opts.keepStack) detailStack.value = []
   resetBookPages()
+  cancelSearch()
   const n = ++seq
   detail.value = true
   selected.value = item
@@ -1246,6 +1226,7 @@ onMounted(() => {
 })
 onUnmounted(() => {
   flushMusicProgress()
+  cancelSearch()
   seq++
 })
 </script>
@@ -1368,6 +1349,7 @@ onUnmounted(() => {
         <Loader2 class="animate-spin size-4" />正在加载{{
           pending > 1 ? ' · 剩余 ' + pending + ' 个音源' : '…'
         }}
+        <button v-if="searchBusy && searchController" class="btn btn-ghost btn-sm" @click="stopSearch">停止搜索</button>
       </div>
       <p v-if="retryHint" class="text-dim text-sm">{{ retryHint }}</p>
       <div v-if="error" class="card text-dim" role="status">

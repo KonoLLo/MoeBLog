@@ -4,9 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { live2dModelDisplayUrls, loadSiteConfig } from '@/lib/siteConfig'
 import type { Live2dController } from '@/lib/live2d'
 import { whenIdle } from '@/lib/postLoad'
+import { useAmbientPolicy } from '@/lib/ambientPolicy'
 
 const route = useRoute()
 const router = useRouter()
+const { reduced, saveData, visible } = useAmbientPolicy()
 
 let started = false
 let pending = false
@@ -19,6 +21,7 @@ function compactLayout() {
 
 function isSuppressed(): boolean {
   return (
+    reduced.value || saveData.value ||
     route.meta.shell === 'workspace' ||
     route.meta.chrome === false ||
     route.path === '/admin' ||
@@ -51,14 +54,14 @@ function destroyLive2D() {
 }
 
 async function bootLive2D() {
-  if (pending || controller) return
+  if (pending || controller || !visible.value) return
   pending = true
   const token = ++initToken
   try {
     await whenIdle(3000)
-    if (token !== initToken || isSuppressed()) return
+    if (token !== initToken || isSuppressed() || !visible.value) return
     const cfg = await loadSiteConfig()
-    if (token !== initToken || isSuppressed()) return
+    if (token !== initToken || isSuppressed() || !visible.value) return
     // 读不到配置时 cfg 是空对象，按「默认开」处理；只有显式 false 才不加载
     if (cfg.live2d_enabled === 'false') return
     if (controller) return
@@ -68,7 +71,7 @@ async function bootLive2D() {
     w.__pioModels = models
     try {
       const { mountLive2D } = await import('@/lib/live2d')
-      if (token !== initToken || isSuppressed()) return
+      if (token !== initToken || isSuppressed() || !visible.value) return
       controller = mountLive2D(models, compactLayout())
       w.pio_instance = controller
     } catch {
@@ -86,11 +89,17 @@ function sync() {
     return
   }
   controller?.setCompact(compactLayout())
+  controller?.setPaused(!visible.value)
+  if (!visible.value) {
+    // A pending import may finish, but do not mount a new controller in a hidden tab.
+    if (pending) { initToken++; pending = false }
+    return
+  }
   void bootLive2D()
 }
 
 watch(
-  () => [route.path, route.meta.chrome, route.meta.shell] as const,
+  () => [route.path, route.meta.chrome, route.meta.shell, reduced.value, saveData.value, visible.value] as const,
   () => sync(),
 )
 

@@ -8,6 +8,7 @@
 #   bash agent.sh --url https://你的站点 --token 密钥 --once
 # 可选 --interval 60..120（秒），减少免费 D1 写入。
 set -euo pipefail
+export LC_ALL=C
 
 URL=""
 TOKEN=""
@@ -57,13 +58,13 @@ mem_info() {
     /^MemAvailable:/ { avail = $2 * 1024 }
     /^SwapTotal:/    { stotal = $2 * 1024 }
     /^SwapFree:/     { sfree = $2 * 1024 }
-    END { printf "%d %d %d %d", total - avail, total, stotal - sfree, stotal }
+    END { printf "%.0f %.0f %.0f %.0f", total - avail, total, stotal - sfree, stotal }
   ' /proc/meminfo
 }
 
 # 根分区用量
 disk_info() {
-  df -B1 / | awk 'NR==2 { printf "%d %d", $3, $2 }'
+  df -B1 / | awk 'NR==2 { printf "%.0f %.0f", $3, $2 }'
 }
 
 # 选一块非回环网卡，取其累计收发字节
@@ -83,24 +84,24 @@ net_rate() {
   awk -v a="$a" -v b="$b" 'BEGIN {
     split(a, A, " "); split(b, B, " ");
     in_ = B[1] - A[1]; out = B[2] - A[2];
-    printf "%d %d", (in_ < 0 ? 0 : in_), (out < 0 ? 0 : out)
+    printf "%.0f %.0f", (in_ < 0 ? 0 : in_), (out < 0 ? 0 : out)
   }'
 }
 
 report() {
-  local cpu mem disk net load uptime payload
+  local cpu mem disk net load_avg uptime payload
   cpu=$(cpu_usage)
   read -r mem_used mem_total swap_used swap_total <<<"$(mem_info)"
   read -r disk_used disk_total <<<"$(disk_info)"
   read -r net_in net_out <<<"$(net_rate)"
-  load=$(cat /proc/loadavg)
+  load_avg=$(cat /proc/loadavg)
   uptime=$(awk '{print int($1)}' /proc/uptime)
 
-  payload=$(awk -v cpu="$cpu" -v load="$load" -v mu="$mem_used" -v mt="$mem_total" \
+  payload=$(awk -v cpu="$cpu" -v load_avg="$load_avg" -v mu="$mem_used" -v mt="$mem_total" \
                 -v su="$swap_used" -v st="$swap_total" -v du="$disk_used" -v dt="$disk_total" \
                 -v ni="$net_in" -v no="$net_out" -v up="$uptime" -v interval="$INTERVAL" 'BEGIN {
-    split(load, L, " ");
-    printf "{\"cpu\":%s,\"load1\":%s,\"load5\":%s,\"load15\":%s,\"mem_used\":%d,\"mem_total\":%d,\"swap_used\":%d,\"swap_total\":%d,\"disk_used\":%d,\"disk_total\":%d,\"net_in\":%d,\"net_out\":%d,\"uptime\":%d,\"interval_sec\":%d}",
+    split(load_avg, L, " ");
+    printf "{\"cpu\":%s,\"load1\":%s,\"load5\":%s,\"load15\":%s,\"mem_used\":%.0f,\"mem_total\":%.0f,\"swap_used\":%.0f,\"swap_total\":%.0f,\"disk_used\":%.0f,\"disk_total\":%.0f,\"net_in\":%.0f,\"net_out\":%.0f,\"uptime\":%.0f,\"interval_sec\":%d}",
       cpu, L[1], L[2], L[3], mu, mt, su, st, du, dt, ni, no, up, interval
   }')
 
@@ -126,6 +127,7 @@ if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1; then
   [ ! -e /usr/local/bin/moehub-agent ] || chmod 700 /usr/local/bin/moehub-agent
   {
     echo '#!/usr/bin/env bash'
+    echo 'export LC_ALL=C'
     printf 'URL=%q\n' "$URL"
     printf 'TOKEN=%q\n' "$TOKEN"
     printf 'INTERVAL=%q\n' "$INTERVAL"
