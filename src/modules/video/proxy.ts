@@ -217,11 +217,14 @@ export async function handleStream(c: Context<Env>) {
   const playlistByHint = isPlaylist(target, '')
   const range = c.req.header('Range')
   if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range)) return c.json({ error: 'Range 格式无效' }, 416)
-  const variant = new URLSearchParams({ u: target.toString(), r: rule?.referer || parsed.referer, ua: rule?.user_agent || CHROME_UA, o: rule?.origin || '' })
+  const defaultReferer = parsed.referer || target.toString()
+  const sensitive = /[?&](?:token|key|auth|sign|signature|session|password)=/i
+  const canConsiderCache = !playlistByHint && !range && !sensitive.test(target.toString()) && !sensitive.test(rule?.referer || defaultReferer)
+  const variant = new URLSearchParams({ u: target.toString(), r: rule?.referer || defaultReferer, ua: rule?.user_agent || CHROME_UA, o: rule?.origin || '' })
   const cacheKey = new Request('https://edge-proxy.invalid/stream-v2?' + variant, { method: 'GET' })
   const cache = caches.default
 
-  if (!playlistByHint && !range) {
+  if (canConsiderCache) {
     try {
       const hit = await cache.match(cacheKey)
       if (hit) return hit
@@ -230,7 +233,6 @@ export async function handleStream(c: Context<Env>) {
     }
   }
 
-  const defaultReferer = parsed.referer || target.toString()
   let current = target
   let upstream: Response | null = null
   const MAX_REDIRECTS = 4
@@ -287,6 +289,7 @@ export async function handleStream(c: Context<Env>) {
 
   if (!upstream) return c.json({ error: '源站连不上' }, 502)
   if (!upstream.ok && upstream.status !== 206) {
+    void upstream.body?.cancel().catch(() => undefined)
     return c.json({ error: `源站返回 ${upstream.status}` }, 502)
   }
 
@@ -307,6 +310,7 @@ export async function handleStream(c: Context<Env>) {
   }
 
   if (/text\/html/i.test(ct)) {
+    void upstream.body?.cancel().catch(() => undefined)
     return c.json({ error: '源站返回的是网页，不是播放地址' }, 502)
   }
 
@@ -315,10 +319,10 @@ export async function handleStream(c: Context<Env>) {
   const size = contentLength === null ? NaN : Number(contentLength)
   const control = upstream.headers.get('Cache-Control') || ''
   const ages = [...control.matchAll(/(?:s-maxage|max-age)\s*=\s*(\d+)/gi)].map(m => Number(m[1]))
-  const smallCacheable = upstream.status === 200 && !range && Number.isFinite(size) && size > 0 && size <= 8 * 1024 * 1024 &&
+  const smallCacheable = canConsiderCache && current.toString() === target.toString() && upstream.status === 200 && Number.isSafeInteger(size) && size > 0 && size <= 8 * 1024 * 1024 &&
     !upstream.headers.has('Set-Cookie') && !upstream.headers.has('Vary') && !upstream.headers.has('Expires') &&
     !/\b(?:no-store|private|no-cache)\b/i.test(control) && ages.every(age => age >= 600) &&
-    !/[?&](?:token|key|auth|sign|signature|session|password)=/i.test(current.toString())
+    !sensitive.test(current.toString())
   let mediaBody: BodyInit | null = null
   if (smallCacheable) {
     try { mediaBody = await readBoundedBody(upstream, 8 * 1024 * 1024, 30_000) }
@@ -333,7 +337,7 @@ export async function handleStream(c: Context<Env>) {
       'Accept-Ranges': 'bytes',
       'Cache-Control': smallCacheable ? 'public, max-age=600' : 'private, no-store',
       ...(upstream.headers.get('Content-Range') ? { 'Content-Range': upstream.headers.get('Content-Range')! } : {}),
-      ...(upstream.headers.get('Content-Length') ? { 'Content-Length': upstream.headers.get('Content-Length')! } : {}),
+      ...(mediaBody instanceof ArrayBuffer ? { 'Content-Length': String(mediaBody.byteLength) } : contentLength ? { 'Content-Length': contentLength } : {}),
     },
   })
 

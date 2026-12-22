@@ -518,7 +518,7 @@ async function handleFetchInner(c: Context<Env>) {
     const initial = parsePublicHttpUrl(finalUrl)
     if (!initial || !sameHost(initial, base) || initial.pathname !== target.pathname) return null
     if (policy && !allowsRequestFields(policy, initial, headers, finalBody)) return null
-    if (method === 'GET' && needsBrowserNavigation(initial)) {
+    if (!policy?.imageOnly && method === 'GET' && needsBrowserNavigation(initial)) {
       const accept = (headers.get('accept') || '').toLowerCase()
       if (!accept || accept === '*/*' || /text\/html|application\/xhtml/.test(accept)) {
         headers.set('Accept', HTML_ACCEPT)
@@ -538,13 +538,14 @@ async function handleFetchInner(c: Context<Env>) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
 
-  const permittedRedirects = (headers: Headers) => parsed.scope && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared!.initial.toString())
+  if (policy?.imageOnly) c.header('Cache-Control', 'private, no-store')
+  const permittedRedirects = (headers: Headers) => !policy?.imageOnly && parsed.scope && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared!.initial.toString())
     ? explicitSourceProxyOrigins(c.env, parsed.scope.kind, parsed.scope.id) : new Set<string>()
 
   const allowRedirectTarget = (url: URL, redirectMethod: 'GET' | 'POST') => {
     if (!parsed.scope) return isCoverProxyOrigin(url)
     const next = selectSourcePolicy(c.env, parsed.scope, url, redirectMethod)
-    return !!next && (!sourceHasCredentials(scopeCfg) || next.credentials) &&
+    return !!next && !!next.imageOnly === !!policy?.imageOnly && (!sourceHasCredentials(scopeCfg) || next.credentials) &&
       allowsRequestFields(next, url, prepared!.headers, redirectMethod === 'POST' ? prepared!.body : undefined)
   }
   let upstream: Response | null = null
@@ -555,7 +556,7 @@ async function handleFetchInner(c: Context<Env>) {
   while (true) {
     // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
     // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
-    cache = method === 'GET' && permittedRedirects(prepared.headers).size === 0 && !noCache && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(prepared.headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared.initial.toString()) ? edgeCache() : null
+    cache = !policy?.imageOnly && method === 'GET' && permittedRedirects(prepared.headers).size === 0 && !noCache && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(prepared.headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared.initial.toString()) ? edgeCache() : null
     cacheReq = cache ? cacheKeyFor(prepared.initial.toString(), prepared.headers) : null
     if (cache && cacheReq) {
       try {
@@ -662,6 +663,28 @@ async function handleFetchInner(c: Context<Env>) {
   }
 
   if (!upstream) return c.json({ error: '源站连不上' }, 502)
+
+  // An explicit dedicated CDN is an image-only relay, not an unrestricted
+  // anonymous GET proxy. No cache, bounded body, forced verified raster type.
+  if (policy?.imageOnly) {
+    const out = new Headers({ 'Cache-Control': 'private, no-store' })
+    secureResponseHeaders(out)
+    const declared = (upstream.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase()
+    const raster = /^image\/(?:jpeg|png|gif|webp|avif|bmp)$/
+    const failed = () => {
+      void upstream!.body?.cancel().catch(() => undefined)
+      out.set('Content-Type', 'text/plain; charset=utf-8')
+      return new Response('图片代理未收到允许的栅格图片', {status:502, headers:out})
+    }
+    if (upstream.status !== 200 || declared && declared !== 'application/octet-stream' && !raster.test(declared)) return failed()
+    let bytes: ArrayBuffer
+    try { bytes = await readBoundedBody(upstream, 8 * 1024 * 1024) }
+    catch { return failed() }
+    const sniffed = sniffImageMime(bytes)
+    if (!sniffed || !raster.test(sniffed) || declared && declared !== 'application/octet-stream' && declared !== sniffed) return failed()
+    out.set('Content-Type', sniffed)
+    return new Response(bytes, {status:200, headers:out})
+  }
 
   const out = new Headers()
   let ct = upstream.headers.get('Content-Type') ?? ''

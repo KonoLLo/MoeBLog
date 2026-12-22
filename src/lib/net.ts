@@ -197,24 +197,38 @@ export async function readBoundedBody(res: Response, maxBytes: number, timeoutMs
     throw err
   } finally {
     if (timer !== undefined) clearTimeout(timer)
+    reader.releaseLock()
   }
 }
 
 /** 不限制合法长视频的总时长；仅在等待上游下一块数据时计时。 */
 export function withIdleStreamTimeout(body: ReadableStream<Uint8Array>, timeoutMs = 30_000): ReadableStream<Uint8Array> {
   const reader = body.getReader()
+  let cancelled = false
+  const release = () => { try { reader.releaseLock() } catch {} }
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       let timer: ReturnType<typeof setTimeout> | undefined
       try {
         const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('视频源响应超时')), timeoutMs) })
         const next = await Promise.race([reader.read(), timeout])
-        if (next.done) { controller.close(); reader.releaseLock() }
+        if (cancelled) return
+        if (next.done) { controller.close(); release() }
         else controller.enqueue(next.value)
-      } catch (error) { void reader.cancel().catch(() => undefined); controller.error(error) }
-      finally { if (timer !== undefined) clearTimeout(timer) }
+      } catch (error) {
+        if (!cancelled) {
+          void reader.cancel().catch(() => undefined)
+          controller.error(error)
+          release()
+        }
+      } finally { if (timer !== undefined) clearTimeout(timer) }
     },
-    cancel(reason) { return reader.cancel(reason) },
+    cancel(reason) {
+      cancelled = true
+      const done = reader.cancel(reason)
+      release()
+      return done
+    },
   }, { highWaterMark: 0 })
 }
 

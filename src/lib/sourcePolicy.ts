@@ -1,10 +1,13 @@
 import type { Bindings } from './types'
+import { parsePublicHttpUrl } from './net'
 type Scope = {kind:'book'|'comic'; id:number}
 type Method = 'GET'|'POST'
 export interface SourcePolicy {
   origin: string; path?: string; pathPrefix?: string; methods: Method[];
-  credentials: boolean; explicit: boolean; headers: string[]; queryFields: string[]; bodyFields: string[];
+  credentials: boolean; explicit: boolean; imageOnly?: boolean; imageReferer?: string; headers: string[]; queryFields: string[]; bodyFields: string[];
 }
+const imageHeaders = new Set(['accept','accept-language','user-agent','referer'])
+const credentialName = /(?:token|key|auth|sign|session|password|cookie|secret|credential)/i
 const marker = /__MOE_SRC_[A-Z]+__/
 const authHeaders = new Set(['authorization','proxy-authorization','cookie','token','api-key','x-api-key','x-auth-token','tokenparam','x-reader-token'])
 const publicHeaders = new Set(['accept','accept-language','user-agent','referer','content-type','sec-fetch-dest','sec-fetch-mode','sec-fetch-site','sec-fetch-user','sec-fetch-storage-access','sec-ch-ua','sec-ch-ua-mobile','sec-ch-ua-platform','upgrade-insecure-requests','x-requested-with'])
@@ -16,7 +19,7 @@ function fields(v:unknown):string[]|null {
 function parseRule(v:unknown):SourcePolicy|null {
   if(!v||typeof v!=='object'||Array.isArray(v))return null
   const r=v as Record<string,unknown>
-  if(Object.keys(r).some(k=>!['origin','path','pathPrefix','methods','credentials','headers','queryFields','bodyFields'].includes(k)))return null
+  if(Object.keys(r).some(k=>!['origin','path','pathPrefix','methods','credentials','headers','queryFields','bodyFields','imageOnly','imageReferer'].includes(k)))return null
   if(typeof r.origin!=='string')return null
   try{const u=new URL(r.origin);if(!['http:','https:'].includes(u.protocol)||u.origin!==r.origin||u.username||u.password)return null}catch{return null}
   if((r.path===undefined)===(r.pathPrefix===undefined)|| (r.path!==undefined&&!validPath(r.path))|| (r.pathPrefix!==undefined&&!validPath(r.pathPrefix)))return null
@@ -24,7 +27,20 @@ function parseRule(v:unknown):SourcePolicy|null {
   if(r.credentials!==undefined&&typeof r.credentials!=='boolean'||r.credentials&& !r.origin.startsWith('https:'))return null
   const headers=fields(r.headers),queryFields=fields(r.queryFields),bodyFields=fields(r.bodyFields)
   if(!headers||!queryFields||!bodyFields)return null
-  return {origin:r.origin,path:r.path as string|undefined,pathPrefix:r.pathPrefix as string|undefined,methods:r.methods as Method[],credentials:r.credentials===true,explicit:true,headers:headers.map(h=>h.toLowerCase()),queryFields,bodyFields}
+  if(r.imageOnly!==undefined&&typeof r.imageOnly!=='boolean')return null
+  let imageReferer: string|undefined
+  if(r.imageOnly){
+    const u=parsePublicHttpUrl(r.origin)
+    if(!u||u.protocol!=='https:'||u.port||r.credentials===true||r.methods.length!==1||r.methods[0]!=='GET'||
+       headers.length||bodyFields.length||queryFields.some(k=>!/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(k)||credentialName.test(k)))return null
+    if(r.imageReferer!==undefined){
+      if(typeof r.imageReferer!=='string'||r.imageReferer.length>500)return null
+      const ref=parsePublicHttpUrl(r.imageReferer)
+      if(!ref||ref.protocol!=='https:'||ref.port||ref.search||ref.hash||marker.test(ref.href))return null
+      imageReferer=ref.href
+    }
+  }else if(r.imageReferer!==undefined)return null
+  return {origin:r.origin,path:r.path as string|undefined,pathPrefix:r.pathPrefix as string|undefined,methods:r.methods as Method[],credentials:r.credentials===true,explicit:true,...(r.imageOnly?{imageOnly:true,imageReferer}:{}),headers:headers.map(h=>h.toLowerCase()),queryFields,bodyFields}
 }
 function rules(env:Bindings,scope:Scope):SourcePolicy[]|null {
   if(!env.SOURCE_PROXY_POLICIES)return null
@@ -35,7 +51,13 @@ function rules(env:Bindings,scope:Scope):SourcePolicy[]|null {
     if(list===undefined)return null
     if(!Array.isArray(list)||!list.length||list.length>64)return []
     const parsed=list.map(parseRule)
-    return parsed.some(p=>!p)?[]:parsed as SourcePolicy[]
+    if(parsed.some(p=>!p))return []
+    const policies=parsed as SourcePolicy[]
+    // An explicitly dedicated image origin must not silently fall back to a
+    // generic GET/POST rule for the same source/origin.
+    const imageOrigins=new Set(policies.filter(p=>p.imageOnly).map(p=>p.origin))
+    if(policies.some(p=>!p.imageOnly&&imageOrigins.has(p.origin)))return []
+    return policies
   }catch{return []}
 }
 export function sourcePolicyOrigins(env:Bindings,kind:Scope['kind'],id:number):Set<string>{
@@ -54,6 +76,16 @@ export function selectSourcePolicy(env:Bindings,scope:Scope,url:URL,method:Metho
 }
 export function allowsRequestFields(policy:SourcePolicy,url:URL,headers:Headers,body?:string):boolean{
   if(marker.test(url.pathname)||marker.test(url.hash))return false
+  if(policy.imageOnly){
+    if(body!==undefined||url.origin!==policy.origin||url.hash||url.username||url.password)return false
+    const seen=new Set<string>()
+    for(const [k,v] of url.searchParams){
+      if(seen.has(k)||!policy.queryFields.includes(k)||marker.test(v)||!/^[A-Za-z0-9_-]{1,32}$/.test(v))return false
+      seen.add(k)
+    }
+    for(const [k,v] of headers.entries())if(!imageHeaders.has(k.toLowerCase())||marker.test(v))return false
+    return (headers.get('referer')??'')===(policy.imageReferer??'')
+  }
   for(const [k,v] of url.searchParams)if(marker.test(k)||policy.credentials&&!policy.queryFields.includes(k)||marker.test(v)&&(!policy.credentials||!policy.queryFields.includes(k)))return false
   for(const [k,v] of headers.entries()){
     const allowed=policy.headers.includes(k.toLowerCase())
