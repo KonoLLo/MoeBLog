@@ -572,7 +572,8 @@ test('内部参数地址从搜索到详情、目录、选中音频全链路（�
       const payload={'/search':{data:[{book_id:'book',title:'合成听书',author:'测试'}]},
       '/detail/book':{data:{book_id:'book',title:'合成听书'}},
       '/toc/book':{data:[{id:'episode',title:'第一集',vip:false},{id:'locked',title:'第二集',vip:true}]},
-      '/chapter/episode':{content:'https://audio.example.org/public/episode.mp3'}}[url.pathname]
+      '/chapter/episode':{content:'https://audio.example.org/public/episode.mp3'},
+      '/chapter/image':{content:['https://img.example.org/page/1.jpg','https://img.example.org/page/2.webp','https://img.example.org/page/1.jpg']}}[url.pathname]
       assert.ok(payload);return response(payload)
     }})
   const pack=(payload,type)=>"'data:;base64,'+java.base64Encode(JSON.stringify("+payload+"))+',{\"type\":\""+type+"\"}'"
@@ -597,6 +598,15 @@ test('内部参数地址从搜索到详情、目录、选中音频全链路（�
   const result=await book.chapterMediaResource(source,chapters[0])
   assert.equal(result.url,'https://audio.example.org/public/episode.mp3')
   assert.deepEqual(requests,['/search','/detail/book','/toc/book','/chapter/episode'])
+  const imageSrc={...source,bookSourceType:2,ruleContent:{content:get('p.id','chapter/')+'$.content'}}
+  const imageChapter={name:'公开图片',mediaKind:'image',index:0,bookUrl:found[0].url,url:'data:;base64,'+btoa(JSON.stringify({id:'image'}))+',{"type":"chapter"}'}
+  const image=await book.chapterImageResources(imageSrc,imageChapter)
+  assert.deepEqual(Array.from(image.urls),['https://img.example.org/page/1.jpg','https://img.example.org/page/2.webp','https://img.example.org/page/1.jpg'])
+  assert.equal(requests.at(-1),'/chapter/image')
+  const countBefore=requests.length
+  await assert.rejects(book.chapterImageResources(imageSrc,{...imageChapter,isVip:true}),/会员/)
+  assert.equal(requests.length,countBefore)
+
   const postSearch={...source,searchUrl:'https://catalog.example.org/search?q={{key}}&items=a,b,{"method":"POST","body":"query=公开"}',
     ruleSearch:{bookList:'$.data',name:'$.title',author:'$.author',bookUrl:'$.book_id'}}
   assert.equal((await book.search(postSearch,'公开')).length,1)

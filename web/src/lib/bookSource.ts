@@ -2,7 +2,7 @@ import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule } from './legadoRules'
-import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, type BookMediaKind } from './legadoAddress'
+import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
 
@@ -2281,12 +2281,9 @@ export async function chapterContent(src: BookSource, chapter: Chapter, opts?: B
   return loadChapter(chapter, url => content(src, url, {...opts,bookUrl:chapter.bookUrl,chapter}), opts?.signal)
 }
 
-/** Resolve only the selected, explicitly audio chapter. No audio bytes,
- * private headers or credentials are sent to the playback element. */
-export async function chapterMediaResource(src: BookSource, chapter: Chapter, opts?: BookFetchOptions): Promise<{kind:'audio';url:string}> {
+/** Resolve a rule only for the explicitly selected media chapter. */
+async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOptions|undefined,multiple:boolean):Promise<string>{
   throwIfAborted(opts?.signal)
-  if ((chapter.mediaKind ?? sourceMediaKind(src))!=='audio')throw Error('该章节不是已识别的音频类型')
-  if(chapter.isVip||chapter.isPay||chapter.isVolume)throw Error('会员、付费或分卷章节暂不支持直接播放')
   const ctx=ctxOf(src,{...opts,bookUrl:chapter.bookUrl})
   ctx.chapter={values:{},title:chapter.name,index:chapter.index}
   const rule=src.ruleContent?.content
@@ -2296,13 +2293,30 @@ export async function chapterMediaResource(src: BookSource, chapter: Chapter, op
     const payload=direct!==null?direct:await bookPage(src,chapter.url,await resolveHeaders(src,opts?.signal),opts?.signal,opts?.fresh)
     let root:any=payload
     if(direct===null){
-      if(looksLikeJson(payload)){try{root=JSON.parse(payload)}catch{throw Error('音频章节响应格式无效')}}
+      if(looksLikeJson(payload)){try{root=JSON.parse(payload)}catch{throw Error('媒体章节响应格式无效')}}
       else root=new DOMParser().parseFromString(payload,'text/html')
     }
-    value=await pick(ctx,root,rule,chapter.url)
+    value=await pick(ctx,root,rule,chapter.url,multiple)
   }
   throwIfAborted(opts?.signal)
-  const url=publicAudioUrl(value.trim())
+  return value.trim()
+}
+
+/** No new credential, redirect or protected-media permission. */
+export async function chapterMediaResource(src: BookSource, chapter: Chapter, opts?: BookFetchOptions): Promise<{kind:'audio';url:string}> {
+  throwIfAborted(opts?.signal)
+  if((chapter.mediaKind??sourceMediaKind(src))!=='audio')throw Error('该章节不是已识别的音频类型')
+  if(chapter.isVip||chapter.isPay||chapter.isVolume)throw Error('会员、付费或分卷章节暂不支持直接播放')
+  const url=publicAudioUrl(await chapterMediaValue(src,chapter,opts,false))
   if(!url)throw Error('未获得可直接播放的公开 HTTPS 音频地址（列表、凭据或受保护媒体暂不支持）')
   return {kind:'audio',url}
+}
+
+/** Strict direct public image pages; return metadata only, no image bytes or
+ * cached media URLs. The reader fetches visible pages anonymously. */
+export async function chapterImageResources(src:BookSource,chapter:Chapter,opts?:BookFetchOptions):Promise<{kind:'image';urls:string[]}>{
+  throwIfAborted(opts?.signal)
+  if((chapter.mediaKind??sourceMediaKind(src))!=='image')throw Error('该章节不是已识别的图片类型')
+  if(chapter.isVip||chapter.isPay||chapter.isVolume)throw Error('会员、付费或分卷章节暂不支持直接阅读')
+  return {kind:'image',urls:publicImagePages(await chapterMediaValue(src,chapter,opts,true))}
 }
