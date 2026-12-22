@@ -29,6 +29,8 @@ interface BookSourceRow {
   token_expires_at?: number | null
   relogin_required?: number
   has_account_login?: number
+  login_mode?: "captcha" | "website" | "native" | "https-required" | "none"
+  login_page?: string | null
 }
 
 interface BookSourceDetail extends BookSourceRow {
@@ -315,8 +317,11 @@ onMounted(() => {
                   </span>
                 </td>
                 <td>
-                  <div v-if="s.has_account_login || s.relogin_required" class="src-chips">
+                  <div v-if="s.has_account_login || s.relogin_required || (s.login_mode && s.login_mode !== 'none')" class="src-chips">
                     <span v-if="s.has_account_login" class="src-pill info">账号登录</span>
+                    <span v-else-if="s.login_mode === 'website'" class="src-pill info">源站登录</span>
+                    <span v-else-if="s.login_mode === 'native'" class="src-pill">原生登录待适配</span>
+                    <span v-else-if="s.login_mode === 'https-required'" class="src-pill bad">需 HTTPS 登录</span>
                     <span v-if="s.relogin_required" class="src-pill bad">需要重新登录</span>
                     <span v-else-if="s.refresh_token_configured" class="src-pill ok">自动续期</span>
                   </div>
@@ -375,7 +380,7 @@ onMounted(() => {
           </table>
         </div>
         <p class="src-note">
-          支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。敏感字段不会回显，配置保存在服务端，由代理请求源站时注入。
+          支持 CSS、JSON 路径、正则替换以及部分 XPath 和 JS 规则；原生 App 专属接口仍有兼容限制。敏感字段不会回显，配置保存在服务端，由代理请求源站时注入。
         </p>
       </section>
     </template>
@@ -416,7 +421,7 @@ onMounted(() => {
             placeholder='{"bookSourceName":"…","bookSourceUrl":"…","ruleSearch":{…}}'
           ></textarea>
         </label>
-        <p class="src-modal-note">支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。</p>
+        <p class="src-modal-note">支持 CSS、JSON 路径、正则替换以及部分 XPath 和 JS 规则；原生 App 专属接口仍有兼容限制。</p>
       </div>
       <template #footer>
         <button type="button" class="btn" :disabled="submitting" @click="closeModal">取消</button>
@@ -443,6 +448,8 @@ onMounted(() => {
       :initial="configTarget"
       :definition="configTarget.rule_json"
       :captcha-login="!!configTarget.has_account_login"
+      :book-login-mode="configTarget.login_mode"
+      :book-login-page="configTarget.login_page"
       @close="configTarget = null"
       @saved="load"
     />
