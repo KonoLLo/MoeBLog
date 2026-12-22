@@ -341,7 +341,7 @@ test('触屏翻页区分方向，排除缩放、多指、边缘和竖向滚动',
   const script=view.slice(view.indexOf('let swipe:'),view.indexOf('function goPage'))
   const rprefs={pages:1,zoom:100,rtl:false}, steps=[],window={visualViewport:{scale:1}}
   const {swipeStart,swipeEnd}=runInNewContext(ts.transpile(script,{target:ts.ScriptTarget.ES2022})+
-    ';({swipeStart,swipeEnd})',{swipeStep,rprefs,setOpen:{value:false},tocOpen:{value:false},window,innerWidth:390,goPage:d=>steps.push(d)})
+    ';({swipeStart,swipeEnd})',{swipeStep,rprefs,setOpen:{value:false},tocOpen:{value:false},window,innerWidth:390,page:{value:0},verticalGestureActive:()=>false,goPage:d=>steps.push(d)})
   function drag(dx,dy=0,x=210,n=1) {
     swipeStart({timeStamp:0,touches:Array(n).fill({clientX:x,clientY:50}),target:{closest:()=>null}})
     swipeEnd({timeStamp:300,touches:[],changedTouches:[{clientX:x+dx,clientY:50+dy}]})
