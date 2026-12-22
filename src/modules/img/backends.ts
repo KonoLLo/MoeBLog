@@ -102,18 +102,23 @@ function webdav(cfg: ImgConfig): ImageBackend | null {
         headers: headers({ 'Content-Type': mime }),
         body,
         signal: AbortSignal.timeout(45_000),
+        redirect: 'manual',
       })
       if (!res.ok && res.status !== 201 && res.status !== 204) {
+        void res.body?.cancel().catch(() => undefined)
         throw new Error(`WebDAV 上传失败：${res.status}`)
       }
       return { url: `${publicBase}/${key}` }
     },
     async remove(key) {
-      await fetch(`${base}/${key}`, {
+      const res = await fetch(`${base}/${key}`, {
         method: 'DELETE',
         headers: headers(),
         signal: AbortSignal.timeout(20_000),
+        redirect: 'manual',
       })
+      void res.body?.cancel().catch(() => undefined)
+      if (!res.ok && res.status !== 404) throw new Error(`WebDAV 删除失败：${res.status}`)
     },
   }
 }
@@ -135,8 +140,12 @@ function telegram(cfg: ImgConfig): ImageBackend | null {
         method: 'POST',
         body: form,
         signal: AbortSignal.timeout(45_000),
+        redirect: 'manual',
       })
-      if (!res.ok) throw new Error(`Telegram 上传失败：${res.status}`)
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => undefined)
+        throw new Error(`Telegram 上传失败：${res.status}`)
+      }
 
       const data = (await res.json()) as { ok?: boolean; result?: { document?: { file_id?: string } } }
       const fileId = data.result?.document?.file_id
