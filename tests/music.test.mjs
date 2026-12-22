@@ -412,11 +412,17 @@ test('继续收听按音源和章节定位并保留精确秒数', () => {
   assert.equal(findAudiobookChapter(rows, 'kws', ''), -1)
 })
 
-test('听书详情接入分页跳转、显式秒数续播与离页保存', () => {
+test('听书详情接入内联分页跳转、显式秒数续播与离页保存', () => {
   const nav = readFileSync(new URL('../web/src/components/PageNav.vue', import.meta.url), 'utf8')
   assert.match(nav, /jumpable\?: boolean/)
   assert.match(nav, /parsePageJump/)
   assert.doesNotMatch(nav, /\bpattern=/)
+  assert.doesNotMatch(nav, /跳至/)
+  assert.match(nav, /class="pg-page"/)
+  assert.match(nav, /class="pg-inline"/)
+  assert.match(nav, /finishJump\('enter'\)/)
+  assert.match(nav, /finishJump\('blur'\)/)
+  assert.match(nav, /@keydown\.esc\.prevent\.stop="cancelJump"/)
   const view = readFileSync(new URL('../web/src/views/MusicView.vue', import.meta.url), 'utf8')
   assert.match(view, /:jumpable="isBook"/)
   assert.match(view, /继续收听/)
