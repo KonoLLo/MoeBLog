@@ -180,12 +180,12 @@ function createHarness({ workerWorks = true } = {}) {
     clearTimeout,
     queueMicrotask,
     structuredClone,
-    URL: {
-      createObjectURL(blob) {
+    URL: class FixtureURL extends URL {
+      static createObjectURL(blob) {
         const url = `blob:test/${++blobSeq}`
         blobs.set(url, blob.parts.join(''))
         return url
-      },
+      }
     },
     Blob: class FakeBlob {
       constructor(parts) {
@@ -567,6 +567,7 @@ test('内部参数地址从搜索到详情、目录、选中音频全链路（�
       if(path==='/api/read/sign'){const body=JSON.parse(init.body);assert.equal(body.sourceKey,'fixture-source-id');assert.equal(body.referer,'https://catalog.example.org/');return response({key:'fixture',ttl:600})}
       const url=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'))
       assert.equal(url.origin,'https://catalog.example.org');requests.push(url.pathname)
+      if(init.method==='POST'){assert.equal(url.searchParams.get('items'),'a,b');assert.equal(init.body,'query=公开')}
       const payload={'/search':{data:[{book_id:'book',title:'合成听书',author:'测试'}]},
       '/detail/book':{data:{book_id:'book',title:'合成听书'}},
       '/toc/book':{data:[{id:'episode',title:'第一集',vip:false},{id:'locked',title:'第二集',vip:true}]},
@@ -595,6 +596,12 @@ test('内部参数地址从搜索到详情、目录、选中音频全链路（�
   const result=await book.chapterMediaResource(source,chapters[0])
   assert.equal(result.url,'https://audio.example.org/public/episode.mp3')
   assert.deepEqual(requests,['/search','/detail/book','/toc/book','/chapter/episode'])
+  const postSearch={...source,searchUrl:'https://catalog.example.org/search?q={{key}}&items=a,b,{"method":"POST","body":"query=公开"}',
+    ruleSearch:{bookList:'$.data',name:'$.title',author:'$.author',bookUrl:'$.book_id'}}
+  assert.equal((await book.search(postSearch,'公开')).length,1)
+  assert.equal(requests.at(-1),'/search')
+  await assert.rejects(book.search({...postSearch,searchUrl:'https://catalog.example.org/search,{"method":"PATCH"}'},'x'),/仅允许 GET 和 POST/)
+
 })
 
 test('宿主重放状态仅在成功收敛后提交，且拒绝第二个不同 POST',async()=>{
@@ -680,4 +687,44 @@ test('缓存总量上限与 iframe 回退模式兼容',async()=>{
   assert.equal(entries.length,7)
   assert.ok(entries.reduce((sum,[key,entry])=>sum+key.length+entry.encoded.length,0)<=65536)
   assert.equal(await run('String(cache.get("big0").length)'),'8190')
+})
+
+test('Legado get/post/connect 返回兼容响应对象，ajax 仍为文本，只暴露公开响应头',async()=>{
+  const {host}=realHost(createHarness())
+  const requests=[]
+  const net=async req=>{
+    requests.push(req)
+    return {status:429,body:'{"name":"fixture"}',headers:{'Content-Type':'application/json; charset="utf-8"','Retry-After':'45','Set-Cookie':'fixture-private','Authorization':'fixture-private','Location':'https://example.org/?token=fixture-private'}}
+  }
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{net})
+  const output=await run('var r=java.get("https://example.org/a",{"Accept":"application/json"});var a=java.ajax("https://example.org/a",{"Accept":"application/json"});JSON.stringify([r.body(),r.code(),r.statusCode(),r.message(),r.header("Content-Type"),r.headers().get("Retry-After"),r.headers().get("set-cookie"),r.header("authorization"),r.header("location"),JSON.parse(r).name,typeof a])')
+  assert.deepEqual(JSON.parse(output),['{"name":"fixture"}',429,429,'HTTP 429','application/json; charset=utf-8','45',null,null,null,'fixture','string'])
+  assert.equal(requests.length,1)
+  const connected=await run('var r=java.connect("https://example.org/b?list=a,b",{"Accept":"application/json"});JSON.stringify([r.body(),r.code(),r.execute().statusCode(),r.headers().get("content-type")])')
+  assert.deepEqual(JSON.parse(connected),['{"name":"fixture"}',429,429,'application/json; charset=utf-8'])
+  assert.equal(requests[1].url,'https://example.org/b?list=a,b')
+  const posted=await run('var r=java.post("https://example.org/c","x=y",{});JSON.stringify([r.statusCode(),String(r)])')
+  assert.deepEqual(JSON.parse(posted),[429,'{"name":"fixture"}'])
+  assert.equal(requests[2].method,'POST');assert.equal(requests[2].body,'x=y')
+})
+
+test('Legado URL 解析保持逗号、嵌套选项及内部数据地址；拒绝非 GET/POST',async()=>{
+  const {host}=realHost(createHarness({workerWorks:false}))
+  const requests=[]
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{net:async req=>{requests.push(req);return {status:200,body:'ok'}}})
+  const url=await run('var u=java.toURL("../page?q=%E4%B8%AD+word&q=last&k=a%2Cb","https://example.org:8443/dir/sub/");JSON.stringify([u.host,u.origin,u.pathname,u.searchParams.get("q"),u.searchParams.get("k")])')
+  assert.deepEqual(JSON.parse(url),['example.org','https://example.org:8443','/dir/page','last','a,b'])
+  assert.equal(requests.length,0)
+  await assert.rejects(run('java.toURL("file:///etc/passwd")'),/宿主功能暂不支持/)
+  const optionUrl='https://example.org/path,a,b,'+JSON.stringify({method:'POST',body:'x,y',headers:{Accept:'text/plain'}})
+  assert.equal(await run('java.ajax('+JSON.stringify(optionUrl)+')'),'ok')
+  assert.equal(requests[0].url,'https://example.org/path,a,b')
+  assert.equal(requests[0].body,'x,y')
+  assert.equal(requests[0].headers.accept,'text/plain')
+  const carrier='data:;base64,e30=,{"type":"detail"}'
+  await run('java.ajax('+JSON.stringify(carrier)+')')
+  assert.equal(requests[1].url,carrier)
+  await assert.rejects(run('java.ajax("https://example.org/a",{method:"DELETE"})'),/仅允许 GET 和 POST/)
+  await assert.rejects(run('java.connect("https://example.org/a").method("PUT").execute()'),/仅允许 GET 和 POST/)
+  assert.equal(requests.length,2)
 })

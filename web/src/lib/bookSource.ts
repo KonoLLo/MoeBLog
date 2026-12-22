@@ -240,21 +240,22 @@ async function resolveHeaders(src: BookSource, signal?: AbortSignal): Promise<Re
 function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
   const blank: ReqOptions = { method: 'GET', headers: {} }
   if(tpl.startsWith('data:'))return {url:tpl,opts:blank}
-  const i = tpl.indexOf(',')
-  if (i < 0) return { url: tpl, opts: blank }
-  const rest = tpl.slice(i + 1).trim()
-  if (!rest.startsWith('{')) return { url: tpl, opts: blank }
-
-  let o: any = null
-  try {
-    o = JSON.parse(rest)
-  } catch {
-    try {
-      o = JSON.parse(rest.replace(/'/g, '"'))
-    } catch {
-      return { url: tpl, opts: blank }
+  // URL query values and paths may contain commas. Only a trailing,
+  // parseable object is an option suffix; typed data carriers stay intact.
+  let i=-1,o:any=null,attempts=0
+  for(const match of tpl.matchAll(/,\s*\{/g)){
+    if(++attempts>16)break
+    const candidate=match.index!
+    const rest=tpl.slice(candidate+1).trim()
+    if(rest.length>16384)continue
+    try{o=JSON.parse(rest)}catch{
+      try{o=JSON.parse(rest.replace(/'/g,'"'))}catch{continue}
     }
+    if(o&&typeof o==='object'&&!Array.isArray(o)){i=candidate;break}
   }
+  if(i<0)return {url:tpl,opts:blank}
+  const method=String(o.method??'GET').toUpperCase()
+  if(method!=='GET'&&method!=='POST')throw Error('书源请求方法暂不支持，仅允许 GET 和 POST')
 
   const headerSource = typeof o?.headers === 'string' ? parseHeaderJson(o.headers) : o?.headers ?? {}
   const headers: Record<string, string> = {}
@@ -262,7 +263,7 @@ function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
   return {
     url: tpl.slice(0, i),
     opts: {
-      method: String(o?.method ?? 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
+      method,
       body: o?.body != null ? String(o.body) : undefined,
       headers,
     },
@@ -279,7 +280,7 @@ async function requestRaw(
   sourceKey?: string,
   signal?: AbortSignal,
   fresh = false,
-): Promise<{ status: number; text: string; polluted: boolean }> {
+): Promise<{ status: number; text: string; polluted: boolean; responseHeaders?: Record<string,string> }> {
   throwIfAborted(signal)
   if(rawUrl.startsWith('data:')){
     const text=decodeLegadoDataAddress(rawUrl)
@@ -310,7 +311,7 @@ async function requestRaw(
     if (Object.keys(headers).length) init.headers = headers
     const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
     const text = await decodeBody(r)
-    return { status: r.status, text, polluted: r.headers.get('x-moe-polluted') === '1' }
+    return { status: r.status, text, polluted: r.headers.get('x-moe-polluted') === '1',responseHeaders:{'content-type':r.headers.get('content-type')??'','retry-after':r.headers.get('retry-after')??''} }
   }
 
   if (dedupeKey) {
@@ -419,7 +420,7 @@ async function bridgeNet(
       url,
       ctx.src.bookSourceUrl,
       {
-        method: req.method === 'POST' ? 'POST' : 'GET',
+        method: req.method,
         body: req.method === 'POST' ? req.body : undefined,
         headers,
       },
@@ -428,7 +429,7 @@ async function bridgeNet(
       runSignal,
       !!ctx.fresh,
     )
-    return { status: res.status, body: res.text }
+    return { status: res.status, body: res.text, headers:res.responseHeaders }
   } catch (e) {
     if (isAbortError(e) || runSignal?.aborted) throw abortError()
     return { status: 0, body: '' }

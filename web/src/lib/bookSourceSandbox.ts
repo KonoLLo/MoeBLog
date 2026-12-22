@@ -15,7 +15,7 @@ const MAX_NET_REQUESTS = 32
 
 export interface SandboxNetRequest {
   url: string
-  method: string
+  method: "GET" | "POST"
   body: string
   headers: Record<string, string>
 }
@@ -23,6 +23,22 @@ export interface SandboxNetRequest {
 export interface SandboxNetResponse {
   status: number
   body: string
+  headers?: Record<string,string>
+}
+
+// Only public response metadata. Never send Set-Cookie, Location, authorization
+// or arbitrary upstream headers into the rule sandbox.
+function boundedNetResponse(raw: SandboxNetResponse): SandboxNetResponse {
+  const headers:Record<string,string>={}
+  for(const [key,value] of Object.entries(raw.headers??{})){
+    const name=key.toLowerCase()
+    if(typeof value!=='string'||value.length>256||/[\x00-\x1f\x7f]/.test(value))continue
+    if(name==='content-type'){
+      const mime=value.match(/^([a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)(?:\s*;\s*charset\s*=\s*(?:"([a-z0-9._-]+)"|([a-z0-9._-]+)))?\s*$/i)
+      if(mime){const charset=mime[2]||mime[3];headers[name]=mime[1]+(charset?'; charset='+charset:'')}
+    }else if(name==='retry-after'&&(/^[0-9]{1,10}$/.test(value)||/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)))headers[name]=value
+  }
+  return {status:Number.isInteger(raw.status)&&raw.status>=100&&raw.status<=599?raw.status:0,body:typeof raw.body==='string'?raw.body:'',headers}
 }
 
 export interface SandboxBookMetadata { name?: string; author?: string; abstract?: string }
@@ -222,9 +238,11 @@ function parseMissing(raw: unknown): SandboxNetRequest[] {
         headers[String(k)] = String(v ?? '')
       }
     }
+    const method=String(o.method??'GET').toUpperCase()
+    if(method!=='GET'&&method!=='POST')throw new Error('书源请求方法暂不支持，仅允许 GET 和 POST')
     out.push({
       url: o.url,
-      method: String(o.method ?? 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
+      method,
       body: typeof o.body === 'string' ? o.body : '',
       headers,
     })
@@ -270,9 +288,11 @@ function onWindowMessage(event: MessageEvent): void {
   pending.delete(id)
   window.clearTimeout(p.timer)
   if (data.ok === true) {
+    let missing:SandboxNetRequest[]
+    try{missing=parseMissing(data.missing)}catch(e){p.reject(e instanceof Error?e:new Error('书源请求格式无效'));return}
     p.resolve({
       value: typeof data.value === 'string' ? data.value : String(data.value ?? ''),
-      missing: parseMissing(data.missing),
+      missing,
       variable: typeof data.variable === 'string' ? data.variable : undefined,
       loginHeader: typeof data.loginHeader === 'string' ? data.loginHeader : undefined,
       sourceValues: data.sourceValues === undefined ? undefined : boundedValues(data.sourceValues),
@@ -448,7 +468,7 @@ export async function evalBookSourceJs(
         postKey=key
       }
       fetched++
-      netCache[key]=await options.net(req,signal)
+      netCache[key]=boundedNetResponse(await options.net(req,signal))
     }
   }
   throw new Error('书源规则网络重放未收敛')

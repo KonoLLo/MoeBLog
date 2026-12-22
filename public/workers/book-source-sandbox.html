@@ -682,24 +682,83 @@
       return out
     }
 
-    function netRequest(method, url, body, headers) {
-      var req = {
-        url: toStr(url),
-        method: String(method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
-        body: body == null ? '' : toStr(body),
-        headers: normalizeHeaders(headers),
+    function requestMethod(raw) {
+      var method=String(raw==null?'GET':raw).toUpperCase()
+      if(method!=='GET'&&method!=='POST')throw Error('书源请求方法暂不支持，仅允许 GET 和 POST')
+      return method
+    }
+
+    function requestResult(method,url,body,headers) {
+      var req={
+        url:toStr(url),method:requestMethod(method),
+        body:body==null?'':toStr(body),headers:normalizeHeaders(headers)
       }
-      if (!req.url) return ''
-      var key = netKey(req)
-      if (Object.prototype.hasOwnProperty.call(activeNet, key)) {
-        var cached = activeNet[key]
-        return cached && typeof cached.body === 'string' ? cached.body : ''
+      if(!req.url)return {status:0,body:'',headers:{}}
+      var key=netKey(req)
+      if(Object.prototype.hasOwnProperty.call(activeNet,key)){
+        return activeNet[key]||{status:0,body:'',headers:{}}
       }
-      if (!activeSeen[key]) {
-        activeSeen[key] = true
+      if(!activeSeen[key]){
+        activeSeen[key]=true
         activeMissing.push(req)
       }
-      return ''
+      return null
+    }
+
+    function netRequest(method,url,body,headers) {
+      var response=requestResult(method,url,body,headers)
+      return response&&typeof response.body==='string'?response.body:''
+    }
+
+    // Legacy java.ajax still returns a primitive string. The response-style
+    // helpers return a string-coercible object without exposing raw HTTP data.
+    function responseObject(method,url,body,headers) {
+      var res=requestResult(method,url,body,headers)
+      // Synchronize the response-style APIs by replaying only after the
+      // missing request completes, instead of branching on a fake response.
+      if(!res)throw Error('等待书源响应')
+      var text=typeof res.body==='string'?res.body:''
+      var code=Number.isInteger(res.status)?res.status:0
+      var responseHeaders=Object.create(null)
+      if(res.headers&&typeof res.headers==='object'){
+        ['content-type','retry-after'].forEach(function(name){
+          if(typeof res.headers[name]==='string')responseHeaders[name]=res.headers[name]
+        })
+      }
+      var message=code?'HTTP '+code:''
+      var value=new String(text)
+      Object.defineProperties(value,{
+        body:{value:function(){return text}},
+        code:{value:function(){return code}},
+        statusCode:{value:function(){return code}},
+        message:{value:function(){return message}},
+        statusMessage:{value:function(){return message}},
+        header:{value:function(name){return responseHeaders[String(name).toLowerCase()]||null}},
+        headers:{value:function(){
+          var map=new HashMap(responseHeaders)
+          map.get=function(name){return HashMap.prototype.get.call(map,String(name).toLowerCase())}
+          map.containsKey=function(name){return HashMap.prototype.containsKey.call(map,String(name).toLowerCase())}
+          return map
+        }}
+      })
+      return value
+    }
+
+    // Pure URL parsing; used for composing rules, never performs a request.
+    function parseJsURL(raw,base){
+      var address=toStr(raw),parent=toStr(base)
+      if(!address||address.length>16384||parent.length>16384)throw Error('书源地址格式无效')
+      var parsed=parent?new URL(address,parent):new URL(address)
+      if(!/^https?:$/.test(parsed.protocol)||parsed.username||parsed.password)throw Error('书源地址类型不受支持')
+      var query=null
+      if(parsed.search){
+        query=new HashMap()
+        parsed.search.slice(1).split('&').forEach(function(part){
+          var i=part.indexOf('=')
+          if(i>=0)query.put(part.slice(0,i),decodeURIComponent(part.slice(i+1).replace(/\+/g,' ')))
+        })
+      }
+      return {host:parsed.hostname,origin:parsed.origin,pathname:parsed.pathname,searchParams:query}
     }
 
     function parseOptions(raw) {
@@ -720,7 +779,7 @@
         Object.prototype.hasOwnProperty.call(o, 'method') ||
         Object.prototype.hasOwnProperty.call(o, 'body')
       if (looksLikeOptions) {
-        if (o.method != null) out.method = String(o.method).toUpperCase() === 'POST' ? 'POST' : 'GET'
+        if (o.method != null) out.method = requestMethod(o.method)
         if (o.body != null) out.body = toStr(o.body)
         if (o.headers != null) out.headers = normalizeHeaders(o.headers)
       } else {
@@ -732,15 +791,19 @@
     function parseAjaxArgs(urlArg, optArg) {
       var url = toStr(urlArg)
       var opts = parseOptions(optArg)
-      var comma = url.indexOf(',')
-      if (comma > 0) {
-        var rest = url.slice(comma + 1).trim()
-        if (rest.charAt(0) === '{') {
-          var parsed = parseOptions(rest)
-          if (parsed) {
-            opts = parsed
-            url = url.slice(0, comma).trim()
+      if(!url.startsWith('data:')){
+        var suffix=/,\s*\{/g,match,attempts=0
+        while((match=suffix.exec(url))&&++attempts<=16){
+          var rest=url.slice(match.index+1).trim()
+          if(rest.length>16384)continue
+          var obj
+          try{obj=JSON.parse(rest)}catch(_){
+            try{obj=JSON.parse(rest.replace(/'/g,'"'))}catch(_){continue}
           }
+          if(!obj||typeof obj!=='object'||Array.isArray(obj))continue
+          opts=parseOptions(obj)
+          url=url.slice(0,match.index).trim()
+          break
         }
       }
       return { url: url, method: opts.method, body: opts.body, headers: opts.headers }
@@ -763,19 +826,21 @@
           if (headers === undefined && Object.prototype.hasOwnProperty.call(stored, String(url))) {
             return stored[String(url)]
           }
-          return netRequest('GET', url, '', headers)
+          return responseObject('GET', url, '', headers)
         },
         post: function (url, body, headers) {
-          return netRequest('POST', url, body, headers)
+          return responseObject('POST', url, body, headers)
         },
-        connect: function (url) {
-          var reqUrl = toStr(url)
-          var method = 'GET'
-          var headers = {}
-          var body = ''
+        connect: function (url, initialHeaders) {
+          var args=parseAjaxArgs(url,initialHeaders)
+          var reqUrl=args.url
+          var method=args.method
+          var headers=args.headers
+          var body=args.body
+          function execute(){return responseObject(method,reqUrl,method==='POST'?body:'',headers)}
           var b = {
             method: function (m) {
-              method = String(m).toUpperCase() === 'POST' ? 'POST' : 'GET'
+              method = requestMethod(m)
               return b
             },
             header: function (k, v) {
@@ -793,20 +858,23 @@
             timeout: function () { return b },
             followRedirects: function () { return b },
             get: function () {
-              return netRequest('GET', reqUrl, '', headers)
+              return responseObject('GET', reqUrl, '', headers)
             },
             post: function () {
-              return netRequest('POST', reqUrl, body, headers)
+              return responseObject('POST', reqUrl, body, headers)
             },
-            execute: function () {
-              return netRequest(method, reqUrl, method === 'POST' ? body : '', headers)
-            },
-            body: function () {
-              return netRequest(method, reqUrl, method === 'POST' ? body : '', headers)
-            },
+            execute:execute,
+            body:function(){return execute().body()},
+            code:function(){return execute().code()},
+            statusCode:function(){return execute().statusCode()},
+            message:function(){return execute().message()},
+            headerValue:function(name){return execute().header(name)},
+            headers:function(){return execute().headers()},
+            toString:function(){return execute().body()},
           }
           return b
         },
+        toURL:parseJsURL,
         log: function () {},
         toast: function () {},
         refreshContent: function () {},
@@ -1021,7 +1089,8 @@
         if(activeMissing.length)return ''
         if(err&&err.name==='SyntaxError'&&/return/i.test(String(err.message||''))) {
           try{v=make(code)}catch(next){if(activeMissing.length)return '';throw Error('书源规则 JS 执行失败或宿主功能暂不支持')}
-        } else throw Error('书源规则 JS 执行失败或宿主功能暂不支持')
+        } else if(err&&err.message==='书源请求方法暂不支持，仅允许 GET 和 POST')throw Error(err.message)
+        else throw Error('书源规则 JS 执行失败或宿主功能暂不支持')
       }
       try {
         if(v==null)return ''

@@ -16,6 +16,15 @@
 - 限制敏感类键和原型键；该约束不是对任意敏感值的识别机制。此缓存不接收管理员的会员凭据，不模拟 Cookie jar、设备身份或会员登录，不存入本站 D1/KV、localStorage 等持久存储。
 - 合成测试覆盖跨详情/目录规则的缓存、过期/容量、源隔离、失败重放、并发更新、Worker 和 iframe 回退。
 
+
+## 网络响应及 URL 规则
+
+- 继续使用相同签名代理、同一请求预算与重放限制。现有 java.ajax 保持原始字符串；java.get（网络请求）、java.post 与 java.connect 的响应提供 body()、code()/statusCode()、message()、header()/headers() 等有界兼容接口，仍支持字符串转换/JSON.parse。没有伪造原生 Response：message 为状态码提示，非上游原文。
+- 响应头仅提供代理返回的可验证 Content-Type 和 Retry-After，过滤任意其他响应头，包括 Set-Cookie、Authorization 和 Location。未增加 Cookie 罐、原生 raw()、真实会话或额外网络权限。
+- java.toURL 实现纯解析，包括 host、origin、pathname 和查询参数 Map，拒绝非 HTTP(S) 或含凭据 URL，不发出任何请求。
+- URL 附带参数只从可解析的尾部对象读取，保留路径/查询中的逗号与完整的 typed data 地址。GET/POST 以外的方法显式拒绝，不再误发 GET；原生 HEAD、PUT/PATCH/DELETE、任意 WebView 及身份 API 仍未接入。
+- 已用合成请求测试 429 状态、公开响应头、无凭据回传、文本向后兼容、GET/POST、带逗号及嵌套选项、内部数据和拒绝非支持方法。Worker/iframe 回退均覆盖。
+
 ## 仍不支持的原生宿主能力
 
 | 能力 | 当前边界 |
