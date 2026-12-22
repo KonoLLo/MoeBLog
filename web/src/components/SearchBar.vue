@@ -33,6 +33,9 @@ function onSubmit() {
         class="inp searchbar__input"
         :value="modelValue"
         :placeholder="placeholder"
+        :aria-label="placeholder"
+        type="search"
+        enterkeyhint="search"
         maxlength="40"
         @input="onInput"
       />
@@ -80,6 +83,6 @@ function onSubmit() {
   .searchbar > button { grid-column: 2; grid-row: 1; min-height: 44px; padding-inline: 14px; }
   .searchbar > button :deep(svg:not(.animate-spin)) { display: none; }
   .searchbar :deep(.inline-block) { grid-column: 1 / -1; min-width: 0; }
-  .searchbar :deep(.sel-btn) { width: 100%; min-height: 42px; }
+  .searchbar :deep(.sel-btn) { width: 100%; min-height: var(--touch-target); }
 }
 </style>

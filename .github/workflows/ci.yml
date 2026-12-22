@@ -28,3 +28,5 @@ jobs:
       - name: Isolated Legado real-browser acceptance
         run: node tests/legado-browser.integration.mjs
       - run: npm run build
+      - name: Isolated HIG browser visual acceptance
+        run: node tests/hig-browser.integration.mjs

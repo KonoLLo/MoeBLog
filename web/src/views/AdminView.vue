@@ -364,7 +364,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 38px;
+  min-height: 44px;
   padding: 6px 10px;
   border-radius: var(--r-s);
   color: var(--color-text-muted);
@@ -387,8 +387,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .ico {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   flex: none;
   border-radius: var(--r-s);
   color: var(--color-text-muted);
@@ -414,21 +414,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   align-items: center;
   gap: 12px;
   min-height: 56px;
-  padding: 10px clamp(16px, 2.4vw, 28px);
+  padding: max(8px, env(safe-area-inset-top, 0px)) clamp(16px, 2.4vw, 28px) 8px;
   border-bottom: 1px solid var(--color-border);
-  background: color-mix(in oklch, var(--color-surface) 90%, transparent);
-  backdrop-filter: blur(12px);
+  background: var(--color-surface);
 }
 .adm-title {
-  font-size: 16.5px;
-  font-weight: 800;
+  font-size: var(--type-headline);
+  font-weight: 650;
 }
 
 .adm-burger {
   display: none;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: var(--touch-target);
+  height: var(--touch-target);
   flex: none;
   margin-left: -6px;
   border-radius: var(--r-s);

@@ -19,30 +19,15 @@
     margin: 0;
     min-height: 100dvh;
     font-family: var(--font-ui);
-    font-size: 15px;
-    line-height: 1.65;
+    font-size: var(--type-body);
+    line-height: 1.55;
     color: var(--color-text);
-    /* 背景只留一层极淡的光影，颜色取页面底色 */
-    background:
-      radial-gradient(1100px 560px at 10% -10%, color-mix(in oklch, var(--primary) 7%, transparent), transparent 64%),
-      radial-gradient(900px 500px at 92% -6%, color-mix(in oklch, var(--accent) 6%, transparent), transparent 62%),
-      var(--color-page);
-    background-attachment: fixed;
+    background: var(--color-page);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
 
-  /* 极低对比度点阵：只在页面底色上做质感，不参与信息表达 */
-  body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    background-image: radial-gradient(circle, color-mix(in oklch, var(--primary) 7%, transparent) 1.2px, transparent 1.3px);
-    background-size: 28px 28px;
-  }
-
+  /* Wallpaper remains an explicit appearance option; no full-page fixed texture. */
   h1,
   h2,
   h3 {
@@ -58,6 +43,10 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
     border-radius: 4px;
+  }
+
+  :where(button, a, input, select, textarea):focus-visible {
+    outline-offset: 3px;
   }
 
   /* ---- 原生滚动条全站隐藏，改用悬浮条（lib/overlayScroll.ts）----
@@ -117,6 +106,7 @@
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
