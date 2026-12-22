@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import {defineAsyncComponent,onMounted,ref} from 'vue'
+import {onMounted,ref} from 'vue'
 import {api,post} from '@/lib/api'
-const ReaderDemo=defineAsyncComponent(()=>import('@/lib/readerPrivateDemo').then(m=>m.ReaderPrivateDemo))
+import {ReaderPrivateDemo as ReaderDemo} from '@/lib/readerPrivateDemo'
 const enabled=ref(false),loaded=ref(false),busy=ref(false),reading=ref(false),message=ref('')
 async function load(){
   try{enabled.value=(await api<{enabled:boolean}>('/api/reader-private/settings')).enabled;loaded.value=true;message.value=''}

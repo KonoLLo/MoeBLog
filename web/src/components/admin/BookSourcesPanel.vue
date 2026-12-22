@@ -2,13 +2,14 @@
 import DefaultSource from "./DefaultSource.vue"
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 import SourceModal from './SourceModal.vue'
+import AdminReaderDemo from './AdminReaderDemo.vue'
 import type { LoginPreview } from '../../../../src/lib/readerLoginPreview'
 
 type FilterKey = 'all' | 'enabled' | 'disabled'
@@ -42,7 +43,6 @@ const emit = defineEmits<{ unauthorized: [] }>()
 
 const BAPI = '/api/read/admin'
 const showPersonalReader=ref(false)
-const AdminReaderDemo=defineAsyncComponent(()=>import('./AdminReaderDemo.vue'))
 
 const sources = ref<BookSourceRow[]>([])
 const loading = ref(true)

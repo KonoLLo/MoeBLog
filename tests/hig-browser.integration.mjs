@@ -30,6 +30,15 @@ for (const [route, files] of Object.entries(routeStyles)) {
 const adminStyles = await builtStyles(routeStyles['/admin'])
 assert.ok(adminStyles.includes('.adm-src') && adminStyles.includes(marker), 'admin source styles missing from lazy route')
 console.log('PASS source admin CSS route-hint isolation')
+const readerMarker='本站原创授权阅读示例'
+const entryJs=builtHtml.match(/<script\b[^>]*\bsrc=["'](\/assets\/[^"']+\.js)["']/)?.[1]?.slice(1)
+assert.ok(entryJs,'built public entry script missing')
+async function hasReader(files){for(const file of files.filter(f=>f.endsWith('.js')))if((await readFile(resolve(dist,file),'utf8')).includes(readerMarker))return true;return false}
+assert.equal(await hasReader([entryJs]),false,'private reader leaked into the public entry')
+for(const [route,files] of Object.entries(routeStyles))if(route!=='/admin')assert.equal(await hasReader(files),false,'private reader leaked into '+route)
+assert.equal(await hasReader(routeStyles['/admin']),true,'private reader absent from admin route')
+console.log('PASS private reader JavaScript isolated to existing admin route')
+
 const post = {slug:'fixture',title:'视觉验收文章',excerpt:'This is synthetic sample content.',category:'测试',tags:['验收'],pinned:false,views:0,comments:0,cover:null,createdAt:1700000000,content:'# 合成正文\n\n用于布局测试的独立文章。',aiSummary:null}
 const sources = [{id:1,name:'本地视觉书源',source_url:'https://fixture.invalid',is_special:0,rule_json:JSON.stringify({
   bookSourceName:'本地视觉书源',bookSourceUrl:'https://fixture.invalid',searchUrl:'/search?q={{key}}',
@@ -395,19 +404,19 @@ try{
           assert.equal(await js('return document.documentElement.dataset.theme'),theme)
           await layout('admin '+name)
           if(name==='小说源'&&mode==='desktop'&&theme==='light'){
-            await click('#personal-reader-toggle','打开个人阅读控制')
+            await click('#personal-reader-toggle','个人阅读授权示例')
             await wait(visible('#enable-reader-demo'),'default-off reader demo')
             assert.equal(await js('return !document.querySelector(".reader-private-demo")'),true)
-            await click('#enable-reader-demo','明确启用自有演示')
+            await click('#enable-reader-demo','开启本站原创授权示例')
             await wait(visible('#enter-reader-demo'),'reader demo enabled')
-            await click('#enter-reader-demo','进入原创阅读')
+            await click('#enter-reader-demo','进入个人阅读')
             await wait(textIs('.reader-private-demo','本站原创授权阅读示例'),'actual Vue reader entry')
             assert.equal(await js(textIs('.reader-private-demo','不是外部书源')),true)
             await click('#disable-reader-demo','关闭并撤销个人阅读会话')
             await wait(visible('#enable-reader-demo'),'reader demo disabled again')
             assert.equal(await js('return !document.querySelector(".reader-private-demo")'),true)
             assert.deepEqual(readerDemoChanges,[true,false])
-            await click('#personal-reader-toggle','收起个人阅读控制')
+            await click('#personal-reader-toggle','个人阅读授权示例')
             console.log('PASS explicit admin reader feature defaults off, opens own-content reader, closes and revokes through isolated mock settings')
 
             for(const [index,label] of ['原站网页登录','原生登录待适配','需 HTTPS 登录'].entries()){
