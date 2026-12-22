@@ -23,4 +23,13 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+      - name: Isolated Worker security acceptance
+        run: node --test tests/security-acceptance.integration.mjs
+      - name: Venera Chromium regression (local fixture)
+        run: |
+          export MOEBLOG_CHROMIUM="$(command -v google-chrome || command -v chromium)"
+          test -n "$MOEBLOG_CHROMIUM"
+          "$MOEBLOG_CHROMIUM" --version
+          node --test tests/security-venera-browser.integration.mjs
       - run: npm run build
+
