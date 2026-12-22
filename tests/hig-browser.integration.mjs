@@ -17,6 +17,22 @@ const sources = [{id:1,name:'本地视觉书源',source_url:'https://fixture.inv
   ruleContent:{content:'$.content'}
 })}]
 const config = {site_name:'视觉验收',site_slogan:'合成数据',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'1'}
+const video={siteId:1,siteName:'本地视频源',vodId:'fixture',name:'视觉验收视频',pic:null,remarks:'两集',year:'2026',category:'合成短片'}
+const comicTitle='视觉验收漫画'
+const comicScript=()=>`class VisualFixture extends ComicSource {
+  name='本地漫画源'; key='visualfixture'; version='1'; url='https://fixture.invalid';
+  async search(){return {comics:[{id:'visual',title:'视觉验收漫画',subTitle:'合成作品'}],maxPage:1}}
+  async loadComicDetails(){return {id:'visual',title:'视觉验收漫画',subTitle:'合成作者',description:'合成的漫画详情。'}}
+  async loadEpisodes(){return {episodes:[{id:'one',title:'第一话 本地测试'}]}}
+  async loadImages(){return {images:[${JSON.stringify(root+'/fixture-comic.svg')}]}}
+}`
+function wav(){
+  const n=8000*12, b=Buffer.alloc(44+n*2)
+  b.write('RIFF',0); b.writeUInt32LE(b.length-8,4); b.write('WAVEfmt ',8)
+  b.writeUInt32LE(16,16); b.writeUInt16LE(1,20); b.writeUInt16LE(1,22); b.writeUInt32LE(8000,24)
+  b.writeUInt32LE(16000,28); b.writeUInt16LE(2,32); b.writeUInt16LE(16,34)
+  b.write('data',36); b.writeUInt32LE(n*2,40); return b
+}
 let admin = false
 const api = p => {
   if (p === '/api/site-config') return config
@@ -30,6 +46,12 @@ const api = p => {
   if (p === '/api/monitor/nodes') return {nodes:[]}
   if (p === '/api/drive/list') return {files:[],total:0,provider:'fixture'}
   if (p === '/api/extra/albums') return {more:false,images:[],folders:[]}
+  if (p === '/api/video/sites') return {sites:[{id:1,name:'本地视频源',is_special:0}]}
+  if (p === '/api/video/source-levels' || p === '/api/comic/source-levels') return {sources:[{id:1,is_special:0}]}
+  if (p === '/api/video/search') return {items:[video]}
+  if (p === '/api/video/detail') return {detail:{...video,content:'视觉验收使用的合成简介。',sources:[{name:'本地合成线路',episodes:[{name:'第一集',url:root+'/fixture.wav'},{name:'第二集',url:root+'/fixture.wav'}]}],proxy:''}}
+  if (p === '/api/comic/sources') return {sources:[{id:1,source_key:'visualfixture',name:'本地漫画源',script:comicScript(),is_special:0}]}
+  if (p === '/api/video/admin/rules') return {rules:[]}
   if (p === '/api/read/sources') return {sources}
   if (p === '/api/read/source-levels') return {sources:[{id:1,is_special:0}]}
   if (p === '/api/read/sign') return {key:'synthetic',ttl:3600}
@@ -48,7 +70,9 @@ const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg'
 const server=createServer(async(req,res)=>{
   try{
     const u=new URL(req.url,'http://127.0.0.1')
-    res.setHeader('Content-Security-Policy', "default-src 'self' data: blob:; connect-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")
+    res.setHeader('Content-Security-Policy', "default-src 'self' data: blob:; connect-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")
+    if(u.pathname==='/fixture.wav'){res.setHeader('Content-Type','audio/wav');res.end(wav());return}
+    if(u.pathname==='/fixture-comic.svg'){res.setHeader('Content-Type','image/svg+xml');res.end('<svg xmlns="http://www.w3.org/2000/svg" width="420" height="600" viewBox="0 0 420 600"><rect width="420" height="600" fill="#f5f2ea"/><rect x="30" y="30" width="360" height="250" rx="20" fill="#bcd7db"/><circle cx="210" cy="150" r="70" fill="#355f75"/><rect x="30" y="305" width="360" height="265" rx="20" fill="#f2cba7"/><path stroke="#8d583f" fill="none" stroke-width="12" d="M80 480L160 390 230 465 300 378 350 460"/></svg>');return}
     if(u.pathname.startsWith('/api/')||u.pathname==='/proxy/fetch'){
       res.setHeader('Content-Type','application/json;charset=utf-8')
       res.end(JSON.stringify(u.pathname==='/proxy/fetch'?proxy(u.searchParams.get('u')):api(u.pathname)))
@@ -106,6 +130,23 @@ const failures=[]
 async function check(label,fn){
   try{await fn();console.log('PASS',label)}catch(e){failures.push(label+': '+e.message);console.error('FAIL',label,e.message)}
 }
+async function capture(label){
+  // Only synthetic page viewport crops, no artifacts or sensitive data.
+  const data=(await cdp('Page.captureScreenshot',{format:'jpeg',quality:20,clip:{x:0,y:0,width:390,height:400,scale:0.8}})).data
+  if(Buffer.from(data,'base64').length<=10000)console.log('HIG_SYNTHETIC_JPEG '+label+' '+data)
+  else console.log('Synthetic screenshot omitted: size cap '+label)
+}
+async function visualSemantics(){
+  await sess('/actions',{actions:[{type:'key',id:'keyboard',actions:[{type:'keyDown',value:'\uE004'},{type:'keyUp',value:'\uE004'}]}]})
+  const result=await js(`const root=document.documentElement,cs=getComputedStyle(root), c=document.createElement('canvas'), ctx=c.getContext('2d',{willReadFrequently:true});c.width=c.height=1;
+  const lum=n=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=cs.getPropertyValue(n).trim();ctx.fillRect(0,0,1,1);const v=[...ctx.getImageData(0,0,1,1).data].slice(0,3).map(x=>x/255).map(x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4);return v[0]*.2126+v[1]*.7152+v[2]*.0722}
+  const contrast=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05)
+  const control=document.activeElement; const focus=getComputedStyle(control)
+  return {body:contrast('--text','--surface'),muted:contrast('--dim','--surface'),primary:contrast('--primary','--surface'),reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,transition:parseFloat(focus.transitionDuration),scroll:getComputedStyle(root).scrollBehavior,focus:focus.outlineStyle,focusWidth:parseFloat(focus.outlineWidth)}`)
+  assert.ok(result.body>=4.5&&result.muted>=4.5&&result.primary>=4.5,JSON.stringify(result))
+  assert.ok(result.reduced&&result.transition<=0.001&&result.scroll==='auto',JSON.stringify(result))
+  assert.ok(result.focus==='solid'&&result.focusWidth>=2,JSON.stringify(result))
+}
 async function layout(label){
   const m=await js('return {inner:innerWidth,width:document.documentElement.scrollWidth,theme:document.documentElement.dataset.theme,nav:[...document.querySelectorAll(".site-nav .ico")].filter(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height).map(e=>({label:e.getAttribute("aria-label"),w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height}))}')
   assert.ok(m.width<=m.inner+2,label+' horizontal overflow '+JSON.stringify(m))
@@ -124,6 +165,7 @@ try{
   console.log('Chrome',result.capabilities.browserVersion)
   // Block cross-origin DNS and network even if default decorative services are configured.
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.origin===${JSON.stringify(root)} && !localStorage.getItem('moehub_prefs'))localStorage.setItem('moehub_prefs',JSON.stringify({wallpaper:'solid',petals:false,decor:false,carousel:false,wave:false,glass:false,dark:false}))`})
+  await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.origin===${JSON.stringify(root)}&&!localStorage.getItem('music.favorites'))localStorage.setItem('music.favorites',JSON.stringify([{name:'本地合成音频',artist:'视觉验收',url:location.origin+'/fixture.wav',pic:'',lrc:'[00:00.00]合成歌词'},{name:'本地合成第二集',artist:'视觉验收',url:location.origin+'/fixture.wav?episode=2',pic:'',lrc:''}]))`})
   await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   for(const [mode,width,height] of [['desktop',1440,900],['phone',390,844]]){
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:mode==='phone'})
@@ -133,6 +175,7 @@ try{
       const actual=await js('return document.documentElement.dataset.theme')
       if(actual!==theme)await click('.site-nav button[aria-label="'+(theme==='dark'?'切到暗色':'切到亮色')+'"]')
       await wait('return document.documentElement.dataset.theme==='+JSON.stringify(theme),'theme '+theme)
+      await check(mode+' '+theme+' focus, contrast and reduced motion',async()=>{await visualSemantics();if(mode==='phone')await capture('home-'+theme)})
       for(const [path,sel] of [['/','.home'],['/blog/','h1'],['/blog/post?slug=fixture','article'],['/video/','.searchbar'],['/comic/','.discovery'],['/read/','.discovery'],['/music/','main input'],['/drive/','h1'],['/gallery/','h1'],['/monitor/','h1'],['/play/','h1'],['/gba/','.emu-heading'],['/links/','h1'],['/about/','.profile'],['/tavern/','.tavern-page'],['/visual-fixture-missing','h1']]){
         await check(mode+' '+theme+' '+path,async()=>{await goto(path,sel);await wait(visible(sel),sel);assert.equal(await js('return document.documentElement.dataset.theme'),theme);await layout(path)})
       }
@@ -168,7 +211,38 @@ try{
       await layout('reader')
       const size=await js('const r=document.querySelector(".rd-back").getBoundingClientRect();return [r.width,r.height]')
       assert.ok(size.every(n=>n>=43.9),'reader back button '+size)
+      await click('.rd-top-btn[aria-label="阅读设置"]');await wait(visible('.b-set-drawer'),'reader settings')
+      await layout('reader settings')
+      if(mode==='phone')await capture('reader-settings')
+      await click('.b-set-drawer button[aria-label="关闭设置"]');await wait('return !document.querySelector(".b-set-drawer")','settings closed')
       await click('.rd-back');await wait(exists('.toc-list button'),'reader back')
+    })
+    await check(mode+' video detail controls',async()=>{
+      await goto('/video/','.searchbar');await fill('.searchbar input','视觉验收视频');await click('.searchbar button[type=submit]')
+      await wait(textIs('.mcard','视觉验收视频'),'video result');await click('.mcard','视觉验收视频')
+      await wait(textIs('.v-title','视觉验收视频'),'video detail');await wait(textIs('.v-work','第一集'),'episode controls')
+      await layout('video detail');if(mode==='phone')await capture('video-detail')
+      await click('.v-topbar button','影院模式');await wait(exists('.v-work.cinema'),'cinema');await layout('cinema')
+      await click('.v-topbar button','退出影院')
+    })
+    await check(mode+' comic original synthetic image reader',async()=>{
+      await goto('/comic/','.discovery');await wait(textIs('.discovery .sel-btn','本地漫画源'),'comic fixture source')
+      await fill('.searchbar input','视觉验收漫画');await click('.searchbar button[type=submit]')
+      await wait(textIs('.mcard','视觉验收漫画'),'comic result');await click('.mcard','视觉验收漫画')
+      await wait(exists('.c-eps button'),'comic chapter list');await click('.c-eps button','第一话')
+      await wait('return [...document.querySelectorAll(".c-reader .c-pages img")].some(i=>i.complete&&i.naturalWidth===420)','synthetic comic panel')
+      await layout('comic reader');if(mode==='phone')await capture('comic-reader')
+    })
+    await check(mode+' music saved track, audio and dock controls',async()=>{
+      await goto('/music/','.music');await click('nav[aria-label="音乐功能"] button','收藏')
+      await wait(textIs('.music .track','本地合成音频'),'music fixture track');await click('.music .track','本地合成音频')
+      await wait(visible('.dock'),'music dock');await click('.dock button[aria-label="展开播放器"]')
+      await wait(visible('dialog[open].sheet'),'music sheet');await layout('music sheet')
+      if(mode==='phone')await capture('music-sheet')
+      await click('dialog.sheet button','队列');await wait(textIs('dialog.sheet','本地合成第二集'),'audio queue')
+      await click('dialog.sheet button','设置');await wait(exists('dialog.sheet select'),'speed selector')
+      await click('dialog.sheet button[aria-label="收起"]');await click('.dock button[aria-label="关闭播放器"]')
+      await click('nav[aria-label="音乐功能"] button','听书');await wait(exists('input[placeholder="搜索有声书、评书…"]'),'audiobook tab');await layout('audiobook catalog')
     })
     await check(mode+' fixture admin login and controls',async()=>{
       admin=false
@@ -177,7 +251,12 @@ try{
       await click('button[type=submit]','登录')
       await wait(exists('.adm-title'),'admin dashboard')
       await layout('admin')
-      if(mode==='phone'){await click('button[aria-label="打开菜单"]');await wait(visible('.adm-drawer'),'admin drawer')}
+      for(const name of ['视频源','漫画源','小说源','音乐源','站点设置','修改密码']){
+        if(mode==='phone'){await click('button[aria-label="打开菜单"]');await wait(visible('.adm-drawer'),'admin drawer')}
+        await click('.adm-nav button[aria-label="'+name+'"]');await wait(textIs('.adm-title',name),'admin '+name)
+        await layout('admin '+name)
+        if(mode==='phone'&&name==='小说源')await capture('admin-book-source')
+      }
     })
   }
   assert.equal(failures.length,0,failures.join('\n'))
