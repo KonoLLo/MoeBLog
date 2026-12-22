@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
+import {readFile} from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -10,8 +11,9 @@ import { setTimeout as pause } from 'node:timers/promises'
 const bundle=await build({entryPoints:['tests/fixtures/provider-account/worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
 const ui=await build({entryPoints:['tests/fixtures/provider-account/form-client.ts'],bundle:true,write:false,format:'iife',platform:'browser',target:'es2022'})
 const password='synthetic-account-poc-password'
-const path='/__fixture/account'
-function fixture(t){
+const path='/api/reader-private/account',page='/__fixture/account'
+const schema=await readFile(new URL('../reader-session/schema.sql',import.meta.url),'utf8')
+async function fixture(t){
   let clock=1000, outbound=0
   const grants=new Map(),events=[]
   const mf=new Miniflare({...convertV4MiniflareOptions({
@@ -47,7 +49,9 @@ function fixture(t){
     outboundService:async()=>{outbound++;assert.fail('fixture must not access an external network')}
   }),telemetry:{enabled:false}})
   t.after(async()=>{try{assert.equal(outbound,0)}finally{await mf.dispose()}})
-  return {mf,events,grants,advance(seconds){clock+=seconds}}
+  const db=await mf.getD1Database('DB')
+  await db.batch(schema.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)))
+  return {mf,db,events,grants,advance(seconds){clock+=seconds}}
 }
 const extract=r=>r.headers.get('Set-Cookie')?.split(';')[0]
 async function caller(mf){
@@ -56,7 +60,7 @@ async function caller(mf){
   return req
 }
 test('合成个人阅读授权：真实 Worker 管理门、确认、验证、独立浏览器、过期、退出',async t=>{
-  const f=fixture(t),req=await caller(f.mf)
+  const f=await fixture(t),req=await caller(f.mf)
   assert.equal((await req(path+'/read')).status,401)
   assert.equal((await req(path+'/begin',{})).status,401)
   const login=await req('/api/auth/login',{password})
@@ -65,17 +69,20 @@ test('合成个人阅读授权：真实 Worker 管理门、确认、验证、独
   assert.ok(admin)
   assert.equal((await req('/api/read/sources')).status,200,'public catalog unchanged')
   assert.equal((await req(path+'/begin',{unexpected:'synthetic-value'},admin)).status,400)
-  const begin=await req(path+'/begin',{},admin)
+  assert.equal((await req(path+'/begin',{},admin)).status,403)
+  const opened=await req(path+'/open',{},admin)
+  assert.equal(opened.status,200)
+  const owner=extract(opened)
+  const browser=admin+'; '+owner
+  const begin=await req(path+'/begin',{},browser)
   assert.equal(begin.status,200)
-  const owner=extract(begin)
   const {state}=await begin.json()
   assert.ok(owner&&state)
-  assert.match(begin.headers.get('Set-Cookie'),/HttpOnly/i)
-  assert.match(begin.headers.get('Set-Cookie'),/SameSite=Strict/i)
+  assert.match(opened.headers.get('Set-Cookie'),/HttpOnly/i)
+  assert.match(opened.headers.get('Set-Cookie'),/SameSite=Strict/i)
   // The same existing admin gate is not an independent reader authorization.
   assert.equal((await req(path+'/approve',{state},admin)).status,403)
   assert.equal((await req(path+'/read',undefined,admin)).status,403)
-  const browser=admin+'; '+owner
   assert.equal((await req(path+'/approve',{state:'wrong'},browser)).status,403)
   assert.deepEqual(await (await req(path+'/status',undefined,browser)).json(),{verified:false})
   assert.equal((await req(path+'/approve',{state},browser)).status,200)
@@ -89,10 +96,11 @@ test('合成个人阅读授权：真实 Worker 管理门、确认、验证、独
   assert.deepEqual(await (await req(path+'/status',undefined,browser)).json(),{verified:false})
   assert.equal((await req(path+'/read',undefined,browser)).status,403)
   const renewed=await req(path+'/begin',{},browser)
-  const browser2=admin+'; '+extract(renewed)
+  const browser2=browser
   assert.equal((await req(path+'/approve',{state:(await renewed.json()).state},browser2)).status,200)
   assert.equal((await req(path+'/exit',{},browser2)).status,200)
   assert.equal((await req(path+'/read',undefined,browser2)).status,403)
+  assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM personal_reader_session').first()).n,0)
   assert.ok(f.events.includes('/revoke'))
   assert.equal(f.grants.size,0)
   // No fixture endpoints in production entrance: app delegation only has
@@ -101,7 +109,7 @@ test('合成个人阅读授权：真实 Worker 管理门、确认、验证、独
 })
 
 test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览器、过期、退出',{skip:process.env.GITHUB_ACTIONS!=='true'&&process.env.MOE_ACCOUNT_CHROME!=='1'},async t=>{
-  const f=fixture(t),root=(await f.mf.ready).origin
+  const f=await fixture(t),root=(await f.mf.ready).origin
   assert.match(root,/^http:\/\/127\.0\.0\.1:\d+$/)
   const port=9519,driver=spawn('chromedriver',['--port='+port,'--allowed-ips=127.0.0.1'],{stdio:'ignore'})
   t.after(()=>driver.kill())
@@ -126,7 +134,7 @@ test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览
     const click=async selector=>call('/element/'+await elem(selector)+'/click',{})
     const fill=async(selector,text)=>call('/element/'+await elem(selector)+'/value',{text})
     const wait=async(text)=>{for(let i=0;i<80;i++){if(await js('return document.querySelector("#status")?.textContent.includes('+JSON.stringify(text)+')'))return;await pause(100)}throw Error('missing state: '+text)}
-    await call('/url',{url:root+path})
+    await call('/url',{url:root+page})
     await call('/element/'+await elem('#password')+'/value',{text:password})
     await click('#login');await wait('测试管理员已登录')
     return {click,fill,wait,js,version:s.capabilities.browserVersion}
@@ -152,18 +160,43 @@ test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览
     assert.equal(await browser.js('return !!document.querySelector("[data-field=sample]")'),false)
     await browser.click('[data-action=approve]');await browser.wait('授权已获得')
   }
+  await a.click('#open-reader');await a.wait('个人阅读已开启')
+  await a.click('#read');await a.wait('阅读未授权')
   await consent(a,true)
   await a.click('#verify');await a.wait('合成授权已验证')
   await a.click('#read');await a.wait('已获授权');assert.match(await a.js('return document.querySelector("#chapter").textContent'),/原创合成正文/)
   const b=await browser()
   await b.click('#read');await b.wait('阅读未授权')
   assert.equal(await b.js('return document.querySelector("#chapter").textContent'),'')
+  await b.click('#open-reader');await b.wait('个人阅读已开启')
+  await b.click('#read');await b.wait('阅读未授权')
+  await consent(b)
+  await b.click('#verify');await b.wait('合成授权已验证')
+  await b.click('#read');await b.wait('已获授权')
+  const rows=(await f.db.prepare('SELECT owner_id,session_id FROM personal_reader_session').all()).results
+  assert.equal(rows.length,2);assert.equal(rows[0].owner_id,rows[1].owner_id);assert.notEqual(rows[0].session_id,rows[1].session_id)
+  await a.click('#exit');await a.wait('已退出授权及个人阅读')
+  await a.click('#read');await a.wait('阅读未授权')
+  await b.click('#read');await b.wait('已获授权')
   f.advance(46)
-  await a.click('#verify');await a.wait('未验证或已过期')
-  await a.click('#read');await a.wait('阅读未授权')
-  await a.click('#restart');await a.wait('准备新的合成表单');await consent(a)
-  await a.click('#exit');await a.wait('已退出授权')
-  await a.click('#read');await a.wait('阅读未授权')
+  await b.click('#verify');await b.wait('未验证或已过期')
+  await b.click('#read');await b.wait('阅读未授权')
+  await b.click('#restart');await b.wait('准备新的合成表单');await consent(b)
+  await b.click('#exit');await b.wait('已退出授权及个人阅读')
   assert.equal(f.grants.size,0)
-  console.log('PASS test-only provider account lifecycle, actual declarative form fields/error/clear/consent, independent browser, expiration and revocation; Chrome',a.version)
+  assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM personal_reader_session').first()).n,0)
+  await b.click('#open-reader');await b.wait('个人阅读已开启');await consent(b)
+  f.advance(1800)
+  await b.click('#read');await b.wait('阅读未授权')
+  await b.click('#restart');await b.wait('准备新的合成表单')
+  // Expired D1 reader session cannot start a fresh provider authorization.
+  await b.fill('[data-field=alias]','原创合成昵称');await b.fill('[data-field=sample]','not-a-real-secret-test-only')
+  await b.click('[data-field=line] option:nth-child(2)');await b.click('[data-field=consent]')
+  await b.click('[data-action=prepare]');await b.wait('请先开启个人阅读')
+  await b.click('#open-reader');await b.wait('个人阅读已开启');await consent(b)
+  await b.click('#verify');await b.wait('合成授权已验证');await b.click('#read');await b.wait('已获授权')
+  await b.click('#exit');await b.wait('已退出授权及个人阅读')
+  assert.equal(f.grants.size,0)
+  assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM personal_reader_session').first()).n,0)
+  console.log('PASS test-only D1 single-owner reader session + provider lifecycle, actual declarative form fields/error/clear/consent, two independent Chrome sessions, reader expiry and provider expiry, revocation; Chrome',a.version)
 })

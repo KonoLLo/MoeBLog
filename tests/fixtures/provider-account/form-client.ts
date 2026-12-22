@@ -52,13 +52,13 @@ async function handle(evt:LoginFormAction){
         update({error:{alias:'请输入合成文字、占位输入并选择备用线路与勾选确认'}})
         notice('请检查合成表单');return
       }
-      const {r,v}=await call('/__fixture/account/begin',{})
-      if(!r.ok){notice('请先测试登录');return}
+      const {r,v}=await call('/api/reader-private/account/begin',{})
+      if(!r.ok){notice('请先开启个人阅读');return}
       challenge=v.state
       update({state:{step:'confirm'}})
       notice('待本人同意（合成服务）')
     }else if(evt.action==='approve'&&state.step==='confirm'&&challenge){
-      const {r}=await call('/__fixture/account/approve',{state:challenge})
+      const {r}=await call('/api/reader-private/account/approve',{state:challenge})
       challenge=''
       update({close:true})
       notice(r.ok?'授权已获得，尚未验证':'授权失败')
@@ -72,8 +72,13 @@ el('admin').addEventListener('submit',async e=>{
   password.value=''
   notice(r.ok?'测试管理员已登录，阅读未授权':'测试登录失败')
 })
-el('verify').addEventListener('click',async()=>{const {r,v}=await call('/__fixture/account/status');notice(r.ok&&v.verified?'合成授权已验证':'未验证或已过期')})
-el('read').addEventListener('click',async()=>{const {r,v}=await call('/__fixture/account/read');notice(r.ok?'已获授权的合成正文':'阅读未授权');if(r.ok)el('chapter').textContent=v.chapter})
-el('exit').addEventListener('click',async()=>{await call('/__fixture/account/exit',{});challenge='';state={step:'setup'};render();notice('已退出授权')})
+el('open-reader').addEventListener('click',async()=>{
+  const {r}=await call('/api/reader-private/account/open',{})
+  if(r.ok){challenge='';state={step:'setup'};render()}
+  notice(r.ok?'个人阅读已开启，来源尚未授权':'开启个人阅读失败')
+})
+el('verify').addEventListener('click',async()=>{const {r,v}=await call('/api/reader-private/account/status');notice(r.ok&&v.verified?'合成授权已验证':'未验证或已过期')})
+el('read').addEventListener('click',async()=>{const {r,v}=await call('/api/reader-private/account/read');notice(r.ok?'已获授权的合成正文':'阅读未授权');if(r.ok)el('chapter').textContent=v.chapter})
+el('exit').addEventListener('click',async()=>{const {r}=await call('/api/reader-private/account/exit',{});challenge='';state={step:'setup'};render();notice(r.ok?'已退出授权及个人阅读':'退出未得到确认')})
 el('restart').addEventListener('click',()=>{challenge='';state={step:'setup'};render();notice('准备新的合成表单')})
 render()
