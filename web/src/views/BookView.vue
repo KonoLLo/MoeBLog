@@ -10,7 +10,7 @@ import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
 import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
-import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Compass, List, Loader2, Minus, Moon, Plus, Search, Settings2, Sun, Trash2, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronsLeft, ChevronsRight, Compass, LayoutGrid, Loader2, Minus, Moon, Plus, Search, Settings2, Sun, Trash2, X } from 'lucide-vue-next'
 import { bounded, canPrepareNext, pageLeft, pageMetrics, visibleParagraph } from '@/lib/bookPaging'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -1428,8 +1428,6 @@ function openToc() {
   showSet.value = false
   showToc.value = true
   if (tocQuery.value) tocQuery.value = ''
-  const at = curChapter.value ? shownChapters.value.findIndex((c) => c.url === curChapter.value?.url) : -1
-  if (at >= 0) tocPage.value = Math.floor(at / tocPageSize) + 1
   void nextTick(() => {
     const root = tocDrawerList.value
     if (!root) return
@@ -1440,10 +1438,6 @@ function openToc() {
 function pickChapter(c: Chapter) {
   showToc.value = false
   void read(c)
-}
-function tocStep(delta: number) {
-  showToc.value = false
-  stepChapter(delta)
 }
 function openSettings() {
   showToc.value = false
@@ -1852,6 +1846,10 @@ onMounted(() => {
           <span v-else-if="rprefs.pages && html" class="rd-page" aria-live="polite">
             <b>{{ pageNumber }}</b><span class="total">/{{ pageTotal }}</span>
           </span>
+          <button class="rd-top-btn" :aria-label="isNight ? '切换为白天' : '切换为夜间'" :aria-pressed="isNight" @click="toggleNight">
+            <component :is="isNight ? Sun : Moon" />
+          </button>
+          <button class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
         </div>
       </div>
     </header>
@@ -1882,20 +1880,13 @@ onMounted(() => {
       <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
       <div class="rd-actions">
         <button class="rd-action" :disabled="chIndex <= 0" @click="stepChapter(-1)">
-          <ChevronLeft /><span>上一章</span>
+          <ChevronsLeft /><span>上一章</span>
         </button>
         <button class="rd-action" :class="{ on: showToc }" :aria-expanded="showToc" @click="openToc">
-          <List /><span>目录</span>
-        </button>
-        <button class="rd-action" :class="{ on: showSet }" :aria-expanded="showSet" @click="openSettings">
-          <Settings2 /><span>设置</span>
-        </button>
-        <button class="rd-action" :class="{ on: isNight }" :aria-pressed="isNight"
-          :aria-label="isNight ? '切换为白天' : '切换为夜间'" @click="toggleNight">
-          <component :is="isNight ? Sun : Moon" /><span>{{ isNight ? '白天' : '夜间' }}</span>
+          <LayoutGrid /><span>目录</span>
         </button>
         <button class="rd-action" :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="stepChapter(1)">
-          <ChevronRight /><span>下一章</span>
+          <ChevronsRight /><span>下一章</span>
         </button>
       </div>
     </footer>
@@ -1933,7 +1924,7 @@ onMounted(() => {
             <div v-else-if="!shownChapters.length" class="rd-empty">没有匹配的章节</div>
             <template v-else>
               <button
-                v-for="c in visibleChapters"
+                v-for="c in shownChapters"
                 :key="c.url"
                 class="b-toc-item"
                 :class="{ on: curChapter?.url === c.url }"
@@ -1946,19 +1937,6 @@ onMounted(() => {
               </button>
             </template>
           </div>
-          <div v-if="tocPages > 1" class="b-toc-pager">
-            <button :disabled="tocPage <= 1" @click="goToTocPage(tocPage - 1)">上一页</button>
-            <span>{{ tocPage }}/{{ tocPages }}</span>
-            <button :disabled="tocPage >= tocPages" @click="goToTocPage(tocPage + 1)">下一页</button>
-          </div>
-          <footer class="b-toc-foot">
-            <button :disabled="chIndex <= 0" @click="tocStep(-1)">
-              <ChevronLeft />上一章
-            </button>
-            <button :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="tocStep(1)">
-              下一章<ChevronRight />
-            </button>
-          </footer>
         </aside>
       </div>
     </Transition>
@@ -2343,62 +2321,6 @@ onMounted(() => {
   font-weight: 600;
   letter-spacing: 0.04em;
 }
-.b-toc-pager {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 8px 16px;
-  border-top: 1px solid var(--rd-line);
-  color: var(--rd-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.b-toc-pager button {
-  min-height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--rd-line);
-  border-radius: 8px;
-  background: var(--rd-btn-bg);
-  color: var(--rd-text);
-  font-size: 12px;
-  font-weight: 600;
-}
-.b-toc-pager button:disabled {
-  opacity: 0.35;
-}
-.b-toc-foot {
-  flex: none;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  padding: 10px 16px 12px;
-  border-top: 1px solid var(--rd-line);
-}
-.b-toc-foot button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  height: 40px;
-  border: 1px solid var(--rd-btn-border);
-  border-radius: 10px;
-  background: var(--rd-btn-bg);
-  color: var(--rd-text);
-  font-size: 13px;
-  font-weight: 600;
-}
-.b-toc-foot button:hover:not(:disabled) {
-  background: var(--rd-btn-bg-hover);
-}
-.b-toc-foot button:disabled {
-  opacity: 0.35;
-}
-.b-toc-foot svg {
-  width: 16px;
-  height: 16px;
-}
 .b-toc-retry {
   min-height: 34px;
   margin-top: 10px;
@@ -2554,8 +2476,8 @@ onMounted(() => {
   .b-toc-sort {
     min-height: 34px;
   }
-  .b-toc-pager button {
-    min-height: 34px;
+  .b-reader .rd-top-inner {
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
   .b-set-chip {
     min-height: 40px;
