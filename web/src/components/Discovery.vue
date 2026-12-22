@@ -4,6 +4,7 @@ import {computed,ref,watch} from 'vue'
 import {ChevronRight,BookOpen,Bookmark,ArrowRight} from 'lucide-vue-next'
 import SearchBar from './SearchBar.vue'
 import SelectMenu from './SelectMenu.vue'
+import LazyImage from './LazyImage.vue'
 const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[]}>()
 const emit=defineEmits(['library','retry','browse','search','pick','saved','resume','more'])
 const query=defineModel<string>('query')
@@ -44,7 +45,7 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
       <button v-for="(b,i) in shelf" :key="b.source+b.id" @click="b.resume ? emit('resume',i) : emit('saved',i)">
        <span class="saved-cover">
         <slot v-if="b.cover&&!broken.has(b.cover)" name="cover" :item="b">
-          <img :src="b.cover" alt="" referrerpolicy="no-referrer" @error="broken.add(b.cover)"/>
+          <LazyImage :src="b.cover" alt="" class="h-full w-full object-cover" @error="broken.add(b.cover)"/>
         </slot>
         <BookOpen v-else :size="28"/>
        </span>
@@ -63,7 +64,7 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
     <button v-for="(b,i) in row.items.slice(0,split?(row.ranked?3:6):6)" :key="b.id" @click="pick(b)">
      <span class="jacket">
       <slot v-if="b.cover&&!broken.has(b.cover)" name="cover" :item="b">
-        <img :src="b.cover" alt="" referrerpolicy="no-referrer" @error="broken.add(b.cover)">
+        <LazyImage :src="b.cover" alt="" class="h-full w-full object-cover" @error="broken.add(b.cover)"/>
       </slot>
       <span v-else class="paper"><BookOpen :size="20"/><b>{{b.title}}</b></span>
      </span>

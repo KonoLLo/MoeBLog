@@ -264,7 +264,7 @@ async function requestRaw(
   sourceKey?: string,
   signal?: AbortSignal,
   fresh = false,
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; polluted: boolean }> {
   throwIfAborted(signal)
   /** JS 规则拼出来的地址经常是相对的（阅友小说的书本地址就是 /b/xxx），在这里统一补齐，省得每个调用点各补一遍 */
   const url = abs(rawUrl, referer || '')
@@ -290,7 +290,7 @@ async function requestRaw(
     if (Object.keys(headers).length) init.headers = headers
     const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
     const text = await decodeBody(r)
-    return { status: r.status, text }
+    return { status: r.status, text, polluted: r.headers.get('x-moe-polluted') === '1' }
   }
 
   if (dedupeKey) {
@@ -540,7 +540,7 @@ async function fetchChapterText(
   headers: Record<string, string>,
   signal?: AbortSignal,
   fresh = false,
-): Promise<string> {
+): Promise<{ text: string; polluted: boolean }> {
   throwIfAborted(signal)
   let readerToken = cachedReaderTicket(url)
   const withReader = (token: string): Record<string, string> => ({
@@ -640,7 +640,7 @@ async function fetchChapterText(
           )
           if (decoded) {
             d.content = decoded
-            return JSON.stringify(j)
+            return { text: JSON.stringify(j), polluted: res.polluted || pollutedBookText(res.text) }
           }
         } catch {
           // 解密失败时保留原始响应
@@ -651,7 +651,33 @@ async function fetchChapterText(
     }
   }
   if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
-  return res.text
+  let polluted = res.polluted || pollutedBookText(res.text)
+  if (polluted && !fresh) {
+    try {
+      const retry = await requestRaw(
+        url,
+        src.bookSourceUrl,
+        { method: 'GET', headers: readerToken ? withReader(readerToken) : headers },
+        src.sourceId,
+        src.bookSourceUrl,
+        signal,
+        true,
+      )
+      if (
+        retry.status >= 200 &&
+        retry.status < 300 &&
+        !retry.polluted &&
+        !pollutedBookText(retry.text)
+      ) {
+        res = retry
+        polluted = false
+      }
+    } catch (e) {
+      if (isAbortError(e) || signal?.aborted) throw abortError()
+      // 重试失败时保留首次响应
+    }
+  }
+  return { text: res.text, polluted }
 }
 
 /* ---------- 规则解析 ---------- */
@@ -1265,6 +1291,49 @@ function purify(text: string, rule: string | undefined): string {
   } catch {
     return text
   }
+}
+
+const POLLUTED_BOOK_RE = /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|jiuxiaozw\s*点\s*com/i
+
+export function pollutedBookText(text: string): boolean {
+  return POLLUTED_BOOK_RE.test(String(text || ''))
+}
+
+const POLLUTED_STRIP_RES = [
+  /您看到的并非完整原文[，,]\s*本章的准确版本收录于[^，,。！!]*[，,]?/g,
+  /准确版本收录于[^，,。！!]*[，,]?/g,
+  /读到这里如觉混乱[，,][^。！!]*[。！!]?/g,
+  /本章内容有缺有错[，,][^。！!]*[。！!]?/g,
+  /jiuxiaozw\s*(?:点\s*com|\.com)[^，,。！!]*[，,。！!]?/g,
+  /页面无弹窗[！!]?/g,
+]
+
+/** 污染正文没法总拿到干净版本时，至少把插进段落里的推广句剥掉；调用方也不会把它写入缓存 */
+function stripPollutedBookHtml(html: string): string {
+  if (!pollutedBookText(html)) return html
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const walk = (node: Node) => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        const raw = child.nodeValue || ''
+        let cleaned = raw
+        for (const re of POLLUTED_STRIP_RES) {
+          re.lastIndex = 0
+          cleaned = cleaned.replace(re, '')
+        }
+        if (cleaned !== raw) child.nodeValue = cleaned
+      } else if (child.nodeType === 1) {
+        const tag = (child as Element).tagName
+        if (tag === 'SCRIPT' || tag === 'STYLE') continue
+        walk(child)
+      }
+    }
+  }
+  walk(doc.body)
+  for (const p of Array.from(doc.body.querySelectorAll('p'))) {
+    if (!p.textContent?.replace(/[\s\u200b\ufeff]/g, '') && !p.querySelector('img')) p.remove()
+  }
+  return doc.body.innerHTML
 }
 
 /** 只保留白名单标签和属性，绝不直接渲染源站原始 HTML */
@@ -2024,27 +2093,34 @@ async function contentRaw(
   chapterUrl: string,
   signal?: AbortSignal,
   fresh = false,
+  meta?: { polluted?: boolean },
 ): Promise<string> {
   throwIfAborted(signal)
   const ctx = ctxOf(src, { signal, fresh })
   const rc = src.ruleContent || {}
   // 用户手动重试时走完整路径，兼容需要先访问章节页的源。
   if (!fresh && usesChapterAddressOnly(src)) {
-    const html = await pick(ctx, '', rc.content, chapterUrl, true)
+    const raw = await pick(ctx, '', rc.content, chapterUrl, true)
     throwIfAborted(signal)
-    return sanitize(paragraphs(purify(html, rc.replaceRegex)))
+    const polluted = pollutedBookText(raw)
+    if (meta) meta.polluted = polluted
+    const html = sanitize(paragraphs(purify(raw, rc.replaceRegex)))
+    return polluted ? stripPollutedBookHtml(html) : html
   }
   const headers = await resolveHeaders(src, signal)
   const parts: string[] = []
   const seen = new Set<string>()
   let url = chapterUrl
+  let polluted = false
 
   for (let page = 0; url && page < MAX_CONTENT_PAGES; page++) {
     throwIfAborted(signal)
     if (seen.has(url)) break
     seen.add(url)
 
-    const text = await fetchChapterText(url, src, headers, signal, fresh)
+    const fetched = await fetchChapterText(url, src, headers, signal, fresh)
+    const text = fetched.text
+    if (fetched.polluted || pollutedBookText(text)) polluted = true
     if(/<title[^>]*>\s*(?:Loading\.{3}|Just a moment\.\.\.)\s*<\/title>/i.test(text))
       throw Error('源站要求浏览器验证，请前往原站阅读或更换书源。')
     let html = ''
@@ -2064,16 +2140,34 @@ async function contentRaw(
       html = await pick(ctx, doc, rc.content, baseUrl, true)
       next = await pick(ctx, doc, rc.nextContentUrl, baseUrl)
     }
+    if (html && pollutedBookText(html)) polluted = true
     if (html) parts.push(html)
     url = next ? abs(next, baseUrl) : ''
   }
 
   throwIfAborted(signal)
-  return sanitize(paragraphs(purify(parts.join('\n'), rc.replaceRegex)))
+  const out = sanitize(paragraphs(purify(parts.join('\n'), rc.replaceRegex)))
+  if (pollutedBookText(out)) polluted = true
+  if (meta) meta.polluted = polluted
+  return polluted ? stripPollutedBookHtml(out) : out
 }
 
 function contentKey(src: BookSource, url: string) {
   return JSON.stringify(['book:content', src.sourceId ?? src.bookSourceUrl, url])
+}
+
+interface CachedChapter {
+  html: string
+  polluted: boolean
+}
+
+function cachedChapterHtml(hit: unknown): string | undefined {
+  if (typeof hit === 'string') return hit
+  if (hit && typeof hit === 'object' && typeof (hit as CachedChapter).html === 'string') {
+    const value = hit as CachedChapter
+    return value.polluted ? undefined : value.html
+  }
+  return undefined
 }
 
 export async function content(
@@ -2083,20 +2177,26 @@ export async function content(
 ): Promise<string> {
   const cacheKey = contentKey(src, chapterUrl)
   if (opts?.fresh) cacheDelete(cacheKey)
-  return cached(
+  const result = await cached<CachedChapter>(
     cacheKey,
     TTL.content,
-    (signal) => contentRaw(src, chapterUrl, signal, !!opts?.fresh),
+    async (signal) => {
+      const meta = { polluted: false }
+      const html = await contentRaw(src, chapterUrl, signal, !!opts?.fresh, meta)
+      return { html, polluted: !!meta.polluted }
+    },
     opts?.signal,
-    (html) => readable(html),
+    (value) => readable(value.html) && !value.polluted,
   )
+  return result.html
 }
 
 export async function chapterContent(src: BookSource, chapter: Chapter, opts?: BookFetchOptions) {
   throwIfAborted(opts?.signal)
   // 主地址为空时只会缓存备用正文。回看时直接复用，避免重复等待无效地址。
   if (chapter.alternate && !opts?.fresh) {
-    const hit = cacheGet<string>(contentKey(src, chapter.url)) ?? cacheGet<string>(contentKey(src, chapter.alternate))
+    const hit = cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.url))) ??
+      cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.alternate)))
     if (hit) return hit
   }
   return loadChapter(chapter, url => content(src, url, opts), opts?.signal)

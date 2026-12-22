@@ -89,6 +89,17 @@ const WEBTOON_IMAGE_HEADERS_NEW = `    onImageLoad: (url, comicId, epId) => ({
 const WEBTOON_HOST_COMMENT_OLD = `// 图片域名 webtoon-phinf.pstatic.net 不带 Referer 会返回 403，`
 const WEBTOON_HOST_COMMENT_NEW = `// 图片域名 webtoon-phinf.pstatic.net、swebtoon-phinf.pstatic.net 不带 Referer 会返回 403，`
 
+const GODA_IMAGE_OLD = `  comic = {
+    onThumbnailLoad: (url) => {`
+
+const GODA_IMAGE_NEW = `  comic = {
+    onImageLoad: (url) => {
+      return {
+        headers: this.headers
+      }
+    },
+    onThumbnailLoad: (url) => {`
+
 function replaceOnce(script: string, from: string, to: string): string {
   if (!script.includes(from)) return script
   return script.replace(from, to)
@@ -96,6 +107,15 @@ function replaceOnce(script: string, from: string, to: string): string {
 
 export function patchComicSourceScript(script: string): string {
   let src = String(script ?? '')
+  // GoDa 阅读图和缩略图共用同一套防盗链请求头（Referer 必须是站内地址），
+  // 补上 onImageLoad 让正文图也走 Worker 签名代理，而不是无 Referer 直连拿到占位图。
+  if (
+    src.includes('class Goda extends ComicSource') &&
+    !src.includes('onImageLoad') &&
+    src.includes(GODA_IMAGE_OLD)
+  ) {
+    src = replaceOnce(src, GODA_IMAGE_OLD, GODA_IMAGE_NEW)
+  }
   // Baozi's catalog links contain the section and slot, which need not be sequential.
   // Prefer the chapter URL published by the cn.webmota.com redirect (no extra proxy hop).
   if (src.includes('class Baozi extends ComicSource') && src.includes('baoziStandardReadPages') &&

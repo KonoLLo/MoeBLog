@@ -1089,6 +1089,8 @@ function retryEpisode() {
 async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
   // Bilimanga needs the chapter Referer and AVIF validation even for the first image.
   if (sourceKey === 'bilimanga') return true
+  // GoDa 图床不带站内 Referer 会返回 200 的防盗链占位图，必须走 Worker 带源请求头
+  if (sourceKey === 'goda') return true
   if (!['baozi','comicabc'].includes(sourceKey)) return false
   try {
     return (await imagePipeline(sourceKey, signal)).image
@@ -1938,7 +1940,7 @@ onMounted(async () => {
             :src="url"
             :max-width="rprefs.width*rprefs.zoom/100"
             :worker="imageWorker"
-            :direct-first="curComic?.sourceKey !== 'bilimanga'"
+            :direct-first="curComic?.sourceKey !== 'bilimanga' && curComic?.sourceKey !== 'goda'"
             :source-key="curComic?.sourceKey"
             :comic-id="curComic?.comicId"
             :ep-id="curEp?.single ? null : curEp?.id ?? curEp?.url ?? curEp?.title"

@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { acquireImageSlot } from '@/lib/imageQueue'
 import { isAbortError } from '@/lib/abort'
+import { proxiedImageSrc } from '@/lib/imageProxy'
 
 const props = withDefaults(
   defineProps<{
@@ -47,13 +48,22 @@ function loadNow() {
   const ctrl = new AbortController()
   controller = ctrl
   acquireImageSlot(props.priority, ctrl.signal)
-    .then((release) => {
+    .then(async (release) => {
       if (current !== token) {
         release()
         return
       }
       releaseSlot = release
-      real.value = src
+      try {
+        const resolved = await proxiedImageSrc(src, ctrl.signal)
+        if (current !== token) return
+        real.value = resolved
+      } catch (err) {
+        if (current !== token || isAbortError(err)) return
+        releaseCurrent()
+        broken.value = true
+        emit('error')
+      }
     })
     .catch((err) => {
       if (current !== token || isAbortError(err)) return

@@ -352,6 +352,19 @@ function stripAnchor() {
 function onLoad(event: Event) {
   const img = event.target as HTMLImageElement
   if (!real.value || img.getAttribute('src') !== real.value) return
+  const direct = real.value === props.src
+  // 防盗链占位图是合法的 200 图片：直连命中时改走带源请求头的 Worker 管线，代理仍拿到占位图则按失败重试
+  if (props.worker && props.sourceKey && img.naturalWidth === 728 && img.naturalHeight === 728) {
+    if (direct) {
+      if (props.directFirst) start(true)
+      else scheduleRetry(token)
+      return
+    }
+    if (decoding && decoding.size < 20000) {
+      scheduleRetry(token)
+      return
+    }
+  }
   const restore = stripAnchor()
   releaseSlot()
   if(started) imageTiming(performance.now()-started)

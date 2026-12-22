@@ -25,7 +25,7 @@ import {
   parsePublicHttpUrl,
   safeEqual,
 } from '../../lib/net'
-import { isImageLikeUrl, looksLikeChallengeHtml } from './guards'
+import { isImageLikeUrl, looksLikeChallengeHtml, looksLikePollutedHtml, sniffImageMime } from './guards'
 
 type Env = { Bindings: Bindings }
 
@@ -461,11 +461,13 @@ export async function handleFetch(c: Context<Env>) {
             } else {
               try {
                 const hitBuf = await hit.clone().arrayBuffer()
-                if (looksLikeChallengeHtml(hitBuf, hitCt)) valid = false
+                if (looksLikeChallengeHtml(hitBuf, hitCt) || looksLikePollutedHtml(hitBuf, hitCt)) valid = false
               } catch {
                 valid = false
               }
             }
+          } else if (imageUrl && !/^image\//i.test(hitCt)) {
+            valid = false
           }
           if (valid) {
             const out = new Headers()
@@ -555,9 +557,39 @@ export async function handleFetch(c: Context<Env>) {
   let body: BodyInit | null = upstream.body
   let buffered: ArrayBuffer | null = null
   const imageUrl = isImageLikeUrl(prepared.initial.toString())
+  let pollutedHtml = false
 
   if (/text\/html/i.test(ct) && (method === 'GET' || !/charset\s*=/i.test(ct))) {
-    const buf = await upstream.arrayBuffer()
+    let buf = await upstream.arrayBuffer()
+    if (
+      method === 'GET' &&
+      !imageUrl &&
+      upstream.status >= 200 &&
+      upstream.status < 300
+    ) {
+      let retries = 0
+      while (looksLikePollutedHtml(buf, ct) && retries < 2) {
+        retries += 1
+        const retryHeaders = new Headers(prepared.headers)
+        retryHeaders.set('Cache-Control', 'no-cache')
+        retryHeaders.set('Pragma', 'no-cache')
+        const again = await fetchWithRedirects(prepared.initial, 'GET', retryHeaders, undefined)
+        if (!again.ok || !again.upstream) break
+        const againCt = again.upstream.headers.get('Content-Type') ?? ''
+        if (!/text\/html/i.test(againCt)) {
+          again.upstream.body?.cancel().catch(() => undefined)
+          break
+        }
+        const againBuf = await again.upstream.arrayBuffer()
+        if (!looksLikePollutedHtml(againBuf, againCt)) {
+          upstream = again.upstream
+          ct = againCt
+          buf = againBuf
+          break
+        }
+      }
+    }
+    pollutedHtml = looksLikePollutedHtml(buf, ct)
     buffered = buf
     if (!/charset\s*=/i.test(ct)) {
       const head = new TextDecoder('latin1').decode(buf.slice(0, 2048))
@@ -568,20 +600,38 @@ export async function handleFetch(c: Context<Env>) {
   }
 
   const ok = upstream.status >= 200 && upstream.status < 300
+  if (ok && imageUrl && !/^image\//i.test(ct) && !/text\/html/i.test(ct)) {
+    let buf = buffered
+    if (!buf) {
+      try {
+        buf = await upstream.arrayBuffer()
+      } catch {
+        buf = null
+      }
+    }
+    if (buf) {
+      buffered = buf
+      body = buf
+      const sniffed = sniffImageMime(buf)
+      if (sniffed) ct = sniffed
+    }
+  }
+
   const isJson = /application\/json/i.test(ct)
   const htmlMismatch = imageUrl && /text\/html/i.test(ct)
   const challenge = !!buffered && /text\/html/i.test(ct) && looksLikeChallengeHtml(buffered, ct)
   const suspicious = challenge || htmlMismatch
   const retryAfter = upstream.headers.get('Retry-After')
   if (retryAfter) out.set('Retry-After', retryAfter.slice(0, 32))
-  if (ok && suspicious && !out.has('Retry-After')) out.set('Retry-After', '2')
+  if (ok && (suspicious || pollutedHtml) && !out.has('Retry-After')) out.set('Retry-After', '2')
   out.set(
     'Cache-Control',
-    !ok || isJson || suspicious ? 'no-store' : `public, max-age=${CACHE_TTL_SECONDS}`,
+    !ok || isJson || suspicious || pollutedHtml ? 'no-store' : `public, max-age=${CACHE_TTL_SECONDS}`,
   )
+  if (pollutedHtml) out.set('X-Moe-Polluted', '1')
   out.set('Content-Type', ct || 'text/html; charset=utf-8')
 
-  if (cache && cacheReq && ok && !isJson && !suspicious) {
+  if (cache && cacheReq && ok && !isJson && !suspicious && !pollutedHtml) {
     const len = Number(upstream.headers.get('content-length') ?? '')
     const fits = !Number.isFinite(len) || len <= MAX_CACHE_BYTES
     if (fits) {
@@ -594,7 +644,11 @@ export async function handleFetch(c: Context<Env>) {
         }
       }
       if (buf) {
-        if (buf.byteLength <= MAX_CACHE_BYTES && !looksLikeChallengeHtml(buf, ct)) {
+        if (
+          buf.byteLength <= MAX_CACHE_BYTES &&
+          !looksLikeChallengeHtml(buf, ct) &&
+          !looksLikePollutedHtml(buf, ct)
+        ) {
           const storeHeaders = new Headers()
           storeHeaders.set('Content-Type', ct || 'text/html; charset=utf-8')
           storeHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)

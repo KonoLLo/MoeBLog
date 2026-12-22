@@ -1881,6 +1881,9 @@ onMounted(() => {
     <footer class="rd-bottom b-bottom" :inert="!chromeVisible">
       <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
       <div class="rd-actions">
+        <button class="rd-action" :disabled="chIndex <= 0" @click="stepChapter(-1)">
+          <ChevronLeft /><span>上一章</span>
+        </button>
         <button class="rd-action" :class="{ on: showToc }" :aria-expanded="showToc" @click="openToc">
           <List /><span>目录</span>
         </button>
@@ -1890,6 +1893,9 @@ onMounted(() => {
         <button class="rd-action" :class="{ on: isNight }" :aria-pressed="isNight"
           :aria-label="isNight ? '切换为白天' : '切换为夜间'" @click="toggleNight">
           <component :is="isNight ? Sun : Moon" /><span>{{ isNight ? '白天' : '夜间' }}</span>
+        </button>
+        <button class="rd-action" :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="stepChapter(1)">
+          <ChevronRight /><span>下一章</span>
         </button>
       </div>
     </footer>
