@@ -44,7 +44,6 @@ import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
 
 import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
-import SpecialSourceToggle from '@/components/SpecialSourceToggle.vue'
 
 const sourceIds = new Map<string,number>()
 interface SourceRow {
@@ -87,18 +86,7 @@ let allSourcesReady: Promise<void> = Promise.resolve()
 /** 空字符串表示不限定书源，全部一起搜 */
 const srcKey = ref('')
 const levels = ref<SourceLevels>(new Map())
-const includeSpecial = ref(false)
-const explicitSpecial = ref<number>()
-const hasSpecial = computed(() => [...levels.value.values()].some(Boolean))
 const searchedScope = ref('')
-function noteSourcePicked(value: string | number) {
-  const id = sourceIds.get(String(value))
-  explicitSpecial.value = id != null && levels.value.get(id) ? id : undefined
-}
-function toggleSearchSpecial(value: boolean) {
-  includeSpecial.value = value
-  void search(1, otherSources.value)
-}
 
 const q = ref('')
 
@@ -217,7 +205,7 @@ const curComicSourceName = computed(() => {
 const sourceOptions = computed(() =>
   sources.value.length
     ? [
-        { value: '', label: includeSpecial.value ? '全部书源（含特殊）' : '全部书源（默认搜索普通）' },
+        { value: '', label: '全部书源（搜索普通源）' },
         ...sources.value.map((s) => ({ value: s.key, label: sourceLabel(s.name || s.key, levels.value.get(sourceIds.get(s.key) ?? 0)) })),
       ]
     : [],
@@ -803,7 +791,6 @@ async function boot(fresh = false) {
         return
       }
       levels.value = levelMap(rows)
-      explicitSpecial.value = undefined
       const ids = new Map(rows.map(row => [row.source_key, row.id]))
       const order = new Map(rows.map((row, index) => [row.id, index]))
       const prioritized = [...rows].sort((a,b) => Number(String(b.id)===cfg?.comic_default)-Number(String(a.id)===cfg?.comic_default))
@@ -893,19 +880,18 @@ async function search(page = 1, others = false) {
     levels.value = latest
     const selected = sourceIds.get(srcKey.value)
     if (otherSources.value || selected == null || !latest.has(selected) ||
-        (latest.get(selected) && !includeSpecial.value && explicitSpecial.value !== selected)) await allSourcesReady
+        latest.get(selected)) await allSourcesReady
     if (seq !== searchSeq || signal.aborted) return
     const targets = chooseSearchSources(sources.value, s => sourceIds.get(s.key), latest, selected, {
-      includeSpecial: includeSpecial.value, explicitSpecial: explicitSpecial.value,
       exclude: otherSources.value ? sourceIds.get('comicabc') : undefined,
     })
-    searchedScope.value = targets.length === 1 ? sourceName(targets[0].key) : includeSpecial.value ? '全部书源（含特殊）' : '普通书源'
+    searchedScope.value = targets.length === 1 ? sourceName(targets[0].key) : '普通书源'
     const signature = JSON.stringify(targets.map(s => sourceIds.get(s.key)))
     if (page > 1 && signature !== lastSearchScope) { void search(1, otherSources.value); return }
     lastSearchScope = signature
     if (!targets.length) {
       searchHasNext.value = false
-      err.value = '没有可参与默认搜索的书源。可返回选择特殊源或启用包含特殊源。'
+      err.value = '没有可参与搜索的普通书源。'
       return
     }
     const {items:list,more}=await searchPool(page,signal,async batchNo=>{
@@ -1655,7 +1641,7 @@ onMounted(async () => {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" v-model:include-special="includeSpecial" :has-special="hasSpecial" @source-picked="noteSourcePicked" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
+  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
     <template #cover="{item}">
       <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
@@ -1675,7 +1661,7 @@ onMounted(async () => {
       <button v-if="sources.length>1" class="btn btn-soft btn-sm" @click="search(1,true)">用其他漫画源搜索</button>
       <a :href="'https://www.8comic.com/member/search.aspx?key='+encodeURIComponent(q.trim())+'&page=1'" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">原站搜索</a>
     </div>
-    <SpecialSourceToggle v-if="hasSpecial" :model-value="includeSpecial" @update:model-value="toggleSearchSpecial" />
+
     <BrowsePanel title="搜索结果">
       <template #pills>
         <button class="chip" :class="{ on: !resultSrcFilter }" @click="resultSrcFilter = ''">

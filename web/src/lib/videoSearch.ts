@@ -6,12 +6,12 @@ import { loadSearchLevels } from './sourceSearch'
 
 /**
  * 视频搜索始终聚合服务器当前启用的源，与浏览选中的站点和旧的默认源设置无关。
- * 只在访客主动勾选时加入特殊源；不依赖可能已经过期的浏览站点列表。
+ * 特殊源永不参与搜索；不依赖可能已经过期的浏览站点列表。
  */
-export async function loadVideoSearchScope(includeSpecial = false, signal?: AbortSignal) {
+export async function loadVideoSearchScope(signal?: AbortSignal) {
   const levels = await loadSearchLevels('video', signal)
-  const ids = [...levels].filter(([, special]) => includeSpecial || !special).map(([id]) => id)
-  return { levels, ids, allowSpecial: includeSpecial }
+  const ids = [...levels].filter(([, special]) => !special).map(([id]) => id)
+  return { levels, ids }
 }
 
 /**
@@ -31,7 +31,6 @@ export async function aggregateSearch(
   siteIds: number[],
   onBatch?: (merged: GroupedVideo[], doneBatches: number, totalBatches: number) => void,
   signal?: AbortSignal,
-  includeSpecial = false,
 ): Promise<GroupedVideo[]> {
   const chunks: number[][] = []
   for (let i = 0; i < siteIds.length; i += BATCH) chunks.push(siteIds.slice(i, i + BATCH))
@@ -48,7 +47,7 @@ export async function aggregateSearch(
     await Promise.all(chunks.map(async (ids) => {
       try {
         const r = await api<{ items: RawVideoItem[] }>(
-          '/api/video/search?q=' + encodeURIComponent(keyword) + '&ids=' + ids.join(',') + (includeSpecial ? '&includeSpecial=1' : ''),
+          '/api/video/search?q=' + encodeURIComponent(keyword) + '&ids=' + ids.join(','),
           { signal },
         )
         const items = r.items || []

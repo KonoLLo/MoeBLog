@@ -7,13 +7,11 @@ import {ChevronRight,BookOpen,Bookmark,ArrowRight} from 'lucide-vue-next'
 import SearchBar from './SearchBar.vue'
 import SelectMenu from './SelectMenu.vue'
 import LazyImage from './LazyImage.vue'
-import SpecialSourceToggle from './SpecialSourceToggle.vue'
-const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[],hasSpecial?:boolean}>()
-const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more','source-picked'])
+const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[]}>()
+const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more'])
 const query=defineModel<string>('query',{required:true})
 const source=defineModel<string|number>('source',{required:true})
-const includeSpecial=defineModel<boolean>('includeSpecial',{default:false})
-function pickSource(value: string | number) { source.value=value; emit('source-picked', value) }
+function pickSource(value: string | number) { source.value=value }
 const library=ref(false)
 const backupKind = computed(()=>props.kind==='小说'?'book':'comic')
 const fileInput = ref<HTMLInputElement>()
@@ -62,7 +60,6 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
      <button :class="{active:library}" @click="library=true"><Bookmark :size="16"/>我的收藏<span v-if="shelf.length">{{shelf.length}}</span></button>
    </div>
    <SearchBar v-model="query" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" :model-value="source" :options="options" @update:model-value="pickSource"/></SearchBar>
-   <SpecialSourceToggle v-if="hasSpecial" v-model="includeSpecial" class="mt-2" />
  </div>
 
  <div v-if="!library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">

@@ -45,7 +45,6 @@ import RecentList from '@/components/RecentList.vue'
 import LazyImage from '@/components/LazyImage.vue'
 
 import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
-import SpecialSourceToggle from '@/components/SpecialSourceToggle.vue'
 
 interface SourceRow {
   id: number
@@ -114,18 +113,7 @@ const sources = ref<BookSource[]>([])
 /** -1 表示不限定书源，全部一起搜 */
 const srcIndex = ref(-1)
 const levels = ref<SourceLevels>(new Map())
-const includeSpecial = ref(false)
-const explicitSpecial = ref<number>()
-const hasSpecial = computed(() => [...levels.value.values()].some(Boolean))
 const searchedScope = ref('')
-function noteSourcePicked(value: string | number) {
-  const id = sources.value[Number(value)]?.sourceId
-  explicitSpecial.value = id != null && levels.value.get(id) ? id : undefined
-}
-function toggleSearchSpecial(value: boolean) {
-  includeSpecial.value = value
-  void search(1, excludedSource.value)
-}
 
 const q = ref('')
 
@@ -602,7 +590,7 @@ const curSource = computed(() => sources.value[srcIndex.value])
 const sourceOptions = computed(() =>
   sources.value.length
     ? [
-        { value: -1, label: includeSpecial.value ? '全部书源（含特殊）' : '全部书源（默认搜索普通）' },
+        { value: -1, label: '全部书源（搜索普通源）' },
         ...sources.value.map((s, i) => ({
           value: i,
           label: sourceLabel(s.bookSourceName || s.name || `书源 ${i + 1}`, levels.value.get(s.sourceId ?? 0)),
@@ -893,7 +881,6 @@ async function boot() {
     if (signal.aborted) return
     sources.value = list
     levels.value = levelMap(list.map(s => ({ id: s.sourceId!, is_special: s.isSpecial })))
-    explicitSpecial.value = undefined
     const index=list.length?Math.max(0,list.findIndex(s=>String(s.sourceId)===cfg?.book_default)):-1
     if(srcIndex.value!==index){skipPick=true;srcIndex.value=index}
     if (!list.length) {
@@ -949,16 +936,15 @@ async function search(page = 1, exclude = -1) {
     levels.value = latest
     const selected = sources.value[srcIndex.value]?.sourceId
     const targets = chooseSearchSources(sources.value, s => s.sourceId, latest, selected, {
-      includeSpecial: includeSpecial.value, explicitSpecial: explicitSpecial.value,
       exclude: sources.value[excludedSource.value]?.sourceId,
     })
-    searchedScope.value = targets.length === 1 ? sourceName(sources.value.indexOf(targets[0])) : includeSpecial.value ? '全部书源（含特殊）' : '普通书源'
+    searchedScope.value = targets.length === 1 ? sourceName(sources.value.indexOf(targets[0])) : '普通书源'
     const signature = JSON.stringify(targets.map(s => s.sourceId))
     if (page > 1 && signature !== lastSearchScope) { void search(1, excludedSource.value); return }
     lastSearchScope = signature
     if (!targets.length) {
       searchHasNext.value = false
-      err.value = '没有可参与默认搜索的书源。可返回选择特殊源或启用包含特殊源。'
+      err.value = '没有可参与搜索的普通书源。'
       return
     }
     const {items:list,more}=await searchPool(page,signal,async batchNo=>{
@@ -1615,7 +1601,7 @@ onMounted(() => {
 
 <template>
   <!-- ===== 首页 ===== -->
-  <Discovery v-if="stage==='home'" kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" v-model:include-special="includeSpecial" :has-special="hasSpecial" @source-picked="noteSourcePicked" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
+  <Discovery v-if="stage==='home'" kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
@@ -1627,12 +1613,12 @@ onMounted(() => {
     </BrowseBar>
 
     <SearchBar v-model="resultQuery" class="result-search" placeholder="搜索小说…" @submit="repeatSearch" />
-    <SpecialSourceToggle v-if="hasSpecial" :model-value="includeSpecial" @update:model-value="toggleSearchSpecial" />
+
     <BrowsePanel title="搜索结果">
       <p v-if="searchIssues.length" role="status" class="text-[13px] text-dim">
         {{ searchIssues.join('、') }}
       </p>
-      <div v-if="!searching && searchIssues.length && excludedSource===-1 && bookKind(curSource?.bookSourceUrl)" class="flex gap-2 flex-wrap">
+      <div v-if="!searching && searchIssues.length && excludedSource===-1 && levels.get(curSource?.sourceId ?? 0) === false && bookKind(curSource?.bookSourceUrl)" class="flex gap-2 flex-wrap">
         <button v-if="sources.length>1" class="btn btn-soft btn-sm" @click="search(1,srcIndex)">用其他书源搜索</button>
         <a v-if="bookKind(curSource?.bookSourceUrl)==='ixdzs8'" :href="'https://ixdzs8.com/bsearch?q='+encodeURIComponent(q.trim())+'&page=1'" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">原站搜索</a>
       </div>
