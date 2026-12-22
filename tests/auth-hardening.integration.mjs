@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 
 const bundle=await build({entryPoints:['src/index.ts'],bundle:true,metafile:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
-assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('fixtures/provider-account')||path.endsWith('src/lib/readerSessions.ts')||path.endsWith('src/lib/readerAccount.ts')||path.endsWith('src/lib/readerLoginSchema.ts')||path.endsWith('web/src/lib/readerLoginForm.ts')), 'provider fixture and candidate core must not enter production module graph')
+assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('fixtures/provider-account')||path.includes('src/modules/reader-private/')||path.endsWith('src/lib/readerAuthorizationStore.ts')||path.endsWith('src/lib/readerSessions.ts')||path.endsWith('src/lib/readerAccount.ts')||path.endsWith('src/lib/readerLoginSchema.ts')||path.endsWith('web/src/lib/readerLoginForm.ts')), 'provider fixture and candidate core must not enter production module graph')
 const run=(bindings,outboundService=async()=>{assert.fail('auth fixture must never make external requests')})=>new Miniflare({...convertV4MiniflareOptions({
   modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-01',
   d1Databases:{DB:'isolated-auth-db'},kvNamespaces:{CACHE:'isolated-auth-cache'},
@@ -210,3 +210,5 @@ test('后台书源配置摘要：管理员只读静态表单结构，无脚本/�
   const list=await (await req('/api/read/admin/sources',{headers:{Cookie}})).json()
   assert.ok(list.sources.every(row=>!Object.hasOwn(row,'login_preview')),'no added list payload')
 })
+
+import "./fixtures/reader-private/acceptance.mjs"
