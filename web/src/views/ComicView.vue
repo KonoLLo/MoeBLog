@@ -31,6 +31,7 @@ import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
 import ComicPreview from '@/components/ComicPreview.vue'
+import { exploreTarget, type ExploreTarget } from '@/lib/comicExploreTarget'
 import { publicImageUrl } from '@/lib/legadoAddress'
 import { stripOffset, swipeStep, nearChapterEnd } from '@/lib/comicReading'
 import { ComicPageCache } from '@/lib/comicPageCache'
@@ -294,6 +295,8 @@ const catFilters = ref<CategoryFilter[]>([])
 const catCatalog = ref<{src:LoadedSource; parts:CategoryPart[]}[]>([])
 
 interface CategoryItem {
+  moreTarget?: ExploreTarget
+  exploreJump?: true
   partTitle?:string
   kind?: 'search' | 'ranking'
   options?: (string | null)[]
@@ -496,6 +499,12 @@ async function openSection(row: SectionRow, page = 1) {
 }
 
 function onMore(row: SectionRow) {
+  const job = row.jobs.length === 1 ? row.jobs[0] : undefined
+  if (job?.cat?.moreTarget && canExploreMore(job.src)) {
+    catSource.value = job.src
+    void openExploreMore(job.cat)
+    return
+  }
   openSection(row)
 }
 
@@ -543,10 +552,15 @@ async function loadCategories() {
         }
         // Open multi-part feeds lazily for a selected source. Reuse the cached response for each section.
         if(targets.length===1 && ['singlePageWithMultiPart','multiPartPage','mixed'].includes(x.type)){
-          const data=await callSource<{parts?:{title?:string;comics?:Comic[]}[]}>(s.key,'__loadExplore',[x.index,1],undefined,signal).catch(()=>null)
-          const names=new Set(data?.parts?.filter(p=>p.title&&p.comics?.length).map(p=>p.title))
+          const data=await callSource<{parts?:{title?:string;comics?:Comic[];viewMore?:unknown}[]}>(s.key,'__loadExplore',[x.index,1],undefined,signal).catch(()=>null)
+          const names=new Map<string,ExploreTarget|null>()
+          for(const part of data?.parts??[]){
+            if(typeof part.title==='string' && part.title && part.comics?.length)
+              names.set(part.title,names.has(part.title) ? null : exploreTarget(part.viewMore))
+          }
           if(names.size){
-            for(const name of names)if(name)items.push({...item,label:name,partTitle:name})
+            for(const [name,target] of names)
+              items.push({...item,label:name,partTitle:name,...(target ? {moreTarget:target} : {})})
             continue
           }
         }
@@ -589,7 +603,18 @@ function resetCatPool() {
 }
 
 function catItemKey(item: CategoryItem): string {
-  return JSON.stringify([item.kind, item.category, item.param, item.options, item.partTitle])
+  return JSON.stringify([item.kind, item.category, item.param, item.options, item.partTitle, item.exploreJump])
+}
+
+function canExploreMore(src: LoadedSource | null): boolean {
+  const id=src ? sourceIds.get(src.key) : undefined
+  return !!src && srcKey.value===src.key && id!=null && levels.value.get(id)===false &&
+    sources.value.some(s=>s.key===src.key)
+}
+
+function openExploreMore(item: CategoryItem) {
+  if (!item.moreTarget || !canExploreMore(catSource.value)) return
+  void loadCategory({...item.moreTarget,label:item.label+' · 更多',exploreJump:true})
 }
 
 async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean; retainFilters?: boolean }) {
@@ -597,6 +622,27 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
   if (!src) return
   const seq = ++catSeq
   const signal = categoryScope.next()
+  if (item.exploreJump) {
+    // Only explicit clicks/pages reach this path; refresh the tiny enabled-level
+    // list as ordinary search does. Fail closed on missing or changed status.
+    const previousStage=stage.value
+    try {
+      const latest=await loadSearchLevels('comic',signal)
+      if (signal.aborted || seq!==catSeq || previousStage!==stage.value || catSource.value?.key!==src.key || srcKey.value!==src.key) return
+      levels.value=latest
+      if (!canExploreMore(src)) {
+        loadingCat.value=false
+        toast('此书源当前不可使用查看更多', 'info')
+        return
+      }
+    } catch (error) {
+      if (!signal.aborted && seq===catSeq) {
+        loadingCat.value=false
+        toast('无法确认书源状态，请重试', 'info')
+      }
+      return
+    }
+  }
   const keepPool =
     !!opts?.keepPool &&
     !!catPoolSource &&
@@ -1766,11 +1812,12 @@ onMounted(async () => {
         </div>
         <div v-for="(part, group) in catParts" :key="group" class="category-group w-full flex flex-wrap items-center gap-2">
           <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
-          <button v-for="(c,i) in part.items" :key="i" class="chip"
-            :class="{ on: curCat && catItemKey(curCat) === catItemKey(c) }"
-            @click="loadCategory(c)">
-            {{ c.label }}
-          </button>
+          <template v-for="(c,i) in part.items" :key="i">
+            <button class="chip" :class="{ on: curCat && catItemKey(curCat) === catItemKey(c) }"
+              @click="loadCategory(c)">{{ c.label }}</button>
+            <button v-if="c.moreTarget && canExploreMore(catSource)" class="chip explore-more"
+              @click="openExploreMore(c)">{{ c.label }} · 查看更多</button>
+          </template>
         </div>
       </template>
 

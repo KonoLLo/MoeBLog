@@ -14,7 +14,7 @@ const host='https://fixture.invalid'
 const started=[]
 const rejected=[]
 const signed=new Map()
-let activeImages=0,maxActiveImages=0,heldFirst=null,directHits=0,anonymousCheck=false,adminSaves=0
+let specialFixture=false, activeImages=0,maxActiveImages=0,heldFirst=null,directHits=0,anonymousCheck=false,adminSaves=0
 const verifiedPublicPaths=[]
 const imageTimers=new Set()
 const comic=(id,title)=>({id,title,subTitle:'Synthetic content',description:'Original local fixture'})
@@ -41,9 +41,17 @@ const fixtureScript=`class Fixture extends ComicSource {
       return {'Local group':[${JSON.stringify(grouped)}]}
     }},
     {title:'Mixed fixture',type:'mixed',load:index=>({data:[[{id:'mixed'+index,title:'Mixed '+index}]],maxPage:2})},
-    {title:'Page fixture',type:'multiPageComicList',load:page=>({comics:[{id:'p'+page,title:'Page '+page}],maxPage:2})}
+    {title:'Page fixture',type:'multiPageComicList',load:page=>({comics:[{id:'p'+page,title:'Page '+page}],maxPage:2})},
+    {title:'Explore targets',type:'multiPartPage',load:()=>[
+      {title:'Recent target',comics:[{id:'recent',title:'Recent sample'}],viewMore:{page:'category',attributes:{category:'new',param:'all'}}},
+      {title:'Legacy target',comics:[{id:'legacy',title:'Legacy sample'}],viewMore:'search:more-fixture'},
+      {title:'Slow target',comics:[{id:'slow',title:'Slow sample'}],viewMore:'category:slow@all'},
+      {title:'Invalid target',comics:[{id:'invalid',title:'Invalid sample'}],viewMore:{page:'search',sourceKey:'direct',attributes:{text:'forbidden'}}},
+      {title:'URL target',comics:[{id:'url',title:'URL sample'}],viewMore:'search:https://bad.invalid/'}
+    ]}
   ]
   category={title:'Local categories',parts:[{name:'author',type:'fixed',itemType:'search_with_namespace',categories:['Fixture']}]}
+  categoryComics={load:(category,param,filters,page)=>this.get('/category?name='+encodeURIComponent(category)+'&param='+encodeURIComponent(param)+'&page='+page)}
   search={loadNext:(keyword,options,next)=>this.get('/search?q='+encodeURIComponent(keyword)+'&cursor='+encodeURIComponent(next??''))}
   comic={
     loadInfo:id=>this.get('/detail?id='+encodeURIComponent(id)),
@@ -132,10 +140,23 @@ function serveProxy(req,res,u){
       const next=cursor===''?'a':cursor==='a'?'b':'a'
       return send(res,{comics:[comic('cycle-'+(cursor||'start'),'Cycle '+cursor)],next})
     }
+    if(q==='more-fixture')return send(res,{comics:[comic('more-search','Legacy full search')],next:null})
     if(q==='aggregate')return send(res,{comics:[comic('aggregate','Fixture aggregate comic')],next:null})
     if(q==='author:Fixture')return send(res,{comics:[grouped],next:null})
     assert.equal(q,'fixture');assert.ok(cursor===''||cursor==='second')
     return send(res,cursor===''?{comics:rows1,next:'second'}:{comics:rows2,next:null})
+  }
+  if(target.pathname==='/category'){
+    assert.equal(sourceKey,'fixture')
+    const name=target.searchParams.get('name'), page=Number(target.searchParams.get('page'))
+    assert.equal(target.searchParams.get('param'),'all')
+    assert.ok(['new','slow'].includes(name))
+    assert.ok([1,2].includes(page))
+    if(name==='slow'){
+      deferImage(1600,()=>{if(!res.destroyed)send(res,{comics:[comic('slow-full','Stale slow full result')],maxPage:1})})
+      return
+    }
+    return send(res,{comics:page===1?Array.from({length:18},(_,i)=>comic('full-'+i,'Full category '+i)):[comic('full-last','Full category last')],maxPage:2})
   }
   if(target.pathname==='/detail'){
     const id=target.searchParams.get('id')
@@ -179,7 +200,7 @@ const server=createServer(async(req,res)=>{
     if(u.pathname==='/__fixture/direct.png'){directHits++;return send(res,directPng,'image/png')}
     if(u.pathname==='/api/site-config')return send(res,config)
     if(u.pathname==='/api/comic/sources')return send(res,{sources})
-    if(u.pathname==='/api/comic/source-levels')return send(res,{sources:sources.map(({id,is_special})=>({id,is_special}))})
+    if(u.pathname==='/api/comic/source-levels')return send(res,{sources:sources.map(({id,is_special})=>({id,is_special:id===1&&specialFixture?1:is_special}))})
     if(anonymousCheck&&['/api/comic/sign','/proxy/fetch'].includes(u.pathname)){
       assert.equal(req.headers.cookie,undefined,'public host transport must omit site cookie')
       assert.equal(req.headers.authorization,undefined,'public host transport must omit site authorization')
@@ -393,6 +414,8 @@ try{
         ck(one.maxPage===1&&one.parts[0].comics[0].id==='grouped'&&end.parts.length===0&&end.maxPage===1,'single explore');
         ck((await call('__loadExplore',1,2)).parts[0].comics[0].id==='mixed1','mixed zero-based');
         ck((await call('__loadExplore',2,1)).comics[0].id==='p1','paged one-based');
+        const targets=await call('__loadExplore',3,1);
+        ck(targets.parts[0].viewMore.attributes.param==='all'&&targets.parts[1].viewMore==='search:more-fixture','explore target preserved');
         for(let page=1;page<=3;page++){const result=await call('search','cycle',[],page);ck(result.comics.length===1&&result.maxPage===(page===3?3:null),'cursor page '+page)}
         ck((await call('search','cycle',[],4)).comics.length===0,'cursor terminal');
         ck((await call('__categoryParts')).parts[0].items[0].category==='author:Fixture','legacy category target');
@@ -420,6 +443,46 @@ try{
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
   await sess('/url',{url:root+'/comic/'})
   await wait(textIs('.discovery .sel-btn','Fixture Venera'),'Vue default source')
+  // The actual browser's category catalog retains targets without automatic requests.
+  await wait(textIs('.discovery button','分类'),'category entry')
+  await click('.discovery button','分类')
+  await wait(textIs('.explore-more','Recent target'),'modern target action')
+  assert.equal(started.filter(x=>x.path==='/category'||x.params.q==='more-fixture').length,0)
+  assert.equal(await js(textIs('.explore-more','Invalid target')),false)
+  assert.equal(await js(textIs('.explore-more','URL target')),false)
+  await click('.explore-more','Recent target')
+  await wait(textIs('main .mcard','Full category 0'),'modern full category')
+  assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/category'&&x.params.name==='new'&&x.params.param==='all'&&x.params.page==='1'))
+  await click('main .pager button[aria-label="下一页"]')
+  await wait(textIs('main .mcard','Full category last'),'modern target page 2')
+  assert.ok(started.some(x=>x.path==='/category'&&x.params.name==='new'&&x.params.page==='2'))
+  await click('.category-group button','Recent target')
+  await wait(textIs('main .mcard','Recent sample'),'return to original section')
+  await click('.explore-more','Legacy target')
+  await wait(textIs('main .mcard','Legacy full search'),'legacy same-source search')
+  assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.params.q==='more-fixture'))
+  await click('.explore-more','Slow target')
+  for(let i=0;i<50&&!started.some(x=>x.path==='/category'&&x.params.name==='slow');i++)await pause(50)
+  assert.ok(started.some(x=>x.path==='/category'&&x.params.name==='slow'),'slow target started')
+  await click('.browse-bar button','返回首页')
+  await wait(exists('.discovery .sel-btn'),'leave slow exploration')
+  await selectSource('全部书源')
+  await pause(1700)
+  assert.equal(await js(textIs('main .mcard','Stale slow full result')),false)
+  assert.equal(await js(exists('.explore-more')),false)
+  await selectSource('Fixture Venera')
+  await wait(textIs('.discovery button','分类'),'reenter ordinary source')
+  await click('.discovery button','分类')
+  await wait(textIs('.explore-more','Recent target'),'ordinary action before level refresh')
+  specialFixture=true
+  const beforeBlocked=started.filter(x=>x.path==='/category').length
+  await click('.explore-more','Recent target')
+  await wait('return !document.querySelector(".explore-more")','new special level hides action')
+  assert.equal(started.filter(x=>x.path==='/category').length,beforeBlocked)
+  specialFixture=false
+  await click('.browse-bar button','返回首页')
+  await wait(exists('.discovery .sel-btn'),'exploration returns home')
+  console.log('PASS explicit Venera viewMore modern/legacy, page 2, original section, special recheck and source switch cancellation')
   await search('fixture')
   await wait(textIs('main .mcard','Fixture grouped comic'),'first search result')
   await wait(exists('main .pager button[aria-label="下一页"]'),'search next enabled')
