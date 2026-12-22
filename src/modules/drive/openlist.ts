@@ -84,13 +84,27 @@ async function loginToken(env: Bindings, url: string, user: string, pass: string
   return token
 }
 
-/** 路径必须以 / 开头，不允许 .. 穿越 */
+/** 路径安全校验只检查解码视图，不改写合法的文件名、空格或字面百分号。 */
 export function normalizePath(raw: string): string | null {
-  const p = raw.trim()
-  if (!p.startsWith('/')) return null
-  if (p.split('/').some((seg) => seg === '..')) return null
-  if (p.length > 400) return null
-  return p.replace(/\/{2,}/g, '/')
+  if (!raw.startsWith('/') || raw.length > 400) return null
+  const forbidden = (p: string) =>
+    /[\\\x00-\x1f\x7f-\x9f]/.test(p) ||
+    /%c2%[89][0-9a-f]/i.test(p) ||
+    p.split('/').some(seg => seg === '.' || seg === '..')
+  if (forbidden(raw)) return null
+
+  // 有些后端还会解码路径。只在校验副本内处理 ASCII 百分号序列，
+  // 未配对的百分号、Unicode 文件名及原始字面值不被误解码。
+  let view = raw
+  for (let i = 0; i < 5; i++) {
+    const next = view.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    if (forbidden(next)) return null
+    if (next === view) break
+    view = next
+  }
+  // 过深的嵌套不继续解析，明确拒绝而不是传给上游。
+  if (/%[0-7][0-9a-f]/i.test(view)) return null
+  return raw.replace(/\/{2,}/g, '/')
 }
 
 async function call<T>(cfg: OpenListConfig, endpoint: string, body: unknown): Promise<T> {
@@ -156,12 +170,24 @@ interface RawGet {
   is_dir?: boolean
 }
 
+/** 浏览器直连下载只接受明确的 HTTP(S) 地址；保留合法签名查询。 */
+function downloadUrl(raw: unknown): string {
+  if (typeof raw !== 'string' || /[\\\x00-\x1f\x7f-\x9f]/.test(raw)) throw new Error('无效下载地址')
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)
+  if (!authority || authority[1].includes('@')) throw new Error('无效下载地址')
+  try {
+    const url = new URL(raw)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error()
+    return url.href
+  } catch { throw new Error('无效下载地址') }
+}
+
 /** 实时换取下载直链。直链一般 1–2 小时过期，所以不缓存。 */
 export async function getLink(cfg: OpenListConfig, path: string): Promise<string> {
   const d = await call<RawGet>(cfg, '/api/fs/get', { path })
-  if (d.raw_url) return d.raw_url
+  if (d.raw_url !== undefined && d.raw_url !== null && d.raw_url !== '') return downloadUrl(d.raw_url)
 
   const encoded = path.split('/').map(encodeURIComponent).join('/')
   const sign = d.sign ? `?sign=${encodeURIComponent(d.sign)}` : ''
-  return `${cfg.url}/d${encoded}${sign}`
+  return downloadUrl(`${cfg.url}/d${encoded}${sign}`)
 }
