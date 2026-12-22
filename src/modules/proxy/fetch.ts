@@ -240,6 +240,8 @@ function cacheKeyFor(url: string, headers: Headers): Request | null {
 
 function hasSensitiveHeaders(headers: Headers): boolean {
   for (const name of headers.keys()) {
+    // 仅标准 AJAX 标记是非凭据；其他值继续按敏感请求头处理。
+    if (name.toLowerCase() === 'x-requested-with' && headers.get(name) === 'XMLHttpRequest') continue
     if (SENSITIVE_HEADERS.has(name.toLowerCase()) || !['accept','accept-language','user-agent','referer','content-type','sec-fetch-dest','sec-fetch-mode','sec-fetch-site','sec-fetch-user','upgrade-insecure-requests'].includes(name.toLowerCase())) return true
   }
   return false

@@ -101,3 +101,39 @@ test('视频实际代理入口保留 206/Range seek，未知长度长流不写�
   assert.deepEqual([...new Uint8Array(await stream.arrayBuffer())],[1,2,3])
   assert.equal(puts,0)
 })
+
+
+test('HTTP 匿名 POST 仅接受标准 XMLHttpRequest 标记；其他值或凭据不得出站', async t => {
+  const old = globalThis.fetch
+  t.after(() => { globalThis.fetch = old })
+  const origin = 'http://public-comic.example.org'
+  const scope = { kind: 'comic', id: 19 }
+  const cfg = { headers:null, cookie:null, token:null, account:null, password:null }
+  const db = { prepare() { return { bind(){return this}, async first(){return cfg} } } }
+  const env = { DB: db, STREAM_SECRET: 'fixture-only-http-signing',
+    SOURCE_PROXY_POLICIES: JSON.stringify({'comic:19': [{origin, path:'/data/rank', methods:['POST'], credentials:false}]}) }
+  const key = await makeFetchKey(env, db, origin, '', 60, scope)
+  const app = new Hono()
+  app.all('/proxy/fetch', handleFetch)
+  const path = '/proxy/fetch?' + new URLSearchParams({k:key,u:origin+'/data/rank'})
+  let calls = 0
+  globalThis.fetch = async (url, init) => {
+    calls++
+    assert.equal(url, origin+'/data/rank')
+    assert.equal(init.method, 'POST')
+    assert.equal(init.headers.get('X-Requested-With'), 'XMLHttpRequest')
+    assert.equal(init.headers.has('Authorization'), false)
+    assert.equal(init.headers.has('Cookie'), false)
+    return new Response('fixture rank', {headers:{'Content-Type':'text/plain'}})
+  }
+  const send = (extra) => app.request(path, {method:'POST',body:'page=1',headers:{
+    'x-proxy-content-type':'application/x-www-form-urlencoded','x-proxy-x-requested-with':'XMLHttpRequest',...extra}}, env)
+  for (const extra of [
+    {'x-proxy-x-requested-with':'custom-value'},
+    {'x-proxy-authorization':'Bearer fixture-secret'},
+    {'x-proxy-cookie':'session=fixture-secret'},
+  ]) assert.equal((await send(extra)).status,403)
+  assert.equal(calls,0)
+  assert.equal((await send({})).status,200)
+  assert.equal(calls,1)
+})
