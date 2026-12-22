@@ -2,6 +2,7 @@ import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
+import { textSupplement } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
@@ -82,7 +83,7 @@ export interface BookSource {
     tocUrl?: string
   }
   ruleToc?: { catalogUrl?:string; catalogPost?:string; chapterList?: string; chapterName?: string; chapterUrl?: string; reverse?: boolean; nextTocUrl?: string; isVip?: string; isPay?: string; isVolume?: string }
-  ruleContent?: { content?: string; replaceRegex?: string; nextContentUrl?: string; title?: string }
+  ruleContent?: { content?: string; subContent?: string; replaceRegex?: string; nextContentUrl?: string; title?: string }
 }
 
 export interface BookItem {
@@ -2153,6 +2154,7 @@ async function contentRaw(
   const seen = new Set<string>()
   let url = chapterUrl
   let polluted = false
+  let supplement = ''
 
   for (let page = 0; url && page < MAX_CONTENT_PAGES; page++) {
     throwIfAborted(signal)
@@ -2164,6 +2166,12 @@ async function contentRaw(
     if (fetched.polluted || pollutedBookRaw(text)) polluted = true
     if(/<title[^>]*>\s*(?:Loading\.{3}|Just a moment\.\.\.)\s*<\/title>/i.test(text))
       throw Error('源站要求浏览器验证，请前往原站阅读或更换书源。')
+    // Only the first response already obtained by the ordinary text reader.
+    // Do not alter the address-only optimization or fetch any supplemental URL.
+    if (page === 0 && rc.subContent && !polluted && /^https?:\/\//i.test(url)) {
+      const value = textSupplement(rc.subContent,text)
+      if (value && !pollutedBookText(value)) supplement=value
+    }
     let html = ''
     let next = ''
     const baseUrl = url
@@ -2194,11 +2202,15 @@ async function contentRaw(
   if (pollutedBookText(out)) polluted = true
   if (meta) meta.polluted = polluted
   if (polluted) throw new Error(POLLUTED_BOOK_ERROR)
-  return out
+  // Keep the primary replacement/sanitizer and alternate detection unchanged.
+  // The supplement cannot restore a missing primary body or create links/images.
+  if (!supplement || !readable(out)) return out
+  const plain = supplement.split('\n').map(line=>'<p>'+line.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</p>').join('')
+  return out+plain
 }
 
 function contentKey(src: BookSource, url: string) {
-  return JSON.stringify(['book:content:v2', src.sourceId ?? src.bookSourceUrl, url])
+  return JSON.stringify([src.ruleContent?.subContent?'book:content:v2:sub':'book:content:v2', src.sourceId ?? src.bookSourceUrl, url])
 }
 
 interface CachedChapter {
