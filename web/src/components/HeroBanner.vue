@@ -7,6 +7,8 @@ import { publicAssetUrl } from '@/lib/assets'
 import { whenPageLoaded } from '@/lib/postLoad'
 import {
   SITE_DEFAULTS,
+  imageVariantSrcset,
+  fallbackImageVariant,
   assetDisplayUrl,
   isInternalLink,
   linkUrl,
@@ -220,10 +222,10 @@ onBeforeUnmount(() => {
         <img
           v-if="loaded[i]"
           :src="u"
-          :srcset="skySources(u)"
-          :sizes="isSky(u) ? '100vw' : undefined"
+          :srcset="imageVariantSrcset(u) || skySources(u)"
+          sizes="100vw"
           :data-sky="isSky(u) || undefined"
-          @error="($event.target as HTMLImageElement).removeAttribute('srcset')"
+          @error="fallbackImageVariant"
           alt=""
           referrerpolicy="no-referrer"
           decoding="async"

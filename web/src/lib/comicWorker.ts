@@ -56,6 +56,7 @@ let seq = 0
 let workerReady = false
 let lastSources: WorkerSource[] | null = null
 let lastSourcesSig = ''
+let sourceRevision = 0
 let lastLoadResult: LoadedSourcesResult | null = null
 let reloadPromise: Promise<unknown> | null = null
 
@@ -70,6 +71,7 @@ interface PendingCall {
   reject: (e: Error) => void
   timer: number
   cleanup: () => void
+  progress?: (source: LoadedSource) => void
 }
 
 const pending = new Map<number, PendingCall>()
@@ -106,6 +108,7 @@ function ensureWorker(): Worker {
     if (worker !== w) return
     const p = pending.get(e.data?.id)
     if (!p) return
+    if (e.data.progress) { p.progress?.(e.data.progress); return }
     pending.delete(e.data.id)
     window.clearTimeout(p.timer)
     p.cleanup()
@@ -168,6 +171,7 @@ function postRaw<T>(
   timeoutMs: number,
   timeoutMessage: string,
   signal?: AbortSignal,
+  progress?: (source: LoadedSource) => void,
 ): Promise<T> {
   if (signal?.aborted) return Promise.reject(abortError())
   let w: Worker
@@ -195,7 +199,7 @@ function postRaw<T>(
     const cleanup = () => {
       removeAbort()
     }
-    pending.set(id, { resolve, reject, timer, cleanup })
+    pending.set(id, { resolve, reject, timer, cleanup, progress })
     if (signal) {
       removeAbort = onAbort(signal, () => {
         const p = pending.get(id)
@@ -248,16 +252,18 @@ async function send<T>(
   return postRaw<T>(msg, timeoutMs, timeoutMessage, signal)
 }
 
-export async function loadSources(input: WorkerSource[], signal?: AbortSignal): Promise<LoadedSourcesResult> {
+export async function loadSources(input: WorkerSource[], signal?: AbortSignal, firstReady?: (source: LoadedSource) => void): Promise<LoadedSourcesResult> {
   throwIfAborted(signal)
   const sources = input
   const sig = sources
     .map((s) => `${s.key}\u0000${s.hasToken ? '1' : '0'}\u0000${s.hasCookie ? '1' : '0'}\u0000${JSON.stringify(s.settings)}\u0000${s.script}`)
     .join('\u0001')
   if (worker && workerReady && lastSources && lastSourcesSig === sig && lastLoadResult) {
+    if (lastLoadResult.loaded[0]) firstReady?.(lastLoadResult.loaded[0])
     return lastLoadResult
   }
   lastSources = sources
+  if (lastSourcesSig !== sig) sourceRevision += 1
   lastSourcesSig = sig
   lastLoadResult = null
   if (reloadPromise) {
@@ -274,10 +280,17 @@ export async function loadSources(input: WorkerSource[], signal?: AbortSignal): 
     {
       cmd: 'load',
       sources,
+      progress: !!firstReady,
     },
     LOAD_TIMEOUT,
     '书源加载超时',
     signal,
+    (source) => {
+      if (lastSources !== sources || signal?.aborted) return
+      // 只允许已初始化的首源开始调用，不在后台加载过程中重启 Worker。
+      workerReady = true
+      firstReady?.(source)
+    },
   )
   if (lastSources === sources && !signal?.aborted) {
     workerReady = true
@@ -308,7 +321,7 @@ export async function imagePipeline(
   signal?: AbortSignal,
 ): Promise<{ image: boolean; thumb: boolean }> {
   return cached(
-    `comic:pipeline:${sourceKey}`,
+    `comic:pipeline:${sourceRevision}:${sourceKey}`,
     TTL.static,
     async (sharedSignal) => {
       const res = await send<{ result: { image: boolean; thumb: boolean } }>(
@@ -433,7 +446,7 @@ export async function callSource<T>(
   signal?: AbortSignal,
   opts?: { fresh?: boolean; ttl?: number },
 ): Promise<T> {
-  const key = `comic:call:${sourceKey}:${method}:${JSON.stringify(args)}:${referer || ''}`
+  const key = `comic:call:${sourceRevision}:${sourceKey}:${method}:${JSON.stringify(args)}:${referer || ''}`
   if (opts?.fresh) cacheDelete(key)
   const ttl = opts?.ttl ?? callTtl(method)
   const run = async (sharedSignal: AbortSignal) => {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { imageVariantSrcset, fallbackImageVariant } from '@/lib/siteConfig'
+
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronLeft, ChevronRight, Folder, Loader2, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
@@ -142,6 +144,9 @@ onBeforeUnmount(() => {
       >
         <img
           :src="img.url"
+          :srcset="imageVariantSrcset(img.url)"
+          sizes="(max-width: 500px) 90vw, 300px"
+          @error="fallbackImageVariant"
           :alt="img.name"
           loading="lazy"
           decoding="async"
