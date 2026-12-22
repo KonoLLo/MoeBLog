@@ -1,7 +1,7 @@
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, type Chapter } from './chapterChoice'
-import { jsonPath, xpath, combine } from './legadoRules'
+import { jsonPath, xpath, combine, isXPathRule } from './legadoRules'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
@@ -1204,7 +1204,7 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     return applyRegex(joined, re, rep)
   }
 
-  if (/^(?:@xpath:|\.?\/\/)/i.test(clean)) {
+  if (isXPathRule(clean)) {
     const values=xpath(root,clean).map(x=>{
       if(typeof x==='string') return x
       const value=x.textContent?.trim() ?? ''
@@ -1317,7 +1317,7 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
     if(first.length && pair.op==='||')return first
     return first.concat(await pickList(ctx,root,pair.right,baseUrl))
   }
-  if (/^(?:@xpath:|\.?\/\/)/i.test(raw)) return xpath(root,raw)
+  if (isXPathRule(raw)) return xpath(root,raw)
   const r = stripJs(raw).replace(/^@json:/i,'').replace(/^@css:\s*/i, '')
   if (!r) return []
 
