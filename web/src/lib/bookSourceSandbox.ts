@@ -5,6 +5,7 @@
 
 import { versionedAssetUrl } from '@/lib/assets'
 import { abortError, isAbortError, throwIfAborted } from '@/lib/abort'
+import { selectLocal, selectionKey, validateSelection, type SelectionRequest, type SelectionResult } from './legadoSelection'
 
 const SANDBOX_URL = versionedAssetUrl('/workers/book-source-sandbox.html')
 const SANDBOX_FLAG = 'moe-book-source-sandbox'
@@ -12,6 +13,8 @@ const READY_TIMEOUT = 5_000
 const EVAL_TIMEOUT = 5_000
 const MAX_NET_ROUNDS = 8
 const MAX_NET_REQUESTS = 32
+const MAX_SELECT_REQUESTS=16
+const MAX_SELECT_BYTES=512*1024
 
 export interface SandboxNetRequest {
   url: string
@@ -160,6 +163,7 @@ interface SandboxMessage {
   value?: unknown
   error?: unknown
   missing?: unknown
+  selectionMissing?: unknown
   variable?: unknown
   loginHeader?: unknown
   sourceValues?: unknown
@@ -171,6 +175,7 @@ interface SandboxMessage {
 interface RawResult {
   value: string
   missing: SandboxNetRequest[]
+  selectionMissing: SelectionRequest[]
   variable?: string
   loginHeader?: string
   sourceValues?: Record<string,string>
@@ -288,11 +293,16 @@ function onWindowMessage(event: MessageEvent): void {
   pending.delete(id)
   window.clearTimeout(p.timer)
   if (data.ok === true) {
-    let missing:SandboxNetRequest[]
-    try{missing=parseMissing(data.missing)}catch(e){p.reject(e instanceof Error?e:new Error('书源请求格式无效'));return}
+    let missing:SandboxNetRequest[],selectionMissing:SelectionRequest[]
+    try{
+      missing=parseMissing(data.missing)
+      const raw=data.selectionMissing
+      if(raw!==undefined&&(!Array.isArray(raw)||raw.length>MAX_SELECT_REQUESTS))throw Error('书源选择器请求超出预算')
+      selectionMissing=Array.isArray(raw)?raw.map(validateSelection):[]
+    }catch(e){p.reject(e instanceof Error?e:new Error('书源请求格式无效'));return}
     p.resolve({
       value: typeof data.value === 'string' ? data.value : String(data.value ?? ''),
-      missing,
+      missing,selectionMissing,
       variable: typeof data.variable === 'string' ? data.variable : undefined,
       loginHeader: typeof data.loginHeader === 'string' ? data.loginHeader : undefined,
       sourceValues: data.sourceValues === undefined ? undefined : boundedValues(data.sourceValues),
@@ -413,6 +423,7 @@ export async function evalBookSourceJs(
   const state: SandboxState = options?.state ?? { variable: '', loginHeader: '', loginInfo: {} }
   const lib = String(options?.lib ?? '')
   const netCache: Record<string, SandboxNetResponse> = {}
+  const selectionCache:Record<string,SelectionResult>=Object.create(null)
   // Replay is a provisional computation: publish source/book/chapter state only
   // after no network dependencies remain. A dynamic second POST is unsafe;
   // never retry a distinct side-effecting request across replay rounds.
@@ -422,9 +433,11 @@ export async function evalBookSourceJs(
   const ruleCache=boundedCache(state.ruleCache,cacheClock)
   const book = boundedBook(options?.book)
   const chapter = boundedChapter(options?.chapter)
-  let fetched = 0
+  let fetched = 0,netRounds=0,selected=0,selectionBytes=0
   let postKey = ''
-  for (let round = 0; round < MAX_NET_ROUNDS; round++) {
+  // Preserve the original network replay budget; local pure selectors get
+  // their own bounded rounds, never relaxing network or POST restrictions.
+  for (let round = 0; round < MAX_NET_ROUNDS+MAX_SELECT_REQUESTS; round++) {
     throwIfAborted(signal)
     const outcome = await evalOnceWithDetails(
       {
@@ -435,7 +448,7 @@ export async function evalBookSourceJs(
         ...initial,
         book, chapter, ruleCache, cacheClock,
         ...(options?.jsonValue !== undefined ? {jsonValue:options.jsonValue} : {}),
-        net: netCache,
+        net: netCache,selectionCache,
         sourceKey: String(options?.sourceKey ?? ''),
         sourceName: String(options?.sourceName ?? '').slice(0,512),
         sourceHeader: String(options?.sourceHeader ?? ''),
@@ -444,6 +457,27 @@ export async function evalBookSourceJs(
       signal,
     )
     const missing = outcome.missing.filter(req => !Object.prototype.hasOwnProperty.call(netCache, netKey(req)))
+    const queries=outcome.selectionMissing.filter(req=>!Object.prototype.hasOwnProperty.call(selectionCache,selectionKey(req)))
+    const pendingReads=missing.filter(req=>req.method==='GET')
+    if(queries.length&&!pendingReads.length){
+      // Resolve pure dependencies before any possible write. Missing reads
+      // come first because selector input may be derived from their bodies.
+      for(const req of queries){
+        throwIfAborted(signal)
+        const key=selectionKey(req)
+        if(Object.prototype.hasOwnProperty.call(selectionCache,key))continue
+        if(selected>=MAX_SELECT_REQUESTS)throw Error('书源 JS 选择器请求超出总预算')
+        const encoder=new TextEncoder()
+        selectionBytes+=encoder.encode(key).length
+        if(selectionBytes>MAX_SELECT_BYTES)throw Error('书源 JS 选择器数据超出总预算')
+        const result=selectLocal(req)
+        selectionBytes+=encoder.encode(JSON.stringify(result)).length
+        if(selectionBytes>MAX_SELECT_BYTES)throw Error('书源 JS 选择器数据超出总预算')
+        throwIfAborted(signal)
+        selected++;selectionCache[key]=result
+      }
+      continue
+    }
     if (!missing.length) {
       throwIfAborted(signal)
       if (outcome.variable !== undefined) state.variable = outcome.variable.slice(0,8192)
@@ -457,8 +491,11 @@ export async function evalBookSourceJs(
       if(options?.chapter&&outcome.chapter)options.chapter.values=outcome.chapter.values
       return outcome.value
     }
+    if(++netRounds>=MAX_NET_ROUNDS)throw new Error('书源规则网络重放未收敛')
     if(!options?.net)throw new Error('书源规则需要网络，但此处不支持网络访问')
-    for (const req of missing) {
+    // Do not send a speculative POST assembled from an unresolved read or
+    // selector. Re-evaluation decides whether the write is still necessary.
+    for (const req of pendingReads.length?pendingReads:missing) {
       throwIfAborted(signal)
       const key=netKey(req)
       if(Object.prototype.hasOwnProperty.call(netCache,key))continue
@@ -471,5 +508,5 @@ export async function evalBookSourceJs(
       netCache[key]=boundedNetResponse(await options.net(req,signal))
     }
   }
-  throw new Error('书源规则网络重放未收敛')
+  throw new Error('书源规则重放未收敛')
 }

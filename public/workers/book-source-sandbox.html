@@ -508,6 +508,9 @@
           enumerable: false,
         })
       }
+      define('get',function(i){return Number.isInteger(Number(i))?list[Number(i)]??null:null})
+      define('size',function(){return list.length})
+      define('isEmpty',function(){return !list.length})
       // 目录规则会把提示行的链接也拿来取文字，单个节点取不到内容时跳过，不拖垮整页
       define('forEach', function (fn, thisArg) {
         for (var i = 0; i < list.length; i++) {
@@ -647,6 +650,9 @@
     var activeNet = {}
     var activeMissing = []
     var activeSeen = {}
+    var activeSelectionCache=Object.create(null)
+    var activeSelectionMissing=[]
+    var activeSelectionSeen=Object.create(null)
 
     function netKey(req) {
       var keys = Object.keys(req.headers).sort()
@@ -707,6 +713,7 @@
 
     function netRequest(method,url,body,headers) {
       var response=requestResult(method,url,body,headers)
+      if(!response&&requestMethod(method)==='POST')throw Error('等待书源响应')
       return response&&typeof response.body==='string'?response.body:''
     }
 
@@ -809,9 +816,68 @@
       return { url: url, method: opts.method, body: opts.body, headers: opts.headers }
     }
 
-    function makeJava() {
-      var stored = {}
+    function selectionInput(content){
+      if(content==null)return ''
+      if(typeof content==='string'||Object.prototype.toString.call(content)==='[object String]')return String(content)
+      if(content instanceof BookElement)return content.outerHtml()
+      if(Array.isArray(content)&&content.some(function(x){return x instanceof BookElement})&&content.every(function(x){return x instanceof BookElement||typeof x==='string'})){
+        return content.map(toStringSafe).join('\n')
+      }
+      try{
+        var encoded=JSON.stringify(content)
+        if(typeof encoded==='string')return encoded
+      }catch(_){}
+      throw Error('书源 JS 选择器内容暂不支持')
+    }
+
+    function addListAccess(list){
+      Object.defineProperties(list,{
+        get:{value:function(i){return Number.isInteger(Number(i))?list[Number(i)]??null:null},enumerable:false},
+        size:{value:function(){return list.length},enumerable:false},
+        isEmpty:{value:function(){return !list.length},enumerable:false}
+      })
+      return list
+    }
+
+    function makeSelection(initialContent,initialBase){
+      var content=initialContent
+      var selectionBase=toStr(initialBase)
+      function resolve(kind,rule,explicit,isUrl){
+        var input=selectionInput(explicit===undefined||explicit===null?content:explicit)
+        var req={kind:kind,rule:toStr(rule),input:input,baseUrl:selectionBase,isUrl:isUrl===true}
+        if(req.rule.length>2048||req.input.length>131072||req.baseUrl.length>2048)throw Error('书源 JS 选择器输入超出预算')
+        var key=JSON.stringify([req.kind,req.rule,req.input,req.baseUrl,req.isUrl])
+        if(Object.prototype.hasOwnProperty.call(activeSelectionCache,key)){
+          var result=activeSelectionCache[key]
+          var items=Array.isArray(result.items)?result.items:[]
+          if(result.kind==='nodes')return deserializeElements(items)
+          return addListAccess(JSON.parse(JSON.stringify(items)))
+        }
+        if(!activeSelectionSeen[key]){
+          if(activeSelectionMissing.length>=16)throw Error('书源 JS 选择器请求超出预算')
+          activeSelectionSeen[key]=true;activeSelectionMissing.push(req)
+        }
+        // Do not supply a fake value that could steer an upstream write.
+        throw Error('等待书源 JS 选择器')
+      }
       return {
+        setContent:function(value,base){content=value;if(base!==undefined&&base!==null)selectionBase=toStr(base)},
+        getString:function(rule,mContent,isUrl){return resolve('texts',rule,mContent,isUrl).map(toStringSafe).join('\n')},
+        getStringList:function(rule,mContent,isUrl){return resolve('texts',rule,mContent,isUrl)},
+        getElement:function(rule){return resolve('elements',rule,undefined,false)[0]??null},
+        getElements:function(rule){return resolve('elements',rule,undefined,false)}
+      }
+    }
+
+    function makeJava(initialContent, initialBase) {
+      var stored = {}
+      var selection=makeSelection(initialContent,initialBase)
+      return {
+        setContent:selection.setContent,
+        getString:selection.getString,
+        getStringList:selection.getStringList,
+        getElement:selection.getElement,
+        getElements:selection.getElements,
         put: function (key, value) {
           var k = String(key)
           var v = toStr(value)
@@ -1086,9 +1152,9 @@
       catch(err) {
         // A missing synchronous request is replayed by the host. Never
         // execute another interpretation of the same rule after runtime work.
-        if(activeMissing.length)return ''
+        if(activeMissing.length||activeSelectionMissing.length)return ''
         if(err&&err.name==='SyntaxError'&&/return/i.test(String(err.message||''))) {
-          try{v=make(code)}catch(next){if(activeMissing.length)return '';throw Error('书源规则 JS 执行失败或宿主功能暂不支持')}
+          try{v=make(code)}catch(next){if(activeMissing.length||activeSelectionMissing.length)return '';throw Error('书源规则 JS 执行失败或宿主功能暂不支持')}
         } else if(err&&err.message==='书源请求方法暂不支持，仅允许 GET 和 POST')throw Error(err.message)
         else throw Error('书源规则 JS 执行失败或宿主功能暂不支持')
       }
@@ -1110,15 +1176,18 @@
       activeNet = msg.net && typeof msg.net === 'object' ? msg.net : {}
       activeMissing = []
       activeSeen = {}
+      activeSelectionCache=msg.selectionCache&&typeof msg.selectionCache==='object'?msg.selectionCache:Object.create(null)
+      activeSelectionMissing=[]
+      activeSelectionSeen=Object.create(null)
       try {
-        java = makeJava()
+        var initialContent=Array.isArray(msg.elements)?deserializeElements(msg.elements):
+          msg.jsonValue!==undefined?jsonResult(msg.jsonValue):String(msg.result==null?'':msg.result)
+        java = makeJava(initialContent,msg.baseUrl)
         source = makeSource(msg)
         book=makeBook(msg.book);chapter=makeChapter(msg.chapter);ruleCache=makeRuleCache(msg.ruleCache,msg.cacheClock)
         value = runJsExpr(
           String(msg.code == null ? '' : msg.code),
-          Array.isArray(msg.elements)
-            ? deserializeElements(msg.elements)
-            : msg.jsonValue !== undefined ? jsonResult(msg.jsonValue) : String(msg.result == null ? '' : msg.result),
+          initialContent,
           String(msg.baseUrl == null ? '' : msg.baseUrl),
           String(msg.lib == null ? '' : msg.lib),
           java,
@@ -1145,7 +1214,7 @@
           id: id,
           ok: true,
           value: value,
-          missing: activeMissing,
+          missing: activeMissing, selectionMissing:activeSelectionMissing,
           variable: extra.variable,
           loginHeader: extra.loginHeader,
           sourceValues:extra.sourceValues,book:extra.book,chapter:extra.chapter,ruleCache:ruleCache&&ruleCache.snapshot(),
