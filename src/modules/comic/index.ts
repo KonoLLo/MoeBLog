@@ -61,7 +61,7 @@ comic.get('/sources', async (c) => {
  * 所以一次签名覆盖「主地址 + Referer」，具体地址在转发时带查询参数。
  */
 comic.post('/sign', async (c) => {
-  let body: { base?: unknown; referer?: unknown; sourceKey?: unknown }
+  let body: { base?: unknown; referer?: unknown; sourceKey?: unknown; sourceId?: unknown }
   try {
     body = await c.req.json()
   } catch {
@@ -72,6 +72,7 @@ comic.post('/sign', async (c) => {
   const base = String(body.base ?? '').trim()
   let referer = String(body.referer ?? '').trim()
   const sourceKey = String(body.sourceKey ?? '').trim()
+  const sourceId = typeof body.sourceId === 'number' && Number.isSafeInteger(body.sourceId) && body.sourceId > 0 ? body.sourceId : null
 
   const parsedBase = parsePublicHttpUrl(base)
   if (!parsedBase) return c.json({ error: '主地址不合法' }, 400)
@@ -83,10 +84,10 @@ comic.post('/sign', async (c) => {
 
   let scope: FetchScope | undefined
   const ttl = 600
-  if (sourceKey) {
-    const row = await c.env.DB.prepare('SELECT id, script FROM comic_sources WHERE source_key = ? AND enabled = 1')
-      .bind(sourceKey)
-      .first<{ id: number; script: string }>()
+  if (sourceId !== null || sourceKey) {
+    const row = sourceId !== null
+      ? await c.env.DB.prepare('SELECT id, script FROM comic_sources WHERE id = ? AND enabled = 1').bind(sourceId).first<{ id: number; script: string }>()
+      : await c.env.DB.prepare('SELECT id, script FROM comic_sources WHERE source_key = ? AND enabled = 1').bind(sourceKey).first<{ id: number; script: string }>()
     if (!row) return c.json({ error: '书源不可用' }, 403)
     if (!isHostAllowed(base, sourceProxyOrigins(c.env, 'comic', row.id, { script: patchComicSourceScript(row.script) }))) return c.json({ error: '地址不属于已启用漫画源' }, 403)
     scope = { kind: 'comic', id: row.id }

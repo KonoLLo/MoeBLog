@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { prefs } from '@/lib/prefs'
+import { useAmbientPolicy } from '@/lib/ambientPolicy'
+const { reduced, saveData, visible } = useAmbientPolicy()
 
 /**
  * 樱花飘落：可选的氛围装饰（设计案 3.5）。
@@ -16,7 +18,7 @@ const petals = Array.from({ length: 8 }, (_, i) => ({
 </script>
 
 <template>
-  <div v-if="prefs.petals" class="petals-layer pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+  <div v-if="prefs.petals && !reduced && !saveData && visible" class="petals-layer pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
     <span
       v-for="p in petals"
       :key="p.id"

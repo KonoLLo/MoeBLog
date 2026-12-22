@@ -215,6 +215,7 @@ const ALL = [
   ...INTEGRATION_FIELDS,
   ...HERO_FIELDS,
   { key: 'hero_carousel_seconds' },
+  { key: 'image_variants' },
   ...VERIFY_FIELDS,
   ...ANALYTICS_FIELDS,
   ...CUSTOM_FIELDS,
@@ -232,7 +233,7 @@ const TAB_KEYS: Record<TabId, readonly string[]> = {
     ...HITOKOTO.map((f) => f.key),
   ],
   nav: ['nav_menu', ...FOOTER_FIELDS.map((f) => f.key)],
-  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls'],
+  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls', 'image_variants'],
   appearance: [
     'live2d_enabled',
     'live2d_model',
@@ -271,9 +272,9 @@ const snapshot = ref<Record<string, string>>({})
 const lastSavedAt = ref('')
 
 const navItems = ref<NavMenuEntry[]>([])
-const analyticsOn = ref(SITE_DEFAULTS.analyticsEnabled)
-const customCodeOn = ref(SITE_DEFAULTS.customCodeEnabled)
-const maintenanceOn = ref(SITE_DEFAULTS.maintenanceEnabled)
+const analyticsOn = ref<boolean>(SITE_DEFAULTS.analyticsEnabled)
+const customCodeOn = ref<boolean>(SITE_DEFAULTS.customCodeEnabled)
+const maintenanceOn = ref<boolean>(SITE_DEFAULTS.maintenanceEnabled)
 const coverText = ref('')
 const listUrl = ref('')
 const live2d = ref(true)
@@ -282,9 +283,9 @@ const statusOn = ref(true)
 const statusCur = ref('online')
 /** 自定义 HLS 去广告规则，留空用内置 */
 const adFilterCode = ref('')
-const defaultDark = ref(SITE_DEFAULTS.defaultDark)
-const commentsOn = ref(SITE_DEFAULTS.commentsEnabled)
-const rssOn = ref(SITE_DEFAULTS.rssEnabled)
+const defaultDark = ref<boolean>(SITE_DEFAULTS.defaultDark)
+const commentsOn = ref<boolean>(SITE_DEFAULTS.commentsEnabled)
+const rssOn = ref<boolean>(SITE_DEFAULTS.rssEnabled)
 
 /** 只展开当前选中状态的文案框，跟前台显示保持一致 */
 const curStatus = computed(() => STATUSES.find((s) => s.v === statusCur.value) ?? STATUSES[0])
@@ -954,6 +955,18 @@ onMounted(load)
               <code>/api/random-cover</code> 也从这份清单里挑，加图只改 GitHub 仓库、不用重新部署。
             </p>
           </div>
+        </section>
+        <section class="card mt-4 p-5">
+          <h3 class="h-sec mb-4">响应式缩略图（可选）</h3>
+          <div class="field">
+            <label for="st-image-variants">原图地址 → 已上传的尺寸版本（JSON）</label>
+            <textarea id="st-image-variants" v-model="form.image_variants" class="ta !min-h-[130px]"
+              maxlength="8000" placeholder='{"https://example.com/original.webp":[{"url":"https://example.com/small.webp","width":448}]}'></textarea>
+          </div>
+          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+            支持首页、文章列表、头像、相册和轮播图。先用现有图床上传等比例缩略图，再填写实际宽度；每个原图最多 4 个尺寸，最多 24 张原图。
+            只填无凭据、无查询参数的公开图片地址。留空或缩略图失效时仍使用原图；相册大图预览始终使用原图。
+          </p>
         </section>
       </div>
 

@@ -18,6 +18,8 @@ const props = withDefaults(
     worker?: boolean
     directFirst?: boolean
     sourceKey?: string
+    /** 后台配置 ID，独立于脚本实例 key，仅用于公开代理签名。 */
+    sourceId?: number
     comicId?: string
     epId?: string | null
     /** 封面走 onThumbnailLoad，正文走 onImageLoad */
@@ -312,7 +314,7 @@ async function viaProxy() {
       {
         base: props.src,
         referer: props.referer,
-        sourceKey: props.sourceKey,
+        ...(props.sourceId != null ? { sourceId: props.sourceId } : { sourceKey: props.sourceKey }),
       },
       { signal: controller.signal },
     )

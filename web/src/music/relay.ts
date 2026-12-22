@@ -81,6 +81,8 @@ export async function relayKuwoDirect(
     } catch {
       return null
     }
+    if (response.status === 429)
+      throw Object.assign(Error('上游音乐服务请求过于频繁，请稍后重试或切换音源'), { code: 'rate_limited' })
     if (!response.ok) return null
     let text: string
     try {

@@ -129,6 +129,7 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   })
   const players = [], saved = []
+  let cloudEnabled = false
   let tick, teardown, hlsImports = 0
   class Player {
     video = { duration: 80, currentTime: 0, setAttribute() {}, addEventListener() {} }
@@ -141,6 +142,7 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
     vue: { ref: value => ({ value }), onBeforeUnmount: fn => { teardown = fn } },
     '@/lib/api': { post: async (_, body) => saved.push([body.episode, body.position]) },
     '@/lib/videoQuality': await import('../web/src/lib/videoQuality.ts'),
+    '@/lib/videoHistory': { cloudSyncEnabled: () => cloudEnabled, storedUserKey: () => 'test' },
     '@/lib/siteConfig': { useSiteConfig: () => ({ value: {} }) },
     '@/lib/iosPresentation': { isAppleTouch: () => false },
     artplayer: { default: Player },
@@ -170,8 +172,10 @@ test('rapid switching, MP4 proxy fallback and pause save only the active episode
   assert.equal(players[1].url, '/two')
   players[1].video.currentTime = 12
   players[1].handlers['video:pause']()
-  assert.deepEqual(saved, [['two', 12]])
+  assert.deepEqual(saved, [])
+  cloudEnabled = true
   tick()
+  assert.deepEqual(saved, [['two', 12]])
   players[1].video.currentTime = 16
   teardown()
   assert.deepEqual(saved, [['two', 12], ['two', 16]])

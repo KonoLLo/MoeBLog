@@ -3,15 +3,13 @@ import type { Bindings } from '../../lib/types'
 import { POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow } from './post'
 import { moderateComment } from '../ai/moderate'
 import { adminRoutes } from './admin'
-import { cacheJson, cached, invalidatePrefix, type CacheOptions } from '../../lib/cache'
+import { cachedBlog, cached, invalidatePrefix, type CacheOptions } from '../../lib/cache'
 import { SITE_DEFAULTS, getPublicSiteConfig, siteEnabled, siteInt } from '../../lib/site'
 
 const blog = new Hono<{ Bindings: Bindings }>()
 const viewBumps = new Map<string, number>()
 
-// 分页、正文、评论和搜索共用一个 KV 版本号，数据存边缘 Cache API。
-// 原有的 blog-posts: 前缀失效会同时清掉本地条目和共享版本号。
-// 先查内存再查版本，避免每次访问都消耗一次 KV 读取。
+// 列表、正文、评论与搜索共用 D1 版本，只把已发布的结果缓存在边缘。
 function cachedPost<T>(
   c: Context<{ Bindings: Bindings }>,
   key: string,
@@ -19,10 +17,7 @@ function cachedPost<T>(
   load: () => Promise<T>,
   options?: CacheOptions<T>,
 ): Promise<T> {
-  return cached(c.env, key, ttl, async () => {
-    const rev = await cached(c.env, 'blog-posts:revision', 86400, async () => crypto.randomUUID())
-    return cacheJson(c.executionCtx, rev + ':' + key, ttl, load, options)
-  }, { ...options, memoryOnly: true })
+  return cachedBlog(c.env, c.executionCtx, key, ttl, load, options)
 }
 
 function clampInt(raw: string | undefined, def: number, min: number, max: number): number {

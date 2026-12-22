@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
-import { cached } from '../../lib/cache'
+import { cachedBlog } from '../../lib/cache'
 import { getPublicSiteConfig, normalizeSiteUrl } from '../../lib/site'
 import { escapeXml } from './rss'
 
@@ -34,7 +34,7 @@ seo.get('/robots.txt', async (c) => {
 seo.get('/sitemap.xml', async (c) => {
   const cfg = await getPublicSiteConfig(c.env)
   const base = siteBase(cfg.site_url, c.req.url)
-  const xml = await cached<string>(c.env, `blog-posts:sitemap:${encodeURIComponent(base)}`, 600, async () => {
+  const xml = await cachedBlog<string>(c.env, c.executionCtx, `blog-posts:sitemap:${encodeURIComponent(base)}`, 600, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT slug, updated_at, created_at FROM posts WHERE status = 'published' ORDER BY created_at DESC LIMIT 2000`,
     ).all<{ slug: string; updated_at: number; created_at: number }>()
@@ -65,7 +65,7 @@ seo.get('/sitemap.xml', async (c) => {
   return new Response(xml, {
     headers: {
       'Content-Type': 'application/xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
+      'Cache-Control': 'no-store',
     },
   })
 })

@@ -47,7 +47,7 @@ ai.post('/write', requireAdmin(), async (c) => {
     const out = await generate(c.env, prompt, { temperature: 0.7, maxTokens: 1200 })
     return c.json({ result: out, used: usage.used, limit: usage.limit })
   } catch (e) {
-    await refund(c.env, 'write')
+    await refund(c.env, 'write', usage.day)
     const msg = e instanceof Error ? e.message : '生成失败'
     return c.json({ error: msg.slice(0, 160) }, 502)
   }

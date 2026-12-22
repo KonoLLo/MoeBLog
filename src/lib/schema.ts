@@ -141,6 +141,7 @@ const STATEMENTS: string[] = [
     updated_at INTEGER NOT NULL
   )`,
   `INSERT OR IGNORE INTO site_config (key, value, updated_at) VALUES
+    ('_blog_revision', 'initial', 0),
     ('ai_daily_limit', '200', 0),
     ('ai_limit_write', '100', 0),
     ('ai_limit_generate', '30', 0),
@@ -214,6 +215,7 @@ const STATEMENTS: string[] = [
     token TEXT NOT NULL UNIQUE,
     note TEXT,
     last_seen INTEGER,
+    interval_sec INTEGER NOT NULL DEFAULT 60,
     created_at INTEGER NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS monitor_records (
@@ -237,7 +239,7 @@ const STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_monitor_records_node_ts ON monitor_records(node_id, ts DESC)`,
 ]
 
-let ready = false
+let readyUntil = 0
 /** 老库升级要补的列：表名、列名、类型 */
 const NEED_COLUMNS: [string, string, string][] = [
   ['posts', 'cover', 'TEXT'],
@@ -258,15 +260,16 @@ const NEED_COLUMNS: [string, string, string][] = [
   ['book_sources', 'token_expires_at', 'INTEGER'],
   ['book_sources', 'auth_error', 'TEXT'],
   ['video_sites', 'sort_order', 'INTEGER'],
+  ['monitor_nodes', 'interval_sec', 'INTEGER NOT NULL DEFAULT 60'],
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '1'
+const SCHEMA_VERSION = '3'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 
 export async function ensureSchema(db: D1Database): Promise<void> {
-  if (ready) return
+  if (Date.now() < readyUntil) return
   initializing ??= initialize(db).finally(() => { initializing = undefined })
   return initializing
 }
@@ -287,7 +290,7 @@ async function isCurrent(db: D1Database, now: number): Promise<boolean> {
 async function initialize(db: D1Database): Promise<void> {
   const now = Math.floor(Date.now() / 1000)
   if (!(await isCurrent(db, now))) await reconcile(db, now)
-  ready = true
+  readyUntil = Date.now() + RECHECK_SECONDS * 1000
 }
 
 async function reconcile(db: D1Database, now: number): Promise<void> {
@@ -312,6 +315,8 @@ async function reconcile(db: D1Database, now: number): Promise<void> {
     const name = sql.match(/IF NOT EXISTS (\w+)/i)?.[1]
     if (name ? !existing.has(name) : !existing.has('site_config')) changes.push(db.prepare(sql))
   }
+
+  if (existing.has('site_config')) changes.push(db.prepare("INSERT OR IGNORE INTO site_config (key, value, updated_at) VALUES ('_blog_revision', 'initial', 0)"))
 
   // D1 batch 原子提交，补列、建索引任一失败都不能留下成功标记。
   changes.push(db.prepare(

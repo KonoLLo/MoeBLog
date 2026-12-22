@@ -649,7 +649,8 @@ export function onTimeUpdate() {
 const player = audio.value
 player.preload = 'metadata'
 /** 部分音频 CDN 做 Referer 防盗链（校验失败回 403 HTML，浏览器会以 ORB 拦截），媒体请求不带 Referer */
-player.referrerPolicy = 'no-referrer'
+// Keep the existing assignment available to browsers supporting this media hint.
+;(player as HTMLAudioElement & { referrerPolicy?: string }).referrerPolicy = 'no-referrer'
 player.ontimeupdate = onTimeUpdate
 player.onplaying = onPlaying
 player.onpause = () => {

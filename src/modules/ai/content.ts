@@ -30,8 +30,9 @@ ${clip(content)}`
 }
 
 function normalize(parsed: { summary?: string; tags?: string[]; seo?: string }): Generated {
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.summary !== 'string' || !parsed.summary.trim()) throw new Error('模型返回的摘要为空或格式不对')
   return {
-    summary: String(parsed.summary ?? '').trim().slice(0, 400),
+    summary: parsed.summary.trim().slice(0, 400),
     tags: Array.isArray(parsed.tags)
       ? parsed.tags.map((t) => String(t).trim().slice(0, 24)).filter(Boolean).slice(0, 6)
       : [],
@@ -54,7 +55,7 @@ export async function generateContent(
     if (!parsed) throw new Error('模型返回的格式不对，请重试')
     return { data: normalize(parsed), used: usage.used, limit: usage.limit }
   } catch (err) {
-    await refund(env, 'generate')
+    await refund(env, 'generate', usage.day)
     throw err
   }
 }
@@ -64,30 +65,27 @@ export async function generateContent(
  * 只在文章还没有摘要时写，用户的标签和手动生成的摘要不会被覆盖。
  */
 export async function autoGenerate(env: Bindings, postId: number, title: string, content: string): Promise<void> {
-  const usage = await charge(env, 'generate')
-  if (!usage.ok) return
-
+  let usage: Awaited<ReturnType<typeof charge>> | undefined
   try {
+    const eligible = await env.DB.prepare("SELECT 1 FROM posts WHERE id = ? AND status = 'published' AND title = ? AND content = ? AND ai_summary IS NULL").bind(postId, title, content).first()
+    if (!eligible) return
+    usage = await charge(env, 'generate')
+    if (!usage.ok) return
     const raw = await generate(env, buildPrompt(title, content), { temperature: 0.5, maxTokens: 600 })
     const parsed = parseJson<{ summary?: string; tags?: string[]; seo?: string }>(raw)
     if (!parsed) {
-      await refund(env, 'generate')
+      await refund(env, 'generate', usage.day)
       return
     }
 
     const g = normalize(parsed)
-    if (!g.summary) {
-      await refund(env, 'generate')
-      return
-    }
-
     const updated = await env.DB.prepare(
-      'UPDATE posts SET ai_summary = ?, ai_seo = ?, ai_generated_at = ? WHERE id = ? AND ai_summary IS NULL',
+      "UPDATE posts SET ai_summary = ?, ai_seo = ?, ai_generated_at = ? WHERE id = ? AND status = 'published' AND title = ? AND content = ? AND ai_summary IS NULL",
     )
-      .bind(g.summary, g.seo, Math.floor(Date.now() / 1000), postId)
+      .bind(g.summary, g.seo, Math.floor(Date.now() / 1000), postId, title, content)
       .run()
     if (updated.meta.changes) await invalidatePrefix(env, 'blog-posts:')
   } catch {
-    await refund(env, 'generate')
+    if (usage?.ok) await refund(env, 'generate', usage.day)
   }
 }

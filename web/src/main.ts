@@ -6,10 +6,15 @@ import { loadSiteConfig } from './lib/siteConfig'
 import { attachOverlayScroll } from './lib/overlayScroll'
 import { flushMusicProgress } from './music/player'
 import './styles/main.css'
-import './styles/polish.css'
-import './styles/edition.css'
 
 const mediaRoutes = new Set(['read','comic','music','video'])
+let mediaStyles: Promise<unknown> | undefined
+router.beforeEach(async to => {
+  if (!mediaRoutes.has(String(to.name))) return
+  mediaStyles ??= Promise.all([import('./styles/polish.css'), import('./styles/edition.css')])
+    .catch(error => { mediaStyles = undefined; console.warn('媒体页样式加载失败', error) })
+  await mediaStyles
+})
 router.afterEach((to, _from, failure) => {
   if (failure) return
   flushMusicProgress()

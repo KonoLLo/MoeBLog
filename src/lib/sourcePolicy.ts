@@ -3,9 +3,10 @@ type Scope = {kind:'book'|'comic'; id:number}
 type Method = 'GET'|'POST'
 export interface SourcePolicy {
   origin: string; path?: string; pathPrefix?: string; methods: Method[];
-  credentials: boolean; headers: string[]; queryFields: string[]; bodyFields: string[];
+  credentials: boolean; explicit: boolean; headers: string[]; queryFields: string[]; bodyFields: string[];
 }
 const marker = /__MOE_SRC_[A-Z]+__/
+const authHeaders = new Set(['authorization','proxy-authorization','cookie','token','api-key','x-api-key','x-auth-token','tokenparam','x-reader-token'])
 const publicHeaders = new Set(['accept','accept-language','user-agent','referer','content-type','sec-fetch-dest','sec-fetch-mode','sec-fetch-site','sec-fetch-user','sec-fetch-storage-access','sec-ch-ua','sec-ch-ua-mobile','sec-ch-ua-platform','upgrade-insecure-requests','x-requested-with'])
 const validPath = (v:unknown):v is string => typeof v==='string' && v.startsWith('/') && v.length<=500 && !/[?#\\]|%(?:2e|2f|5c|25)/i.test(v) && !v.split('/').some(x=>x==='.'||x==='..')
 function fields(v:unknown):string[]|null {
@@ -23,7 +24,7 @@ function parseRule(v:unknown):SourcePolicy|null {
   if(r.credentials!==undefined&&typeof r.credentials!=='boolean'||r.credentials&& !r.origin.startsWith('https:'))return null
   const headers=fields(r.headers),queryFields=fields(r.queryFields),bodyFields=fields(r.bodyFields)
   if(!headers||!queryFields||!bodyFields)return null
-  return {origin:r.origin,path:r.path as string|undefined,pathPrefix:r.pathPrefix as string|undefined,methods:r.methods as Method[],credentials:r.credentials===true,headers:headers.map(h=>h.toLowerCase()),queryFields,bodyFields}
+  return {origin:r.origin,path:r.path as string|undefined,pathPrefix:r.pathPrefix as string|undefined,methods:r.methods as Method[],credentials:r.credentials===true,explicit:true,headers:headers.map(h=>h.toLowerCase()),queryFields,bodyFields}
 }
 function rules(env:Bindings,scope:Scope):SourcePolicy[]|null {
   if(!env.SOURCE_PROXY_POLICIES)return null
@@ -42,7 +43,7 @@ export function sourcePolicyOrigins(env:Bindings,kind:Scope['kind'],id:number):S
 }
 export function selectSourcePolicy(env:Bindings,scope:Scope,url:URL,method:Method):SourcePolicy|null{
   const list=rules(env,scope)
-  if(list===null)return method==='GET'?{origin:url.origin,path:url.pathname,methods:['GET'],credentials:false,headers:[],queryFields:[],bodyFields:[]}:null
+  if(list===null)return method==='GET'?{origin:url.origin,path:url.pathname,methods:['GET'],credentials:false,explicit:false,headers:[],queryFields:[],bodyFields:[]}:null
   if(!validPath(url.pathname))return null
   return list.filter(r=>{
     if(r.origin!==url.origin||!r.methods.includes(method))return false
@@ -56,7 +57,7 @@ export function allowsRequestFields(policy:SourcePolicy,url:URL,headers:Headers,
   for(const [k,v] of url.searchParams)if(marker.test(k)||policy.credentials&&!policy.queryFields.includes(k)||marker.test(v)&&(!policy.credentials||!policy.queryFields.includes(k)))return false
   for(const [k,v] of headers.entries()){
     const allowed=policy.headers.includes(k.toLowerCase())
-    if(!publicHeaders.has(k.toLowerCase())&&!allowed||marker.test(v)&&(!policy.credentials||!allowed))return false
+    if(!policy.credentials&&authHeaders.has(k.toLowerCase())||!publicHeaders.has(k.toLowerCase())&&!allowed||marker.test(v)&&(!policy.credentials||!allowed))return false
   }
   if(!body)return true
   if(!policy.credentials)return !marker.test(body)

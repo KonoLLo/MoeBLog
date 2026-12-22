@@ -14,7 +14,7 @@ export function needsImageProxy(url: string): boolean {
 }
 
 async function proxyKey(url: string, signal?: AbortSignal): Promise<string> {
-  const host = new URL(url).host
+  const host = new URL(url).origin
   const cached = keyCache.get(host)
   if (cached && cached.exp > Date.now()) return cached.key
   return runShared(

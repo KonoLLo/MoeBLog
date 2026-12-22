@@ -54,17 +54,21 @@ function relayFor(plugin: Plugin): Relay {
       const code =
         typeof payload?.code === 'string'
           ? payload.code
-          : response.status === 403
-            ? 'forbidden'
-            : response.status === 400
-              ? 'bad_request'
-              : 'network'
+          : response.status === 429
+            ? 'rate_limited'
+            : response.status === 403
+              ? 'forbidden'
+              : response.status === 400
+                ? 'bad_request'
+                : 'network'
       const message =
         typeof payload?.error === 'string'
           ? payload.error
-          : response.status === 403
-            ? '该请求不在音乐源白名单内'
-            : '上游请求失败'
+          : response.status === 429
+            ? '上游音乐服务请求过于频繁，请稍后重试或切换音源'
+            : response.status === 403
+              ? '该请求不在音乐源白名单内'
+              : '上游请求失败'
       throw Object.assign(Error(message), { code })
     }
     const text = await response.text()

@@ -47,7 +47,7 @@ async function load() {
     limits.value = Object.fromEntries(u.items.map((it) => [it.category, it.limit]))
     apiBase.value = u.ai?.base ?? ''
     model.value = u.ai?.model ?? ''
-    dailyLimit.value = u.ai?.dailyLimit || '200'
+    dailyLimit.value = u.ai?.dailyLimit ?? '200'
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -66,7 +66,7 @@ async function saveCfg() {
     }
     await put('/api/blog/admin/config/gemini_base', { value: apiBase.value.trim() })
     await put('/api/blog/admin/config/ai_model', { value: model.value.trim() })
-    await put('/api/blog/admin/config/ai_daily_limit', { value: String(Math.max(1, Number(dailyLimit.value) || 200)) })
+    await put('/api/blog/admin/config/ai_daily_limit', { value: String(Math.max(0, Math.min(9999, Math.trunc(Number(dailyLimit.value) || 0)))) })
     toast('已保存', 'ok')
     await load()
   } catch (e) {
@@ -93,7 +93,7 @@ async function save() {
   saving.value = true
   const values: Record<string, string> = {}
   for (const [cat, v] of Object.entries(limits.value)) {
-    values['ai_limit_' + cat] = String(Math.max(1, Math.min(9999, Number(v) || 1)))
+    values['ai_limit_' + cat] = String(Math.max(0, Math.min(9999, Math.trunc(Number(v) || 0))))
   }
   try {
     await put('/api/blog/admin/config', { values })
@@ -158,8 +158,8 @@ onMounted(load)
             <input v-model="apiBase" class="inp" placeholder="https://generativelanguage.googleapis.com/v1beta/models" />
           </div>
           <div class="field !mb-0">
-            <label>每日总调用上限</label>
-            <input v-model="dailyLimit" class="inp" type="number" min="1" max="9999" />
+            <label>每日总调用上限（0 为关闭）</label>
+            <input v-model="dailyLimit" class="inp" type="number" min="0" max="9999" />
           </div>
         </div>
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
@@ -196,7 +196,7 @@ onMounted(load)
               :id="'limit-' + it.category"
               v-model.number="limits[it.category]"
               type="number"
-              min="1"
+              min="0"
               max="9999"
               class="inp !h-9 !w-24 text-center"
             />

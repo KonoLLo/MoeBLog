@@ -43,6 +43,11 @@ const authorMax = computed(() =>
 
 const article = ref<Post | null>(null)
 const comments = ref<Comment[]>([])
+const commentSection = ref<HTMLElement>()
+const commentsLoading = ref(false)
+const commentsLoaded = ref(false)
+const commentsError = ref(false)
+let commentsObserver: IntersectionObserver | undefined
 const loading = ref(true)
 const err = ref('')
 
@@ -129,20 +134,46 @@ function mountCodeBlocks() {
   })
 }
 
-async function loadComments() {
+async function loadComments(force = false) {
+  if (!slug.value || !commentsEnabled.value || (!force && (commentsLoading.value || commentsLoaded.value))) return
+  commentsObserver?.disconnect()
+  commentsObserver = undefined
   const signal = commentsScope.next()
-  if (!slug.value) return
-  if (!commentsEnabled.value) {
-    comments.value = []
-    return
-  }
+  commentsLoading.value = true
+  commentsError.value = false
   try {
     const r = await api<{ comments: Comment[] }>(`/api/blog/posts/${encodeURIComponent(slug.value)}/comments`, { signal })
-    if (!signal.aborted) comments.value = r.comments
+    if (!signal.aborted) {
+      comments.value = r.comments
+      commentsLoaded.value = true
+    }
   } catch {
-    if (!signal.aborted) comments.value = []
+    if (!signal.aborted) commentsError.value = true
+  } finally {
+    if (!signal.aborted) commentsLoading.value = false
   }
 }
+
+function resetComments() {
+  commentsObserver?.disconnect()
+  commentsObserver = undefined
+  commentsScope.abort()
+  comments.value = []
+  commentsLoaded.value = commentsLoading.value = commentsError.value = false
+}
+
+watch([commentSection, commentsEnabled], ([section, enabled]) => {
+  commentsObserver?.disconnect()
+  commentsObserver = undefined
+  if (!enabled) { resetComments(); return }
+  if (!section || commentsLoaded.value || commentsLoading.value) return
+  if (typeof IntersectionObserver === 'undefined') { void loadComments(); return }
+  const watchedSlug = slug.value
+  commentsObserver = new IntersectionObserver(entries => {
+    if (watchedSlug === slug.value && section === commentSection.value && entries.some(e => e.isIntersecting)) void loadComments()
+  }, { rootMargin: '400px' })
+  commentsObserver.observe(section)
+}, { flush: 'post' })
 
 async function submit() {
   if (!commentsEnabled.value) return
@@ -156,6 +187,7 @@ async function submit() {
     toast(`昵称最多 ${authorMax.value} 个字`, 'err')
     return
   }
+  const submittedSlug = slug.value
   sending.value = true
   try {
     const r = await postJson<{ message?: string }>(`/api/blog/posts/${encodeURIComponent(slug.value)}/comments`, {
@@ -163,8 +195,10 @@ async function submit() {
       content,
     })
     toast(r.message || '已提交', 'ok')
-    text.value = ''
-    await loadComments()
+    if (slug.value === submittedSlug) {
+      text.value = ''
+      await loadComments(true)
+    }
   } catch (e) {
     toast(e instanceof Error ? e.message : '发送失败', 'err')
   } finally {
@@ -183,8 +217,8 @@ function onScroll() {
 watch(
   () => route.query.slug,
   () => {
+    resetComments()
     loadPost()
-    loadComments()
   },
   { immediate: true },
 )
@@ -210,7 +244,7 @@ onBeforeUnmount(() => {
   narrow.removeEventListener?.('change', syncStats)
   removeEventListener('scroll', onScroll)
   postScope.abort()
-  commentsScope.abort()
+  resetComments()
 })
 </script>
 
@@ -248,7 +282,7 @@ onBeforeUnmount(() => {
           <div class="a-meta">
             <span><Calendar class="size-3.5" />{{ fmtDate(article.createdAt) }}</span>
             <span><Eye class="size-3.5" />{{ article.views }} 次浏览</span>
-            <span v-if="commentsEnabled"><MessageSquare class="size-3.5" />{{ comments.length }} 条评论</span>
+            <a v-if="commentsEnabled" href="#post-comments" @click="loadComments()"><MessageSquare class="size-3.5" />{{ commentsLoaded ? comments.length + ' 条评论' : '评论' }}</a>
           </div>
 
           <img v-if="article.cover" :src="article.cover" :alt="article.title" referrerpolicy="no-referrer" class="cover" />
@@ -273,9 +307,9 @@ onBeforeUnmount(() => {
       </article>
 
       <!-- 评论 -->
-      <section v-if="commentsEnabled" class="card comments">
+      <section v-if="commentsEnabled" id="post-comments" ref="commentSection" class="card comments scroll-mt-20">
         <h2 class="h-sec">
-          评论<span class="ml-2 text-[13px] font-semibold text-faint">{{ comments.length }} 条</span>
+          评论<span v-if="commentsLoaded" class="ml-2 text-[13px] font-semibold text-faint">{{ comments.length }} 条</span>
         </h2>
 
         <form class="space-y-3" @submit.prevent="submit">
@@ -307,7 +341,9 @@ onBeforeUnmount(() => {
               <p class="mt-1 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-dim">{{ c.content }}</p>
             </div>
           </div>
-          <div v-if="!comments.length" class="empty !py-8">还没有评论</div>
+          <div v-if="commentsLoading" class="empty !py-8" role="status">正在加载评论…</div>
+          <div v-else-if="commentsError" class="empty !py-8">评论加载失败 <button class="btn btn-sm" @click="loadComments(true)">重试</button></div>
+          <div v-else-if="commentsLoaded && !comments.length" class="empty !py-8">还没有评论</div>
         </div>
       </section>
     </div>
@@ -427,7 +463,8 @@ onBeforeUnmount(() => {
   font-size: 13px;
   color: var(--color-text-subtle);
 }
-.a-meta span {
+.a-meta span,
+.a-meta a {
   display: inline-flex;
   align-items: center;
   gap: 5px;

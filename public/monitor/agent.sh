@@ -6,7 +6,9 @@
 #
 # 只跑一次（调试用）：
 #   bash agent.sh --url https://你的站点 --token 密钥 --once
+# 可选 --interval 60..120（秒），减少免费 D1 写入。
 set -euo pipefail
+export LC_ALL=C
 
 URL=""
 TOKEN=""
@@ -17,21 +19,20 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --url) URL="$2"; shift 2 ;;
     --token) TOKEN="$2"; shift 2 ;;
-    --interval) INTERVAL="$2"; shift 2 ;;
+    --interval) INTERVAL="${2:-}"; [ $# -ge 2 ] || { echo '缺少 interval' >&2; exit 1; }; shift 2 ;;
     --once) ONCE=1; shift ;;
     *) echo "未知参数：$1"; exit 1 ;;
   esac
 done
 
 [ -n "$URL" ] && [ -n "$TOKEN" ] || {
-  echo "用法：agent.sh --url https://站点 --token 密钥 [--interval 60] [--once]"
+  echo "用法：agent.sh --url https://站点 --token 密钥 [--interval 60..120] [--once]"
   exit 1
 }
 URL="${URL%/}"
-case "$INTERVAL" in
-  ''|*[!0-9]*) echo "interval 必须是正整数" >&2; exit 1 ;;
-esac
-[ "$INTERVAL" -ge 1 ] || { echo "interval 必须大于 0" >&2; exit 1; }
+[[ "$INTERVAL" =~ ^[0-9]{2,3}$ ]] || { echo "interval 必须是 60–120 的整数秒" >&2; exit 1; }
+INTERVAL=$((10#$INTERVAL))
+[ "$INTERVAL" -ge 60 ] && [ "$INTERVAL" -le 120 ] || { echo "interval 必须是 60–120 的整数秒" >&2; exit 1; }
 
 # ---------- 采集 ----------
 
@@ -57,13 +58,13 @@ mem_info() {
     /^MemAvailable:/ { avail = $2 * 1024 }
     /^SwapTotal:/    { stotal = $2 * 1024 }
     /^SwapFree:/     { sfree = $2 * 1024 }
-    END { printf "%d %d %d %d", total - avail, total, stotal - sfree, stotal }
+    END { printf "%.0f %.0f %.0f %.0f", total - avail, total, stotal - sfree, stotal }
   ' /proc/meminfo
 }
 
 # 根分区用量
 disk_info() {
-  df -B1 / | awk 'NR==2 { printf "%d %d", $3, $2 }'
+  df -B1 / | awk 'NR==2 { printf "%.0f %.0f", $3, $2 }'
 }
 
 # 选一块非回环网卡，取其累计收发字节
@@ -83,25 +84,25 @@ net_rate() {
   awk -v a="$a" -v b="$b" 'BEGIN {
     split(a, A, " "); split(b, B, " ");
     in_ = B[1] - A[1]; out = B[2] - A[2];
-    printf "%d %d", (in_ < 0 ? 0 : in_), (out < 0 ? 0 : out)
+    printf "%.0f %.0f", (in_ < 0 ? 0 : in_), (out < 0 ? 0 : out)
   }'
 }
 
 report() {
-  local cpu mem disk net load uptime payload
+  local cpu mem disk net load_avg uptime payload
   cpu=$(cpu_usage)
   read -r mem_used mem_total swap_used swap_total <<<"$(mem_info)"
   read -r disk_used disk_total <<<"$(disk_info)"
   read -r net_in net_out <<<"$(net_rate)"
-  load=$(cat /proc/loadavg)
+  load_avg=$(cat /proc/loadavg)
   uptime=$(awk '{print int($1)}' /proc/uptime)
 
-  payload=$(awk -v cpu="$cpu" -v load="$load" -v mu="$mem_used" -v mt="$mem_total" \
+  payload=$(awk -v cpu="$cpu" -v load_avg="$load_avg" -v mu="$mem_used" -v mt="$mem_total" \
                 -v su="$swap_used" -v st="$swap_total" -v du="$disk_used" -v dt="$disk_total" \
-                -v ni="$net_in" -v no="$net_out" -v up="$uptime" 'BEGIN {
-    split(load, L, " ");
-    printf "{\"cpu\":%s,\"load1\":%s,\"load5\":%s,\"load15\":%s,\"mem_used\":%d,\"mem_total\":%d,\"swap_used\":%d,\"swap_total\":%d,\"disk_used\":%d,\"disk_total\":%d,\"net_in\":%d,\"net_out\":%d,\"uptime\":%d}",
-      cpu, L[1], L[2], L[3], mu, mt, su, st, du, dt, ni, no, up
+                -v ni="$net_in" -v no="$net_out" -v up="$uptime" -v interval="$INTERVAL" 'BEGIN {
+    split(load_avg, L, " ");
+    printf "{\"cpu\":%s,\"load1\":%s,\"load5\":%s,\"load15\":%s,\"mem_used\":%.0f,\"mem_total\":%.0f,\"swap_used\":%.0f,\"swap_total\":%.0f,\"disk_used\":%.0f,\"disk_total\":%.0f,\"net_in\":%.0f,\"net_out\":%.0f,\"uptime\":%.0f,\"interval_sec\":%d}",
+      cpu, L[1], L[2], L[3], mu, mt, su, st, du, dt, ni, no, up, interval
   }')
 
   curl -fsS -m 20 -X POST "$URL/api/monitor/report" \
@@ -122,15 +123,18 @@ fi
 if [ "$(id -u)" = 0 ] && command -v systemctl >/dev/null 2>&1; then
   # 用 declare -f 把采集函数原样写进新文件。
   # 不能靠 $0 读回脚本本身：curl | bash 时 $0 是 bash，不是脚本文件，读不到内容。
+  umask 077
+  [ ! -e /usr/local/bin/moehub-agent ] || chmod 700 /usr/local/bin/moehub-agent
   {
     echo '#!/usr/bin/env bash'
+    echo 'export LC_ALL=C'
     printf 'URL=%q\n' "$URL"
     printf 'TOKEN=%q\n' "$TOKEN"
     printf 'INTERVAL=%q\n' "$INTERVAL"
     declare -f cpu_usage mem_info disk_info net_total net_rate report
     echo 'while true; do report || true; sleep "$INTERVAL"; done'
   } >/usr/local/bin/moehub-agent
-  chmod +x /usr/local/bin/moehub-agent
+  chmod 700 /usr/local/bin/moehub-agent
 
   cat >/etc/systemd/system/moehub-agent.service <<'EOF'
 [Unit]
@@ -148,7 +152,7 @@ WantedBy=multi-user.target
 EOF
 
   systemctl daemon-reload
-  if ! systemctl enable --now moehub-agent; then
+  if ! systemctl enable moehub-agent || ! systemctl restart moehub-agent; then
     echo "启用并启动 moehub-agent 服务失败" >&2
     exit 1
   fi

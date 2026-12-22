@@ -1,5 +1,6 @@
 import { fetchKwtingAlbum, isKwtingMeta, kwtingAlbumId, type KwtingAlbum } from './kwting'
 
+import { throwIfAborted } from '../lib/abort'
 type Request = (id: string, method: string, ...args: any[]) => Promise<any>
 type Tile = { id: string | number; title: string; provider: string; _top?: boolean; [key: string]: any }
 
@@ -23,23 +24,29 @@ function isUnsupported(error: unknown) {
 
 export type DiscoveryOptions = {
   loadKwtingAlbum?: (albumId: string) => Promise<KwtingAlbum>
+  callWithSignal?: (signal: AbortSignal, id: string, method: string, ...args: any[]) => Promise<any>
 }
 
 // The same numeric list ID can represent different content on each platform.
 export function createDiscovery(call: Request, options: DiscoveryOptions = {}) {
   const loadKwtingAlbum = options.loadKwtingAlbum ?? fetchKwtingAlbum
+  const request = (signal: AbortSignal | undefined, id: string, method: string, ...args: any[]) => {
+    throwIfAborted(signal)
+    return signal && options.callWithSignal ? options.callWithSignal(signal,id,method,...args) : call(id,method,...args)
+  }
   const cache = new Map<string, { expires: number; items: Tile[] }>()
   const inflight = new Map<string, Promise<Tile[]>>()
   const metas = new Map<string, SourceMeta | null>()
   const metaTasks = new Map<string, Promise<SourceMeta | null>>()
   const subsequent = new WeakMap<Tile[], number>()
 
-  async function describe(id: string): Promise<SourceMeta | null> {
+  async function describe(id: string, signal?: AbortSignal): Promise<SourceMeta | null> {
+    throwIfAborted(signal)
     if (metas.has(id)) return metas.get(id) ?? null
     const waiting = metaTasks.get(id)
-    if (waiting) return waiting
+    if (waiting && !signal) return waiting
     const task = Promise.resolve()
-      .then(() => call(id, '__meta'))
+      .then(() => request(signal, id, '__meta'))
       .then(
         (raw) => {
           if (!raw || !Array.isArray(raw.methods) || !raw.methods.length) {
@@ -69,19 +76,19 @@ export function createDiscovery(call: Request, options: DiscoveryOptions = {}) {
           throw error
         },
       )
-      .finally(() => metaTasks.delete(id))
-    metaTasks.set(id, task)
+      .finally(() => { if (!signal) metaTasks.delete(id) })
+    if (!signal) metaTasks.set(id, task)
     return task
   }
 
-  async function fetchTiles(id: string, top: boolean, page = 1) {
-    const meta = await describe(id)
+  async function fetchTiles(id: string, top: boolean, page = 1, signal?: AbortSignal) {
+    const meta = await describe(id, signal)
     let rows: any[] = []
     let effectiveTop = top
     let fromRecommend = false
     let data: any
     if (!meta) {
-      data = top ? await call(id, 'getTopLists') : await call(id, 'getRecommendSheetsByTag', {}, page)
+      data = top ? await request(signal,id, 'getTopLists') : await request(signal,id, 'getRecommendSheetsByTag', {}, page)
       rows = top
         ? Array.isArray(data)
           ? data.flatMap((group: any) => group?.data || [])
@@ -96,12 +103,12 @@ export function createDiscovery(call: Request, options: DiscoveryOptions = {}) {
       const has = (method: string) => meta.methods.includes(method)
       if (top) {
         if (!has('getTopLists')) throw unsupported('该音源不支持榜单')
-        data = await call(id, 'getTopLists')
+        data = await request(signal,id, 'getTopLists')
         rows = Array.isArray(data)
           ? data.flatMap((group: any) => group?.data || [])
           : []
       } else if (has('getRecommendSheetsByTag')) {
-        data = await call(id, 'getRecommendSheetsByTag', {}, page)
+        data = await request(signal,id, 'getRecommendSheetsByTag', {}, page)
         rows = Array.isArray(data?.data)
           ? data.data
           : Array.isArray(data)
@@ -109,7 +116,7 @@ export function createDiscovery(call: Request, options: DiscoveryOptions = {}) {
             : []
         fromRecommend = true
       } else if (has('getTopLists')) {
-        data = await call(id, 'getTopLists')
+        data = await request(signal,id, 'getTopLists')
         rows = Array.isArray(data)
           ? data.flatMap((group: any) => group?.data || [])
           : []
@@ -134,31 +141,32 @@ export function createDiscovery(call: Request, options: DiscoveryOptions = {}) {
     return result
   }
 
-  function load(id: string, top: boolean) {
+  function load(id: string, top: boolean, signal?: AbortSignal) {
+    throwIfAborted(signal)
     const key = id + (top ? ':top' : ':sheets')
     const recent = cache.get(key)
     if (recent && recent.expires > Date.now()) return Promise.resolve(recent.items)
     const existing = inflight.get(key)
-    if (existing) return existing
-    const task = fetchTiles(id, top)
+    if (existing && !signal) return existing
+    const task = fetchTiles(id, top, 1, signal)
       .then((items) => {
         if (items.length) cache.set(key, { expires: Date.now() + 600000, items })
         return items
       })
-      .finally(() => inflight.delete(key))
-    inflight.set(key, task)
+      .finally(() => { if (!signal) inflight.delete(key) })
+    if (!signal) inflight.set(key, task)
     return task
   }
 
-  async function detail(tile: Tile, top: boolean, page: number) {
+  async function detail(tile: Tile, top: boolean, page: number, signal?: AbortSignal) {
     const { provider, _top, ...item } = tile
     const isTop = top || _top === true
-    const meta = await describe(provider)
-    if (!meta) return call(provider, isTop ? 'getTopListDetail' : 'getMusicSheetInfo', item, page)
+    const meta = await describe(provider, signal)
+    if (!meta) return request(signal,provider, isTop ? 'getTopListDetail' : 'getMusicSheetInfo', item, page)
     const has = (method: string) => meta.methods.includes(method)
     if (isTop) {
       if (!has('getTopListDetail')) throw unsupported('该音源不支持榜单详情')
-      return call(provider, 'getTopListDetail', item, page)
+      return request(signal,provider, 'getTopListDetail', item, page)
     }
     const methods = ['getMusicSheetInfo', 'getAlbumInfo'].filter(has)
     if (isKwtingMeta(meta)) {
@@ -198,7 +206,7 @@ export function createDiscovery(call: Request, options: DiscoveryOptions = {}) {
     let failure: unknown
     for (const method of methods) {
       try {
-        const result = await call(provider, method, item, page)
+        const result = await request(signal,provider, method, item, page)
         if (result != null) return result
       } catch (error) {
         if (failure === undefined) failure = error
@@ -210,17 +218,20 @@ export function createDiscovery(call: Request, options: DiscoveryOptions = {}) {
   // SpaceDJ's search endpoint can deny a request even when its public charts work.
   // Search only the two overview pages and keep the scope explicit in the UI.
   const previews = new Map<string, {until:number; rows:any[]}>()
-  async function searchTracks(id:string, query:string, type:string) {
+  async function searchTracks(id:string, query:string, type:string, signal?:AbortSignal) {
+    throwIfAborted(signal)
     const space = type === 'music' && /^(dj|spacedj)$/i.test(id)
     const recent = space && previews.get(id)
     let rows = recent && recent.until > Date.now() ? recent.rows : undefined
     if (!rows) {
       try {
-        return await call(id, 'search', query, 1, type)
+        return await request(signal,id, 'search', query, 1, type)
       } catch (e) {
+        throwIfAborted(signal)
         if (!space || !/403|forbidden/i.test(String(e))) throw e
-        const tiles = (await load(id,true)).filter(t => ['single_all','cycle_all'].includes(String(t.id)))
-        const batches = await Promise.allSettled(tiles.map(t=>detail(t,true,1)))
+        const tiles = (await load(id,true,signal)).filter(t => ['single_all','cycle_all'].includes(String(t.id)))
+        const batches = await Promise.allSettled(tiles.map(t=>detail(t,true,1,signal)))
+        throwIfAborted(signal)
         rows = batches.flatMap(b=>b.status === 'fulfilled' && Array.isArray(b.value?.musicList) ? b.value.musicList : [])
         if (!rows.length) throw e
         previews.set(id,{until:Date.now()+300000,rows})

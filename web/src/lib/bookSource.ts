@@ -102,6 +102,10 @@ export type { Chapter } from './chapterChoice'
 const keyCache = new Map<string, { key: string; exp: number }>()
 const keyPending = new Map<string, SharedEntry>()
 
+function signedKeyCacheKey(url: string, referer: string, sourceId?: number, sourceKey?: string) {
+  return JSON.stringify([sourceId ?? '', sourceKey ?? '', new URL(url).origin, referer || ''])
+}
+
 async function fetchKey(
   url: string,
   referer: string,
@@ -109,8 +113,7 @@ async function fetchKey(
   sourceKey?: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  const host = new URL(url).host
-  const cacheKey = `${sourceId ?? ''}|${sourceKey ?? ''}|${host}`
+  const cacheKey = signedKeyCacheKey(url, referer, sourceId, sourceKey)
   const cachedKey = keyCache.get(cacheKey)
   if (cachedKey && cachedKey.exp > Date.now()) return cachedKey.key
 
@@ -129,6 +132,7 @@ async function fetchKey(
       })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
+      if (keyCache.size >= 256) keyCache.delete(keyCache.keys().next().value!)
       keyCache.set(cacheKey, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
       return String(d.key)
     },
@@ -279,7 +283,7 @@ async function requestRaw(
 
   const dedupeKey =
     opts.method === 'GET' && opts.body == null
-      ? `${sourceId ?? ''}|${sourceKey ?? ''}|${url}|${JSON.stringify(Object.keys(headers).sort().map((k) => [k, headers[k]]))}`
+      ? `${sourceId ?? ''}|${sourceKey ?? ''}|${url}|${referer}|${JSON.stringify(Object.keys(headers).sort().map((k) => [k, headers[k]]))}`
       : ''
 
   const run = async (runSignal?: AbortSignal) => {
@@ -288,7 +292,15 @@ async function requestRaw(
     if (runSignal) init.signal = runSignal
     if (opts.body != null) init.body = opts.body
     if (Object.keys(headers).length) init.headers = headers
-    const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
+    let r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
+    // 仅 Worker 明确保证未出站的旧签名失败可重签；普通 403、POST 源站错误不重放。
+    if (r.status === 403 && r.headers.get('X-Moe-Key-Invalid') === '1') {
+      await r.body?.cancel().catch(() => undefined)
+      const cacheKey = signedKeyCacheKey(url, referer, sourceId, sourceKey)
+      if (keyCache.get(cacheKey)?.key === key) keyCache.delete(cacheKey)
+      const renewed = await fetchKey(url, referer, sourceId, sourceKey, runSignal)
+      r = await fetch(`/proxy/fetch?k=${encodeURIComponent(renewed)}&u=${encodeURIComponent(url)}`, init)
+    }
     const text = await decodeBody(r)
     return { status: r.status, text, polluted: r.headers.get('x-moe-polluted') === '1' }
   }

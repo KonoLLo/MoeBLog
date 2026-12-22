@@ -1,10 +1,10 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
-import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, removeFts, shapePost, syncFts, type PostRow } from './post'
+import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, segment, shapePost, type PostRow } from './post'
 import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
-import { clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
+import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
 import { PUBLIC_SITE_CONFIG_KEYS, sanitizeLive2dModelValue } from '../../lib/site'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
@@ -12,6 +12,8 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
 const REDACTED_CONFIG_KEYS = new Set([
   'admin_password_hash',
   'session_epoch',
+  '_schema_version',
+  '_blog_revision',
   'session_secret',
   'stream_secret',
   'gemini_key',
@@ -104,15 +106,19 @@ export function adminRoutes() {
     const where = status === 'draft' || status === 'published' ? 'WHERE status = ?' : ''
     const binds = where ? [status] : []
 
-    const { results } = await c.env.DB.prepare(
+    const size = Math.max(1, Math.min(100, Number(c.req.query('size')) || 100)) | 0
+    const page = Math.max(1, Math.min(100000, Number(c.req.query('page')) || 1)) | 0
+    const [list, count] = await c.env.DB.batch([
+      c.env.DB.prepare(
       `SELECT id, slug, title, excerpt, category, tags, status, pinned, views, cover, created_at, updated_at
-       FROM posts ${where} ORDER BY created_at DESC LIMIT 100`,
-    )
-      .bind(...binds)
-      .all<PostRow>()
+       FROM posts ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      ).bind(...binds, size, (page - 1) * size),
+      c.env.DB.prepare(`SELECT COUNT(*) AS total FROM posts ${where}`).bind(...binds),
+    ])
 
     return c.json({
-      posts: (results ?? []).map((r) => ({ ...shapePost(r), status: r.status, updatedAt: r.updated_at })),
+      posts: ((list.results ?? []) as unknown as PostRow[]).map((r) => ({ ...shapePost(r), status: r.status, updatedAt: r.updated_at })),
+      page, size, total: Number((count.results?.[0] as { total?: number } | undefined)?.total ?? 0),
     })
   })
 
@@ -144,25 +150,27 @@ export function adminRoutes() {
     const now = Math.floor(Date.now() / 1000)
     const slug = v.slug || makeSlug(new Date(), randomSlugSuffix())
 
+    let created: { id: number } | undefined
     try {
-      await c.env.DB.prepare(
+      const [, , rows] = await c.env.DB.batch([c.env.DB.prepare(
         `INSERT INTO posts (slug, title, content, excerpt, category, tags, status, pinned, cover, views, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
       )
-        .bind(slug, v.title, v.content, v.excerpt, v.category, JSON.stringify(v.tags), v.status, v.pinned, v.cover, now, now)
-        .run()
+        .bind(slug, v.title, v.content, v.excerpt, v.category, JSON.stringify(v.tags), v.status, v.pinned, v.cover, now, now),
+        c.env.DB.prepare('INSERT INTO posts_fts (post_id, title_seg, content_seg) SELECT id, ?, ? FROM posts WHERE slug = ?').bind(segment(v.title), segment(v.content), slug),
+        c.env.DB.prepare('SELECT id FROM posts WHERE slug = ?').bind(slug),
+        blogRevisionUpdate(c.env),
+      ])
+      created = rows.results[0] as { id: number } | undefined
     } catch (e) {
       const msg = e instanceof Error ? e.message : ''
       if (msg.includes('UNIQUE')) return c.json({ error: '这个链接已被占用' }, 409)
       throw e
     }
 
-    const created = await c.env.DB.prepare('SELECT id FROM posts WHERE slug = ?').bind(slug).first<{ id: number }>()
     if (created) {
-      await syncFts(c.env.DB, created.id, v.title, v.content)
       await Promise.all([
         invalidate(c.env, 'blog-meta:v2'),
-        invalidatePrefix(c.env, 'blog-posts:'),
       ])
       // 发布时自动生成摘要，不阻塞响应；只在该文章还没有摘要时写
       if (v.status === 'published') {
@@ -192,15 +200,22 @@ export function adminRoutes() {
     }
 
     const now = Math.floor(Date.now() / 1000)
+    const resetAi = ['ai_summary', 'ai_seo', 'ai_generated_at']
+      .map(key => `${key} = CASE WHEN title <> ? OR content <> ? THEN NULL ELSE ${key} END`).join(', ')
     const sql = v.slug
-      ? `UPDATE posts SET slug = ?, title = ?, content = ?, excerpt = ?, category = ?, tags = ?, status = ?, pinned = ?, cover = ?, updated_at = ? WHERE id = ?`
-      : `UPDATE posts SET title = ?, content = ?, excerpt = ?, category = ?, tags = ?, status = ?, pinned = ?, cover = ?, updated_at = ? WHERE id = ?`
+      ? `UPDATE posts SET ${resetAi}, slug = ?, title = ?, content = ?, excerpt = ?, category = ?, tags = ?, status = ?, pinned = ?, cover = ?, updated_at = ? WHERE id = ?`
+      : `UPDATE posts SET ${resetAi}, title = ?, content = ?, excerpt = ?, category = ?, tags = ?, status = ?, pinned = ?, cover = ?, updated_at = ? WHERE id = ?`
     const binds = v.slug
       ? [v.slug, v.title, v.content, v.excerpt, v.category, JSON.stringify(v.tags), v.status, v.pinned, v.cover, now, id]
       : [v.title, v.content, v.excerpt, v.category, JSON.stringify(v.tags), v.status, v.pinned, v.cover, now, id]
 
     try {
-      const res = await c.env.DB.prepare(sql).bind(...binds).run()
+      const [res] = await c.env.DB.batch([
+        c.env.DB.prepare(sql).bind(v.title, v.content, v.title, v.content, v.title, v.content, ...binds),
+        c.env.DB.prepare('DELETE FROM posts_fts WHERE post_id = ?').bind(id),
+        c.env.DB.prepare('INSERT INTO posts_fts (post_id, title_seg, content_seg) SELECT id, ?, ? FROM posts WHERE id = ?').bind(segment(v.title), segment(v.content), id),
+        blogRevisionUpdate(c.env),
+      ])
       if (!res.meta.changes) return c.json({ error: '文章不存在' }, 404)
     } catch (e) {
       const msg = e instanceof Error ? e.message : ''
@@ -208,10 +223,8 @@ export function adminRoutes() {
       throw e
     }
 
-    await syncFts(c.env.DB, id, v.title, v.content)
     await Promise.all([
       invalidate(c.env, 'blog-meta:v2'),
-      invalidatePrefix(c.env, 'blog-posts:'),
     ])
     if (v.status === 'published') {
       c.executionCtx.waitUntil(autoGenerate(c.env, id, v.title, v.content))
@@ -224,12 +237,14 @@ export function adminRoutes() {
     if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
 
     // 评论表和全文索引都没有外键级联，手动清一次
-    await c.env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(id).run()
-    await removeFts(c.env.DB, id)
-    const res = await c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id).run()
+    const [, , res] = await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM comments WHERE post_id = ?').bind(id),
+      c.env.DB.prepare('DELETE FROM posts_fts WHERE post_id = ?').bind(id),
+      c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
+      blogRevisionUpdate(c.env),
+    ])
     await Promise.all([
       invalidate(c.env, 'blog-meta:v2'),
-      invalidatePrefix(c.env, 'blog-posts:'),
     ])
     if (!res.meta.changes) return c.json({ error: '文章不存在' }, 404)
     return c.json({ ok: true })
@@ -238,29 +253,32 @@ export function adminRoutes() {
   admin.get('/comments', async (c) => {
     const onlyPending = c.req.query('pending') === '1'
     const where = onlyPending ? 'WHERE c.approved = 0' : ''
-    const { results } = await c.env.DB.prepare(
+    const size = Math.max(1, Math.min(100, Number(c.req.query('size')) || 100)) | 0
+    const page = Math.max(1, Math.min(100000, Number(c.req.query('page')) || 1)) | 0
+    const [list, count] = await c.env.DB.batch([
+      c.env.DB.prepare(
       `SELECT c.id, c.author, c.content, c.ai_verdict, c.approved, c.created_at, p.title AS post_title, p.slug AS post_slug
        FROM comments c JOIN posts p ON p.id = c.post_id
-       ${where} ORDER BY c.created_at DESC LIMIT 100`,
-    ).all()
-    return c.json({ comments: results ?? [] })
+       ${where} ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?`,
+      ).bind(size, (page - 1) * size),
+      c.env.DB.prepare(`SELECT COUNT(*) AS total FROM comments c JOIN posts p ON p.id = c.post_id ${where}`),
+    ])
+    return c.json({ comments: list.results ?? [], page, size, total: Number((count.results?.[0] as { total?: number } | undefined)?.total ?? 0) })
   })
 
   admin.put('/comments/:id', async (c) => {
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-    const res = await c.env.DB.prepare('UPDATE comments SET approved = 1 WHERE id = ?').bind(id).run()
+    const [res] = await c.env.DB.batch([c.env.DB.prepare('UPDATE comments SET approved = 1 WHERE id = ?').bind(id), blogRevisionUpdate(c.env)])
     if (!res.meta.changes) return c.json({ error: '评论不存在' }, 404)
-    await invalidatePrefix(c.env, 'blog-posts:')
     return c.json({ ok: true })
   })
 
   admin.delete('/comments/:id', async (c) => {
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-    const res = await c.env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(id).run()
+    const [res] = await c.env.DB.batch([c.env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(id), blogRevisionUpdate(c.env)])
     if (!res.meta.changes) return c.json({ error: '评论不存在' }, 404)
-    await invalidatePrefix(c.env, 'blog-posts:')
     return c.json({ ok: true })
   })
 

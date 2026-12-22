@@ -548,14 +548,13 @@ function markHostThrottled(host, status, attempt) {
   if (next > (hostCooldownUntil.get(host) || 0)) hostCooldownUntil.set(host, next)
 }
 
+function signedKeyCacheKey(url, referer, sourceKey) {
+  try { return JSON.stringify([sourceKey || '', new URL(url).origin, referer || '']) }
+  catch { throw new Error('地址无效') }
+}
+
 async function fetchKey(url, referer, sourceKey) {
-  let host
-  try {
-    host = new URL(url).host
-  } catch {
-    throw new Error('地址无效')
-  }
-  const cacheKey = JSON.stringify([sourceKey || '', host, referer || ''])
+  const cacheKey = signedKeyCacheKey(url, referer, sourceKey)
   const c = keyCache.get(cacheKey)
   if (c && c.exp > Date.now()) return c.key
 
@@ -609,6 +608,7 @@ async function fetchKey(url, referer, sourceKey) {
           break
         }
         const ttl = Number(d.ttl) > 0 ? Number(d.ttl) : 600
+        if (keyCache.size >= 512) keyCache.delete(keyCache.keys().next().value)
         keyCache.set(cacheKey, { key: d.key, exp: Date.now() + Math.max(30, ttl - 60) * 1000 })
         return d.key
       }
@@ -775,6 +775,14 @@ function createNetwork(sourceKey) {
       let res
       try {
         res = await nativeFetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
+        if (res.status === 403 && res.headers.get('X-Moe-Key-Invalid') === '1') {
+          await res.body?.cancel().catch(() => undefined)
+          const cacheKey = signedKeyCacheKey(url, referer, sourceKey)
+          if (keyCache.get(cacheKey)?.key === key) keyCache.delete(cacheKey)
+          const renewed = await fetchKey(url, referer, sourceKey)
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+          res = await nativeFetch(`/proxy/fetch?k=${encodeURIComponent(renewed)}&u=${encodeURIComponent(url)}`, init)
+        }
       } catch (err) {
         if (signal?.aborted || err?.name === 'AbortError') throw err
         lastError = err
@@ -1476,6 +1484,7 @@ async function handleMessage(msg, callSignal) {
       const loaded = []
       const failed = []
       for (const s of msg.sources) {
+        if (callSignal?.aborted) return
         try {
           const inst = loadSource(s.key, s.script)
           storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
@@ -1486,7 +1495,14 @@ async function handleMessage(msg, callSignal) {
           // 真正的 token 在服务端代理转发时替换进去。
           if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
           if (inst.init) await inst.init()
-          loaded.push({ configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '', settings })
+          if (callSignal?.aborted) return
+          const result = { configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '', settings }
+          loaded.push(result)
+          // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。
+          if (msg.progress && loaded.length === 1) {
+            const sendProgress = typeof respond === 'function' ? respond : self.postMessage.bind(self)
+            sendProgress({ id: msg.id, progress: result })
+          }
         } catch (err) {
           failed.push({ key: s.key, error: String(err?.message ?? err) })
         }

@@ -384,7 +384,8 @@ async function handleFetchInner(c: Context<Env>) {
   if (!key || !raw) return c.json({ error: '缺少参数' }, 400)
 
   const parsed = await parseFetchKey(c.env, c.env.DB, key)
-  if (!parsed) return c.json({ error: '密钥无效或已过期' }, 403)
+  // 此标记仅用于尚未发起任何源站请求的无效签名；客户端可安全更新后重试一次。
+  if (!parsed) return c.json({ error: '密钥无效或已过期' }, 403, { 'X-Moe-Key-Invalid': '1', 'Cache-Control': 'private, no-store' })
 
   const target = parsePublicHttpUrl(raw)
   if (!target) {
@@ -437,7 +438,6 @@ async function handleFetchInner(c: Context<Env>) {
     scopeCfg = await loadSourceConfig(c.env, parsed.scope.kind, parsed.scope.id)
     if (!scopeCfg) return c.json({ error: '源已停用或删除' }, 403)
     if (sourceHasCredentials(scopeCfg)) {
-      if (target.protocol !== 'https:') return c.json({ error: '含凭据的源必须使用 HTTPS' }, 403)
       const policy = parsed.scope.kind === 'book' ? { source_url: scopeCfg.source_url, rule_json: scopeCfg.policy_rule } : { script: patchComicSourceScript(scopeCfg.policy_rule || '') }
       if (!isHostAllowed(target.toString(), sourceProxyOrigins(c.env, parsed.scope.kind, parsed.scope.id, policy))) return c.json({ error: '源配置已更新，请重新授权' }, 403)
     }
@@ -449,11 +449,15 @@ async function handleFetchInner(c: Context<Env>) {
   let policy: SourcePolicy | null = null
   if (parsed.scope) {
     policy = selectSourcePolicy(c.env, parsed.scope, target, method)
-    if (!policy || (sourceHasCredentials(scopeCfg) && !policy.credentials) ||
-      (scopeCfg?.headers && Object.keys(parseHeadersColumn(scopeCfg.headers)).some(name => !policy!.headers.includes(name.toLowerCase()))) ||
+    const storedConfig = sourceHasCredentials(scopeCfg)
+    if (!policy || (storedConfig && !policy.credentials && !policy.explicit) ||
+      (storedConfig && policy.credentials && target.protocol !== 'https:') ||
+      (scopeCfg?.headers && policy.credentials && Object.keys(parseHeadersColumn(scopeCfg.headers)).some(name => !policy!.headers.includes(name.toLowerCase()))) ||
       !allowsRequestFields(policy, target, baseHeaders, reqBody)) {
       return c.json({ error: '源路径、方法或凭据字段未获授权；请管理员配置 SOURCE_PROXY_POLICIES' }, 403)
     }
+    // 已配置登录的源也可有明确批准的公开封面/API 路径。绝不携带存储配置或触发 token 续期。
+    if (policy.explicit && !policy.credentials) scopeCfg = null
   }
   const bookScopeId = parsed.scope?.kind === 'book' ? parsed.scope.id : null
   let reloginRequired = false

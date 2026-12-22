@@ -1,4 +1,5 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { parseImageVariants, publicImageUrl } from '../../../src/lib/imageVariants'
 import { api } from '@/lib/api'
 import { isRepoPublicAsset, publicAssetUrl, setAssetCdnBase } from '@/lib/assets'
 
@@ -67,6 +68,8 @@ export interface SiteConfig {
   deco_bg_url?: string
   /** JSON 字符串数组：首页头图轮播图源 */
   cover_urls?: string
+  /** 可选原图到公开缩略图的映射，尺寸为实际像素宽度。 */
+  image_variants?: string
   site_description?: string
   site_keywords?: string
   site_url?: string
@@ -285,6 +288,23 @@ export function live2dModelUrls(raw?: string): string[] {
 /** 展示用地址：校验后再把仓库 public/ 文件映射到 CDN，后台保存仍保留用户填写的原路径 */
 export function assetDisplayUrl(v?: string | null): string {
   return publicAssetUrl(assetUrl(v))
+}
+
+/** 尺寸来自管理员的现有图床；无匹配时绝不另发请求或猜测代理地址。 */
+const imageVariants = computed(() => parseImageVariants(useSiteConfig().value.image_variants))
+export function imageVariantSrcset(original?: string | null): string | undefined {
+  if (!original) return undefined
+  const entries = imageVariants.value[original] ??
+    Object.entries(imageVariants.value).find(([url]) => assetDisplayUrl(url) === original)?.[1]
+  return entries?.flatMap(v => {
+    const url = publicImageUrl(assetDisplayUrl(v.url))
+    return url ? [url + ' ' + v.width + 'w'] : []
+  }).join(', ') || undefined
+}
+
+/** 缩略图资源失效时，移除候选集，浏览器自然重新选择原 src。 */
+export function fallbackImageVariant(event: Event): void {
+  (event.target as HTMLImageElement)?.removeAttribute('srcset')
 }
 
 /** 解析 site-config.cover_urls（JSON 字符串数组），过滤非法地址并去重 */

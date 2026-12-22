@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 import { whenIdle } from '@/lib/postLoad'
+import { useAmbientPolicy } from '@/lib/ambientPolicy'
+const { saveData, visible } = useAmbientPolicy()
+let disposed = false
 
 /**
  * 背景插画：贴在视口右下角，是页面背景的一部分，不是一张卡片。
@@ -14,16 +17,19 @@ const cfg = useSiteConfig()
 const ready = ref(false)
 const src = ref('')
 function syncSrc() {
-  if (!ready.value) return
+  if (saveData.value) { src.value = ''; return }
+  if (!ready.value || !visible.value || disposed) return
   src.value = assetDisplayUrl(cfg.value.deco_bg_url)
 }
-watch(() => cfg.value.deco_bg_url, syncSrc)
+watch([() => cfg.value.deco_bg_url, saveData, visible], syncSrc)
 onMounted(() => {
   void whenIdle(2500).then(() => {
+    if (disposed) return
     ready.value = true
     syncSrc()
   })
 })
+onBeforeUnmount(() => { disposed = true })
 </script>
 
 <template>

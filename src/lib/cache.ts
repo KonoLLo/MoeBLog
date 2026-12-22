@@ -157,20 +157,40 @@ export async function invalidate(env: Bindings, key: string): Promise<void> {
 }
 
 /** 清掉所有以 prefix 开头的缓存键（例如列表页的多个分页/筛选组合） */
+// A primary D1 row is authoritative across isolates. KV propagation is eventual,
+// so it cannot guarantee that withdrawn articles stop appearing.
+export function blogRevisionUpdate(env: Bindings): D1PreparedStatement {
+  return env.DB.prepare(
+    `INSERT INTO site_config (key, value, updated_at) VALUES ('_blog_revision', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).bind(crypto.randomUUID(), Math.floor(Date.now() / 1000))
+}
+
+export async function cachedBlog<T>(
+  env: Bindings, ctx: { waitUntil(promise: Promise<unknown>): void },
+  key: string, ttl: number, load: () => Promise<T>, options?: CacheOptions<T>,
+): Promise<T> {
+  const revision = await env.DB.prepare("SELECT value FROM site_config WHERE key = '_blog_revision'").first<{ value: string }>()
+  return cacheJson(ctx, 'blog-d1-v2:' + (revision?.value || 'initial') + ':' + key, ttl, load, options)
+}
+
 export async function invalidatePrefix(env: Bindings, prefix: string): Promise<void> {
   if (!prefix) return
+  if (prefix.startsWith('blog-posts:')) {
+    // Blog results use the primary D1 revision. Old KV keys expire naturally.
+    await blogRevisionUpdate(env).run()
+    return
+  }
   for (const key of memCache.keys()) {
     if (key.startsWith(prefix)) memCache.delete(key)
   }
   const kv = env.CACHE
   if (!kv) return
   try {
-    // 新写入的版本号可能尚未出现在列表中，优先直接删除。
-    if (prefix === 'blog-posts:') await kv.delete('blog-posts:revision').catch(() => undefined)
     let cursor: string | undefined
     do {
       const page = await kv.list(prefix ? { prefix, cursor, limit: 1000 } : { limit: 1000 })
-      const keys = page.keys.filter((key) => prefix !== 'blog-posts:' || key.name !== 'blog-posts:revision')
+      const keys = page.keys
       if (keys.length) {
         await Promise.all(keys.map((key) => kv.delete(key.name).catch(() => undefined)))
       }
@@ -184,13 +204,13 @@ export async function invalidatePrefix(env: Bindings, prefix: string): Promise<v
 /** 后台一键清缓存：清空 KV 里的站点配置、源清单、首页/豆瓣等全部缓存键。 */
 export async function clearCaches(env: Bindings): Promise<string[]> {
   memCache.clear()
+  await blogRevisionUpdate(env).run()
   const kv = env.CACHE
-  if (!kv) return []
+  if (!kv) return ['blog-posts:revision']
 
   const names = new Set<string>([
     'site-config',
     'blog-meta:v2',
-    'blog-posts:revision',
     'comic-sources-v3',
     'read-sources',
     'proxy-rules',
@@ -212,7 +232,7 @@ export async function clearCaches(env: Bindings): Promise<string[]> {
     // list 不可用时至少清掉已知的固定缓存键
   }
 
-  const cleared: string[] = []
+  const cleared: string[] = ['blog-posts:revision']
   for (const name of names) {
     try {
       await kv.delete(name)
