@@ -5,9 +5,10 @@ import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import production from '../../../src/index'
 import { requireAdmin } from '../../../src/lib/auth'
 import type { Bindings } from '../../../src/lib/types'
+import {beginReaderAuthorization,confirmReaderAuthorization,acceptReaderGrant,currentReaderGrant,verifyReaderGrant,canReadAuthorized,endReaderAuthorization,type AccountBinding,type ReaderAccountState,type ReaderAccountAdapter,type ProviderGrant} from '../../../src/lib/readerAccount'
 
 type Env = Bindings & { FIXTURE_PROVIDER: Fetcher; FIXTURE_CLOCK: Fetcher }
-type Session = { state?:string; until:number; grant?:string; pending?:boolean }
+type Session = {binding:AccountBinding; state:ReaderAccountState}
 const cookie='fixture_reader_session'
 const sessions=new Map<string,Session>()
 const app=new Hono<{Bindings:Env}>()
@@ -19,6 +20,18 @@ const provider=async(env:Env,operation:'authorize'|'verify'|'revoke',grant?:stri
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(grant?{grant}:{})
   })
   return response.json<{ok:boolean;grant?:string;subject?:string;scope?:string;expiresAt?:number}>()
+}
+// This is the only mock adapter; it lives under tests, never src.
+function adapter(env:Env):ReaderAccountAdapter {
+  function mapped(binding:AccountBinding,g:{ok:boolean;grant?:string;subject?:string;scope?:string;expiresAt?:number},ref?:string):ProviderGrant|null{
+    if(!g.ok||g.subject!=='fixture-reader'||g.scope!=='fixture.read'||!Number.isSafeInteger(g.expiresAt)||!(ref??g.grant))return null
+    return {binding,scope:'reader.content',providerSubject:g.subject,grantRef:(ref??g.grant)!,expiresAt:g.expiresAt!}
+  }
+  return {providerId:'fixture-provider',
+    async authorize(request){return mapped(request.binding,await provider(env,'authorize'))},
+    async verify(grant){return mapped(grant.binding,await provider(env,'verify',grant.grantRef),grant.grantRef)},
+    async revoke(grant){await provider(env,'revoke',grant.grantRef)}
+  }
 }
 const lookup=(c:any)=>sessions.get(getCookie(c,cookie)??'')
 app.use('*',async(c,next)=>{
@@ -64,43 +77,64 @@ app.post('/__fixture/account/begin',async c=>{
   const old=getCookie(c,cookie)
   if(old){
     const prior=sessions.get(old)
-    if(prior?.grant)await provider(c.env,'revoke',prior.grant)
     sessions.delete(old)
+    if(prior){
+      const {revoke}=endReaderAuthorization(prior.state)
+      if(revoke)await adapter(c.env).revoke(revoke)
+    }
   }
-  for(const [key,value] of sessions)if(value.until<=current&&!value.pending)sessions.delete(key)
+  for(const [key,value] of sessions)if(value.binding.identity.sessionExpiresAt<=current)sessions.delete(key)
   if(sessions.size>=16)return c.json({error:'fixture capacity'},429)
   const owner=id(),state=id()
-  sessions.set(owner,{state,until:current+30})
+  // Fixture-only trusted binding, generated locally; not a real reader identity.
+  const binding:AccountBinding={providerId:'fixture-provider',sourceId:1,identity:{readerId:owner,sessionId:owner,sessionExpiresAt:current+180}}
+  const pending=beginReaderAuthorization(binding,state,current+30,current+60,current)
+  if(!pending)return c.json({error:'fixture start failed'},403)
+  sessions.set(owner,{binding,state:pending})
   setCookie(c,cookie,owner,{httpOnly:true,sameSite:'Strict',path:'/__fixture/account',maxAge:180,secure:c.req.url.startsWith('https://')})
   return c.json({state})
 })
 app.post('/__fixture/account/approve',async c=>{
-  const s=lookup(c),current=await now(c.env)
-  const data=await c.req.json().catch(()=>null)
-  if(!s||!s.state||s.until<=current||data?.state!==s.state)return c.json({error:'invalid or expired fixture request'},403)
-  s.state=undefined
-  s.pending=true
-  try{
-    const grant=await provider(c.env,'authorize')
-    if(s!==lookup(c)||!grant.ok||!grant.grant||grant.subject!=='fixture-reader'||grant.scope!=='fixture.read'||!Number.isSafeInteger(grant.expiresAt)||grant.expiresAt!<=current||grant.expiresAt!>current+60){
-      if(grant.grant)await provider(c.env,'revoke',grant.grant)
-      return c.json({error:'fixture authorization denied'},403)
-    }
-    s.grant=grant.grant;s.until=grant.expiresAt!
-    return c.json({ok:true})
-  }finally{s.pending=false}
+  const s=lookup(c),current=await now(c.env),data=await c.req.json().catch(()=>null)
+  if(!s)return c.json({error:'invalid fixture request'},403)
+  const confirming=confirmReaderAuthorization(s.state,s.binding,data?.state,current)
+  if(!confirming)return c.json({error:'invalid or expired fixture request'},403)
+  s.state=confirming // commit before invoking external adapter
+  const selected=adapter(c.env),grant=await selected.authorize(confirming.request)
+  const accepted=acceptReaderGrant(confirming,s.binding,grant,await now(c.env))
+  if(s!==lookup(c)||s.state!==confirming||!accepted){
+    if(grant)await selected.revoke(grant)
+    return c.json({error:'fixture authorization denied'},403)
+  }
+  s.state=accepted
+  return c.json({ok:true})
 })
 async function verified(c:any){
-  const s=lookup(c);if(!s?.grant||s.until<=await now(c.env))return false
-  const g=await provider(c.env,'verify',s.grant)
-  return s===lookup(c)&&g.ok&&g.subject==='fixture-reader'&&g.scope==='fixture.read'&&g.expiresAt===s.until&&s.until>await now(c.env)
+  const s=lookup(c),current=await now(c.env)
+  if(!s)return false
+  const old=s.state,grant=currentReaderGrant(old,s.binding,current)
+  if(!grant)return false
+  const result=await adapter(c.env).verify(grant),checkedAt=await now(c.env)
+  const accepted=verifyReaderGrant(old,s.binding,result,checkedAt)
+  if(s!==lookup(c)||s.state!==old)return false
+  if(!accepted){
+    const retired=endReaderAuthorization(old)
+    s.state=retired.state
+    if(retired.revoke)await adapter(c.env).revoke(retired.revoke)
+    return false
+  }
+  s.state=accepted
+  return canReadAuthorized(accepted,s.binding,checkedAt,0)
 }
 app.get('/__fixture/account/status',async c=>c.json({verified:await verified(c)}))
 app.get('/__fixture/account/read',async c=>await verified(c)?c.json({chapter}):c.json({error:'fixture reading authorization required'},403))
 app.post('/__fixture/account/exit',async c=>{
   const key=getCookie(c,cookie),s=lookup(c)
   if(key)sessions.delete(key)
-  if(s?.grant)await provider(c.env,'revoke',s.grant)
+  if(s){
+    const {revoke}=endReaderAuthorization(s.state)
+    if(revoke)await adapter(c.env).revoke(revoke)
+  }
   deleteCookie(c,cookie,{path:'/__fixture/account',httpOnly:true,sameSite:'Strict'})
   return c.json({ok:true})
 })

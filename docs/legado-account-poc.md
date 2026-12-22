@@ -15,3 +15,11 @@
 通用生产 reader identity 必须先独立设计：独立、可撤销、按人/设备会话而非管理员能力，按用户绑定 provider account、scope、期限、授权来源；管理员不能将某个私人授权隐式授权给所有访客。服务端应只与明确审核、供应商正式提供的授权协议通信，adapter 的能力/目的/固定域必须显式配置，确认授权/取消/失败状态，并对每次受限阅读核对作用域；不把 Web 登录按钮或非空配置视为登录成功。正式 provider adapter、token/callback 处理、撤销/会话与多用户隔离、实际供应商权限、存储/免费额度与隐私策略都是后续独立审查工作，本原型不部署、不引入真实 provider 接口或永久凭据。普通合法公开阅读与真正需要本人认证的阅读应清楚分离。
 
 运行：`node --test tests/auth-hardening.integration.mjs tests/upstream-credentials.integration.mjs`；如本机已有 Chrome/ChromeDriver，可明确设置 `MOE_ACCOUNT_CHROME=1` 重复本地浏览器原型。此原型绝不访问光遇、轻小说文库或其他真实源，不能证明任何具体平台登录恢复。
+
+## 独立候选核心（尚未启用）
+
+`src/lib/readerAccount.ts` 是生产可审查但尚未被生产入口 import 的纯状态模块。类型明确包含外部可信身份服务已经确认的 reader/session ID 与会话截止时间、预先审核的 provider ID、source ID、仅正文作用域及 adapter 管理的内部不透明 grant reference。没有账号、密码、Cookie、Token 值、URL、任意方法/请求或运行规则字段。模块本身不执行任何适配器、存储或 I/O，不自创真实身份，也不将管理权限转化为个人主体。
+
+生命周期显式 pending→confirming（调用者必须先原子提交一次性状态）→granted→verified→ended；授权结果与校验结果必须对应完全相同的 provider/source/reader/session/scope、外部主体、内部授权引用和期限。时间由可信服务提供，截止时间受读者会话及明确策略约束，只有已验证记录且验证尚新鲜时可授权阅读。验证失败必须停止阅读并提交结束状态，退出先使本地状态结束，再由真实适配器撤销，不在状态机做 I/O。状态对象复制并冻结保留必要元数据，不能把 Core 返回的引用当可向前台公开凭据。真实集成仍需每次操作可靠读取可信身份、选用预先审核 adapter、原子状态提交/并发恢复、真正逐人权限以及官方授权和撤销协议。
+
+原测试 Worker 现在实际调用这些纯函数；假 adapter 仅在 tests/fixtures 中，真实 Workerd 与两 Chrome 浏览器原型不变。独立单测覆盖绑定不一致、错 scope、确认重放、过期、验证新鲜度、撤销状态及无关数据不保留。尚无生产路由、账号存储、供应商适配或动态表单运行。

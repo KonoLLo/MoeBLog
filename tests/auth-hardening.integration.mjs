@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 
 const bundle=await build({entryPoints:['src/index.ts'],bundle:true,metafile:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
-assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('fixtures/provider-account')), 'test-only provider must not enter production module graph')
+assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('fixtures/provider-account')||path.endsWith('src/lib/readerAccount.ts')), 'provider fixture and candidate core must not enter production module graph')
 const run=(bindings,outboundService=async()=>{assert.fail('auth fixture must never make external requests')})=>new Miniflare({...convertV4MiniflareOptions({
   modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-01',
   d1Databases:{DB:'isolated-auth-db'},kvNamespaces:{CACHE:'isolated-auth-cache'},
