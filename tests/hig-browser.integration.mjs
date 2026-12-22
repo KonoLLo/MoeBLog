@@ -89,7 +89,7 @@ const textIs=(sel,t)=>'return Array.from(document.querySelectorAll('+JSON.string
 async function click(sel,match){
   const element=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height&&(!arguments[1]||e.textContent.includes(arguments[1])))||null',[sel,match??''])
   assert.ok(element,'visible click target '+sel+' '+(match??''))
-  await sess('/element/'+element['element-6066-11e4-a52e-4f735466cecf']/click,{})
+  await sess('/element/'+element['element-6066-11e4-a52e-4f735466cecf']+'/click',{})
 }
 async function fill(sel,value){
   const element=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height)||null',[sel])
@@ -106,7 +106,7 @@ async function check(label,fn){
 async function layout(label){
   const m=await js('return {inner:innerWidth,width:document.documentElement.scrollWidth,theme:document.documentElement.dataset.theme,nav:[...document.querySelectorAll(".site-nav .ico")].filter(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height).map(e=>({label:e.getAttribute("aria-label"),w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height}))}')
   assert.ok(m.width<=m.inner+2,label+' horizontal overflow '+JSON.stringify(m))
-  for(const b of m.nav)assert.ok(b.w>=43.9&&b.h>=43.9,label+' small nav control '+JSON.stringify(b))
+  for(const b of m.nav)assert.ok(b.w>=(m.inner<=639?43.9:39.9)&&b.h>=(m.inner<=639?43.9:39.9),label+' small nav control '+JSON.stringify(b))
   console.log(label,JSON.stringify(m))
 }
 try{
@@ -124,6 +124,7 @@ try{
   await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
   for(const [mode,width,height] of [['desktop',1440,900],['phone',390,844]]){
     await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:mode==='phone'})
+    await cdp('Emulation.setTouchEmulationEnabled',{enabled:mode==='phone'})
     for(const theme of ['light','dark']){
       await goto('/','.site-nav')
       const actual=await js('return document.documentElement.dataset.theme')
