@@ -1212,6 +1212,13 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex
     maybePrepareNext()
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== readerSeq) return
+    if (previewIndex !== undefined) {
+      loadingEp.value = false
+      stage.value = 'detail'
+      restorePosition(beforeReader)
+      toast('无法确认此预览对应的公开正文页，请重试或使用普通阅读入口。','err')
+      return
+    }
     if (seq === readerSeq) err.value = e instanceof Error ? e.message : '加载图片失败'
   } finally {
     if (seq === readerSeq && !signal.aborted) loadingEp.value = false
@@ -1244,8 +1251,10 @@ async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
   try {
     return (await imagePipeline(sourceKey, signal)).image
   } catch (e) {
-    if (signal?.aborted) throw e
-    return false
+    if (signal?.aborted || isAbortError(e)) throw e
+    // Unknown is not a source declaration of no image hook. Do not fall back
+    // to an unprocessed URL or use an unverified static preview as a reader.
+    throw new Error('无法确认漫画图片处理方式，请重试。')
   }
 }
 
