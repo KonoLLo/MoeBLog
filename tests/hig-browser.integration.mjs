@@ -56,16 +56,23 @@ function wav(){
   b.write('data',36); b.writeUInt32LE(n*2,40); return b
 }
 let admin = false
+let guardAdminWrites = false
+const unexpectedAdminWrites = []
 const api = p => {
   if (p === '/api/site-config') return config
   if (p === '/api/auth/me') return {admin}
   if (p === '/api/auth/login') { admin = true; return {ok:true} }
   if (p === '/api/auth/logout') { admin = false; return {ok:true} }
   if (p === '/api/blog/posts/fixture') return {post}
-  if (p.endsWith('/comments')) return {comments:[]}
+  if (p.endsWith('/comments')) return {comments:[],total:0}
   if (p === '/api/blog/meta') return {categories:[{category:'测试',n:1}],tags:[{name:'验收'}]}
   if (p.startsWith('/api/blog/')) return {posts:[post],total:1,size:10}
-  if (p === '/api/monitor/nodes') return {nodes:[]}
+  if (p === '/api/monitor/nodes' || p === '/api/monitor/admin/nodes') return {nodes:[]}
+  if (p === '/api/img/config') return {configured:false,backend:null,available:['webdav'],config:{backend:'webdav',webdavUrl:'',webdavUser:'',publicBase:'',tgChat:'',webdavPass:false,tgToken:false}}
+  if (p === '/api/img/list') return {images:[]}
+  if (p === '/api/extra/admin/albums') return {items:[]}
+  if (p === '/api/drive/admin/config') return {url:'',user:'',urlFromEnv:false,tokenConfigured:false,passConfigured:false}
+  if (p === '/api/ai/usage') return {day:'fixture',items:[{category:'write',used:0,limit:10},{category:'generate',used:0,limit:10},{category:'comment',used:0,limit:10}],totalUsed:0,totalLimit:30,ai:{keyConfigured:false,keyInDb:false,base:'',model:'',dailyLimit:'30'}}
   if (p === '/api/drive/list') return {files:[],total:0,provider:'fixture'}
   if (p === '/api/extra/albums') return {more:false,images:[],folders:[]}
   if (p === '/api/video/sites') return {sites:[{id:1,name:'本地视频源',is_special:0}]}
@@ -95,6 +102,10 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Content-Security-Policy', "default-src 'self' data: blob:; connect-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")
     if(u.pathname==='/fixture.wav'){res.setHeader('Content-Type','audio/wav');res.end(wav());return}
     if(u.pathname==='/fixture-comic.svg'){res.setHeader('Content-Type','image/svg+xml');res.end('<svg xmlns="http://www.w3.org/2000/svg" width="420" height="600" viewBox="0 0 420 600"><rect width="420" height="600" fill="#f5f2ea"/><rect x="30" y="30" width="360" height="250" rx="20" fill="#bcd7db"/><circle cx="210" cy="150" r="70" fill="#355f75"/><rect x="30" y="305" width="360" height="265" rx="20" fill="#f2cba7"/><path stroke="#8d583f" fill="none" stroke-width="12" d="M80 480L160 390 230 465 300 378 350 460"/></svg>');return}
+    if(guardAdminWrites && !['GET','HEAD'].includes(req.method) && !['/api/auth/login','/api/auth/logout'].includes(u.pathname)){
+      unexpectedAdminWrites.push(req.method+' '+u.pathname)
+      res.writeHead(403).end();return
+    }
     if(u.pathname.startsWith('/api/')||u.pathname==='/proxy/fetch'){
       res.setHeader('Content-Type','application/json;charset=utf-8')
       res.end(JSON.stringify(u.pathname==='/proxy/fetch'?proxy(u.searchParams.get('u')):api(u.pathname)))
@@ -291,6 +302,95 @@ try{
       }
     })
   }
+  // Separate focused backend visual matrix; no configuration or cache mutation.
+  const adminPanels=[
+    ['文章','article list','.adm-main','视觉验收文章'],['写文章','article title field','.adm-main input[placeholder="输入标题…"]',''],
+    ['评论','comments empty state','.adm-main','没有评论'],['图床','image backend form','.adm-main h3','图床后端'],
+    ['网盘对接','OpenList connection form','.adm-main h3','OpenList 连接'],['AI 接入','AI config','.adm-main h3','接入配置'],
+    ['服务器监控','monitor form','.adm-main h3','添加节点'],
+    ['视频源','video sources list','.adm-main h2','采集站列表'],['漫画源','comic sources list','.adm-main h2','书源列表'],
+    ['小说源','book sources list','.adm-main h2','书源列表'],['音乐源','music sources list','.adm-main h2','音乐源列表'],
+    ['修改密码','password form','.adm-main input[type=password]',''],['站点设置','settings tablist','.st-tabs[role=tablist]','']
+  ]
+  const settingTabs=[
+    ['basic','站点基础'],['profile','个人资料'],['nav','导航菜单'],['home','首页文案'],['appearance','看板娘'],
+    ['seo','SEO'],['content','博客与评论'],['code','统计代码'],['integrations','酒馆'],['maintenance','维护模式']
+  ]
+  async function chooseAdminPanel(mode,name){
+    if(mode==='phone'){
+      await wait(visible('button[aria-label="打开菜单"]'),'admin burger')
+      await click('button[aria-label="打开菜单"]')
+      await wait(visible('.adm-drawer'),'admin drawer')
+    }
+    await click('.adm-nav button[aria-label="'+name+'"]')
+    await wait(textIs('.adm-title',name),'admin '+name)
+    if(mode==='phone')await wait('return !document.querySelector(".adm-drawer")','admin menu closed')
+  }
+  async function verifySettingsTab(id,heading,focus=false){
+    await wait('return document.querySelector("#st-tab-'+id+'")?.getAttribute("aria-selected")==="true"&&!!document.querySelector("#st-panel-'+id+'")','settings tab '+id)
+    await wait(textIs('#st-panel-'+id+' h3',heading),'settings controls '+id)
+    await wait('const b=document.querySelector("#st-tab-'+id+'"),s=document.querySelector(".st-tabs");if(!b||!s)return false;const r=b.getBoundingClientRect(),p=s.getBoundingClientRect();return r.left>=p.left-1&&r.right<=p.right+1','active tab revealed '+id)
+    const state=await js(`const id=arguments[0],tab=document.querySelector('#st-tab-'+id),panel=document.querySelector('#st-panel-'+id),r=tab.getBoundingClientRect(),f=getComputedStyle(tab),tabs=[...document.querySelectorAll('.st-tabs [role=tab]')];return {
+      role:panel.getAttribute('role'),label:panel.getAttribute('aria-labelledby'),control:tab.getAttribute('aria-controls'),
+      selected:tabs.filter(x=>x.getAttribute('aria-selected')==='true').map(x=>x.dataset.tab),
+      tabbable:tabs.filter(x=>x.tabIndex===0).map(x=>x.dataset.tab),count:tabs.length,
+      width:r.width,height:r.height,focus:document.activeElement===tab,focusVisible:tab.matches(':focus-visible'),outline:f.outlineStyle,outlineWidth:parseFloat(f.outlineWidth),
+      reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,motion:window.__adminHigScroll?.at(-1)
+    }`,[id])
+    assert.equal(state.role,'tabpanel');assert.equal(state.label,'st-tab-'+id);assert.equal(state.control,'st-panel-'+id)
+    assert.deepEqual(state.selected,[id]);assert.deepEqual(state.tabbable,[id]);assert.equal(state.count,10)
+    assert.ok(state.width>=43.9&&state.height>=43.9,'settings tab minimum 44px '+JSON.stringify(state))
+    assert.ok(state.reduced&&state.motion==='instant','reduced motion tab reveal '+JSON.stringify(state))
+    if(focus)assert.ok(state.focus&&state.focusVisible&&state.outline==='solid'&&state.outlineWidth>=2,'visible keyboard focus '+JSON.stringify(state))
+    await layout('settings '+id)
+  }
+  async function pressKey(key){
+    await sess('/actions',{actions:[{type:'key',id:'admin-keyboard',actions:[{type:'keyDown',value:key},{type:'keyUp',value:key}]}]})
+  }
+  guardAdminWrites=true
+  for(const [mode,width,height] of [['desktop',1440,900],['phone',375,812]]){
+    await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:mode==='phone'})
+    await cdp('Emulation.setTouchEmulationEnabled',{enabled:mode==='phone'})
+    for(const theme of ['light','dark']){
+      await check('admin '+mode+' '+theme+' login and drawers',async()=>{
+        await goto('/','.site-nav')
+        if(await js('return document.documentElement.dataset.theme')!==theme)await click('.site-nav button[aria-label="'+(theme==='dark'?'切到暗色':'切到亮色')+'"]')
+        await wait('return document.documentElement.dataset.theme==='+JSON.stringify(theme),'admin theme')
+        admin=false
+        await goto('/admin/','input[type=password]')
+        await fill('input[type=password]','fixture-not-a-secret')
+        await click('button[type=submit]','登录')
+        await wait(exists('.adm-title'),'admin dashboard')
+        assert.equal(await js('return document.documentElement.dataset.theme'),theme)
+        // Observe only the effective scroll option, preserving native behavior.
+        await js(`window.__adminHigScroll=[];const native=Element.prototype.scrollIntoView;Element.prototype.scrollIntoView=function(opts){if(this.matches('.st-tab'))window.__adminHigScroll.push(opts?.behavior);return native.call(this,opts)}`)
+      })
+      for(const [name,description,sel,expected] of adminPanels){
+        await check('admin '+mode+' '+theme+' '+name,async()=>{
+          await chooseAdminPanel(mode,name)
+          await wait(expected?textIs(sel,expected):visible(sel),'render '+description)
+          assert.equal(await js('return document.documentElement.dataset.theme'),theme)
+          await layout('admin '+name)
+        })
+      }
+      // The final panel is settings; click every real tab in its visible scroller.
+      for(const [id,heading] of settingTabs){
+        await check('admin settings '+mode+' '+theme+' '+id,async()=>{
+          await click('#st-tab-'+id)
+          await verifySettingsTab(id,heading)
+        })
+      }
+      await check('admin settings '+mode+' '+theme+' keyboard focus and wrapping',async()=>{
+        // Establish a focus starting point, then use trusted key events.
+        await js('document.querySelector("#st-tab-maintenance").focus({preventScroll:true})')
+        await pressKey('\uE014');await verifySettingsTab('basic','站点基础',true)
+        await pressKey('\uE012');await verifySettingsTab('maintenance','维护模式',true)
+        await pressKey('\uE011');await verifySettingsTab('basic','站点基础',true)
+        await pressKey('\uE010');await verifySettingsTab('maintenance','维护模式',true)
+      })
+    }
+  }
+  assert.deepEqual(unexpectedAdminWrites,[],'No configuration/cache/credential mutation may be attempted in backend visual checks')
   assert.equal(failures.length,0,failures.join('\n'))
 }finally{
   if(session)await sess('',undefined,'DELETE').catch(()=>{})
