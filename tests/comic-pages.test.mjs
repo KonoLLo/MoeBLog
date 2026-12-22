@@ -216,3 +216,27 @@ test('沉浸页码仅在当前有效解码页隐藏控件时显示；双页范�
   const savePrefs=source.slice(source.indexOf('function savePrefs()'),source.indexOf('function onScroll()'))
   assert.doesNotMatch(savePrefs,/immersivePageNumber/)
 })
+
+
+test('侧点翻页会话开关保留旧默认、关闭只显隐而不改变方向或缩放守卫', () => {
+  const source=readFileSync(new URL('../web/src/views/ComicView.vue', import.meta.url),'utf8')
+  const code=source.slice(source.indexOf('function comicTap('),source.indexOf('let swipe:',source.indexOf('function comicTap(')))
+  const calls=[],scope={tocOpen:{value:false},setOpen:{value:false},ignoreClickUntil:0,
+    rprefs:{pages:2,rtl:false,zoom:100},chromeVisible:{value:true},tapToTurnPages:{value:true},
+    tapZone:e=>e.zone,goPage:n=>calls.push(n)}
+  const tap=vm.runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022})+';comicTap',scope)
+  const click=zone=>tap({zone,timeStamp:1})
+  click(1);assert.deepEqual(calls,[1])
+  scope.rprefs.rtl=true;click(1);assert.deepEqual(calls,[1,-1])
+  scope.tapToTurnPages.value=false
+  click(1);assert.equal(scope.chromeVisible.value,false);assert.deepEqual(calls,[1,-1])
+  click(-1);assert.equal(scope.chromeVisible.value,true);assert.deepEqual(calls,[1,-1])
+  click(0);assert.equal(scope.chromeVisible.value,false)
+  scope.rprefs.zoom=150;click(1);assert.equal(scope.chromeVisible.value,false)
+  scope.rprefs.zoom=100;click(null);assert.equal(scope.chromeVisible.value,false)
+  scope.setOpen.value=true;click(0);assert.equal(scope.chromeVisible.value,false)
+  scope.setOpen.value=false;scope.rprefs.pages=0;click(1);assert.equal(scope.chromeVisible.value,false)
+  click(0);assert.equal(scope.chromeVisible.value,true)
+  const savePrefs=source.slice(source.indexOf('function savePrefs()'),source.indexOf('function onScroll()'))
+  assert.doesNotMatch(savePrefs,/tapToTurnPages/)
+})

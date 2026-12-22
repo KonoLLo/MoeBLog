@@ -692,15 +692,15 @@ try{
     return n>100&&n<170&&!!document.querySelector('.c-pages [data-image-index="'+n+'"] img.opacity-100')?.naturalWidth`,'current middle page is decoded')
   const middlePage=await js(`return document.querySelector('.rd-page').textContent.match(/[0-9]+(?:–[0-9]+)?[/]274/)[0]`)
   assert.ok(Number(middlePage.split('/')[0])>100&&Number(middlePage.split('/')[0])<170,'middle page number')
-  const centerTap=async()=>{
-    const {x,y}=await js('return {x:Math.floor(innerWidth/2),y:Math.floor(innerHeight/2)}')
+  const centerTap=async(fraction=.5)=>{
+    const {x,y}=await js('return {x:Math.floor(innerWidth*arguments[0]),y:Math.floor(innerHeight/2)}',[fraction])
     const hit=await js('return !!document.elementFromPoint(arguments[0],arguments[1])?.closest(".c-content")',[x,y])
     assert.ok(hit,'reader center should be tappable content')
     await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]})
     await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
   }
-  const assertHiddenBadge=async(expected)=>{
-    await centerTap()
+  const assertHiddenBadge=async(expected,fraction=.5)=>{
+    await centerTap(fraction)
     await wait(exists('.c-reader.is-chrome-hidden'),'reader controls hidden by actual touch')
     await wait(exists('.c-immersive-page'),'decoded immersive badge is visible')
     const got=await js(`const el=document.querySelector('.c-immersive-page'),r=el.getBoundingClientRect(),c=getComputedStyle(el);
@@ -708,8 +708,8 @@ try{
     assert.deepEqual(got,{label:expected,pointer:'none',inside:true,opacity:'1'})
     assert.equal(await js('return document.querySelector(".rd-top").inert&&document.querySelector(".rd-bottom").inert'),true)
   }
-  const restoreChrome=async()=>{
-    await centerTap()
+  const restoreChrome=async(fraction=.5)=>{
+    await centerTap(fraction)
     await wait('return !document.querySelector(".c-reader.is-chrome-hidden")&&!document.querySelector(".c-immersive-page")','touch restores controls with no duplicate badge')
   }
   await wait('return Array.from(document.querySelectorAll(".c-pages img")).every(i=>i.complete&&i.naturalWidth>0)','settled current strip images')
@@ -750,6 +750,42 @@ try{
   const doublePage=await js(`return document.querySelector('.rd-page').textContent.match(/[0-9]+–[0-9]+[/]274/)[0]`)
   await assertHiddenBadge(doublePage)
   await restoreChrome()
+  const tapSwitch='.c-set [aria-label="轻点两侧翻页"]'
+  const currentSpread=()=>js(`return document.querySelector('.rd-page').textContent.match(/[0-9]+–[0-9]+[/]274/)[0]`)
+  const decodedSpread=()=>wait('return Array.from(document.querySelectorAll(".c-pages > [data-image-index]")).filter(e=>e.style.display!=="none"&&e.querySelector("img.opacity-100")?.naturalWidth>0).length===2','current spread decoded')
+  await click('.rd-top-btn','')
+  assert.equal(await js('return document.querySelector(arguments[0]).getAttribute("aria-checked")',[tapSwitch]),'true')
+  await click('.c-set button[aria-label="关闭设置"]')
+  const firstSpreadNumber=Number(doublePage.split('–')[0])
+  await centerTap(.82)
+  await wait(`return Number(document.querySelector('.rd-page b').textContent.split('–')[0])===${firstSpreadNumber+2}`,'enabled right-side tap turns one spread')
+  await decodedSpread()
+  await click('.rd-top-btn','')
+  const beforeTapPrefs=await js('return localStorage.getItem("moehub_comic_prefs")')
+  await click(tapSwitch,'开启')
+  await click('.c-set button[aria-label="关闭设置"]')
+  const disabledSpread=await currentSpread()
+  await pause(350)
+  const beforeDisabledHits=directHits
+  await assertHiddenBadge(disabledSpread,.82)
+  await restoreChrome(.18)
+  assert.equal(await currentSpread(),disabledSpread,'disabled side taps must preserve current spread')
+  assert.equal(directHits,beforeDisabledHits,'disabled side taps must not fetch additional images')
+  const {x0,x1,y}=await js('return {x0:Math.floor(innerWidth*.8),x1:Math.floor(innerWidth*.2),y:Math.floor(innerHeight*.5)}')
+  await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x0,y,id:1}]})
+  await cdp('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x1,y,id:1}]})
+  await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  await wait(`return Number(document.querySelector('.rd-page b').textContent.split('–')[0])===${firstSpreadNumber+4}`,'disabled side tap still allows actual left swipe')
+  await decodedSpread()
+  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37})
+  await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37})
+  await wait(`return Number(document.querySelector('.rd-page b').textContent.split('–')[0])===${firstSpreadNumber+2}`,'disabled side tap still allows keyboard turn')
+  await decodedSpread()
+  await click('.rd-top-btn','')
+  await click(tapSwitch,'关闭')
+  await click('.c-set button[aria-label="关闭设置"]')
+  assert.equal(await js('return localStorage.getItem("moehub_comic_prefs")'),beforeTapPrefs,'tap preference is session only')
+  console.log('PASS paged side tap opt-out, actual side touch only toggles chrome, swipe/keyboard still turn pages, no extra request or persistence')
   await backToResults('Fixture long chapter')
   await cdp('Emulation.setTouchEmulationEnabled',{enabled:false})
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})

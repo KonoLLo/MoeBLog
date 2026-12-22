@@ -149,6 +149,7 @@ const loadingEp = ref(false)
 const chromeVisible = ref(true)
 // Session only: never included in the existing persisted reader preferences.
 const immersivePageNumber = ref(true)
+const tapToTurnPages = ref(true)
 const decodedReaderPages = reactive(new Set<number>())
 function imageDecoded(index:number, valid:boolean) {
   if (valid) decodedReaderPages.add(index)
@@ -1540,7 +1541,8 @@ function comicTap(event: MouseEvent) {
   if (zone === null) return
   if (rprefs.pages && zone) {
     if (rprefs.zoom !== 100) return
-    goPage(zone * (rprefs.rtl ? -1 : 1))
+    if (tapToTurnPages.value) goPage(zone * (rprefs.rtl ? -1 : 1))
+    else chromeVisible.value = !chromeVisible.value
     return
   }
   if (zone === 0) chromeVisible.value = !chromeVisible.value
@@ -2195,7 +2197,9 @@ onMounted(async () => {
               <input type="range" aria-label="跳转到图片" min="1" :max="images.length" :value="seekPreview ?? page + 1"
                 @input="seekPreview = Number(($event.target as HTMLInputElement).value)" @change="seekImage" @blur="seekPreview = null" />
             </label>
-            <p v-if="rprefs.pages && rprefs.zoom === 100" class="c-set-hint">轻点两侧或左右滑动翻页，轻点中间显隐工具栏，放大后可拖动图片</p>
+            <p v-if="rprefs.pages && rprefs.zoom === 100" class="c-set-hint">{{ tapToTurnPages
+              ? '轻点两侧或左右滑动翻页，轻点中间显隐工具栏，放大后可拖动图片'
+              : '左右滑动翻页，轻点显隐工具栏，放大后可拖动图片' }}</p>
             <div class="c-set-row">
               <span class="c-set-label">阅读模式</span>
               <div class="c-seg">
@@ -2206,6 +2210,13 @@ onMounted(async () => {
               <span class="c-set-label">{{ rprefs.pages ? '翻页方向' : '自动阅读' }}</span>
               <button v-if="rprefs.pages" class="c-chip" @click="rprefs.rtl = !rprefs.rtl; savePrefs()">{{ rprefs.rtl ? '从右到左' : '从左到右' }}</button>
               <button v-else class="c-chip" @click="toggleAuto(); setOpen = false">{{ auto ? '停止滚动' : '自动滚动' }}</button>
+            </div>
+            <div v-if="rprefs.pages" class="c-set-row">
+              <span class="c-set-label">轻点两侧翻页</span>
+              <button class="c-chip" type="button" role="switch" aria-label="轻点两侧翻页"
+                :aria-checked="tapToTurnPages" @click="tapToTurnPages = !tapToTurnPages">
+                {{ tapToTurnPages ? '开启' : '关闭' }}
+              </button>
             </div>
             <div class="c-set-row">
               <span class="c-set-label">沉浸时显示页码</span>
