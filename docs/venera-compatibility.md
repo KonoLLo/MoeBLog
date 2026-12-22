@@ -4,7 +4,7 @@
 
 官方参考：[漫画源规范](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/doc/comic_source.md)、[JS API](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/doc/js_api.md)、[JS 宿主初始化](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/assets/init.js)、[原版解析器](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/parser.dart)、[数据模型/跳转目标](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/models.dart)、[原版宿主实现](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/js_engine.dart)。
 
-“已支持”指项目实现及合成回归，不等于通过实际浏览器或外部漫画源验收。兼容版本标识仍是 1.6.0，不把局部接口增强宣传为完整 1.6.3。
+“已支持”指项目实现及合成回归；下表另列真实 Chrome 浏览器的本地合成验收，不能视为实际外部漫画源通过。兼容版本标识仍是 1.6.0，不把局部接口增强宣传为完整 1.6.3。
 
 ## 兼容矩阵
 
@@ -30,19 +30,21 @@
 - `tests/venera-next.test.mjs`、`tests/venera-pagination.test.mjs`、`tests/site-speed.test.mjs`、`tests/comic-source-patch.test.mjs`、`tests/comic-pages.test.mjs`：离线回归。第三阶段复现同源取消误杀、并发图片及钩子上下文；第四阶段复现原版单页页码、循环游标/旧链、缺省章节并补旧分类目标。统一运行 npm test、npm run typecheck、npm run build。
 - `public/vendor/venera-digest-4.2.0.js`：MIT 授权文本随构建，npm ci 后运行 node scripts/build-venera-digest.mjs 可复现。
 
-## 仍待大阶段验收
+## 大阶段验收矩阵
 
-| 验收项目 | 离线合成 | 实际浏览器 |
-| --- | --- | --- |
-| 加载源、单源/聚合搜索、探索/分类、前三页和末页、返回位置 | 核心接口已覆盖 | 未验收 |
-| 缺省/空/分组章节、详情到正文、切章和返回 | 关键结构已覆盖 | 未验收 |
-| 自有或授权的公开普通图片、直连与现有授权代理、并行预取、取消/失败/重试 | 核心模拟已覆盖 | 未验收 |
-| 实际 iOS Safari 与桌面、静态资源、耗时和内存 | 待测量 | 未验收 |
-| 原生持久变量、完整 WebView/UI、独立安全 VM | 部分或未实现 | 未验收 |
-| 外部源准确性、访问许可和可用性 | 未访问漫画业务接口 | 未验收 |
+真实 Chrome 159.0.8154.58 / ChromeDriver 159.0.8154.59 已通过隔离合成数据的实际模块 Worker 及 Vue 页面验收（[CI run 51094432499](https://github.com/KonoLLo/MoeBLog/actions/runs/51094432499)，代码 `73b17164d46c6ffb66028ce59c6d40f527c3df3c`）。同时 237/237 单测、2/2 隔离 Worker 认证测试、类型检查和生产构建通过。
 
-新增 `tests/venera-browser.integration.mjs`：现有公开项目 GitHub Actions 的预装 Chrome/ChromeDriver 在 loopback 服务生产 dist，真实 Worker 和 Vue 搜索、目录、阅读、PNG 解码、并行与返回均采用原创合成 fixture；执行结果以当前提交 CI 为准。外部网络禁用，无真实远程源、iOS Safari、生产后端验收。
+| 验收项目 | 离线合成 | 真实 Chrome 本地合成 | 尚待验收 |
+| --- | --- | --- | --- |
+| 加载源、单源/聚合搜索、探索/分类、页码/循环游标/末页 | 核心覆盖 | 实际 Worker 生命周期、single/mixed/页码探索、分类、循环游标；Vue 单源/聚合与第二页终止通过 | Vue 分类浏览完整交互、实际远程源 |
+| 缺省/空/分组章节、详情到正文、切章、返回 | 关键结构覆盖 | Worker 缺省/空/分组；Vue 分组目录、缺省正文、下一话、返回搜索第2页通过 | 其他阅读模式、完整手势与滚动位置 |
+| 普通图像读取、并行预取、取消与失败处理 | 核心覆盖 | 自生成 PNG 实际解码：Worker 图像 Blob 2×3 与 3×2、同页网络并发数 2；loopback 4×2 PNG 直连解码通过 | 真实远程授权图片、实际浏览器中取消/失败/重试 |
+| 浏览器/设备和性能 | 待测量 | 桌面 headless Chrome 159；未新增浏览器或依赖 | 真实 iOS Safari、其他设备、耗时和内存 |
+| 原生持久变量、完整 WebView/UI、独立 VM | 部分或未实现 | 未验收 | 安全与后续功能阶段 |
+| 外部源准确性、访问许可和可用性 | 未访问漫画业务接口 | 无外部流量 | 明确授权的外部源单独验证 |
 
-真实验收须使用明确授权或自有内容，在隔离预览中按搜索→详情→章节→阅读→切页→取消→返回执行。不要导入含私人凭据的未审查源或访问受保护的内容。源站验证或拒绝不是扩大代理、Cookie、请求方法/主机权限的理由；不引入设备冒充和访问限制绕过。
+`tests/venera-browser.integration.mjs` 使用现有公开项目 GitHub Actions 的预装 Chrome/ChromeDriver，在 loopback 提供生产 dist 和原创合成漫画源/PNG；Chrome 网络仅允许 loopback，死代理、DNS 拒绝与 CSP 防止外部业务流量。包括实际 Worker 脚本消息和实际 Vue 交互点击，不把 Node 单测当成浏览器验收。测试没有新增 runner、依赖、secret、收费资源或部署；当前提交结果以 CI 为准。
 
-整个阶段不改变免费 Worker+D1+KV 架构，不新建计费服务或资源。草稿通过合成和构建后，仍须完成浏览器验收并协调既有安全草稿的 Worker 变更，才可讨论合并部署。
+后续验证须使用明确授权或自有内容，在隔离预览中按搜索→详情→章节→阅读→切页→取消→返回执行。不要导入含私人凭据的未审查源或访问受保护内容。源站验证或拒绝不是扩大代理、Cookie、请求方法/主机权限的理由；不引入设备冒充和访问限制绕过。
+
+整个阶段不改变免费 Worker+D1+KV 架构，不新建计费服务或资源。草稿已完成本地合成 Chrome 验收，真实远程源和 iOS Safari 尚未验收；仍须协调既有安全草稿的 Worker 变更，才可讨论合并部署。
