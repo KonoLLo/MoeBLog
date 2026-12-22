@@ -30,6 +30,15 @@ for (const [route, files] of Object.entries(routeStyles)) {
 const adminStyles = await builtStyles(routeStyles['/admin'])
 assert.ok(adminStyles.includes('.adm-src') && adminStyles.includes(marker), 'admin source styles missing from lazy route')
 console.log('PASS source admin CSS route-hint isolation')
+const readerMarker='本站原创授权阅读示例'
+const entryJs=builtHtml.match(/<script\b[^>]*\bsrc=["'](\/assets\/[^"']+\.js)["']/)?.[1]?.slice(1)
+assert.ok(entryJs,'built public entry script missing')
+async function hasReader(files){for(const file of files.filter(f=>f.endsWith('.js')))if((await readFile(resolve(dist,file),'utf8')).includes(readerMarker))return true;return false}
+assert.equal(await hasReader([entryJs]),false,'private reader leaked into the public entry')
+for(const [route,files] of Object.entries(routeStyles))if(route!=='/admin')assert.equal(await hasReader(files),false,'private reader leaked into '+route)
+assert.equal(await hasReader(routeStyles['/admin']),true,'private reader absent from admin route')
+console.log('PASS private reader JavaScript isolated to existing admin route')
+
 const post = {slug:'fixture',title:'视觉验收文章',excerpt:'This is synthetic sample content.',category:'测试',tags:['验收'],pinned:false,views:0,comments:0,cover:null,createdAt:1700000000,content:'# 合成正文\n\n用于布局测试的独立文章。',aiSummary:null}
 const sources = [{id:1,name:'本地视觉书源',source_url:'https://fixture.invalid',is_special:0,rule_json:JSON.stringify({
   bookSourceName:'本地视觉书源',bookSourceUrl:'https://fixture.invalid',searchUrl:'/search?q={{key}}',
@@ -62,6 +71,8 @@ function wav(){
 }
 let admin = false
 let guardAdminWrites = false
+let readerDemoEnabled=false
+const readerDemoChanges=[]
 const unexpectedAdminWrites = []
 const api = p => {
   if (p === '/api/site-config') return config
@@ -87,7 +98,11 @@ const api = p => {
   if (p === '/api/comic/sources') return {sources:[{id:1,source_key:'visualfixture',name:'本地漫画源',script:comicScript(),is_special:0}]}
   if (p === '/api/video/admin/rules') return {rules:[]}
   if (p === '/api/read/admin/sources') return {sources:adminBookLoginFixtures.map(({rule_json,...row})=>row)}
-  if (/^\/api\/read\/admin\/sources\/1[012]$/.test(p)) return {source:adminBookLoginFixtures.find(row=>row.id===Number(p.split('/').at(-1)))}
+  if (/^\/api\/read\/admin\/sources\/1[012]\/config-summary$/.test(p)) {
+    const {rule_json,...row}=adminBookLoginFixtures.find(row=>row.id===Number(p.split('/').at(-2)))
+    const login_preview=row.login_mode==='native'?{kind:'static',rows:[{type:'label',label:'说明 1'},{type:'text',label:'账号'},{type:'password',label:'密码'},{type:'select',label:'线路',options:['主线路','选项 2']},{type:'toggle',label:'记住登录'},{type:'button',label:'登录'}]}:row.login_mode==='https-required'?{kind:'unavailable'}:{kind:'none'}
+    return {source:{...row,login_preview}}
+  }
   if (p === '/api/read/sources') return {sources}
   if (p === '/api/read/source-levels') return {sources:[{id:1,is_special:0}]}
   if (p === '/api/read/sign') return {key:'synthetic',ttl:3600}
@@ -109,6 +124,16 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Content-Security-Policy', "default-src 'self' data: blob:; connect-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")
     if(u.pathname==='/fixture.wav'){res.setHeader('Content-Type','audio/wav');res.end(wav());return}
     if(u.pathname==='/fixture-comic.svg'){res.setHeader('Content-Type','image/svg+xml');res.end('<svg xmlns="http://www.w3.org/2000/svg" width="420" height="600" viewBox="0 0 420 600"><rect width="420" height="600" fill="#f5f2ea"/><rect x="30" y="30" width="360" height="250" rx="20" fill="#bcd7db"/><circle cx="210" cy="150" r="70" fill="#355f75"/><rect x="30" y="305" width="360" height="265" rx="20" fill="#f2cba7"/><path stroke="#8d583f" fill="none" stroke-width="12" d="M80 480L160 390 230 465 300 378 350 460"/></svg>');return}
+    if(u.pathname==='/api/reader-private/settings'){
+      if(!admin){res.writeHead(401).end();return}
+      if(req.method==='POST'){
+        const chunks=[];for await(const chunk of req)chunks.push(chunk)
+        const input=JSON.parse(Buffer.concat(chunks).toString())
+        assert.deepEqual(Object.keys(input),['enabled']);assert.equal(typeof input.enabled,'boolean')
+        readerDemoEnabled=input.enabled;readerDemoChanges.push(input.enabled)
+      }else assert.equal(req.method,'GET')
+      res.setHeader('Content-Type','application/json;charset=utf-8');res.end(JSON.stringify({enabled:readerDemoEnabled}));return
+    }
     if(guardAdminWrites && !['GET','HEAD'].includes(req.method) && !['/api/auth/login','/api/auth/logout'].includes(u.pathname)){
       unexpectedAdminWrites.push(req.method+' '+u.pathname)
       res.writeHead(403).end();return
@@ -379,6 +404,21 @@ try{
           assert.equal(await js('return document.documentElement.dataset.theme'),theme)
           await layout('admin '+name)
           if(name==='小说源'&&mode==='desktop'&&theme==='light'){
+            await click('#personal-reader-toggle','个人阅读授权示例')
+            await wait(visible('#enable-reader-demo'),'default-off reader demo')
+            assert.equal(await js('return !document.querySelector(".reader-private-demo")'),true)
+            await click('#enable-reader-demo','开启本站原创授权示例')
+            await wait(visible('#enter-reader-demo'),'reader demo enabled')
+            await click('#enter-reader-demo','进入个人阅读')
+            await wait(textIs('.reader-private-demo','本站原创授权阅读示例'),'actual Vue reader entry')
+            assert.equal(await js(textIs('.reader-private-demo','不是外部书源')),true)
+            await click('#disable-reader-demo','关闭并撤销个人阅读会话')
+            await wait(visible('#enable-reader-demo'),'reader demo disabled again')
+            assert.equal(await js('return !document.querySelector(".reader-private-demo")'),true)
+            assert.deepEqual(readerDemoChanges,[true,false])
+            await click('#personal-reader-toggle','个人阅读授权示例')
+            console.log('PASS explicit admin reader feature defaults off, opens own-content reader, closes and revokes through isolated mock settings')
+
             for(const [index,label] of ['原站网页登录','原生登录待适配','需 HTTPS 登录'].entries()){
               const row='.adm-src tbody tr:nth-child('+(index+1)+')'
               await wait(textIs(row,label),'login capability '+label)
@@ -390,6 +430,15 @@ try{
               assert.equal(await js('return !!document.querySelector(".src-modal #src-cfg-account")&&!!document.querySelector(".src-modal #src-cfg-password")&&!!document.querySelector(".src-modal #src-cfg-token")'),true,'existing fields remain visible')
               assert.equal(await js('return !!document.querySelector(".src-modal .src-cfg-login a[target=_blank]")'),index===0)
               if(index===0)assert.equal(await js(textIs('.src-modal','已配置')),true,'stored token is not verified sign-in')
+              if(index===1){
+                await wait(textIs('.book-login-preview','登录表单结构预览'),'readonly preview')
+                assert.equal(await js(textIs('.book-login-preview','不代表本站已登录')),true)
+                assert.equal(await js(`return (()=>{const preview=document.querySelector('.book-login-preview');const controls=[...preview.querySelectorAll('input,select,button')];return controls.length===5&&controls.every(x=>x.disabled&&!x.name)&&!preview.querySelector('a,form')&&[...preview.querySelectorAll('input[type=text],input[type=password]')].every(x=>x.value==='')&&!preview.querySelector('input[type=checkbox]').checked&&preview.querySelector('select').selectedIndex===0&&preview.querySelector('button').type==='button'})()`),true,'preview controls are inert, blank, unnamed, and no links/forms')
+                assert.equal(await js(textIs('.book-login-preview','选项 2')),true)
+                console.log('PASS admin book login structural preview: disabled blank controls, placeholder options, no form values or external navigation')
+              }
+              if(index===2)assert.equal(await js(textIs('.book-login-preview','无法预览')),true,'unsupported static preview')
+
               // Inspect only; never follow link or submit the form.
               await click('.src-modal button[aria-label="关闭弹窗"]')
               await wait('return !document.querySelector(".src-modal")','modal closed')
