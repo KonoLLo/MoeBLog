@@ -87,7 +87,11 @@ const api = p => {
   if (p === '/api/comic/sources') return {sources:[{id:1,source_key:'visualfixture',name:'本地漫画源',script:comicScript(),is_special:0}]}
   if (p === '/api/video/admin/rules') return {rules:[]}
   if (p === '/api/read/admin/sources') return {sources:adminBookLoginFixtures.map(({rule_json,...row})=>row)}
-  if (/^\/api\/read\/admin\/sources\/1[012]$/.test(p)) return {source:adminBookLoginFixtures.find(row=>row.id===Number(p.split('/').at(-1)))}
+  if (/^\/api\/read\/admin\/sources\/1[012]\/config-summary$/.test(p)) {
+    const {rule_json,...row}=adminBookLoginFixtures.find(row=>row.id===Number(p.split('/').at(-2)))
+    const login_preview=row.login_mode==='native'?{kind:'static',rows:[{type:'label',label:'说明 1'},{type:'text',label:'账号'},{type:'password',label:'密码'},{type:'select',label:'线路',options:['主线路','选项 2']},{type:'toggle',label:'记住登录'},{type:'button',label:'登录'}]}:row.login_mode==='https-required'?{kind:'unavailable'}:{kind:'none'}
+    return {source:{...row,login_preview}}
+  }
   if (p === '/api/read/sources') return {sources}
   if (p === '/api/read/source-levels') return {sources:[{id:1,is_special:0}]}
   if (p === '/api/read/sign') return {key:'synthetic',ttl:3600}
@@ -390,6 +394,15 @@ try{
               assert.equal(await js('return !!document.querySelector(".src-modal #src-cfg-account")&&!!document.querySelector(".src-modal #src-cfg-password")&&!!document.querySelector(".src-modal #src-cfg-token")'),true,'existing fields remain visible')
               assert.equal(await js('return !!document.querySelector(".src-modal .src-cfg-login a[target=_blank]")'),index===0)
               if(index===0)assert.equal(await js(textIs('.src-modal','已配置')),true,'stored token is not verified sign-in')
+              if(index===1){
+                await wait(textIs('.book-login-preview','登录表单结构预览'),'readonly preview')
+                assert.equal(await js(textIs('.book-login-preview','不代表本站已登录')),true)
+                assert.equal(await js(`return (()=>{const preview=document.querySelector('.book-login-preview');const controls=[...preview.querySelectorAll('input,select,button')];return controls.length===5&&controls.every(x=>x.disabled&&!x.name)&&!preview.querySelector('a,form')&&[...preview.querySelectorAll('input[type=text],input[type=password]')].every(x=>x.value==='')&&!preview.querySelector('input[type=checkbox]').checked&&preview.querySelector('select').selectedIndex===0&&preview.querySelector('button').type==='button'})()`),true,'preview controls are inert, blank, unnamed, and no links/forms')
+                assert.equal(await js(textIs('.book-login-preview','选项 2')),true)
+                console.log('PASS admin book login structural preview: disabled blank controls, placeholder options, no form values or external navigation')
+              }
+              if(index===2)assert.equal(await js(textIs('.book-login-preview','无法预览')),true,'unsupported static preview')
+
               // Inspect only; never follow link or submit the form.
               await click('.src-modal button[aria-label="关闭弹窗"]')
               await wait('return !document.querySelector(".src-modal")','modal closed')

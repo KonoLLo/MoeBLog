@@ -15,6 +15,7 @@ import {
   type ConfigField,
   type SourceSecretColumns,
 } from '../../lib/sourceConfig'
+import { LOGIN_PREVIEW_MAX_BYTES, summarizeReaderLoginPreview } from '../../lib/readerLoginPreview'
 import { aliceLogin, bookCredentialAuthBase, fetchAliceCaptcha, hasBookAccountLogin, inspectBookLogin } from '../../lib/bookAuth'
 
 const read = new Hono<{ Bindings: Bindings }>()
@@ -274,6 +275,26 @@ admin.post('/sources/batch', async (c) => {
     await Promise.all(ids.map((id) => invalidateSourceConfig(c.env, 'book', id)))
   }
   return c.json({ ok: true, count: ids.length })
+})
+
+// Compact modal DTO: never send the raw login UI, action source or rule JSON.
+// Keep the existing detail API available for compatibility; the UI uses this
+// one indexed lookup instead, and does not require a new database or cache.
+admin.get('/sources/:id/config-summary', async(c)=>{
+  const id=Number(c.req.param('id'))
+  if(!Number.isSafeInteger(id)||id<=0)return c.json({error:'ID 无效'},400)
+  const row=await c.env.DB.prepare(
+    `SELECT id,name,source_url,enabled,is_special,length(rule_json) AS rule_size,
+      ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_LOGIN_COLUMNS},
+      CASE WHEN json_valid(rule_json) THEN CASE
+        WHEN length(CAST(json_extract(rule_json,'$.loginUi') AS BLOB))<=?
+        THEN json_extract(rule_json,'$.loginUi') ELSE NULL END ELSE NULL END AS _preview
+      FROM book_sources WHERE id=?`
+  ).bind(LOGIN_PREVIEW_MAX_BYTES,id).first()
+  if(!row)return c.json({error:'书源不存在'},404)
+  const {_preview,...summary}=row
+  const login_preview=summarizeReaderLoginPreview(_preview,Boolean(summary._login_ui))
+  return c.json({source:{...summarizeLogin(summary),login_preview}})
 })
 
 admin.get('/sources/:id', async (c) => {

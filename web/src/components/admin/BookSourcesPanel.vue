@@ -9,6 +9,7 @@ import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 import SourceModal from './SourceModal.vue'
+import type { LoginPreview } from '../../../../src/lib/readerLoginPreview'
 
 type FilterKey = 'all' | 'enabled' | 'disabled'
 type ModalTab = 'file' | 'paste'
@@ -34,7 +35,7 @@ interface BookSourceRow {
 }
 
 interface BookSourceDetail extends BookSourceRow {
-  rule_json: string
+  login_preview: LoginPreview
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -196,7 +197,7 @@ async function openConfig(s: BookSourceRow) {
   if (configLoadingId.value) return
   configLoadingId.value = s.id
   try {
-    const r = await api<{ source: BookSourceDetail }>(`${BAPI}/sources/${s.id}`)
+    const r = await api<{ source: BookSourceDetail }>(`${BAPI}/sources/${s.id}/config-summary`)
     configTarget.value = r.source
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
@@ -447,7 +448,7 @@ onMounted(() => {
       :source-id="configTarget.id"
       :source-name="configTarget.name"
       :initial="configTarget"
-      :definition="configTarget.rule_json"
+      :book-login-preview="configTarget.login_preview"
       :captcha-login="!!configTarget.has_account_login"
       :book-login-mode="configTarget.login_mode"
       :book-login-page="configTarget.login_page"

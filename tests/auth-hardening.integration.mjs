@@ -167,3 +167,46 @@ test('真实 Worker：复用现有后台验证码登录及摘要，凭据不会�
 import "./fixtures/provider-account/acceptance.mjs"
 
 import "./fixtures/reader-session/acceptance.mjs"
+
+test('后台书源配置摘要：管理员只读静态表单结构，无脚本/默认值/秘密、公共契约不变',async t=>{
+  let outbound=0
+  const mf=run({ADMIN_PASSWORD:'fixture-preview-admin-password'},async()=>{outbound++;assert.fail('preview must not use upstream')})
+  t.after(async()=>{try{assert.equal(outbound,0)}finally{await mf.dispose()}})
+  const {req,post}=routes(mf)
+  const login=await post('/api/auth/login',{password:'fixture-preview-admin-password'})
+  assert.equal(login.status,200)
+  const Cookie=login.headers.get('Set-Cookie').split(';')[0]
+  const hidden='synthetic-private-preview-marker'
+  const ui=[{type:'label',name:hidden},{type:'text',name:'账号',key:hidden,value:hidden,hint:hidden},{type:'password',name:'密码',value:hidden},{type:'select',name:'线路',options:['主线路',hidden],value:hidden},{type:'toggle',name:'记住登录',value:'true',action:hidden},{type:'button',name:'登录',action:`function(){${hidden}}`}]
+  const fixtures=[
+    {bookSourceName:'静态数组',bookSourceUrl:'https://array.example.org',loginUi:ui},
+    {bookSourceName:'静态字符串',bookSourceUrl:'https://string.example.org',loginUi:JSON.stringify(ui)},
+    {bookSourceName:'动态',bookSourceUrl:'https://dynamic.example.org',loginUi:'function(){'+hidden+'}'},
+    {bookSourceName:'过大',bookSourceUrl:'https://large.example.org',loginUi:[{type:'text',value:'界'.repeat(17000)}]},
+    {bookSourceName:'无表单',bookSourceUrl:'https://no-form.example.org'},
+  ]
+  const imported=await post('/api/read/admin/sources',{sources:fixtures},Cookie)
+  assert.equal(imported.status,201,await imported.clone().text())
+  const db=await mf.getD1Database('DB')
+  const publicBefore=await (await req('/api/read/sources')).json()
+  const before=(await db.prepare('SELECT * FROM book_sources ORDER BY id').all()).results
+  const expected={kind:'static',rows:[{type:'label',label:'说明 1'},{type:'text',label:'账号'},{type:'password',label:'密码'},{type:'select',label:'线路',options:['主线路','选项 2']},{type:'toggle',label:'记住登录'},{type:'button',label:'登录'}]}
+  for(const row of before){
+    const url='/api/read/admin/sources/'+row.id+'/config-summary'
+    assert.equal((await req(url)).status,401)
+    const res=await req(url,{headers:{Cookie}})
+    assert.equal(res.status,200,await res.clone().text());assert.match(res.headers.get('Cache-Control'),/private, no-store/)
+    const body=await res.text(),{source}=JSON.parse(body)
+    assert.ok(!body.includes(hidden));assert.ok(!Object.keys(source).some(k=>['rule_json','_preview','_login_url','_login_ui','headers','cookie','token','account','password','refresh_token'].includes(k)))
+    assert.equal(source.id,row.id);assert.equal(source.token_configured,0)
+    assert.deepEqual(source.login_preview,row.name.startsWith('静态')?expected:{kind:row.name==='无表单'?'none':'unavailable'})
+    const detail=await (await req('/api/read/admin/sources/'+row.id,{headers:{Cookie}})).json()
+    assert.equal(detail.source.rule_json,row.rule_json,'existing detail contract unchanged')
+    assert.equal(detail.source.login_mode,source.login_mode)
+  }
+  assert.equal((await req('/api/read/admin/sources/999999/config-summary',{headers:{Cookie}})).status,404)
+  assert.deepEqual((await db.prepare('SELECT * FROM book_sources ORDER BY id').all()).results,before,'preview must not mutate source data')
+  assert.deepEqual(await (await req('/api/read/sources')).json(),publicBefore,'public catalog unchanged')
+  const list=await (await req('/api/read/admin/sources',{headers:{Cookie}})).json()
+  assert.ok(list.sources.every(row=>!Object.hasOwn(row,'login_preview')),'no added list payload')
+})
