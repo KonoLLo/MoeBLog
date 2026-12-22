@@ -14,13 +14,22 @@ const host='https://fixture.invalid'
 const started=[]
 const rejected=[]
 const signed=new Map()
-let activeImages=0,maxActiveImages=0,heldFirst=null,directHits=0,anonymousCheck=false,adminSaves=0
+let specialFixture=false, activeImages=0,maxActiveImages=0,heldFirst=null,directHits=0,anonymousCheck=false,adminSaves=0
 const verifiedPublicPaths=[]
 const imageTimers=new Set()
 const comic=(id,title)=>({id,title,subTitle:'Synthetic content',description:'Original local fixture'})
 const grouped=comic('grouped','Fixture grouped comic')
 const short=comic('short','Fixture single comic')
 const direct=comic('direct','Fixture direct comic')
+const preview=comic('preview','Fixture public preview')
+const media='https://media.example.org'
+const atlas=media+'/sprite.png'
+const previewThumbnails=[
+  atlas+'@x=0-2&y=0-2',atlas+'@x=2-4&y=0-2',atlas+'@x=3-5&y=0-2',
+  media+'/bad.svg',media+'/private.png?token=fake',atlas+'@x=0-2&x=1-3',
+  ...Array.from({length:9},(_,i)=>atlas+(i%2?'@x=2-4':'@x=0-2')),
+  media+'/huge.png',media+'/html.png',media+'/slow.png',atlas+'@y=0-1',
+]
 const rows1=[grouped,...Array.from({length:17},(_,i)=>comic('first-'+i,'Fixture item '+i))]
 const rows2=[short,comic('last','Fixture last item')]
 const fixtureScript=`class Fixture extends ComicSource {
@@ -32,9 +41,17 @@ const fixtureScript=`class Fixture extends ComicSource {
       return {'Local group':[${JSON.stringify(grouped)}]}
     }},
     {title:'Mixed fixture',type:'mixed',load:index=>({data:[[{id:'mixed'+index,title:'Mixed '+index}]],maxPage:2})},
-    {title:'Page fixture',type:'multiPageComicList',load:page=>({comics:[{id:'p'+page,title:'Page '+page}],maxPage:2})}
+    {title:'Page fixture',type:'multiPageComicList',load:page=>({comics:[{id:'p'+page,title:'Page '+page}],maxPage:2})},
+    {title:'Explore targets',type:'multiPartPage',load:()=>[
+      {title:'Recent target',comics:[{id:'recent',title:'Recent sample'}],viewMore:{page:'category',attributes:{category:'new',param:'all'}}},
+      {title:'Legacy target',comics:[{id:'legacy',title:'Legacy sample'}],viewMore:'search:more-fixture'},
+      {title:'Slow target',comics:[{id:'slow',title:'Slow sample'}],viewMore:'category:slow@all'},
+      {title:'Invalid target',comics:[{id:'invalid',title:'Invalid sample'}],viewMore:{page:'search',sourceKey:'direct',attributes:{text:'forbidden'}}},
+      {title:'URL target',comics:[{id:'url',title:'URL sample'}],viewMore:'search:https://bad.invalid/'}
+    ]}
   ]
   category={title:'Local categories',parts:[{name:'author',type:'fixed',itemType:'search_with_namespace',categories:['Fixture']}]}
+  categoryComics={load:(category,param,filters,page)=>this.get('/category?name='+encodeURIComponent(category)+'&param='+encodeURIComponent(param)+'&page='+page)}
   search={loadNext:(keyword,options,next)=>this.get('/search?q='+encodeURIComponent(keyword)+'&cursor='+encodeURIComponent(next??''))}
   comic={
     loadInfo:id=>this.get('/detail?id='+encodeURIComponent(id)),
@@ -44,15 +61,24 @@ const fixtureScript=`class Fixture extends ComicSource {
 }`
 const directScript=`class Direct extends ComicSource {
   key='direct'; name='Fixture Direct'; version='1.0.0'
-  search={load:()=>({comics:[${JSON.stringify(direct)}],maxPage:1})}
+  search={load:()=>({comics:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
   comic={
-    loadInfo:()=>({id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}}),
-    loadEp:(id,ep)=>{if(ep!=='direct-ep')throw Error('Wrong direct chapter');return{images:['/__fixture/direct.png']}}
+    loadInfo:id=>id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
+    // Static preview must never call this dynamic API (fixture server rejects it).
+    loadThumbnails:()=>Network.get('${host}/forbidden-preview'),
+    loadEp:(id,ep)=>{
+      if(id==='preview'){
+        if(ep!==null)throw Error('Preview chapter must be null')
+        return{images:['${media}/body1.png','${media}/body2.png']}
+      }
+      if(ep!=='direct-ep')throw Error('Wrong direct chapter')
+      return{images:['/__fixture/direct.png']}
+    }
   }
 }`
 const sources=[
-  {id:1,name:'Fixture Venera',source_key:'fixture',script:fixtureScript,is_special:0},
-  {id:2,name:'Fixture Direct',source_key:'direct',script:directScript,is_special:0},
+  {id:1,name:'Fixture Venera',source_key:'fixture',script:fixtureScript,is_special:0,has_token:0,has_cookie:0},
+  {id:2,name:'Fixture Direct',source_key:'direct',script:directScript,is_special:0,has_token:0,has_cookie:0},
 ]
 const config={site_name:'Venera local fixture',site_slogan:'Synthetic content only',default_hue:'345',
   comic_default:'1',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',
@@ -72,14 +98,16 @@ function png(w,h,seed){
   const pixels=Buffer.alloc(h*(1+w*3))
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const p=y*(1+w*3)+1+x*3
-    pixels[p]=seed;pixels[p+1]=50+x;pixels[p+2]=90+y
+    if(seed==='sprite'){pixels[p]=x<2?255:0;pixels[p+1]=0;pixels[p+2]=x<2?0:255}
+    else{pixels[p]=seed;pixels[p+1]=50+x;pixels[p+2]=90+y}
   }
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))])
 }
-const png1=png(2,3,140),png2=png(3,2,220),directPng=png(4,2,70)
+const png1=png(2,3,140),png2=png(3,2,220),directPng=png(4,2,70),sprite=png(4,2,'sprite')
+const oversized=Buffer.from(sprite);oversized.writeUInt32BE(100000,16)
 const mime={'.html':'text/html;charset=utf-8','.js':'text/javascript;charset=utf-8','.css':'text/css;charset=utf-8',
   '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.woff2':'font/woff2','.json':'application/json','.wasm':'application/wasm'}
-const mainCsp="default-src 'self' data: blob:; connect-src 'self'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+const mainCsp="default-src 'self' data: blob:; connect-src 'self' https://media.example.org; img-src 'self' data: blob: https://media.example.org; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
 const staticHeaders=await readFile(resolve(dist,'_headers'),'utf8')
 const policyFor=path=>staticHeaders.split('\n').find((line,i,all)=>line.trim().startsWith('Content-Security-Policy:')&&all[i-1]===path)?.trim().substring('Content-Security-Policy:'.length).trim()
 const workerCsp=policyFor('/workers/venera-worker.js')
@@ -112,10 +140,23 @@ function serveProxy(req,res,u){
       const next=cursor===''?'a':cursor==='a'?'b':'a'
       return send(res,{comics:[comic('cycle-'+(cursor||'start'),'Cycle '+cursor)],next})
     }
+    if(q==='more-fixture')return send(res,{comics:[comic('more-search','Legacy full search')],next:null})
     if(q==='aggregate')return send(res,{comics:[comic('aggregate','Fixture aggregate comic')],next:null})
     if(q==='author:Fixture')return send(res,{comics:[grouped],next:null})
     assert.equal(q,'fixture');assert.ok(cursor===''||cursor==='second')
     return send(res,cursor===''?{comics:rows1,next:'second'}:{comics:rows2,next:null})
+  }
+  if(target.pathname==='/category'){
+    assert.equal(sourceKey,'fixture')
+    const name=target.searchParams.get('name'), page=Number(target.searchParams.get('page'))
+    assert.equal(target.searchParams.get('param'),'all')
+    assert.ok(['new','slow'].includes(name))
+    assert.ok([1,2].includes(page))
+    if(name==='slow'){
+      deferImage(1600,()=>{if(!res.destroyed)send(res,{comics:[comic('slow-full','Stale slow full result')],maxPage:1})})
+      return
+    }
+    return send(res,{comics:page===1?Array.from({length:18},(_,i)=>comic('full-'+i,'Full category '+i)):[comic('full-last','Full category last')],maxPage:2})
   }
   if(target.pathname==='/detail'){
     const id=target.searchParams.get('id')
@@ -159,7 +200,7 @@ const server=createServer(async(req,res)=>{
     if(u.pathname==='/__fixture/direct.png'){directHits++;return send(res,directPng,'image/png')}
     if(u.pathname==='/api/site-config')return send(res,config)
     if(u.pathname==='/api/comic/sources')return send(res,{sources})
-    if(u.pathname==='/api/comic/source-levels')return send(res,{sources:sources.map(({id,is_special})=>({id,is_special}))})
+    if(u.pathname==='/api/comic/source-levels')return send(res,{sources:sources.map(({id,is_special})=>({id,is_special:id===1&&specialFixture?1:is_special}))})
     if(anonymousCheck&&['/api/comic/sign','/proxy/fetch'].includes(u.pathname)){
       assert.equal(req.headers.cookie,undefined,'public host transport must omit site cookie')
       assert.equal(req.headers.authorization,undefined,'public host transport must omit site authorization')
@@ -197,7 +238,11 @@ const server=createServer(async(req,res)=>{
     rejected.push(String(e.message||e));send(res,'fixture denied','text/plain',403)
   }
 })
-let driver,session
+let driver,session,previewSocket
+const mediaRequests=[]
+let canceledPreviewRequests=0
+const slowNetworkIds=new Set()
+let abortedPreviewRequests=0
 const driverPort=9515
 const endpoint='http://127.0.0.1:'+driverPort
 async function wd(path,body,method=body===undefined?'GET':'POST'){
@@ -274,6 +319,51 @@ try{
   ]}}}})
   session=created.sessionId
   console.log('Chrome',created.capabilities.browserVersion)
+  // Only the exact invented public image URLs are fulfilled by Chrome CDP;
+  // no request can leave the loopback runner (dead proxy + DNS denial).
+  const debuggerAddress=created.capabilities['goog:chromeOptions'].debuggerAddress
+  assert.match(debuggerAddress,/^localhost:\d+$|^127\.0\.0\.1:\d+$/)
+  const targets=await fetch('http://'+debuggerAddress+'/json/list').then(r=>r.json())
+  const target=targets.find(p=>p.type==='page');assert.ok(target)
+  previewSocket=new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((ok,bad)=>{previewSocket.addEventListener('open',ok,{once:true});previewSocket.addEventListener('error',bad,{once:true})})
+  let previewSeq=0;const previewPending=new Map()
+  const previewCdp=(method,params={})=>new Promise((resolve,reject)=>{
+    const id=++previewSeq;previewPending.set(id,{resolve,reject});previewSocket.send(JSON.stringify({id,method,params}))
+  })
+  previewSocket.addEventListener('message',async event=>{
+    const msg=JSON.parse(event.data)
+    if(msg.id){const p=previewPending.get(msg.id);previewPending.delete(msg.id);if(p)(msg.error?p.reject(Error(msg.error.message)):p.resolve(msg.result));return}
+    if(msg.method==='Network.loadingFailed'){
+      if(slowNetworkIds.has(msg.params.requestId)&&(msg.params.canceled||msg.params.errorText==='net::ERR_ABORTED'))abortedPreviewRequests++
+      return
+    }
+    if(msg.method!=='Fetch.requestPaused')return
+    const {request,requestId,networkId}=msg.params
+    const path=new URL(request.url).pathname
+    try{
+      assert.ok(['/sprite.png','/huge.png','/html.png','/slow.png','/body1.png','/body2.png'].includes(path),'unexpected public image URL')
+      assert.equal(request.url,media+path);assert.equal(request.method,'GET')
+      assert.ok(!Object.keys(request.headers).some(k=>/^(cookie|authorization|referer)$/i.test(k)))
+      mediaRequests.push(path)
+      if(path==='/slow.png'){if(networkId)slowNetworkIds.add(networkId);await pause(2000)}
+      const bytes=path==='/huge.png'?oversized:path==='/html.png'?Buffer.from('<html>not an image</html>'):path==='/body1.png'?png1:path==='/body2.png'?png2:sprite
+      try{
+        await previewCdp('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[
+          {name:'Content-Type',value:path==='/html.png'?'text/html':'image/png'},
+          {name:'Content-Length',value:String(bytes.length)},
+          {name:'Access-Control-Allow-Origin',value:'*'},{name:'Cache-Control',value:'no-store'}
+        ],body:bytes.toString('base64')})
+      }catch(error){
+        if(path==='/slow.png'){canceledPreviewRequests++;return}
+        throw error
+      }
+    }catch(error){
+      rejected.push('preview interceptor: '+String(error));await previewCdp('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'}).catch(()=>{})
+    }
+  })
+  await previewCdp('Network.enable')
+  await previewCdp('Fetch.enable',{patterns:[{urlPattern:media+'/*',requestStage:'Request'}]})
   await sess('/timeouts',{script:60000,pageLoad:30000})
   await sess('/url',{url:root+'/__fixture/harness'})
   // Actual module Worker, not vm/source slicing; network requests handled only by local fixtures.
@@ -324,6 +414,8 @@ try{
         ck(one.maxPage===1&&one.parts[0].comics[0].id==='grouped'&&end.parts.length===0&&end.maxPage===1,'single explore');
         ck((await call('__loadExplore',1,2)).parts[0].comics[0].id==='mixed1','mixed zero-based');
         ck((await call('__loadExplore',2,1)).comics[0].id==='p1','paged one-based');
+        const targets=await call('__loadExplore',3,1);
+        ck(targets.parts[0].viewMore.attributes.param==='all'&&targets.parts[1].viewMore==='search:more-fixture','explore target preserved');
         for(let page=1;page<=3;page++){const result=await call('search','cycle',[],page);ck(result.comics.length===1&&result.maxPage===(page===3?3:null),'cursor page '+page)}
         ck((await call('search','cycle',[],4)).comics.length===0,'cursor terminal');
         ck((await call('__categoryParts')).parts[0].items[0].category==='author:Fixture','legacy category target');
@@ -351,6 +443,54 @@ try{
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
   await sess('/url',{url:root+'/comic/'})
   await wait(textIs('.discovery .sel-btn','Fixture Venera'),'Vue default source')
+  // The actual browser's category catalog retains targets without automatic requests.
+  await wait(textIs('.discovery button','分类'),'category entry')
+  await click('.discovery button','分类')
+  await wait(textIs('.explore-more','Recent target'),'modern target action')
+  await wait(textIs('.explore-more','Legacy target'),'legacy initial action')
+  await wait(textIs('.explore-more','Slow target'),'slow initial action')
+  assert.equal(started.filter(x=>x.path==='/category'||x.params.q==='more-fixture').length,0)
+  assert.equal(await js(textIs('.explore-more','Invalid target')),false)
+  assert.equal(await js(textIs('.explore-more','URL target')),false)
+  await click('.explore-more','Recent target')
+  await wait(textIs('main .mcard','Full category 0'),'modern full category')
+  assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/category'&&x.params.name==='new'&&x.params.param==='all'&&x.params.page==='1'))
+  await click('main .pager button[aria-label="下一页"]')
+  await wait(textIs('main .mcard','Full category last'),'modern target page 2')
+  assert.ok(started.some(x=>x.path==='/category'&&x.params.name==='new'&&x.params.page==='2'))
+  await click('.category-group button','Recent target')
+  await wait(textIs('main .mcard','Recent sample'),'return to original section')
+  // Polished browse layout intentionally hides later compact chips. Open
+  // the actual filter drawer rather than clicking hidden DOM controls.
+  await click('.category-toggle','筛选')
+  await wait(textIs('.category-open .explore-more','Legacy target'),'legacy action in expanded category drawer')
+  await click('.category-open .explore-more','Legacy target')
+  await wait(textIs('main .mcard','Legacy full search'),'legacy same-source search')
+  assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.params.q==='more-fixture'))
+  await click('.category-toggle','筛选')
+  await wait(textIs('.category-open .explore-more','Slow target'),'slow action in expanded category drawer')
+  await click('.category-open .explore-more','Slow target')
+  for(let i=0;i<50&&!started.some(x=>x.path==='/category'&&x.params.name==='slow');i++)await pause(50)
+  assert.ok(started.some(x=>x.path==='/category'&&x.params.name==='slow'),'slow target started')
+  await click('.browse-bar button','返回首页')
+  await wait(exists('.discovery .sel-btn'),'leave slow exploration')
+  await selectSource('全部书源')
+  await pause(1700)
+  assert.equal(await js(textIs('main .mcard','Stale slow full result')),false)
+  assert.equal(await js(exists('.explore-more')),false)
+  await selectSource('Fixture Venera')
+  await wait(textIs('.discovery button','分类'),'reenter ordinary source')
+  await click('.discovery button','分类')
+  await wait(textIs('.explore-more','Recent target'),'ordinary action before level refresh')
+  specialFixture=true
+  const beforeBlocked=started.filter(x=>x.path==='/category').length
+  await click('.explore-more','Recent target')
+  await wait('return !document.querySelector(".explore-more")','new special level hides action')
+  assert.equal(started.filter(x=>x.path==='/category').length,beforeBlocked)
+  specialFixture=false
+  await click('.browse-bar button','返回首页')
+  await wait(exists('.discovery .sel-btn'),'exploration returns home')
+  console.log('PASS explicit Venera viewMore modern/legacy, page 2, original section, special recheck and source switch cancellation')
   await search('fixture')
   await wait(textIs('main .mcard','Fixture grouped comic'),'first search result')
   await wait(exists('main .pager button[aria-label="下一页"]'),'search next enabled')
@@ -385,8 +525,58 @@ try{
   await click('.c-ep','Direct chapter')
   await decodeImages([[4,2]],'direct')
   assert.ok(directHits>0,'local public direct PNG not served')
+  await click('.rd-top-btn','')
+  await wait(exists('.c-set'),'reader layout settings')
+  await click('.c-set .c-seg button','单页')
+  await click('.c-set button[aria-label="关闭设置"]')
   await backToResults('Fixture direct comic')
   console.log('PASS aggregate search and actual anonymous local direct PNG decode')
+  await detail('Fixture public preview')
+  await wait(exists('.comic-public-preview'),'static preview panel')
+  assert.equal(mediaRequests.length,0,'closed preview must not fetch anything')
+  await click('.comic-public-preview button','展开预览')
+  await wait('return document.querySelectorAll(".preview-tile .preview-image").length===12&&document.querySelectorAll(".preview-tile img").length===11&&Array.from(document.querySelectorAll(".preview-tile img")).every(i=>i.complete&&i.naturalWidth)','preview first page decoded and one crop rejected')
+  assert.equal(mediaRequests.filter(x=>x==='/sprite.png').length,1,'same sprite requested more than once')
+  const checkPixels=await js(`return [0,1].map(i=>{
+    const img=document.querySelector('[data-preview-index="'+i+'"] img'),c=document.createElement('canvas')
+    c.width=img.naturalWidth;c.height=img.naturalHeight
+    const ctx=c.getContext('2d');ctx.drawImage(img,0,0)
+    return [img.naturalWidth,img.naturalHeight,...ctx.getImageData(0,0,1,1).data]
+  })`)
+  assert.deepEqual(checkPixels,[[2,2,255,0,0,255],[2,2,0,0,255,255]],'actual crop pixel colors')
+  assert.ok(await js(`return document.querySelector('.preview-tile[data-preview-index="2"]').textContent.includes("预览不可用")`))
+  await click('.comic-public-preview button','下一批预览')
+  await wait('return document.querySelectorAll(".preview-tile").length===4&&document.querySelectorAll(".preview-tile").length>0&&Array.from(document.querySelectorAll(".preview-tile")).filter(e=>e.textContent.includes("预览不可用")).length>=2','oversize and HTML rejected')
+  for(let i=0;i<50&&!mediaRequests.includes('/slow.png');i++)await pause(40)
+  assert.ok(mediaRequests.includes('/slow.png'),'cancel fixture did not start')
+  assert.equal(mediaRequests.filter(x=>x==='/sprite.png').length,1,'same public sprite should reuse compressed cache across preview pages')
+  await click('.comic-public-preview button','收起预览')
+  await pause(2200)
+  assert.equal(await js('return document.querySelectorAll(".preview-tile").length'),0,'closed preview owns no tiles')
+  await click('.comic-public-preview button','展开预览')
+  await wait(`return document.querySelector('.preview-tile[data-preview-index="1"] img')?.complete`,'preview reopens')
+  await click('.preview-tile[data-preview-index="1"] button','阅读')
+  await wait(textIs('.rd-page','2'),'explicit preview jump to original page 2')
+  await decodeImages([[3,2]],'direct')
+  await backToResults('Fixture public preview')
+  await detail('Fixture public preview')
+  await wait(exists('.comic-public-preview'),'preview after reader return')
+  await click('.comic-public-preview button','展开预览')
+  await wait('return document.querySelectorAll(".preview-tile img").length===11','preview loaded after return')
+  const beforeSlow=mediaRequests.filter(x=>x==='/slow.png').length
+  await click('.comic-public-preview button','下一批预览')
+  for(let i=0;i<50&&mediaRequests.filter(x=>x==='/slow.png').length===beforeSlow;i++)await pause(40)
+  assert.ok(mediaRequests.filter(x=>x==='/slow.png').length>beforeSlow,'switch cancel fixture did not start')
+  await click('.detail-actions .back')
+  await wait(exists('main .mcard'),'preview leaves detail')
+  await click('.browse-bar button','返回首页')
+  await wait(exists('.discovery .sel-btn'),'preview returns home')
+  await selectSource('Fixture Venera')
+  await pause(2200)
+  assert.equal(await js('return document.querySelectorAll(".preview-tile img").length'),0,'stale preview after switching source')
+  assert.ok(!mediaRequests.includes('/bad.svg')&&!mediaRequests.includes('/private.png'),'invalid URLs were requested')
+  assert.ok(abortedPreviewRequests>0||canceledPreviewRequests>0,'Chrome did not observe cancellation of delayed preview fetch')
+  console.log('PASS static public preview pixel crop, atlas dedup, paging, bounds/size/MIME, click page2, close and source switch cancellation',JSON.stringify({mediaRequests,canceledPreviewRequests,abortedPreviewRequests}))
   assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))
@@ -394,6 +584,7 @@ try{
   console.log('PASS only local synthetic traffic; no external/production sources')
 }finally{
   if(session)await sess('',undefined,'DELETE').catch(()=>{})
+  previewSocket?.close()
   driver?.kill()
   for(const timer of imageTimers)clearTimeout(timer)
   server.closeAllConnections()

@@ -30,6 +30,9 @@ import { callSource, imagePipeline, loadSources, type Chapter, type Comic, type 
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
+import ComicPreview from '@/components/ComicPreview.vue'
+import { exploreTarget, type ExploreTarget } from '@/lib/comicExploreTarget'
+import { publicImageUrl } from '@/lib/legadoAddress'
 import { stripOffset, swipeStep, nearChapterEnd } from '@/lib/comicReading'
 import { ComicPageCache } from '@/lib/comicPageCache'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -46,6 +49,7 @@ import RecentList from '@/components/RecentList.vue'
 import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
 
 const sourceIds = new Map<string,number>()
+const sourceLoginHints = reactive(new Map<string,boolean>())
 interface SourceRow {
   preferences?:{settings?:Record<string,string|number|boolean>;search?:(string|null)[]}
   id:number
@@ -291,6 +295,8 @@ const catFilters = ref<CategoryFilter[]>([])
 const catCatalog = ref<{src:LoadedSource; parts:CategoryPart[]}[]>([])
 
 interface CategoryItem {
+  moreTarget?: ExploreTarget
+  exploreJump?: true
   partTitle?:string
   kind?: 'search' | 'ranking'
   options?: (string | null)[]
@@ -493,6 +499,12 @@ async function openSection(row: SectionRow, page = 1) {
 }
 
 function onMore(row: SectionRow) {
+  const job = row.jobs.length === 1 ? row.jobs[0] : undefined
+  if (job?.cat?.moreTarget && canExploreMore(job.src)) {
+    catSource.value = job.src
+    void openExploreMore(job.cat)
+    return
+  }
   openSection(row)
 }
 
@@ -540,10 +552,15 @@ async function loadCategories() {
         }
         // Open multi-part feeds lazily for a selected source. Reuse the cached response for each section.
         if(targets.length===1 && ['singlePageWithMultiPart','multiPartPage','mixed'].includes(x.type)){
-          const data=await callSource<{parts?:{title?:string;comics?:Comic[]}[]}>(s.key,'__loadExplore',[x.index,1],undefined,signal).catch(()=>null)
-          const names=new Set(data?.parts?.filter(p=>p.title&&p.comics?.length).map(p=>p.title))
+          const data=await callSource<{parts?:{title?:string;comics?:Comic[];viewMore?:unknown}[]}>(s.key,'__loadExplore',[x.index,1],undefined,signal).catch(()=>null)
+          const names=new Map<string,ExploreTarget|null>()
+          for(const part of data?.parts??[]){
+            if(typeof part.title==='string' && part.title && part.comics?.length)
+              names.set(part.title,names.has(part.title) ? null : exploreTarget(part.viewMore))
+          }
           if(names.size){
-            for(const name of names)if(name)items.push({...item,label:name,partTitle:name})
+            for(const [name,target] of names)
+              items.push({...item,label:name,partTitle:name,...(target ? {moreTarget:target} : {})})
             continue
           }
         }
@@ -586,7 +603,18 @@ function resetCatPool() {
 }
 
 function catItemKey(item: CategoryItem): string {
-  return JSON.stringify([item.kind, item.category, item.param, item.options, item.partTitle])
+  return JSON.stringify([item.kind, item.category, item.param, item.options, item.partTitle, item.exploreJump])
+}
+
+function canExploreMore(src: LoadedSource | null): boolean {
+  const id=src ? sourceIds.get(src.key) : undefined
+  return !!src && srcKey.value===src.key && id!=null && levels.value.get(id)===false &&
+    sources.value.some(s=>s.key===src.key)
+}
+
+function openExploreMore(item: CategoryItem) {
+  if (!item.moreTarget || !canExploreMore(catSource.value)) return
+  void loadCategory({...item.moreTarget,label:item.label+' · 更多',exploreJump:true})
 }
 
 async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean; retainFilters?: boolean }) {
@@ -594,6 +622,27 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
   if (!src) return
   const seq = ++catSeq
   const signal = categoryScope.next()
+  if (item.exploreJump) {
+    // Only explicit clicks/pages reach this path; refresh the tiny enabled-level
+    // list as ordinary search does. Fail closed on missing or changed status.
+    const previousStage=stage.value
+    try {
+      const latest=await loadSearchLevels('comic',signal)
+      if (signal.aborted || seq!==catSeq || previousStage!==stage.value || catSource.value?.key!==src.key || srcKey.value!==src.key) return
+      levels.value=latest
+      if (!canExploreMore(src)) {
+        loadingCat.value=false
+        toast('此书源当前不可使用查看更多', 'info')
+        return
+      }
+    } catch (error) {
+      if (!signal.aborted && seq===catSeq) {
+        loadingCat.value=false
+        toast('无法确认书源状态，请重试', 'info')
+      }
+      return
+    }
+  }
   const keepPool =
     !!opts?.keepPool &&
     !!catPoolSource &&
@@ -795,12 +844,15 @@ async function boot(fresh = false) {
       const order = new Map(rows.map((row, index) => [row.id, index]))
       const prioritized = [...rows].sort((a,b) => Number(String(b.id)===cfg?.comic_default)-Number(String(a.id)===cfg?.comic_default))
       sourceIds.clear()
+      sourceLoginHints.clear()
       searchDefaults.clear()
       async function prepare(source: LoadedSource) {
         const id = ids.get(source.configuredKey ?? source.key)
         if (id != null) {
           sourceIds.set(source.key, id)
-          searchDefaults.set(source.key, rows.find(row=>row.id===id)?.preferences?.search??[])
+          const row=rows.find(row=>row.id===id)
+          sourceLoginHints.set(source.key,!(row&&(row.has_token===0||row.has_token===false)&&(row.has_cookie===0||row.has_cookie===false)))
+          searchDefaults.set(source.key, row?.preferences?.search??[])
         }
         thumbWorker[source.key] = false
         try { thumbWorker[source.key] = (await imagePipeline(source.key, signal)).thumb } catch { /* 原有直连回退 */ }
@@ -1068,12 +1120,25 @@ function retryDetail() {
 
 let readerSeq = 0
 
+// Preview itself never accesses the reader pipeline. An explicit click may use
+// the existing ordinary single-chapter reader, not a new proxy or media route.
+const canJumpPreview = computed(() => {
+  const ctx=curComic.value
+  return !!ctx && episodes.value.length===1 && episodes.value[0].single===true &&
+    levels.value.get(sourceIds.get(ctx.sourceKey)??0)===false && sourceLoginHints.get(ctx.sourceKey)===false
+})
+
+function jumpPreview(index:number){
+  if(!canJumpPreview.value||!Number.isSafeInteger(index)||index<0)return
+  void openReader(episodes.value[0],false,false,index)
+}
+
 function spreadStart(offset: number, length: number, count: number) {
   const index = Math.max(0, Math.min(Math.floor(offset), length - 1))
   return count > 1 ? index - index % count : index
 }
 
-async function openReader(ep: Chapter, resume=false, fromEnd=false) {
+async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex?:number) {
   stopAuto()
   saveImagePosition()
   readingKey.value=''
@@ -1083,6 +1148,7 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
   scrollTimer = undefined
   const ctx = curComic.value
   if (!ctx) return
+  if(previewIndex!==undefined&&(!canJumpPreview.value||!Number.isSafeInteger(previewIndex)||previewIndex<0))return
   const seq = ++readerSeq
   const signal = readerScope.next()
   loadingEp.value = true
@@ -1103,6 +1169,14 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
     ])
     if (seq !== readerSeq || signal.aborted) return
     if (!r?.images?.length) throw new Error('书源未返回有效图片，请重试或切换章节。')
+    if(previewIndex!==undefined&&(pipelineReady||previewIndex>=r.images.length||!publicImageUrl(r.images[previewIndex]))){
+      // Do not guess a page or trigger protected/opaque image handling from preview.
+      loadingEp.value=false
+      stage.value='detail'
+      restorePosition(beforeReader)
+      toast('此预览无法确认对应的公开正文页，请使用普通阅读入口','err')
+      return
+    }
     images.value = r.images
     imageWorker.value = pipelineReady
     if (images.value.length) saveProgress(ctx.comicId, {
@@ -1113,7 +1187,7 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
       epKey: episodeKey(ctx, ep),
     })
     const key=episodeKey(ctx,ep)
-    const offset=resume ? shelf.positions.value[key]||0 : 0
+    const offset=previewIndex ?? (resume ? shelf.positions.value[key]||0 : 0)
     page.value = spreadStart(fromEnd ? images.value.length - 1 : offset, images.value.length, rprefs.pages)
     loadingEp.value=false
     await nextTick()
@@ -1738,11 +1812,12 @@ onMounted(async () => {
         </div>
         <div v-for="(part, group) in catParts" :key="group" class="category-group w-full flex flex-wrap items-center gap-2">
           <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
-          <button v-for="(c,i) in part.items" :key="i" class="chip"
-            :class="{ on: curCat && catItemKey(curCat) === catItemKey(c) }"
-            @click="loadCategory(c)">
-            {{ c.label }}
-          </button>
+          <template v-for="(c,i) in part.items" :key="i">
+            <button class="chip" :class="{ on: curCat && catItemKey(curCat) === catItemKey(c) }"
+              @click="loadCategory(c)">{{ c.label }}</button>
+            <button v-if="c.moreTarget && canExploreMore(catSource)" class="chip explore-more"
+              @click="openExploreMore(c)">{{ c.label }} · 查看更多</button>
+          </template>
         </div>
       </template>
 
@@ -1938,6 +2013,9 @@ onMounted(async () => {
       </div>
       <PageNav :page="chapterPage" :pages="chapterPages" @change="changeChapterPage"/>
     </section>
+
+    <ComicPreview v-if="detail && curComic && Array.isArray(detail.thumbnails) && detail.thumbnails.length" :key="curComic.sourceKey+'|'+curComic.comicId"
+      :raw="detail.thumbnails" :can-jump="canJumpPreview" @jump="jumpPreview" />
 
     <section v-if="detail && curComic && (tagResults || related.length)" ref="relatedPanel"
       class="card c-chapters scroll-mt-20">

@@ -36,6 +36,7 @@ export interface Comic {
   id: string
   title: string
   chapters?: unknown
+  thumbnails?: unknown
   subTitle?: string
   cover?: string
   tags?: string[] | Record<string, string[]>
