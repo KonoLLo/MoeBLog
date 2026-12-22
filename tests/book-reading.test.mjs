@@ -129,6 +129,9 @@ test('仅依赖地址的动态章节直接执行一次沙箱请求，仍净化�
   const content = '<js>java.ajax(baseUrl + "?format=text")</js>'
   assert.equal(await dynamic.contentRaw({ruleContent:{content}}, base), '<p>正文</p>')
   assert.equal(calls, 1)
+  assert.equal(book.usesChapterAddressOnly({ruleContent:{content,subContent:'aside@text'}}),true)
+  assert.equal(await dynamic.contentRaw({ruleContent:{content,subContent:'aside@text'}},base),'<p>正文</p>')
+  assert.equal(calls,2)
   for (const dependency of ['result', 'arguments[0]', 'eval("result")', 'r\\u0065sult']) {
     const rule = '<js>java.ajax(baseUrl) + ' + dependency + '</js>'
     assert.equal(book.usesChapterAddressOnly({ruleContent:{content:rule}}), false)

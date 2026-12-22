@@ -322,3 +322,55 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
   if(new TextEncoder().encode(JSON.stringify(selected)).length>MAX_OUTPUT)throw Error('书源 JS 选择结果超出大小预算')
   return selected
 }
+
+/** Bounded local text subContent, separate from any executable source rule. */
+export function textSupplement(rule:unknown,input:string):string {
+  const LIMIT=16*1024,MAX_LINES=64
+  if(typeof rule!=='string'||typeof input!=='string'||rule.length>512||input.length>MAX_INPUT)return ''
+  const raw=rule.trim(),data=input.trim()
+  if(!isRuleSafe(raw)||combine(raw,true)||raw.includes('%%')||isXPathRule(raw)||!data||new TextEncoder().encode(input).length>MAX_INPUT)return ''
+  try{
+    const clean=raw.replace(/^@(?:css|json):\s*/i,'')
+    let values:unknown[]
+    const jsonRule=clean==='$'||clean.startsWith('$.')||clean.startsWith('$[')
+    if(data.startsWith('{')||data.startsWith('[')){
+      if(!jsonRule||/^@css:/i.test(raw))return ''
+      const json=JSON.parse(data),result=clean==='$'?json:jsonPath(json,clean,{strict:true})
+      values=Array.isArray(result)?result:[result]
+    }else{
+      if(jsonRule||/^@json:/i.test(raw)||!data.startsWith('<'))return ''
+      const steps=attrSteps(clean),last=steps.at(-1)??''
+      const textAttrs=['text','ownText','textNodes']
+      const attr=textAttrs.includes(last)?steps.pop()!:'text'
+      // Chained selectors must end in an explicit text extraction; never
+      // interpret resource attributes, HTML output or actions as selectors.
+      if(!steps.length||steps.length>8||steps.some(step=>!step)||attr==='text'&&steps.length>1&&!textAttrs.includes(last))return ''
+      const root=inertRoot(input)
+      root.querySelectorAll('script,style,iframe,object,embed,link,meta,noscript,template,svg,math,img,picture,source,video,audio,[hidden]').forEach(el=>el.remove())
+      let parents:(DocumentFragment|Element)[]=[root],scanned=0
+      for(const step of steps){
+        const selector=css(step),matches:Element[]=[]
+        for(const parent of parents){
+          const found=Array.from(parent.querySelectorAll(selector));scanned+=found.length
+          if(scanned>MAX_NODES||matches.length+found.length>MAX_ITEMS)return ''
+          matches.push(...found)
+        }
+        parents=matches;if(!parents.length)return ''
+      }
+      values=parents.map(el=>valueOf(el as Element,attr))
+    }
+    if(!values.length||values.length>MAX_LINES||values.some(v=>typeof v!=='string'))return ''
+    const lines:string[]=[]
+    let size=0
+    for(const value of values as string[]){
+      if(value.length>LIMIT||/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)||/(?:[a-z][a-z0-9+.-]*:\/\/|(?:^|\s)\/\/|(?:https?|data|javascript|file|blob|mailto):)/i.test(value)||/^\s*\//.test(value))return ''
+      size+=new TextEncoder().encode(value).length+(size?1:0)
+      if(size>LIMIT)return ''
+      for(const line of value.split(/\r\n?|\n|\u2028|\u2029/)){
+        if(line.trim())lines.push(line.trim())
+        if(lines.length>MAX_LINES)return ''
+      }
+    }
+    return lines.join('\n')
+  }catch{return ''}
+}
