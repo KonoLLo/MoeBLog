@@ -40,7 +40,7 @@ test('actual Hono sign/proxy: two configured synthetic CDN origins, real raster 
   t.after(()=>{globalThis.fetch=oldFetch;globalThis.caches=oldCaches})
   let lookups=0,puts=0
   globalThis.caches={default:{async match(){lookups++;return new Response('<script>evil</script>',{headers:{'Content-Type':'image/jpeg'}})},async put(){puts++}}}
-  const row={id:17,script:'class Fixture extends ComicSource {base="https://reader.example.org"}',headers:null,cookie:null,token:null,account:null,password:null}
+  const row={id:17,script:'class Fixture extends ComicSource {base="https://reader.example.org"}',has_credentials:0}
   const db={prepare(){return{bind(){return this},async first(){return row}}}}
   const env={...environment(cfg),DB:db,STREAM_SECRET:'local-image-fixture',SOURCE_PROXY_ORIGINS:JSON.stringify({'comic:17':[origins[1]]})}
   const app=new Hono();app.route('/api/comic',comic);app.all('/proxy/fetch',handleFetch)

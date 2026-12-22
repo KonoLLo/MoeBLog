@@ -2,11 +2,14 @@
 // 网络请求走本站的 /proxy/fetch 转发；HTML 解析用 linkedom（Worker 里没有 DOMParser）；
 // 加密用 SubtleCrypto。
 import { DOMParser } from '/vendor/linkedom-worker.js'
+import { digestBytes, hmacBytes } from '/vendor/venera-digest-4.2.0.js'
 
 // 内部请求先拿到原生 fetch，再封锁书源脚本对全局网络能力的直接访问。
 // 合法书源的网络请求仍然通过注入的 fetch / createNetwork 走本站代理。
 const rawFetch = self.fetch.bind(self)
+// Public proxy/sign requests must never carry the browser's site session.
 const nativeFetch = (input, init = {}) => rawFetch(input, { ...init, credentials: 'omit' })
+// The validated same-origin admin save endpoint is the sole credentialed host request.
 const saveLoginResult = (input, init = {}) => rawFetch(input, { ...init, credentials: 'include', redirect: 'error' })
 const respond = self.postMessage.bind(self)
 // 仅宿主模块可创建固定地址的计算线程，漫画源仍看不到 Worker 构造函数。
@@ -18,7 +21,7 @@ for (const name of [
   'Worker', 'SharedWorker', 'caches', 'indexedDB',
   'WebTransport', 'RTCPeerConnection', 'BroadcastChannel', 'postMessage',
 ]) {
-  // 防御层，不是完整隔离；同时封住相关原型属性。
+  // Defense in depth, not a separate untrusted-code VM. Hide inherited capabilities too.
   for (let owner = self; owner; owner = Object.getPrototypeOf(owner)) {
     if (owner !== self && !Object.prototype.hasOwnProperty.call(owner, name)) continue
     try { Object.defineProperty(owner, name, {value:undefined,writable:false,configurable:false}) } catch {}
@@ -32,6 +35,8 @@ const dec = new TextDecoder()
 function toBuf(v) {
   if (v instanceof ArrayBuffer) return v
   if (ArrayBuffer.isView(v)) return v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)
+  // Byte buffers supplied by another realm are still bytes, not "[object ArrayBuffer]".
+  if (Object.prototype.toString.call(v) === '[object ArrayBuffer]') return ArrayBuffer.prototype.slice.call(v, 0)
   return enc.encode(String(v)).buffer
 }
 
@@ -109,7 +114,19 @@ function md5(buf) {
 }
 
 /* ---------------- Convert ---------------- */
-const HASH = { 'sha-1': 'SHA-1', sha1: 'SHA-1', 'sha-256': 'SHA-256', sha256: 'SHA-256', 'sha-512': 'SHA-512', sha512: 'SHA-512' }
+// Venera's host API is synchronous. Retain the previously accepted hyphen/case
+// aliases, but reject unknown algorithms instead of silently computing SHA-256.
+function hashName(hash) {
+  switch (String(hash).toLowerCase()) {
+    case 'md5': return 'md5'
+    case 'sha1': case 'sha-1': return 'sha1'
+    case 'sha256': case 'sha-256': return 'sha256'
+    case 'sha512': case 'sha-512': return 'sha512'
+    default: throw new Error('不支持的 HMAC 算法')
+  }
+}
+
+const syncDigest = (hash, value) => new Uint8Array(digestBytes(hash, new Uint8Array(toBuf(value)))).buffer
 
 /**
  * GBK 编码表。浏览器只有解码器没有编码器，
@@ -406,18 +423,14 @@ const Convert = {
   encodeBase64: (v) => bufToB64(toBuf(v)),
   decodeBase64: (s) => b64ToBuf(String(s)),
   md5: (v) => md5(v),
-  sha1: (v) => crypto.subtle.digest('SHA-1', toBuf(v)),
-  sha256: (v) => crypto.subtle.digest('SHA-256', toBuf(v)),
-  sha512: (v) => crypto.subtle.digest('SHA-512', toBuf(v)),
-  async hmac(key, value, hash) {
-    const name = HASH[String(hash).toLowerCase()] ?? 'SHA-256'
-    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'HMAC', hash: name }, false, ['sign'])
-    return crypto.subtle.sign('HMAC', k, toBuf(value))
+  sha1: (v) => syncDigest('sha1', v),
+  sha256: (v) => syncDigest('sha256', v),
+  sha512: (v) => syncDigest('sha512', v),
+  hmac(key, value, hash) {
+    return new Uint8Array(hmacBytes(hashName(hash), new Uint8Array(toBuf(key)), new Uint8Array(toBuf(value)))).buffer
   },
-  async hmacString(key, value, hash) {
-    // Venera 里 hmacString 返回十六进制，拷贝漫画的 x-auth-signature 靠它
-    const sig = await Convert.hmac(key, value, hash)
-    return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  hmacString(key, value, hash) {
+    return [...new Uint8Array(Convert.hmac(key, value, hash))].map((b) => b.toString(16).padStart(2, '0')).join('')
   },
   // AES 全同步（Venera-Next 语义）：书源直接当同步用，不 await
   encryptAesEcb: (bytes, key) => aesEcb(key, bytes, true),
@@ -436,6 +449,7 @@ const Convert = {
   },
   hexEncode: (v) => [...new Uint8Array(toBuf(v))].map((b) => b.toString(16).padStart(2, '0')).join(''),
 }
+Object.freeze(Convert)
 
 /* ---------------- Html ---------------- */
 class HtmlElement {
@@ -649,9 +663,31 @@ function domainMatches(cookieDomain, host) {
  * 凭据注入在服务端代理完成，这里只传占位符。
  */
 function createNetwork(sourceKey) {
-  let currentReferer = ''
-  let callSignal = null
+  let context = null
+  let contextTail = Promise.resolve()
+  let queuedContexts = 0
   const cookies = new Map()
+
+  // Source methods close over the same Network object. Queue only source-owned
+  // callbacks, not the raw image transfers, so an await cannot inherit the next
+  // call's Referer/AbortSignal. Other sources have independent queues and stores.
+  async function runWithContext(referer, signal, fn) {
+    if (queuedContexts >= 64) throw new Error('漫画源任务过多，请稍后重试')
+    queuedContexts++
+    const previous = contextTail
+    let release
+    contextTail = new Promise(resolve => { release = resolve })
+    await previous
+    try {
+      signal?.throwIfAborted()
+      context = { referer: referer || '', signal }
+      return await fn()
+    } finally {
+      context = null
+      queuedContexts--
+      release()
+    }
+  }
 
   function allCookies(url) {
     const host = url ? cookieHostOf(url) : ''
@@ -722,8 +758,21 @@ function createNetwork(sourceKey) {
     }
   }
 
-  async function netFetch(method, url, headers = {}, data, signalOverride, hasImageFallback = false) {
-    const signal = signalOverride || callSignal || undefined
+  async function netFetch(method, url, headers = {}, data, signalOverride, hasImageFallback = false, contextOverride) {
+    const requestMethod = String(method).toUpperCase()
+    // The existing proxy only authorizes GET/POST. Never silently turn a mutation into GET.
+    if (requestMethod !== 'GET' && requestMethod !== 'POST') {
+      throw new Error('漫画源网络仅支持 GET 和 POST，不支持请求方法：' + requestMethod)
+    }
+    if (requestMethod === 'GET' && data != null) throw new Error('GET 请求不支持请求正文')
+    const requestContext = contextOverride ?? context
+    // The parent cancellation must still win over a source-provided subrequest
+    // signal. Older browsers lacking AbortSignal.any retain parent cancellation.
+    const parentSignal = requestContext?.signal
+    const signal = parentSignal && signalOverride && parentSignal !== signalOverride &&
+      typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([parentSignal, signalOverride])
+      : parentSignal || signalOverride || undefined
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     let host = ''
     try {
@@ -731,8 +780,8 @@ function createNetwork(sourceKey) {
     } catch {
       throw new Error('地址无效')
     }
-    const referer = headers?.Referer || headers?.referer || currentReferer
-    const isPost = String(method).toUpperCase() === 'POST'
+    const referer = headers?.Referer || headers?.referer || requestContext?.referer || ''
+    const isPost = requestMethod === 'POST'
     const body = isPost && data != null
       ? (typeof data === 'string' || data instanceof ArrayBuffer || ArrayBuffer.isView(data) ? data : JSON.stringify(data))
       : undefined
@@ -765,7 +814,7 @@ function createNetwork(sourceKey) {
       await waitHostCooldown(host, signal)
       const key = await fetchKey(url, referer, sourceKey)
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      const init = { method: isPost ? 'POST' : 'GET' }
+      const init = { method: requestMethod }
       if (signal) init.signal = signal
       if (body !== undefined) init.body = body
       if (Object.keys(forward).length || attempt > 0) {
@@ -775,12 +824,13 @@ function createNetwork(sourceKey) {
       let res
       try {
         res = await nativeFetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
+        // Only the local server can issue this pre-outbound invalid-key marker.
         if (res.status === 403 && res.headers.get('X-Moe-Key-Invalid') === '1') {
           await res.body?.cancel().catch(() => undefined)
           const cacheKey = signedKeyCacheKey(url, referer, sourceKey)
           if (keyCache.get(cacheKey)?.key === key) keyCache.delete(cacheKey)
           const renewed = await fetchKey(url, referer, sourceKey)
-          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+          signal?.throwIfAborted()
           res = await nativeFetch(`/proxy/fetch?k=${encodeURIComponent(renewed)}&u=${encodeURIComponent(url)}`, init)
         }
       } catch (err) {
@@ -849,11 +899,12 @@ function createNetwork(sourceKey) {
 
   return {
     network,
-    setReferer(v) {
-      currentReferer = v || ''
-    },
-    setCallSignal(signal) {
-      callSignal = signal || null
+    runWithContext,
+    // The bytes download is host-owned and explicitly bound to a request, so
+    // multiple images can transfer concurrently without holding the source queue.
+    async fetchImage(method, url, headers, data, signal, hasImageFallback, referer) {
+      const r = await netFetch(method, url, headers, data, signal, hasImageFallback, {referer, signal})
+      return { status: r.status, headers: r.headers, body: await r.res.arrayBuffer() }
     },
     cookieHeader,
   }
@@ -942,29 +993,35 @@ function sourceImageModes(src) {
 
 const MAX_IMAGE_ATTEMPTS = 8
 
-async function loadImageBytes(src, url, comicId, epId, isThumb, signal, noCache = false) {
-  let cfg
-  try {
-    cfg = await (isThumb ? src.comic?.onThumbnailLoad?.(url) : src.comic?.onImageLoad?.(url, comicId, epId))
-  } catch {
-    cfg = undefined
-  }
-  const baseHeaders = { ...(src.imageHeaders || {}), ...(cfg?.headers || {}) }
-  if (noCache) baseHeaders['cache-time'] = 'no'
+async function loadImageBytes(src, url, comicId, epId, isThumb, signal, noCache = false, referer = '') {
   const net = instanceMeta.get(src)?.net
   if (!net) throw new Error('书源网络未初始化')
-
-  // 有的源只把备用 CDN 换线回调挂在 onImageLoad 上，封面没挂；封面失败时借用它的回调
-  let onLoadFailed = typeof cfg?.onLoadFailed === 'function' ? cfg.onLoadFailed.bind(cfg) : null
-  if (isThumb && !onLoadFailed) {
+  const runHook = fn => net.runWithContext(referer, signal, fn)
+  const { cfg, baseHeaders, initialFallback } = await runHook(async () => {
+    let cfg
     try {
-      const full = await src.comic?.onImageLoad?.(url, comicId, String(epId ?? ''))
-      if (typeof full?.onLoadFailed === 'function') onLoadFailed = full.onLoadFailed.bind(full)
-    } catch {
-      /* 没有可借用的换线回调 */
+      cfg = await (isThumb ? src.comic?.onThumbnailLoad?.(url) : src.comic?.onImageLoad?.(url, comicId, epId))
+    } catch (err) {
+      signal?.throwIfAborted()
+      if (err?.name === 'AbortError') throw err
     }
-  }
+    const baseHeaders = { ...(src.imageHeaders || {}), ...(cfg?.headers || {}) }
+    if (noCache) baseHeaders['cache-time'] = 'no'
 
+    // Some sources attach fallback only to onImageLoad; thumbnails may borrow it.
+    let initialFallback = typeof cfg?.onLoadFailed === 'function' ? cfg.onLoadFailed.bind(cfg) : null
+    if (isThumb && !initialFallback) {
+      try {
+        const full = await src.comic?.onImageLoad?.(url, comicId, String(epId ?? ''))
+        if (typeof full?.onLoadFailed === 'function') initialFallback = full.onLoadFailed.bind(full)
+      } catch (err) {
+        signal?.throwIfAborted()
+        if (err?.name === 'AbortError') throw err
+      }
+    }
+    return { cfg, baseHeaders, initialFallback }
+  })
+  let onLoadFailed = initialFallback
   let target = cfg?.url || url
   let headers = baseHeaders
   let activeCfg = cfg
@@ -983,7 +1040,7 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal, noCache 
     if (method !== 'GET' && method !== 'POST') throw new Error('图片代理仅支持 GET 和 POST')
     let r, failure
     try {
-      r = await net.network.fetchBytes(method, target, headers, method === 'POST' ? activeCfg.data : undefined, signal, !!onLoadFailed)
+      r = await net.fetchImage(method, target, headers, method === 'POST' ? activeCfg.data : undefined, signal, !!onLoadFailed, referer)
     } catch (err) {
       if (signal?.aborted || err?.name === 'AbortError' || !onLoadFailed) throw err
       failure = err
@@ -993,7 +1050,8 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal, noCache 
     const badBody = okStatus && looksLikeImageErrorBody(r.body, r.headers?.['content-type'])
     if (okStatus && !badBody) {
       try {
-        const bytes = await finishImage(r.body, isThumb ? { ...activeCfg, modifyImage: undefined } : activeCfg)
+        const bytes = await finishImage(r.body, isThumb ? { ...activeCfg, modifyImage: undefined } : activeCfg, runHook)
+        signal?.throwIfAborted()
         if (bytes == null || bytes.byteLength === 0) throw new Error('图片处理结果为空')
         return bytes
       } catch (err) {
@@ -1012,8 +1070,10 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal, noCache 
     // onLoadFailed 每次返回下一个候选地址，一直换到可用线路或返回空为止
     let retry = null
     try {
-      retry = await onLoadFailed?.()
-    } catch {
+      retry = onLoadFailed ? await runHook(onLoadFailed) : null
+    } catch (err) {
+      signal?.throwIfAborted()
+      if (err?.name === 'AbortError') throw err
       retry = null
     }
     if (!retry || typeof retry !== 'object' || !(retry.url || retry.headers || retry.method || retry.onResponse))
@@ -1047,10 +1107,10 @@ function looksLikeImageErrorBody(buf, contentType) {
   )
 }
 
-async function finishImage(bytes, cfg) {
+async function finishImage(bytes, cfg, runHook) {
   let out = bytes
   if (typeof cfg?.onResponse === 'function') {
-    out = await cfg.onResponse(out)
+    out = await runHook(() => cfg.onResponse(out))
     // 不转移书源仍可能持有的缓冲区，子视图只复制有效范围。
     if (ArrayBuffer.isView(out)) out = new Uint8Array(out.buffer, out.byteOffset, out.byteLength).slice().buffer
     else if (out instanceof ArrayBuffer) out = out.slice(0)
@@ -1203,7 +1263,28 @@ const sources = new Map()
 const instanceMeta = new WeakMap()
 
 /** 少数书源读 APP.version 判断能不能用多分组章节，版本给够就行 */
-const APP = { version: '1.6.0', locale: (navigator.language || 'zh-CN').replace(/-/g, '_') }
+const COMPAT_VERSION = '1.6.0'
+const APP = Object.freeze({ version: COMPAT_VERSION, locale: (navigator.language || 'zh-CN').replace(/-/g, '_') })
+
+// Legacy MoeBLog sources may omit metadata. Enforce an explicitly declared minimum
+// app version, without falsely claiming a newer complete Venera implementation.
+function versionParts(value) {
+  if (typeof value !== 'string' || !/^\d{1,9}(?:\.\d{1,9}){0,3}$/.test(value)) {
+    throw new Error('漫画源 minAppVersion 格式无效')
+  }
+  return value.split('.').map(Number)
+}
+
+function validateSourceVersion(inst) {
+  if (inst.minAppVersion == null || inst.minAppVersion === '') return
+  const required = versionParts(inst.minAppVersion)
+  const current = versionParts(COMPAT_VERSION)
+  for (let i = 0; i < Math.max(required.length, current.length); i++) {
+    const diff = (required[i] || 0) - (current[i] || 0)
+    if (diff > 0) throw new Error('漫画源需要 Venera ' + inst.minAppVersion + '，当前兼容版本为 ' + COMPAT_VERSION)
+    if (diff < 0) break
+  }
+}
 
 /**
  * 书源里直接调的全局 fetch。返回值要长得像 Response——
@@ -1211,7 +1292,7 @@ const APP = { version: '1.6.0', locale: (navigator.language || 'zh-CN').replace(
  */
 function makeGlobalFetch(net) {
   return async function globalFetch(url, init) {
-    const r = await net.network.fetchBytes(init?.method || 'GET', url, init?.headers, init?.body)
+    const r = await net.network.fetchBytes(init?.method ?? 'GET', url, init?.headers, init?.body)
     const buf = r.body
     const text = () => new TextDecoder('utf-8').decode(buf)
     return {
@@ -1291,14 +1372,15 @@ function loadSource(key, script) {
 
   const Ctor = factory(
     ComicSource, Comic, ComicDetails, Chapter, Cookie,
-    net.network, HtmlDocument, HtmlElement, Convert, UI,
-    createUuid, randomInt, randomDouble, console, makeGlobalFetch(net), APP, ImageLoadingConfig, compute,
+    net.network, HtmlDocument, HtmlElement, { ...Convert }, { ...UI },
+    createUuid, randomInt, randomDouble, console, makeGlobalFetch(net), { ...APP }, ImageLoadingConfig, compute,
   )
 
   const inst = new Ctor()
-  if (!inst.key) inst.key = key
+  if (inst.key == null || inst.key === '') inst.key = key
+  if (typeof inst.key !== 'string' || !inst.key.trim()) throw new Error('漫画源标识无效')
+  validateSourceVersion(inst)
   instanceMeta.set(inst, { net, key })
-  sources.set(inst.key, inst)
   return inst
 }
 
@@ -1316,12 +1398,14 @@ const randomDouble = (min, max) => Math.random() * (max - min) + min
 const cursorPages = new Map()
 async function cursorPage(key, page, load, signal) {
   if (!Number.isSafeInteger(page) || page < 1) throw Error('页码无效')
-  let pages=cursorPages.get(key)
-  if (!pages || page===1) {
+  let state=cursorPages.get(key)
+  if (!state || page===1) {
     if(cursorPages.size>=64) cursorPages.delete(cursorPages.keys().next().value)
-    pages=new Map([[1,null]])
-    cursorPages.set(key,pages)
+    state={pages:new Map([[1,null]]),endPage:null}
+    cursorPages.set(key,state)
   }
+  const {pages}=state
+  if (state.endPage != null && page > state.endPage) return {comics:[],maxPage:state.endPage}
   let start=page
   while(start>1 && !pages.has(start) && page-start<2) start--
   if(!pages.has(start)) throw Error('分页已过期，请返回第一页')
@@ -1332,17 +1416,29 @@ async function cursorPage(key, page, load, signal) {
     const result=await load(token)
     signal?.throwIfAborted()
     const next=result?.next
-    const more=next!=null && next!=='' && next!==token
-    pages.set(i+1,more?next:null)
-    if(pages.size>100) pages.delete(pages.keys().next().value)
-    if(i===page) return {comics:result?.comics??[],maxPage:more?null:i}
+    // A cursor may cycle through several tokens, not merely repeat the adjacent one.
+    const more=next!=null && next!=='' && ![...pages].some(([n,t])=>n<=i && t===next)
+    const nextToken=more?next:null
+    // Reloading an earlier page can change its cursor. Do not reuse subsequent
+    // page tokens from the superseded chain.
+    if(!pages.has(i+1) || pages.get(i+1)!==nextToken){
+      for(const n of pages.keys()) if(n>i+1) pages.delete(n)
+      state.endPage=null
+    }
+    pages.set(i+1,nextToken)
+    if(!more)state.endPage=i
+    if(pages.size>100)pages.delete(pages.keys().next().value)
+    if(i===page)return {comics:result?.comics??[],maxPage:more?state.endPage:i}
   }
 }
 
 function normalizeExplore(out) {
   if (!out) return null
   // 有的直接返回 parts 数组
-  if (Array.isArray(out?.data)) return {parts:out.data.map(x=>Array.isArray(x)?{comics:x}:x?.comics?x:{comics:[x]}).filter(x=>x.comics.some(Boolean)),maxPage:out.maxPage}
+  if (Array.isArray(out?.data)) return {
+    parts:out.data.flatMap(x=>Array.isArray(x)?[{comics:x}]:Array.isArray(x?.comics)?[x]:x?.id!=null?[{comics:[x]}]:[]).filter(x=>x.comics.some(Boolean)),
+    maxPage:out.maxPage,
+  }
   if (Array.isArray(out)) return out[0]?.id!=null ? {comics:out,maxPage:1} : { parts: out,maxPage:1 }
   if (Array.isArray(out.comics) || Array.isArray(out.parts)) return out
   // singlePageWithMultiPart 返回 { 分区名: [漫画] }
@@ -1453,8 +1549,8 @@ async function categoryOptions(raw, category, param) {
   return optionGroups(list, category)
 }
 
-async function loadInfo(src, sourceKey, comicId) {
-  const ck = `${sourceKey}|${comicId}`
+async function loadInfo(src, sourceKey, comicId, referer, signal) {
+  const ck = JSON.stringify([sourceKey,comicId,referer || ''])
   const hit = infoCache.get(ck)
   if (hit && Date.now() - hit.at < 60_000) return hit.data
 
@@ -1467,173 +1563,216 @@ async function loadInfo(src, sourceKey, comicId) {
   if (typeof fn !== 'function') throw new Error('书源没有实现详情')
   const task = (async () => {
     const data = await fn.call(comic?.loadInfo ? comic : src, comicId)
-    infoCache.set(ck, { at: Date.now(), data })
+    if (!signal?.aborted && sources.get(sourceKey) === src) infoCache.set(ck, { at: Date.now(), data })
     return data
-  })().finally(() => infoPending.delete(ck))
+  })().finally(() => { if (infoPending.get(ck) === task) infoPending.delete(ck) })
   infoPending.set(ck, task)
   return task
 }
 
 const activeCalls = new Map()
+let sourceLoadGeneration = 0
+
+function postResult(...args) {
+  respond(...args)
+}
 
 async function handleMessage(msg, callSignal) {
+  const reply = (...args) => {
+    if (!callSignal?.aborted) postResult(...args)
+  }
   try {
     if (msg.cmd === 'load') {
-      cursorPages.clear()
-      infoCache.clear()
+      const generation = ++sourceLoadGeneration
+      const clearSources = () => {
+        sources.clear()
+        cursorPages.clear()
+        infoCache.clear()
+        infoPending.clear()
+      }
+      clearSources()
+      const canceled = () => {
+        if (generation === sourceLoadGeneration) clearSources()
+      }
+      const checkGeneration = () => {
+        if (generation !== sourceLoadGeneration) throw new Error('漫画源加载已被新配置替换')
+        callSignal?.throwIfAborted()
+      }
       const loaded = []
       const failed = []
-      for (const s of msg.sources) {
-        if (callSignal?.aborted) return
-        try {
-          const inst = loadSource(s.key, s.script)
-          storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
-          let settings = []
-          // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
-          try { settings = sourceSettings(inst, s.settings) } catch {}
-          // 客户端不拿真实 token，只注入占位符让依赖「已登录」状态的书源继续工作，
-          // 真正的 token 在服务端代理转发时替换进去。
-          if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
-          if (inst.init) await inst.init()
-          if (callSignal?.aborted) return
-          const result = { configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '', settings }
-          loaded.push(result)
-          // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。
-          if (msg.progress && loaded.length === 1) {
-            const sendProgress = typeof respond === 'function' ? respond : self.postMessage.bind(self)
-            sendProgress({ id: msg.id, progress: result })
+      const configuredKeys = new Set()
+      callSignal?.addEventListener('abort', canceled, { once: true })
+      try {
+        for (const s of msg.sources) {
+          checkGeneration()
+          try {
+            if (typeof s.key !== 'string' || !s.key.trim()) throw new Error('漫画源配置标识无效')
+            if (configuredKeys.has(s.key)) throw new Error('重复的漫画源配置标识：' + s.key)
+            configuredKeys.add(s.key)
+            const inst = loadSource(s.key, s.script)
+            const key = inst.key
+            if (sources.has(key)) throw new Error('重复的漫画源标识：' + key)
+            const net = instanceMeta.get(inst).net
+            storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
+            let settings = []
+            // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
+            try { settings = sourceSettings(inst, s.settings) } catch {}
+            // 客户端不拿真实 token，只注入占位符让依赖「已登录」状态的书源继续工作，
+            // 真正的 token 在服务端代理转发时替换进去。
+            if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
+            await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
+            checkGeneration()
+            if (inst.key !== key) throw new Error('漫画源初始化时修改了标识')
+            validateSourceVersion(inst)
+            const result = { configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings }
+            sources.set(key, inst)
+            loaded.push(result)
+            // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。
+            if (msg.progress && loaded.length === 1) {
+              reply({ id: msg.id, progress: result })
+            }
+          } catch (err) {
+            checkGeneration()
+            failed.push({ key: s.key, error: String(err?.message ?? err) })
           }
-        } catch (err) {
-          failed.push({ key: s.key, error: String(err?.message ?? err) })
         }
+        checkGeneration()
+        reply({ id: msg.id, ok: true, loaded, failed, loginErrors: [] })
+      } finally {
+        callSignal?.removeEventListener('abort', canceled)
+        if (callSignal?.aborted) canceled()
       }
-      respond({ id: msg.id, ok: true, loaded, failed, loginErrors: [] })
       return
     }
 
     if (msg.cmd === 'login') {
       const sourceKey = String(msg.sourceKey || '')
       const script = String(msg.script || '')
-      let inst = sources.get(sourceKey)
+      // Admin login uses the configured key, not the script's public key/alias.
+      // Prefer the explicitly passed script, isolated from the reader's instance.
+      let inst = script ? null : [...sources.values()].find(s => instanceMeta.get(s)?.key === sourceKey)
       if (!inst) {
         if (!script) throw new Error('书源未加载：' + sourceKey)
         inst = loadSource(sourceKey, script)
-        if (inst.init) await inst.init()
+        // A standalone admin login must not publish a source into the enabled reader set.
+        const net = instanceMeta.get(inst).net
+        await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
       }
       const meta = instanceMeta.get(inst)
       if (!meta) throw new Error('书源网络未初始化')
 
-      // 清掉加载时注入的占位 token，避免被误当成本次登录换到的真实 token
-      const data = storeOf(inst).data
-      for (const [k, v] of [...data.entries()]) {
-        if (typeof v === 'string' && /^__MOE_SRC_[A-Z]+__$/.test(v)) data.delete(k)
-      }
-
-      const loginFn = inst.account && typeof inst.account.login === 'function' ? inst.account.login : null
-      if (!loginFn) throw new Error('这个书源不支持账号密码登录')
-      const account = String(msg.account ?? '')
-      const password = String(msg.password ?? '')
-      if (!account || !password) throw new Error('请填写账号和密码')
-
-      const ret = await loginFn.call(inst.account, account, password)
-
-      const isUsable = (v) => typeof v === 'string' && v.trim() !== '' && !/^__MOE_SRC_[A-Z]+__$/.test(v.trim())
-      let token = ''
-      const priority = ['token', 'access_token', 'accessToken', 'auth_token', 'authToken']
-      for (const k of priority) {
-        const v = data.get(k)
-        if (isUsable(v)) {
-          token = v.trim()
-          break
+      await meta.net.runWithContext('', callSignal, async () => {
+        // 清掉加载时注入的占位 token，避免被误当成本次登录换到的真实 token
+        const data = storeOf(inst).data
+        for (const [k, v] of [...data.entries()]) {
+          if (typeof v === 'string' && /^__MOE_SRC_[A-Z]+__$/.test(v)) data.delete(k)
         }
-      }
-      if (!token) {
-        for (const [k, v] of data.entries()) {
-          if (/token/i.test(k) && isUsable(v)) {
+
+        const loginFn = inst.account && typeof inst.account.login === 'function' ? inst.account.login : null
+        if (!loginFn) throw new Error('这个书源不支持账号密码登录')
+        const account = String(msg.account ?? '')
+        const password = String(msg.password ?? '')
+        if (!account || !password) throw new Error('请填写账号和密码')
+
+        const ret = await loginFn.call(inst.account, account, password)
+
+        const isUsable = (v) => typeof v === 'string' && v.trim() !== '' && !/^__MOE_SRC_[A-Z]+__$/.test(v.trim())
+        let token = ''
+        const priority = ['token', 'access_token', 'accessToken', 'auth_token', 'authToken']
+        for (const k of priority) {
+          const v = data.get(k)
+          if (isUsable(v)) {
             token = v.trim()
             break
           }
         }
-      }
-      if (!token && ret && typeof ret === 'object') {
-        for (const k of priority) {
-          if (isUsable(ret[k])) {
-            token = String(ret[k]).trim()
-            break
-          }
-        }
         if (!token) {
-          for (const [k, v] of Object.entries(ret)) {
+          for (const [k, v] of data.entries()) {
             if (/token/i.test(k) && isUsable(v)) {
-              token = String(v).trim()
+              token = v.trim()
               break
             }
           }
         }
-      }
-      if (!token && isUsable(ret) && !/^(ok|success|true|done|登录成功|登陆成功)$/i.test(ret.trim())) {
-        token = ret.trim()
-      }
-
-      let cookie = meta.net.cookieHeader('')
-      if (!cookie) {
-        for (const k of ['cookie', 'cookies', 'cookieHeader']) {
-          const v = data.get(k)
-          if (isUsable(v)) {
-            cookie = v.trim()
-            break
+        if (!token && ret && typeof ret === 'object') {
+          for (const k of priority) {
+            if (isUsable(ret[k])) {
+              token = String(ret[k]).trim()
+              break
+            }
+          }
+          if (!token) {
+            for (const [k, v] of Object.entries(ret)) {
+              if (/token/i.test(k) && isUsable(v)) {
+                token = String(v).trim()
+                break
+              }
+            }
           }
         }
-      }
-      if (!cookie && ret && typeof ret === 'object' && isUsable(ret.cookie)) cookie = ret.cookie.trim()
-
-      const body = {}
-      if (token) body.token = token
-      if (cookie) body.cookie = cookie
-
-      let savedToken = false
-      let savedCookie = false
-      if (Object.keys(body).length) {
-        let saveUrl = ''
-        try {
-          const u = new URL(String(msg.saveUrl ?? ''), self.location.origin)
-          if (
-            u.origin === self.location.origin &&
-            !u.username &&
-            !u.password &&
-            !u.search &&
-            !u.hash &&
-            /^\/api\/comic\/admin\/sources\/\d+\/login-result$/.test(u.pathname)
-          ) {
-            saveUrl = u.href
-          }
-        } catch {
-          saveUrl = ''
+        if (!token && isUsable(ret) && !/^(ok|success|true|done|登录成功|登陆成功)$/i.test(ret.trim())) {
+          token = ret.trim()
         }
-        if (!saveUrl) throw new Error('保存登录结果的地址无效')
-        const r = await saveLoginResult(saveUrl, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+
+        let cookie = meta.net.cookieHeader('')
+        if (!cookie) {
+          for (const k of ['cookie', 'cookies', 'cookieHeader']) {
+            const v = data.get(k)
+            if (isUsable(v)) {
+              cookie = v.trim()
+              break
+            }
+          }
+        }
+        if (!cookie && ret && typeof ret === 'object' && isUsable(ret.cookie)) cookie = ret.cookie.trim()
+
+        const body = {}
+        if (token) body.token = token
+        if (cookie) body.cookie = cookie
+
+        let savedToken = false
+        let savedCookie = false
+        if (Object.keys(body).length) {
+          let saveUrl = ''
+          try {
+            const u = new URL(String(msg.saveUrl ?? ''), self.location.origin)
+            if (
+              u.origin === self.location.origin &&
+              !u.username &&
+              !u.password &&
+              !u.search &&
+              !u.hash &&
+              /^\/api\/comic\/admin\/sources\/\d+\/login-result$/.test(u.pathname)
+            ) {
+              saveUrl = u.href
+            }
+          } catch {
+            saveUrl = ''
+          }
+          if (!saveUrl) throw new Error('保存登录结果的地址无效')
+          const r = await saveLoginResult(saveUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+          let resp = null
+          try {
+            resp = await r.json()
+          } catch {
+            /* 非 JSON 响应下面按状态码报错 */
+          }
+          if (!r.ok) throw new Error(resp?.error || `保存登录结果失败（${r.status}）`)
+          savedToken = !!resp?.savedToken
+          savedCookie = !!resp?.savedCookie
+          if (savedToken || savedCookie) storeOf(inst).logged = true
+        }
+        reply({
+          id: msg.id,
+          ok: true,
+          savedToken,
+          savedCookie,
+          dataKeys: [...data.keys()].map(String).slice(0, 20),
         })
-        let resp = null
-        try {
-          resp = await r.json()
-        } catch {
-          /* 非 JSON 响应下面按状态码报错 */
-        }
-        if (!r.ok) throw new Error(resp?.error || `保存登录结果失败（${r.status}）`)
-        savedToken = !!resp?.savedToken
-        savedCookie = !!resp?.savedCookie
-        if (savedToken || savedCookie) storeOf(inst).logged = true
-      }
-      respond({
-        id: msg.id,
-        ok: true,
-        savedToken,
-        savedCookie,
-        dataKeys: [...data.keys()].map(String).slice(0, 20),
       })
       return
     }
@@ -1646,7 +1785,7 @@ async function handleMessage(msg, callSignal) {
       // 这两个内部方法把它拆开调：先列分类，再按索引加载其中一页。
       if (msg.method === '__explorePages') {
         const list = Array.isArray(src.explore) ? src.explore : []
-        respond({
+        reply({
           id: msg.id,
           ok: true,
           result: list.map((x, i) => ({
@@ -1662,33 +1801,40 @@ async function handleMessage(msg, callSignal) {
         const [index, page] = msg.args ?? []
         const item = Array.isArray(src.explore) ? src.explore[index] : null
         if (!item || (typeof item.load !== 'function' && typeof item.loadNext !== 'function')) throw new Error('这个分类没有 load 方法')
-        if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        // multiPartPage 的 load 不吃页码，普通 page 的是 load(page)
+        const pageNumber = page ?? 1
+        if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) throw Error('页码无效')
+        const singlePage = item.type === 'multiPartPage' || item.type === 'singlePageWithMultiPart'
+        // Both Venera single-page formats invoke load() without arguments and
+        // must not reload the same feed on attempts to advance beyond page 1.
+        if(singlePage){
+          if(typeof item.load !== 'function') throw Error('单页探索没有 load 方法')
+          const result=pageNumber===1 ? normalizeExplore(await item.load()) : null
+          reply({id:msg.id,ok:true,result:{...(result??{parts:[]}),maxPage:1}})
+          return
+        }
         const out = typeof item.load !== 'function'
-          ? await cursorPage(JSON.stringify([msg.sourceKey,'explore',index]),page??1,t=>item.loadNext(t),callSignal)
-          : item.type==='multiPartPage' ? await item.load() : await item.load(item.type==='mixed'?(page??1)-1:page??1)
-        respond({ id: msg.id, ok: true, result: normalizeExplore(out) })
+          ? await cursorPage(JSON.stringify([msg.sourceKey,'explore',index,msg.referer || '']),pageNumber,t=>item.loadNext(t),callSignal)
+          : await item.load(item.type==='mixed'?pageNumber-1:pageNumber)
+        reply({ id: msg.id, ok: true, result: normalizeExplore(out) })
         return
       }
 
       if (msg.method === 'loadComicDetails') {
         const [comicId] = msg.args ?? []
-        if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        const out = await loadInfo(src, msg.sourceKey, comicId)
-        respond({ id: msg.id, ok: true, result: out ?? null })
+        const out = await loadInfo(src, msg.sourceKey, comicId, msg.referer, callSignal)
+        reply({ id: msg.id, ok: true, result: out ?? null })
         return
       }
 
       if (msg.method === 'loadEpisodes') {
         const [comicId] = msg.args ?? []
-        if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        const info = await loadInfo(src, msg.sourceKey, comicId)
-        const episodes = src.comic?.loadInfo && info?.chapters === null
+        const info = await loadInfo(src, msg.sourceKey, comicId, msg.referer, callSignal)
+        const episodes = src.comic?.loadInfo && info && typeof info === 'object' && info.chapters == null
           ? [{ id: comicId, title: '正文', single: true }]
           : chaptersToEpisodes(info?.chapters)
         const legacy=!episodes.length && !src.comic?.loadInfo && typeof src.loadEpisodes==='function'
           ? await src.loadEpisodes(comicId) : null
-        respond({id:msg.id,ok:true,result:{episodes:Array.isArray(legacy)?legacy:legacy?.episodes??episodes}})
+        reply({id:msg.id,ok:true,result:{episodes:Array.isArray(legacy)?legacy:legacy?.episodes??episodes}})
         return
       }
 
@@ -1697,7 +1843,6 @@ async function handleMessage(msg, callSignal) {
         const comic = src.comic
         const fn = comic?.loadEp ?? src.loadImages
         if (typeof fn !== 'function') throw new Error('书源没有实现图片加载')
-        if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const out = await fn.apply(comic?.loadEp ? comic : src, msg.args ?? [])
         const rows = Array.isArray(out) ? out : out?.images ?? out?.pages ?? out?.urls
         const images = Array.isArray(rows) ? rows.map(row => {
@@ -1706,14 +1851,14 @@ async function handleMessage(msg, callSignal) {
           const url = value.trim()
           return url.startsWith('//') ? 'https:' + url : url
         }).filter(Boolean) : []
-        respond({ id: msg.id, ok: true, result: {images} })
+        reply({ id: msg.id, ok: true, result: {images} })
         return
       }
 
       if (msg.method === '__imagePipeline') {
         const src = sources.get(msg.sourceKey)
         if (!src) throw new Error('书源未加载：' + msg.sourceKey)
-        respond({ id: msg.id, ok: true, result: sourceImageModes(src) })
+        reply({ id: msg.id, ok: true, result: sourceImageModes(src) })
         return
       }
 
@@ -1721,10 +1866,9 @@ async function handleMessage(msg, callSignal) {
         const src = sources.get(msg.sourceKey)
         if (!src) throw new Error('书源未加载：' + msg.sourceKey)
         const [url, comicId, epId, isThumb, noCache] = msg.args ?? []
-        if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb, callSignal, !!noCache)
+        const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb, callSignal, !!noCache, msg.referer)
         if (!(buffer instanceof ArrayBuffer) || !buffer.byteLength) throw new Error('书源没有返回有效图片数据')
-        if (!callSignal?.aborted) respond({ id: msg.id, ok: true, result: { buffer } }, [buffer])
+        if (!callSignal?.aborted) reply({ id: msg.id, ok: true, result: { buffer } }, [buffer])
         return
       }
 
@@ -1738,33 +1882,53 @@ async function handleMessage(msg, callSignal) {
         const out = []
         for (const p of parts) {
           let cats
+          callSignal?.throwIfAborted()
           try {
-            cats = p?.type === 'dynamic' && typeof p.loader === 'function'
-              ? p.loader() : typeof p.categories === 'function' ? p.categories() : p.categories
-          } catch { continue }
+            cats = await (p?.type === 'dynamic' && typeof p.loader === 'function'
+              ? p.loader() : typeof p.categories === 'function' ? p.categories() : p.categories)
+          } catch (err) {
+            callSignal?.throwIfAborted()
+            if(err?.name==='AbortError')throw err
+            continue
+          }
+          callSignal?.throwIfAborted()
           if (!Array.isArray(cats)) continue
           const items = []
           cats.forEach((c, i) => {
             if (typeof c === 'string') {
-              if (p.itemType === 'search') {
-                items.push({ label: c, category: c, kind: 'search', param: null })
+              if (p.itemType === 'search' || p.itemType === 'search_with_namespace') {
+                const namespace=String(p.name??p.title??'')
+                items.push({label:c,category:p.itemType==='search_with_namespace'&&namespace?namespace+':'+c:c,kind:'search',param:null})
                 return
               }
+              if (p.itemType && p.itemType !== 'category') return
               const params = typeof p.categoryParams === 'function' ? p.categoryParams(c) : p.categoryParams
-              items.push({ label: c, category: c, param: (Array.isArray(params) ? params[i] : params) ?? p.groupParam ?? null })
-            } else if (c?.target?.attributes) {
-              const a = c.target.attributes
-              if (c.target.page === 'search') {
-                if (a.text) items.push({ label: String(c.label ?? a.text), category: String(a.text),
-                  kind: 'search', param: null, options: Array.isArray(a.options) ? a.options : [] })
-                return
+              items.push({ label: c, category: c, param: p.groupParam ?? (Array.isArray(params) ? params[i] : params) ?? null })
+            } else if (c?.target) {
+              const target=c.target
+              let page, a
+              if(typeof target==='string'){
+                const sep=target.indexOf(':')
+                if(sep<0)return
+                page=target.slice(0,sep)
+                const value=target.slice(sep+1)
+                if(page==='search')a={text:value}
+                else if(page==='category'){
+                  const at=value.indexOf('@')
+                  a=at<0?{category:value}:{category:value.slice(0,at),param:value.slice(at+1)}
+                }
+              }else{
+                page=target.page??target.action??'category'
+                a=target.attributes??target
               }
-              if (c.target.page && c.target.page !== 'category') return
-              items.push({
-                label: String(c.label ?? a.category ?? ''),
-                category: String(a.category ?? ''),
-                param: a.param ?? null,
-              })
+              if(!a)return
+              if(page==='search'){
+                const keyword=a.text??a.keyword
+                if(typeof keyword==='string'&&keyword.trim())items.push({label:String(c.label??keyword),category:keyword,kind:'search',param:null,options:Array.isArray(a.options)?a.options:[]})
+              }else if(page==='category'){
+                const category=a.category??a.keyword
+                if(typeof category==='string'&&category.trim())items.push({label:String(c.label??category),category,param:a.param??null})
+              }
             }
           })
           if (p.type === 'random' && Number.isInteger(p.randomNumber) && p.randomNumber > 0 && p.randomNumber < items.length) {
@@ -1784,7 +1948,7 @@ async function handleMessage(msg, callSignal) {
             return {kind:'ranking', label, category:'排行榜', param:value}
           })})
         }
-        respond({ id: msg.id, ok: true, result: { title: String(cat?.title ?? ''), parts: out } })
+        reply({ id: msg.id, ok: true, result: { title: String(cat?.title ?? ''), parts: out } })
         return
       }
 
@@ -1793,27 +1957,27 @@ async function handleMessage(msg, callSignal) {
         const ranking = src.categoryComics?.ranking
         const result = typeof ranking?.load === 'function'
           ? await ranking.load(option, page)
-          : await cursorPage(JSON.stringify([msg.sourceKey,'ranking',option]), page,
+          : await cursorPage(JSON.stringify([msg.sourceKey,'ranking',option,msg.referer || '']), page,
               token => ranking.loadWithNext(option, token), callSignal)
-        respond({id:msg.id, ok:true, result:normalizeExplore(result)})
+        reply({id:msg.id, ok:true, result:normalizeExplore(result)})
         return
       }
 
       if (msg.method === '__tagTarget') {
         const [namespace, tag] = msg.args ?? []
-        respond({id:msg.id, ok:true, result:tagTarget(src, namespace, tag)})
+        reply({id:msg.id, ok:true, result:tagTarget(src, namespace, tag)})
         return
       }
 
       if (msg.method === '__searchOptions') {
-        respond({id:msg.id, ok:true, result:optionGroups(src.search?.optionList)})
+        reply({id:msg.id, ok:true, result:optionGroups(src.search?.optionList)})
         return
       }
 
       if (msg.method === '__categoryOptions') {
         const [category, param] = msg.args ?? []
         const result = await categoryOptions(src.categoryComics, category, param)
-        respond({id:msg.id, ok:true, result})
+        reply({id:msg.id, ok:true, result})
         return
       }
 
@@ -1822,11 +1986,10 @@ async function handleMessage(msg, callSignal) {
         const raw = src.categoryComics
         const fn = typeof raw === 'function' ? raw : raw?.load
         if (typeof fn !== 'function') throw new Error('书源没有实现分类加载')
-        if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const filters = selected ?? (await categoryOptions(raw, category, param)).map(o => o.value)
         callSignal?.throwIfAborted()
         const out = await fn.call(typeof raw === 'function' ? src : raw, category, param, filters, page ?? 1)
-        respond({ id: msg.id, ok: true, result: out ?? null })
+        reply({ id: msg.id, ok: true, result: out ?? null })
         return
       }
 
@@ -1836,30 +1999,29 @@ async function handleMessage(msg, callSignal) {
         const filters=options?.length?options:optionGroups(src.search.optionList).map(o => o.value)
         const result=typeof src.search.load==='function'
           ? await src.search.load(keyword,filters,page??1)
-          : await cursorPage(JSON.stringify([msg.sourceKey,'search',keyword,filters]),page??1,
+          : await cursorPage(JSON.stringify([msg.sourceKey,'search',keyword,filters,msg.referer || '']),page??1,
             token=>src.search.loadNext(keyword,filters,token),callSignal)
-        respond({id:msg.id,ok:true,result:Array.isArray(result)?{comics:result,maxPage:1}:result})
+        reply({id:msg.id,ok:true,result:Array.isArray(result)?{comics:result,maxPage:1}:result})
         return
       }
       const raw = src[msg.method]
       const fn = typeof raw === 'function' ? raw : raw?.load
       if (typeof fn !== 'function') throw new Error('书源没有实现 ' + msg.method)
-      if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
 
       const out = await fn.apply(src, msg.args ?? [])
-      respond({ id: msg.id, ok: true, result: out ?? null })
+      reply({ id: msg.id, ok: true, result: out ?? null })
       return
     }
 
     if (msg.cmd === 'ui') {
-      respond({ id: msg.id, ok: true, messages: uiMessages.splice(0) })
+      reply({ id: msg.id, ok: true, messages: uiMessages.splice(0) })
       return
     }
 
     throw new Error('未知指令')
   } catch (err) {
     if (!callSignal?.aborted) {
-      respond({ id: msg.id, ok: false, error: String(err?.message ?? err) })
+      reply({ id: msg.id, ok: false, error: String(err?.message ?? err) })
     }
   }
 }
@@ -1867,24 +2029,43 @@ async function handleMessage(msg, callSignal) {
 self.onmessage = async (e) => {
   const msg = e.data || {}
   if (msg.cmd === 'ping') {
-    respond({ id: msg.id, ok: true })
+    postResult({ id: msg.id, ok: true })
     return
   }
   if (msg.cmd === 'cancel') {
     const target = activeCalls.get(Number(msg.targetId))
-    if (target) target.controller.abort()
+    if (target) {
+      target.controller.abort()
+      activeCalls.delete(Number(msg.targetId))
+    }
     return
   }
   const controller = new AbortController()
-  const call = { id: msg.id, controller }
+  const call = { id: msg.id, controller, cmd: msg.cmd }
   if (msg.id != null) activeCalls.set(msg.id, call)
-  if (msg.sourceKey && msg.method !== '__loadImage') {
-    const inst = sources.get(msg.sourceKey)
-    const meta = inst ? instanceMeta.get(inst) : null
-    if (meta?.net?.setCallSignal) meta.net.setCallSignal(controller.signal)
+  // Changing the enabled source snapshot cancels queued/running reader work.
+  // Admin login is isolated and must not be interrupted by a reader reload.
+  if (msg.cmd === 'load') {
+    for (const other of activeCalls.values()) {
+      if (other === call || (other.cmd !== 'call' && other.cmd !== 'load') || other.controller.signal.aborted) continue
+      other.controller.abort()
+      activeCalls.delete(other.id)
+      postResult({id:other.id, ok:false, error:'漫画源加载已被新配置替换'})
+    }
   }
   try {
-    await handleMessage(msg, controller.signal)
+    const inst = msg.cmd === 'call' ? sources.get(msg.sourceKey) : undefined
+    const meta = inst ? instanceMeta.get(inst) : null
+    if (meta && msg.method !== '__loadImage') {
+      await meta.net.runWithContext(msg.referer, controller.signal, async () => {
+        if (sources.get(msg.sourceKey) !== inst) throw new Error('漫画源加载已被新配置替换')
+        await handleMessage(msg, controller.signal)
+      })
+    } else {
+      await handleMessage(msg, controller.signal)
+    }
+  } catch (err) {
+    if (!controller.signal.aborted) postResult({id:msg.id, ok:false, error:String(err?.message ?? err)})
   } finally {
     if (msg.id != null && activeCalls.get(msg.id) === call) activeCalls.delete(msg.id)
   }

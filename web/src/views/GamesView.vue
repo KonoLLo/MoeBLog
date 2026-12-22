@@ -45,7 +45,7 @@ onBeforeUnmount(() => bootCtrl.abort())
     <section class="card head p-6">
       <div class="flex flex-wrap items-center gap-3">
         <div class="min-w-0 flex-1">
-          <h1 class="text-[21px] font-extrabold">小游戏</h1>
+          <h1 class="text-[length:var(--type-large-title)] font-bold leading-tight tracking-tight">小游戏</h1>
           <p class="mt-1 text-[13.5px] text-dim">
             单文件网页游戏，点开就能玩，不需要后端，不消耗任何请求额度。
           </p>

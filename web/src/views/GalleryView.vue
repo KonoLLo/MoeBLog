@@ -108,7 +108,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-5">
     <section class="card p-6">
-      <h1 class="text-[21px] font-extrabold">相册</h1>
+      <h1 class="text-[length:var(--type-large-title)] font-bold leading-tight tracking-tight">相册</h1>
       <p class="mt-1 text-[13.5px] text-dim">图片存在图床后端，这里按文件夹展示。</p>
 
       <div class="mt-4 flex flex-wrap gap-1.5">

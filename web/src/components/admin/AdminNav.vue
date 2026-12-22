@@ -17,7 +17,7 @@ const emit = defineEmits<{ select: [id: string] }>()
 </script>
 
 <template>
-  <nav class="adm-nav" :class="{ collapsed }">
+  <nav class="adm-nav" :class="{ collapsed }" aria-label="后台导航">
     <template v-for="g in menu" :key="g.group">
       <div v-if="!collapsed" class="adm-group">{{ g.group }}</div>
       <div v-else class="adm-group-line"></div>
@@ -26,6 +26,7 @@ const emit = defineEmits<{ select: [id: string] }>()
         :key="m.id"
         class="mitem"
         :class="{ on: tab === m.id }"
+        :aria-current="tab === m.id ? 'true' : undefined"
         :title="m.label"
         :aria-label="m.label"
         @click="emit('select', m.id)"
@@ -68,11 +69,11 @@ const emit = defineEmits<{ select: [id: string] }>()
   width: 100%;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
+  min-height: var(--touch-target);
   padding: 8px 12px;
   border-radius: var(--r-s);
   color: var(--dim);
-  font-size: 14px;
+  font-size: var(--type-callout);
   font-weight: 600;
   transition:
     background 0.18s ease,
@@ -83,9 +84,9 @@ const emit = defineEmits<{ select: [id: string] }>()
   color: var(--text);
 }
 .mitem.on {
-  background: var(--primary);
-  color: var(--on-primary);
-  box-shadow: var(--sh-1);
+  background: var(--primary-soft);
+  color: var(--primary-deep);
+  font-weight: 700;
 }
 .adm-nav.collapsed .mitem {
   justify-content: center;
@@ -100,7 +101,7 @@ const emit = defineEmits<{ select: [id: string] }>()
   padding-inline: 6px;
   border-radius: 99px;
   background: var(--err);
-  color: #fff;
+  color: var(--on-status);
   font-size: 11.5px;
   font-weight: 800;
 }

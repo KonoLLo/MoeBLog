@@ -24,7 +24,7 @@ test('explicit responsive variant mapping is bounded, sanitized, and retains val
 })
 
 test('Venera Worker makes first initialized source usable before the next slow source finishes', async () => {
-  const worker = file('public/workers/venera-worker.js').replace(/^import .*$/m,'')
+  const worker = file('public/workers/venera-worker.js').replace(/^import .*$/gm,'')
   const gate = Promise.withResolvers()
   const messages = []
   const scope = { TextDecoder, TextEncoder, URL, AbortController, setTimeout, clearTimeout,
@@ -58,4 +58,12 @@ test('tavern assets only prefetch on navigation intent, not on unrelated page mo
   const transition=file('web/src/components/tavern/TavernPortalTransition.vue')
   assert.match(transition,/preloadAstralAssets\(true\)/)
   assert.match(transition,/800/)
+})
+
+test('source administration CSS is owned by the lazy admin route only', () => {
+  assert.doesNotMatch(file('web/src/styles/main.css'), /@import\s+["']\.\/source-admin\.css["']/)
+  assert.match(file('web/src/views/AdminView.vue'), /import\s+["']@\/styles\/source-admin\.css["']/)
+  assert.match(file('web/src/router/index.ts'), /component:\s*\(\)\s*=>\s*import\(["']@\/views\/AdminView\.vue["']\)/)
+  // Shared controls such as the public preference toggle must remain global.
+  assert.match(file('web/src/styles/main.css'), /@import\s+["']\.\/admin\.css["']/)
 })

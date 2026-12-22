@@ -49,7 +49,7 @@ function onKey(e: KeyboardEvent) {
             <button
               ref="okBtn"
               class="btn btn-sm"
-              :class="confirmState.danger ? 'bg-err text-white' : ''"
+              :class="confirmState.danger ? 'bg-err text-[var(--on-status)]' : ''"
               @click="answerConfirm(true)"
             >
               {{ confirmState.okText }}

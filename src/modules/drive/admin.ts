@@ -79,7 +79,7 @@ export function adminRoutes() {
         .run()
     }
 
-    // 换地址或换账号后旧 token 就废了，清掉缓存，别等它自己过期
+    // 兼容滚动升级中的旧版本：清理固定旧键。新版登录缓存随地址/账号/密码自动隔离。
     if (items.length) await invalidate(c.env, 'openlist-token')
 
     return c.json({ ok: true })

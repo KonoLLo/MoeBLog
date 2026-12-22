@@ -32,7 +32,7 @@ export async function resolveConfig(env: Bindings, db: D1Database): Promise<Open
   const { results } = await db
     .prepare("SELECT key, value FROM site_config WHERE key IN ('openlist_url','openlist_token','openlist_user','openlist_pass','openlist_public_root')")
     .all<{ key: string; value: string }>()
-  const m = new Map((results ?? []).map((r) => [r.key, (r.value ?? '').trim()]))
+  const m = new Map((results ?? []).map((r) => [r.key, r.key === 'openlist_public_root' ? (r.value ?? '') : (r.value ?? '').trim()]))
 
   const url = (m.get('openlist_url') || (env.OPENLIST_URL ?? '').trim()).replace(/\/+$/, '')
   if (!url) return { cfg: null, error: '还没有填 OpenList 地址' }
@@ -54,9 +54,14 @@ export async function resolveConfig(env: Bindings, db: D1Database): Promise<Open
 }
 
 async function loginToken(env: Bindings, url: string, user: string, pass: string): Promise<string> {
+  // resolveConfig 已统一移除服务地址尾斜杠。缓存必须绑定完整登录身份，
+  // 不能依赖 KV 删除即时生效；旧的固定键绝不读取。
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([url, user, pass])))
-  const key = 'openlist-token-v2:' + Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('')
-  try { const hit = await env.CACHE?.get(key); if (hit) return hit } catch { /* KV 限额时仍可登录 */ }
+  const key = 'openlist-token-v2:' + Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('')
+  try {
+    const hit = await env.CACHE?.get(key)
+    if (hit) return hit
+  } catch { /* KV 限额或瞬时故障不阻止本次登录 */ }
 
   const res = await fetch(url + '/api/auth/login', {
     method: 'POST',
@@ -65,41 +70,52 @@ async function loginToken(env: Bindings, url: string, user: string, pass: string
     signal: AbortSignal.timeout(12_000),
     redirect: 'manual',
   })
+  // 不把登录 POST 正文转发到重定向目标，也不自动重复请求。
+  if (res.status >= 300 && res.status < 400) {
+    void res.body?.cancel().catch(() => undefined)
+    throw new Error('OpenList 登录地址发生重定向，请检查服务地址')
+  }
   const data = (await res.json().catch(() => null)) as
     | { code?: number; message?: string; data?: { token?: string } }
     | null
   const token = data?.data?.token
-  if (!token) {
+  if (!res.ok || typeof token !== 'string' || !token) {
     throw new Error('OpenList 登录没通过：' + String(data?.message || 'HTTP ' + res.status).slice(0, 60))
   }
 
-  try { await env.CACHE?.put(key, token, { expirationTtl: 600 }) } catch { /* 缓存失败不影响已获 token */ }
+  try { await env.CACHE?.put(key, token, { expirationTtl: 600 }) } catch { /* 已取得的令牌仍可供本次请求使用 */ }
   return token
 }
 
-/** 路径必须以 / 开头，不允许 .. 穿越 */
+/** 路径安全校验只检查解码视图，不改写合法的文件名、空格或字面百分号。 */
 export function normalizePath(raw: string): string | null {
-  const p = raw.trim()
-  if (!p.startsWith('/')) return null
-  if (p.length > 400 || /[\\\x00-\x1f\x7f]/.test(p)) return null
-  const forbidden = (value: string) => /[\\\x00-\x1f\x7f]/.test(value) ||
-    value.split('/').some((seg) => seg === '..' || seg === '.')
-  if (forbidden(p)) return null
-  // 多次解码校验路径穿越，但保留合法文件名的原始字面值。
-  let decoded = p
+  if (!raw.startsWith('/') || raw.length > 400) return null
+  const forbidden = (p: string) =>
+    /[\\\x00-\x1f\x7f-\x9f]/.test(p) ||
+    /%c2%[89][0-9a-f]/i.test(p) ||
+    p.split('/').some(seg => seg === '.' || seg === '..')
+  if (forbidden(raw)) return null
+
+  // 有些后端还会解码路径。只在校验副本内处理 ASCII 百分号序列，
+  // 未配对的百分号、Unicode 文件名及原始字面值不被误解码。
+  let view = raw
   for (let i = 0; i < 5; i++) {
-    if (!/%[0-9a-f]{2}/i.test(decoded)) break
-    try { const next = decodeURIComponent(decoded); if (forbidden(next)) return null; if (next === decoded) break; decoded = next }
-    catch { return null }
+    const next = view.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
+    if (forbidden(next)) return null
+    if (next === view) break
+    view = next
   }
-  if (/%[0-9a-f]{2}/i.test(decoded)) return null
-  return p.replace(/\/{2,}/g, '/').replace(/\/$/, '') || '/'
+  // 过深的嵌套不继续解析，明确拒绝而不是传给上游。
+  if (/%[0-7][0-9a-f]/i.test(view)) return null
+  return raw.replace(/\/{2,}/g, '/')
 }
 
+// This optional configured public root does not change the default '/'.
 export function publicDrivePath(cfg: OpenListConfig, raw: string): string | null {
   const path = normalizePath(raw)
   if (!path) return null
-  return cfg.root === '/' ? path : cfg.root + (path === '/' ? '' : path)
+  const root = cfg.root.replace(/\/+$/, '') || '/'
+  return root === '/' ? path : root + (path === '/' ? '' : path)
 }
 
 async function call<T>(cfg: OpenListConfig, endpoint: string, body: unknown): Promise<T> {
@@ -115,7 +131,11 @@ async function call<T>(cfg: OpenListConfig, endpoint: string, body: unknown): Pr
     redirect: 'manual',
   })
 
-  if (!res.ok) throw new Error(`OpenList 返回 ${res.status}`)
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => undefined)
+    if (res.status >= 300 && res.status < 400) throw new Error('OpenList 接口发生重定向，请检查服务地址')
+    throw new Error(`OpenList 返回 ${res.status}`)
+  }
 
   const data = (await res.json()) as { code?: number; message?: string; data?: T }
   if (data.code !== 200) throw new Error(data.message || 'OpenList 报错')
@@ -161,16 +181,24 @@ interface RawGet {
   is_dir?: boolean
 }
 
+/** 浏览器直连下载只接受明确的 HTTP(S) 地址；保留合法签名查询。 */
+function downloadUrl(raw: unknown): string {
+  if (typeof raw !== 'string' || /[\\\x00-\x1f\x7f-\x9f]/.test(raw)) throw new Error('无效下载地址')
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)
+  if (!authority || authority[1].includes('@')) throw new Error('无效下载地址')
+  try {
+    const url = new URL(raw)
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error()
+    return url.href
+  } catch { throw new Error('无效下载地址') }
+}
+
 /** 实时换取下载直链。直链一般 1–2 小时过期，所以不缓存。 */
 export async function getLink(cfg: OpenListConfig, path: string): Promise<string> {
   const d = await call<RawGet>(cfg, '/api/fs/get', { path })
-  if (d.raw_url) {
-    const u = new URL(d.raw_url)
-    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('无效下载地址')
-    return u.toString()
-  }
+  if (d.raw_url !== undefined && d.raw_url !== null && d.raw_url !== '') return downloadUrl(d.raw_url)
 
   const encoded = path.split('/').map(encodeURIComponent).join('/')
   const sign = d.sign ? `?sign=${encodeURIComponent(d.sign)}` : ''
-  return `${cfg.url}/d${encoded}${sign}`
+  return downloadUrl(`${cfg.url}/d${encoded}${sign}`)
 }

@@ -27,6 +27,7 @@
 - **音乐**：站内 `<audio>` 播放器 + LRC 歌词，支持导入 MusicFree 音乐源插件（推荐、榜单、搜索、有声书与播放解析）及旧版 Meting 歌单配置。
 - **网盘 / 图床**：对接 OpenList 支持多目录 302 直链；图床后端可选 WebDAV、Telegram 或 R2，按相册分组展示。
 - **AI**：写作助手、内容生成、文章检索与评论审核，支持每日额度，默认 Gemini。
+- **源分级**：管理员在视频源、漫画源和小说源列表可手动切换普通源 / 特殊源。特殊源不参与前台搜索，没有访客启用开关，但仍可浏览、阅读和播放；视频始终聚合所有普通源，漫画和小说选中特殊源浏览时也只搜索普通源。既有源及新导入源默认普通，Worker 启动时自动补齐分级列，无需手动 ALTER；手动执行 migration 0014 后启动 Worker 即可，已自动升级的数据库重复执行也安全。
 - **服务器监控**：Bash 探针（`public/monitor/agent.sh`）采集 CPU、内存、磁盘、网络与负载，后台展示趋势。探针默认每 60 秒上报，可加 `--interval 120` 将上报频率减少一半；允许 60–120 秒，监控页按探针上报的实际间隔判断在线状态（旧探针维持 180 秒）。已安装的探针不会自动改变间隔，需以原 URL / token 重新运行安装命令。
 - **小游戏 / 模拟器**：`public/play/games.json` 驱动的小游戏列表；EmulatorJS 掌机模拟器（ROM 本地加载）。
 - **外观 / 后台**：主题色相、亮暗、头图、樱花特效与 Live2D 看板娘；文章、书源、站点、图床、AI、监控均可在后台管理。
@@ -114,44 +115,4 @@ Live2D 运行时在 `public/live2d/`，内置 Whale（小鲸鱼）模型。因 W
 本仓库采用 [PolyForm Noncommercial License 1.0.0](./LICENSE)，仅限非商业用途；完整条款见 [LICENSE](./LICENSE)，官方说明见 <https://polyformproject.org/licenses/noncommercial/1.0.0>。
 
 
-### 阅读与漫画代理的来源范围
-
-代理只为已启用书/漫画源签发凭据。默认根据源 URL、规则里的完整 HTTP(S) 地址及独立域名字符串识别 origin（协议、主机、端口）。动态拼接的图床/API、跨域跳转等需要显式配置；不会回退为任意站点的开放代理。来源未识别时，可在 Worker 环境变量 `SOURCE_PROXY_ORIGINS` 中按后台源 ID 补充 JSON，例如 `{"book:12":["https://images.example.org"],"comic:3":["https://api.example.org:8443"]}`。只加入实际所需 origin；凭据仅通过 HTTPS 发送。配置变更后刷新页面重获签名。仅无凭据 GET 可安全跟随显式列出的 HTTPS 新 origin，并清除 Referer 等头；含凭据或 POST 的源应直接请求最终允许地址。
-
-网盘后台可设置公开目录；旧配置继续使用 `/` 以保留访问方式，建议设置独立公开目录，并在 OpenList 为站点使用专用只读账号。
-
-
-### 细粒度源策略（升级前迁移）
-
-默认只允许匿名 GET 与普通请求头。使用真实账号、Token、Cookie、额外认证头、POST 搜索或登录的来源，必须先按其可信源规则设置 Worker 变量 `SOURCE_PROXY_POLICIES`，否则明确拒绝。原有凭据保留，不会删除。示例是占位，不能直接复制到现网：
-
-```json
-{
-  "book:12": [
-    {"origin":"https://fiction.example.org","pathPrefix":"/api/books","methods":["GET"],"credentials":true,"headers":["authorization"],"queryFields":["id","page"]},
-    {"origin":"https://fiction.example.org","path":"/api/search","methods":["POST"],"credentials":true,"headers":["authorization","content-type"],"bodyFields":["keyword","page"]}
-  ]
-}
-```
-
-`path` 精确匹配，`pathPrefix` 按完整路径段匹配，两者择一。含凭据仅 HTTPS。每个保存的自定义头、认证头、Cookie 头、查询字段及 JSON 顶层/表单字段必须声明；占位符只能在声明的字段值中，不能用于路径或嵌套对象。无凭据 POST 也需配置方法和路径。策略格式错误或无匹配路径时失败即关闭。配置前逐源核验搜索、目录、正文、图片、登录，避免扩大至修改账户/管理等 API；公共来源务必使用上游只读账号。对同一 API 内根据 action 值执行不同操作的接口，仍需上游只读权限或更精确的值限制。本期 Venera 的 CSP 和宿主能力收窄是防御层，不代表完整不透明源沙箱。
-
-
-带登录配置的源若还访问公开封面/CDN，可以为该 origin 和路径单独声明 `credentials:false` 的规则。只有显式批准的匿名规则才允许这条路径；不会转发保存的 Token、Cookie、密码、额外配置头，也不会触发 Token 续期。匿名规则不允许注入认证头。不要为了让封面显示而将存储凭据发送给第三方图床。
-
-
-### 专用公开图片 CDN（可选、逐源配置）
-
-仅在确认某个 HTTPS origin 专用于公开图片、不会执行账号或管理操作时，为对应已启用源额外加入 `imageOnly:true` 规则。例如：
-
-```json
-{"origin":"https://cdn.example.org","pathPrefix":"/images","methods":["GET"],"credentials":false,"imageOnly":true,"imageReferer":"https://reader.example.org/public/","queryFields":["type"]}
-```
-
-这只是单条占位规则，需加入实际源 ID 对应的 `SOURCE_PROXY_POLICIES` 数组，保留页面/API 的其他合法规则。必须配置精确 origin，优先用最窄的路径前缀；动态图片路径确无稳定前缀时，只有已核实专用图片域名才考虑 `pathPrefix:"/"`。不能为同一源、同一 origin 同时配置普通代理和图片规则，不能转发 Cookie、Token、额外头、POST 或跨 origin 跳转。`imageReferer` 可选，设置时必须是固定公网 HTTPS URL（无查询或片段），客户端只能提交这一 Referer；不设置则不允许 Referer。查询仅允许显式命名的公开图片变体字段，字段名不能涉及认证，值限 1–32 位字母、数字、下划线和连字符；未知字段或重复字段失败关闭。
-
-代理仅返回不超过 8 MiB、魔数与类型相符的 JPEG/PNG/GIF/WebP/AVIF/BMP，兼容未声明类型或 application/octet-stream 的正确图片。拒绝非栅格图片、SVG、HTML、JSON、错误页和伪图片；不读写共享边缘缓存。只检查图片魔数与 MIME，不替代完整图像解码，也不保证任意第三方 GET 无副作用。配置前逐源验证正常封面与正文，不猜测域名、不扩大到共享 API，不为通过验证而绕过上游限制。
-
-### 安全迁移隔离验收
-
-`npm ci` 后运行 `node --test tests/security-acceptance.integration.mjs`，测试以已锁定的 Miniflare/Workerd 启动打包 Worker，使用临时 D1/KV/R2 和14个合成源，全量拦截源站请求，不使用实际账户、生产数据库或收费资源。它验证代理政策、已配置认证源的匿名封面、登录、网盘、历史图床和已启用源认证。可选真实浏览器检查：安装本地 Chromium 后运行 `node --test tests/security-venera-browser.integration.mjs`（非默认测试，按本机是否拥有可运行的 Chromium 自动跳过；或设置 MOEBLOG_CHROMIUM 指定执行文件）。合成 fixture 通过不等于生产各源已迁移，必须逐个验证真实规则。
+> **安全策略草稿尚未完成迁移。** 见 [隔离验收与迁移门槛](docs/security-policy-draft-sync.md)。不要复制占位策略到现网。

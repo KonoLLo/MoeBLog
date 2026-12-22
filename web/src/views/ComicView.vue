@@ -43,6 +43,8 @@ import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
 
+import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
+
 const sourceIds = new Map<string,number>()
 interface SourceRow {
   preferences?:{settings?:Record<string,string|number|boolean>;search?:(string|null)[]}
@@ -51,6 +53,7 @@ interface SourceRow {
   script: string
   has_token?: number | boolean
   has_cookie?: number | boolean
+  is_special?: number
 }
 interface ProgressItem {
   title: string
@@ -82,6 +85,9 @@ const sources = ref<LoadedSource[]>([])
 let allSourcesReady: Promise<void> = Promise.resolve()
 /** 空字符串表示不限定书源，全部一起搜 */
 const srcKey = ref('')
+const levels = ref<SourceLevels>(new Map())
+const searchedScope = ref('')
+
 const q = ref('')
 
 const booting = ref(true)
@@ -199,8 +205,8 @@ const curComicSourceName = computed(() => {
 const sourceOptions = computed(() =>
   sources.value.length
     ? [
-        { value: '', label: '全部书源' },
-        ...sources.value.map((s) => ({ value: s.key, label: s.name || s.key })),
+        { value: '', label: '全部书源（搜索普通源）' },
+        ...sources.value.map((s) => ({ value: s.key, label: sourceLabel(s.name || s.key, levels.value.get(sourceIds.get(s.key) ?? 0)) })),
       ]
     : [],
 )
@@ -754,12 +760,12 @@ function clearResults() {
 }
 
 function loadSourceRows(signal?: AbortSignal, fresh = false) {
-  if (fresh) cacheDelete('comic:sources:v5')
+  if (fresh) cacheDelete('comic:sources:v6')
   return cached<SourceRow[]>(
-    'comic:sources:v5',
+    'comic:sources:v6',
     TTL.sources,
     async (runSignal) => {
-      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=5', {
+      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=6', {
         signal: runSignal, cache: fresh ? 'reload' : 'default',
       })
       return d.sources || []
@@ -784,6 +790,7 @@ async function boot(fresh = false) {
         err.value = '还没有添加漫画源。在后台「漫画源」里导入 Venera 的 .js 书源文件。'
         return
       }
+      levels.value = levelMap(rows)
       const ids = new Map(rows.map(row => [row.source_key, row.id]))
       const order = new Map(rows.map((row, index) => [row.id, index]))
       const prioritized = [...rows].sort((a,b) => Number(String(b.id)===cfg?.comic_default)-Number(String(a.id)===cfg?.comic_default))
@@ -843,6 +850,7 @@ const searchDefaults = new Map<string,(string|null)[]>()
 function submitSearch(){void search(1)}
 
 let searchSeq = 0
+let lastSearchScope = ''
 const otherSources = ref(false)
 const comicBlocked = ref(false)
 
@@ -865,13 +873,27 @@ async function search(page = 1, others = false) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  if (otherSources.value || !srcKey.value) await allSourcesReady
-  if (seq !== searchSeq || signal.aborted) return
-  const targets = otherSources.value ? sources.value.filter(s => s.key !== 'comicabc')
-    : srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
-
   type SearchOut = { comics?: Comic[]; maxPage?: number | null }
   try {
+    const latest = await loadSearchLevels('comic', signal)
+    if (seq !== searchSeq || signal.aborted) return
+    levels.value = latest
+    const selected = sourceIds.get(srcKey.value)
+    if (otherSources.value || selected == null || !latest.has(selected) ||
+        latest.get(selected)) await allSourcesReady
+    if (seq !== searchSeq || signal.aborted) return
+    const targets = chooseSearchSources(sources.value, s => sourceIds.get(s.key), latest, selected, {
+      exclude: otherSources.value ? sourceIds.get('comicabc') : undefined,
+    })
+    searchedScope.value = targets.length === 1 ? sourceName(targets[0].key) : '普通书源'
+    const signature = JSON.stringify(targets.map(s => sourceIds.get(s.key)))
+    if (page > 1 && signature !== lastSearchScope) { void search(1, otherSources.value); return }
+    lastSearchScope = signature
+    if (!targets.length) {
+      searchHasNext.value = false
+      err.value = '没有可参与搜索的普通书源。'
+      return
+    }
     const {items:list,more}=await searchPool(page,signal,async batchNo=>{
     const list: (Comic & { sourceKey: string })[] = []
     let anyMore = false
@@ -902,6 +924,8 @@ async function search(page = 1, others = false) {
     searchMaxPage.value = 0
     searchHasNext.value = more
     if (stage.value === 'results') err.value = list.length ? '' : comicBlocked.value ? '无限动漫要求浏览器验证，本站未取得搜索结果' : '这些书源都没搜到相关内容'
+  } catch (error) {
+    if (seq === searchSeq && !signal.aborted && !isAbortError(error)) err.value = '搜索失败，请重试：' + (error instanceof Error ? error.message : String(error))
   } finally {
     if (seq === searchSeq) searching.value = false
   }
@@ -1629,7 +1653,7 @@ onMounted(async () => {
       <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 部</span>
       <span v-if="q.trim()" class="chip on">{{ q.trim() }}</span>
       <span class="text-[12.5px] text-faint">
-        已选 {{ otherSources ? '其他漫画源' : srcKey ? sourceName(srcKey) : '全部书源' }}
+        搜索范围：{{ searchedScope || '普通书源' }}
       </span>
     </BrowseBar>
 
@@ -1637,6 +1661,7 @@ onMounted(async () => {
       <button v-if="sources.length>1" class="btn btn-soft btn-sm" @click="search(1,true)">用其他漫画源搜索</button>
       <a :href="'https://www.8comic.com/member/search.aspx?key='+encodeURIComponent(q.trim())+'&page=1'" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">原站搜索</a>
     </div>
+
     <BrowsePanel title="搜索结果">
       <template #pills>
         <button class="chip" :class="{ on: !resultSrcFilter }" @click="resultSrcFilter = ''">

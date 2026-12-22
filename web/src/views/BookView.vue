@@ -9,7 +9,7 @@ import { measure, firstValid, within, problem } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
-import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
+import { computed,defineAsyncComponent,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronsLeft, ChevronsRight, Compass, LayoutGrid, Loader2, Minus, Moon, Plus, Search, Settings2, Sun, Trash2, X } from 'lucide-vue-next'
 import { bounded, canPrepareNext, pageLeft, pageMetrics, visibleParagraph } from '@/lib/bookPaging'
 import { api } from '@/lib/api'
@@ -21,14 +21,16 @@ import {bookKind} from '@/lib/sourceSnapshot'
 import { shencouCover } from '@/lib/shencouCover'
 import Discovery from '@/components/Discovery.vue'
 import {choose} from '@/lib/discoveryRows'
-import {bookInfo as loadBookInfo,chapterContent,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
+import {bookInfo as loadBookInfo,chapterContent,chapterMediaResource,chapterImageResources,sourceMediaKind,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
   type BookInfo,
   type BookItem,
   type BookSource,
+  type BookMediaKind,
   type Chapter,
   type ExploreCategory,
 } from '@/lib/bookSource'
 import MediaCard from '@/components/MediaCard.vue'
+const ReaderImage=defineAsyncComponent(()=>import('@/components/ComicImage.vue'))
 import MediaRow from '@/components/MediaRow.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -44,11 +46,17 @@ import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
 import LazyImage from '@/components/LazyImage.vue'
 
+import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
+import { prepareLegadoAudioQueue, legadoAlbumIdentity, legadoChapterIdentity } from '@/music/legadoAudioQueue'
+import { readAlbumProgress } from '@/music/progress'
+import { enqueue } from '@/music/player'
+
 interface SourceRow {
   id: number
   name: string
   source_url?: string
   rule_json: string
+  is_special?: number
 }
 interface ProgressItem {
   sourceId?:number
@@ -68,6 +76,7 @@ const stage = ref<Stage>('home')
 
 // 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
 watch(stage, (s) => {
+  if (s !== 'detail') { legadoAudioScope.abort(); preparingAudio.value=false }
   immersive.value = s === 'reader'
   if (s !== 'reader') {
     readerScope.abort()
@@ -86,6 +95,7 @@ const categoryScope = new RequestScope()
 const searchScope = new RequestScope()
 const detailScope = new RequestScope()
 const readerScope = new RequestScope()
+const legadoAudioScope = new RequestScope()
 // 小说预取的是正文，按正文缓存期限移交，避免慢源超过一分钟就被取消重拉。
 const prefetchScope = new NextChapter<string>(TTL.content)
 
@@ -98,6 +108,7 @@ onBeforeUnmount(() => {
   searchScope.abort()
   detailScope.abort()
   readerScope.abort()
+  legadoAudioScope.abort()
   prefetchScope.abort()
   immersive.value = false
   document.body.style.removeProperty('--reader-bg')
@@ -109,6 +120,9 @@ onBeforeUnmount(() => {
 const sources = ref<BookSource[]>([])
 /** -1 表示不限定书源，全部一起搜 */
 const srcIndex = ref(-1)
+const levels = ref<SourceLevels>(new Map())
+const searchedScope = ref('')
+
 const q = ref('')
 
 const booting = ref(true)
@@ -132,14 +146,19 @@ const catHasNext = ref(false)
 const searchPage = ref(1)
 const searchHasNext = ref(false)
 
-const book = ref<{ url: string; name: string } | null>(null)
+const book = ref<{ url: string; name: string; mediaKind?: BookMediaKind } | null>(null)
 const info = ref<BookInfo | null>(null)
 const infoLoading = ref(false)
 const coverBroken = ref(false)
 const bookCover = computed(() => shencouCover(book.value?.url || '') || info.value?.cover)
 const chapters = ref<Chapter[]>([])
 const curChapter = ref<Chapter | null>(null)
+const preparingAudio = ref(false)
+const audioRecent = ref<Chapter | null>(null)
 const html = ref('')
+const imagePages=ref<string[]>([])
+const imageRecent=ref<Chapter|null>(null)
+const imagePositions=new Map<string,number>()
 const loadingChapter = ref(false)
 const showSet = ref(false)
 const showToc = ref(false)
@@ -295,10 +314,19 @@ function position(box: HTMLElement, paged: boolean) {
 
 function recordPosition() {
   const box = pageBox.value
-  if (!box || !activeKey.value || stage.value !== 'reader' || !html.value) return
-  const ratio = position(box, rprefs.pages)
+  if(!box||stage.value!=='reader')return
+  if(isImageReader.value&&imagePages.value.length&&curChapter.value){
+    const ratio=position(box,false)
+    readRatio.value=ratio;showTop.value=scrollY>innerHeight
+    const key=curChapter.value.url
+    if(!imagePositions.has(key)&&imagePositions.size>=64)imagePositions.delete(imagePositions.keys().next().value!)
+    imagePositions.set(key,ratio)
+    return
+  }
+  if (!activeKey.value || !html.value) return
+  const ratio = position(box, readerPaged.value)
   readRatio.value = ratio
-  if (rprefs.pages) {
+  if (readerPaged.value) {
     const { index, total } = pageMetrics(box)
     pageNumber.value = index + 1
     pageTotal.value = total
@@ -310,11 +338,12 @@ function recordPosition() {
 
 function updateReading() {
   recordPosition()
+  if(isImageReader.value)return
   const box = pageBox.value
   if (prepared || !box || !curChapter.value || !activeKey.value || stage.value !== 'reader') return
-  const screens = rprefs.pages ? pageTotal.value : document.documentElement.scrollHeight / Math.max(1, innerHeight)
+  const screens = readerPaged.value ? pageTotal.value : document.documentElement.scrollHeight / Math.max(1, innerHeight)
   const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } }
-  if (canPrepareNext(position(box, rprefs.pages), screens, document.hidden, !!connection?.saveData)) {
+  if (canPrepareNext(position(box, readerPaged.value), screens, document.hidden, !!connection?.saveData)) {
     prepared = true
     prefetchNext(curChapter.value)
   }
@@ -323,16 +352,16 @@ function updateReading() {
 function restorePosition(ratio: number) {
   const box = pageBox.value
   if (!box) return
-  const top = rprefs.pages ? 0 : bounded(ratio) * Math.max(0, document.documentElement.scrollHeight - innerHeight)
+  const top = readerPaged.value ? 0 : bounded(ratio) * Math.max(0, document.documentElement.scrollHeight - innerHeight)
   window.scrollTo({ top, behavior: 'instant' })
-  box.scrollTo({ left: rprefs.pages ? pageLeft(ratio, box) : 0, behavior: 'instant' })
+  box.scrollTo({ left: readerPaged.value ? pageLeft(ratio, box) : 0, behavior: 'instant' })
 }
 
 function queuePosition() {
   clearTimeout(scrollTimer)
   scrollTimer = window.setTimeout(() => {
     const box = pageBox.value
-    if (box && rprefs.pages) {
+    if (box && readerPaged.value) {
       const { index, width } = pageMetrics(box)
       if (Math.abs(index * width - box.scrollLeft) > 1)
         box.scrollTo({ left: index * width, behavior: 'instant' })
@@ -355,7 +384,7 @@ function bookTap(event: MouseEvent) {
   if (showSet.value || showToc.value || event.timeStamp < ignoreClickUntil) return
   const zone = tapZone(event)
   if (zone === null) return
-  if (rprefs.pages && zone) {
+  if (readerPaged.value && zone) {
     turnPage(zone)
     return
   }
@@ -378,7 +407,7 @@ function finishSwipe(event: TouchEvent) {
   const dx = t.clientX - start.x
   const dy = t.clientY - start.y
   if (Math.hypot(dx, dy) > 12) ignoreClickUntil = event.timeStamp + 400
-  if (!rprefs.pages || showSet.value || showToc.value ||
+  if (!readerPaged.value || showSet.value || showToc.value ||
       (window.visualViewport?.scale ?? 1) > 1 || window.getSelection()?.isCollapsed === false) return
   const step = swipeStep(dx, dy, event.timeStamp - start.at, innerWidth, false)
   if (step) {
@@ -405,7 +434,7 @@ function readerKey(event: KeyboardEvent) {
     }
     return
   }
-  if (showSet.value || showToc.value || !rprefs.pages || !html.value || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) return
+  if (showSet.value || showToc.value || !readerPaged.value || !html.value || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) return
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault()
     turnPage(event.key === 'ArrowLeft' ? -1 : 1)
@@ -421,7 +450,7 @@ watch(pageBox, (box, _, cleanup) => {
     if (width === box.clientWidth && height === box.clientHeight) return
     width = box.clientWidth
     height = box.clientHeight
-    if (pageBox.value !== box || !rprefs.pages || !activeKey.value || !width) return
+    if (pageBox.value !== box || !readerPaged.value || !activeKey.value || !width) return
     const ratio = (pageNumber.value - 1) / Math.max(1, pageTotal.value - 1)
     box.scrollTo({ left: pageLeft(ratio, box), behavior: 'instant' })
     updateReading()
@@ -449,6 +478,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', readerKey)
 })
 const rprefs = reactive({ ...DEFAULT_PREFS })
+const isImageReader=computed(()=>stage.value==='reader'&&chapterKind(curChapter.value??undefined)==='image')
+const readerPaged=computed(()=>rprefs.pages&&!isImageReader.value)
 
 watch(() => [rprefs.pages, rprefs.size, rprefs.serif, rprefs.lh, rprefs.spacing] as const, async (_, [wasPaged]) => {
   const box = pageBox.value
@@ -584,10 +615,10 @@ const curSource = computed(() => sources.value[srcIndex.value])
 const sourceOptions = computed(() =>
   sources.value.length
     ? [
-        { value: -1, label: '全部书源' },
+        { value: -1, label: '全部书源（搜索普通源）' },
         ...sources.value.map((s, i) => ({
           value: i,
-          label: s.bookSourceName || s.name || `书源 ${i + 1}`,
+          label: sourceLabel(s.bookSourceName || s.name || `书源 ${i + 1}`, levels.value.get(s.sourceId ?? 0)),
         })),
       ]
     : [],
@@ -599,10 +630,10 @@ let pickSeq = 0
 /** 小说书源列表走会话缓存，切页回来不再重复请求和解析 */
 function loadSourceList(signal?: AbortSignal) {
   return cached<BookSource[]>(
-    'book:sources',
+    'book:sources:v2',
     TTL.sources,
     async (runSignal) => {
-      const d = await api<{ sources: SourceRow[] }>('/api/read/sources', { signal: runSignal })
+      const d = await api<{ sources: SourceRow[] }>('/api/read/sources?v=2', { signal: runSignal })
       return (d.sources || []).map((s) => {
         let rule: Record<string, unknown> = {}
         try {
@@ -620,6 +651,7 @@ function loadSourceList(signal?: AbortSignal) {
           bookSourceName: (rule.bookSourceName as string) || s.name,
           bookSourceUrl: String(rule.bookSourceUrl || s.source_url || ''),
           sourceId: s.id,
+          isSpecial: s.is_special === 1,
         } as BookSource
       })
     },
@@ -873,6 +905,7 @@ async function boot() {
     const [list,cfg] = await Promise.all([loadSourceList(signal),loadSiteConfig().catch(()=>null)])
     if (signal.aborted) return
     sources.value = list
+    levels.value = levelMap(list.map(s => ({ id: s.sourceId!, is_special: s.isSpecial })))
     const index=list.length?Math.max(0,list.findIndex(s=>String(s.sourceId)===cfg?.book_default)):-1
     if(srcIndex.value!==index){skipPick=true;srcIndex.value=index}
     if (!list.length) {
@@ -900,6 +933,7 @@ function repeatSearch() {
 }
 
 let searchSeq = 0
+let lastSearchScope = ''
 
 const excludedSource = ref(-1)
 async function search(page = 1, exclude = -1) {
@@ -921,11 +955,23 @@ async function search(page = 1, exclude = -1) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const targets =
-    excludedSource.value !== -1 ? sources.value.filter((_,i)=>i!==excludedSource.value)
-      : srcIndex.value === -1 ? sources.value : [sources.value[srcIndex.value]].filter(Boolean)
-
   try {
+    const latest = await loadSearchLevels('read', signal)
+    if (seq !== searchSeq || signal.aborted) return
+    levels.value = latest
+    const selected = sources.value[srcIndex.value]?.sourceId
+    const targets = chooseSearchSources(sources.value, s => s.sourceId, latest, selected, {
+      exclude: sources.value[excludedSource.value]?.sourceId,
+    })
+    searchedScope.value = targets.length === 1 ? sourceName(sources.value.indexOf(targets[0])) : '普通书源'
+    const signature = JSON.stringify(targets.map(s => s.sourceId))
+    if (page > 1 && signature !== lastSearchScope) { void search(1, excludedSource.value); return }
+    lastSearchScope = signature
+    if (!targets.length) {
+      searchHasNext.value = false
+      err.value = '没有可参与搜索的普通书源。'
+      return
+    }
     const {items:list,more}=await searchPool(page,signal,async batchNo=>{
     const list: (BookItem & { srcIndex: number })[] = []
     await runSources(targets, signal, async src => {
@@ -964,6 +1010,8 @@ async function search(page = 1, exclude = -1) {
         ? '暂时无法搜索，请稍后重试或切换书源'
         : searchIssues.value.length ? '可用书源中没有匹配的书籍' : '这些书源都没搜到相关内容'
     }
+  } catch (error) {
+    if (seq === searchSeq && !signal.aborted && !isAbortError(error)) err.value = '搜索失败，请重试：' + (error instanceof Error ? error.message : String(error))
   } finally {
     if (seq === searchSeq) searching.value = false
   }
@@ -1276,7 +1324,12 @@ function retryToc() {
   if (book.value) void openBook(srcIndex.value, book.value.url, book.value.name, true)
 }
 
-async function openBook(idx: number, bookUrl: string, title: string, fresh = false) {
+async function openBook(idx: number, bookUrl: string, title: string, fresh = false, mediaKind?: BookMediaKind) {
+  legadoAudioScope.abort()
+  preparingAudio.value = false
+  audioRecent.value = null
+  if(book.value?.url!==bookUrl||srcIndex.value!==idx){imageRecent.value=null;imagePositions.clear()}
+  imagePages.value=[]
   tocPage.value = 1
   tocQuery.value = ''
   const seq = ++detailSeq
@@ -1290,7 +1343,7 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
   introOpen.value = false
   stage.value = 'detail'
   window.scrollTo({top:0, behavior:'instant'})
-  book.value = { url: bookUrl, name: title }
+  book.value = { url: bookUrl, name: title, ...(mediaKind ? {mediaKind} : {}) }
   info.value = null
   coverBroken.value = false
   chapters.value = []
@@ -1332,6 +1385,7 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
       info.value = bi
       if (bi.name && book.value) book.value = { ...book.value, name: bi.name }
     }
+    if (isAudioBook.value) await restoreLegadoResume(signal)
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== detailSeq) return
     err.value = e instanceof Error ? e.message : '目录加载失败'
@@ -1340,9 +1394,78 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
   }
 }
 
+// The type of the actual item/episode takes precedence over the source's default.
+// A mixed-source audiobook must never fall through to the HTML text reader.
+function chapterKind(chapter?: Chapter): BookMediaKind {
+  return chapter?.mediaKind || info.value?.mediaKind || book.value?.mediaKind ||
+    (curSource.value ? sourceMediaKind(curSource.value) : 'text')
+}
+const isAudioBook = computed(() => chapterKind() === 'audio' ||
+  (chapterKind()!=='image'&&chapters.value.some(ch => chapterKind(ch) === 'audio')))
+function audioAllowed(chapter: Chapter) {
+  return chapterKind(chapter) === 'audio' && !chapter.isVip && !chapter.isPay && !chapter.isVolume && !!chapter.url
+}
+const isImageBook=computed(()=>chapterKind()==='image'||(chapterKind()!=='audio'&&chapters.value.some(ch=>chapterKind(ch)==='image')))
+function imageAllowed(chapter:Chapter){
+  return chapterKind(chapter)==='image'&&!chapter.isVip&&!chapter.isPay&&!chapter.isVolume&&!!chapter.url
+}
+async function restoreLegadoResume(signal: AbortSignal) {
+  const src=curSource.value, b=book.value
+  if (!src?.sourceId || !b) return
+  try {
+    const {source,albumId}=await legadoAlbumIdentity(src.sourceId,b.url)
+    if (signal.aborted) return
+    const last=readAlbumProgress(albumId,undefined,source)
+    const eligible=chapters.value.filter(audioAllowed)
+    if (!last || last.index == null || !eligible[last.index]) return
+    const candidate=eligible[last.index]
+    if (await legadoChapterIdentity(albumId,candidate) === last.chapterId && !signal.aborted) {
+      audioRecent.value=candidate
+      const shown=shownChapters.value.indexOf(candidate)
+      if(shown>=0) tocPage.value=Math.floor(shown/tocPageSize)+1
+    }
+  } catch { /* playback resume is optional; the directory remains usable */ }
+}
+async function playLegadoChapter(chapter: Chapter, restart = false) {
+  if (!audioAllowed(chapter)) { toast('该章节不是已确认可播放的普通音频', 'err'); return }
+  const src = curSource.value, b = book.value
+  if (!src?.sourceId || !b) { toast('书源不可用', 'err'); return }
+  const signal = legadoAudioScope.next()
+  preparingAudio.value = true
+  const rows = chapters.value.filter(audioAllowed)
+  const selected = rows.indexOf(chapter)
+  if (selected < 0) { preparingAudio.value = false; return }
+  try {
+    const queue = await prepareLegadoAudioQueue({
+      sourceId: src.sourceId, albumUrl: b.url, title: b.name, artist: info.value?.author,
+      sourceName: src.bookSourceName || src.name || '阅读有声书源', cover: bookCover.value,
+      chapters: rows,
+    }, selected, async (ch, active) => {
+      // Recheck enabled state when a track starts, rather than retaining access
+      // forever after an administrator has disabled a source. Browsing a special
+      // source explicitly remains allowed; it still never participates in search.
+      const current = await loadSearchLevels('read', active)
+      if (!current.has(src.sourceId!)) throw Error('该书源已停用')
+      return chapterMediaResource(src, {...ch, mediaKind: 'audio'}, {signal: active})
+    }, signal)
+    if (signal.aborted) return
+    audioRecent.value = chapter
+    enqueue(queue.rows, queue.index, restart ? 0 : undefined)
+    if (rows.length > queue.rows.length) toast(`已加入本批 ${queue.rows.length} 集，可返回目录选择其他集`, 'info')
+  } catch (e) {
+    if (!signal.aborted && !isAbortError(e)) toast(e instanceof Error ? e.message : '加载音频失败', 'err')
+  } finally {
+    if (!signal.aborted) preparingAudio.value = false
+  }
+}
+
 let readSeq = 0
 
 async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) {
+  const kind = chapterKind(chapter)
+  if (kind === 'audio') { await playLegadoChapter(chapter); return }
+  if(kind==='image'&&!imageAllowed(chapter)){toast('该章节不是可直接阅读的普通图片','err');return}
+  if (kind !== 'text' && kind!=='image') { toast('此媒体类型暂未接入阅读页', 'err'); return }
   clearTimeout(scrollTimer)
   prepared = false
   recordPosition()
@@ -1355,12 +1478,30 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
   loadingChapter.value = true
   stage.value = 'reader'
   html.value = ''
+  imagePages.value=[]
   err.value = ''
   showSet.value = false
   showToc.value = false
   chromeVisible.value = true
   curChapter.value = chapter
   try {
+    if(kind==='image'){
+      prefetchScope.abort()
+      if(!src.sourceId)throw Error('书源不可用')
+      const current=await loadSearchLevels('read',signal)
+      if(!current.has(src.sourceId))throw Error('该书源已停用')
+      const pages=await chapterImageResources(src,chapter,{signal,fresh})
+      if(seq!==readSeq||signal.aborted)return
+      imagePages.value=pages.urls
+      imageRecent.value=chapter
+      const offset=fromEnd?1:resume?(imagePositions.get(chapter.url)??0):0
+      loadingChapter.value=false
+      await nextTick()
+      if(seq!==readSeq||signal.aborted)return
+      restorePosition(offset)
+      recordPosition()
+      return
+    }
     const keys = chapterUrls(chapter).map(posKey)
     const key = keys[0]
     const positionKey = keys.find(k => shelf.positions.value[k] != null)
@@ -1408,6 +1549,8 @@ function prefetchNext(chapter: Chapter) {
 
 /** 目录页的「继续阅读」：优先匹配章节地址，旧记录仅在标题唯一时恢复 */
 const recentChapter = computed(() => {
+  if (isAudioBook.value) return audioRecent.value
+  if(isImageBook.value)return imageRecent.value
   const b = book.value
   if (!b) return null
   const legacy=progressAll.value[b.url]
@@ -1417,11 +1560,15 @@ const recentChapter = computed(() => {
 })
 
 function readFirst() {
-  if (chapters.value.length) read(chapters.value[0])
+  const first = isAudioBook.value ? chapters.value.find(audioAllowed) : isImageBook.value ? chapters.value.find(imageAllowed) : chapters.value.find(ch => chapterKind(ch) === 'text' && !ch.isVolume)
+  if (first) {
+    if (chapterKind(first) === 'audio') void playLegadoChapter(first,true)
+    else void read(first)
+  } else toast('暂无可播放或阅读的普通章节', 'err')
 }
 
 function resumeBook() {
-  if (recentChapter.value) read(recentChapter.value,true)
+  if (recentChapter.value && (!isAudioBook.value || audioAllowed(recentChapter.value))) read(recentChapter.value,true)
   else readFirst()
 }
 
@@ -1484,6 +1631,7 @@ function backHome() {
   info.value = null
   chapters.value = []
   html.value = ''
+  imagePages.value=[];imageRecent.value=null;imagePositions.clear()
   err.value = ''
 }
 
@@ -1510,6 +1658,7 @@ function backFromBook() {
   info.value = null
   chapters.value = []
   html.value = ''
+  imagePages.value=[];imageRecent.value=null;imagePositions.clear()
   err.value = ''
 }
 
@@ -1531,6 +1680,7 @@ function backToDetail() {
   prefetchScope.abort()
   readingSeqReset()
   stage.value = 'detail'
+  imagePages.value=[]
   void nextTick(() => {
     const row = tocStart.value?.querySelectorAll('.toc-list button')[index % tocPageSize]
     if (stage.value === 'detail' && row) row.scrollIntoView({block: 'center', behavior:'instant'})
@@ -1553,13 +1703,13 @@ function syncScrollState() {
 }
 
 function onScroll() {
-  if (stage.value !== 'reader' || rprefs.pages) return
+  if (stage.value !== 'reader' || readerPaged.value) return
   queuePosition()
   syncScrollState()
 }
 
 const progressPct = computed(() => {
-  if (rprefs.pages) return pageTotal.value > 0 ? Math.min(100, (pageNumber.value / pageTotal.value) * 100) : 0
+  if (readerPaged.value) return pageTotal.value > 0 ? Math.min(100, (pageNumber.value / pageTotal.value) * 100) : 0
   return Math.min(100, Math.max(0, readRatio.value * 100))
 })
 
@@ -1585,16 +1735,17 @@ onMounted(() => {
       <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 本</span>
       <span v-if="q.trim()" class="chip on hidden sm:inline-flex">{{ q.trim() }}</span>
       <span class="text-[12.5px] text-faint">
-        已选 {{ excludedSource !== -1 ? '其他书源' : srcIndex === -1 ? '全部书源' : sourceName(srcIndex) }}
+        搜索范围：{{ searchedScope || '普通书源' }}
       </span>
     </BrowseBar>
 
     <SearchBar v-model="resultQuery" class="result-search" placeholder="搜索小说…" @submit="repeatSearch" />
+
     <BrowsePanel title="搜索结果">
       <p v-if="searchIssues.length" role="status" class="text-[13px] text-dim">
         {{ searchIssues.join('、') }}
       </p>
-      <div v-if="!searching && searchIssues.length && excludedSource===-1 && bookKind(curSource?.bookSourceUrl)" class="flex gap-2 flex-wrap">
+      <div v-if="!searching && searchIssues.length && excludedSource===-1 && levels.get(curSource?.sourceId ?? 0) === false && bookKind(curSource?.bookSourceUrl)" class="flex gap-2 flex-wrap">
         <button v-if="sources.length>1" class="btn btn-soft btn-sm" @click="search(1,srcIndex)">用其他书源搜索</button>
         <a v-if="bookKind(curSource?.bookSourceUrl)==='ixdzs8'" :href="'https://ixdzs8.com/bsearch?q='+encodeURIComponent(q.trim())+'&page=1'" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm">原站搜索</a>
       </div>
@@ -1631,7 +1782,7 @@ onMounted(() => {
           :cover="b.cover"
           :sub="b.author"
           :tag="sourceName(b.srcIndex)"
-          @click="openBook(b.srcIndex, b.url, b.name)"
+          @click="openBook(b.srcIndex, b.url, b.name, false, b.mediaKind)"
         />
       </MediaGrid>
 
@@ -1682,7 +1833,7 @@ onMounted(() => {
           :cover="b.cover"
           :sub="b.author"
           :tag="sourceName(b.srcIndex)"
-          @click="openBook(b.srcIndex, b.url, b.name)"
+          @click="openBook(b.srcIndex, b.url, b.name, false, b.mediaKind)"
         />
       </MediaGrid>
 
@@ -1727,7 +1878,7 @@ onMounted(() => {
           :cover="b.cover"
           :sub="b.author"
           :tag="sourceName(b.srcIndex)"
-          @click="openBook(b.srcIndex, b.url, b.name)"
+          @click="openBook(b.srcIndex, b.url, b.name, false, b.mediaKind)"
         />
       </MediaGrid>
 
@@ -1763,7 +1914,7 @@ onMounted(() => {
           <h1 class="text-[20px] font-extrabold">{{ info?.name || book?.name }}</h1>
           <p class="mt-1 text-[13px] text-faint">
             <span v-if="info?.author" class="block">{{ info.author }}</span>
-            {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} 章
+            {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} {{isAudioBook ? '集' : '章'}}
           </p>
           <div v-if="kindTags.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="t in kindTags" :key="t" class="chip">{{ t }}</span>
@@ -1779,9 +1930,9 @@ onMounted(() => {
         <button class="chip" v-for="b in otherBooks" :key="b.srcIndex+'-'+b.url" @click="changeBook(b)">换至 {{sourceName(b.srcIndex)}}</button>
       </div>
       <div v-if="chapters.length" class="book-actions mt-4 flex gap-2">
-        <button v-if="recentChapter" class="btn" @click="resumeBook">继续阅读</button>
-        <button class="btn" :class="{ 'btn-soft': recentChapter }" @click="readFirst">
-          {{ recentChapter ? '从头阅读' : '开始阅读' }}
+        <button v-if="recentChapter" class="btn" :disabled="preparingAudio" @click="resumeBook">{{ isAudioBook ? '继续听书' : '继续阅读' }}</button>
+        <button class="btn" :class="{ 'btn-soft': recentChapter }" :disabled="preparingAudio" @click="readFirst">
+          {{ preparingAudio ? '准备中…' : isAudioBook ? (recentChapter ? '从头听书' : '开始听书') : (recentChapter ? '从头阅读' : '开始阅读') }}
         </button>
       </div>
       <div v-if="info?.intro" class="mt-4 text-[13px] leading-relaxed text-dim">
@@ -1832,9 +1983,10 @@ onMounted(() => {
           :class="{ 'bg-primary-soft text-primary-deep': recentChapter?.url === c.url }"
           class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
           :title="c.name"
+          :disabled="preparingAudio || (chapterKind(c)==='audio' && !audioAllowed(c)) || (chapterKind(c)==='image' && !imageAllowed(c)) || c.isVolume"
           @click="read(c)"
         >
-          {{ c.name }}
+          {{ chapterKind(c) === 'audio' && audioAllowed(c) ? '▶ ' : '' }}{{ c.name }}
         </button>
       </div>
       <PageNav v-if="tocPages > 1" :page="tocPage" :pages="0" :has-next="tocPage < tocPages" @change="goToTocPage" />
@@ -1852,14 +2004,14 @@ onMounted(() => {
           {{ book?.name }}<template v-if="curChapter?.name"><span class="sep">·</span>{{ curChapter.name }}</template>
         </div>
         <div class="rd-top-right">
-          <button v-if="!rprefs.pages && showTop" class="rd-top-textbtn" @click="scrollTop">回到顶部</button>
-          <span v-else-if="rprefs.pages && html" class="rd-page" aria-live="polite">
+          <button v-if="!readerPaged && showTop" class="rd-top-textbtn" @click="scrollTop">回到顶部</button>
+          <span v-else-if="readerPaged && html" class="rd-page" aria-live="polite">
             <b>{{ pageNumber }}</b><span class="total">/{{ pageTotal }}</span>
           </span>
           <button class="rd-top-btn" :aria-label="isNight ? '切换为白天' : '切换为夜间'" :aria-pressed="isNight" @click="toggleNight">
             <component :is="isNight ? Sun : Moon" />
           </button>
-          <button class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
+          <button v-if="!isImageReader" class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
         </div>
       </div>
     </header>
@@ -1870,7 +2022,7 @@ onMounted(() => {
     <div v-else-if="err" class="b-content b-state" role="alert">
       <p class="b-state-text">{{ err }}</p>
       <div class="b-state-actions">
-        <a v-if="curChapter && /^https?:\/\//i.test(curChapter.url)" :href="curChapter.url" target="_blank" rel="noopener noreferrer" class="b-state-btn">原站阅读</a>
+        <a v-if="!isImageReader && curChapter && /^https?:\/\//i.test(curChapter.url)" :href="curChapter.url" target="_blank" rel="noopener noreferrer" class="b-state-btn">原站阅读</a>
         <button v-if="err.includes('爱下电子书') && book?.name && sources.length > 1" class="b-state-btn" @click="findOtherEdition">搜索同名书</button>
         <button v-if="curChapter" class="b-state-btn" @click="read(curChapter, true, true)">重试本章</button>
       </div>
@@ -1879,8 +2031,12 @@ onMounted(() => {
     <!-- 正文来自源站，已经过白名单过滤。整页底色已跟着 data-bg 走，这里不再套卡片 -->
     <div v-else class="b-content" @click="bookTap"
       @touchstart.passive="beginSwipe" @touchend="finishSwipe" @touchcancel.passive="touch = null">
-      <div
-        ref="pageBox" class="prose" :class="{paged:rprefs.pages}" @scroll="queuePosition"
+      <div v-if="isImageReader" ref="pageBox" class="mx-auto w-full" @scroll="queuePosition">
+        <ReaderImage v-for="(url,index) in imagePages" :key="index+'-'+url" :src="url" public-only
+          :alt="'第 '+(index+1)+' 页'" :max-width="900" />
+      </div>
+      <div v-else
+        ref="pageBox" class="prose" :class="{paged:readerPaged}" @scroll="queuePosition"
         :style="{ '--gap':rprefs.spacing+'em', fontFamily:rprefs.serif?'serif':undefined,fontSize: rprefs.size + 'px', lineHeight: String(rprefs.lh) }"
         v-html="html"
       ></div>

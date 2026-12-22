@@ -5,7 +5,9 @@ import { invalidate } from '../../lib/cache'
 import { fetchWithTimeout, parsePublicHttpUrl } from '../../lib/net'
 import { searchSite, type SiteRow } from './sites'
 
-const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, last_checked_at, last_latency_ms'
+import { setSourceSpecial } from '../../lib/sourceLevel'
+
+const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, last_checked_at, last_latency_ms, is_special'
 
 async function fetchSubscription(initial: URL): Promise<Response> {
   let current = initial
@@ -67,7 +69,7 @@ export function adminRoutes() {
   admin.use('/sites*', async (c, next) => {
     await next()
     if (c.req.method !== 'GET' && c.res.status < 400) {
-      await Promise.all([invalidate(c.env, 'video-sites'), invalidate(c.env, 'video-home')])
+      await Promise.all([invalidate(c.env, 'video-sites-v2'), invalidate(c.env, 'video-home')])
     }
   })
 
@@ -203,6 +205,14 @@ export function adminRoutes() {
     }
 
     return c.json({ ok: true, added, skipped, total: list.length })
+  })
+
+  admin.put('/sites/:id/special', async c => {
+    const body = await c.req.json<{ special?: unknown }>().catch(() => null)
+    const result = await setSourceSpecial(c.env.DB, 'video_sites', Number(c.req.param('id')), body?.special)
+    if (result === 'invalid') return c.json({ error: '源 ID 或特殊标识无效' }, 400)
+    if (result === 'missing') return c.json({ error: '采集站不存在' }, 404)
+    return c.json({ ok: true })
   })
 
   admin.put('/sites/:id', async (c) => {

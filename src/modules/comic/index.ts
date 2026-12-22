@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
+import { publicSourceLevels, setSourceSpecial } from '../../lib/sourceLevel'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import { patchComicSourceScript } from './sourcePatch'
@@ -32,9 +33,9 @@ comic.get('/sources', async (c) => {
   // 脚本正文很大（整批上百 KB），每进一次漫画页就重读 D1 并重新序列化不划算，
   // 所以整份结果进 KV；后台任何写操作都会清掉这个键，不会读到旧源。
   // 键名带版本，避免升级后读到旧缓存里曾经含有的账号密码。
-  const sources = await cached(c.env, 'comic-sources-v3', 3600, async () => {
+  const sources = await cached(c.env, 'comic-sources-v4', 3600, async () => {
     const { results } = await c.env.DB.prepare(
-      `SELECT id, name, source_key, script, image_mode,
+      `SELECT id, name, source_key, script, image_mode, is_special,
         (SELECT value FROM site_config WHERE key = 'comic_options:' || comic_sources.id) AS options_json,
         CASE WHEN token IS NOT NULL AND TRIM(token) <> '' THEN 1 ELSE 0 END AS has_token,
         CASE WHEN cookie IS NOT NULL AND TRIM(cookie) <> '' THEN 1 ELSE 0 END AS has_cookie
@@ -60,6 +61,12 @@ comic.get('/sources', async (c) => {
  * 申请转发密钥。书源要抓的地址可能几百个，
  * 所以一次签名覆盖「主地址 + Referer」，具体地址在转发时带查询参数。
  */
+/** 搜索前读取轻量分类，避免浏览器/脚本长缓存影响最新管理员分级。 */
+comic.get('/source-levels', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  return c.json({ sources: await publicSourceLevels(c.env.DB, 'comic_sources') })
+})
+
 comic.post('/sign', async (c) => {
   let body: { base?: unknown; referer?: unknown; sourceKey?: unknown; sourceId?: unknown }
   try {
@@ -107,12 +114,12 @@ admin.use('*', requireAdmin())
  */
 admin.use('*', async (c, next) => {
   await next()
-  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources-v3')
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources-v4')
 })
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT id, name, source_key, enabled, image_mode, length(script) AS script_size,
+    `SELECT id, name, source_key, enabled, image_mode, is_special, length(script) AS script_size,
       ${CONFIG_SUMMARY_COLUMNS}, last_checked_at, last_latency_ms
      FROM comic_sources ORDER BY COALESCE(sort_order, id), id`,
   ).all()
@@ -282,7 +289,7 @@ admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
   const row = await c.env.DB.prepare(
-    `SELECT id, name, source_key, script, enabled, image_mode,
+    `SELECT id, name, source_key, script, enabled, image_mode, is_special,
      (SELECT value FROM site_config WHERE key = 'comic_options:' || comic_sources.id) AS options_json, ${CONFIG_SUMMARY_COLUMNS}
      FROM comic_sources WHERE id = ?`,
   )
@@ -417,6 +424,14 @@ admin.post('/sources/import', async (c) => {
   }
 
   return c.json({ ok: true, added, skipped, total: list.length })
+})
+
+admin.put('/sources/:id/special', async c => {
+  const body = await c.req.json<{ special?: unknown }>().catch(() => null)
+  const result = await setSourceSpecial(c.env.DB, 'comic_sources', Number(c.req.param('id')), body?.special)
+  if (result === 'invalid') return c.json({ error: '源 ID 或特殊标识无效' }, 400)
+  if (result === 'missing') return c.json({ error: '书源不存在' }, 404)
+  return c.json({ ok: true })
 })
 
 admin.put('/sources/:id', async (c) => {

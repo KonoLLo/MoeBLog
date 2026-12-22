@@ -33,7 +33,7 @@ test('真实 Chromium：Venera module Worker、CSP、独立计算线程、渐进
   const server=createServer((req,res)=>{
     const u=new URL(req.url,'http://127.0.0.1')
     if(u.pathname==='/'){res.setHeader('Content-Type','text/html');return res.end(fixture)}
-    if(['/workers/venera-worker.js','/workers/venera-compute.js','/vendor/linkedom-worker.js'].includes(u.pathname)){
+    if(['/workers/venera-worker.js','/workers/venera-compute.js','/vendor/linkedom-worker.js','/vendor/venera-digest-4.2.0.js'].includes(u.pathname)){
       res.setHeader('Content-Type','text/javascript')
       const policy=headerFor(u.pathname)
       if(policy)res.setHeader('Content-Security-Policy',policy)
@@ -50,7 +50,7 @@ test('真实 Chromium：Venera module Worker、CSP、独立计算线程、渐进
   t.after(()=>server.close())
   const profile=mkdtempSync(join(tmpdir(),'moeblog-browser-fixture-'))
   t.after(()=>rmSync(profile,{recursive:true,force:true}))
-  const args=['--headless','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--disable-sync','--disable-component-update','--no-first-run','--no-default-browser-check','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank']
+  const args=['--headless=new','--disable-dev-shm-usage','--disable-background-networking','--disable-sync','--disable-component-update','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1','--no-first-run','--no-default-browser-check','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank']
   const child=spawn(chrome,args,{stdio:['ignore','ignore','pipe']})
   t.after(()=>child.kill())
   const endpoint=await new Promise((resolve,reject)=>{

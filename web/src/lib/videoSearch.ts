@@ -2,6 +2,17 @@ import { groupResults, searchAlternative, searchKey, type RawVideoItem, type Gro
 export type { GroupedVideo } from './videoResults'
 import { api } from '@/lib/api'
 import { isAbortError } from '@/lib/abort'
+import { loadSearchLevels } from './sourceSearch'
+
+/**
+ * 视频搜索始终聚合服务器当前启用的源，与浏览选中的站点和旧的默认源设置无关。
+ * 特殊源永不参与搜索；不依赖可能已经过期的浏览站点列表。
+ */
+export async function loadVideoSearchScope(signal?: AbortSignal) {
+  const levels = await loadSearchLevels('video', signal)
+  const ids = [...levels].filter(([, special]) => !special).map(([id]) => id)
+  return { levels, ids }
+}
 
 /**
  * 免费档「同时 6 条外部连接」的上限是按单次 Worker 请求算的，

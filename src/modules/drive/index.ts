@@ -16,11 +16,13 @@ function reason(e: unknown, fallback: string): string {
 
 /** 列目录：只读元数据，文件内容不经过本站 */
 drive.get('/list', async (c) => {
-  const { cfg, error } = await resolveConfig(c.env, c.env.DB)
-  if (!cfg) return c.json({ error: error || '还没有配置 OpenList' }, 503)
-
+  // 列表中的 sign / thumb 可能随上游授权而过期，不写入浏览器或共享缓存。
+  c.header('Cache-Control', 'private, no-store')
   const path = normalizePath(c.req.query('path') ?? '/')
   if (!path) return c.json({ error: '路径不合法' }, 400)
+
+  const { cfg, error } = await resolveConfig(c.env, c.env.DB)
+  if (!cfg) return c.json({ error: error || '还没有配置 OpenList' }, 503)
 
   try {
     const r = await listDir(cfg, publicDrivePath(cfg, path)!, Math.max(1, Math.min(100000, Math.trunc(Number(c.req.query("page"))) || 1)))
@@ -32,15 +34,16 @@ drive.get('/list', async (c) => {
 
 /** 取下载直链：302 跳转，文件字节走浏览器到网盘直连 */
 drive.get('/link', async (c) => {
-  const { cfg, error } = await resolveConfig(c.env, c.env.DB)
-  if (!cfg) return c.json({ error: error || '还没有配置 OpenList' }, 503)
-
+  c.header('Cache-Control', 'private, no-store')
+  c.header('Referrer-Policy', 'no-referrer')
   const path = normalizePath(c.req.query('path') ?? '')
   if (!path || path === '/') return c.json({ error: '路径不合法' }, 400)
 
+  const { cfg, error } = await resolveConfig(c.env, c.env.DB)
+  if (!cfg) return c.json({ error: error || '还没有配置 OpenList' }, 503)
+
   try {
     const url = await getLink(cfg, publicDrivePath(cfg, path)!)
-    c.header('Cache-Control', 'private, no-store')
     return c.redirect(url, 302)
   } catch (e) {
     return c.json({ error: reason(e, '取直链失败') }, 502)

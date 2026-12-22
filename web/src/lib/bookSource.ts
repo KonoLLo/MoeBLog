@@ -1,7 +1,9 @@
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, type Chapter } from './chapterChoice'
-import { jsonPath, xpath, combine } from './legadoRules'
+import { jsonPath, xpath, combine, isXPathRule } from './legadoRules'
+import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
+export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
 
 import {
@@ -9,6 +11,8 @@ import {
   type SandboxNetRequest,
   type SandboxNetResponse,
   type SandboxState,
+  type SandboxBookState,
+  type SandboxChapterState,
 } from './bookSourceSandbox'
 import { abortError, isAbortError, raceAbort, runShared, throwIfAborted, type SharedEntry } from './abort'
 import { cached, cacheDelete, cacheGet, hashText, TTL } from './sessionCache'
@@ -17,11 +21,16 @@ export interface BookFetchOptions {
   signal?: AbortSignal
   /** 绕过会话缓存与代理边缘缓存重新向源站取一次 */
   fresh?: boolean
+  /** Internal reader context; not a network destination. */
+  bookUrl?: string
+  chapter?: Pick<Chapter, 'name' | 'index'>
 }
 
 export interface BookSource {
   /** 服务端书源 ID，用于申请带源身份的转发密钥（代理据此注入配置） */
   sourceId?: number
+  isSpecial?: boolean
+  bookSourceType?: number
   bookSourceUrl: string
   bookSourceName?: string
   name?: string
@@ -72,7 +81,7 @@ export interface BookSource {
     wordCount?: string
     tocUrl?: string
   }
-  ruleToc?: { catalogUrl?:string; catalogPost?:string; chapterList?: string; chapterName?: string; chapterUrl?: string; reverse?: boolean; nextTocUrl?: string }
+  ruleToc?: { catalogUrl?:string; catalogPost?:string; chapterList?: string; chapterName?: string; chapterUrl?: string; reverse?: boolean; nextTocUrl?: string; isVip?: string; isPay?: string; isVolume?: string }
   ruleContent?: { content?: string; replaceRegex?: string; nextContentUrl?: string; title?: string }
 }
 
@@ -81,6 +90,7 @@ export interface BookItem {
   author: string
   url: string
   cover: string
+  mediaKind?: BookMediaKind
 }
 
 export interface BookInfo {
@@ -93,6 +103,7 @@ export interface BookInfo {
   updateTime: string
   wordCount: string
   tocUrl: string
+  mediaKind?: BookMediaKind
 }
 
 export type { Chapter } from './chapterChoice'
@@ -102,8 +113,13 @@ export type { Chapter } from './chapterChoice'
 const keyCache = new Map<string, { key: string; exp: number }>()
 const keyPending = new Map<string, SharedEntry>()
 
+function validSignReferer(url: string, referer: string) {
+  const target = new URL(url)
+  try { const r = new URL(referer); if (/^https?:$/.test(r.protocol) && !r.username && !r.password) return r.href } catch {}
+  return target.origin + '/'
+}
 function signedKeyCacheKey(url: string, referer: string, sourceId?: number, sourceKey?: string) {
-  return JSON.stringify([sourceId ?? '', sourceKey ?? '', new URL(url).origin, referer || ''])
+  return JSON.stringify([sourceId ?? '', sourceKey ?? '', new URL(url).origin, validSignReferer(url, referer)])
 }
 
 async function fetchKey(
@@ -113,6 +129,7 @@ async function fetchKey(
   sourceKey?: string,
   signal?: AbortSignal,
 ): Promise<string> {
+  const validReferer = validSignReferer(url, referer)
   const cacheKey = signedKeyCacheKey(url, referer, sourceId, sourceKey)
   const cachedKey = keyCache.get(cacheKey)
   if (cachedKey && cachedKey.exp > Date.now()) return cachedKey.key
@@ -121,7 +138,7 @@ async function fetchKey(
     keyPending,
     cacheKey,
     async (sharedSignal) => {
-      const body: Record<string, unknown> = { base: url, referer: referer || '' }
+      const body: Record<string, unknown> = { base: url, referer: validReferer }
       if (sourceId != null) body.sourceId = sourceId
       if (sourceKey) body.sourceKey = sourceKey
       const r = await fetch('/api/read/sign', {
@@ -132,7 +149,7 @@ async function fetchKey(
       })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
-      if (keyCache.size >= 256) keyCache.delete(keyCache.keys().next().value!)
+      if(keyCache.size>=128){const first=keyCache.keys().next().value;if(first!==undefined)keyCache.delete(first)}
       keyCache.set(cacheKey, { key: d.key, exp: Date.now() + (d.ttl - 60) * 1000 })
       return String(d.key)
     },
@@ -229,21 +246,23 @@ async function resolveHeaders(src: BookSource, signal?: AbortSignal): Promise<Re
  */
 function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
   const blank: ReqOptions = { method: 'GET', headers: {} }
-  const i = tpl.indexOf(',')
-  if (i < 0) return { url: tpl, opts: blank }
-  const rest = tpl.slice(i + 1).trim()
-  if (!rest.startsWith('{')) return { url: tpl, opts: blank }
-
-  let o: any = null
-  try {
-    o = JSON.parse(rest)
-  } catch {
-    try {
-      o = JSON.parse(rest.replace(/'/g, '"'))
-    } catch {
-      return { url: tpl, opts: blank }
+  if(tpl.startsWith('data:'))return {url:tpl,opts:blank}
+  // URL query values and paths may contain commas. Only a trailing,
+  // parseable object is an option suffix; typed data carriers stay intact.
+  let i=-1,o:any=null,attempts=0
+  for(const match of tpl.matchAll(/,\s*\{/g)){
+    if(++attempts>16)break
+    const candidate=match.index!
+    const rest=tpl.slice(candidate+1).trim()
+    if(rest.length>16384)continue
+    try{o=JSON.parse(rest)}catch{
+      try{o=JSON.parse(rest.replace(/'/g,'"'))}catch{continue}
     }
+    if(o&&typeof o==='object'&&!Array.isArray(o)){i=candidate;break}
   }
+  if(i<0)return {url:tpl,opts:blank}
+  const method=String(o.method??'GET').toUpperCase()
+  if(method!=='GET'&&method!=='POST')throw Error('书源请求方法暂不支持，仅允许 GET 和 POST')
 
   const headerSource = typeof o?.headers === 'string' ? parseHeaderJson(o.headers) : o?.headers ?? {}
   const headers: Record<string, string> = {}
@@ -251,7 +270,7 @@ function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } {
   return {
     url: tpl.slice(0, i),
     opts: {
-      method: String(o?.method ?? 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
+      method,
       body: o?.body != null ? String(o.body) : undefined,
       headers,
     },
@@ -268,8 +287,13 @@ async function requestRaw(
   sourceKey?: string,
   signal?: AbortSignal,
   fresh = false,
-): Promise<{ status: number; text: string; polluted: boolean }> {
+): Promise<{ status: number; text: string; polluted: boolean; responseHeaders?: Record<string,string> }> {
   throwIfAborted(signal)
+  if(rawUrl.startsWith('data:')){
+    const text=decodeLegadoDataAddress(rawUrl)
+    if(text===null||opts.method!=='GET'||opts.body!==undefined)throw Error('不支持或超限的书源内部数据地址')
+    return {status:200,text,polluted:false}
+  }
   /** JS 规则拼出来的地址经常是相对的（阅友小说的书本地址就是 /b/xxx），在这里统一补齐，省得每个调用点各补一遍 */
   const url = abs(rawUrl, referer || '')
   if (!/^https?:\/\//i.test(url)) throw new Error('书源没解析出可用地址，这条规则暂不支持')
@@ -302,7 +326,7 @@ async function requestRaw(
       r = await fetch(`/proxy/fetch?k=${encodeURIComponent(renewed)}&u=${encodeURIComponent(url)}`, init)
     }
     const text = await decodeBody(r)
-    return { status: r.status, text, polluted: r.headers.get('x-moe-polluted') === '1' }
+    return { status: r.status, text, polluted: r.headers.get('x-moe-polluted') === '1',responseHeaders:{'content-type':r.headers.get('content-type')??'','retry-after':r.headers.get('retry-after')??''} }
   }
 
   if (dedupeKey) {
@@ -350,6 +374,7 @@ function errorFromBody(status: number, text: string): Error {
 
 interface SourceRuntime {
   state: SandboxState
+  books: Map<string,SandboxBookState>
 }
 
 const runtimes = new WeakMap<BookSource, SourceRuntime>()
@@ -357,7 +382,7 @@ const runtimes = new WeakMap<BookSource, SourceRuntime>()
 function runtimeOf(src: BookSource): SourceRuntime {
   let rt = runtimes.get(src)
   if (!rt) {
-    rt = { state: { variable: '', loginHeader: '', loginInfo: {} } }
+    rt = { state: { variable: '', loginHeader: '', loginInfo: {} }, books:new Map() }
     runtimes.set(src, rt)
   }
   return rt
@@ -369,10 +394,23 @@ interface RuleCtx {
   rt: SourceRuntime
   signal?: AbortSignal
   fresh?: boolean
+  book: SandboxBookState
+  chapter?: SandboxChapterState
+  typedRow?: boolean
 }
 
 function ctxOf(src: BookSource, opts?: BookFetchOptions): RuleCtx {
-  return { src, rt: runtimeOf(src), signal: opts?.signal, fresh: opts?.fresh }
+  const rt=runtimeOf(src)
+  const key=opts?.bookUrl
+  let book=key?rt.books.get(key):undefined
+  if(!book){
+    book={type:runtimeType(sourceMediaKind(src)),values:{}}
+    if(key){
+      if(rt.books.size>=32){const first=rt.books.keys().next().value;if(first!==undefined)rt.books.delete(first)}
+      rt.books.set(key,book)
+    }
+  }
+  return {src,rt,book,signal:opts?.signal,fresh:opts?.fresh}
 }
 
 async function bridgeNet(
@@ -383,7 +421,12 @@ async function bridgeNet(
   const runSignal = signal ?? ctx.signal
   throwIfAborted(runSignal)
   const url = abs(req.url, req.url && /^https?:\/\//i.test(req.url) ? '' : ctx.src.bookSourceUrl)
-  if (!/^https?:\/\//i.test(url)) return { status: 0, body: '' }
+  if(url.startsWith('data:')){
+    const body=decodeLegadoDataAddress(url)
+    if(body===null||req.method!=='GET')throw Error('不支持的内部数据请求')
+    return {status:200,body}
+  }
+  if (!/^https?:\/\//i.test(url)) throw Error('书源请求地址不受支持')
   try {
     const baseHeaders = await resolveHeaders(ctx.src, runSignal)
     const headers: Record<string, string> = { ...baseHeaders }
@@ -392,7 +435,7 @@ async function bridgeNet(
       url,
       ctx.src.bookSourceUrl,
       {
-        method: req.method === 'POST' ? 'POST' : 'GET',
+        method: req.method,
         body: req.method === 'POST' ? req.body : undefined,
         headers,
       },
@@ -401,7 +444,7 @@ async function bridgeNet(
       runSignal,
       !!ctx.fresh,
     )
-    return { status: res.status, body: res.text }
+    return { status: res.status, body: res.text, headers:res.responseHeaders }
   } catch (e) {
     if (isAbortError(e) || runSignal?.aborted) throw abortError()
     return { status: 0, body: '' }
@@ -699,8 +742,12 @@ async function fetchChapterText(
 
 /* ---------- 规则解析 ---------- */
 
+function safeCover(raw: string): string {
+  try { const u=new URL(raw); return /^https?:$/.test(u.protocol)&&!u.username&&!u.password?u.href:'' } catch { return '' }
+}
 function abs(u: string, base: string): string {
   if (!u) return ''
+  if(u.startsWith('data:'))return isLegadoDataAddress(u)?u:''
   try {
     return new URL(u, base).toString()
   } catch {
@@ -863,7 +910,7 @@ function serializeElements(elements: any[]): unknown[] {
   return elements.map(walk).filter((node) => node !== null)
 }
 
-async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: string): Promise<string> {
+async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: string, jsonValue?:unknown): Promise<string> {
   if (!code) return ''
   throwIfAborted(ctx.signal)
   return evalBookSourceJs(code, result, baseUrl, {
@@ -872,7 +919,10 @@ async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: st
     net: (req, signal) => bridgeNet(ctx, req, signal),
     signal: ctx.signal,
     sourceKey: ctx.src.bookSourceUrl,
+    sourceName:ctx.src.bookSourceName??ctx.src.name??'',
     sourceHeader: String(ctx.src.header ?? ''),
+    book:ctx.book,chapter:ctx.chapter,
+    ...(jsonValue!==undefined?{jsonValue}:{}),
   })
 }
 
@@ -885,13 +935,17 @@ async function runJsElements(ctx: RuleCtx, code: string, elements: any[], baseUr
     net: (req, signal) => bridgeNet(ctx, req, signal),
     signal: ctx.signal,
     sourceKey: ctx.src.bookSourceUrl,
+    sourceName:ctx.src.bookSourceName??ctx.src.name??'',
     sourceHeader: String(ctx.src.header ?? ''),
     elements: serializeElements(elements),
+    book:ctx.book,chapter:ctx.chapter,
   })
 }
 
 async function runJsRule(ctx: RuleCtx, root: any, code: string, baseUrl = ''): Promise<string> {
-  return runJsExpr(ctx, code, jsInput(root), baseUrl)
+  const input=jsInput(root)
+  const value=ctx.typedRow&&isPlainObjectRoot(root)&&input.length<=65536?JSON.parse(input):undefined
+  return runJsExpr(ctx, code, input, baseUrl,value)
 }
 
 // 脚本只在沙箱运行。后续规则来自书源定义，绝不把返回的页面当作规则执行。
@@ -1165,7 +1219,7 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     return applyRegex(joined, re, rep)
   }
 
-  if (/^(?:@xpath:|\.?\/\/)/i.test(clean)) {
+  if (isXPathRule(clean)) {
     const values=xpath(root,clean).map(x=>{
       if(typeof x==='string') return x
       const value=x.textContent?.trim() ?? ''
@@ -1278,7 +1332,7 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
     if(first.length && pair.op==='||')return first
     return first.concat(await pickList(ctx,root,pair.right,baseUrl))
   }
-  if (/^(?:@xpath:|\.?\/\/)/i.test(raw)) return xpath(root,raw)
+  if (isXPathRule(raw)) return xpath(root,raw)
   const r = stripJs(raw).replace(/^@json:/i,'').replace(/^@css:\s*/i, '')
   if (!r) return []
 
@@ -1391,7 +1445,7 @@ const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:
 
 // 同一行的字段可以通过 @put/@get 传值，并行解析的其他行不能覆盖它。
 function rowContext(ctx: RuleCtx): RuleCtx {
-  return { ...ctx, vars: ctx.vars && new Map(ctx.vars) }
+  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,loginInfo:{...ctx.rt.state.loginInfo},sourceValues:{...ctx.rt.state.sourceValues},ruleCache:{...ctx.rt.state.ruleCache}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values},metadata:{...ctx.book?.metadata}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
 }
 
 async function pickBooks(
@@ -1404,19 +1458,22 @@ async function pickBooks(
     list.map(async (item) => {
       const row = rowContext(ctx)
       const name = await pick(row, item, rules.name, baseUrl)
+      row.book.metadata={name}
       const author = await pick(row, item, rules.author, baseUrl)
+      row.book.metadata.author=author
       const url = abs((await pick(row, item, rules.bookUrl, baseUrl)).trim(), baseUrl)
       const cover = shencouCover(url, item)
       return {
         name,
         author,
         url,
-        cover: cover ?? abs(await pick(row, item, rules.coverUrl, baseUrl), baseUrl),
+        cover: safeCover(cover ?? abs(await pick(row, item, rules.coverUrl, baseUrl), baseUrl)),
+        ...(runtimeMediaKind(row.book.type)!=='text'||sourceMediaKind(ctx.src)!=='text'?{mediaKind:runtimeMediaKind(row.book.type)}:{}),
       }
     }),
   )
   // 无链接的占位行不可打开，也不能作为有效结果写入会话缓存。
-  return books.filter(b => b.name.trim() && /^https?:\/\//i.test(b.url))
+  return books.filter(b => b.name.trim() && isBookAddress(b.url))
 }
 
 // 有些站会把精确搜索直接重定向到小说详情。仅识别明确的书籍元数据。
@@ -1505,6 +1562,7 @@ async function searchRaw(
   )
 
   const baseUrl = url
+  if (isLegadoDataAddress(url)) return pickBooks(ctx,await pickList(ctx,text,bookList,baseUrl),{name:nameRule,author:authorRule,bookUrl:bookUrlRule,coverUrl:coverRule},baseUrl)
   if (looksLikeJson(text)) {
     let data: any
     try {
@@ -1722,14 +1780,16 @@ async function bookInfoRaw(
     updateTime: '',
     wordCount: '',
     tocUrl: '',
+    ...(sourceMediaKind(src)!=='text'?{mediaKind:sourceMediaKind(src)}:{}),
   }
   const ri = src.ruleBookInfo
   if (!ri) return empty
-  const ctx = ctxOf(src, { signal, fresh })
+  const ctx = ctxOf(src, { signal, fresh,bookUrl })
   const headers = await resolveHeaders(src, signal)
   const text = await bookPage(src, bookUrl, headers, signal, fresh)
   let root: any
-  if (looksLikeJson(text)) {
+  if(isLegadoDataAddress(bookUrl))root=text
+  else if (looksLikeJson(text)) {
     try {
       root = JSON.parse(text)
     } catch {
@@ -1740,28 +1800,28 @@ async function bookInfoRaw(
   }
   const baseUrl = bookUrl
   if (ri.init?.trim()) root = await detailRoot(ctx, root, ri.init.trim(), baseUrl)
-  const [name, author, kind, intro, cover, lastChapter, updateTime, wordCount, tocUrl] =
-    await Promise.all([
-      pick(ctx, root, ri.name, baseUrl),
-      pick(ctx, root, ri.author, baseUrl),
-      pick(ctx, root, ri.kind, baseUrl),
-      pick(ctx, root, ri.intro, baseUrl),
-      pick(ctx, root, ri.coverUrl, baseUrl),
-      pick(ctx, root, ri.lastChapter, baseUrl),
-      pick(ctx, root, ri.updateTime, baseUrl),
-      pick(ctx, root, ri.wordCount, baseUrl),
-      pick(ctx, root, ri.tocUrl, baseUrl),
-    ])
+  ctx.typedRow=isPlainObjectRoot(root)
+  const name=await pick(ctx,root,ri.name,baseUrl)
+  ctx.book.metadata={name}
+  const author=await pick(ctx,root,ri.author,baseUrl)
+  ctx.book.metadata.author=author
+  const kind=await pick(ctx,root,ri.kind,baseUrl)
+  const intro=await pick(ctx,root,ri.intro,baseUrl)
+  ctx.book.metadata.abstract=intro
+  const values:string[]=[]
+  for(const rule of [ri.coverUrl,ri.lastChapter,ri.updateTime,ri.wordCount,ri.tocUrl])values.push(await pick(ctx,root,rule,baseUrl))
+  const [cover,lastChapter,updateTime,wordCount,tocUrl]=values
   return {
     name,
     author,
     kind,
     intro,
-    cover: shencouCover(bookUrl) || cover,
+    cover: safeCover(shencouCover(bookUrl) || abs(cover,bookUrl)),
     lastChapter,
     updateTime,
     wordCount,
     tocUrl: tocUrl ? abs(tocUrl, bookUrl) : '',
+    ...(runtimeMediaKind(ctx.book.type)!=='text'||sourceMediaKind(src)!=='text'?{mediaKind:runtimeMediaKind(ctx.book.type)}:{}),
   }
 }
 
@@ -1773,13 +1833,18 @@ export async function bookInfo(
   const id = src.sourceId ?? src.bookSourceUrl
   const cacheKey = `book:info:${id}:${hashText(bookUrl)}`
   if (opts?.fresh) cacheDelete(cacheKey)
-  return cached(
+  const info=await cached(
     cacheKey,
     TTL.detail,
     (signal) => bookInfoRaw(src, bookUrl, signal, !!opts?.fresh),
     opts?.signal,
     (info) => !!(info.name || info.intro || info.cover || info.tocUrl || info.author),
   )
+  // A cache hit must hydrate the context just as a fresh detail does.
+  const ctx=ctxOf(src,{...opts,bookUrl})
+  ctx.book.metadata={name:info.name,author:info.author,abstract:info.intro}
+  if(info.mediaKind&&runtimeMediaKind(ctx.book.type)!==info.mediaKind)ctx.book.type=runtimeType(info.mediaKind)
+  return info
 }
 
 /** 有些站把完整目录单独放一页，书籍页只留一个入口。阅友写的是「查看目录」，最初没进名单 ⇒ 只显示试读 3 章 */
@@ -1804,6 +1869,15 @@ function chapterAddress(raw: string, pageUrl: string) {
   return abs(address, pageUrl)
 }
 
+function ruleTrue(value:string) {return /^(?:true|1|yes)$/i.test(value.trim())}
+async function chapterFlags(ctx:RuleCtx,root:any,baseUrl:string){
+  const rt=ctx.src.ruleToc||{}
+  const flags={...(rt.isVip?{isVip:ruleTrue(await pick(ctx,root,rt.isVip,baseUrl))}:{}),
+    ...(rt.isPay?{isPay:ruleTrue(await pick(ctx,root,rt.isPay,baseUrl))}:{}),
+    ...(rt.isVolume?{isVolume:ruleTrue(await pick(ctx,root,rt.isVolume,baseUrl))}:{})}
+  const mediaKind=runtimeMediaKind(ctx.book.type)
+  return {...flags,...(mediaKind!=='text'||sourceMediaKind(ctx.src)!=='text'?{mediaKind}:{})}
+}
 async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promise<Chapter[]> {
   const rt = ctx.src.ruleToc || {}
   const items = await pickList(ctx, doc, rt.chapterList, pageUrl)
@@ -1820,6 +1894,7 @@ async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promi
       return {
         name: /^(?:@?text)?$/i.test(rt.chapterName?.trim() || '') ? chapterLabel(el, raw) : raw,
         url: chapterAddress(await pick(row, el, rt.chapterUrl, pageUrl), pageUrl),
+        ...await chapterFlags(row,el,pageUrl),
       }
     }),
   )
@@ -1841,12 +1916,13 @@ async function tocRaw(
   signal?: AbortSignal,
   fresh = false,
 ): Promise<Chapter[]> {
-  const list = pairChapters(await readToc(src, bookUrl, tocUrl, signal, fresh))
+  const list = pairChapters((await readToc(src, bookUrl, tocUrl, signal, fresh)).map(c=>({...c,bookUrl,mediaKind:c.mediaKind??sourceMediaKind(src)})))
   /**
    * 站点给的目录顺序并不统一：同一个站在不同书上都能一个倒序一个正序，
    * 靠一个 reverse 开关治不了。章节名里带序号的直接按序号排最稳；
    * 认不出序号的源再退回 reverse 开关。
    */
+  if(list.some(c=>c.mediaKind&&c.mediaKind!=='text'))return src.ruleToc?.reverse?list.slice().reverse():list
   const nums = list.map((c) => chapterNo(c.name))
   const numberedCount = nums.filter((n) => Number.isFinite(n)).length
   if (numberedCount >= list.length * 0.7 && list.length > 1) {
@@ -1880,13 +1956,14 @@ export async function toc(
   const id = src.sourceId ?? src.bookSourceUrl
   const cacheKey = `book:toc:v2:${id}:${hashText(`${bookUrl}|${tocUrl || ''}`)}`
   if (opts?.fresh) cacheDelete(cacheKey)
-  return cached(
+  const chapters=await cached(
     cacheKey,
     TTL.detail,
     (signal) => tocRaw(src, bookUrl, tocUrl, signal, !!opts?.fresh),
     opts?.signal,
     (list) => list.length > 0,
   )
+  return chapters.map((chapter,index)=>({...chapter,index}))
 }
 
 /** 目录翻页上限：规则写错时别把源站抓爆 */
@@ -1912,12 +1989,13 @@ async function chaptersOf(
   pageUrl: string,
   signal?: AbortSignal,
   fresh = false,
+  bookUrl?:string,
 ): Promise<{ list: Chapter[]; next: string }> {
-  const ctx = ctxOf(src, { signal, fresh })
+  const ctx = ctxOf(src, { signal, fresh,bookUrl })
   const rt = src.ruleToc || {}
-  if (looksLikeJson(text)) {
-    let data: any
-    try {
+  if (isLegadoDataAddress(pageUrl)||looksLikeJson(text)) {
+    let data: any=text
+    if(!isLegadoDataAddress(pageUrl))try {
       data = JSON.parse(text)
     } catch {
       return { list: [], next: '' }
@@ -1930,6 +2008,7 @@ async function chaptersOf(
         return {
           name: raw,
           url: chapterAddress(await pick(row, item, rt.chapterUrl, pageUrl), pageUrl),
+          ...await chapterFlags(row,item,pageUrl),
         }
       }),
     )
@@ -1985,13 +2064,13 @@ async function readToc(
   const firstUrl = tocUrl ? abs(tocUrl, bookUrl) : bookUrl
   const text = await bookPage(src, firstUrl, headers, signal, fresh)
 
-  const first = await chaptersOf(src, text, firstUrl, signal, fresh)
+  const first = await chaptersOf(src, text, firstUrl, signal, fresh,bookUrl)
   let list = first.list
   let next = first.next
   let lastUrl = firstUrl
 
   // 章节这么少，多半是书籍页只放了个入口，真正的目录在另一页
-  if (list.length <= 5 && !looksLikeJson(text)) {
+  if (list.length <= 5 && !isLegadoDataAddress(firstUrl) && !looksLikeJson(text)) {
     const doc = new DOMParser().parseFromString(text, 'text/html')
     const entry = [...doc.querySelectorAll('a')].find((a) => {
       const href = abs(a.getAttribute('href') || '', bookUrl)
@@ -2006,6 +2085,7 @@ async function readToc(
           entryUrl,
           signal,
           fresh,
+          bookUrl,
         )
         if (more.list.length > list.length) {
           list = more.list
@@ -2035,7 +2115,7 @@ async function readToc(
       if (isAbortError(e) || signal?.aborted) throw abortError()
       break
     }
-    const more = await chaptersOf(src, pageText, url, signal, fresh)
+    const more = await chaptersOf(src, pageText, url, signal, fresh,bookUrl)
     if (!more.list.length) break
     list = list.concat(more.list)
     next = more.next
@@ -2095,9 +2175,12 @@ async function contentRaw(
   signal?: AbortSignal,
   fresh = false,
   meta?: { polluted?: boolean },
+  bookUrl?:string,
+  chapter?:Pick<Chapter,'name'|'index'>,
 ): Promise<string> {
   throwIfAborted(signal)
-  const ctx = ctxOf(src, { signal, fresh })
+  const ctx = ctxOf(src, { signal, fresh,bookUrl })
+  ctx.chapter={values:{},title:chapter?.name,index:chapter?.index}
   const rc = src.ruleContent || {}
   // 用户手动重试时走完整路径，兼容需要先访问章节页的源。
   if (!fresh && usesChapterAddressOnly(src)) {
@@ -2127,7 +2210,10 @@ async function contentRaw(
     let html = ''
     let next = ''
     const baseUrl = url
-    if (looksLikeJson(text)) {
+    if (isLegadoDataAddress(url)) {
+      html=await pick(ctx,text,rc.content,baseUrl,true)
+      next=await pick(ctx,text,rc.nextContentUrl,baseUrl)
+    } else if (looksLikeJson(text)) {
       let data: any
       try {
         data = JSON.parse(text)
@@ -2177,6 +2263,7 @@ export async function content(
   chapterUrl: string,
   opts?: BookFetchOptions,
 ): Promise<string> {
+  if(sourceMediaKind(src)!=='text')throw Error('该书源不是文字正文类型')
   const cacheKey = contentKey(src, chapterUrl)
   if (opts?.fresh) cacheDelete(cacheKey)
   const result = await cached<CachedChapter>(
@@ -2184,7 +2271,7 @@ export async function content(
     TTL.content,
     async (signal) => {
       const meta = { polluted: false }
-      const html = await contentRaw(src, chapterUrl, signal, !!opts?.fresh, meta)
+      const html = await contentRaw(src, chapterUrl, signal, !!opts?.fresh, meta,opts?.bookUrl,opts?.chapter)
       return { html, polluted: !!meta.polluted }
     },
     opts?.signal,
@@ -2199,11 +2286,52 @@ export async function content(
 
 export async function chapterContent(src: BookSource, chapter: Chapter, opts?: BookFetchOptions) {
   throwIfAborted(opts?.signal)
+  if(chapter.mediaKind&&chapter.mediaKind!=='text')throw Error('该章节不是文字正文，请使用对应媒体浏览器')
   // 主地址为空时只会缓存备用正文。回看时直接复用，避免重复等待无效地址。
   if (chapter.alternate && !opts?.fresh) {
     const hit = cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.url))) ??
       cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.alternate)))
     if (hit) return hit
   }
-  return loadChapter(chapter, url => content(src, url, opts), opts?.signal)
+  return loadChapter(chapter, url => content(src, url, {...opts,bookUrl:chapter.bookUrl,chapter}), opts?.signal)
+}
+
+/** Resolve a rule only for the explicitly selected media chapter. */
+async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOptions|undefined,multiple:boolean):Promise<string>{
+  throwIfAborted(opts?.signal)
+  const ctx=ctxOf(src,{...opts,bookUrl:chapter.bookUrl})
+  ctx.chapter={values:{},title:chapter.name,index:chapter.index}
+  const rule=src.ruleContent?.content
+  let value=chapter.url
+  if(rule){
+    const direct=decodeLegadoDataAddress(chapter.url)
+    const payload=direct!==null?direct:await bookPage(src,chapter.url,await resolveHeaders(src,opts?.signal),opts?.signal,opts?.fresh)
+    let root:any=payload
+    if(direct===null){
+      if(looksLikeJson(payload)){try{root=JSON.parse(payload)}catch{throw Error('媒体章节响应格式无效')}}
+      else root=new DOMParser().parseFromString(payload,'text/html')
+    }
+    value=await pick(ctx,root,rule,chapter.url,multiple)
+  }
+  throwIfAborted(opts?.signal)
+  return value.trim()
+}
+
+/** No new credential, redirect or protected-media permission. */
+export async function chapterMediaResource(src: BookSource, chapter: Chapter, opts?: BookFetchOptions): Promise<{kind:'audio';url:string}> {
+  throwIfAborted(opts?.signal)
+  if((chapter.mediaKind??sourceMediaKind(src))!=='audio')throw Error('该章节不是已识别的音频类型')
+  if(chapter.isVip||chapter.isPay||chapter.isVolume)throw Error('会员、付费或分卷章节暂不支持直接播放')
+  const url=publicAudioUrl(await chapterMediaValue(src,chapter,opts,false))
+  if(!url)throw Error('未获得可直接播放的公开 HTTPS 音频地址（列表、凭据或受保护媒体暂不支持）')
+  return {kind:'audio',url}
+}
+
+/** Strict direct public image pages; return metadata only, no image bytes or
+ * cached media URLs. The reader fetches visible pages anonymously. */
+export async function chapterImageResources(src:BookSource,chapter:Chapter,opts?:BookFetchOptions):Promise<{kind:'image';urls:string[]}>{
+  throwIfAborted(opts?.signal)
+  if((chapter.mediaKind??sourceMediaKind(src))!=='image')throw Error('该章节不是已识别的图片类型')
+  if(chapter.isVip||chapter.isPay||chapter.isVolume)throw Error('会员、付费或分卷章节暂不支持直接阅读')
+  return {kind:'image',urls:publicImagePages(await chapterMediaValue(src,chapter,opts,true))}
 }

@@ -6,17 +6,24 @@ import bigInt from 'big-integer/BigInteger.js?raw'
 import { invokePlugin, type Relay, type RelayRequest, type RelayResponse } from './runtime'
 import { relayKuwoDirect } from './relay'
 import { type Plugin } from '../../../src/modules/musicCatalog'
+import { MORO_GATEWAY, mergeCooldown, retryDeadline } from '../../../src/lib/musicCooldown'
+import { UPSTREAM_LIMIT_MESSAGE } from './errors'
 
 const engine = newQuickJSWASMModuleFromVariant(newVariant(variant, { wasmLocation }))
+let moroCooldownUntil = 0
 
 function relayFor(plugin: Plugin): Relay {
   return async (request: RelayRequest) => {
     let hostname = ''
+    let moro = false
     try {
       const parsed = new URL(request.url)
       hostname = parsed.hostname
+      moro = parsed.origin === MORO_GATEWAY
       if (parsed.protocol !== 'https:' || parsed.port) hostname = ''
     } catch {}
+    if (moro && moroCooldownUntil > Date.now())
+      throw Object.assign(Error(UPSTREAM_LIMIT_MESSAGE), { code: 'rate_limited' })
     // A Kuwo chart can request one optional portrait per track in series.
     // It is not a supported relay endpoint. Fail locally so the list uses its embedded covers.
     if (hostname === 'artistpicserver.kuwo.cn' && new URL(request.url).pathname === '/pic.web')
@@ -45,6 +52,12 @@ function relayFor(plugin: Plugin): Relay {
       if (name === 'TimeoutError' || name === 'AbortError')
         throw Object.assign(Error('上游请求超时'), { code: 'timeout' })
       throw Object.assign(Error('上游请求失败'), { code: 'network' })
+    }
+    if (moro && response.status === 429) {
+      moroCooldownUntil = mergeCooldown(moroCooldownUntil, retryDeadline(response.headers.get('Retry-After')))
+      // The host worker owns this notice; the untrusted QuickJS plugin never
+      // receives it or gains a way to send messages to other workers.
+      self.postMessage({ kind: 'moroCooldown', until: moroCooldownUntil })
     }
     if (!response.ok) {
       let payload: { error?: unknown; code?: unknown } | null = null
@@ -117,6 +130,11 @@ async function source(plugin: Plugin) {
 }
 
 self.onmessage = async ({ data }) => {
+  if (data?.kind === 'moroCooldown') {
+    moroCooldownUntil = mergeCooldown(moroCooldownUntil, data.until)
+    return
+  }
+  moroCooldownUntil = mergeCooldown(moroCooldownUntil, data?.moroCooldownUntil)
   try {
     const result = await invokePlugin(
       await engine,

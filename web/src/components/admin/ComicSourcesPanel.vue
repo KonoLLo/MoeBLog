@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DefaultSource from "./DefaultSource.vue"
+import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Download, Loader2, Search, Settings2, Trash2, Upload, X } from 'lucide-vue-next'
@@ -24,6 +25,7 @@ interface ComicSourceRow {
   script_size: number
   image_mode: string
   enabled: number
+  is_special: number
   headers_configured: number
   cookie_configured: number
   token_configured: number
@@ -263,7 +265,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">漫画源</h1>
-        <p class="src-lead">Venera .js 书源，脚本在浏览器 Web Worker 沙箱里运行。管理书源、图片策略与默认源。</p>
+        <p class="src-lead">Venera .js 书源，脚本在浏览器 Web Worker 沙箱里运行。管理书源、图片策略与默认源。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索。</p>
         <div class="src-stats" aria-label="漫画源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
@@ -358,7 +360,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 </td>
                 <td>
                   <span class="src-name">
-                    <strong>{{ s.name }}</strong>
+                    <strong>{{ s.name }}</strong> <SourceLevelControl :endpoint="CAPI + '/sources/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" />
                     <span class="src-sub src-mono">{{ s.source_key }}</span>
                   </span>
                 </td>

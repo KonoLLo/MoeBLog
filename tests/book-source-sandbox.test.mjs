@@ -1,3 +1,4 @@
+import * as addresses from '../web/src/lib/legadoAddress.ts'
 import { shencouCover } from '../web/src/lib/shencouCover.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -174,16 +175,17 @@ function createHarness({ workerWorks = true } = {}) {
     self: iframeWindow,
     parent: hostParent,
     console,
+    TextEncoder, TextDecoder, atob, btoa,
     setTimeout,
     clearTimeout,
     queueMicrotask,
     structuredClone,
-    URL: {
-      createObjectURL(blob) {
+    URL: class FixtureURL extends URL {
+      static createObjectURL(blob) {
         const url = `blob:test/${++blobSeq}`
         blobs.set(url, blob.parts.join(''))
         return url
-      },
+      }
     },
     Blob: class FakeBlob {
       constructor(parts) {
@@ -240,7 +242,7 @@ test('书源 JS 在沙箱 Worker 中执行并保持三种规则写法', async ()
   assert.equal(completion.value, 'abc!')
 
   const bad = await h.evaluate('throw new Error("boom")', 'abc')
-  assert.deepEqual({ ok: bad.ok, value: bad.value }, { ok: true, value: '' })
+  assert.equal(bad.ok,false);assert.match(bad.error,/宿主功能暂不支持/)
 
   const empty = await h.evaluate('', 'abc')
   assert.equal(empty.value, '')
@@ -252,7 +254,7 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
   let calls = 0
   const mocks = {
     './shencouCover': { shencouCover },
-    './legadoRules': rules,
+    './legadoRules': rules, './legadoAddress': addresses,
     './abort': { throwIfAborted: signal => signal?.throwIfAborted() },
     './bookSourceSandbox': {
       async evalBookSourceJs(code, input, url, options) {
@@ -342,8 +344,8 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
   }
   const toc = await book.chaptersOf(tocSrc, tocHtml, 'https://example.test/info.php?aid=1')
   assert.deepEqual(JSON.parse(JSON.stringify(toc.list)), [
-    { name: '序', url: 'https://example.test/c.php?aid=1&cid=2' },
-    { name: '后记', url: 'https://example.test/c.php?aid=1&cid=3' },
+    { name: '序', url: 'https://example.test/c.php?aid=1&cid=2', isVolume:false },
+    { name: '后记', url: 'https://example.test/c.php?aid=1&cid=3', isVolume:false },
   ])
   assert.equal(toc.next, 'https://example.test/info.php?aid=1&pagecheck=abc&page=2')
   assert.equal(await book.pick(ctx, { text: '序', href: '/c/1', vo: true }, 'vo', url), 'true')
@@ -376,9 +378,9 @@ test('规则代码拿不到 window、Cookie、网络与存储能力', async () =
   assert.equal(escaped.value, new Array(20).fill('undefined').join(','))
 
   const tryFetch = await h.evaluate('fetch("https://example.test/api/auth/me")')
-  assert.equal(tryFetch.value, '')
+  assert.equal(tryFetch.ok,false)
   const tryCookie = await h.evaluate('new Function("return self.document.cookie")()')
-  assert.equal(tryCookie.value, '')
+  assert.equal(tryCookie.ok,false)
   assert.equal(h.hits.length, 0, 'dangerous globals must not be invoked')
 })
 
@@ -526,4 +528,303 @@ test('小说静态分类先显示，慢源完成时不覆盖当前分类，切�
     assert.equal(context.categories.value[0].name,'快')
     assert.equal(context.sectionsSeq,1)
   }
+})
+
+function realHost(h) {
+  const listeners = new Set()
+  const dispatch = data => { for(const fn of listeners) fn({source:target,data}) }
+  const target = { postMessage(payload) {
+    const {id,flag,kind,code,result,baseUrl,...extra}=payload
+    h.evaluate(code,result,baseUrl,extra).then(out=>dispatch({...out,id}))
+  }}
+  const frame={style:{},setAttribute(){},contentWindow:target,remove(){}}
+  const abort = { abortError:()=>Object.assign(new Error('abort'),{name:'AbortError'}),
+    throwIfAborted:s=>s?.throwIfAborted(),isAbortError:e=>e?.name==='AbortError',
+    runShared:(_map,_key,run,signal)=>run(signal),raceAbort:p=>p }
+  const localSelection=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const host=loadTs('bookSourceSandbox', {
+    '@/lib/assets':{versionedAssetUrl:x=>x},'@/lib/abort':abort,'./legadoSelection':localSelection
+  },{window:{addEventListener(_t,fn){listeners.add(fn)},setTimeout,clearTimeout},
+    document:{createElement:()=>frame,body:{appendChild(){h.ready().then(dispatch)}}}})
+  return {host,abort}
+}
+function loadTs(name, modules, extra={}) {
+  const code=readFileSync(root+'web/src/lib/'+name+'.ts','utf8')
+  const out=ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+  const exports={}
+  vm.runInNewContext(out,{exports,require:id=>modules[id]??{},URL,URLSearchParams,TextEncoder,TextDecoder,atob,btoa,DOMParser,setTimeout,clearTimeout,...extra})
+  return exports
+}
+
+test('内部参数地址从搜索到详情、目录、选中音频全链路（无真实网络）',async()=>{
+  const {host,abort}=realHost(createHarness())
+  const requests=[]
+  const choice=loadTs('chapterChoice',{'./abort':abort})
+  const response=body=>new Response(JSON.stringify(body),{headers:{'content-type':'application/json'}})
+  const book=loadTs('bookSource',{'./bookSourceSandbox':host,'./abort':abort,
+    './legadoAddress':addresses,'./legadoRules':rules,'./shencouCover':{shencouCover},
+    './chapterChoice':choice,'./sessionCache':{TTL:{},cached:(_k,_t,fn,s)=>fn(s),hashText:s=>s,cacheGet(){},cacheDelete(){}}},
+    {fetch:async(path,init)=>{
+      if(path==='/api/read/sign'){const body=JSON.parse(init.body);assert.equal(body.sourceKey,'fixture-source-id');assert.equal(body.referer,'https://catalog.example.org/');return response({key:'fixture',ttl:600})}
+      const url=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'))
+      assert.equal(url.origin,'https://catalog.example.org');requests.push(url.pathname)
+      if(init.method==='POST'){assert.equal(url.searchParams.get('items'),'a,b');assert.equal(init.body,'query=公开')}
+      const payload={'/search':{data:[{book_id:'book',title:'合成听书',author:'测试'}]},
+      '/detail/book':{data:{book_id:'book',title:'合成听书'}},
+      '/toc/book':{data:[{id:'episode',title:'第一集',vip:false},{id:'locked',title:'第二集',vip:true}]},
+      '/chapter/episode':{content:'https://audio.example.org/public/episode.mp3'},
+      '/chapter/image':{content:['https://img.example.org/page/1.jpg','https://img.example.org/page/2.webp','https://img.example.org/page/1.jpg']}}[url.pathname]
+      assert.ok(payload);return response(payload)
+    }})
+  const pack=(payload,type)=>"'data:;base64,'+java.base64Encode(JSON.stringify("+payload+"))+',{\"type\":\""+type+"\"}'"
+  const js=code=>'<js>'+code+'</js>'
+  const get=(expr,path,post='')=>js('var p=JSON.parse(java.hexDecodeToString(result));'+post+'JSON.parse(java.ajax("https://catalog.example.org/'+path+'"+'+expr+'));')
+  const source={sourceId:42,bookSourceUrl:'fixture-source-id',bookSourceName:'合成媒体源',bookSourceType:0,
+    searchUrl:js(pack('{key:key,page:page}','search')),
+    ruleSearch:{bookList:get('encodeURIComponent(p.key)','search?q=')+'$.data',name:js('java.getString("$.title")'),author:'$.author',bookUrl:js(pack('{id:result.book_id}','detail'))},
+    ruleBookInfo:{init:get('p.id','detail/','book.type=32; book.putVariable("id",p.id); cache.put("fixture_book",p.id,120); source.put("count",String(Number(source.get("count")||"0")+1));')+'$.data',name:js('java.getString("$.title")'),tocUrl:js('if(source.bookSourceName!=="合成媒体源"||book.name!=="合成听书")throw Error("metadata");'+pack('{id:result.book_id}','toc'))},
+    ruleToc:{chapterList:get('p.id','toc/','if(book.getVariable("id")!==p.id||cache.get("fixture_book")!==p.id||source.get("count")!=="1")throw Error("state"); book.type=32;')+'$.data',
+      chapterName:js('java.getString("$.title")'),chapterUrl:js(pack('{id:result.id}','chapter')),isVip:'$.vip'},
+    ruleContent:{content:get('p.id','chapter/','if(book.name!=="合成听书"||chapter.title!=="第一集"||chapter.index!==0)throw Error("metadata");')+'$.content'}}
+  const found=await book.search(source,'公开',1)
+  assert.equal(found.length,1);assert.equal(found[0].name,'合成听书');assert.ok(addresses.isLegadoDataAddress(found[0].url))
+  const info=await book.bookInfo(source,found[0].url)
+  assert.equal(info.mediaKind,'audio');assert.equal(info.name,'合成听书')
+  const chapters=await book.toc(source,found[0].url,info.tocUrl)
+  assert.equal(chapters.length,2);assert.equal(chapters[0].mediaKind,'audio');assert.equal(chapters[1].isVip,true);assert.equal(chapters[0].index,0);assert.equal(chapters[1].index,1)
+  assert.deepEqual(requests,['/search','/detail/book','/toc/book'])
+  await assert.rejects(book.chapterMediaResource(source,chapters[1]),/会员/)
+  await assert.rejects(book.chapterContent(source,chapters[0]),/不是文字/)
+  const result=await book.chapterMediaResource(source,chapters[0])
+  assert.equal(result.url,'https://audio.example.org/public/episode.mp3')
+  assert.deepEqual(requests,['/search','/detail/book','/toc/book','/chapter/episode'])
+  const imageSrc={...source,bookSourceType:2,ruleContent:{content:get('p.id','chapter/')+'$.content'}}
+  const imageChapter={name:'公开图片',mediaKind:'image',index:0,bookUrl:found[0].url,url:'data:;base64,'+btoa(JSON.stringify({id:'image'}))+',{"type":"chapter"}'}
+  const image=await book.chapterImageResources(imageSrc,imageChapter)
+  assert.deepEqual(Array.from(image.urls),['https://img.example.org/page/1.jpg','https://img.example.org/page/2.webp','https://img.example.org/page/1.jpg'])
+  assert.equal(requests.at(-1),'/chapter/image')
+  const countBefore=requests.length
+  await assert.rejects(book.chapterImageResources(imageSrc,{...imageChapter,isVip:true}),/会员/)
+  assert.equal(requests.length,countBefore)
+
+  const postSearch={...source,searchUrl:'https://catalog.example.org/search?q={{key}}&items=a,b,{"method":"POST","body":"query=公开"}',
+    ruleSearch:{bookList:'$.data',name:'$.title',author:'$.author',bookUrl:'$.book_id'}}
+  assert.equal((await book.search(postSearch,'公开')).length,1)
+  assert.equal(requests.at(-1),'/search')
+  await assert.rejects(book.search({...postSearch,searchUrl:'https://catalog.example.org/search,{"method":"PATCH"}'},'x'),/仅允许 GET 和 POST/)
+
+})
+
+test('宿主重放状态仅在成功收敛后提交，且拒绝第二个不同 POST',async()=>{
+  const {host}=realHost(createHarness())
+  let calls=0
+  const state={variable:'',loginHeader:'',loginInfo:{},sourceValues:{}}
+  const net=async()=>{calls++;return {status:200,body:'yes'}}
+  const options={state,net,book:{type:8,values:{}}}
+  await assert.rejects(host.evalBookSourceJs('source.put("count","1"); book.type=32; var a=java.post("https://example.org/a","x"); if(a)java.post("https://example.org/a","y"); "done"','','https://example.org',options),/多个不同的 POST/)
+  assert.equal(calls,1);assert.equal(state.sourceValues.count,undefined);assert.equal(options.book.type,8)
+})
+
+test('宿主公开元数据限制长度，章节索引不跨评估传播，也不接受沙箱回写',async()=>{
+  const {host}=realHost(createHarness())
+  const state={variable:'',loginHeader:'',loginInfo:{},sourceValues:{}}
+  const book={type:8,values:{},metadata:{name:'测试作品',author:'作者',abstract:'x'.repeat(5000)}}
+  const chapter={values:{},title:'第一章',index:0}
+  const options={state,book,chapter,sourceName:'合成源'}
+  const output=await host.evalBookSourceJs('var out=[source.bookSourceName,book.name,book.author,book.abstract.length,chapter.title,chapter.index];book.name="改写";chapter.index=99;JSON.stringify(out)','','https://example.org',options)
+  assert.deepEqual(JSON.parse(output),['合成源','测试作品','作者',4096,'第一章',0])
+  assert.equal(book.metadata.name,'测试作品');assert.equal(chapter.index,0)
+  assert.equal(await host.evalBookSourceJs('String(chapter.index)','','https://example.org',{state,book}),'-1')
+})
+
+test('Legado 有界缓存支持当前源文本及 JSON 内存值，隔离命名空间和源状态',async()=>{
+  const {host}=realHost(createHarness())
+  const state={variable:'',loginHeader:'',loginInfo:{},sourceValues:{}}
+  const other={variable:'',loginHeader:'',loginInfo:{},sourceValues:{}}
+  const run=(code,opts={state})=>host.evalBookSourceJs(code,'','https://example.org',opts)
+  const output=await run('cache.put("分类","小说",120); cache.putMemory("分类",{name:"听书",page:1}); var obj=cache.getFromMemory("分类");obj.name="改写";JSON.stringify([cache.get("分类"),cache.getFromMemory("分类"),cache.get("missing")])')
+  assert.deepEqual(JSON.parse(output),['小说',{name:'听书',page:1},null])
+  assert.equal(await run('cache.get("分类")'),'小说')
+  assert.equal(await run('String(cache.get("分类"))',{state:other}),'null')
+  assert.equal(await run('cache.delete("分类");String(cache.get("分类"))'),'null')
+  assert.deepEqual(JSON.parse(await run('JSON.stringify(cache.getFromMemory("分类"))')),{name:'听书',page:1})
+  assert.equal(await run('cache.deleteMemory("分类");String(cache.getFromMemory("分类"))'),'null')
+  assert.equal(await run('java.hexDecodeToString(java.hexEncodeToString("中文🎧"))'),'中文🎧')
+})
+
+test('Legado 缓存过期、敏感键、恶意原型键和容量限制，不会创建浏览器持久缓存',async()=>{
+  const h=createHarness()
+  const {host}=realHost(h)
+  const state={variable:'',loginHeader:'',loginInfo:{},ruleCache:{
+    'text:expired':{encoded:'"outdated"',expiresAt:Date.now()-100},
+    'text:token':{encoded:'"fixture"',expiresAt:Date.now()+10000}
+  }}
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{state})
+  const result=await run('cache.put("token","x");cache.put("账号","secret");cache.put("__proto__","x");cache.put("tooBig","x".repeat(9000));cache.put("unicodeBig","中".repeat(3000));for(var i=0;i<50;i++)cache.put("key"+i,"v");JSON.stringify([cache.get("expired"),cache.get("token"),cache.get("账号"),cache.get("__proto__"),cache.get("tooBig"),cache.get("unicodeBig"),cache.get("key31"),cache.get("key32")])')
+  assert.deepEqual(JSON.parse(result),[null,null,null,null,null,null,'v',null])
+  assert.equal(Object.keys(state.ruleCache).length,32)
+  assert.ok(state.ruleCache['text:key31'].expiresAt<=Date.now()+600000)
+  assert.equal(h.hits.length,0)
+})
+
+test('网络重放时缓存只提交一次，失败或并发孤立状态不会覆盖其他成功键',async()=>{
+  const {host}=realHost(createHarness())
+  const state={variable:'',loginHeader:'',loginInfo:{}}
+  const run=(code,net)=>host.evalBookSourceJs(code,'','https://example.org',{state,net})
+  let calls=0
+  const net=async()=>{calls++;return{status:200,body:'yes'}}
+  assert.equal(await run('cache.put("count",String(Number(cache.get("count")||0)+1));java.ajax("https://example.org/a");cache.get("count")',net),'1')
+  assert.equal(calls,1)
+  assert.equal(await run('cache.get("count")'),'1')
+  await assert.rejects(run('cache.put("count","bad");var response=java.post("https://example.org/a","x");if(response)java.post("https://example.org/b","y");"done"',net),/多个不同的 POST/)
+  assert.equal(await run('cache.get("count")'),'1')
+  let started,release
+  const waiting=new Promise(r=>started=r)
+  const unblock=new Promise(r=>release=r)
+  const p=run('cache.put("left","one");java.ajax("https://example.org/delayed");cache.get("left")',async()=>{started();await unblock;return{status:200,body:'yes'}})
+  await waiting
+  assert.equal(await run('cache.put("right","two");cache.get("right")'),'two')
+  release()
+  assert.equal(await p,'one')
+  assert.deepEqual(JSON.parse(await run('JSON.stringify([cache.get("left"),cache.get("right")])')),['one','two'])
+})
+
+test('缓存总量上限与 iframe 回退模式兼容',async()=>{
+  const {host}=realHost(createHarness({workerWorks:false}))
+  const state={variable:'',loginHeader:'',loginInfo:{}}
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{state})
+  assert.equal(await run('for(var i=0;i<10;i++)cache.put("big"+i,"x".repeat(8190));String(cache.get("big7"))'),'null')
+  const entries=Object.entries(state.ruleCache)
+  assert.equal(entries.length,7)
+  assert.ok(entries.reduce((sum,[key,entry])=>sum+key.length+entry.encoded.length,0)<=65536)
+  assert.equal(await run('String(cache.get("big0").length)'),'8190')
+})
+
+test('Legado get/post/connect 返回兼容响应对象，ajax 仍为文本，只暴露公开响应头',async()=>{
+  const {host}=realHost(createHarness())
+  const requests=[]
+  const net=async req=>{
+    requests.push(req)
+    return {status:429,body:'{"name":"fixture"}',headers:{'Content-Type':'application/json; charset="utf-8"','Retry-After':'45','Set-Cookie':'fixture-private','Authorization':'fixture-private','Location':'https://example.org/?token=fixture-private'}}
+  }
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{net})
+  const output=await run('var r=java.get("https://example.org/a",{"Accept":"application/json"});var a=java.ajax("https://example.org/a",{"Accept":"application/json"});JSON.stringify([r.body(),r.code(),r.statusCode(),r.message(),r.header("Content-Type"),r.headers().get("Retry-After"),r.headers().get("set-cookie"),r.header("authorization"),r.header("location"),JSON.parse(r).name,typeof a])')
+  assert.deepEqual(JSON.parse(output),['{"name":"fixture"}',429,429,'HTTP 429','application/json; charset=utf-8','45',null,null,null,'fixture','string'])
+  assert.equal(requests.length,1)
+  const connected=await run('var r=java.connect("https://example.org/b?list=a,b",{"Accept":"application/json"});JSON.stringify([r.body(),r.code(),r.execute().statusCode(),r.headers().get("content-type")])')
+  assert.deepEqual(JSON.parse(connected),['{"name":"fixture"}',429,429,'application/json; charset=utf-8'])
+  assert.equal(requests[1].url,'https://example.org/b?list=a,b')
+  const posted=await run('var r=java.post("https://example.org/c","x=y",{});JSON.stringify([r.statusCode(),String(r)])')
+  assert.deepEqual(JSON.parse(posted),[429,'{"name":"fixture"}'])
+  assert.equal(requests[2].method,'POST');assert.equal(requests[2].body,'x=y')
+})
+
+test('Legado URL 解析保持逗号、嵌套选项及内部数据地址；拒绝非 GET/POST',async()=>{
+  const {host}=realHost(createHarness({workerWorks:false}))
+  const requests=[]
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{net:async req=>{requests.push(req);return {status:200,body:'ok'}}})
+  const url=await run('var u=java.toURL("../page?q=%E4%B8%AD+word&q=last&k=a%2Cb","https://example.org:8443/dir/sub/");JSON.stringify([u.host,u.origin,u.pathname,u.searchParams.get("q"),u.searchParams.get("k")])')
+  assert.deepEqual(JSON.parse(url),['example.org','https://example.org:8443','/dir/page','last','a,b'])
+  assert.equal(requests.length,0)
+  await assert.rejects(run('java.toURL("file:///etc/passwd")'),/宿主功能暂不支持/)
+  const optionUrl='https://example.org/path,a,b,'+JSON.stringify({method:'POST',body:'x,y',headers:{Accept:'text/plain'}})
+  assert.equal(await run('java.ajax('+JSON.stringify(optionUrl)+')'),'ok')
+  assert.equal(requests[0].url,'https://example.org/path,a,b')
+  assert.equal(requests[0].body,'x,y')
+  assert.equal(requests[0].headers.accept,'text/plain')
+  const carrier='data:;base64,e30=,{"type":"detail"}'
+  await run('java.ajax('+JSON.stringify(carrier)+')')
+  assert.equal(requests[1].url,carrier)
+  await assert.rejects(run('java.ajax("https://example.org/a",{method:"DELETE"})'),/仅允许 GET 和 POST/)
+  await assert.rejects(run('java.connect("https://example.org/a").method("PUT").execute()'),/仅允许 GET 和 POST/)
+  assert.equal(requests.length,2)
+})
+
+test('JS 本地选择器：JSON/HTML、getStringList、元素和 setContent 在两类沙箱中兼容',async()=>{
+  for(const workerWorks of [true,false]){
+    const {host}=realHost(createHarness({workerWorks}))
+    const run=(code,result='')=>host.evalBookSourceJs(code,result,'https://catalog.example.org/dir/page')
+    const json='{"rows":[{"name":"书1","link":"../a"},{"name":"书2","link":"../b"}]}'
+    const raw=await run('var list=java.getStringList("$.rows[*].name");var el=java.getElement("$.rows[1]");JSON.stringify([list.size(),list.get(0),list[1],el.name,java.getString("$.rows[*].link",null,true)])',json)
+    assert.deepEqual(JSON.parse(raw),[2,'书1','书2','书2','https://catalog.example.org/a\nhttps://catalog.example.org/b'])
+    const html='<section><a href="../a"><b>甲</b></a><a href="/b">乙</a></section>'
+    const result=await run('var items=java.getElements("a");var name=items.get(0).select("b").get(0).text();var urls=java.getStringList("@css:a@href",null,true);java.setContent({title:"显式JSON"});JSON.stringify([items.size(),name,urls,java.getString("$.title")])',html)
+    assert.deepEqual(JSON.parse(result),[2,'甲',['https://catalog.example.org/a','https://catalog.example.org/b'],'显式JSON'])
+    assert.equal(await run('java.setContent("<main><h2>替换</h2></main>");java.getString("h2@text")'),'替换')
+  }
+})
+
+test('JS 本地选择器依赖先读取真实数据，不发送基于占位值的 POST，状态失败不提交',async()=>{
+  const {host}=realHost(createHarness())
+  const state={variable:'',loginHeader:'',loginInfo:{}}
+  const requests=[]
+  const net=async req=>{requests.push(req);return {status:200,body:req.method==='GET'?'{"x":"actual"}':'ok'}}
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{state,net})
+  const res=await run('var raw=java.ajax("https://example.org/read");var value=java.getString("$.x",raw);source.setVariable(value);java.post("https://example.org/action",value,{}).body()')
+  assert.equal(res,'ok');assert.equal(state.variable,'actual')
+  assert.deepEqual(requests.map(x=>[x.method,x.body]),[['GET',''],['POST','actual']])
+  await assert.rejects(run('source.setVariable("bad");java.getString("@js:evil()",{})'),/仅支持纯规则/)
+  assert.equal(state.variable,'actual')
+})
+
+test('JS 本地选择器拒绝文件/活动内容和超限选择，不执行脚本、直接网络或存储',async()=>{
+  const h=createHarness()
+  const {host}=realHost(h)
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org')
+  await assert.rejects(run('java.getString("title##.*", "<title>测试</title>")'),/仅支持纯规则/)
+  await assert.rejects(run('java.getString("text","x".repeat(131073))'),/宿主功能暂不支持|超出预算/)
+  await assert.rejects(run('var x=[];for(var i=0;i<17;i++)x.push(java.getString("$.a",{a:String(i)}));x.join(",")'),/超出总预算/)
+  const html='<a href="file:///private">a</a><a href="https://example.org/a">b</a>'
+  const raw=await run('java.getStringList("a@href",'+JSON.stringify(html)+',true)')
+  assert.deepEqual(JSON.parse(raw),['https://example.org/a'])
+  const fallback=await run('java.getString("a:first-child@href||a:last-child@href",'+JSON.stringify(html)+',true)')
+  assert.equal(fallback,'https://example.org/a')
+
+  assert.deepEqual(h.hits,[])
+})
+
+test('JS 选择器并发隔离，取消不提交源状态',async()=>{
+  const {host}=realHost(createHarness())
+  const evalJs=(code,result,opts)=>host.evalBookSourceJs(code,result,'https://example.org',opts)
+  const values=await Promise.all([evalJs('java.getString("$.name")','{"name":"甲"}'),evalJs('java.getString("$.name")','{"name":"乙"}')])
+  assert.deepEqual(values,['甲','乙'])
+  const state={variable:'before',loginHeader:'',loginInfo:{}}
+  const controller=new AbortController()
+  let start,finish
+  const started=new Promise(r=>start=r),done=new Promise(r=>finish=r)
+  const pending=evalJs('source.setVariable("after");var data=java.ajax("https://example.org/read");java.getString("$.x",data)','',{state,signal:controller.signal,net:async()=>{start();await done;return {status:200,body:'{"x":"new"}'}}})
+  await started;controller.abort();finish()
+  await assert.rejects(pending,{name:'AbortError'})
+  assert.equal(state.variable,'before')
+})
+
+test('JS XPath 使用模板转无命名空间惰性 XML，模拟原生 evaluator 验证参数及结果',()=>{
+  let checked=false
+  class XPathFixtureParser extends DOMParser{
+    parseFromString(input,mime){
+      const doc=super.parseFromString(input,mime)
+      if(mime==='application/xml')doc.evaluate=(expr,ctx)=>{
+        assert.equal(expr,'//a/@href')
+        assert.equal(ctx,doc)
+        assert.equal(doc.documentElement.tagName.toLowerCase(),'html')
+        const el=doc.querySelector('a')
+        assert.equal(el.getAttribute('href'),'../a')
+        checked=true;let done=false
+        return {resultType:4,iterateNext:()=>{if(done)return null;done=true;return {nodeType:2,textContent:el.getAttribute('href')}}}
+      }
+      return doc
+    }
+  }
+  const local=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses},{DOMParser:XPathFixtureParser})
+  const result=local.selectLocal({kind:'texts',rule:'@xpath://a/@href',input:'<a href="../a">甲</a>',baseUrl:'https://example.org/dir/p',isUrl:true})
+  assert.equal(checked,true)
+  assert.deepEqual(Array.from(result.items),['https://example.org/a'])
+})
+
+test('JS 选择器可完整返回千章级简单目录，超过数量上限明确拒绝',async()=>{
+  const {host}=realHost(createHarness())
+  const rows=Array.from({length:1025},(_,i)=>({chapter:'章'+i}))
+  const result=await host.evalBookSourceJs('var rows=java.getStringList("$.rows[*].chapter");JSON.stringify([rows.size(),rows.get(1024)])',JSON.stringify({rows}),'https://example.org')
+  assert.deepEqual(JSON.parse(result),[1025,'章1024'])
+  await assert.rejects(host.evalBookSourceJs('java.getStringList("$.rows[*]")',JSON.stringify({rows:Array.from({length:2049},(_,i)=>i)}),'https://example.org'),/超出数量预算/)
 })

@@ -99,12 +99,12 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- 左右内边距和最大宽度跟主内容容器（.page）用同一套，导航条与内容左右边界才对得齐 -->
-  <header class="fixed inset-x-0 top-0 z-50 px-[clamp(16px,3vw,36px)] pt-3 pointer-events-none">
+  <header class="site-nav fixed inset-x-0 top-0 z-50 pointer-events-none">
     <nav
-      class="mx-auto flex h-13 max-w-[var(--content-width)] items-center gap-1 float px-2.5 pointer-events-auto"
+      class="site-nav-bar mx-auto flex items-center gap-1 float px-2.5 pointer-events-auto" aria-label="主导航"
     >
       <!-- 品牌 -->
-      <RouterLink to="/" :aria-label="siteName" class="site-brand min-w-0 flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1 group">
+      <RouterLink to="/" :aria-label="siteName" class="site-brand min-w-0 flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1">
         <img
           v-if="logoUrl"
           :src="logoUrl"
@@ -113,11 +113,11 @@ onBeforeUnmount(() => {
         />
         <span
           v-else
-          class="grid size-8 place-items-center rounded-[11px] bg-gradient-to-br from-primary to-accent text-on-primary shadow-1 transition-transform duration-300 ease-spring group-hover:rotate-[-8deg] group-hover:scale-110"
+          class="grid size-8 place-items-center rounded-[11px] bg-primary text-on-primary"
         >
           <Sparkles class="size-4" />
         </span>
-        <span class="font-brand truncate text-[17px] tracking-tight">{{ siteName }}</span>
+        <span class="font-brand truncate text-[17px] font-semibold tracking-tight">{{ siteName }}</span>
       </RouterLink>
 
       <!-- 菜单（桌面） -->
@@ -128,6 +128,7 @@ onBeforeUnmount(() => {
           :key="n.to + n.label"
           v-bind="navProps(n)"
           class="navitem"
+          :aria-current="route.path === n.to ? 'page' : undefined"
           :class="{ on: route.path === n.to }"
           @mouseenter="preload(n.to)"
           @focus="preload(n.to)"
@@ -138,7 +139,7 @@ onBeforeUnmount(() => {
         </component>
 
         <div v-if="navMore.length" class="relative" @mouseenter="openMore" @mouseleave="closeMore">
-          <button class="navitem" :class="{ on: inMore || moreOpen }" @click="moreOpen = !moreOpen">
+          <button class="navitem" :aria-expanded="moreOpen" :class="{ on: inMore || moreOpen }" @click="moreOpen = !moreOpen">
             <LayoutGrid class="size-4" />
             更多
             <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': moreOpen }" />
@@ -158,7 +159,8 @@ onBeforeUnmount(() => {
                   @mouseenter="preload(m.to)"
                   @focus="preload(m.to)"
                   @pointerdown="preload(m.to)"
-                  class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-[14px] font-medium text-dim transition-colors hover:bg-primary-soft hover:text-primary-deep"
+                  class="flex min-h-11 items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-[14px] font-medium text-dim transition-colors hover:bg-primary-soft hover:text-primary-deep"
+                  :aria-current="route.path === m.to ? 'page' : undefined"
                   :class="{ 'bg-primary-soft text-primary-deep': route.path === m.to }"
                 >
                   <component :is="m.icon" class="size-4 shrink-0" />
@@ -173,7 +175,7 @@ onBeforeUnmount(() => {
       <!-- 工具 -->
       <div class="ml-auto flex items-center gap-0.5 min-[1152px]:ml-0">
         <form
-          class="hidden sm:flex items-center gap-2 h-9 w-44 md:w-52 rounded-[var(--r-s)] border border-line bg-surface-2/70 px-3 transition-all focus-within:w-60 focus-within:border-primary focus-within:bg-surface"
+          class="hidden sm:flex items-center gap-2 min-h-10 w-44 md:w-52 rounded-[var(--r-s)] border border-line bg-surface-2/70 px-3 transition-all focus-within:w-60 focus-within:border-primary focus-within:bg-surface"
           @submit.prevent="submitSearch"
         >
           <Search class="size-4 shrink-0 text-faint" />
@@ -188,7 +190,7 @@ onBeforeUnmount(() => {
           <kbd class="hidden md:block rounded border border-line px-1 text-[10px] text-faint">⌘K</kbd>
         </form>
 
-        <button class="ico sm:hidden" title="搜索" @click="ui.search = true">
+        <button class="ico sm:hidden" title="搜索" aria-label="搜索" @click="ui.search = true">
           <Search class="size-[18px]" />
         </button>
         <RouterLink
@@ -207,21 +209,21 @@ onBeforeUnmount(() => {
           <button
             class="ico"
             :class="{ 'text-primary bg-primary-soft': ui.pref }"
-            title="外观"
+            title="外观" aria-label="外观" :aria-expanded="ui.pref"
             @click="ui.pref = !ui.pref"
           >
             <Palette class="size-[18px]" />
           </button>
           <PrefPanel />
         </div>
-        <button class="ico" :title="prefs.dark ? '切到亮色' : '切到暗色'" @click="prefs.dark = !prefs.dark">
+        <button class="ico" :title="prefs.dark ? '切到亮色' : '切到暗色'" :aria-label="prefs.dark ? '切到亮色' : '切到暗色'" @click="prefs.dark = !prefs.dark">
           <Sun v-if="prefs.dark" class="size-[18px]" />
           <Moon v-else class="size-[18px]" />
         </button>
-        <RouterLink to="/admin/" class="ico hidden sm:grid" title="后台">
+        <RouterLink to="/admin/" class="ico hidden sm:grid" title="后台" aria-label="后台">
           <Settings class="size-[18px]" />
         </RouterLink>
-        <button class="ico min-[1152px]:hidden" title="菜单" @click="mobileOpen = !mobileOpen">
+        <button class="ico min-[1152px]:hidden" title="菜单" aria-label="菜单" :aria-expanded="mobileOpen" @click="mobileOpen = !mobileOpen">
           <X v-if="mobileOpen" class="size-[18px]" />
           <Menu v-else class="size-[18px]" />
         </button>
@@ -232,14 +234,15 @@ onBeforeUnmount(() => {
     <Transition name="pop">
       <div
         v-if="mobileOpen"
-        class="mt-2 float p-3 pointer-events-auto min-[1152px]:hidden max-h-[calc(100dvh-88px)] overflow-y-auto overscroll-contain"
+        class="mt-2 float p-3 pointer-events-auto min-[1152px]:hidden max-h-[calc(100dvh-var(--nav-height)-var(--nav-top)-24px)] overflow-y-auto overscroll-contain"
       >
-        <form class="flex items-center gap-2 h-10 rounded-[var(--r-s)] border border-line bg-surface-2 px-3.5" @submit.prevent="submitSearch">
+        <form class="flex items-center gap-2 min-h-11 rounded-[var(--r-s)] border border-line bg-surface-2 px-3.5" @submit.prevent="submitSearch">
           <Search class="size-4 shrink-0 text-faint" />
           <input
             v-model="q"
             placeholder="搜索文章…"
-            class="w-full bg-transparent text-[14px] outline-none placeholder:text-faint"
+            aria-label="搜索文章"
+            class="w-full bg-transparent text-[16px] outline-none placeholder:text-faint"
           />
         </form>
 
@@ -249,7 +252,8 @@ onBeforeUnmount(() => {
             v-for="n in [...navMain, ...navMore]"
             :key="n.to + n.label"
             v-bind="navProps(n)"
-            class="flex items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-left text-[14px] font-medium transition-colors"
+            class="flex min-h-11 items-center gap-2.5 rounded-[var(--r-s)] px-3 py-2.5 text-left text-[14px] font-medium transition-colors"
+            :aria-current="route.path === n.to ? 'page' : undefined"
             :class="route.path === n.to ? 'bg-primary-soft text-primary' : 'text-dim hover:bg-surface-3'"
             @pointerdown="preload(n.to)"
             @click="mobileOpen = false"
@@ -264,14 +268,27 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.site-nav {
+  max-width: var(--content-width);
+  margin-inline: auto;
+  padding-top: var(--nav-top);
+  padding-left: max(var(--page-gutter), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--page-gutter), env(safe-area-inset-right, 0px));
+}
+.site-nav-bar {
+  min-height: var(--nav-height);
+}
+.site-brand {
+  min-height: var(--touch-target);
+}
 .navitem {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
+  min-height: 40px;
   padding-inline: 12px;
   border-radius: var(--radius-control);
-  font-size: 14px;
+  font-size: var(--type-caption);
   font-weight: 600;
   color: var(--color-text-muted);
   white-space: nowrap;
@@ -303,12 +320,14 @@ onBeforeUnmount(() => {
 
 /* 窄屏优先保留完整的工具按钮，站名由首页链接的无障碍名称保留。 */
 @media (max-width: 379px) {
-  .site-brand { padding-inline: 0; }
+  .site-brand { padding-inline: 0; min-width: var(--touch-target); justify-content: center; }
   .site-brand .font-brand { display: none; }
 }
 @media (max-width: 639px) {
-  nav .ico { height: 40px; }
+  nav .ico { width: var(--touch-target); height: var(--touch-target); }
+  .site-nav-bar { padding-inline: 6px; }
 }
+@media (pointer: coarse) { .navitem { min-height: var(--touch-target); } }
 @media (min-width: 1152px) and (max-width: 1279px) {
   .navitem {
     padding-inline: 8px;

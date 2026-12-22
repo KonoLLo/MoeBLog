@@ -2,25 +2,10 @@ import type { Context } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { getSecret } from '../../lib/secret'
 import {
-  applySourceConfig,
-  loadSourceConfig,
-  sourceProxyOrigins,
-  parseHeadersColumn,
+  loadPublicSourceAccess,
   explicitSourceProxyOrigins,
-  isHostAllowed,
-  markBookReloginRequired,
-  refreshBookSourceConfig,
   type SourceKind,
-  type SourceSecretColumns,
 } from '../../lib/sourceConfig'
-import {
-  BOOK_AUTH_ERROR_RELOGIN,
-  BOOK_REFRESH_FAILED_CODE,
-  BOOK_REFRESH_FAILED_MESSAGE,
-  BOOK_RELOGIN_CODE,
-  BOOK_RELOGIN_MESSAGE,
-  isBookAuthFailure,
-} from '../../lib/bookAuth'
 import {
   b64urlDecode,
   b64urlEncode,
@@ -31,7 +16,6 @@ import {
   safeEqual,
 } from '../../lib/net'
 import { allowsRequestFields, selectSourcePolicy, type SourcePolicy } from '../../lib/sourcePolicy'
-import { patchComicSourceScript } from '../comic/sourcePatch'
 import { isImageLikeUrl, looksLikeChallengeHtml, looksLikePollutedHtml, sniffImageMime } from './guards'
 
 type Env = { Bindings: Bindings }
@@ -143,9 +127,7 @@ function canShareResponse(res: Response): boolean {
     !/\b(?:private|no-store|no-cache)\b/i.test(control) && maxAges.every(age => age >= CACHE_TTL_SECONDS)
 }
 
-function sourceHasCredentials(cfg: SourceSecretColumns | null): boolean {
-  return !!(cfg && (cfg.headers || cfg.cookie || cfg.token || cfg.account || cfg.password || cfg.refresh_token))
-}
+
 
 const FORWARDABLE = new Set([
   'accept',
@@ -277,15 +259,7 @@ async function readLimitedText(req: Request, maxBytes: number): Promise<string |
   return new TextDecoder().decode(buf)
 }
 
-function sourceAuthErrorResponse(code: string, message: string, status: 401 | 502): Response {
-  return new Response(JSON.stringify({ code, error: message, message }), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-    },
-  })
-}
+
 
 interface UpstreamFetchResult {
   ok: boolean
@@ -435,14 +409,11 @@ async function handleFetchInner(c: Context<Env>) {
     reqBody = text
   }
 
-  let scopeCfg: SourceSecretColumns | null = null
+  let storedConfig = false
   if (parsed.scope) {
-    scopeCfg = await loadSourceConfig(c.env, parsed.scope.kind, parsed.scope.id)
-    if (!scopeCfg) return c.json({ error: '源已停用或删除' }, 403)
-    if (sourceHasCredentials(scopeCfg)) {
-      const policy = parsed.scope.kind === 'book' ? { source_url: scopeCfg.source_url, rule_json: scopeCfg.policy_rule } : { script: patchComicSourceScript(scopeCfg.policy_rule || '') }
-      if (!isHostAllowed(target.toString(), sourceProxyOrigins(c.env, parsed.scope.kind, parsed.scope.id, policy))) return c.json({ error: '源配置已更新，请重新授权' }, 403)
-    }
+    const access = await loadPublicSourceAccess(c.env, parsed.scope.kind, parsed.scope.id)
+    if (!access) return c.json({ error: '源已停用或删除' }, 403)
+    storedConfig = access.has_credentials !== 0
   }
 
   if (!parsed.scope && hasSensitiveHeaders(baseHeaders)) return c.json({ error: '封面代理不支持凭据' }, 403)
@@ -451,70 +422,18 @@ async function handleFetchInner(c: Context<Env>) {
   let policy: SourcePolicy | null = null
   if (parsed.scope) {
     policy = selectSourcePolicy(c.env, parsed.scope, target, method)
-    const storedConfig = sourceHasCredentials(scopeCfg)
-    if (!policy || (storedConfig && !policy.credentials && !policy.explicit) ||
-      (storedConfig && policy.credentials && target.protocol !== 'https:') ||
-      (scopeCfg?.headers && policy.credentials && Object.keys(parseHeadersColumn(scopeCfg.headers)).some(name => !policy!.headers.includes(name.toLowerCase()))) ||
+    if (!policy || policy.credentials || (storedConfig && !policy.explicit) ||
       !allowsRequestFields(policy, target, baseHeaders, reqBody)) {
       return c.json({ error: '源路径、方法或凭据字段未获授权；请管理员配置 SOURCE_PROXY_POLICIES' }, 403)
     }
-    // 已配置登录的源也可有明确批准的公开封面/API 路径。绝不携带存储配置或触发 token 续期。
-    if (policy.explicit && !policy.credentials) scopeCfg = null
+    // Public signing is anonymous by design even for admins. Any authenticated reading capability requires a separate authorization design; never forward stored credentials here.
   }
-  const bookScopeId = parsed.scope?.kind === 'book' ? parsed.scope.id : null
-  let reloginRequired = false
-  let refreshFailure: string | null = null
-  if (bookScopeId !== null && scopeCfg) {
-    const now = Math.floor(Date.now() / 1000)
-    reloginRequired = scopeCfg.auth_error === BOOK_AUTH_ERROR_RELOGIN
-    const expiresAt = typeof scopeCfg.token_expires_at === 'number' ? scopeCfg.token_expires_at : null
-    const expiresSoon = expiresAt !== null && expiresAt <= now + 60
-    if (!reloginRequired && scopeCfg.refresh_token && expiresSoon) {
-      const r = await refreshBookSourceConfig(c.env, bookScopeId, {
-        failedToken: scopeCfg.token ?? null,
-        nowSec: now,
-      })
-      if (r.ok) {
-        scopeCfg = r.row
-      } else if (r.reloginRequired) {
-        reloginRequired = true
-        scopeCfg = {
-          ...scopeCfg,
-          token: null,
-          refresh_token: null,
-          token_expires_at: null,
-          auth_error: BOOK_AUTH_ERROR_RELOGIN,
-        }
-      } else {
-        refreshFailure = r.message || BOOK_REFRESH_FAILED_MESSAGE
-        if (expiresAt !== null && expiresAt <= now) scopeCfg = { ...scopeCfg, token: null }
-      }
-    }
-    if (reloginRequired) scopeCfg = { ...scopeCfg, token: null }
-  }
-
-  const bookAuthManaged =
-    bookScopeId !== null &&
-    !!scopeCfg &&
-    !!(
-      scopeCfg.token ||
-      scopeCfg.refresh_token ||
-      scopeCfg.token_expires_at ||
-      scopeCfg.auth_error ||
-      reloginRequired
-    )
-
-  const buildPrepared = (
-    cfg: SourceSecretColumns | null,
-  ): { headers: Headers; initial: URL; body?: string } | null => {
+  // Public transport is strictly anonymous; authenticated request preparation
+  // and token refresh are deliberately excluded from this route.
+  const buildPrepared = (): { headers: Headers; initial: URL; body?: string } | null => {
     const headers = new Headers(baseHeaders)
-    let finalUrl = target.toString()
-    let finalBody = reqBody
-    if (cfg) {
-      const applied = applySourceConfig({ url: finalUrl, headers, body: finalBody }, cfg)
-      finalUrl = applied.url
-      finalBody = applied.body
-    }
+    const finalUrl = target.toString()
+    const finalBody = reqBody
     const initial = parsePublicHttpUrl(finalUrl)
     if (!initial || !sameHost(initial, base) || initial.pathname !== target.pathname) return null
     if (policy && !allowsRequestFields(policy, initial, headers, finalBody)) return null
@@ -533,30 +452,28 @@ async function handleFetchInner(c: Context<Env>) {
     return { headers, initial, body: finalBody }
   }
 
-  let prepared = buildPrepared(scopeCfg)
+  const prepared = buildPrepared()
   if (!prepared) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
 
   if (policy?.imageOnly) c.header('Cache-Control', 'private, no-store')
-  const permittedRedirects = (headers: Headers) => !policy?.imageOnly && parsed.scope && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared!.initial.toString())
+  const permittedRedirects = (headers: Headers) => !policy?.imageOnly && parsed.scope && !hasSensitiveHeaders(headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared!.initial.toString())
     ? explicitSourceProxyOrigins(c.env, parsed.scope.kind, parsed.scope.id) : new Set<string>()
 
   const allowRedirectTarget = (url: URL, redirectMethod: 'GET' | 'POST') => {
     if (!parsed.scope) return isCoverProxyOrigin(url)
     const next = selectSourcePolicy(c.env, parsed.scope, url, redirectMethod)
-    return !!next && !!next.imageOnly === !!policy?.imageOnly && (!sourceHasCredentials(scopeCfg) || next.credentials) &&
+    return !!next && !!next.imageOnly === !!policy?.imageOnly && !next.credentials &&
       allowsRequestFields(next, url, prepared!.headers, redirectMethod === 'POST' ? prepared!.body : undefined)
   }
   let upstream: Response | null = null
   let cache: Cache | null = null
   let cacheReq: Request | null = null
-  let authRetries = 0
-
-  while (true) {
+  {
     // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
     // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
-    cache = !policy?.imageOnly && method === 'GET' && permittedRedirects(prepared.headers).size === 0 && !noCache && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(prepared.headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared.initial.toString()) ? edgeCache() : null
+    cache = !policy?.imageOnly && method === 'GET' && permittedRedirects(prepared.headers).size === 0 && !noCache && !hasSensitiveHeaders(prepared.headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared.initial.toString()) ? edgeCache() : null
     cacheReq = cache ? cacheKeyFor(prepared.initial.toString(), prepared.headers) : null
     if (cache && cacheReq) {
       try {
@@ -606,60 +523,6 @@ async function handleFetchInner(c: Context<Env>) {
     }
     upstream = fetched.upstream
 
-    let authFailure = false
-    if (bookAuthManaged && (upstream.status === 401 || upstream.status === 403)) {
-      const buf = await readBoundedBody(upstream, MAX_PROXY_BYTES)
-      const sample = new TextDecoder().decode(buf.slice(0, 8192))
-      authFailure = isBookAuthFailure(upstream.status, sample)
-      if (!authFailure) {
-        const rebuilt = new Headers()
-        const ct = upstream.headers.get('Content-Type')
-        if (ct) rebuilt.set('Content-Type', ct)
-        upstream = new Response(buf, { status: upstream.status, headers: rebuilt })
-      }
-    }
-    if (!authFailure) break
-
-    if (reloginRequired) {
-      return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
-    }
-    if (refreshFailure) {
-      return sourceAuthErrorResponse(
-        BOOK_REFRESH_FAILED_CODE,
-        refreshFailure || BOOK_REFRESH_FAILED_MESSAGE,
-        502,
-      )
-    }
-    if (authRetries >= 1) {
-      if (bookScopeId !== null) await markBookReloginRequired(c.env, bookScopeId)
-      return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
-    }
-
-    const refreshToken = (scopeCfg?.refresh_token ?? '').trim()
-    if (bookScopeId !== null && scopeCfg && refreshToken) {
-      const r = await refreshBookSourceConfig(c.env, bookScopeId, { failedToken: scopeCfg.token ?? null })
-      if (r.ok) {
-        scopeCfg = r.row
-        authRetries++
-        const nextPrepared = buildPrepared(scopeCfg)
-        if (!nextPrepared) return c.json({ error: '地址超出授权范围' }, 403)
-        prepared = nextPrepared
-        continue
-      }
-      if (r.reloginRequired) {
-        return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
-      }
-      return sourceAuthErrorResponse(
-        BOOK_REFRESH_FAILED_CODE,
-        r.message || BOOK_REFRESH_FAILED_MESSAGE,
-        502,
-      )
-    }
-
-    if (bookScopeId !== null && scopeCfg?.token) {
-      await markBookReloginRequired(c.env, bookScopeId)
-    }
-    return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
   }
 
   if (!upstream) return c.json({ error: '源站连不上' }, 502)

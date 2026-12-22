@@ -5,6 +5,7 @@
 
 import { versionedAssetUrl } from '@/lib/assets'
 import { abortError, isAbortError, throwIfAborted } from '@/lib/abort'
+import { selectLocal, selectionKey, validateSelection, type SelectionRequest, type SelectionResult } from './legadoSelection'
 
 const SANDBOX_URL = versionedAssetUrl('/workers/book-source-sandbox.html')
 const SANDBOX_FLAG = 'moe-book-source-sandbox'
@@ -12,10 +13,12 @@ const READY_TIMEOUT = 5_000
 const EVAL_TIMEOUT = 5_000
 const MAX_NET_ROUNDS = 8
 const MAX_NET_REQUESTS = 32
+const MAX_SELECT_REQUESTS=16
+const MAX_SELECT_BYTES=512*1024
 
 export interface SandboxNetRequest {
   url: string
-  method: string
+  method: "GET" | "POST"
   body: string
   headers: Record<string, string>
 }
@@ -23,12 +26,116 @@ export interface SandboxNetRequest {
 export interface SandboxNetResponse {
   status: number
   body: string
+  headers?: Record<string,string>
+}
+
+// Only public response metadata. Never send Set-Cookie, Location, authorization
+// or arbitrary upstream headers into the rule sandbox.
+function boundedNetResponse(raw: SandboxNetResponse): SandboxNetResponse {
+  const headers:Record<string,string>={}
+  for(const [key,value] of Object.entries(raw.headers??{})){
+    const name=key.toLowerCase()
+    if(typeof value!=='string'||value.length>256||/[\x00-\x1f\x7f]/.test(value))continue
+    if(name==='content-type'){
+      const mime=value.match(/^([a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)(?:\s*;\s*charset\s*=\s*(?:"([a-z0-9._-]+)"|([a-z0-9._-]+)))?\s*$/i)
+      if(mime){const charset=mime[2]||mime[3];headers[name]=mime[1]+(charset?'; charset='+charset:'')}
+    }else if(name==='retry-after'&&(/^[0-9]{1,10}$/.test(value)||/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)))headers[name]=value
+  }
+  return {status:Number.isInteger(raw.status)&&raw.status>=100&&raw.status<=599?raw.status:0,body:typeof raw.body==='string'?raw.body:'',headers}
+}
+
+export interface SandboxBookMetadata { name?: string; author?: string; abstract?: string }
+export interface SandboxBookState { type: number; values: Record<string,string>; metadata?: SandboxBookMetadata }
+export interface SandboxChapterState { values: Record<string,string>; title?: string; index?: number }
+function boundedMetadata(raw: unknown): SandboxBookMetadata {
+  const out: SandboxBookMetadata = {}
+  if(!raw || typeof raw !== 'object')return out
+  const record=raw as Record<string,unknown>
+  for(const key of ['name','author','abstract'] as const){
+    const value=record[key]
+    if(typeof value==='string')out[key]=value.slice(0,key==='abstract'?4096:512)
+  }
+  return out
+}
+function boundedChapter(raw: SandboxChapterState | undefined): SandboxChapterState | undefined {
+  if(!raw)return
+  return {values:boundedValues(raw.values),title:typeof raw.title==='string'?raw.title.slice(0,512):'',
+    index:typeof raw.index==='number'&&Number.isSafeInteger(raw.index)&&raw.index>=0?raw.index:undefined}
+}
+function boundedValues(raw: unknown): Record<string,string> {
+  const out: Record<string,string> = Object.create(null)
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return out
+  for(const [k,v] of Object.entries(raw).slice(0,64)) {
+    if(!/^[A-Za-z0-9_.-]{1,64}$/.test(k)||/^(?:__proto__|prototype|constructor)$/i.test(k)||
+       /password|cookie|token|auth|credential|secret/i.test(k)||typeof v!=='string'||v.length>2048)continue
+    out[k]=v
+  }
+  return out
+}
+function boundedBook(raw: unknown): SandboxBookState | undefined {
+  if(!raw||typeof raw!=='object')return
+  const o=raw as Partial<SandboxBookState>
+  if(typeof o.type!=='number'||!Number.isSafeInteger(o.type)||o.type < -1||o.type>255)return
+  return {type:o.type,values:boundedValues(o.values),metadata:boundedMetadata(o.metadata)}
+}
+/** Volatile per-source cache; never backed by KV, IndexedDB or browser storage. */
+interface RuleCacheEntry { encoded: string; expiresAt: number }
+type RuleCache = Record<string, RuleCacheEntry>
+const RULE_CACHE_ENTRIES = 32
+const RULE_CACHE_VALUE_LIMIT = 8192
+const RULE_CACHE_TOTAL = 64 * 1024
+const RULE_CACHE_TTL = 10 * 60 * 1000
+function validCacheKey(key: string): boolean {
+  if(!/^(?:text|mem):/.test(key))return false
+  const name=key.slice(key.indexOf(':')+1)
+  return !!name && name.length<=128 && !/[\x00-\x1f\x7f]/.test(name) &&
+    !/^(?:__proto__|prototype|constructor)$/i.test(name) &&
+    !/password|cookie|token|auth|credential|secret|session|device|account|login|登录|密码|令牌|验证码|设备|账号|凭据/i.test(name)
+}
+function boundedCache(raw: unknown, now: number): RuleCache {
+  const out:RuleCache=Object.create(null)
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return out
+  let size=0,count=0
+  const encoder=new TextEncoder()
+  for(const [key,value] of Object.entries(raw).slice(0,RULE_CACHE_ENTRIES*4)){
+    if(count>=RULE_CACHE_ENTRIES)break
+    if(!validCacheKey(key)||!value||typeof value!=='object')continue
+    const {encoded,expiresAt}=value as Partial<RuleCacheEntry>
+    if(typeof encoded!=='string'||encoded.length>RULE_CACHE_VALUE_LIMIT||
+      typeof expiresAt!=='number'||!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt>now+RULE_CACHE_TTL)continue
+    try {
+      const parsed=JSON.parse(encoded)
+      if(key.startsWith('text:')&&typeof parsed!=='string')continue
+    } catch {continue}
+    const bytes=encoder.encode(encoded).length
+    const entrySize=bytes+encoder.encode(key).length
+    if(bytes>RULE_CACHE_VALUE_LIMIT||size+entrySize>RULE_CACHE_TOTAL)continue
+    out[key]={encoded,expiresAt};size+=entrySize;count++
+  }
+  return out
+}
+function sameEntry(a:RuleCacheEntry|undefined,b:RuleCacheEntry|undefined):boolean {
+  return a?.encoded===b?.encoded&&a?.expiresAt===b?.expiresAt
+}
+/** Merge only this evaluation's actual changes, avoiding stale snapshots
+ * erasing unrelated keys written by a concurrent evaluation. */
+function commitCache(current:RuleCache|undefined, before:RuleCache, after:RuleCache, now:number):RuleCache {
+  const live=boundedCache(current,now)
+  for(const key of Object.keys(before)){
+    if(!after[key]&&sameEntry(live[key],before[key]))delete live[key]
+  }
+  for(const [key,entry] of Object.entries(after)){
+    if(!sameEntry(entry,before[key]))live[key]=entry
+  }
+  return boundedCache(live,now)
 }
 
 export interface SandboxState {
   variable: string
   loginHeader: string
   loginInfo: Record<string, string>
+  sourceValues?: Record<string,string>
+  ruleCache?: RuleCache
 }
 
 export interface EvalOptions {
@@ -39,9 +146,13 @@ export interface EvalOptions {
   signal?: AbortSignal
   /** 书源地址与原始 header，供 source.getKey() / source.header 使用 */
   sourceKey?: string
+  sourceName?: string
   sourceHeader?: string
   /** 目录 JS 规则拿到的轻量元素树，存在时沙箱里的 result 是元素数组 */
   elements?: unknown
+  jsonValue?: unknown
+  book?: SandboxBookState
+  chapter?: SandboxChapterState
 }
 
 interface SandboxMessage {
@@ -52,15 +163,25 @@ interface SandboxMessage {
   value?: unknown
   error?: unknown
   missing?: unknown
+  selectionMissing?: unknown
   variable?: unknown
   loginHeader?: unknown
+  sourceValues?: unknown
+  ruleCache?: unknown
+  book?: unknown
+  chapter?: unknown
 }
 
 interface RawResult {
   value: string
   missing: SandboxNetRequest[]
+  selectionMissing: SelectionRequest[]
   variable?: string
   loginHeader?: string
+  sourceValues?: Record<string,string>
+  ruleCache?: unknown
+  book?: SandboxBookState
+  chapter?: SandboxChapterState
 }
 
 interface PendingEval {
@@ -122,9 +243,11 @@ function parseMissing(raw: unknown): SandboxNetRequest[] {
         headers[String(k)] = String(v ?? '')
       }
     }
+    const method=String(o.method??'GET').toUpperCase()
+    if(method!=='GET'&&method!=='POST')throw new Error('书源请求方法暂不支持，仅允许 GET 和 POST')
     out.push({
       url: o.url,
-      method: String(o.method ?? 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
+      method,
       body: typeof o.body === 'string' ? o.body : '',
       headers,
     })
@@ -170,11 +293,22 @@ function onWindowMessage(event: MessageEvent): void {
   pending.delete(id)
   window.clearTimeout(p.timer)
   if (data.ok === true) {
+    let missing:SandboxNetRequest[],selectionMissing:SelectionRequest[]
+    try{
+      missing=parseMissing(data.missing)
+      const raw=data.selectionMissing
+      if(raw!==undefined&&(!Array.isArray(raw)||raw.length>MAX_SELECT_REQUESTS))throw Error('书源选择器请求超出预算')
+      selectionMissing=Array.isArray(raw)?raw.map(validateSelection):[]
+    }catch(e){p.reject(e instanceof Error?e:new Error('书源请求格式无效'));return}
     p.resolve({
       value: typeof data.value === 'string' ? data.value : String(data.value ?? ''),
-      missing: parseMissing(data.missing),
+      missing,selectionMissing,
       variable: typeof data.variable === 'string' ? data.variable : undefined,
       loginHeader: typeof data.loginHeader === 'string' ? data.loginHeader : undefined,
+      sourceValues: data.sourceValues === undefined ? undefined : boundedValues(data.sourceValues),
+      ruleCache:data.ruleCache,
+      book: boundedBook(data.book),
+      chapter: data.chapter && typeof data.chapter === 'object' ? {values:boundedValues((data.chapter as SandboxChapterState).values)} : undefined,
     })
   } else {
     p.reject(new Error(typeof data.error === 'string' && data.error ? data.error : '书源规则执行失败'))
@@ -289,9 +423,21 @@ export async function evalBookSourceJs(
   const state: SandboxState = options?.state ?? { variable: '', loginHeader: '', loginInfo: {} }
   const lib = String(options?.lib ?? '')
   const netCache: Record<string, SandboxNetResponse> = {}
-  const seen = new Set<string>()
-
-  for (let round = 0; round < MAX_NET_ROUNDS; round++) {
+  const selectionCache:Record<string,SelectionResult>=Object.create(null)
+  // Replay is a provisional computation: publish source/book/chapter state only
+  // after no network dependencies remain. A dynamic second POST is unsafe;
+  // never retry a distinct side-effecting request across replay rounds.
+  const initial = { variable: state.variable, loginHeader: state.loginHeader,
+    loginInfo: { ...state.loginInfo }, sourceValues: boundedValues(state.sourceValues) }
+  const cacheClock=Date.now()
+  const ruleCache=boundedCache(state.ruleCache,cacheClock)
+  const book = boundedBook(options?.book)
+  const chapter = boundedChapter(options?.chapter)
+  let fetched = 0,netRounds=0,selected=0,selectionBytes=0
+  let postKey = ''
+  // Preserve the original network replay budget; local pure selectors get
+  // their own bounded rounds, never relaxing network or POST restrictions.
+  for (let round = 0; round < MAX_NET_ROUNDS+MAX_SELECT_REQUESTS; round++) {
     throwIfAborted(signal)
     const outcome = await evalOnceWithDetails(
       {
@@ -299,43 +445,68 @@ export async function evalBookSourceJs(
         result: String(result ?? ''),
         baseUrl: String(baseUrl ?? ''),
         lib,
-        variable: state.variable,
-        loginHeader: state.loginHeader,
-        loginInfo: state.loginInfo,
-        net: netCache,
+        ...initial,
+        book, chapter, ruleCache, cacheClock,
+        ...(options?.jsonValue !== undefined ? {jsonValue:options.jsonValue} : {}),
+        net: netCache,selectionCache,
         sourceKey: String(options?.sourceKey ?? ''),
+        sourceName: String(options?.sourceName ?? '').slice(0,512),
         sourceHeader: String(options?.sourceHeader ?? ''),
         ...(options?.elements !== undefined ? { elements: options.elements } : {}),
       },
       signal,
     )
-    if (outcome.variable !== undefined) state.variable = outcome.variable
-    if (outcome.loginHeader !== undefined) state.loginHeader = outcome.loginHeader
-
-    const missing = outcome.missing.filter(
-      (req) => !Object.prototype.hasOwnProperty.call(netCache, netKey(req)),
-    )
-    if (!missing.length || !options?.net) return outcome.value
-
-    let fetched = 0
-    for (const req of missing) {
+    const missing = outcome.missing.filter(req => !Object.prototype.hasOwnProperty.call(netCache, netKey(req)))
+    const queries=outcome.selectionMissing.filter(req=>!Object.prototype.hasOwnProperty.call(selectionCache,selectionKey(req)))
+    const pendingReads=missing.filter(req=>req.method==='GET')
+    if(queries.length&&!pendingReads.length){
+      // Resolve pure dependencies before any possible write. Missing reads
+      // come first because selector input may be derived from their bodies.
+      for(const req of queries){
+        throwIfAborted(signal)
+        const key=selectionKey(req)
+        if(Object.prototype.hasOwnProperty.call(selectionCache,key))continue
+        if(selected>=MAX_SELECT_REQUESTS)throw Error('书源 JS 选择器请求超出总预算')
+        const encoder=new TextEncoder()
+        selectionBytes+=encoder.encode(key).length
+        if(selectionBytes>MAX_SELECT_BYTES)throw Error('书源 JS 选择器数据超出总预算')
+        const result=selectLocal(req)
+        selectionBytes+=encoder.encode(JSON.stringify(result)).length
+        if(selectionBytes>MAX_SELECT_BYTES)throw Error('书源 JS 选择器数据超出总预算')
+        throwIfAborted(signal)
+        selected++;selectionCache[key]=result
+      }
+      continue
+    }
+    if (!missing.length) {
       throwIfAborted(signal)
-      const key = netKey(req)
-      if (Object.prototype.hasOwnProperty.call(netCache, key)) continue
-      if (fetched >= MAX_NET_REQUESTS) break
-      fetched += 1
-      if (seen.has(key)) {
-        netCache[key] = { status: 0, body: '' }
-        continue
+      if (outcome.variable !== undefined) state.variable = outcome.variable.slice(0,8192)
+      if (outcome.loginHeader !== undefined) state.loginHeader = outcome.loginHeader.slice(0,8192)
+      if(outcome.sourceValues!==undefined)state.sourceValues=outcome.sourceValues
+      if(outcome.ruleCache!==undefined){
+        const next=boundedCache(outcome.ruleCache,cacheClock)
+        state.ruleCache=commitCache(state.ruleCache,ruleCache,next,Date.now())
       }
-      seen.add(key)
-      try {
-        netCache[key] = await options.net(req, signal)
-      } catch (e) {
-        if (isAbortError(e) || signal?.aborted) throw abortError()
-        netCache[key] = { status: 0, body: '' }
+      if(options?.book&&outcome.book){options.book.type=outcome.book.type;options.book.values=outcome.book.values}
+      if(options?.chapter&&outcome.chapter)options.chapter.values=outcome.chapter.values
+      return outcome.value
+    }
+    if(++netRounds>=MAX_NET_ROUNDS)throw new Error('书源规则网络重放未收敛')
+    if(!options?.net)throw new Error('书源规则需要网络，但此处不支持网络访问')
+    // Do not send a speculative POST assembled from an unresolved read or
+    // selector. Re-evaluation decides whether the write is still necessary.
+    for (const req of pendingReads.length?pendingReads:missing) {
+      throwIfAborted(signal)
+      const key=netKey(req)
+      if(Object.prototype.hasOwnProperty.call(netCache,key))continue
+      if(fetched >= MAX_NET_REQUESTS)throw new Error('书源规则请求超出总预算')
+      if(req.method==='POST'){
+        if(postKey&&postKey!==key)throw new Error('书源规则需要多个不同的 POST，安全重放暂不支持')
+        postKey=key
       }
+      fetched++
+      netCache[key]=boundedNetResponse(await options.net(req,signal))
     }
   }
-  return ''
+  throw new Error('书源规则重放未收敛')
 }

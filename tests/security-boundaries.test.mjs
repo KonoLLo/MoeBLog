@@ -18,13 +18,13 @@ const { default: img } = await import('../src/modules/img/index.ts')
 hook.deregister()
 
 const base = 'https://book.example.org'
-const noSecrets = { headers: null, cookie: null, token: null, account: null, password: null }
+const noSecrets = { has_credentials: 0 }
 const row = { id: 3, source_url: base, rule_json: JSON.stringify({ url: base }), ...noSecrets }
 function dbFor(source = row, cfg = noSecrets) {
   return { prepare(sql) {
     return { bind() { return this }, async first() {
       if (sql.includes('rule_json FROM book_sources')) return source
-      if (sql.includes('FROM book_sources')) { assert.match(sql, /enabled = 1/); return cfg }
+      if (sql.includes('FROM book_sources')) { assert.match(sql, /enabled = 1/); assert.match(sql, /AS has_credentials/); return cfg }
       return null
     }}
   }}
@@ -95,7 +95,7 @@ test('代理不能改变已签名协议，停用源不发网络请求，可信�
   assert.match(res.headers.get('Cache-Control'), /no-store/)
 })
 
-test('凭据源禁止跨源重定向且配置变更后不能向旧 origin 转发', async (t) => {
+test('公开签名禁止携带服务端凭据，即使当前显式策略匹配', async (t) => {
   const orig = globalThis.fetch
   t.after(() => { globalThis.fetch = orig })
   let calls = 0
@@ -105,14 +105,14 @@ test('凭据源禁止跨源重定向且配置变更后不能向旧 origin 转发
     assert.equal(init.headers.get('authorization'), 'Bearer fixture-token')
     return new Response(null, { status: 307, headers: { Location: 'https://other.example.org/' } })
   }
-  const cfg = { ...noSecrets, token: 'fixture-token', source_url: base, policy_rule: row.rule_json }
+  const cfg = { has_credentials: 1 }
   const env = { ...envFor(dbFor(row, cfg)), SOURCE_PROXY_POLICIES: JSON.stringify({ 'book:3': [{ origin: base, path: '/chapter', methods: ['GET'], credentials: true, headers: ['authorization'] }] }) }
   const key = await makeFetchKey(env, env.DB, base, '', 60, { kind: 'book', id: 3 })
   assert.equal((await proxyRequest(key, base + '/chapter', env)).status, 403)
-  assert.equal(calls, 1)
-  const updated = { ...cfg, source_url: 'https://new.example.org', policy_rule: '{}' }
+  assert.equal(calls, 0)
+  const updated = { has_credentials: 1 }
   assert.equal((await proxyRequest(key, base + '/chapter', envFor(dbFor(row, updated)))).status, 403)
-  assert.equal(calls, 1)
+  assert.equal(calls, 0)
 })
 
 test('未知大小的响应按实际字节检查，悬停响应按期限停止', async () => {
@@ -145,16 +145,6 @@ test('网盘路径必须留在公开目录，保留合法中文和空格路径�
   assert.equal(result.cfg.root, '/published')
   assert.equal(result.cfg.token, 'fixture-token')
 })
-
-test('R2 与 Telegram 不读取未登记的资源', async () => {
-  const db = dbFor()
-  const env = { DB: db, IMG_BUCKET: { get() { assert.fail('未知资源不触发存储请求') } } }
-  const mounted = new Hono()
-  mounted.route('/api/img', img)
-  assert.equal((await mounted.request('/api/img/r2/202601/abcdef.jpg', {}, env)).status, 404)
-  assert.equal((await mounted.request('/api/img/tg/unknown', {}, env)).status, 404)
-})
-
 
 test('显式批准 CDN 的匿名 GET 可安全跨源，不传 Referer 或自定义请求头', async (t) => {
   const orig = globalThis.fetch

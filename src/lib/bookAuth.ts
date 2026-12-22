@@ -32,16 +32,38 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v)
 }
 
+function isCaptchaLoginScript(loginUrl: string): boolean {
+  return ['/api/v1/auth/captcha', '/api/v1/auth/login', 'captcha_id', 'captcha_answer'].every(marker => loginUrl.includes(marker))
+}
+
+/** Inspect metadata only; never execute loginUrl or loginUi as administrator. */
+export type BookLoginMode = 'captcha' | 'website' | 'native' | 'https-required' | 'none'
+export function inspectBookLogin(loginUrl: unknown, hasLoginUi: boolean, sourceUrl: string): {
+  mode: BookLoginMode; page?: string
+} {
+  const login = typeof loginUrl === 'string' ? loginUrl.trim() : ''
+  if (isCaptchaLoginScript(login)) {
+    return {mode: bookCredentialAuthBase(sourceUrl) ? 'captcha' : 'https-required'}
+  }
+  // A literal URL can be opened by the administrator. Code or a native
+  // action is not a URL, even when it contains an HTTPS URL in its body.
+  if (/^https:\/\/[^\s\\]+$/i.test(login) && !/[<>{}"'\x00-\x1f\x7f]/.test(login)) {
+    try {
+      const parsed = new URL(login)
+      if (bookCredentialAuthBase(parsed.href) && !parsed.username && !parsed.password) {
+        return {mode:'website',page:parsed.href}
+      }
+    } catch { /* fall through to native/unsupported */ }
+  }
+  if (/^http:\/\/[^\s\\]+$/i.test(login)) return {mode:'https-required'}
+  return {mode: login || hasLoginUi ? 'native' : 'none'}
+}
+
 export function hasBookAccountLogin(ruleJson: string): boolean {
   try {
     const obj = JSON.parse(ruleJson) as Record<string, unknown>
     const loginUrl = typeof obj?.loginUrl === 'string' ? obj.loginUrl : ''
-    return (
-      loginUrl.includes('/api/v1/auth/captcha') &&
-      loginUrl.includes('/api/v1/auth/login') &&
-      loginUrl.includes('captcha_id') &&
-      loginUrl.includes('captcha_answer')
-    )
+    return isCaptchaLoginScript(loginUrl)
   } catch {
     return false
   }
@@ -74,6 +96,12 @@ export function bookAuthBase(sourceUrl: string): string | null {
   if (u.username || u.password) return null
   if (!isAllowedAuthHost(u.hostname)) return null
   return u.origin
+}
+
+/** Login and refresh send credentials: never allow cleartext HTTP. */
+export function bookCredentialAuthBase(sourceUrl: string): string | null {
+  const base=bookAuthBase(sourceUrl)
+  return base?.startsWith('https://') ? base : null
 }
 
 interface RawAuthResponse {
@@ -124,6 +152,7 @@ async function postJson(
   path: string,
   payload: Record<string, unknown>,
 ): Promise<{ ok: true; res: RawAuthResponse } | { ok: false; error: string }> {
+  if (bookCredentialAuthBase(base) !== base) return {ok:false,error:'书源登录需要合法的 HTTPS 服务地址'}
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), AUTH_TIMEOUT_MS)
   let res: Response

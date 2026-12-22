@@ -161,7 +161,7 @@ onBeforeUnmount(() => { loadScope.abort(); directoryCache.clear() })
   <section class="card overflow-hidden">
     <div class="tool-heading flex flex-wrap items-center gap-3 border-b border-line px-4 py-5 sm:px-6">
       <div class="min-w-0 flex-1">
-        <h1 class="text-[21px] font-extrabold">网盘</h1>
+        <h1 class="text-[length:var(--type-large-title)] font-bold leading-tight tracking-tight">网盘</h1>
         <p class="mt-1 text-[13.5px] text-dim">
           目录结构由 OpenList 提供。点文件会跳到直链，文件内容不经过本站服务器。
         </p>

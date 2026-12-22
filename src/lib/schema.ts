@@ -52,6 +52,7 @@ const STATEMENTS: string[] = [
     api_url TEXT NOT NULL,
     protocol TEXT NOT NULL DEFAULT 'json',
     enabled INTEGER NOT NULL DEFAULT 1,
+    is_special INTEGER NOT NULL DEFAULT 0,
     timeout_ms INTEGER NOT NULL DEFAULT 3000,
     sort_order INTEGER,
     last_checked_at INTEGER,
@@ -87,6 +88,7 @@ const STATEMENTS: string[] = [
     source_key TEXT NOT NULL UNIQUE,
     script TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
+    is_special INTEGER NOT NULL DEFAULT 0,
     image_mode TEXT NOT NULL DEFAULT 'direct',
     sort_order INTEGER,
     last_checked_at INTEGER,
@@ -105,6 +107,7 @@ const STATEMENTS: string[] = [
     source_url TEXT NOT NULL UNIQUE,
     rule_json TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
+    is_special INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER,
     last_checked_at INTEGER,
     last_latency_ms INTEGER,
@@ -261,10 +264,13 @@ const NEED_COLUMNS: [string, string, string][] = [
   ['book_sources', 'auth_error', 'TEXT'],
   ['video_sites', 'sort_order', 'INTEGER'],
   ['monitor_nodes', 'interval_sec', 'INTEGER NOT NULL DEFAULT 60'],
+  ['video_sites', 'is_special', 'INTEGER NOT NULL DEFAULT 0'],
+  ['comic_sources', 'is_special', 'INTEGER NOT NULL DEFAULT 0'],
+  ['book_sources', 'is_special', 'INTEGER NOT NULL DEFAULT 0'],
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '3'
+const SCHEMA_VERSION = '4'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 

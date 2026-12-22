@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff } from 'lucide-vue-next'
 import { post } from '@/lib/api'
+import { fetchPublicBookImage } from '@/lib/publicBookImage'
 import { loadImage } from '@/lib/comicWorker'
 import { acquireImageSlot,imageTiming,imageMargin } from '@/lib/imageQueue'
 import { isAbortError } from '@/lib/abort'
@@ -17,6 +18,9 @@ const props = withDefaults(
     /** 走 Worker 图片管线：源有 onImageLoad / onThumbnailLoad 时由页面打开 */
     worker?: boolean
     directFirst?: boolean
+    /** Legado public raster pages only: anonymous direct CORS, no proxy. */
+    publicOnly?: boolean
+    alt?: string
     sourceKey?: string
     /** 后台配置 ID，独立于脚本实例 key，仅用于公开代理签名。 */
     sourceId?: number
@@ -35,6 +39,8 @@ const props = withDefaults(
     referer: '',
     maxWidth: 900,
     worker: false,
+    publicOnly:false,
+    alt:'',
     sourceKey: '',
     comicId: '',
     epId: '',
@@ -156,13 +162,13 @@ function resetState() {
 function scheduleRetry(current: number) {
   if (current !== token) return
   lastProxy = ''
-  if (decoding) props.pageCache?.take(props.src)
+  if (decoding&&!props.publicOnly) props.pageCache?.take(props.src)
   abortCurrent()
   dropBlob()
   real.value = ''
   imageTiming(0,true)
   // 后台页不反复消耗流量，翻到这一页再按正常策略重试。
-  if (props.ahead || attempt >= MAX_AUTO_RETRIES) {
+  if (props.publicOnly || props.ahead || attempt >= MAX_AUTO_RETRIES) {
     broken.value = true
     return
   }
@@ -175,7 +181,7 @@ function scheduleRetry(current: number) {
 }
 
 function retryNow() {
-  props.pageCache?.take(props.src)
+  if(!props.publicOnly)props.pageCache?.take(props.src)
   start(false)
 }
 
@@ -196,7 +202,7 @@ function start(keepAttempt = false) {
   const src = props.src
   if (!src) return
   started = 0
-  if (props.worker && !keepAttempt) {
+  if (props.worker && !props.publicOnly && !keepAttempt) {
     const hit = props.pageCache?.get(src)
     if (hit) {
       ensureBlobDecode(current)
@@ -217,7 +223,16 @@ function start(keepAttempt = false) {
       }
       watchSlot(current, !!props.directFirst && props.worker && !keepAttempt)
       releaseFn = release
-      if (props.worker && props.sourceKey && (!props.directFirst || keepAttempt)) {
+      if(props.publicOnly){
+        fetchPublicBookImage(src,ctrl.signal).then(blob=>{
+          if(current!==token||ctrl.signal.aborted)return
+          ensureBlobDecode(current)
+          showBlob(blob)
+        }).catch(()=>{
+          if(current!==token||ctrl.signal.aborted)return
+          scheduleRetry(current)
+        })
+      }else if (props.worker && props.sourceKey && (!props.directFirst || keepAttempt)) {
         loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal, attempt > 0)
           .then((buf) => {
             if (current !== token || ctrl.signal.aborted) return
@@ -249,7 +264,7 @@ function scheduleLoad() {
 }
 
 watch(
-  () => [props.src, props.worker, props.thumb, props.sourceKey, props.comicId, props.epId] as const,
+  () => [props.src, props.worker, props.publicOnly, props.thumb, props.sourceKey, props.comicId, props.epId] as const,
   () => {
     lastProxy = ''
     aspect.value = '4 / 5'
@@ -268,6 +283,10 @@ watch(() => props.ahead, ahead => {
 
 onMounted(() => {
   const el = wrap.value
+  if(props.publicOnly&&typeof IntersectionObserver==='undefined'){
+    // No observer: never eagerly download an entire image directory.
+    visible=true;broken.value=true;return
+  }
   if (props.paged || !el || typeof IntersectionObserver === 'undefined') {
     visible = true
     start()
@@ -304,6 +323,7 @@ onBeforeUnmount(() => {
 })
 
 async function viaProxy() {
+  if(props.publicOnly)return
   const current = token
   if (!controller) {
     controller = new AbortController()
@@ -344,6 +364,7 @@ async function viaProxy() {
 function onError(event: Event) {
   if ((event.target as HTMLImageElement).getAttribute('src') !== real.value) return
   if (currentImageMissing()) return
+  if (props.publicOnly){scheduleRetry(token);return}
   if (props.worker) {
     // A failed direct request must use the source's headers and shared host signature.
     if (props.directFirst && real.value === props.src) return start(true)
@@ -364,7 +385,7 @@ function currentImageMissing(): boolean {
 
 // 上方图片的真实高度可能与占位不同。以第一张可见图为准，仅补偿浏览器未校正的位移。
 function stripAnchor() {
-  if (!props.pageCache || props.paged || !wrap.value || wrap.value.getBoundingClientRect().bottom > 0) return
+  if (!(props.pageCache||props.publicOnly) || props.paged || !wrap.value || wrap.value.getBoundingClientRect().bottom > 0) return
   let el = wrap.value.nextElementSibling
   while (el && el.getBoundingClientRect().bottom <= 0) el = el.nextElementSibling
   if (!el) return
@@ -382,7 +403,7 @@ function onLoad(event: Event) {
   if (!real.value || img.getAttribute('src') !== real.value) return
   const direct = real.value === props.src
   // 防盗链占位图是合法的 200 图片：直连命中时改走带源请求头的 Worker 管线，代理仍拿到占位图则按失败重试
-  if (props.worker && props.sourceKey && img.naturalWidth === 728 && img.naturalHeight === 728) {
+  if (!props.publicOnly && props.worker && props.sourceKey && img.naturalWidth === 728 && img.naturalHeight === 728) {
     if (direct) {
       if (props.directFirst) start(true)
       else scheduleRetry(token)
@@ -398,7 +419,7 @@ function onLoad(event: Event) {
   if(started) imageTiming(performance.now()-started)
   if (img.naturalWidth && img.naturalHeight) aspect.value = img.naturalWidth + ' / ' + img.naturalHeight
   if (usingProxy) lastProxy = real.value
-  if (decoding) props.pageCache?.put(props.src, decoding)
+  if (decoding&&!props.publicOnly) props.pageCache?.put(props.src, decoding)
   decoding = undefined
   loaded.value = true
   if (restore) void nextTick(restore)
@@ -409,7 +430,7 @@ function onLoad(event: Event) {
 <template>
   <div ref="wrap" class="relative w-full" :class="props.wrapClass || 'min-h-[120px]'">
     <div
-      v-if="props.pageCache && !props.paged && !loaded && !broken"
+      v-if="(props.pageCache || props.publicOnly) && !props.paged && !loaded && !broken"
       aria-hidden="true"
       class="mx-auto w-full"
       :style="{ aspectRatio: aspect, maxWidth: props.maxWidth + 'px' }"
@@ -419,11 +440,11 @@ function onLoad(event: Event) {
     <img
       v-if="!broken && real"
       :src="real"
-      alt=""
+      :alt="props.alt"
       referrerpolicy="no-referrer"
       decoding="async"
       :class="[props.imgClass || 'mx-auto block w-full', 'transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0']"
-      :style="[props.imgClass ? {} : { maxWidth: props.maxWidth + 'px' }, props.pageCache && !props.paged && !loaded ? { height: '1px' } : {}]"
+      :style="[props.imgClass ? {} : { maxWidth: props.maxWidth + 'px' }, (props.pageCache||props.publicOnly) && !props.paged && !loaded ? { height: '1px' } : {}]"
       @load="onLoad"
       @error="onError"
     />
@@ -435,7 +456,7 @@ function onLoad(event: Event) {
       @click="retryNow"
     >
       <ImageOff class="size-6" />
-      <span>图片加载失败</span>
+      <span>{{ props.publicOnly ? '公开图片未加载或加载失败' : '图片加载失败' }}</span>
       <span class="text-[11.5px] underline underline-offset-2">点击重试</span>
     </button>
   </div>

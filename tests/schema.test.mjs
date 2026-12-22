@@ -48,7 +48,7 @@ test('空库建好后，下一实例只按主键查一次，热请求不查库',
   await start(db)
   await start(db)
   assert.equal(calls.length, 1)
-  const plan = sql.prepare('EXPLAIN QUERY PLAN ' + calls[0]).get('3', 0)
+  const plan = sql.prepare('EXPLAIN QUERY PLAN ' + calls[0]).get('4', 0)
   assert.match(plan.detail, /SEARCH site_config USING INDEX .*key=/)
 })
 
@@ -114,4 +114,57 @@ test('运行时为旧监控节点补上采样周期，保留节点与自定义�
   sql.exec("UPDATE monitor_nodes SET interval_sec=120 WHERE token='a'")
   await (await coldStart())(db)
   assert.equal(sql.prepare("SELECT interval_sec FROM monitor_nodes WHERE token='a'").get().interval_sec, 120)
+})
+
+test('旧视频、漫画、小说源默认普通，重复升级保留分类、ID 与旧配置', async t => {
+  const { sql, db } = fixture(t)
+  sql.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'))
+  sql.exec(`
+    ALTER TABLE comic_sources ADD COLUMN cookie TEXT;
+    ALTER TABLE book_sources ADD COLUMN token TEXT;
+    INSERT INTO video_sites(id,name,api_url,created_at) VALUES(42,'video','https://example.org/v',1);
+    INSERT INTO comic_sources(id,name,source_key,script,cookie,created_at) VALUES(43,'comic','c','rules','private-cookie',1);
+    INSERT INTO book_sources(id,name,source_url,rule_json,token,created_at) VALUES(44,'book','https://example.org/b','{}','private-token',1);
+  `)
+  await (await coldStart())(db)
+  for (const [table,id] of [['video_sites',42],['comic_sources',43],['book_sources',44]]) {
+    assert.equal(sql.prepare(`SELECT is_special FROM ${table} WHERE id=?`).get(id).is_special, 0)
+    sql.prepare(`UPDATE ${table} SET is_special=1 WHERE id=?`).run(id)
+  }
+  sql.exec("UPDATE site_config SET value='3' WHERE key='_schema_version'")
+  await (await coldStart())(db)
+  for (const [table,id] of [['video_sites',42],['comic_sources',43],['book_sources',44]])
+    assert.equal(sql.prepare(`SELECT is_special FROM ${table} WHERE id=?`).get(id).is_special, 1)
+  assert.equal(sql.prepare('SELECT cookie FROM comic_sources WHERE id=43').get().cookie,'private-cookie')
+  assert.equal(sql.prepare('SELECT token FROM book_sources WHERE id=44').get().token,'private-token')
+})
+
+test('从实际 v3 缺分级列的数据库手动迁移到 v4，及 v4 后再次执行 SQL 均安全', async t => {
+  const { sql, db } = fixture(t)
+  await (await coldStart())(db)
+  // 新库运行时建表也有 DEFAULT 0，导入代码不必传新字段。
+  sql.exec(`
+    INSERT INTO video_sites(name,api_url,created_at) VALUES('v','https://example.org/v',1);
+    INSERT INTO comic_sources(name,source_key,script,account,password,created_at) VALUES('c','c','rules','a','b',1);
+    INSERT INTO book_sources(name,source_url,rule_json,token,created_at) VALUES('b','https://example.org/b','{}','t',1);
+  `)
+  for (const table of ['video_sites','comic_sources','book_sources']) {
+    assert.equal(sql.prepare(`SELECT is_special FROM ${table}`).get().is_special,0)
+    sql.exec(`ALTER TABLE ${table} DROP COLUMN is_special`)
+  }
+  sql.exec("UPDATE site_config SET value='3' WHERE key='_schema_version'")
+  const migration = readFileSync(new URL('../migrations/0014_source_levels.sql', import.meta.url),'utf8')
+  sql.exec(migration)
+  await (await coldStart())(db)
+  assert.equal(sql.prepare("SELECT value FROM site_config WHERE key='_schema_version'").get().value,'4')
+  for (const table of ['video_sites','comic_sources','book_sources']) {
+    assert.equal(sql.prepare(`SELECT is_special FROM ${table}`).get().is_special,0)
+    sql.exec(`UPDATE ${table} SET is_special=1`)
+  }
+  sql.exec(migration)
+  await (await coldStart())(db)
+  for (const table of ['video_sites','comic_sources','book_sources'])
+    assert.equal(sql.prepare(`SELECT is_special FROM ${table}`).get().is_special,1)
+  assert.equal(sql.prepare('SELECT password FROM comic_sources').get().password,'b')
+  assert.equal(sql.prepare('SELECT token FROM book_sources').get().token,'t')
 })

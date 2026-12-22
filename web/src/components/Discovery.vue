@@ -11,6 +11,7 @@ const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,l
 const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more'])
 const query=defineModel<string>('query',{required:true})
 const source=defineModel<string|number>('source',{required:true})
+function pickSource(value: string | number) { source.value=value }
 const library=ref(false)
 const backupKind = computed(()=>props.kind==='小说'?'book':'comic')
 const fileInput = ref<HTMLInputElement>()
@@ -58,7 +59,7 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
      <button v-if="canBrowse" @click="emit('browse')">分类</button>
      <button :class="{active:library}" @click="library=true"><Bookmark :size="16"/>我的收藏<span v-if="shelf.length">{{shelf.length}}</span></button>
    </div>
-   <SearchBar v-model="query" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" v-model="source" :options="options"/></SearchBar>
+   <SearchBar v-model="query" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" :model-value="source" :options="options" @update:model-value="pickSource"/></SearchBar>
  </div>
 
  <div v-if="!library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">

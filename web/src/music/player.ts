@@ -4,6 +4,8 @@ import { toast } from '@/lib/toast'
 import { identity, mediaUrl, type Song } from './tracks'
 import { readChapterPosition, saveAudiobookProgress } from './progress'
 import { call } from './client'
+import { isRateLimitedError, UPSTREAM_LIMIT_MESSAGE } from './errors'
+import { clearLegadoAudioQueue, isLegadoAudioEntry, isLegadoAudioSong, resolveLegadoAudioEntry } from './legadoAudioQueue'
 interface LrcLine {
   time: number
   text: string
@@ -85,6 +87,11 @@ export const sourceIndex = ref(0)
 export const favorites = ref(readLibrary('favorites'))
 let sequence = 0
 let loadedSong: Song | undefined
+let legadoRequest: AbortController | undefined
+function abortLegadoRequest() {
+  legadoRequest?.abort()
+  legadoRequest = undefined
+}
 let ignorePause = false
 let lastKnownPosition = 0
 let lastSavedSecond = -1
@@ -104,12 +111,14 @@ function save(key: string, rows: Song[]) {
   }
 }
 export function favorite(song: Song) {
+  if (isLegadoAudioSong(song)) { toast('请在书籍详情页收藏整本有声书', 'info'); return }
   const rows = favorites.value.filter((x) => identity(x) !== identity(song))
   if (rows.length === favorites.value.length) rows.unshift(song)
   favorites.value = rows
   save('favorites', rows)
 }
 export function enqueue(rows: Song[], i: number, position?: number) {
+  if (!rows.some(isLegadoAudioSong)) clearLegadoAudioQueue()
   list.value = rows.slice()
   configured.value = true
   play(i, true, 0, position)
@@ -153,6 +162,8 @@ export function flushMusicProgress() {
 }
 
 export function stop() {
+  abortLegadoRequest()
+  clearLegadoAudioQueue()
   flushMusicProgress()
   clearInterval(clock)
   sleepMinutes.value = 0
@@ -167,7 +178,8 @@ export function stop() {
   lastKnownPosition = 0
   lastSavedSecond = -1
 }
-async function resolveTrack(song: Song, from: number, position = 0) {
+async function resolveTrack(song: Song, from: number, position?: number) {
+  abortLegadoRequest()
   flushMusicProgress()
   const seq = ++sequence
   const a = audio.value
@@ -181,16 +193,24 @@ async function resolveTrack(song: Song, from: number, position = 0) {
   lrc.value = []
   lrcIdx.value = -1
   const reasons: string[] = []
+  let limited = false
   for (let i = from; i < (song.entries?.length || 0); i++) {
-    const { source, item } = song.entries![i]
+    const entry = song.entries![i]
+    const { source, item } = entry
+    const legado = isLegadoAudioEntry(entry)
     sourceIndex.value = i
     try {
       let result
       try {
-        result = await call(source, 'getMediaSource', item, quality.value)
+        if (legado) {
+          const request = new AbortController()
+          legadoRequest = request
+          result = await resolveLegadoAudioEntry(entry, request.signal)
+          if (legadoRequest === request) legadoRequest = undefined
+        } else result = await call(source, 'getMediaSource', item, quality.value)
       } catch (e) {
         const message = e instanceof Error ? e.message : ''
-        if (/音频档|音质|quality|不支持.*档/i.test(message))
+        if (!legado && /音频档|音质|quality|不支持.*档/i.test(message))
           result = await call(source, 'getMediaSource', item)
         else throw e
       }
@@ -209,8 +229,8 @@ async function resolveTrack(song: Song, from: number, position = 0) {
       a.src = url
       a.load()
       loadedSong = song
-      let start = Number.isFinite(position) ? Math.max(0, position) : 0
-      if (!start) start = readChapterPosition(song)
+      let start = typeof position === 'number' && Number.isFinite(position) ? Math.max(0, position) : 0
+      if (!start && (!legado || position === undefined)) start = readChapterPosition(song)
       lastKnownPosition = start
       lastSavedSecond = Math.floor(start)
       saveAudiobookProgress(song, start)
@@ -230,7 +250,7 @@ async function resolveTrack(song: Song, from: number, position = 0) {
       }
       if (start > 0 && a.readyState < 1) a.addEventListener('loadedmetadata', begin, { once: true })
       else begin()
-      void call(source, 'getLyric', item)
+      if (!legado) void call(source, 'getLyric', item)
         .then((r) => {
           if (seq !== sequence || typeof r?.rawLrc !== 'string') return
           lrcLoadedIdx = cur.value
@@ -241,6 +261,7 @@ async function resolveTrack(song: Song, from: number, position = 0) {
       return
     } catch (e) {
       if (seq !== sequence) return
+      if (isRateLimitedError(e)) limited = true
       const message = e instanceof Error && e.message ? e.message : '暂时无法播放'
       reasons.push(message)
     }
@@ -249,7 +270,7 @@ async function resolveTrack(song: Song, from: number, position = 0) {
   loadedSong = undefined
   resolving.value = false
   const unique = [...new Set(reasons.filter(Boolean))]
-  errText.value = unique[0] || '暂时没有可用的播放地址，请尝试其他音源'
+  errText.value = limited ? UPSTREAM_LIMIT_MESSAGE : unique[0] || '暂时没有可用的播放地址，请尝试其他音源'
   toast(errText.value, 'err')
 }
 export function switchSource(i: number) {
@@ -491,6 +512,7 @@ export function onPlaying() {
 /** 有些条目地址是空的，往后顺延最多 5 个 */
 export function play(idx: number, autoplay = true, tries = 0, position?: number) {
   if (idx < 0 || idx >= list.value.length) return
+  abortLegadoRequest()
   active.value = true
   resolving.value = false
   ++sequence

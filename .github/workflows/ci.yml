@@ -23,15 +23,20 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
-      - name: Isolated Worker authentication acceptance
-        run: node --test tests/auth-hardening.integration.mjs
-      - name: Isolated Worker security acceptance
+      - name: Isolated Worker authentication and upstream credential acceptance
+        run: node --test tests/auth-hardening.integration.mjs tests/upstream-credentials.integration.mjs
+      - name: Isolated image response and real-browser acceptance
+        run: MOE_IMG_CHROME=1 node --test tests/img-response.integration.mjs
+      - name: Isolated draft source-policy acceptance
         run: node --test tests/security-acceptance.integration.mjs
-      - name: Venera Chromium regression (local fixture)
-        run: |
-          export MOEBLOG_CHROMIUM="$(command -v google-chrome || command -v chromium)"
-          test -n "$MOEBLOG_CHROMIUM"
-          "$MOEBLOG_CHROMIUM" --version
-          node --test tests/security-venera-browser.integration.mjs
+      - name: Isolated Legado real-browser acceptance
+        run: node tests/legado-browser.integration.mjs
       - run: npm run build
-
+      - name: Isolated HIG browser visual acceptance
+        run: node tests/hig-browser.integration.mjs
+      - name: Isolated Venera real-browser acceptance
+        run: |
+          node tests/venera-browser.integration.mjs
+          export MOEBLOG_CHROMIUM="$(command -v google-chrome)"
+          test -n "$MOEBLOG_CHROMIUM"
+          node --test tests/security-venera-browser.integration.mjs

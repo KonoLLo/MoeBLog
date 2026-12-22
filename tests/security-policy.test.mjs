@@ -31,7 +31,7 @@ test('占位符只能出现在声明字段，查询字段、路径和 JSON 嵌�
   assert.equal(allowsRequestFields(p,url,headers,'{"account":{"nested":"__MOE_SRC_ACCOUNT__"}}'),false)
   assert.equal(allowsRequestFields(p,url,headers,'{"unknown":"__MOE_SRC_ACCOUNT__"}'),false)
 })
-test('合法认证 POST 经实际 Hono 代理入口、替换声明字段，未配置或额外字段拒绝且不出网',async t=>{
+test('公开 Hono 代理禁止配置凭据 POST，即使字段与显式策略匹配',async t=>{
   const old=globalThis.fetch
   t.after(()=>{globalThis.fetch=old})
   let calls=0
@@ -43,7 +43,7 @@ test('合法认证 POST 经实际 Hono 代理入口、替换声明字段，未�
     assert.deepEqual(JSON.parse(init.body),{account:'fixture-account',keyword:'fixture'})
     return new Response('fixture',{headers:{'Content-Type':'text/plain'}})
   }
-  const cfg={headers:null,cookie:null,token:'fixture-token',account:'fixture-account',password:null,source_url:origin,policy_rule:'{}'}
+  const cfg={has_credentials:1}
   const db={prepare(){return{bind(){return this},async first(){return cfg}}}}
   const env={STREAM_SECRET:'fixture-only',DB:db}
   const key=await makeFetchKey(env,db,origin,'',60,scope)
@@ -55,8 +55,8 @@ test('合法认证 POST 经实际 Hono 代理入口、替换声明字段，未�
   assert.equal((await request(body,env)).status,403)
   assert.equal((await request({...body,extra:'x'},{...env,...policyEnv})).status,403)
   assert.equal(calls,0)
-  assert.equal((await request(body,{...env,...policyEnv})).status,200)
-  assert.equal(calls,1)
+  assert.equal((await request(body,{...env,...policyEnv})).status,403)
+  assert.equal(calls,0)
 })
 test('媒体流等待数据时超时并取消，播放暂停时不超时',async()=>{
   let cancelled=false
@@ -108,7 +108,7 @@ test('HTTP 匿名 POST 仅接受标准 XMLHttpRequest 标记；其他值或凭�
   t.after(() => { globalThis.fetch = old })
   const origin = 'http://public-comic.example.org'
   const scope = { kind: 'comic', id: 19 }
-  const cfg = { headers:null, cookie:null, token:null, account:null, password:null }
+  const cfg = { has_credentials:0 }
   const db = { prepare() { return { bind(){return this}, async first(){return cfg} } } }
   const env = { DB: db, STREAM_SECRET: 'fixture-only-http-signing',
     SOURCE_PROXY_POLICIES: JSON.stringify({'comic:19': [{origin, path:'/data/rank', methods:['POST'], credentials:false}]}) }

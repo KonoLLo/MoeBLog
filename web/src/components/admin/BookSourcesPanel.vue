@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DefaultSource from "./DefaultSource.vue"
+import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
@@ -18,6 +19,7 @@ interface BookSourceRow {
   source_url: string
   rule_size: number
   enabled: number
+  is_special: number
   headers_configured: number
   cookie_configured: number
   token_configured: number
@@ -27,6 +29,8 @@ interface BookSourceRow {
   token_expires_at?: number | null
   relogin_required?: number
   has_account_login?: number
+  login_mode?: "captcha" | "website" | "native" | "https-required" | "none"
+  login_page?: string | null
 }
 
 interface BookSourceDetail extends BookSourceRow {
@@ -213,7 +217,7 @@ onMounted(() => {
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">小说源</h1>
-        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。管理书源、登录状态与默认源。</p>
+        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。管理书源、登录状态与默认源。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索。</p>
         <div class="src-stats" aria-label="小说源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
@@ -308,13 +312,16 @@ onMounted(() => {
                 </td>
                 <td>
                   <span class="src-name">
-                    <strong>{{ s.name }}</strong>
+                    <strong>{{ s.name }}</strong> <SourceLevelControl :endpoint="BAPI + '/sources/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" />
                     <span class="src-sub">{{ s.source_url }}</span>
                   </span>
                 </td>
                 <td>
-                  <div v-if="s.has_account_login || s.relogin_required" class="src-chips">
+                  <div v-if="s.has_account_login || s.relogin_required || (s.login_mode && s.login_mode !== 'none')" class="src-chips">
                     <span v-if="s.has_account_login" class="src-pill info">账号登录</span>
+                    <span v-else-if="s.login_mode === 'website'" class="src-pill info">源站登录</span>
+                    <span v-else-if="s.login_mode === 'native'" class="src-pill">原生登录待适配</span>
+                    <span v-else-if="s.login_mode === 'https-required'" class="src-pill bad">需 HTTPS 登录</span>
                     <span v-if="s.relogin_required" class="src-pill bad">需要重新登录</span>
                     <span v-else-if="s.refresh_token_configured" class="src-pill ok">自动续期</span>
                   </div>
@@ -373,7 +380,7 @@ onMounted(() => {
           </table>
         </div>
         <p class="src-note">
-          支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。敏感字段不会回显，配置保存在服务端，由代理请求源站时注入。
+          支持 CSS、JSON 路径、正则替换以及部分 XPath 和 JS 规则；原生 App 专属接口仍有兼容限制。敏感字段不会回显，配置保存在服务端，由代理请求源站时注入。
         </p>
       </section>
     </template>
@@ -414,7 +421,7 @@ onMounted(() => {
             placeholder='{"bookSourceName":"…","bookSourceUrl":"…","ruleSearch":{…}}'
           ></textarea>
         </label>
-        <p class="src-modal-note">支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。</p>
+        <p class="src-modal-note">支持 CSS、JSON 路径、正则替换以及部分 XPath 和 JS 规则；原生 App 专属接口仍有兼容限制。</p>
       </div>
       <template #footer>
         <button type="button" class="btn" :disabled="submitting" @click="closeModal">取消</button>
@@ -441,6 +448,8 @@ onMounted(() => {
       :initial="configTarget"
       :definition="configTarget.rule_json"
       :captcha-login="!!configTarget.has_account_login"
+      :book-login-mode="configTarget.login_mode"
+      :book-login-page="configTarget.login_page"
       @close="configTarget = null"
       @saved="load"
     />

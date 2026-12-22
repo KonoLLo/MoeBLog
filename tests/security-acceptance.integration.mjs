@@ -78,7 +78,7 @@ test('隔离实际 Worker：14 源目录、源签名、匿名与认证路径、�
   const post=(path,body,header={})=>req(path,{method:'POST',headers:{'Content-Type':'application/json',...header},body:JSON.stringify(body)})
   assert.equal((await req('/api/auth/me')).status,200)
   const db=await mf.getD1Database('DB'),bucket=await mf.getR2Bucket('IMG_BUCKET')
-  assert.equal((await db.prepare("SELECT value FROM site_config WHERE key='_schema_version'").first()).value,'3')
+  assert.equal((await db.prepare("SELECT value FROM site_config WHERE key='_schema_version'").first()).value,'4')
   for(let i=1;i<=7;i++){
     const o=bookOrigin(i)
     const rule=JSON.stringify({bookSourceName:'book '+i,bookSourceUrl:o,searchUrl:o+'/search',ruleContent:{content:'main'},cover: i===3?coverOrigin+'/images/a.png':o+'/cover.png'})
@@ -112,8 +112,8 @@ test('隔离实际 Worker：14 源目录、源签名、匿名与认证路径、�
   const custom=await proxy('read',{sourceId:2,base:bookOrigin(2)},bookOrigin(2)+'/api/books',{headers:{'x-proxy-x-reader-client':'fixture-reader'}})
   assert.equal(custom.status,200)
   const auth=await proxy('read',{sourceId:3,base:authOrigin},authOrigin+'/api/books?id=2',{method:'POST',headers:{'x-proxy-content-type':'application/json'},body:JSON.stringify({keyword:'fixture',page:1})})
-  assert.equal(auth.status,200,await auth.clone().text())
-  assert.equal((await auth.json()).result,'authenticated content')
+  assert.equal(auth.status,403,await auth.clone().text())
+  assert.equal(outbound.some(x=>x.origin===authOrigin),false)
   // 即使后台 token 已过期，公开封面不触发刷新、不读取登录凭据。
   await db.prepare('UPDATE book_sources SET refresh_token=?, token_expires_at=0 WHERE id=3').bind('fixture-expired-refresh').run()
   const avatar=await proxy('read',{sourceId:3,base:coverOrigin},coverOrigin+'/images/a.png')
@@ -127,7 +127,7 @@ test('隔离实际 Worker：14 源目录、源签名、匿名与认证路径、�
   assert.equal(rejectPath.status,403)
   assert.equal(outbound.length,before)
   const ua=await proxy('read',{sourceId:4,base:bookOrigin(4)},bookOrigin(4)+'/api/info')
-  assert.equal(ua.status,200)
+  assert.equal(ua.status,403)
   const form=await proxy('read',{sourceId:5,base:bookOrigin(5)},bookOrigin(5)+'/search',{method:'POST',headers:{'x-proxy-content-type':'application/x-www-form-urlencoded'},body:'keyword=fixture'})
   assert.equal(form.status,200)
   // Manga runtime key may differ from persisted key. Worker and non-worker image fallback use the same authorized row.
@@ -141,7 +141,7 @@ test('隔离实际 Worker：14 源目录、源签名、匿名与认证路径、�
   assert.equal(cpost.status,200)
   await db.prepare('UPDATE comic_sources SET enabled=0 WHERE id=1').run()
   assert.equal((await sign('comic',{sourceId:1,base:comicOrigin(1)})).status,403)
-  // R2 historical row remains accessible and unregistered objects cannot be read.
+  // R2 historical row remains accessible; missing bytes return 404. Registration is deferred.
   const imageKey='202601/aabb.png'
   await bucket.put(imageKey,png,{httpMetadata:{contentType:'image/png'}})
   await db.prepare('INSERT INTO images (name,backend,remote_key,url,size,mime,created_at) VALUES (?,?,?,?,?,?,0)')
@@ -164,5 +164,5 @@ test('隔离实际 Worker：14 源目录、源签名、匿名与认证路径、�
   const login=await post('/api/auth/login',{password:'fixture-admin-password'})
   assert.equal(login.status,200,await login.clone().text())
   assert.match(login.headers.get('Set-Cookie'),/HttpOnly/i)
-  assert.equal((await db.prepare("SELECT value FROM site_config WHERE key='_schema_version'").first()).value,'3')
+  assert.equal((await db.prepare("SELECT value FROM site_config WHERE key='_schema_version'").first()).value,'4')
 })

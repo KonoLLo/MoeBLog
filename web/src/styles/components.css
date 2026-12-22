@@ -11,7 +11,7 @@
     .tool-heading > div:first-child { display: contents; }
     .tool-heading h1 { margin-right: auto; font-size: 19px; }
     .tool-heading > div:first-child > p { order: 2; flex: 0 0 100%; margin: 0; }
-    .tool-heading .btn, .browse-bar .btn, .adm-tools .btn, .empty .btn { min-height: 40px; }
+    .tool-heading .btn, .browse-bar .btn, .adm-tools .btn, .empty .btn { min-height: var(--touch-target); }
     .tool-heading.emu-heading h1 { flex: 0 0 100%; }
     .tool-heading.emu-heading > div:first-child > p { order: 0; }
     .tool-heading.emu-heading label { flex: 1; }
@@ -23,7 +23,13 @@
     width: 100%;
     max-width: var(--content-width);
     margin-inline: auto;
-    padding-inline: clamp(16px, 3vw, 36px);
+    padding-left: max(var(--page-gutter), env(safe-area-inset-left, 0px));
+    padding-right: max(var(--page-gutter), env(safe-area-inset-right, 0px));
+  }
+
+  /* Fixed navigation and content share the same safe-area geometry. */
+  .site-main-padded {
+    padding-top: calc(var(--nav-height) + var(--nav-top) + 20px);
   }
 
   /* ---- 面板：靠背景、留白和边框区分；悬浮时才加一点阴影 ---- */
@@ -40,7 +46,7 @@
   .card-hover:hover {
     border-color: color-mix(in oklch, var(--color-primary) 40%, transparent);
     box-shadow: var(--shadow-panel-hover);
-    transform: translateY(-2px);
+    transform: none;
   }
 
   /* 侧栏小卡的底色：带一点主题色的浅底，而不是纯白。
@@ -62,9 +68,7 @@
   .float {
     border: 1px solid var(--color-border);
     border-radius: var(--radius-panel-lg);
-    background: color-mix(in oklch, var(--color-surface) 88%, transparent);
-    backdrop-filter: blur(18px) saturate(1.5);
-    -webkit-backdrop-filter: blur(18px) saturate(1.5);
+    background: var(--color-surface);
     box-shadow: var(--sh-2);
   }
 
@@ -89,8 +93,8 @@
   }
   body.wall-transparent.glass .card,
   body.wall-transparent.glass .float {
-    backdrop-filter: blur(16px) saturate(1.4);
-    -webkit-backdrop-filter: blur(16px) saturate(1.4);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
 
   /* 外观面板里的三项卡片样式开关，类挂在 body 上 */
@@ -101,9 +105,13 @@
   body.tint .card {
     background: color-mix(in oklch, var(--color-primary-soft) 45%, var(--color-surface));
   }
-  body.glass .card {
-    background: color-mix(in oklch, var(--color-surface) 58%, transparent);
-    backdrop-filter: blur(24px) saturate(1.6);
+  body.glass:not(.wall-transparent) .float {
+    background: color-mix(in oklch, var(--color-surface) 92%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  body.glass:not(.wall-transparent) .card {
+    background: color-mix(in oklch, var(--color-surface) 96%, transparent);
   }
 
   /* ---- 按钮：不用阴影，悬浮和按下只靠位移与明暗反馈 ---- */
@@ -112,14 +120,14 @@
     align-items: center;
     justify-content: center;
     gap: 7px;
-    height: 40px;
-    padding-inline: 16px;
-    border: 1px solid var(--color-primary-hover);
+    min-height: var(--touch-target);
+    padding: 8px 16px;
+    border: 1px solid transparent;
     border-radius: var(--radius-control);
-    background: linear-gradient(180deg, color-mix(in oklch, var(--color-primary) 88%, white), var(--color-primary));
+    background: var(--color-primary);
     color: var(--on-primary);
-    font-size: 14px;
-    font-weight: 700;
+    font-size: var(--type-callout);
+    font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
     transition:
@@ -128,13 +136,12 @@
       background var(--dur-fast) var(--ease-out),
       border-color var(--dur-fast) var(--ease-out);
   }
-  .btn:hover {
-    transform: translateY(-1px);
-    filter: brightness(1.05);
+  .btn:where(:not(:disabled)):hover {
+    background: var(--color-primary-hover);
   }
   .btn:active {
     transform: scale(0.98);
-    filter: brightness(0.96);
+    filter: brightness(0.93);
   }
   .btn:disabled {
     opacity: 0.45;
@@ -149,7 +156,7 @@
     border-color: var(--primary-line);
   }
   .btn-soft:hover {
-    background: color-mix(in oklch, var(--color-primary-soft) 70%, var(--color-primary));
+    background: color-mix(in oklch, var(--color-primary-soft) 84%, var(--color-primary));
   }
 
   .btn-ghost {
@@ -164,22 +171,23 @@
   }
 
   .btn-sm {
-    height: 32px;
-    padding-inline: 12px;
-    font-size: 13px;
+    min-height: 34px;
+    padding: 6px 12px;
+    font-size: var(--type-caption);
   }
   .btn-lg {
-    height: 46px;
+    min-height: 48px;
     padding-inline: 24px;
-    font-size: 15.5px;
+    font-size: var(--type-body);
   }
 
   /* 纯图标按钮 */
   .ico {
     display: inline-grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
     border-radius: var(--r-full);
     color: var(--color-text-muted);
     transition:
@@ -198,13 +206,13 @@
   /* ---- 输入框 ---- */
   .inp {
     width: 100%;
-    height: 40px;
-    padding-inline: 15px;
+    min-height: var(--touch-target);
+    padding: 8px 15px;
     border: 1px solid var(--color-border);
     border-radius: var(--radius-input);
     background: var(--color-surface-muted);
     color: var(--color-text);
-    font-size: 14.5px;
+    font-size: var(--type-body);
     transition:
       border-color var(--dur-fast) var(--ease-out),
       box-shadow var(--dur-fast) var(--ease-out),
@@ -218,6 +226,30 @@
     border-color: var(--color-primary);
     background: var(--color-surface);
     box-shadow: var(--glow);
+  }
+
+  /* Respect touch targets without inflating passive tags/table labels. */
+  @media (pointer: coarse) {
+    .btn:not(.btn-sm), .btn-sm, :is(button, a).chip {
+      min-height: var(--touch-target);
+    }
+    .ico {
+      min-width: var(--touch-target);
+      min-height: var(--touch-target);
+    }
+    .cb-copy { min-height: var(--touch-target); }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    body.glass .float, body.wall-transparent .float,
+    body.glass .card, body.wall-transparent .card {
+      background: var(--color-surface);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card-hover:hover, .btn:active, .ico:active { transform: none; }
+    .skel::after { display: none; }
   }
 
   /* ---- 标签 ---- */
@@ -255,16 +287,9 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    font-size: 19px;
-    font-weight: 800;
+    font-size: var(--type-title);
+    font-weight: 650;
     letter-spacing: -0.01em;
-  }
-  .h-sec::before {
-    content: '';
-    width: 4px;
-    height: 16px;
-    border-radius: 99px;
-    background: var(--color-primary);
   }
 
   /* ---- 侧栏小卡标题（一言／音乐这类）----
@@ -273,22 +298,10 @@
      关键是标题比正文再往里缩一档——我们原来标题 8px、正文 10px，
      两条基本齐平，整张卡就贴着边挤在一起，没有它的呼吸感。 */
   .h-side {
-    position: relative;
-    margin: 16px 8px 8px 32px;
-    font-size: 18px;
-    font-weight: 700;
+    margin: 16px 16px 8px;
+    font-size: var(--type-headline);
+    font-weight: 650;
     color: var(--text);
-  }
-  .h-side::before {
-    content: '';
-    position: absolute;
-    left: -16px;
-    top: 50%;
-    width: 4px;
-    height: 16px;
-    border-radius: 6px;
-    background: var(--color-primary);
-    transform: translateY(-50%);
   }
 
   /* ---- 品牌字体与数字 ---- */
@@ -336,8 +349,8 @@
   /* ---- 文章正文 ---- */
   .prose {
     margin-top: 26px;
-    font-size: 16px;
-    line-height: 1.9;
+    font-size: 1.0625rem;
+    line-height: 1.75;
     color: var(--color-text);
     overflow-wrap: anywhere;
   }
@@ -350,7 +363,7 @@
   .prose h4 {
     margin-top: 1.9em;
     margin-bottom: 0.6em;
-    font-weight: 800;
+    font-weight: 650;
     line-height: 1.35;
     letter-spacing: -0.01em;
     scroll-margin-top: 86px;
@@ -565,7 +578,7 @@
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -591,34 +604,34 @@
 
 /* 列表交错入场 */
 .stagger > * {
-  animation: rise 0.42s var(--ease-out) both;
+  animation: rise var(--dur-page) var(--ease-out) both;
 }
 .stagger > *:nth-child(1) {
   animation-delay: 0ms;
 }
 .stagger > *:nth-child(2) {
-  animation-delay: 40ms;
+  animation-delay: 12ms;
 }
 .stagger > *:nth-child(3) {
-  animation-delay: 80ms;
+  animation-delay: 24ms;
 }
 .stagger > *:nth-child(4) {
-  animation-delay: 120ms;
+  animation-delay: 36ms;
 }
 .stagger > *:nth-child(5) {
-  animation-delay: 160ms;
+  animation-delay: 48ms;
 }
 .stagger > *:nth-child(6) {
-  animation-delay: 200ms;
+  animation-delay: 60ms;
 }
 .stagger > *:nth-child(7) {
-  animation-delay: 240ms;
+  animation-delay: 72ms;
 }
 .stagger > *:nth-child(8) {
-  animation-delay: 280ms;
+  animation-delay: 84ms;
 }
 .stagger > *:nth-child(n + 9) {
-  animation-delay: 320ms;
+  animation-delay: 96ms;
 }
 
 /* 面板展开：淡入 + 位移 */

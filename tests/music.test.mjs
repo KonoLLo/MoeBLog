@@ -38,6 +38,8 @@ const {
   saveAudiobookProgress,
 } = await import('../web/src/music/progress.ts')
 const { default: music, allowed } = await import('../src/modules/music.ts')
+const { retryDeadline, mergeCooldown } = await import('../src/lib/musicCooldown.ts')
+const { limitedSourcesMessage, isRateLimitedError } = await import('../web/src/music/errors.ts')
 const { issueSession } = await import('../src/lib/auth.ts')
 hook.deregister()
 
@@ -2711,7 +2713,7 @@ test('上游 429 限流后保持播放错误原因并阻止插件重复请求同
   assert.deepEqual(result, {data:[{id:'1'}]})
 })
 
-test('音乐代理上游 429 返回真实限流状态、遵循 Retry-After 且不阻断其他接口', async (t) => {
+test('Moro 各音源与听书动作共享限流期限，其他官方接口仍可使用', async (t) => {
   const {db, env}=makeEnv()
   t.after(()=>db.close())
   let calls=0
@@ -2733,12 +2735,81 @@ test('音乐代理上游 429 返回真实限流状态、遵循 Retry-After 且�
   assert.equal(retry.status,429)
   assert.equal(calls,1)
   const other=await music.request('/request',requestJson({...body,url:'https://moro.cn.mt/api/tx'}),env)
-  assert.equal(other.status,200)
+  assert.equal(other.status,429)
+  assert.equal(calls,1)
+  const book=await music.request('/request',requestJson({...body,url:'https://moro.cn.mt/api/kwting',body:'{"action":"sheetsByTag","tagId":"","page":1}'}),env)
+  assert.equal(book.status,429)
+  assert.equal(calls,1)
+  const official=await music.request('/request',requestJson({url:'https://search.kuwo.cn/r.s?all=fixture',method:'GET',body:'',headers:{}}),env)
+  assert.equal(official.status,200)
   assert.equal(calls,2)
   const forbidden=await music.request('/request',requestJson({...body,url:'https://moro.cn.mt/api/unknown'}),env)
   assert.equal(forbidden.status,403)
   assert.equal(calls,2)
-  time+=120000
+  time+=119000
+  const stillLimited=await music.request('/request',requestJson(body),env)
+  assert.equal(stillLimited.status,429);assert.equal(stillLimited.headers.get('Retry-After'),'1');assert.equal(calls,2)
+  time+=1000
   assert.equal((await music.request('/request',requestJson(body),env)).status,200)
   assert.equal(calls,3)
+})
+
+
+test('真实限流不被插件改写的网络故障文案掩盖；音源及听书推荐均保留原因，合法官方回退照常工作', async()=>{
+  const generic='无法连接后端服务，请检查网络后重试'
+  const fixture = method => `module.exports={async ${method}(){
+    const axios=require('axios')
+    for(const endpoint of ['wy','kwting','tx']){
+      try{await axios.post('https://moro.cn.mt/api/'+endpoint,{action:'open'})}catch(e){}
+    }
+    throw Error(${JSON.stringify(generic)})
+  }}`
+  for(const method of ['getMediaSource','getRecommendSheetsByTag']){
+    let out=0
+    await assert.rejects(()=>invoke(fixture(method),method,[],async()=>{out++;return {status:429,text:'rate limited'}}),
+      e=>e.code==='rate_limited'&&/请求过于频繁/.test(e.message)&&!e.message.includes(generic))
+    assert.equal(out,1,'common backend paths must not hammer the same upstream')
+  }
+  const bookSearch=`module.exports.search=async()=>{const axios=require('axios');
+    try{await axios.post('https://moro.cn.mt/api/kwting',{action:'plan'})}catch(e){}
+    const r=await axios.get('https://search.kuwo.cn/r.s?all=fixture');return r.data
+  }`
+  let attempts=0
+  const result=await invoke(bookSearch,'search',[],async req=>{
+    attempts++
+    return req.url.includes('moro.cn.mt')?{status:429,text:'rate limited'}:{status:200,text:'{"data":[{"id":"fixture","title":"fixture"}]}'}
+  })
+  assert.deepEqual(result,{data:[{id:'fixture',title:'fixture'}]});assert.equal(attempts,2)
+  const genuinelyEmpty=await invoke(bookSearch,'search',[],async req=>
+    req.url.includes('moro.cn.mt')?{status:429,text:''}:{status:200,text:'{"data":[]}'})
+  assert.deepEqual(genuinelyEmpty,{data:[]},'independent successful empty search remains empty')
+  const mediaFallback=`module.exports.getMediaSource=async()=>{const axios=require('axios');
+    try{await axios.post('https://moro.cn.mt/api/wy',{action:'open'})}catch(e){}
+    return {url:'https://public-fixture.example.org/audio.mp3'}
+  }`
+  assert.deepEqual(await invoke(mediaFallback,'getMediaSource',[],async()=>({status:429,text:''})),{url:'https://public-fixture.example.org/audio.mp3'})
+  await assert.rejects(()=>invoke(
+    `module.exports.getRecommendSheetsByTag=async()=>{try{await fetch('https://moro.cn.mt/api/kwting')}catch(e){};return {data:[]}}`,
+    'getRecommendSheetsByTag',[],async()=>({status:429,text:''})),e=>e.code==='rate_limited')
+  await assert.rejects(()=>invoke(
+    `module.exports.getRecommendSheetsByTag=async()=>{throw Error(${JSON.stringify(generic)})}`,
+    'getRecommendSheetsByTag'),e=>e.code!=='rate_limited')
+  await assert.rejects(()=>invoke(
+    `module.exports.getMediaSource=async()=>{try{await fetch('https://example.org')}catch(e){};throw Error(${JSON.stringify(generic)})}`,
+    'getMediaSource',[],async()=>{throw Object.assign(Error('上游请求超时'),{code:'timeout'})}),
+    e=>e.code==='timeout'&&e.message==='上游请求超时')
+})
+
+test('共享限流期限使用 Retry-After 秒数或日期，浏览器合并不得缩短已有期限，UI 分别提示听书与限流',()=>{
+  const now=Date.UTC(2026,11,22)
+  assert.equal(retryDeadline('120',now),now+120000)
+  assert.equal(retryDeadline(new Date(now+180000).toUTCString(),now),now+180000)
+  assert.equal(retryDeadline(null,now),now+60000)
+  assert.equal(mergeCooldown(now+120000,now+30000),now+120000)
+  assert.equal(mergeCooldown(now+120000,now+180000),now+180000)
+  assert.equal(mergeCooldown(now+120000,'invalid'),now+120000)
+  assert.equal(isRateLimitedError({code:'rate_limited'}),true)
+  assert.equal(isRateLimitedError({code:'network'}),false)
+  assert.match(limitedSourcesMessage(['酷我听书'],'听书'),/酷我听书.*上游服务暂时限流/)
+  assert.match(limitedSourcesMessage(['酷我听书'],'搜索',true),/已显示其余内容/)
 })

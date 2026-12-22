@@ -6,7 +6,7 @@ import {
   BOOK_RELOGIN_MESSAGE,
   BOOK_REFRESH_FAILED_MESSAGE,
   aliceRefresh,
-  bookAuthBase,
+  bookCredentialAuthBase,
 } from './bookAuth'
 
 export type SourceKind = 'comic' | 'book'
@@ -29,7 +29,6 @@ export interface SourceSecretColumns {
   token_expires_at?: number | null
   auth_error?: string | null
   source_url?: string | null
-  policy_rule?: string | null
 }
 
 export interface SourceConfigSummary {
@@ -415,19 +414,14 @@ export type BookRefreshResult =
 
 const bookRefreshInflight = new Map<number, Promise<BookRefreshResult>>()
 
-/**
- * 源配置（含凭据）只缓存在私有 KV binding 里，仅代理层在服务端读取，绝不进入 HTTP 响应或公开缓存。
- * 后台修改凭据/登录结果保存后会立刻删对应键，下一次代理请求即可读到新值。
- */
-export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<SourceSecretColumns | null> {
+/** Public read capability checks only enabled state and credential presence.
+ * Never select credential values from D1 on this anonymous path. */
+export async function loadPublicSourceAccess(env: Bindings, kind: SourceKind, id: number): Promise<{ has_credentials: number } | null> {
   const table = kind === 'comic' ? 'comic_sources' : 'book_sources'
-  const columns =
-    kind === 'book'
-      ? 'headers, cookie, token, account, password, refresh_token, token_expires_at, auth_error, source_url, CASE WHEN headers IS NOT NULL OR cookie IS NOT NULL OR token IS NOT NULL OR account IS NOT NULL OR password IS NOT NULL OR refresh_token IS NOT NULL THEN rule_json END AS policy_rule'
-      : 'headers, cookie, token, account, password, CASE WHEN headers IS NOT NULL OR cookie IS NOT NULL OR token IS NOT NULL OR account IS NOT NULL OR password IS NOT NULL THEN script END AS policy_rule'
-  // 授权状态必须实时读取 D1，而不是最终一致的 KV。
-  return await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ? AND enabled = 1`)
-    .bind(id).first<SourceSecretColumns>()
+  const names = ['headers', 'cookie', 'token', 'account', 'password', ...(kind === 'book' ? ['refresh_token'] : [])]
+  const present = names.map(name => `COALESCE(TRIM(${name}), '') <> ''`).join(' OR ')
+  return await env.DB.prepare(`SELECT CASE WHEN ${present} THEN 1 ELSE 0 END AS has_credentials FROM ${table} WHERE id = ? AND enabled = 1`)
+    .bind(id).first<{ has_credentials: number }>()
 }
 
 export async function invalidateSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<void> {
@@ -474,7 +468,7 @@ export async function refreshBookSourceConfig(
       return { ok: true, row }
     }
 
-    const base = bookAuthBase(row.source_url ?? '')
+    const base = bookCredentialAuthBase(row.source_url ?? '')
     if (!base) return { ok: false, reloginRequired: false, message: '书源地址无效，无法续期' }
 
     const refreshToken = (row.refresh_token ?? '').trim()

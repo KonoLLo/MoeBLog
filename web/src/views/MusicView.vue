@@ -11,6 +11,7 @@ import BrowseHero from '@/components/BrowseHero.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import { createDiscovery, type SourceMeta } from '@/music/discovery'
+import { isRateLimitedError, limitedSourcesMessage, UPSTREAM_LIMIT_MESSAGE } from '@/music/errors'
 import { sourceKinds, ALL_SOURCES, MUSIC_SOURCE_KEY, musicSourceOptions, pickMusicSources, resolveMusicSources } from '@/music/sources'
 import { findAudiobookChapter, readAlbumProgress, type AudiobookProgress } from '@/music/progress'
 import SearchBar from '@/components/SearchBar.vue'
@@ -307,6 +308,7 @@ async function loadTiles(n: number, ids: string[], name: string, top: boolean) {
   let index = 0
   const unsupported: string[] = []
   const failed: string[] = []
+  const limited: string[] = []
   async function task() {
     while (n === seq && index < ids.length) {
       const id = ids[index++]
@@ -319,7 +321,8 @@ async function loadTiles(n: number, ids: string[], name: string, top: boolean) {
         }
       } catch (e) {
         if (n !== seq) return
-        if (isUnsupportedError(e)) unsupported.push(artist(id))
+        if (isRateLimitedError(e)) limited.push(artist(id))
+        else if (isUnsupportedError(e)) unsupported.push(artist(id))
         else failed.push(artist(id))
       } finally {
         if (n === seq) pending.value--
@@ -329,7 +332,10 @@ async function loadTiles(n: number, ids: string[], name: string, top: boolean) {
   await Promise.all([task(), task()])
   if (n !== seq) return
   if (!tiles.value.length) {
-    if (failed.length) {
+    if (limited.length) {
+      errorCode.value = 'failed'
+      error.value = limitedSourcesMessage(limited, name) + (name === '听书' ? '；仍可尝试按书名搜索' : '')
+    } else if (failed.length) {
       errorCode.value = 'failed'
       error.value = `${failed.join('、')}的${name}暂时不可用，请重试或切换音源`
     } else if (unsupported.length) {
@@ -339,6 +345,7 @@ async function loadTiles(n: number, ids: string[], name: string, top: boolean) {
     return
   }
   const parts: string[] = []
+  if (limited.length) parts.push(limitedSourcesMessage(limited, name, true))
   if (failed.length) parts.push(`${failed.join('、')}的${name}暂时不可用，已显示其余内容`)
   if (unsupported.length) parts.push(`${unsupported.join('、')}不支持${name}`)
   if (parts.length) retryHint.value = [retryHint.value,...parts].filter(Boolean).join('；')
@@ -384,7 +391,7 @@ async function showTiles(target: number) {
     } catch (e) {
       if (n === seq) {
         errorCode.value = isUnsupportedError(e) ? 'unsupported' : 'failed'
-        error.value = isUnsupportedError(e)
+        error.value = isRateLimitedError(e) ? limitedSourcesMessage([artist(provider)], tab.value) : isUnsupportedError(e)
           ? `${artist(provider)}不支持${tab.value}，请切换音源`
           : `${artist(provider)}的${tab.value}暂时不可用，请重试或切换音源`
       }
@@ -460,9 +467,9 @@ async function showRows(target: number) {
           1,
           Math.min(target, Math.ceil(results.value.length / PAGE_SIZE) || 1),
         )
-    } catch {
+    } catch (e) {
       if (n === seq) {
-        error.value = '列表加载失败，请重试'
+        error.value = isRateLimitedError(e) ? UPSTREAM_LIMIT_MESSAGE : '列表加载失败，请重试'
         errorCode.value = 'failed'
       }
     } finally {
@@ -486,9 +493,9 @@ async function showRows(target: number) {
       ) {
         await loadMoreSongsOnce(n)
       }
-    } catch {
+    } catch (e) {
       if (n === seq) {
-        error.value = '搜索加载失败，请重试'
+        error.value = isRateLimitedError(e) ? UPSTREAM_LIMIT_MESSAGE : '搜索加载失败，请重试'
         errorCode.value = 'failed'
       }
     } finally {
@@ -515,6 +522,7 @@ async function search() {
   if (!ids.length) return noSources()
   const unsupported: string[] = []
   const failed: string[] = []
+  const limited: string[] = []
   const signal = searchSignal()
   pending.value = ids.length
   let cursor = 0
@@ -567,7 +575,8 @@ async function search() {
         }
       } catch (e) {
         if (n !== seq || signal.aborted) return
-        if (isUnsupportedError(e)) unsupported.push(artist(id))
+        if (isRateLimitedError(e)) limited.push(artist(id))
+        else if (isUnsupportedError(e)) unsupported.push(artist(id))
         else failed.push(artist(id))
         if (book) nextSheets.value[id] = 0
         else nextSongs.value[id] = 0
@@ -581,11 +590,15 @@ async function search() {
   if (!book && results.value.length < PAGE_SIZE && canLoadSongs.value) await showRows(1)
   if (n !== seq) return
   const parts: string[] = []
+  if (limited.length && (tiles.value.length || results.value.length)) parts.push(limitedSourcesMessage(limited, book ? '听书搜索' : '搜索', true))
   if (failed.length) parts.push(`${failed.join('、')}的搜索暂时不可用，已显示其余结果`)
   if (unsupported.length) parts.push(`${unsupported.join('、')}不支持${book ? '听书搜索' : '搜索'}`)
   if (parts.length) retryHint.value = [retryHint.value,...parts].filter(Boolean).join('；')
   if (!tiles.value.length && !results.value.length) {
-    if (failed.length) {
+    if (limited.length) {
+      errorCode.value = 'failed'
+      error.value = limitedSourcesMessage(limited, book ? '听书搜索' : '搜索')
+    } else if (failed.length) {
       errorCode.value = 'failed'
       error.value = `${failed.join('、')}的${book ? '听书搜索' : '搜索'}暂时不可用，请重试或切换音源`
     } else if (unsupported.length && answered === 0) {
@@ -994,9 +1007,9 @@ async function openAlbum(item: any, opts: AlbumOptions = {}) {
     }
     refreshAlbumProgress()
     if (opts.resume) await resumeAlbumProgress()
-  } catch {
+  } catch (e) {
     if (n === seq) {
-      error.value = '列表加载失败，请重试'
+      error.value = isRateLimitedError(e) ? UPSTREAM_LIMIT_MESSAGE : '列表加载失败，请重试'
       errorCode.value = 'failed'
     }
   } finally {
@@ -1040,9 +1053,9 @@ async function showAlbums(target: number) {
         albumTiles.value.push(...fresh)
         albumMore.value = res?.isEnd === false && fresh.length > 0 && nextPage < 50
       }
-    } catch {
+    } catch (e) {
       if (n === seq) {
-        error.value = '列表加载失败，请重试'
+        error.value = isRateLimitedError(e) ? UPSTREAM_LIMIT_MESSAGE : '列表加载失败，请重试'
         errorCode.value = 'failed'
       }
       return
