@@ -384,8 +384,9 @@ function scrollTabIntoView(id: TabId, focus = false) {
   void nextTick(() => {
     const el = tabButton(id)
     if (!el) return
-    if (focus) el.focus()
-    el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' })
+    if (focus) el.focus({ preventScroll: true })
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    el.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'nearest', inline: 'center' })
   })
 }
 
@@ -1460,7 +1461,9 @@ onMounted(load)
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  padding: 2px;
+  /* Preserve the visible focus ring at the horizontal scroll edges. */
+  padding: 4px;
+  scroll-padding-inline: 4px;
 }
 .st-tabs::-webkit-scrollbar {
   display: none;
@@ -1471,7 +1474,8 @@ onMounted(load)
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: var(--touch-target);
+  min-width: var(--touch-target);
   padding: 0 14px;
   border: 1px solid transparent;
   border-radius: 999px;
@@ -1596,7 +1600,6 @@ onMounted(load)
     padding-inline: 6px;
   }
   .st-tab {
-    min-height: 34px;
     padding: 0 12px;
     font-size: 13px;
   }
