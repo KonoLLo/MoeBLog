@@ -6,7 +6,12 @@ import { digestBytes, hmacBytes } from '/vendor/venera-digest-4.2.0.js'
 
 // 内部请求先拿到原生 fetch，再封锁书源脚本对全局网络能力的直接访问。
 // 合法书源的网络请求仍然通过注入的 fetch / createNetwork 走本站代理。
-const nativeFetch = self.fetch.bind(self)
+const rawFetch = self.fetch.bind(self)
+// Public proxy/sign requests must never carry the browser's site session.
+const nativeFetch = (input, init = {}) => rawFetch(input, { ...init, credentials: 'omit' })
+// The validated same-origin admin save endpoint is the sole credentialed host request.
+const saveLoginResult = (input, init = {}) => rawFetch(input, { ...init, credentials: 'include', redirect: 'error' })
+const respond = self.postMessage.bind(self)
 // 仅宿主模块可创建固定地址的计算线程，漫画源仍看不到 Worker 构造函数。
 const ComputeWorker = self.Worker
 const computeUrl = new URL('venera-compute.js', self.location.href)
@@ -14,15 +19,12 @@ computeUrl.search = self.location.search
 for (const name of [
   'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts',
   'Worker', 'SharedWorker', 'caches', 'indexedDB',
+  'WebTransport', 'RTCPeerConnection', 'BroadcastChannel', 'postMessage',
 ]) {
-  try {
-    Object.defineProperty(self, name, { value: undefined, writable: false, configurable: false })
-  } catch {
-    try {
-      self[name] = undefined
-    } catch {
-      /* 某些运行时不支持覆盖，忽略 */
-    }
+  // Defense in depth, not a separate untrusted-code VM. Hide inherited capabilities too.
+  for (let owner = self; owner; owner = Object.getPrototypeOf(owner)) {
+    if (owner !== self && !Object.prototype.hasOwnProperty.call(owner, name)) continue
+    try { Object.defineProperty(owner, name, {value:undefined,writable:false,configurable:false}) } catch {}
   }
 }
 
@@ -561,13 +563,13 @@ function markHostThrottled(host, status, attempt) {
 }
 
 async function fetchKey(url, referer, sourceKey) {
-  let host
+  let origin
   try {
-    host = new URL(url).host
+    origin = new URL(url).origin
   } catch {
     throw new Error('地址无效')
   }
-  const cacheKey = JSON.stringify([sourceKey || '', host, referer || ''])
+  const cacheKey = JSON.stringify([sourceKey || '', origin, referer || ''])
   const c = keyCache.get(cacheKey)
   if (c && c.exp > Date.now()) return c.key
 
@@ -621,6 +623,7 @@ async function fetchKey(url, referer, sourceKey) {
           break
         }
         const ttl = Number(d.ttl) > 0 ? Number(d.ttl) : 600
+        if (keyCache.size >= 512) keyCache.delete(keyCache.keys().next().value)
         keyCache.set(cacheKey, { key: d.key, exp: Date.now() + Math.max(30, ttl - 60) * 1000 })
         return d.key
       }
@@ -1563,9 +1566,7 @@ const activeCalls = new Map()
 let sourceLoadGeneration = 0
 
 function postResult(...args) {
-  // #6's hardened Worker uses the captured host responder instead of the global.
-  const send = typeof respond === 'function' ? respond : self.postMessage.bind(self)
-  send(...args)
+  respond(...args)
 }
 
 async function handleMessage(msg, callSignal) {
@@ -1741,9 +1742,8 @@ async function handleMessage(msg, callSignal) {
             saveUrl = ''
           }
           if (!saveUrl) throw new Error('保存登录结果的地址无效')
-          const r = await nativeFetch(saveUrl, {
+          const r = await saveLoginResult(saveUrl, {
             method: 'POST',
-            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
           })

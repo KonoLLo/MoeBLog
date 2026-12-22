@@ -1,8 +1,11 @@
 // 每个任务使用独立计算线程，由父 Worker 在返回或超时后销毁。
 const respond = self.postMessage.bind(self)
 for (const name of ['postMessage','fetch','XMLHttpRequest','WebSocket','EventSource','importScripts',
-  'Worker','SharedWorker','caches','indexedDB','BroadcastChannel']) {
-  Object.defineProperty(self, name, {value:undefined, writable:false, configurable:false})
+  'Worker','SharedWorker','caches','indexedDB','BroadcastChannel','WebTransport','RTCPeerConnection']) {
+  for (let owner=self; owner; owner=Object.getPrototypeOf(owner)) {
+    if (owner!==self&&!Object.prototype.hasOwnProperty.call(owner,name)) continue
+    try { Object.defineProperty(owner,name,{value:undefined,writable:false,configurable:false}) } catch {}
+  }
 }
 self.onmessage = ({data}) => {
   try {

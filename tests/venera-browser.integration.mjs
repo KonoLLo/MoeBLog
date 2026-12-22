@@ -14,7 +14,8 @@ const host='https://fixture.invalid'
 const started=[]
 const rejected=[]
 const signed=new Map()
-let activeImages=0,maxActiveImages=0,heldFirst=null,directHits=0
+let activeImages=0,maxActiveImages=0,heldFirst=null,directHits=0,anonymousCheck=false,adminSaves=0
+const verifiedPublicPaths=[]
 const imageTimers=new Set()
 const comic=(id,title)=>({id,title,subTitle:'Synthetic content',description:'Original local fixture'})
 const grouped=comic('grouped','Fixture grouped comic')
@@ -79,7 +80,11 @@ const png1=png(2,3,140),png2=png(3,2,220),directPng=png(4,2,70)
 const mime={'.html':'text/html;charset=utf-8','.js':'text/javascript;charset=utf-8','.css':'text/css;charset=utf-8',
   '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.woff2':'font/woff2','.json':'application/json','.wasm':'application/wasm'}
 const mainCsp="default-src 'self' data: blob:; connect-src 'self'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
-const workerCsp="default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'self'; worker-src 'self'; img-src 'self' data: blob:"
+const staticHeaders=await readFile(resolve(dist,'_headers'),'utf8')
+const policyFor=path=>staticHeaders.split('\n').find((line,i,all)=>line.trim().startsWith('Content-Security-Policy:')&&all[i-1]===path)?.trim().substring('Content-Security-Policy:'.length).trim()
+const workerCsp=policyFor('/workers/venera-worker.js')
+const computeCsp=policyFor('/workers/venera-compute.js')
+assert.ok(workerCsp&&computeCsp,'production static Worker CSP missing')
 function send(res,body,type='application/json;charset=utf-8',status=200){
   if(res.destroyed||res.writableEnded)return
   res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
@@ -148,13 +153,23 @@ function serveProxy(req,res,u){
 const server=createServer(async(req,res)=>{
   try{
     const u=new URL(req.url,'http://127.0.0.1')
-    res.setHeader('Content-Security-Policy',u.pathname==='/workers/venera-worker.js'?workerCsp:mainCsp)
+    res.setHeader('Content-Security-Policy',u.pathname==='/workers/venera-worker.js'?workerCsp:u.pathname==='/workers/venera-compute.js'?computeCsp:mainCsp)
     if(u.pathname==='/__fixture/harness')return send(res,'<!doctype html><meta charset="utf-8"><title>Venera fixture</title>','text/html')
     if(u.pathname==='/__fixture/hitokoto')return send(res,{hitokoto:'Local fixture'})
     if(u.pathname==='/__fixture/direct.png'){directHits++;return send(res,directPng,'image/png')}
     if(u.pathname==='/api/site-config')return send(res,config)
     if(u.pathname==='/api/comic/sources')return send(res,{sources})
     if(u.pathname==='/api/comic/source-levels')return send(res,{sources:sources.map(({id,is_special})=>({id,is_special}))})
+    if(anonymousCheck&&['/api/comic/sign','/proxy/fetch'].includes(u.pathname)){
+      assert.equal(req.headers.cookie,undefined,'public host transport must omit site cookie')
+      assert.equal(req.headers.authorization,undefined,'public host transport must omit site authorization')
+      verifiedPublicPaths.push(u.pathname)
+    }
+    if(u.pathname==='/api/comic/admin/sources/1/login-result'){
+      assert.equal(req.method,'POST');assert.equal(req.headers.cookie,'moe_fixture_session=local-only')
+      const b=await jsonBody(req);assert.deepEqual(b,{token:'fixture-login-token'});adminSaves++
+      return send(res,{savedToken:true,savedCookie:false})
+    }
     if(u.pathname==='/api/comic/sign'){
       assert.equal(req.method,'POST')
       const b=await jsonBody(req)
@@ -262,9 +277,11 @@ try{
   await sess('/timeouts',{script:60000,pageLoad:30000})
   await sess('/url',{url:root+'/__fixture/harness'})
   // Actual module Worker, not vm/source slicing; network requests handled only by local fixtures.
+  anonymousCheck=true
   const raw=await sess('/execute/async',{args:[fixtureScript],script:`
     const done=arguments[arguments.length-1],script=arguments[0];
     (async()=>{
+      document.cookie='moe_fixture_session=local-only;path=/';
       const w=new Worker('/workers/venera-worker.js',{type:'module'});
       const ck=(value,label)=>{if(!value)throw Error(label)};
       let id=0;
@@ -278,8 +295,31 @@ try{
       });
       const call=async(method,...args)=>(await send({cmd:'call',sourceKey:'fixture',method,args})).result;
       try{
-        const load=await send({cmd:'load',sources:[{key:'raw',script},{key:'duplicate',script}]});
-        ck(load.loaded.length===1&&load.failed.length===1,'source lifecycle/duplicate');
+        const guestScript=String.raw\`class Guest extends ComicSource {
+          key='guest';name='Guest inspection';
+          comic={loadInfo:async()=>({
+            title: await compute('(a,b)=>a+b',2,3),
+            subTitle: ['postMessage','fetch','XMLHttpRequest','WebSocket','EventSource','importScripts','Worker','SharedWorker','caches','indexedDB','BroadcastChannel','WebTransport','RTCPeerConnection'].map(n=>{
+              let visible=false;for(let owner=self;owner;owner=Object.getPrototypeOf(owner))if(typeof owner[n]!=='undefined')visible=true;
+              return visible
+            }).join(','),
+            description: Convert.hexEncode(Convert.sha256(Convert.encodeUtf8('abc'))),
+            extra: await compute('()=>[typeof self.postMessage,typeof self.fetch,typeof self.WebTransport,typeof self.BroadcastChannel].join(",")')
+          })}
+        }\`;
+        const load=await send({cmd:'load',sources:[{key:'raw',script},{key:'duplicate',script},{key:'guest',script:guestScript}]});
+        ck(load.loaded.length===2&&load.failed.length===1,'source lifecycle/duplicate');
+        const guest=(await send({cmd:'call',sourceKey:'guest',method:'loadComicDetails',args:['fixture']})).result;
+        ck(String(guest.title)==='5'&&guest.subTitle==='false,'.repeat(12)+'false','global and inherited capabilities unavailable');
+        ck(guest.description==='ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad','same-origin digest under production CSP');
+        ck(guest.extra==='undefined,undefined,undefined,undefined','compute Worker sealed under production CSP');
+        const loginScript="class AdminFixture extends ComicSource {key='admin-fixture';account={login(){return {token:'fixture-login-token'}}}}";
+        const login={cmd:'login',sourceKey:'admin-fixture',script:loginScript,account:'fixture',password:'fixture'};
+        let denied=false;
+        try{await send({...login,saveUrl:'https://invalid.example.org/api/comic/admin/sources/1/login-result'})}catch{denied=true}
+        ck(denied,'admin save rejects another origin before request');
+        const saved=await send({...login,saveUrl:'/api/comic/admin/sources/1/login-result'});
+        ck(saved.savedToken&&!JSON.stringify(saved).includes('fixture-login-token'),'admin-specific save result');
         const one=await call('__loadExplore',0,1),end=await call('__loadExplore',0,2);
         ck(one.maxPage===1&&one.parts[0].comics[0].id==='grouped'&&end.parts.length===0&&end.maxPage===1,'single explore');
         ck((await call('__loadExplore',1,2)).parts[0].comics[0].id==='mixed1','mixed zero-based');
@@ -293,11 +333,14 @@ try{
         const single=(await call('loadEpisodes','short')).episodes[0];
         ck(single.single&&single.title==='正文'&&(await call('loadEpisodes','empty')).episodes.length===0,'missing/empty chapters');
         ck((await call('loadImages','short',single.single?null:single.id)).images.length===2,'single chapter loadEp');
-        return ['actual module worker','source lifecycle','single-page/mixed/numbered explore','cursor cycle/end','category','detail/grouped/missing/empty chapters'];
-      }finally{w.terminate()}
+        return ['production Worker/compute CSP and digest','global and inherited host capabilities sealed','actual anonymous public cookie isolation','admin-only save endpoint','actual module worker','source lifecycle','single-page/mixed/numbered explore','cursor cycle/end','category','detail/grouped/missing/empty chapters'];
+      }finally{w.terminate();document.cookie='moe_fixture_session=;Max-Age=0;path=/'}
     })().then(value=>done({value}),error=>done({error:String(error.stack||error)}));
   `})
   assert.ok(!raw.error,raw.error)
+  anonymousCheck=false
+  assert.ok(verifiedPublicPaths.includes('/api/comic/sign')&&verifiedPublicPaths.includes('/proxy/fetch'))
+  assert.equal(adminSaves,1)
   console.log('PASS',JSON.stringify(raw.value))
   // Disable unrelated animation, set a stable narrow reader width, and keep controls visible.
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.origin===${JSON.stringify(root)}){
