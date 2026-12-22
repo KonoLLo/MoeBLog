@@ -723,6 +723,12 @@ function createNetwork(sourceKey) {
   }
 
   async function netFetch(method, url, headers = {}, data, signalOverride, hasImageFallback = false) {
+    const requestMethod = String(method).toUpperCase()
+    // The existing proxy only authorizes GET/POST. Never silently turn a mutation into GET.
+    if (requestMethod !== 'GET' && requestMethod !== 'POST') {
+      throw new Error('漫画源网络仅支持 GET 和 POST，不支持请求方法：' + requestMethod)
+    }
+    if (requestMethod === 'GET' && data != null) throw new Error('GET 请求不支持请求正文')
     const signal = signalOverride || callSignal || undefined
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     let host = ''
@@ -732,7 +738,7 @@ function createNetwork(sourceKey) {
       throw new Error('地址无效')
     }
     const referer = headers?.Referer || headers?.referer || currentReferer
-    const isPost = String(method).toUpperCase() === 'POST'
+    const isPost = requestMethod === 'POST'
     const body = isPost && data != null
       ? (typeof data === 'string' || data instanceof ArrayBuffer || ArrayBuffer.isView(data) ? data : JSON.stringify(data))
       : undefined
@@ -765,7 +771,7 @@ function createNetwork(sourceKey) {
       await waitHostCooldown(host, signal)
       const key = await fetchKey(url, referer, sourceKey)
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-      const init = { method: isPost ? 'POST' : 'GET' }
+      const init = { method: requestMethod }
       if (signal) init.signal = signal
       if (body !== undefined) init.body = body
       if (Object.keys(forward).length || attempt > 0) {
@@ -1195,7 +1201,28 @@ const sources = new Map()
 const instanceMeta = new WeakMap()
 
 /** 少数书源读 APP.version 判断能不能用多分组章节，版本给够就行 */
-const APP = { version: '1.6.0', locale: (navigator.language || 'zh-CN').replace(/-/g, '_') }
+const COMPAT_VERSION = '1.6.0'
+const APP = { version: COMPAT_VERSION, locale: (navigator.language || 'zh-CN').replace(/-/g, '_') }
+
+// Legacy MoeBLog sources may omit metadata. Enforce an explicitly declared minimum
+// app version, without falsely claiming a newer complete Venera implementation.
+function versionParts(value) {
+  if (typeof value !== 'string' || !/^\d{1,9}(?:\.\d{1,9}){0,3}$/.test(value)) {
+    throw new Error('漫画源 minAppVersion 格式无效')
+  }
+  return value.split('.').map(Number)
+}
+
+function validateSourceVersion(inst) {
+  if (inst.minAppVersion == null || inst.minAppVersion === '') return
+  const required = versionParts(inst.minAppVersion)
+  const current = versionParts(COMPAT_VERSION)
+  for (let i = 0; i < Math.max(required.length, current.length); i++) {
+    const diff = (required[i] || 0) - (current[i] || 0)
+    if (diff > 0) throw new Error('漫画源需要 Venera ' + inst.minAppVersion + '，当前兼容版本为 ' + COMPAT_VERSION)
+    if (diff < 0) break
+  }
+}
 
 /**
  * 书源里直接调的全局 fetch。返回值要长得像 Response——
@@ -1203,7 +1230,7 @@ const APP = { version: '1.6.0', locale: (navigator.language || 'zh-CN').replace(
  */
 function makeGlobalFetch(net) {
   return async function globalFetch(url, init) {
-    const r = await net.network.fetchBytes(init?.method || 'GET', url, init?.headers, init?.body)
+    const r = await net.network.fetchBytes(init?.method ?? 'GET', url, init?.headers, init?.body)
     const buf = r.body
     const text = () => new TextDecoder('utf-8').decode(buf)
     return {
@@ -1288,9 +1315,10 @@ function loadSource(key, script) {
   )
 
   const inst = new Ctor()
-  if (!inst.key) inst.key = key
+  if (inst.key == null || inst.key === '') inst.key = key
+  if (typeof inst.key !== 'string' || !inst.key.trim()) throw new Error('漫画源标识无效')
+  validateSourceVersion(inst)
   instanceMeta.set(inst, { net, key })
-  sources.set(inst.key, inst)
   return inst
 }
 
@@ -1459,58 +1487,96 @@ async function loadInfo(src, sourceKey, comicId) {
   if (typeof fn !== 'function') throw new Error('书源没有实现详情')
   const task = (async () => {
     const data = await fn.call(comic?.loadInfo ? comic : src, comicId)
-    infoCache.set(ck, { at: Date.now(), data })
+    if (sources.get(sourceKey) === src) infoCache.set(ck, { at: Date.now(), data })
     return data
-  })().finally(() => infoPending.delete(ck))
+  })().finally(() => { if (infoPending.get(ck) === task) infoPending.delete(ck) })
   infoPending.set(ck, task)
   return task
 }
 
 const activeCalls = new Map()
+let sourceLoadGeneration = 0
 
 async function handleMessage(msg, callSignal) {
   try {
     if (msg.cmd === 'load') {
-      cursorPages.clear()
-      infoCache.clear()
+      const generation = ++sourceLoadGeneration
+      const clearSources = () => {
+        sources.clear()
+        cursorPages.clear()
+        infoCache.clear()
+        infoPending.clear()
+      }
+      clearSources()
+      const canceled = () => {
+        if (generation === sourceLoadGeneration) clearSources()
+      }
+      const checkGeneration = () => {
+        if (generation !== sourceLoadGeneration) throw new Error('漫画源加载已被新配置替换')
+        callSignal?.throwIfAborted()
+      }
       const loaded = []
       const failed = []
-      for (const s of msg.sources) {
-        if (callSignal?.aborted) return
-        try {
-          const inst = loadSource(s.key, s.script)
-          storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
-          let settings = []
-          // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
-          try { settings = sourceSettings(inst, s.settings) } catch {}
-          // 客户端不拿真实 token，只注入占位符让依赖「已登录」状态的书源继续工作，
-          // 真正的 token 在服务端代理转发时替换进去。
-          if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
-          if (inst.init) await inst.init()
-          if (callSignal?.aborted) return
-          const result = { configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '', settings }
-          loaded.push(result)
-          // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。
-          if (msg.progress && loaded.length === 1) {
-            const sendProgress = typeof respond === 'function' ? respond : self.postMessage.bind(self)
-            sendProgress({ id: msg.id, progress: result })
+      const configuredKeys = new Set()
+      callSignal?.addEventListener('abort', canceled, { once: true })
+      try {
+        for (const s of msg.sources) {
+          checkGeneration()
+          try {
+            if (typeof s.key !== 'string' || !s.key.trim()) throw new Error('漫画源配置标识无效')
+            if (configuredKeys.has(s.key)) throw new Error('重复的漫画源配置标识：' + s.key)
+            configuredKeys.add(s.key)
+            const inst = loadSource(s.key, s.script)
+            const key = inst.key
+            if (sources.has(key)) throw new Error('重复的漫画源标识：' + key)
+            const net = instanceMeta.get(inst).net
+            storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
+            let settings = []
+            // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
+            try { settings = sourceSettings(inst, s.settings) } catch {}
+            // 客户端不拿真实 token，只注入占位符让依赖「已登录」状态的书源继续工作，
+            // 真正的 token 在服务端代理转发时替换进去。
+            if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
+            net.setCallSignal(callSignal)
+            try { if (inst.init) await inst.init() } finally { net.setCallSignal(null) }
+            checkGeneration()
+            if (inst.key !== key) throw new Error('漫画源初始化时修改了标识')
+            validateSourceVersion(inst)
+            const result = { configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings }
+            sources.set(key, inst)
+            loaded.push(result)
+            // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。
+            if (msg.progress && loaded.length === 1) {
+              const sendProgress = typeof respond === 'function' ? respond : self.postMessage.bind(self)
+              sendProgress({ id: msg.id, progress: result })
+            }
+          } catch (err) {
+            checkGeneration()
+            failed.push({ key: s.key, error: String(err?.message ?? err) })
           }
-        } catch (err) {
-          failed.push({ key: s.key, error: String(err?.message ?? err) })
         }
+        checkGeneration()
+        self.postMessage({ id: msg.id, ok: true, loaded, failed, loginErrors: [] })
+      } finally {
+        callSignal?.removeEventListener('abort', canceled)
+        if (callSignal?.aborted) canceled()
       }
-      self.postMessage({ id: msg.id, ok: true, loaded, failed, loginErrors: [] })
       return
     }
 
     if (msg.cmd === 'login') {
       const sourceKey = String(msg.sourceKey || '')
       const script = String(msg.script || '')
-      let inst = sources.get(sourceKey)
+      // Admin login uses the configured key, not the script's public key/alias.
+      // Prefer the explicitly passed script, isolated from the reader's instance.
+      let inst = script ? null : [...sources.values()].find(s => instanceMeta.get(s)?.key === sourceKey)
       if (!inst) {
         if (!script) throw new Error('书源未加载：' + sourceKey)
         inst = loadSource(sourceKey, script)
-        if (inst.init) await inst.init()
+        // A standalone admin login must not publish a source into the enabled reader set.
+        const net = instanceMeta.get(inst).net
+        net.setCallSignal(callSignal)
+        try { if (inst.init) await inst.init() } finally { net.setCallSignal(null) }
       }
       const meta = instanceMeta.get(inst)
       if (!meta) throw new Error('书源网络未初始化')

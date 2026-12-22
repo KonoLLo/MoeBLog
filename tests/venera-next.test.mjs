@@ -8,8 +8,9 @@ const file = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8'
 const worker = file('public/workers/venera-worker.js').replace(/^import .*$/m, '')
 const compute = file('public/workers/venera-compute.js')
 
-function runtime() {
+function runtime(fetch = assert.fail) {
   let reply, live = 0
+  const messages = []
   class Task {
     constructor(url) {
       assert.equal(url.href, 'https://example.org/workers/venera-compute.js?v=1')
@@ -26,7 +27,7 @@ function runtime() {
   const scope = {
     TextDecoder, TextEncoder, URL, AbortController, setTimeout, clearTimeout, Worker:Task,
     navigator:{language:'zh-CN'}, location:new URL('https://example.org/workers/venera-worker.js?v=1'),
-    fetch:assert.fail, postMessage:value => { reply=structuredClone(value) },
+    fetch, postMessage:value => { reply=structuredClone(value); messages.push(reply) },
   }
   scope.self = scope
   const api = vm.runInNewContext('(() => {' + worker +
@@ -37,7 +38,7 @@ function runtime() {
     assert.equal(reply?.ok, true, reply?.error)
     return reply
   }
-  return {...api, send, live:()=>live}
+  return {...api, send, dispatch: data => scope.onmessage({data}), messages, live:()=>live}
 }
 
 test('有序和分组目录保持原顺序与稳定 ID，拒绝重复及混合格式', () => {
@@ -321,4 +322,97 @@ test('详情返回恢复书目、标签和目录位置，再返回恢复原列�
   await Promise.resolve()
   assert.equal(state.stage.value,'results')
   assert.equal(offset,345)
+})
+
+test('GET/POST 通过原代理保留方法和正文，其他方法不得签名或发送', async () => {
+  const requests = []
+  const rt = runtime(async (url, init) => {
+    requests.push([url, init])
+    if (url === '/api/comic/sign') return new Response(JSON.stringify({key:'fake',ttl:600}))
+    return new Response('ok')
+  })
+  await rt.send({cmd:'load',sources:[{key:'demo',script:`class Demo extends ComicSource {
+    network = Network
+    globalFetch = fetch
+  }`}]})
+  const source = rt.sources.get('demo')
+  const url = 'https://example.org/resource'
+  for (const method of ['PUT','PATCH','DELETE','HEAD','OPTIONS','']) {
+    await assert.rejects(source.network.sendRequest(method,url,{},'body'), /不支持请求方法/)
+    await assert.rejects(source.globalFetch(url,{method}), /不支持请求方法/)
+  }
+  await assert.rejects(source.network.sendRequest('GET',url,{},'body'), /GET 请求不支持/)
+  assert.equal(requests.length,0)
+  assert.equal((await source.network.sendRequest('get',url,{})).body,'ok')
+  assert.equal((await source.network.post(url,{}, {hello:'world'})).body,'ok')
+  assert.equal(requests[0][0],'/api/comic/sign')
+  assert.deepEqual(requests.slice(1).map(([,i]) => [i.method,i.body]),[['GET',undefined],['POST','{"hello":"world"}']])
+})
+
+test('加载仅发布成功源，重复标识不覆盖，最低版本和旧源回退保持稳定', async () => {
+  const rt = runtime()
+  const script = fields => `class Demo extends ComicSource { ${fields} }`
+  await rt.send({cmd:'load',sources:[{key:'previous',script:script('')}]})
+  const result = await rt.send({cmd:'load',sources:[
+    {key:'one',script:script("key='same'; minAppVersion='1.6.0'; version='1.2'; name='first'")},
+    {key:'duplicate',script:script("key='same'; name='second'")},
+    {key:'bad',script:script("init(){throw Error('init failed')}")},
+    {key:'future',script:script("minAppVersion='1.10.0'")},
+    {key:'invalid',script:script("minAppVersion='nope'")},
+    {key:'rename',script:script("init(){this.key='mutated'}")},
+    {key:'legacy',script:script('')},
+    {key:'legacy',script:script("key='other'")},
+  ]})
+  assert.deepEqual(result.loaded.map(x=>[x.configuredKey,x.key]),[['one','same'],['legacy','legacy']])
+  assert.deepEqual(result.failed.map(x=>x.key),['duplicate','bad','future','invalid','rename','legacy'])
+  assert.deepEqual([...rt.sources.keys()],['same','legacy'])
+  assert.equal(rt.sources.get('same').name,'first')
+  assert.match(result.failed[2].error,/1.10.0/)
+  await rt.send({cmd:'load',sources:[]})
+  assert.equal(rt.sources.size,0)
+})
+
+test('首源渐进加载、取消及重叠重载不发布过时或初始化失败的源', async () => {
+  const rt = runtime()
+  const simple = 'class Demo extends ComicSource {}'
+  const slow = 'class Demo extends ComicSource { async init(){await new Promise(r=>setTimeout(r,40))} }'
+  const previous = rt.dispatch({id:20,cmd:'load',progress:true,sources:[
+    {key:'ready',script:simple},{key:'slow',script:slow},
+  ]})
+  await new Promise(setImmediate)
+  assert.deepEqual([...rt.sources.keys()],['ready'])
+  assert.equal(rt.messages.find(x=>x.id===20)?.progress?.key,'ready')
+  await rt.dispatch({id:21,cmd:'cancel',targetId:20})
+  assert.equal(rt.sources.size,0)
+  await previous
+  assert.equal(rt.sources.size,0)
+  const obsolete = rt.dispatch({id:22,cmd:'load',sources:[{key:'obsolete',script:slow}]})
+  await rt.dispatch({id:23,cmd:'load',sources:[{key:'current',script:simple}]})
+  await obsolete
+  assert.deepEqual([...rt.sources.keys()],['current'])
+  assert.match(rt.messages.find(x=>x.id===22).error,/新配置替换/)
+})
+
+test('重载前在途的详情不能污染新源的详情缓存', async () => {
+  const rt = runtime()
+  const old = "class Demo extends ComicSource { comic={loadInfo:async()=>{await new Promise(r=>setTimeout(r,40));return {title:'old'}}} }"
+  const fresh = "class Demo extends ComicSource { comic={loadInfo:()=>({title:'new'})} }"
+  await rt.send({cmd:'load',sources:[{key:'demo',script:old}]})
+  const call = rt.dispatch({id:31,cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['same']})
+  await rt.send({cmd:'load',sources:[{key:'demo',script:fresh}]})
+  await call
+  const result=await rt.send({cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['same']})
+  assert.equal(result.result.title,'new')
+})
+
+test('后台单独登录不发布禁用源，也不把配置 key 当成其他源的脚本 key', async () => {
+  const rt = runtime()
+  const reader = "class Demo extends ComicSource { key='configured'; account={login(){throw Error('wrong source')}} }"
+  const admin = "class Demo extends ComicSource { key='admin'; account={login(){return true}} }"
+  await rt.send({cmd:'load',sources:[{key:'other',script:reader}]})
+  const login=await rt.send({cmd:'login',sourceKey:'configured',script:admin,account:'fixture',password:'fixture'})
+  assert.equal(login.savedToken,false)
+  assert.deepEqual([...rt.sources.keys()],['configured'])
+  await rt.dispatch({id:41,cmd:'login',sourceKey:'configured',account:'fixture',password:'fixture'})
+  assert.match(rt.messages.find(x=>x.id===41).error,/书源未加载/)
 })

@@ -291,7 +291,14 @@ export async function loadSources(input: WorkerSource[], signal?: AbortSignal, f
       workerReady = true
       firstReady?.(source)
     },
-  )
+  ).catch((error: unknown) => {
+    // A canceled/replaced progressive load is not a ready reader snapshot.
+    if (lastSources === sources) {
+      workerReady = false
+      sourceRevision += 1
+    }
+    throw error
+  })
   if (lastSources === sources && !signal?.aborted) {
     workerReady = true
     lastLoadResult = res
