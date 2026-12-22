@@ -416,6 +416,7 @@ test('听书详情接入分页跳转、显式秒数续播与离页保存', () =>
   const nav = readFileSync(new URL('../web/src/components/PageNav.vue', import.meta.url), 'utf8')
   assert.match(nav, /jumpable\?: boolean/)
   assert.match(nav, /parsePageJump/)
+  assert.doesNotMatch(nav, /\bpattern=/)
   const view = readFileSync(new URL('../web/src/views/MusicView.vue', import.meta.url), 'utf8')
   assert.match(view, /:jumpable="isBook"/)
   assert.match(view, /继续收听/)

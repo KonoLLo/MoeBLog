@@ -73,7 +73,6 @@ const nums = computed<(number | '...')[]>(() => {
         class="pg-input"
         type="text"
         inputmode="numeric"
-        pattern="[0-9]*"
         maxlength="8"
         autocomplete="off"
         placeholder="页码"
