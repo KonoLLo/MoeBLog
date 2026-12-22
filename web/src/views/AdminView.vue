@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '@/styles/source-admin.css'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue"
 import {
   Activity,

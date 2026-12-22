@@ -8,6 +8,28 @@ import { spawn } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 
 const dist = resolve('dist')
+// Reuse the actual build's route-hint manifest; no extra build or runner.
+// A source-admin selector must not be present in the entry or public-route CSS.
+const builtHtml = await readFile(resolve(dist, 'index.html'), 'utf8')
+const entryStyles = [...builtHtml.matchAll(/<link\b[^>]*\brel=["']stylesheet["'][^>]*\bhref=["'](\/assets\/[^"']+\.css)["']/g)].map(m => m[1].slice(1))
+const routeManifest = builtHtml.match(/const files = (\{[^\n]+\})\[location\.pathname\.replace/)
+assert.ok(entryStyles.length && routeManifest, 'built entry CSS and route-hint manifest missing')
+const routeStyles = JSON.parse(routeManifest[1])
+assert.ok(Array.isArray(routeStyles['/admin']), 'admin route hints missing')
+const cssCache = new Map()
+async function builtStyles(files) {
+  const styles = files.filter(f => f.endsWith('.css'))
+  for (const f of styles) if (!cssCache.has(f)) cssCache.set(f, await readFile(resolve(dist, f), 'utf8'))
+  return styles.map(f => cssCache.get(f)).join('\n')
+}
+const marker = '.src-cfg-captcha'
+assert.ok(!(await builtStyles(entryStyles)).includes(marker), 'admin source styles leaked into the entry bundle')
+for (const [route, files] of Object.entries(routeStyles)) {
+  if (route !== '/admin') assert.ok(!(await builtStyles(files)).includes(marker), 'admin source styles leaked into '+route)
+}
+const adminStyles = await builtStyles(routeStyles['/admin'])
+assert.ok(adminStyles.includes('.adm-src') && adminStyles.includes(marker), 'admin source styles missing from lazy route')
+console.log('PASS source admin CSS route-hint isolation')
 const post = {slug:'fixture',title:'视觉验收文章',excerpt:'This is synthetic sample content.',category:'测试',tags:['验收'],pinned:false,views:0,comments:0,cover:null,createdAt:1700000000,content:'# 合成正文\n\n用于布局测试的独立文章。',aiSummary:null}
 const sources = [{id:1,name:'本地视觉书源',source_url:'https://fixture.invalid',is_special:0,rule_json:JSON.stringify({
   bookSourceName:'本地视觉书源',bookSourceUrl:'https://fixture.invalid',searchUrl:'/search?q={{key}}',
@@ -261,6 +283,10 @@ try{
         if(mode==='phone'){await click('button[aria-label="打开菜单"]');await wait(visible('.adm-drawer'),'admin drawer')}
         await click('.adm-nav button[aria-label="'+name+'"]');await wait(textIs('.adm-title',name),'admin '+name)
         await layout('admin '+name)
+        if(['视频源','漫画源','小说源','音乐源'].includes(name)){
+          await wait(exists('.adm-src'),'source admin panel '+name)
+          assert.ok(await js('const s=getComputedStyle(document.querySelector(".adm-src")); return !!s.getPropertyValue("--src-bg").trim() && !!s.getPropertyValue("--src-paper").trim()'),'source admin palette missing: '+name)
+        }
         if(mode==='phone'&&name==='小说源')await capture('admin-book-source')
       }
     })
