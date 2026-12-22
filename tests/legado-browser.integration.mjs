@@ -1,6 +1,8 @@
 // Opt-in, existing GitHub-hosted Ubuntu runner only; no browser downloads.
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { createServer } from 'vite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createServer as createHttpServer } from 'node:http'
@@ -20,6 +22,84 @@ wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22)
 wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34)
 wav.write('data',36);wav.writeUInt32LE(wav.length-44,40)
 for(let i=0;i<16000*5;i++)wav.writeInt16LE(Math.round(1000*Math.sin(2*Math.PI*440*i/16000)),44+i*2)
+// Original local audio fixture assets (generated with FFmpeg, never downloaded).
+// Preserve aliases by serving the same validated container bytes at distinct URLs.
+const audioFixtures=[
+  [
+    "vorbis-ogg",
+    "vorbis.ogg",
+    "vorbis.ogg",
+    "audio/ogg; codecs=vorbis"
+  ],
+  [
+    "vorbis-oga",
+    "vorbis.oga",
+    "vorbis.ogg",
+    "audio/ogg"
+  ],
+  [
+    "opus-ogg",
+    "opus.ogg",
+    "opus.ogg",
+    "audio/ogg; codecs=opus"
+  ],
+  [
+    "opus-alias",
+    "sample.opus",
+    "opus.ogg",
+    "audio/ogg; codecs=opus"
+  ],
+  [
+    "opus-weba",
+    "sample.weba",
+    "opus.weba",
+    "audio/webm; codecs=opus"
+  ],
+  [
+    "aac-m4b",
+    "sample.m4b",
+    "aac.m4b",
+    "audio/mp4; codecs=mp4a.40.2"
+  ],
+  [
+    "aac-m4a",
+    "sample.m4a",
+    "aac.m4b",
+    "audio/mp4"
+  ],
+  [
+    "mp3",
+    "sample.mp3",
+    "tone.mp3",
+    "audio/mpeg"
+  ],
+  [
+    "aac-adts",
+    "sample.aac",
+    "tone.aac",
+    "audio/aac"
+  ],
+  [
+    "flac",
+    "sample.flac",
+    "tone.flac",
+    "audio/flac"
+  ]
+].map(([id,path,file,mime])=>{
+  const bytes=readFileSync(new URL('./fixtures/legado-audio/'+file,import.meta.url))
+  assert.ok(bytes.length>0&&bytes.length<65536,'audio fixture size cap')
+  return {id,path,file,mime,bytes,url:'https://media.example.org/formats/'+path}
+})
+const audioFixtureDigests={
+  "vorbis.ogg": "89fabf40f4a4dc5231e295da5bac0182948fc8e2afaed119c43b563a6e1e8514",
+  "opus.ogg": "38208cd0b2dfba8cf03aba1ca30201eab71d9394b5db1722c283f82c98360855",
+  "opus.weba": "6a4f5b2f65c246e8032167918e4dcbc8f0f247402a7b0ebae419be793cb369b3",
+  "aac.m4b": "5474e5bd00299ef2098be91a7ffa1def054cfb0f08a6485426bfea9dc1645871",
+  "tone.mp3": "a9da28ddfa8405a281bf2407a1910c2b721fbdb32466b6d2b1a036c8a3a91ffa",
+  "tone.aac": "143c158ff8b73be9aa6ce19dd9b2a15e618cafad80f3448863d936655c2cd4c2",
+  "tone.flac": "75fc6b507a236b9f5b66ade8999d891274629ac8b9446c4c5ed07474de56e54f"
+}
+for(const f of audioFixtures)assert.equal(createHash('sha256').update(f.bytes).digest('hex'),audioFixtureDigests[f.file])
 const received=[]
 const uiHits=[]
 const uiModes=[['text',0,'合成文字书'],['image',2,'合成图片书'],['audio',1,'合成音频书']]
@@ -30,12 +110,18 @@ const sources=uiModes.map(([mode,type,title],i)=>({id:i+1,name:title+'源',sourc
 })}))
 const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
 function uiDocument(url){
-  const m=/^\/ui-(text|audio|image)\/(search|book|toc|chapter|protected)$/.exec(url.pathname)
+  const m=/^\/ui-(text|audio|image)\/(search|book|toc|chapter|protected|formats\/[a-z0-9-]+)$/.exec(url.pathname)
   assert.ok(m,'unknown UI fixture address');const [,mode,part]=m,title=uiModes.find(x=>x[0]===mode)[2],prefix='/ui-'+mode+'/'
   uiHits.push([mode,part]);assert.notEqual(part,'protected','VIP chapter must not be resolved')
   if(part==='search')return {items:url.searchParams.get('page')==='1'?[{name:title,author:'合成作者',url:prefix+'book'}]:[]}
   if(part==='book')return {name:title,author:'合成作者',intro:'用于浏览器验收的原创内容',toc:prefix+'toc'}
-  if(part==='toc')return {chapters:[{name:'第1章 '+title,url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}])]}
+  if(part==='toc')return {chapters:[{name:'第1章 '+title,url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}]),...(mode==='audio'?audioFixtures.map((f,i)=>({name:'第'+(i+3)+'章 '+f.id,url:prefix+'formats/'+f.id,vip:false})):[])]}
+  if(part.startsWith('formats/')){
+    assert.equal(mode,'audio')
+    const f=audioFixtures.find(f=>f.id===part.slice(8))
+    assert.ok(f,'unknown audio format fixture')
+    return {content:f.url}
+  }
   return {content:mode==='text'?('这是合成章节正文，用于实际阅读器验收。'.repeat(30)):mode==='image'?JSON.stringify(['https://media.example.org/ui.png']):'https://media.example.org/ui.wav'}
 }
 const uiMedia=[]
@@ -115,12 +201,37 @@ try {
     const {request,requestId}=msg.params
     try{
       const isImage=request.url==='https://media.example.org/ui.png',isAudio=request.url==='https://media.example.org/ui.wav'
-      if((!isImage&&!isAudio)||request.method!=='GET')throw Error('unexpected intercepted resource')
+      const format=audioFixtures.find(f=>f.url===request.url)
+      if((!isImage&&!isAudio&&!format)||request.method!=='GET')throw Error('unexpected intercepted resource')
       assert.ok(!Object.keys(request.headers).some(k=>/^(cookie|authorization)$/i.test(k)))
       if(isImage)assert.ok(!Object.keys(request.headers).some(k=>/^referer$/i.test(k)))
       uiMedia.push(request.url)
-      const bytes=isImage?png:wav
-      await cdp('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:isImage?'image/png':'audio/wav'},{name:'Content-Length',value:String(bytes.length)},{name:'Access-Control-Allow-Origin',value:'*'},{name:'Cache-Control',value:'no-store'}],body:bytes.toString('base64')})
+      const bytes=isImage?png:format?format.bytes:wav
+      const mime=isImage?'image/png':format?format.mime:'audio/wav'
+      const headers=[{name:'Content-Type',value:mime},{name:'Access-Control-Allow-Origin',value:'*'},{name:'Cache-Control',value:'no-store'}]
+      let body=bytes,responseCode=200
+      if(format){
+        headers.push({name:'Accept-Ranges',value:'bytes'})
+        const range=Object.entries(request.headers).find(([name])=>/^range$/i.test(name))?.[1]
+        if(range){
+          const match=/^bytes=(\d*)-(\d*)$/.exec(range)
+          let start,end
+          if(match){
+            if(match[1]){
+              start=Number(match[1]);end=match[2]?Math.min(Number(match[2]),bytes.length-1):bytes.length-1
+            }else if(match[2]){
+              const n=Number(match[2]);start=Math.max(0,bytes.length-n);end=bytes.length-1
+            }
+          }
+          if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>end||start>=bytes.length){
+            responseCode=416;body=Buffer.alloc(0);headers.push({name:'Content-Range',value:'bytes */'+bytes.length})
+          }else{
+            responseCode=206;body=bytes.subarray(start,end+1);headers.push({name:'Content-Range',value:'bytes '+start+'-'+end+'/'+bytes.length})
+          }
+        }
+      }
+      headers.push({name:'Content-Length',value:String(body.length)})
+      await cdp('Fetch.fulfillRequest',{requestId,responseCode,responseHeaders:headers,body:body.toString('base64')})
     }catch(error){fail.push(String(error));await cdp('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'}).catch(()=>{})}
   })
   await cdp('Fetch.enable',{patterns:[{urlPattern:'https://media.example.org/*',requestStage:'Request'}]})
@@ -245,6 +356,33 @@ try {
   await wait('const a=window.__fixturePlayer.audio.value;return !a.paused&&a.currentTime>0.1&&!!document.querySelector(".dock button[aria-label=暂停]")&&parseFloat(document.querySelector(".dock > i")?.style.width||"0")>0','actual dock audio playing/progress')
   await click('.dock button[aria-label=暂停]')
   await wait('return window.__fixturePlayer.audio.value.paused','actual dock paused')
+  const audioFormatResults=[]
+  // Each format must use the real TOC user gesture, exact HTTPS resource and
+  // actual playback state. A format failing and skipping to another cannot pass.
+  for(const f of audioFixtures){
+    console.log('AUDIO FORMAT CHECK '+JSON.stringify({id:f.id,mime:f.mime,canPlayType:await js('return new Audio().canPlayType(arguments[0])',[f.mime])}))
+    await click('.toc-list button',f.id)
+    await wait('const p=window.__fixturePlayer,a=p.audio.value;return !p.resolving.value&&a.readyState>=2&&a.currentSrc===arguments[0]','resolved '+f.id,[f.url])
+    const capability=await js('const a=window.__fixturePlayer.audio.value;return {canPlayType:a.canPlayType(arguments[0]),duration:a.duration,src:a.currentSrc,paused:a.paused}',[f.mime])
+    assert.ok(capability.duration>3.5&&capability.duration<5,'unexpected duration '+f.id+' '+JSON.stringify(capability))
+    if(capability.paused){
+      await wait('return !!document.querySelector(".dock button[aria-label=播放]")&&!document.querySelector(".dock button[aria-label=播放] .animate-spin")','play ready '+f.id)
+      await click('.dock button[aria-label=播放]')
+    }
+    const start=await js('return window.__fixturePlayer.audio.value.currentTime')
+    await wait('const a=window.__fixturePlayer.audio.value;return a.currentSrc===arguments[0]&&!a.paused&&a.currentTime>arguments[1]+0.12&&!!document.querySelector(".dock button[aria-label=暂停]")&&parseFloat(document.querySelector(".dock > i")?.style.width||"0")>0','actual playing progress '+f.id,[f.url,start])
+    const playing=await js('const a=window.__fixturePlayer.audio.value;return {time:a.currentTime,duration:a.duration,progress:parseFloat(document.querySelector(".dock > i")?.style.width||"0")}')
+    await click('.dock button[aria-label=暂停]')
+    await wait('const a=window.__fixturePlayer.audio.value;return a.currentSrc===arguments[0]&&a.paused','actual paused '+f.id,[f.url])
+    const pausedTime=await js('return window.__fixturePlayer.audio.value.currentTime')
+    await delay(180)
+    assert.ok(await js('const a=window.__fixturePlayer.audio.value;return a.paused&&a.currentSrc===arguments[0]&&Math.abs(a.currentTime-arguments[1])<0.05',[f.url,pausedTime]),'pause did not stop progress '+f.id)
+    assert.ok(uiMedia.includes(f.url),'missing fixture byte delivery '+f.id)
+    audioFormatResults.push({id:f.id,path:f.path,mime:f.mime,canPlayType:capability.canPlayType,...playing,paused:true})
+    console.log('AUDIO FORMAT PASS '+JSON.stringify(audioFormatResults.at(-1)))
+  }
+  assert.equal(audioFormatResults.length,audioFixtures.length)
+  result.value.audioFormats=audioFormatResults
   assert.ok(uiMedia.includes('https://media.example.org/ui.png')&&uiMedia.includes('https://media.example.org/ui.wav'))
   for(const mode of ['text','image','audio'])for(const part of ['search','book','toc','chapter'])assert.ok(uiHits.some(h=>h[0]===mode&&h[1]===part),mode+' '+part)
   result.value.checks.push('Actual Vue discovery/search/detail/TOC/text/back','Actual Vue image reader decode and VIP disabled','Actual Vue audio selection, dock play/progress/pause and VIP disabled')
