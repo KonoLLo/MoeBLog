@@ -721,6 +721,8 @@ export async function invokePlugin(
     )
     let failure = ''
     let failureCode = ''
+    const rateLimited = new Map<string, string>()
+    const limitedMessage = '上游音乐服务请求过于频繁，请稍后重试或切换音源'
     let relayed = 0
     const deadline = Date.now() + 58000
     for (let step = 0; step < 200; step++) {
@@ -759,8 +761,19 @@ export async function invokePlugin(
           '(function(){try{return JSON.stringify({done:!!state.done,error:state.error||"",code:state.code||"",has:hasOwn(state,"data"),data:state.done&&!state.error?state.data:undefined,request:queue.length?queue.shift():null})}catch(e){return JSON.stringify({done:true,error:"插件返回结果无法序列化",code:"",request:null})}})()',
         ),
       )
-      if (snapshot.done && !snapshot.error) return snapshot.data === undefined ? null : snapshot.data
+      if (snapshot.done && !snapshot.error) {
+        // Some plugins swallow all errors and return an empty media result.
+        // Preserve the rate-limit cause, but allow a legitimate fallback URL.
+        if (method === 'getMediaSource' && rateLimited.size &&
+            (snapshot.data == null || (typeof snapshot.data === 'object' && !snapshot.data.url)))
+          throw Object.assign(Error(limitedMessage), { code: 'rate_limited' })
+        return snapshot.data === undefined ? null : snapshot.data
+      }
       if (snapshot.done) {
+        // Imported plugins sometimes replace the upstream error with a generic
+        // 'backend error'. Keep the actual cause if a playback request failed.
+        if (method === 'getMediaSource' && rateLimited.size && /^(?:后端返回异常|上游请求失败|网络异常|Request failed with status code 429)$/i.test(snapshot.error))
+          throw Object.assign(Error(limitedMessage), { code: 'rate_limited' })
         const error = Error(snapshot.error || '音源未返回数据')
         if (snapshot.code) (error as { code?: string }).code = snapshot.code
         throw error
@@ -784,7 +797,14 @@ export async function invokePlugin(
       let response: RelayResponse | null = null
       let relayError: { message: string; code: string } | null = null
       if (typeof request.url === 'string' && request.url.length <= 4096) {
+        let endpoint = ''
         try {
+          const target = new URL(request.url)
+          endpoint = target.origin + target.pathname
+        } catch {}
+        try {
+          if (endpoint && rateLimited.has(endpoint))
+            throw Object.assign(Error(rateLimited.get(endpoint)), { code: 'rate_limited' })
           response = await relay({
             url: request.url,
             method: String(request.method || 'GET').toUpperCase(),
@@ -793,11 +813,16 @@ export async function invokePlugin(
               request.headers && typeof request.headers === 'object' ? request.headers : {},
             responseType: request.responseType === 'arraybuffer' ? 'arraybuffer' : 'text',
           })
+          if (response.status === 429) {
+            response = null
+            throw Object.assign(Error(limitedMessage), { code: 'rate_limited' })
+          }
         } catch (e) {
           const error = e as { message?: string; code?: string } | null
           const code = typeof error?.code === 'string' ? error.code : 'network'
           failure = (error?.message || '音源连接失败').slice(0, 300)
           failureCode = code
+          if (code === 'rate_limited' && endpoint) rateLimited.set(endpoint, failure)
           relayError = { message: failure, code }
         }
       } else {
