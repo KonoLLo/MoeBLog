@@ -13,7 +13,11 @@ const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms'
 const MAX_EPISODES = 60
 // 采集站全给前台用，不再截到 6 个：分批并发，慢的源超时跳过
 const SITE_LIMIT = 30
-const BROWSE_SIZE = 60
+async function siteVersion(sites: SiteRow[]) {
+  const bytes = new TextEncoder().encode(JSON.stringify(sites))
+  const hash = await crypto.subtle.digest('SHA-256', bytes)
+  return Array.from(new Uint8Array(hash).slice(0, 12), n => n.toString(16).padStart(2, '0')).join('')
+}
 
 /** 启用的采集站列表进 KV，后台站点增删改后清键。 */
 async function loadPublicSites(env: Bindings): Promise<SiteRow[]> {
@@ -145,9 +149,10 @@ video.get('/search', async (c) => {
   if (!ids.length) return c.json({ error: '要指定查哪几个采集站（一次最多 6 个）' }, 400)
 
   // 采集站普遍要几秒才响应，结果缓存 5 分钟，重复搜同一个词不用再等一遍
-  const payload = await cacheJson(c.executionCtx, `video-search:${q}:${ids.join('.')}`, 300, async () => {
+  const enabledSites = await loadPublicSites(c.env)
+  const payload = await cacheJson(c.executionCtx, `video-search:${await siteVersion(enabledSites)}:${q}:${ids.join('.')}`, 300, async () => {
     const wanted = new Set(ids)
-    const sites = (await loadPublicSites(c.env)).filter((s) => wanted.has(s.id))
+    const sites = enabledSites.filter((s) => wanted.has(s.id))
     const settled = await Promise.allSettled(sites.map((s) => searchSite(s, q)))
 
     const items: VideoItem[] = []
@@ -293,8 +298,8 @@ video.get('/resolve', async (c) => {
 })
 
 // 分类目录单独加载，不阻塞首屏。整份目录共用一个边缘缓存，不逐站写 KV。
-function catalog(ctx: { waitUntil(p: Promise<unknown>): void }, sites: SiteRow[]) {
-  return cacheJson(ctx, 'video-types:' + sites.map(s => s.id).join(','), 3600, async () => {
+async function catalog(ctx: { waitUntil(p: Promise<unknown>): void }, sites: SiteRow[]) {
+  return cacheJson(ctx, 'video-types:' + await siteVersion(sites), 3600, async () => {
     const rows: Awaited<ReturnType<typeof siteCategories>> = []
     for (let i = 0; i < sites.length; i += 6) {
       const batch = await Promise.allSettled(sites.slice(i, i + 6).map(siteCategories))
@@ -321,12 +326,13 @@ video.get('/browse', async (c) => {
   const category = (c.req.query('category') || '').trim()
   if (category.length > 40) return c.json({ error: '分类名称过长' }, 400)
 
+  const all = await loadPublicSites(c.env)
+  const offset = siteId ? 0 : Math.max(0, Math.min(SITE_LIMIT, Math.trunc(Number(c.req.query('offset'))) || 0))
   const payload = await cacheJson(
     c.executionCtx,
-    `video-browse-v2:${siteId || 'all'}:${page}:${category}`,
+    `video-browse-v3:${await siteVersion(all)}:${offset}:${siteId || 'all'}:${page}:${category}`,
     600,
     async () => {
-      const all = await loadPublicSites(c.env)
       const pool = all.slice(0, SITE_LIMIT)
       const types = new Map<number, string>()
       if (category) {
@@ -339,22 +345,20 @@ video.get('/browse', async (c) => {
       if (!sites.length) return { items: [] as VideoItem[], page, hasNext: false }
 
       const items: VideoItem[] = []
-      let got = 0
-      for (let i = 0; i < sites.length; i += 6) {
+      let cursor = offset
+      for (let i = offset; i < sites.length; i += 6) {
         const settled = await Promise.allSettled(
           sites.slice(i, i + 6).map((s) => latestSite(s, page, types.get(s.id))),
         )
         for (const r of settled) {
           if (r.status !== 'fulfilled') continue
-          got += r.value.length
           items.push(...r.value)
         }
-        // 聚合结果按站点配置顺序截断，后续批次不会改变这一页。
-        if (!siteId && got >= BROWSE_SIZE) break
+        cursor = i + 6
+        if (items.length) break
       }
-
-      /** 单站浏览保留源给的一整页；聚合页最多 60 条，避免一个响应塞进上千部 */
-      return { items: siteId ? items : items.slice(0, BROWSE_SIZE), page, hasNext: got > 0 && page < 50 }
+      const nextOffset = cursor < sites.length ? cursor : 0
+      return { items, page, nextOffset, hasNext: !!nextOffset || (page < 50 && (items.length > 0 || offset > 0)) }
     },
     { shouldCache: (result) => result.items.length > 0 },
   )

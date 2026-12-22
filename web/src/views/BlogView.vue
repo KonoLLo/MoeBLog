@@ -65,6 +65,7 @@ function to(extra: Partial<Record<string, string>> = {}) {
   if (qv) query.q = qv
   if (cv) query.category = cv
   if (tv) query.tag = tv
+  if (extra.tag || extra.category) delete query.q
   const p = Number(extra.page || 1)
   if (p > 1) query.page = String(p)
   return { path: '/blog/', query }
@@ -101,7 +102,7 @@ async function load() {
       size.value = Math.max(1, r.posts.length)
     } else {
       const r = await api<{ posts: Post[]; total: number; size: number }>(
-        '/api/blog/posts?page=' + f.page + (f.category ? '&category=' + encodeURIComponent(f.category) : ''),
+        '/api/blog/posts?page=' + f.page + (f.category ? '&category=' + encodeURIComponent(f.category) : '') + (f.tag ? '&tag=' + encodeURIComponent(f.tag) : ''),
         { signal },
       )
       if (signal.aborted) return
@@ -109,8 +110,7 @@ async function load() {
       total.value = r.total
       size.value = r.size
     }
-    // 标签筛选接口不支持，前端过一遍
-    if (f.tag) posts.value = posts.value.filter((p) => p.tags.includes(f.tag))
+
   } catch (e) {
     if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -153,7 +153,7 @@ onBeforeUnmount(() => {
         <h1>{{ heading }}</h1>
         <p class="sub">
           {{ hasFilter ? '已按条件筛选' : '按分类或标签筛选，点标题进入全文' }}
-          <span class="num">· 共 {{ filter.q || filter.tag ? posts.length : total }} 篇</span>
+          <span class="num">· 共 {{ total }} 篇</span>
         </p>
       </div>
       <button v-if="hasFilter" class="chip" title="清除全部筛选" @click="clearFilter">
@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- 6. 分页 -->
-    <Pager v-if="!filter.q && !filter.tag" :page="filter.page" :pages="pages" :to="pageTo" />
+    <Pager v-if="!filter.q" :page="filter.page" :pages="pages" :to="pageTo" />
   </div>
 </template>
 

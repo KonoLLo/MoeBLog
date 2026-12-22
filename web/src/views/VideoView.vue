@@ -85,7 +85,8 @@ const anime = ref<AnimeItem[]>([])
 /** 按站点浏览：'all' 聚合全部站，数字为单个采集站 */
 const browseSite = ref<'all' | number>('all')
 import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
-const browsePool=mediaPages<VideoItem>(x=>JSON.stringify([x.siteId,x.vodId]))
+let upstreamPage = 1, upstreamOffset = 0
+const browsePool=mediaPages<VideoItem>(x=>JSON.stringify([x.siteId,x.vodId]),true)
 const resultPage=ref(1)
 function showPage(n:number){resultPage.value=n;window.scrollTo(0,0)}
 const browseItems = ref<VideoItem[]>([])
@@ -292,9 +293,13 @@ async function openBrowse(site: 'all' | number = 'all', page = 1) {
   if (page === 1) browseItems.value = []
   try {
     const batch=await browsePool(page,signal,async n=>{
-    const qs = 'page=' + n + (site === 'all' ? '' : '&site=' + site)
+    if(n===1){upstreamPage=1;upstreamOffset=0}
+    const qs = 'page=' + upstreamPage + '&offset=' + upstreamOffset + (site === 'all' ? '' : '&site=' + site)
       + (browseCategory.value && catalogNames.value.length ? '&category=' + encodeURIComponent(browseCategory.value) : '')
-    const r = await api<{ items: VideoItem[]; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
+    const r = await api<{ items: VideoItem[]; nextOffset?: number; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
+    if(signal.aborted || seq!==browseSeq) throw new DOMException('Cancelled','AbortError')
+    upstreamOffset=r.nextOffset || 0
+    if(!upstreamOffset) upstreamPage++
     return {items:r.items||[],more:!!r.hasNext}
     })
     if (seq !== browseSeq || signal.aborted) return

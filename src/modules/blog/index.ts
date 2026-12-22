@@ -41,8 +41,9 @@ blog.get('/posts', async (c) => {
   // 兼容原有 size=20 调用，并允许配置更大的页面
   const maxSize = Math.max(perPage, 20)
   const size = clampInt(rawSize || undefined, perPage, 1, maxSize)
+  const tag = c.req.query('tag')?.trim().slice(0, 100)
   const categoryKey = category ? encodeURIComponent(category) : '-'
-  const cacheKey = `blog-posts:v1:${page}:${size}:${categoryKey}`
+  const cacheKey = `blog-posts:v1:${page}:${size}:${categoryKey}:${encodeURIComponent(tag || '')}`
 
   const data = await cachedPost(
     c,
@@ -58,11 +59,15 @@ blog.get('/posts', async (c) => {
         binds.push(category)
       }
 
+      if (tag) {
+        where += " AND EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(posts.tags) THEN posts.tags ELSE '[]' END) WHERE value = ?)"
+        binds.push(tag)
+      }
       const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
       // content_head 只截正文开头：列表页要拿它找封面图，整篇正文没必要传
       const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head,
            (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.approved = 1) AS comment_count
-     FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC LIMIT ? OFFSET ?`
+     FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ? OFFSET ?`
 
       const [count, list] = await c.env.DB.batch([
         c.env.DB.prepare(countSql).bind(...binds),

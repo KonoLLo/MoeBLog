@@ -36,20 +36,24 @@ let moreIO: IntersectionObserver | undefined
 
 const loadScope = new RequestScope()
 
-async function load(name = cur.value) {
+const hasMore = ref(false)
+async function load(name = cur.value, append = false) {
   const signal = loadScope.next()
   cur.value = name
   idx.value = -1
-  shown.value = PAGE
+  if (!append) shown.value = PAGE
+  if (!append) hasMore.value = false
   loading.value = true
   err.value = ''
   try {
-    const d = await api<{ images: AlbumImage[]; folders: FolderRow[] }>(
-      '/api/extra/albums' + (name ? '?name=' + encodeURIComponent(name) : ''),
+    const d = await api<{ more: boolean; images: AlbumImage[]; folders: FolderRow[] }>(
+      '/api/extra/albums' + (name ? '?name=' + encodeURIComponent(name) : '') + (append ? (name ? '&' : '?') + 'before=' + images.value.at(-1)?.id : ''),
       { signal },
     )
     if (signal.aborted) return
-    images.value = d.images || []
+    hasMore.value = d.more
+    images.value = append ? images.value.concat(d.images) : d.images
+    if (append) shown.value += PAGE
     folders.value = d.folders || []
     await nextTick()
     if (signal.aborted) return
@@ -57,7 +61,7 @@ async function load(name = cur.value) {
   } catch (e) {
     if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '读取失败'
-    images.value = []
+    if (!append) images.value = []
   } finally {
     if (!signal.aborted) loading.value = false
   }
@@ -119,10 +123,10 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <div v-if="loading" class="flex items-center justify-center gap-2 py-16 text-faint">
+    <div v-if="loading && !hasMore" class="flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />读取中…
     </div>
-    <div v-else-if="err" class="card empty">{{ err }}</div>
+    <div v-else-if="err && !hasMore" class="card empty">{{ err }}</div>
     <div v-else-if="!images.length" class="card empty">
       这个文件夹还没有图片
       <span class="text-[12.5px]">在后台「图床」页把图片归进相册后，这里就会有内容。</span>
@@ -147,6 +151,8 @@ onBeforeUnmount(() => {
       </button>
     </div>
 
+    <p v-if="err && hasMore" class="text-center">{{err}}</p>
+    <button v-if="hasMore && shown>=images.length && !loading" class="btn btn-soft block mx-auto" @click="load(cur,true)">加载更多图片</button>
     <div ref="moreBox" class="g-sentinel" aria-hidden="true"></div>
 
     <!-- 大图预览：顶栏、中间图、底栏三段分开，图片永远不会被按钮和信息压住 -->

@@ -43,26 +43,27 @@ extra.get('/schedule', async (c) => {
 /* ---------- 相册 ---------- */
 extra.get('/albums', async (c) => {
   const name = (c.req.query('name') ?? '').trim().slice(0, 24)
-  const cacheKey = `albums:${name ? 'n:' + encodeURIComponent(name) : '*'}`
+  const before = Math.max(0, Math.trunc(Number(c.req.query('before'))) || 0)
+  const cacheKey = `albums:v2:${before}:${name ? 'n:' + encodeURIComponent(name) : '*'}`
   const data = await cached(
     c.env,
     cacheKey,
     300,
     async () => {
-      const where = name ? 'WHERE a.name = ?' : ''
-      const binds = name ? [name] : []
+      const where = 'WHERE 1=1' + (name ? ' AND a.name = ?' : '') + (before ? ' AND a.id < ?' : '')
+      const binds = [...(name ? [name] : []), ...(before ? [before] : [])]
 
       const [images, names] = await c.env.DB.batch([
         c.env.DB.prepare(
           `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
            FROM albums a JOIN images i ON i.id = a.image_id
-           ${where} ORDER BY a.created_at DESC LIMIT 120`,
+           ${where} ORDER BY a.id DESC LIMIT 121`,
         ).bind(...binds),
-        c.env.DB.prepare('SELECT name, COUNT(*) AS n FROM albums GROUP BY name ORDER BY n DESC'),
+        c.env.DB.prepare('SELECT a.name, COUNT(*) AS n FROM albums a JOIN images i ON i.id=a.image_id GROUP BY a.name ORDER BY n DESC'),
       ])
-      return { images: images.results ?? [], folders: names.results ?? [] }
+      return { images: images.results.slice(0,120), more: images.results.length > 120, folders: names.results ?? [] }
     },
-    { shouldCache: (value) => !name || value.images.length > 0 },
+    { shouldCache: (value) => !before && (!name || value.images.length > 0) },
   )
 
   /** 相册只在后台增删，前台给 5 分钟缓存；后台读的是 /admin/albums，不受影响 */

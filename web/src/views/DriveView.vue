@@ -27,6 +27,7 @@ interface DriveFile {
   modified: string | null
 }
 interface ListResult {
+  total: number
   files: DriveFile[]
   provider?: string
 }
@@ -101,14 +102,17 @@ function fmtTime(s: string | null): string {
 
 const loadScope = new RequestScope()
 
-async function load(p: string) {
+const dirPage = ref(1), total = ref(0)
+async function load(p: string, page = 1) {
   const signal = loadScope.next()
   path.value = p || '/'
   loading.value = true
   err.value = ''
   try {
-    const d = await api<ListResult>('/api/drive/list?path=' + encodeURIComponent(path.value), { signal })
+    const d = await api<ListResult>('/api/drive/list?path=' + encodeURIComponent(path.value) + '&page=' + page, { signal })
     if (signal.aborted) return
+    dirPage.value = page
+    total.value = d.total
     files.value = d.files || []
     provider.value = d.provider || ''
   } catch (e) {
@@ -166,7 +170,7 @@ onBeforeUnmount(() => loadScope.abort())
         </button>
       </template>
       <span class="ml-auto flex items-center gap-2 text-[12.5px] text-faint">
-        <span>{{ files.length }} 项</span>
+        <span>{{ total }} 项</span>
         <span v-if="provider && provider !== 'unknown'">· {{ provider }}</span>
       </span>
     </div>
@@ -200,6 +204,11 @@ onBeforeUnmount(() => loadScope.abort())
         </span>
         <span v-else class="hidden w-[62px] shrink-0 sm:block"></span>
       </button>
+    </div>
+    <div v-if="total > 200 && !loading" class="flex justify-center items-center gap-3 my-4">
+      <button class="btn btn-soft" :disabled="dirPage===1" @click="load(path,dirPage-1)">上一页</button>
+      {{ dirPage }} / {{ Math.ceil(total/200) }}
+      <button class="btn btn-soft" :disabled="dirPage*200>=total" @click="load(path,dirPage+1)">下一页</button>
     </div>
   </section>
 </template>

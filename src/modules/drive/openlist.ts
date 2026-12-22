@@ -116,8 +116,8 @@ interface RawList {
 }
 
 /** 列目录。只拉一层，不递归 —— 递归会撞上单次请求 50 个子请求的上限。 */
-export async function listDir(cfg: OpenListConfig, path: string) {
-  const d = await call<RawList>(cfg, '/api/fs/list', { path, page: 1, per_page: 200, refresh: false })
+export async function listDir(cfg: OpenListConfig, path: string, page = 1) {
+  const d = await call<RawList>(cfg, '/api/fs/list', { path, page, per_page: 200, refresh: false })
   const files: DriveFile[] = (d.content ?? []).map((f) => ({
     name: f.name,
     size: f.size ?? 0,

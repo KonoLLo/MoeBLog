@@ -23,7 +23,7 @@ drive.get('/list', async (c) => {
   if (!path) return c.json({ error: '路径不合法' }, 400)
 
   try {
-    const r = await listDir(cfg, path)
+    const r = await listDir(cfg, path, Math.max(1, Math.min(100000, Math.trunc(Number(c.req.query("page"))) || 1)))
     return c.json({ path, ...r })
   } catch (e) {
     return c.json({ error: reason(e, '读取失败') }, 502)

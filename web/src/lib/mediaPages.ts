@@ -1,10 +1,10 @@
 export const PAGE_SIZE = 18
 // Keep overflow from upstream batches for the next display page.
-export function mediaPages<T>(key:(item:T)=>string){
- let items:T[]=[], seen=new Set<string>(), next=1, done=false, run=0
+export function mediaPages<T>(key:(item:T)=>string, grouped=false){
+ let items:T[]=[], seen=new Set<string>(), next=1, done=false, run=0, empty=0
  return async (page:number, signal:AbortSignal, load:(n:number)=>Promise<{items:T[],more:boolean}>)=>{
    const token=++run
-   if(page===1){items=[];seen.clear();next=1;done=false}
+   if(page===1){items=[];seen.clear();next=1;done=false;empty=0}
    const end=page*PAGE_SIZE
    while(items.length<end && !done){
      const batch=await load(next)
@@ -14,7 +14,8 @@ export function mediaPages<T>(key:(item:T)=>string){
        const id=key(item)
        if(!seen.has(id)){seen.add(id);items.push(item)}
      }
-     done=!batch.more||count===items.length||next>=50
+     empty=count===items.length ? empty+1 : 0
+     done=!batch.more || (grouped ? empty>=5 : empty>=1 || next>=50)
      next++
    }
    return {items:items.slice(end-PAGE_SIZE,end),more:items.length>end||!done}

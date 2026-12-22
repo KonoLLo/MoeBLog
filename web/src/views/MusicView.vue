@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {bookWindow as pageBounds, newestFirst} from '@/music/bookWindow'
 import PageNav from "@/components/PageNav.vue"
 import {PAGE_SIZE} from "@/lib/mediaPages"
 import { watch, computed, onMounted, onUnmounted, ref } from 'vue'
@@ -141,8 +142,8 @@ function play(i: number) {
   if (!song) return
   if (same(song)) return toggle()
   if (chapterSearching.value) {
-    const original = results.value.findIndex((item) => identity(item) === identity(song))
-    if (original >= 0) return enqueue(results.value, original)
+    const original = loadedChapters.value.findIndex((item) => identity(item) === identity(song))
+    if (original >= 0) return enqueue(loadedChapters.value, original)
   }
   enqueue(displayRows.value, i)
 }
@@ -233,7 +234,7 @@ const groups = computed(() => {
 const tilePage = ref(1)
 const rowPage = ref(1)
 const chapterQuery = ref('')
-const rowStart = computed(() => (rowPage.value - 1) * PAGE_SIZE)
+const rowStart = computed(() => indexedBook.value && !chapterSearching.value ? 0 : (rowPage.value - 1) * PAGE_SIZE)
 watch(chosen, () => (rowPage.value = 1))
 watch(expanded, () => (tilePage.value = 1))
 watch(chapterQuery, () => { rowPage.value = 1 }, { flush: 'sync' })
@@ -248,6 +249,7 @@ function noSources() {
   error.value = channel.value === 'book' ? '暂无已启用的听书源' : '暂无已启用的歌曲源'
 }
 function reset() {
+  resetBookPages()
   nextSheets.value = {}
   nextSongs.value = {}
   searchTypeMap.value = {}
@@ -412,6 +414,10 @@ async function loadMoreSongsOnce(n: number) {
 }
 async function showRows(target: number) {
   if (pending.value) return
+  if (indexedBook.value && !chapterSearching.value) {
+    await jumpBook(target)
+    return
+  }
   if (detail.value) {
     if (chapterSearching.value) {
       rowPage.value = Math.max(
@@ -426,7 +432,7 @@ async function showRows(target: number) {
     error.value = ''
     errorCode.value = ''
     try {
-      while (n === seq && more.value && results.value.length < target * PAGE_SIZE && page < 50) {
+      while (n === seq && more.value && results.value.length < target * PAGE_SIZE && (isBook.value || page < 50)) {
         await fetchNextDetailPage()
       }
       if (n !== seq) return
@@ -637,6 +643,7 @@ try {
 const isBook = computed(
   () =>
     detail.value &&
+    tab.value === '听书' &&
     !selectedTop.value &&
     albumMode.value === 'chapters' &&
     !!albumIdOf(selected.value),
@@ -655,14 +662,29 @@ watch([playing, active, current], () => {
 const chapterSearching = computed(
   () => detail.value && isBook.value && !!chapterQuery.value.trim(),
 )
+const bookSize = ref(0)
+const reversed = ref(false)
+const orderLabel = computed(() => {
+  const desc = newestFirst(bookPages.value.get(1) || [])
+  if (desc == null) return reversed.value ? '恢复原序' : '反转顺序'
+  return desc !== reversed.value ? '切换正序' : '切换倒序'
+})
+const bookPages = ref(new Map<number,Song[]>())
+const indexedBook = computed(() => isBook.value && bookSize.value > 0)
+const scanning = ref(false)
+const bookWindow = ref(1)
+const loadedChapters = computed(() => indexedBook.value
+  ? [...bookPages.value].sort(([a],[b]) => a-b).flatMap(([,items]) => items)
+  : results.value)
 const displayRows = computed(() =>
-  chapterSearching.value ? searchChapters(results.value, chapterQuery.value) : rows.value,
+  chapterSearching.value ? searchChapters(loadedChapters.value, chapterQuery.value) : rows.value,
 )
 const listMore = computed(() =>
   detail.value ? !chapterSearching.value && more.value : !detail.value && canLoadSongs.value,
 )
 const listPages = computed(() =>
-  listMore.value ? 0 : Math.ceil(displayRows.value.length / PAGE_SIZE),
+  indexedBook.value && !chapterSearching.value ? Math.ceil(detailCount.value / PAGE_SIZE) :
+    listMore.value ? 0 : Math.ceil(displayRows.value.length / PAGE_SIZE),
 )
 const hasBook = computed(() =>
   savedBooks.value.some(
@@ -745,6 +767,74 @@ function decorate(rows: any[], sourceId: string, offset: number, total: number, 
   }
   return out
 }
+function resetBookPages() {
+  scanning.value = false
+  reversed.value = false
+  bookWindow.value = 1
+  bookPages.value = new Map()
+  bookSize.value = 0
+}
+watch(chapterQuery, () => {
+  scanning.value = false
+  if (!chapterSearching.value && indexedBook.value) rowPage.value = bookWindow.value
+}, { flush:'sync' })
+
+async function bookBatch(number:number) {
+  const cached = bookPages.value.get(number)
+  if (cached) return cached
+  const n = seq
+  const provider = albumSource.value
+  const res = await discovery.detail({...selected.value, provider}, false, number)
+  if (seq !== n) throw new Error('已切换专辑')
+  const offset = (number-1)*bookSize.value
+  const items = songs(provider, decorate(rowsOf(res), provider, offset, detailCount.value, fallbackAlbumId()))
+  if (!items.length || (number > 1 && identity(items[0]) === identity(bookPages.value.get(1)![0])))
+    throw new Error('音源没有返回对应页')
+  bookPages.value.set(number,items)
+  return items
+}
+async function jumpBook(target:number, reverse = reversed.value) {
+  const n = seq
+  const bounds = pageBounds(detailCount.value,bookSize.value,target,PAGE_SIZE,reverse)
+  if (!bounds) return false
+  const {first,end,from,to} = bounds
+  pending.value++
+  try {
+    const items:Song[] = []
+    for(let i=first;i<end;i++){
+      items.push(...await bookBatch(i+1))
+      if(n!==seq) return false
+    }
+    const slice = items.slice(from,to)
+    if (!slice.length) throw Error()
+    results.value = reverse ? slice.reverse() : slice
+    reversed.value = reverse
+    bookWindow.value = rowPage.value = target
+    window.scrollTo(0,0)
+    return true
+  } catch {
+    if(n===seq) toast('该页未加载成功，请重试','err')
+    return false
+  } finally { if(n===seq) pending.value-- }
+}
+async function scanBook() {
+  if (pending.value || scanning.value) return
+  const n = seq
+  scanning.value = true
+  pending.value++
+  try {
+    if(indexedBook.value) {
+      for(let i=1;scanning.value && n===seq && i<=Math.ceil(detailCount.value/bookSize.value);i++)
+        await bookBatch(i)
+    } else {
+      while(scanning.value && n===seq && more.value) await fetchNextDetailPage()
+    }
+  } catch {
+    if(n===seq) toast('目录加载中断，可继续检索','err')
+  } finally {
+    if(n===seq){scanning.value=false;pending.value--}
+  }
+}
 async function fetchNextDetailPage() {
   const n = seq
   const nextPage = page + 1
@@ -763,13 +853,13 @@ async function fetchNextDetailPage() {
   const fresh = incoming.filter((x) => !seen.has(identity(x)))
   results.value.push(...fresh)
   page = nextPage
-  more.value = res?.isEnd === false && fresh.length > 0 && page < 50
+  more.value = res?.isEnd === false && fresh.length > 0 && (isBook.value || page < 50)
 }
 function continueListening() {
   void resumeAlbumProgress(true)
 }
 async function resumeAlbumProgress(notify = false) {
-  if (resumingBook.value) return
+  if (resumingBook.value || scanning.value) return
   const sourceId = albumSource.value
   const albumId = albumIdOf(selected.value)
   const progress = readAlbumProgress(albumId, undefined, sourceId)
@@ -778,7 +868,22 @@ async function resumeAlbumProgress(notify = false) {
     if (notify) toast('暂无上次收听进度', 'info')
     return
   }
+  chapterQuery.value = ''
   const find = () => findAudiobookChapter(results.value, sourceId, progress.chapterId)
+  if (indexedBook.value && progress.index != null && !chapterSearching.value) {
+    resumingBook.value = true
+    const n = seq
+    try {
+      for (const at of [progress.index, progress.index + PAGE_SIZE, progress.index - PAGE_SIZE]) {
+        if (at < 0 || at >= detailCount.value) continue
+        if (!(await jumpBook(Math.floor(at/PAGE_SIZE)+1,false)) || n!==seq) return
+        const hit = find()
+        if (hit >= 0) return enqueue(results.value,hit,progress.position)
+      }
+      if (notify) toast('章节位置已变动，请搜索章节名','info')
+      return
+    } finally { if(n===seq) resumingBook.value=false }
+  }
   let found = find()
   if (found < 0 && progress.index != null && more.value && results.value.length) {
     resumingBook.value = true
@@ -792,7 +897,7 @@ async function resumeAlbumProgress(notify = false) {
         n === seq &&
         more.value &&
         results.value.length <= progress.index &&
-        page < 50
+        (isBook.value || page < 50)
       ) {
         await fetchNextDetailPage()
         if (n !== seq) return
@@ -834,6 +939,7 @@ async function openAlbum(item: any, opts: AlbumOptions = {}) {
   const sourceId = opts.source || item?.provider || ''
   if (!sourceId || !item) return
   if (!opts.keepStack) detailStack.value = []
+  resetBookPages()
   const n = ++seq
   detail.value = true
   selected.value = item
@@ -889,6 +995,14 @@ async function openAlbum(item: any, opts: AlbumOptions = {}) {
     )
     more.value = res?.isEnd === false && results.value.length > 0
     page = 1
+    if (isBook.value && results.value.length && (total > results.value.length || !more.value)) {
+      if (res?.isEnd === true || total < results.value.length) detailCount.value = results.value.length
+      else detailCount.value = total || results.value.length
+      bookSize.value = results.value.length
+      bookPages.value.set(1,results.value)
+      more.value = false
+      if (!(await jumpBook(1)) || n!==seq) return
+    }
     while (n === seq && more.value && results.value.length < PAGE_SIZE && page < 50) {
       await fetchNextDetailPage()
     }
@@ -1014,6 +1128,7 @@ function restore(s: DetailSnapshot) {
   refreshAlbumProgress()
 }
 function back() {
+  resetBookPages()
   chapterQuery.value = ''
   if (detailStack.value.length) {
     seq++
@@ -1264,6 +1379,9 @@ onUnmounted(() => {
             {{ detail ? (isBook ? '选集' : '歌曲') : tab === '搜索' ? title : tab }}
             · {{ detail && isBook && detailCount > 0 ? detailCount : rows.length }}
           </h2>
+          <button v-if="indexedBook && !chapterSearching" class="btn btn-soft btn-sm" :disabled="!!pending" @click="jumpBook(1,!reversed)">
+            {{ orderLabel }}
+          </button>
           <button class="btn btn-sm shrink-0" @click="playAll">
             <Play class="size-4" />{{ isBook?'播放本页':'播放全部' }}
           </button>
@@ -1294,7 +1412,9 @@ onUnmounted(() => {
           </div>
           <div v-if="chapterQuery.trim()" class="toc-range">
             <span role="status" class="text-[12.5px] text-faint">
-              找到 {{ displayRows.length }} 章
+              已查 {{ loadedChapters.length }} 章，找到 {{ displayRows.length }} 章
+              <button v-if="scanning" @click="scanning=false">停止</button>
+              <button v-else-if="indexedBook ? loadedChapters.length < detailCount : more" :disabled="!!pending" class="text-primary-deep" @click="scanBook">检索剩余章节</button>
             </span>
             <button v-if="chapterQuery" class="text-sm text-primary-deep" @click="chapterQuery = ''">
               清空

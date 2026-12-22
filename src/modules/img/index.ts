@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { activeBackend, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
-import { cacheJson, invalidate } from '../../lib/cache'
+import { cacheJson, invalidate, invalidatePrefix } from '../../lib/cache'
 
 const img = new Hono<{ Bindings: Bindings }>()
 
@@ -141,7 +141,11 @@ img.delete('/:id', requireAdmin(), async (c) => {
     }
   }
 
-  await c.env.DB.prepare('DELETE FROM images WHERE id = ?').bind(id).run()
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM albums WHERE image_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM images WHERE id = ?').bind(id),
+  ])
+  await invalidatePrefix(c.env, 'albums:')
   return c.json({ ok: true })
 })
 

@@ -200,7 +200,7 @@ async function videoRouter() {
   return video
 }
 
-test('video browse stops at a full ordered page and keeps single-site results', async t => {
+test('video browse preserves every item and continues at the next site group', async t => {
   const video = await videoRouter()
   const sites = Array.from({ length: 30 }, (_, i) => ({
     id: i + 1, name: String(i + 1), api_url: 'https://example.org/' + (i + 1),
@@ -223,7 +223,10 @@ test('video browse stops at a full ordered page and keeps single-site results', 
   }
   const page = await browse('page=1')
   assert.equal(calls.length, 6)
-  assert.deepEqual(page.map(x => x.siteId), Array.from({ length: 60 }, (_, i) => 1 + Math.floor(i / 15)))
+  assert.deepEqual(page.map(x => x.siteId), Array.from({ length: 90 }, (_, i) => 1 + Math.floor(i / 15)))
+  const rest = await browse('page=1&offset=6')
+  assert.equal(rest[0].siteId, 7)
+  assert.equal(rest.length, 90)
   const next = await browse('page=2')
   assert.equal(calls.length, 12)
   assert.equal(next[0].siteId, 7)

@@ -405,7 +405,7 @@ test('主线程不再执行书源 JS，沙箱具备独立源与网络封锁', ()
   assert.equal(sandboxAttr?.[1], 'allow-scripts', 'sandbox iframe must stay in an opaque origin')
   assert.match(host, /postMessage\(/)
 
-  const headers = readFileSync(root + 'public/_headers', 'utf8')
+  const headers = readFileSync(root + 'public/_headers', 'utf8').replaceAll('\r\n','\n')
   for (const path of ['/workers/book-source-sandbox.html', '/workers/book-source-sandbox']) {
     const re = new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\n(?:  .*\\n)+')
     const block = headers.match(re)?.[0] ?? ''
