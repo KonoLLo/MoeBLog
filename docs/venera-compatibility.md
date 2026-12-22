@@ -18,7 +18,7 @@
 | category/categoryComics、ranking | 核心支持 | 固定/随机/动态及新旧格式；legacy keyword/namespace 搜索、条件筛选、排名页码/游标。只映射支持的本地 search/category 动作，不将其他目标变成外部导航。 |
 | search | 核心支持 | 页码/游标、默认/多选 JSON 字符串/下拉 null、筛选隔离。原生标签建议 UI 未实现。 |
 | comic.loadInfo/loadEp、目录 | 核心支持 | 详情、有序/平面及分组目录；缺省 chapters 与 null 为无章节正文，loadEp(id,null)，显式空目录保持空。旧方法、章节 ID 不改写。 |
-| ImageLoadingConfig、onImageLoad/onThumbnailLoad | 部分 | 既有异步回调、url/method/data/headers、onResponse、图像处理、有限备用配置、并行图片传输/取消/释放。普通公开图片保留现有直连/授权代理。缩略图处理存在站点原有兼容扩展；comic.loadThumbnails 分页列表和 @x=…&y=… 裁剪缩略图无完整前端入口。 |
+| ImageLoadingConfig、onImageLoad/onThumbnailLoad | 部分 | 既有异步回调、url/method/data/headers、onResponse、图像处理、有限备用配置、并行图片传输/取消/释放。普通公开图片保留现有直连/授权代理。缩略图处理存在站点原有兼容扩展；静态 ComicDetails.thumbnails 支持公开匿名 PNG/JPEG/WebP 分批预览和 @x=…&y=… 原像素裁剪；动态 comic.loadThumbnails 暂未实现，预览不会调用源 hook 或代理。 |
 | DOM、compute、存储 | 部分 | linkedom 常用 HTML 解析；有限独立计算线程、同步计算且无网络；源数据仅运行时内存。未完整支持原生持久存储、文件/设备、所有 WebView 和模块。 |
 | 登录/设置/UI | 部分 | 现有管理员受控登录/配置、select/switch；原生输入设置、WebView/Cookie 登录、自动重登、注册、交互对话框未完整支持。 |
 | 网络收藏/评论/社交/下载 | 未完整支持 | 原生远程收藏夹、评论回复、点赞/评分、归档下载和外部链接识别等不是已验收功能；本地书架/进度为不同功能。 |
@@ -55,3 +55,13 @@
 - 直接全局能力和可配置原型链上的 fetch、postMessage、Worker、WebTransport 等被封锁。Worker 生产 CSP 允许现有固定同源模块（包括摘要）/计算线程和本站代理；计算线程不允许网络。签名缓存按 sourceKey+origin（含协议及端口）+Referer 分离，最多512项；不改变服务端签名格式或增加自动重签/网络权限。
 - 这些是纵深防御，不是恶意脚本完整独立 VM 或 opaque-origin 隔离。动态同源脚本、共享全局、DoS 等完整威胁模型仍需后续设计。独立管理员临时登录不会发布为阅读源；这不是个人会员资源的共享授权。
 - 本阶段不修改服务器、D1/KV、Cloudflare 配置、源策略或真实生产认证。新的服务器签名无效标记、动态 origin/POST 配置、读者权限、图床和网盘迁移留在独立安全草稿；不假设新版服务器已上线。真实浏览器测试使用固定合成源及本机 fixture，验证生产 CSP、Cookie 隔离、计算和摘要、合法登录结果边界以及原有漫画体验，外部源/iOS 仍未实测。
+
+## 静态公开缩略图预览（独立阶段）
+
+只读取已有详情返回的静态 `ComicDetails.thumbnails`，默认折叠、显式展开，每批12项（省流/低内存6项），只处理前144项并保留原始页索引。公开静态 PNG/JPEG/WebP 经已有 `publicImageUrl` 和 `fetchPublicBookImage` 匿名 CORS GET，禁止 Cookie、认证头、Referer、重定向、代理和源 hook；不调用 `comic.loadThumbnails`。格式不支持、无 CORS、受保护或异常资源只显示不可用，不尝试换线。GIF/BMP/AVIF/动画及无法可靠预检的格式暂不解码。
+
+终端 `@x=start-end&y=start-end` 在本地拆分，合法 URL 的 @ 不被误拆；可单轴裁剪，坐标非负有界，依据实际解码尺寸拒绝越界，不钳位。静态文件头预检（拒绝动画、重复/冲突尺寸头）、8 MiB 响应上限、8192 单边及800万像素（低内存400万）之后才解码；实际输出每边不超过320。当前批同一个 sprite 只请求/解码一次，最多两个 sheet 并发（低内存一个）并使用现有图片队列；短暂的压缩缓存上限4 MiB，切源/离开/收起取消，释放 bitmap/画布/Blob URL。不会写入 D1/KV 或预览持久记录。
+
+仅在普通源、无可见登录标记且明确唯一正文时提供显式点击页码；复用当前普通阅读入口，检查实际页索引、目标公开 URL 和无 Worker 图像管线，无法确认时提示用户使用原阅读入口。无可见登录标记不代表其他凭据不存在，预览本身不会读取它们。动态预览元数据需单独核验匿名政策和授权边界，未实现。
+
+合成 Chrome 测试使用精确拦截的自生成公开 PNG sprite，检验像素、分页、图集去重、非法 URL/裁剪/MIME/超限、跳页和取消。以当前提交 CI 为准；不访问外部漫画源，实际公开来源可用性和 Safari 待验。
