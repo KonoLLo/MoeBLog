@@ -26,3 +26,5 @@ jobs:
       - name: Isolated Worker authentication acceptance
         run: node --test tests/auth-hardening.integration.mjs
       - run: npm run build
+      - name: Isolated Venera real-browser acceptance
+        run: node tests/venera-browser.integration.mjs
