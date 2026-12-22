@@ -694,8 +694,10 @@ try{
   assert.ok(Number(middlePage.split('/')[0])>100&&Number(middlePage.split('/')[0])<170,'middle page number')
   const centerTap=async(fraction=.5)=>{
     const {x,y}=await js('return {x:Math.floor(innerWidth*arguments[0]),y:Math.floor(innerHeight/2)}',[fraction])
-    const hit=await js('return !!document.elementFromPoint(arguments[0],arguments[1])?.closest(".c-content")',[x,y])
-    assert.ok(hit,'reader center should be tappable content')
+    // A closing settings drawer can still cover the content during its real
+    // leave transition. Wait until the requested touch point actually hits
+    // reader content; never dispatch a forced click through the overlay.
+    await wait(`return !!document.elementFromPoint(${x},${y})?.closest(".c-content")`,'reader touch point reachable after UI transition')
     await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]})
     await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
   }
