@@ -35,7 +35,7 @@ test('条漫滚出后移除图片并保留宽高比，回看复用压缩数据�
   const code = file.split('<script setup lang="ts">')[1].split('</script>')[0]
   const js = ts.transpile(code + '\nexport {wrap,real,aspect,onLoad,sniffType}', {target:ts.ScriptTarget.ES2022, module:ts.ModuleKind.CommonJS})
   for (const worker of [true, false]) {
-    const component = {}, revoked = []
+    const component = {}, revoked = [], decodedEvents = []
     let mount, unmount, observe, restore, downloads = 0, slots = 0
     const shifts = []
     const props = {src:'a', worker, sourceKey:'test', pageCache:new ComicPageCache()}
@@ -45,7 +45,7 @@ test('条漫滚出后移除图片并保留宽高比，回看复用压缩数据�
       '@/lib/comicWorker':{loadImage:async()=>{downloads++;return new ArrayBuffer(16)}},
     }
     vm.runInNewContext(js, {
-      exports:component, require:id=>modules[id] || {}, defineProps:()=>props, defineEmits:()=>()=>{},
+      exports:component, require:id=>modules[id] || {}, defineProps:()=>props, defineEmits:()=> (name,value)=>{if(name==='decoded')decodedEvents.push(value)},
       withDefaults:p=>p, window:{innerHeight:600,setTimeout,scrollBy:opts=>shifts.push(opts.top)},clearTimeout,performance,AbortController,Blob,
       URL:{createObjectURL:URL.createObjectURL,revokeObjectURL:url=>{revoked.push(url);URL.revokeObjectURL(url)}},
       IntersectionObserver:class { constructor(cb){observe=cb} observe(){} disconnect(){} },
@@ -61,9 +61,11 @@ test('条漫滚出后移除图片并保留宽高比，回看复用压缩数据�
       assert.equal(slots,0)
     }
     await enter()
+    assert.deepEqual(decodedEvents,[true])
     const first = component.real.value
     observe([{isIntersecting:true},{isIntersecting:false}])
     assert.equal(component.real.value,'')
+    assert.deepEqual(decodedEvents,[true,false])
     assert.equal(component.aspect.value,'690 / 1300')
     let top = 0
     component.wrap.value = {
@@ -78,6 +80,7 @@ test('条漫滚出后移除图片并保留宽高比，回看复用压缩数据�
     assert.equal(downloads,worker ? 1 : 0)
     const second = component.real.value
     unmount()
+    assert.deepEqual(decodedEvents,[true,false,true,false])
     if (worker) {
       assert.notEqual(first,second)
       assert.deepEqual(revoked,[first,second])
@@ -181,4 +184,35 @@ test('图片管线查询必须明确返回布尔值，错误状态不能伪装�
   const cancelled = new Error('cancelled before response')
   scope.imagePipeline = async () => { throw cancelled }
   await assert.rejects(scope.exports.imagePipelineFor('fixture', cancellation.signal),e=> e===cancelled)
+})
+
+
+test('沉浸页码仅在当前有效解码页隐藏控件时显示；双页范围、错误空章节和关闭状态', () => {
+  const source = readFileSync(new URL('../web/src/views/ComicView.vue', import.meta.url),'utf8')
+  const body=source.slice(source.indexOf('const showImmersivePage = computed('),source.indexOf('const progressPct = computed('))
+  const scope={
+    computed:fn=>({get value(){return fn()}}),
+    immersivePageNumber:{value:true},chromeVisible:{value:false},loadingEp:{value:false},err:{value:''},
+    images:{value:Array.from({length:274},()=>null)},page:{value:136},rprefs:{pages:0},
+    decodedReaderPages:new Set([136])
+  }
+  const badge=vm.runInNewContext(body+';showImmersivePage',scope)
+  assert.equal(badge.value,true)
+  scope.chromeVisible.value=true;assert.equal(badge.value,false)
+  scope.chromeVisible.value=false
+  scope.immersivePageNumber.value=false;assert.equal(badge.value,false)
+  scope.immersivePageNumber.value=true
+  scope.loadingEp.value=true;assert.equal(badge.value,false)
+  scope.loadingEp.value=false
+  scope.err.value='fixture error';assert.equal(badge.value,false)
+  scope.err.value=''
+  scope.decodedReaderPages.delete(136);assert.equal(badge.value,false)
+  scope.decodedReaderPages.add(136);assert.equal(badge.value,true)
+  scope.rprefs.pages=1;assert.equal(badge.value,true)
+  scope.rprefs.pages=2;assert.equal(badge.value,false)
+  scope.decodedReaderPages.add(137);assert.equal(badge.value,true)
+  scope.page.value=273;scope.decodedReaderPages.add(273);assert.equal(badge.value,true)
+  scope.images.value=[];assert.equal(badge.value,false)
+  const savePrefs=source.slice(source.indexOf('function savePrefs()'),source.indexOf('function onScroll()'))
+  assert.doesNotMatch(savePrefs,/immersivePageNumber/)
 })

@@ -8,7 +8,7 @@ import { acquireImageSlot,imageTiming,imageMargin } from '@/lib/imageQueue'
 import { isAbortError } from '@/lib/abort'
 import type { ComicPageCache } from '@/lib/comicPageCache'
 
-const emit = defineEmits<{ ready: [] }>()
+const emit = defineEmits<{ ready: []; decoded: [valid: boolean] }>()
 
 const props = withDefaults(
   defineProps<{
@@ -113,7 +113,15 @@ function clearRetryTimer() {
   retryTimer = null
 }
 
+// Inform the reader's optional page badge without changing load/retry/cache behavior.
+let reportedDecoded = false
+function reportDecoded(valid: boolean) {
+  if ((valid && props.thumb) || reportedDecoded === valid) return
+  reportedDecoded = valid
+  emit('decoded', valid)
+}
 function dropBlob() {
+  reportDecoded(false)
   decoding = undefined
   if (!blobUrl) return
   URL.revokeObjectURL(blobUrl)
@@ -362,6 +370,7 @@ async function viaProxy() {
 function onError(event: Event) {
   if ((event.target as HTMLImageElement).getAttribute('src') !== real.value) return
   if (currentImageMissing()) return
+  reportDecoded(false)
   if (props.publicOnly){scheduleRetry(token);return}
   if (props.worker) {
     // A failed direct request must use the source's headers and shared host signature.
@@ -420,6 +429,7 @@ function onLoad(event: Event) {
   if (decoding&&!props.publicOnly) props.pageCache?.put(props.src, decoding)
   decoding = undefined
   loaded.value = true
+  reportDecoded(img.naturalWidth > 0 && img.naturalHeight > 0)
   if (restore) void nextTick(restore)
   if (!props.thumb && !props.ahead) emit('ready')
 }

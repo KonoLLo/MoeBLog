@@ -62,12 +62,16 @@ const fixtureScript=`class Fixture extends ComicSource {
 }`
 const directScript=`class Direct extends ComicSource {
   key='direct'; name='Fixture Direct'; version='1.0.0'
-  search={load:keyword=>({comics:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
+  search={load:keyword=>({comics:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
   comic={
-    loadInfo:id=>id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
+    loadInfo:id=>id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
     // Static preview must never call this dynamic API (fixture server rejects it).
     loadThumbnails:()=>Network.get('${host}/forbidden-preview'),
     loadEp:(id,ep)=>{
+      if(id==='empty-images'){
+        if(ep!=='empty-ep')throw Error('Wrong empty chapter')
+        return {images:[]}
+      }
       if(id==='long'){
         if(ep!=='long-ep')throw Error('Wrong long chapter')
         return{images:Array.from({length:274},(_,i)=>'/__fixture/direct.png?long='+i)}
@@ -655,6 +659,7 @@ try{
   await click('.c-ep','正文')
   await wait(textIs('.c-state','无法确认漫画图片处理方式，请重试。'),'unknown pipeline explicit reader error')
   assert.equal(await js(exists('.c-pages img')),false)
+  assert.equal(await js(exists('.c-immersive-page')),false,'no badge on unknown pipeline error')
   assert.equal(await js('return document.body.textContent.includes("synthetic private diagnostic")'),false)
   assert.equal(mediaRequests.filter(p=>p==='/body1.png').length,beforeUncertainBody,'unknown pipeline must not load raw image')
   await click('.c-state-btn','重试')
@@ -683,16 +688,82 @@ try{
   await wait(`return document.querySelector('.c-pages [data-image-index="137"] img')?.naturalWidth>0`,'long chapter visible middle image')
   assert.ok(directHits-beforeLong<65,'long strip scroll must remain lazy')
   assert.ok(await js('return document.querySelector(".rd-top").getBoundingClientRect().bottom>0&&document.querySelector(".rd-page").textContent.includes("/274")'))
+  await wait(`const label=document.querySelector('.rd-page b')?.textContent,n=Number(label)-1;
+    return n>100&&n<170&&!!document.querySelector('.c-pages [data-image-index="'+n+'"] img.opacity-100')?.naturalWidth`,'current middle page is decoded')
+  const middlePage=await js(`return document.querySelector('.rd-page').textContent.match(/[0-9]+(?:–[0-9]+)?[/]274/)[0]`)
+  assert.ok(Number(middlePage.split('/')[0])>100&&Number(middlePage.split('/')[0])<170,'middle page number')
+  const centerTap=async()=>{
+    const {x,y}=await js('return {x:Math.floor(innerWidth/2),y:Math.floor(innerHeight/2)}')
+    const hit=await js('return !!document.elementFromPoint(arguments[0],arguments[1])?.closest(".c-content")',[x,y])
+    assert.ok(hit,'reader center should be tappable content')
+    await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]})
+    await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  }
+  const assertHiddenBadge=async(expected)=>{
+    await centerTap()
+    await wait(exists('.c-reader.is-chrome-hidden'),'reader controls hidden by actual touch')
+    await wait(exists('.c-immersive-page'),'decoded immersive badge is visible')
+    const got=await js(`const el=document.querySelector('.c-immersive-page'),r=el.getBoundingClientRect(),c=getComputedStyle(el);
+      return {label:el.textContent.match(/[0-9]+(?:–[0-9]+)?[/]274/)[0],pointer:c.pointerEvents,inside:r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight,opacity:c.opacity}`)
+    assert.deepEqual(got,{label:expected,pointer:'none',inside:true,opacity:'1'})
+    assert.equal(await js('return document.querySelector(".rd-top").inert&&document.querySelector(".rd-bottom").inert'),true)
+  }
+  const restoreChrome=async()=>{
+    await centerTap()
+    await wait('return !document.querySelector(".c-reader.is-chrome-hidden")&&!document.querySelector(".c-immersive-page")','touch restores controls with no duplicate badge')
+  }
+  await wait('return Array.from(document.querySelectorAll(".c-pages img")).every(i=>i.complete&&i.naturalWidth>0)','settled current strip images')
+  await pause(350)
+  const beforeBadgeHits=directHits,beforeBadgeScroll=await js('return scrollY')
+  await assertHiddenBadge(middlePage)
+  await restoreChrome()
+  assert.ok(Math.abs((await js('return scrollY'))-beforeBadgeScroll)<=1,'badge must not change scroll')
+  assert.equal(directHits,beforeBadgeHits,'badge touch must not request new images')
+  const savedBeforeToggle=await js('return localStorage.getItem("moehub_comic_prefs")')
+  await click('.rd-top-btn','')
+  await wait(exists('.c-set'),'immersive badge setting')
+  const badgeSwitch='.c-set [aria-label="沉浸时显示页码"]'
+  assert.equal(await js('return document.querySelector(arguments[0]).getAttribute("aria-checked")',[badgeSwitch]),'true')
+  await click(badgeSwitch,'开启')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await centerTap()
+  await wait(exists('.c-reader.is-chrome-hidden'),'immersive controls hidden with badge disabled')
+  assert.equal(await js(exists('.c-immersive-page')),false)
+  await restoreChrome()
+  await click('.rd-top-btn','')
+  await click(badgeSwitch,'关闭')
+  await click('.c-set button[aria-label="关闭设置"]')
+  assert.equal(await js('return localStorage.getItem("moehub_comic_prefs")'),savedBeforeToggle,'badge preference is session-only')
   await click('.rd-top-btn','')
   await wait(exists('.c-set'),'long chapter settings on mobile')
   await click('.c-set .c-seg button','单页')
   await click('.c-set button[aria-label="关闭设置"]')
   await wait('return document.querySelectorAll(".c-pages > [data-image-index]").length<=2&&Array.from(document.querySelectorAll(".c-pages img")).some(i=>i.naturalWidth>0)','switch long chapter to single page')
   assert.ok(await js('return document.querySelector(".rd-top").getBoundingClientRect().bottom>0&&document.querySelector(".rd-bottom").getBoundingClientRect().top<innerHeight'))
+  const singlePage=await js(`return document.querySelector('.rd-page').textContent.match(/[0-9]+[/]274/)[0]`)
+  await assertHiddenBadge(singlePage)
+  await restoreChrome()
+  await click('.rd-top-btn','')
+  await click('.c-set .c-seg button','双页')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await wait('return Array.from(document.querySelectorAll(".c-pages > [data-image-index]")).filter(e=>e.style.display!=="none"&&e.querySelector("img.opacity-100")?.naturalWidth>0).length===2','double-page spread actually decoded')
+  const doublePage=await js(`return document.querySelector('.rd-page').textContent.match(/[0-9]+–[0-9]+[/]274/)[0]`)
+  await assertHiddenBadge(doublePage)
+  await restoreChrome()
   await backToResults('Fixture long chapter')
   await cdp('Emulation.setTouchEmulationEnabled',{enabled:false})
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
   console.log('PASS 274-page synthetic dark mobile viewport, visible controls, lazy scroll, return')
+  console.log('PASS immersive page badge in strip/single/double modes, actual touch restore, session switch, no network/scroll side effect')
+  await click('.browse-bar button','返回首页')
+  await search('empty-fixture')
+  await detail('Fixture no images')
+  await click('.c-ep','Empty chapter')
+  await wait(textIs('.c-state','书源未返回有效图片，请重试或切换章节。'),'empty image list reader error')
+  assert.equal(await js(exists('.c-immersive-page')),false)
+  assert.equal(await js(exists('.c-pages img')),false)
+  await backToResults('Fixture no images')
+  console.log('PASS no immersive badge for empty chapter or pipeline error')
   assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))

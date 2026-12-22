@@ -147,6 +147,13 @@ const thumbWorker = reactive<Record<string, boolean>>({})
 const curEp = ref<Chapter | null>(null)
 const loadingEp = ref(false)
 const chromeVisible = ref(true)
+// Session only: never included in the existing persisted reader preferences.
+const immersivePageNumber = ref(true)
+const decodedReaderPages = reactive(new Set<number>())
+function imageDecoded(index:number, valid:boolean) {
+  if (valid) decodedReaderPages.add(index)
+  else decodedReaderPages.delete(index)
+}
 const tocOpen = ref(false)
 const tocList = ref<HTMLElement>()
 
@@ -1619,6 +1626,7 @@ onBeforeUnmount(()=>{
 })
 onBeforeUnmount(()=>{saveImagePosition();stopAuto();clearTimeout(scrollTimer);window.removeEventListener('pagehide',saveImagePosition)})
 const rprefs = reactive({ pages:0,rtl:false,zoom:100,width: 900, gap: 6, autoHide: true })
+watch([images, () => rprefs.pages], () => decodedReaderPages.clear(), { flush: 'sync' })
 const readyPages = reactive(new Set<number>())
 watch([images, page, () => rprefs.pages], () => readyPages.clear(), { flush: 'sync' })
 const pages = computed(() => {
@@ -1638,6 +1646,14 @@ const pageLabel = computed(() => {
   const start = Math.min(len, page.value + 1)
   if (rprefs.pages === 2 && start < len) return `${start}–${Math.min(len, start + 1)}`
   return String(start)
+})
+const showImmersivePage = computed(() => {
+  if (!immersivePageNumber.value || chromeVisible.value || loadingEp.value || err.value ||
+      !images.value.length || !Number.isInteger(page.value) || page.value < 0 || page.value >= images.value.length) return false
+  const count = rprefs.pages === 2 ? 2 : 1
+  for(let i=page.value;i<Math.min(images.value.length,page.value+count);i++)
+    if(!decodedReaderPages.has(i)) return false
+  return true
 })
 const progressPct = computed(() => {
   const len = images.value.length
@@ -2100,6 +2116,7 @@ onMounted(async () => {
             :paged="!!rprefs.pages"
             :ahead="ahead"
             @ready="imageReady(i)"
+            @decoded="valid => imageDecoded(i, valid)"
             :data-image-index="i"
             :page-cache="pageCache"
             :src="url"
@@ -2112,6 +2129,10 @@ onMounted(async () => {
           />
         </div>
       </div>
+    </div>
+
+    <div v-if="showImmersivePage" class="c-immersive-page" aria-live="off">
+      <span class="sr-only">阅读页码 </span>{{ pageLabel }}/{{ images.length }}
     </div>
 
     <footer class="rd-bottom c-bottom" :inert="!chromeVisible">
@@ -2185,6 +2206,13 @@ onMounted(async () => {
               <span class="c-set-label">{{ rprefs.pages ? '翻页方向' : '自动阅读' }}</span>
               <button v-if="rprefs.pages" class="c-chip" @click="rprefs.rtl = !rprefs.rtl; savePrefs()">{{ rprefs.rtl ? '从右到左' : '从左到右' }}</button>
               <button v-else class="c-chip" @click="toggleAuto(); setOpen = false">{{ auto ? '停止滚动' : '自动滚动' }}</button>
+            </div>
+            <div class="c-set-row">
+              <span class="c-set-label">沉浸时显示页码</span>
+              <button class="c-chip" type="button" role="switch" aria-label="沉浸时显示页码"
+                :aria-checked="immersivePageNumber" @click="immersivePageNumber = !immersivePageNumber">
+                {{ immersivePageNumber ? '开启' : '关闭' }}
+              </button>
             </div>
             <div class="c-set-row">
               <label class="c-set-label" for="comic-zoom">缩放 {{ rprefs.zoom }}%</label>
@@ -2378,6 +2406,24 @@ onMounted(async () => {
   min-height: 100dvh;
   background: #0e0f12;
   color: #e6e7ea;
+}
+.c-immersive-page {
+  position: fixed;
+  z-index: 94;
+  left: calc(12px + var(--rd-safe-left));
+  bottom: calc(12px + var(--rd-safe-bottom));
+  padding: 4px 8px;
+  border: 1px solid rgba(255,255,255,.55);
+  border-radius: 8px;
+  color: #fff;
+  background: #17191d;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
 }
 .c-reader .rd-back {
   background: none;
