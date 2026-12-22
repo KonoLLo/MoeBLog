@@ -10,7 +10,7 @@ import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
 import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
-import { ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Compass, Loader2, Minus, Plus, Search, Settings2, Trash2, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Compass, List, Loader2, Minus, Moon, Plus, Search, Settings2, Sun, Trash2, X } from 'lucide-vue-next'
 import { bounded, canPrepareNext, pageLeft, pageMetrics, visibleParagraph } from '@/lib/bookPaging'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -34,7 +34,7 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import { swipeStep } from '@/lib/comicReading'
-import { tapStep } from '@/lib/readerTap'
+import { tapZone } from '@/lib/readerTap'
 import BrowseHero from '@/components/BrowseHero.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import { searchChapters } from '@/lib/chapterSearch'
@@ -72,6 +72,9 @@ watch(stage, (s) => {
   if (s !== 'reader') {
     readerScope.abort()
     prefetchScope.abort()
+    showSet.value = false
+    showToc.value = false
+    chromeVisible.value = true
   }
 })
 
@@ -139,6 +142,8 @@ const curChapter = ref<Chapter | null>(null)
 const html = ref('')
 const loadingChapter = ref(false)
 const showSet = ref(false)
+const showToc = ref(false)
+const chromeVisible = ref(true)
 
 /** 书源列表默认折叠：源多的时候铺满 chips 会把搜索区挤没 */
 const showSources = ref(false)
@@ -149,6 +154,7 @@ try { tocDesc.value=localStorage.getItem('book.toc.desc')==='1' } catch {}
 watch(tocDesc,v=>{try{localStorage.setItem('book.toc.desc',v?'1':'0')}catch{}})
 const tocPage = ref(1)
 const tocStart = ref<HTMLElement>()
+const tocDrawerList = ref<HTMLElement>()
 const tocPageSize = 120
 watch([tocQuery, tocDesc], () => { tocPage.value = 1 }, { flush: 'sync' })
 
@@ -169,7 +175,8 @@ const visibleChapters = computed(() => shownChapters.value.slice((tocPage.value 
 async function goToTocPage(page: number) {
   tocPage.value = page
   await nextTick()
-  tocStart.value?.scrollIntoView({ block: 'start' })
+  if (showToc.value) tocDrawerList.value?.scrollTo({ top: 0 })
+  else tocStart.value?.scrollIntoView({ block: 'start' })
 }
 
 const recent = ref<ProgressItem[]>([])
@@ -201,7 +208,7 @@ const R_BGS: { id: string; color: string; name: string }[] = [
   { id: 'night', color: '#1a1c20', name: '夜间' },
 ]
 
-const DEFAULT_PREFS = { pages:false,serif:false,spacing:1.2,size: 17, lh: 1.9, bg: 'paper' }
+const DEFAULT_PREFS = { pages:false,serif:false,spacing:1.2,size: 17, lh: 1.9, bg: 'paper', lightBg: 'paper' }
 const shelf=useShelf('book')
 const saved=ref<SavedEntry[]>([])
 const savedOpen=ref<SavedText>()
@@ -277,6 +284,8 @@ async function texts(action:'list'|'save'|'remove'|'clear',item?:SavedEntry|Save
 }
 const pageNumber = ref(1)
 const pageTotal = ref(1)
+const readRatio = ref(0)
+const showTop = ref(false)
 let prepared = false
 
 function position(box: HTMLElement, paged: boolean) {
@@ -288,10 +297,13 @@ function recordPosition() {
   const box = pageBox.value
   if (!box || !activeKey.value || stage.value !== 'reader' || !html.value) return
   const ratio = position(box, rprefs.pages)
+  readRatio.value = ratio
   if (rprefs.pages) {
     const { index, total } = pageMetrics(box)
     pageNumber.value = index + 1
     pageTotal.value = total
+  } else {
+    showTop.value = scrollY > innerHeight
   }
   if (shelf.positions.value[activeKey.value] !== ratio) shelf.remember(activeKey.value, ratio)
 }
@@ -340,14 +352,20 @@ function jumpPage(page: number) {
 let touch: {x:number; y:number; at:number} | null = null
 let ignoreClickUntil = 0
 function bookTap(event: MouseEvent) {
-  if (!rprefs.pages || showSet.value || event.timeStamp < ignoreClickUntil) return
-  const step = tapStep(event)
-  if (step) turnPage(step)
+  if (showSet.value || showToc.value || event.timeStamp < ignoreClickUntil) return
+  const zone = tapZone(event)
+  if (zone === null) return
+  if (rprefs.pages && zone) {
+    turnPage(zone)
+    return
+  }
+  if (zone === 0) chromeVisible.value = !chromeVisible.value
 }
 function beginSwipe(event: TouchEvent) {
   touch = null
-  if (!rprefs.pages || showSet.value || event.touches.length !== 1 ||
-      (event.target as Element).closest('a,button') || (window.visualViewport?.scale ?? 1) > 1) return
+  if (showSet.value || showToc.value || event.touches.length !== 1 ||
+      (window.visualViewport?.scale ?? 1) > 1 ||
+      (event.target as Element).closest('a,button,input,select,textarea,[role="button"]')) return
   const t = event.touches[0]
   if (t.clientX >= 24 && t.clientX <= innerWidth - 24)
     touch = {x:t.clientX, y:t.clientY, at:event.timeStamp}
@@ -355,10 +373,14 @@ function beginSwipe(event: TouchEvent) {
 function finishSwipe(event: TouchEvent) {
   const start = touch
   touch = null
-  if (!start || !rprefs.pages || showSet.value || event.touches.length || !event.changedTouches.length ||
-      (window.visualViewport?.scale ?? 1) > 1 || window.getSelection()?.isCollapsed === false) return
+  if (!start || event.touches.length || !event.changedTouches.length) return
   const t = event.changedTouches[0]
-  const step = swipeStep(t.clientX-start.x, t.clientY-start.y, event.timeStamp-start.at, innerWidth, false)
+  const dx = t.clientX - start.x
+  const dy = t.clientY - start.y
+  if (Math.hypot(dx, dy) > 12) ignoreClickUntil = event.timeStamp + 400
+  if (!rprefs.pages || showSet.value || showToc.value ||
+      (window.visualViewport?.scale ?? 1) > 1 || window.getSelection()?.isCollapsed === false) return
+  const step = swipeStep(dx, dy, event.timeStamp - start.at, innerWidth, false)
   if (step) {
     if (event.cancelable) event.preventDefault()
     else ignoreClickUntil = event.timeStamp + 350
@@ -375,8 +397,15 @@ function turnPage(dir: number) {
 
 function readerKey(event: KeyboardEvent) {
   if (stage.value !== 'reader' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-  if (event.key === 'Escape') showSet.value = false
-  if (showSet.value || !rprefs.pages || !html.value || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) return
+  if (event.key === 'Escape') {
+    if (showSet.value || showToc.value) {
+      event.preventDefault()
+      showSet.value = false
+      showToc.value = false
+    }
+    return
+  }
+  if (showSet.value || showToc.value || !rprefs.pages || !html.value || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) return
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault()
     turnPage(event.key === 'ArrowLeft' ? -1 : 1)
@@ -458,7 +487,7 @@ watchEffect(() => {
  * 滚动条轨道是浏览器画在页面内容之上的，遮罩再宽也盖不到它，只能让它先别出现。
  */
 watchEffect(() => {
-  const lock = stage.value === 'reader' && showSet.value
+  const lock = stage.value === 'reader' && (showSet.value || showToc.value)
   document.documentElement.style.overflow = lock ? 'hidden' : ''
 })
 
@@ -468,6 +497,9 @@ function loadPrefs() {
   } catch {
     /* 用默认值 */
   }
+  if (!R_BGS.some((b) => b.id === rprefs.bg)) rprefs.bg = 'paper'
+  if (!R_BGS.some((b) => b.id === rprefs.lightBg) || rprefs.lightBg === 'night')
+    rprefs.lightBg = rprefs.bg === 'night' ? 'paper' : rprefs.bg
 }
 function savePrefs() {
   try { localStorage.setItem(RSET_KEY, JSON.stringify(rprefs)) } catch { /* 仅本次生效 */ }
@@ -484,6 +516,24 @@ function stepSize(delta: number) {
 
 function resetPrefs() {
   Object.assign(rprefs, DEFAULT_PREFS)
+  savePrefs()
+}
+
+const isNight = computed(() => rprefs.bg === 'night')
+
+function setBg(id: string) {
+  if (id !== 'night') rprefs.lightBg = id
+  rprefs.bg = id
+  savePrefs()
+}
+
+function toggleNight() {
+  if (rprefs.bg === 'night') {
+    rprefs.bg = rprefs.lightBg && rprefs.lightBg !== 'night' ? rprefs.lightBg : 'paper'
+  } else {
+    rprefs.lightBg = rprefs.bg
+    rprefs.bg = 'night'
+  }
   savePrefs()
 }
 
@@ -1296,6 +1346,9 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
   stage.value = 'reader'
   html.value = ''
   err.value = ''
+  showSet.value = false
+  showToc.value = false
+  chromeVisible.value = true
   curChapter.value = chapter
   try {
     const keys = chapterUrls(chapter).map(posKey)
@@ -1369,6 +1422,32 @@ function stepChapter(delta: number, fromEnd = false) {
   const i = chIndex.value + delta
   if (i < 0 || i >= chapters.value.length) return
   read(chapters.value[i], false, false, fromEnd)
+}
+
+function openToc() {
+  showSet.value = false
+  showToc.value = true
+  if (tocQuery.value) tocQuery.value = ''
+  const at = curChapter.value ? shownChapters.value.findIndex((c) => c.url === curChapter.value?.url) : -1
+  if (at >= 0) tocPage.value = Math.floor(at / tocPageSize) + 1
+  void nextTick(() => {
+    const root = tocDrawerList.value
+    if (!root) return
+    const el = root.querySelector<HTMLElement>('[aria-current="true"]')
+    if (el) root.scrollTop = Math.max(0, el.offsetTop - root.clientHeight / 2 + el.clientHeight / 2)
+  })
+}
+function pickChapter(c: Chapter) {
+  showToc.value = false
+  void read(c)
+}
+function tocStep(delta: number) {
+  showToc.value = false
+  stepChapter(delta)
+}
+function openSettings() {
+  showToc.value = false
+  showSet.value = true
 }
 
 function stopPageRequests() {
@@ -1463,19 +1542,22 @@ watch(srcIndex, () => {
   void pickCatSource()
 })
 
-const barDim = ref(false)
-const showTop = ref(false)
-let lastY = 0
-
-/** 向下滚时把悬浮工具栏弱化，入口还在，不至于彻底找不到 */
-function onScroll() {
-  if(stage.value==='reader'&&!rprefs.pages)queuePosition()
-  if (stage.value !== 'reader') return
-  const y = scrollY
-  showTop.value = y > 600
-  barDim.value = y > 120 && y > lastY
-  lastY = y
+function syncScrollState() {
+  const scrollable = document.documentElement.scrollHeight - innerHeight
+  readRatio.value = scrollable > 0 ? bounded(scrollY / scrollable) : 0
+  showTop.value = scrollY > innerHeight
 }
+
+function onScroll() {
+  if (stage.value !== 'reader' || rprefs.pages) return
+  queuePosition()
+  syncScrollState()
+}
+
+const progressPct = computed(() => {
+  if (rprefs.pages) return pageTotal.value > 0 ? Math.min(100, (pageNumber.value / pageTotal.value) * 100) : 0
+  return Math.min(100, Math.max(0, readRatio.value * 100))
+})
 
 /** 模板里不能直接写 scrollTo：Vue 3 会编译成 _ctx.scrollTo，组件上没有就抛错 */
 function scrollTop() {
@@ -1756,99 +1838,38 @@ onMounted(() => {
   </div>
 
   <!-- ===== 阅读器 ===== -->
-  <div v-else class="space-y-4">
-    <header class="b-top" :class="{ dim: barDim }">
-      <button class="b-top-btn" @click="backToDetail"><ArrowLeft class="size-4" />目录</button>
-      <span class="b-top-title">
-        {{ book?.name }}<template v-if="curChapter?.name"> · {{ curChapter.name }}</template>
-      </span>
-      <span v-if="rprefs.pages && html" class="text-xs tabular-nums text-white" aria-live="polite">{{pageNumber}}/{{pageTotal}}</span>
-      <button class="b-top-btn" aria-label="阅读设置" @click="showSet = !showSet"><Settings2 class="size-4" /></button>
-      <button v-if="showTop" class="b-top-btn" aria-label="回到顶部" @click="scrollTop"><ArrowUp class="size-4" /></button>
-    </header>
-
-    <!-- 阅读设置：居中弹窗，移动端落成底部抽屉；底色与顶部导航条同一套 -->
-    <Transition name="pop">
-      <div v-if="showSet" class="b-set-mask" @click.self="showSet = false">
-        <div class="b-set">
-          <div class="b-set-head">
-            <h3>阅读设置</h3>
-            <button class="b-top-btn" aria-label="关闭设置" @click="showSet = false"><X class="size-4" /></button>
-          </div>
-          <div class="b-set-row">
-            <button class="chip" @click="rprefs.pages=!rprefs.pages;savePrefs()">{{rprefs.pages?'切为滚动':'切为分页'}}</button>
-            <button class="chip" @click="rprefs.serif=!rprefs.serif;savePrefs()">{{rprefs.serif?'默认字体':'宋体'}}</button>
-            <button class="chip" @click="texts('save')">保存本章</button>
-          </div>
-          <p v-if="rprefs.pages" class="text-xs text-center">轻点两侧或左右滑动翻页</p>
-          <div v-if="rprefs.pages && pageTotal > 1" class="b-set-row">
-            <span class="b-set-label">{{ pageNumber }}/{{ pageTotal }} 页</span>
-            <input aria-label="跳转到分页" type="range" min="1" :max="pageTotal" :value="pageNumber" @input="jumpPage(($event.target as HTMLInputElement).valueAsNumber)" />
-          </div>
-          <div class="b-set-row"><span class="b-set-label">段间距</span><input type="range" min="0" max="2" step="0.2" v-model.number="rprefs.spacing" @change="savePrefs"></div>
-          <div class="b-set-row">
-            <span class="b-set-label">字号</span>
-            <div class="b-seg">
-              <button aria-label="缩小字号" :disabled="sizeIdx <= 0" @click="stepSize(-1)">
-                <Minus class="size-4" />
-              </button>
-              <span class="b-val">{{ rprefs.size }}</span>
-              <button aria-label="增大字号" :disabled="sizeIdx >= R_SIZES.length - 1" @click="stepSize(1)">
-                <Plus class="size-4" />
-              </button>
-            </div>
-          </div>
-
-          <div class="b-set-row">
-            <span class="b-set-label">行距</span>
-            <div class="b-seg">
-              <button
-                v-for="l in R_LHS"
-                :key="l"
-                :class="{ on: rprefs.lh === l }"
-                @click="rprefs.lh = l; savePrefs()"
-              >
-                {{ l }}
-              </button>
-            </div>
-          </div>
-
-          <div class="b-set-row">
-            <span class="b-set-label">背景</span>
-            <div class="b-seg">
-              <button
-                v-for="b in R_BGS"
-                :key="b.id"
-                class="b-swatch"
-                :class="{ on: rprefs.bg === b.id }"
-                :style="{ background: b.color }"
-                :title="b.name"
-                :aria-label="b.name"
-                @click="rprefs.bg = b.id; savePrefs()"
-              ></button>
-              <span class="b-val">{{ R_BGS.find((b) => b.id === rprefs.bg)?.name }}</span>
-            </div>
-          </div>
-
-          <div class="b-set-row">
-            <button class="b-reset" @click="resetPrefs">恢复默认</button>
-          </div>
+  <div v-else class="b-reader breader rd-shell" :class="{ 'is-chrome-hidden': !chromeVisible }" :data-bg="rprefs.bg">
+    <header class="rd-top b-top" :inert="!chromeVisible">
+      <div class="rd-top-inner">
+        <button class="rd-back" aria-label="返回目录" @click="backToDetail">
+          <ArrowLeft />返回
+        </button>
+        <div class="rd-top-title" :title="[book?.name, curChapter?.name].filter(Boolean).join(' · ')">
+          {{ book?.name }}<template v-if="curChapter?.name"><span class="sep">·</span>{{ curChapter.name }}</template>
+        </div>
+        <div class="rd-top-right">
+          <button v-if="!rprefs.pages && showTop" class="rd-top-textbtn" @click="scrollTop">回到顶部</button>
+          <span v-else-if="rprefs.pages && html" class="rd-page" aria-live="polite">
+            <b>{{ pageNumber }}</b><span class="total">/{{ pageTotal }}</span>
+          </span>
         </div>
       </div>
-    </Transition>
+    </header>
 
-    <div v-if="loadingChapter" class="flex items-center justify-center gap-2 py-16 text-faint">
+    <div v-if="loadingChapter" class="b-content b-state" role="status">
       <Loader2 class="size-5 animate-spin" />加载正文…
     </div>
-    <div v-else-if="err" class="card empty" role="alert">
-      <p>{{ err }}</p>
-      <a v-if="curChapter && /^https?:\/\//i.test(curChapter.url)" :href="curChapter.url" target="_blank" rel="noopener noreferrer" class="btn btn-soft mt-3">原站阅读</a>
-      <button v-if="err.includes('爱下电子书') && book?.name && sources.length > 1" class="btn btn-soft mt-3" @click="findOtherEdition">搜索同名书</button>
-      <button v-if="curChapter" class="btn mt-3" @click="read(curChapter, true, true)">重试本章</button>
+    <div v-else-if="err" class="b-content b-state" role="alert">
+      <p class="b-state-text">{{ err }}</p>
+      <div class="b-state-actions">
+        <a v-if="curChapter && /^https?:\/\//i.test(curChapter.url)" :href="curChapter.url" target="_blank" rel="noopener noreferrer" class="b-state-btn">原站阅读</a>
+        <button v-if="err.includes('爱下电子书') && book?.name && sources.length > 1" class="b-state-btn" @click="findOtherEdition">搜索同名书</button>
+        <button v-if="curChapter" class="b-state-btn" @click="read(curChapter, true, true)">重试本章</button>
+      </div>
     </div>
 
     <!-- 正文来自源站，已经过白名单过滤。整页底色已跟着 data-bg 走，这里不再套卡片 -->
-    <div v-else class="breader" :data-bg="rprefs.bg" @click="bookTap"
+    <div v-else class="b-content" @click="bookTap"
       @touchstart.passive="beginSwipe" @touchend="finishSwipe" @touchcancel.passive="touch = null">
       <div
         ref="pageBox" class="prose" :class="{paged:rprefs.pages}" @scroll="queuePosition"
@@ -1857,279 +1878,693 @@ onMounted(() => {
       ></div>
     </div>
 
-    <div v-if="(html && (!rprefs.pages || pageNumber === pageTotal)) || (err && !loadingChapter)" v-show="!showSet" class="mt-6 flex justify-center">
-      <div class="b-bar-end">
-        <button class="b-nav" :disabled="chIndex <= 0" @click="stepChapter(-1)">
-          <ChevronLeft class="size-4" />上一章
+    <footer class="rd-bottom b-bottom" :inert="!chromeVisible">
+      <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
+      <div class="rd-actions">
+        <button class="rd-action" :class="{ on: showToc }" :aria-expanded="showToc" @click="openToc">
+          <List /><span>目录</span>
         </button>
-        <button class="b-nav" @click="backToDetail">目录</button>
-        <button class="b-nav" :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="stepChapter(1)">
-          下一章<ChevronRight class="size-4" />
+        <button class="rd-action" :class="{ on: showSet }" :aria-expanded="showSet" @click="openSettings">
+          <Settings2 /><span>设置</span>
+        </button>
+        <button class="rd-action" :class="{ on: isNight }" :aria-pressed="isNight"
+          :aria-label="isNight ? '切换为白天' : '切换为夜间'" @click="toggleNight">
+          <component :is="isNight ? Sun : Moon" /><span>{{ isNight ? '白天' : '夜间' }}</span>
         </button>
       </div>
-    </div>
+    </footer>
+
+    <Transition name="rd-drawer">
+      <div v-if="showToc" class="rd-mask" @click.self="showToc = false">
+        <aside class="rd-drawer left b-toc-drawer" role="dialog" aria-modal="true" aria-label="章节目录">
+          <header class="rd-drawer-head">
+            <div class="rd-drawer-title">
+              <h3>目录</h3><span>{{ chapters.length }} 章</span>
+            </div>
+            <button class="rd-drawer-close" aria-label="关闭目录" @click="showToc = false"><X class="size-4" /></button>
+          </header>
+          <div class="b-toc-tools">
+            <div class="b-toc-search">
+              <Search />
+              <input v-model="tocQuery" type="search" placeholder="搜索章名或章号"
+                aria-label="搜索章名或章号" enterkeyhint="search"
+                @keydown.enter="($event.target as HTMLInputElement).blur()" />
+              <button v-if="tocQuery" class="b-toc-clear" aria-label="清空搜索" @click="tocQuery = ''">
+                <X class="size-3.5" />
+              </button>
+            </div>
+            <div class="b-toc-meta">
+              <span role="status">{{ tocQuery.trim() ? `找到 ${shownChapters.length} 章` : `共 ${chapters.length} 章` }}</span>
+              <button class="b-toc-sort" :aria-pressed="tocDesc" @click="tocDesc = !tocDesc">{{ tocDesc ? '倒序' : '正序' }}</button>
+            </div>
+          </div>
+          <div ref="tocDrawerList" class="b-toc-list">
+            <div v-if="err" class="rd-empty">
+              <p>{{ err }}</p>
+              <button class="b-toc-retry" @click="retryToc">重试目录</button>
+            </div>
+            <div v-else-if="!chapters.length" class="rd-empty">正在加载目录…</div>
+            <div v-else-if="!shownChapters.length" class="rd-empty">没有匹配的章节</div>
+            <template v-else>
+              <button
+                v-for="c in visibleChapters"
+                :key="c.url"
+                class="b-toc-item"
+                :class="{ on: curChapter?.url === c.url }"
+                :aria-current="curChapter?.url === c.url ? 'true' : undefined"
+                :title="c.name"
+                @click="pickChapter(c)"
+              >
+                <span>{{ c.name }}</span>
+                <span v-if="curChapter?.url === c.url" class="b-toc-now">当前</span>
+              </button>
+            </template>
+          </div>
+          <div v-if="tocPages > 1" class="b-toc-pager">
+            <button :disabled="tocPage <= 1" @click="goToTocPage(tocPage - 1)">上一页</button>
+            <span>{{ tocPage }}/{{ tocPages }}</span>
+            <button :disabled="tocPage >= tocPages" @click="goToTocPage(tocPage + 1)">下一页</button>
+          </div>
+          <footer class="b-toc-foot">
+            <button :disabled="chIndex <= 0" @click="tocStep(-1)">
+              <ChevronLeft />上一章
+            </button>
+            <button :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="tocStep(1)">
+              下一章<ChevronRight />
+            </button>
+          </footer>
+        </aside>
+      </div>
+    </Transition>
+
+    <Transition name="rd-drawer">
+      <div v-if="showSet" class="rd-mask" @click.self="showSet = false">
+        <aside class="rd-drawer right b-set-drawer" role="dialog" aria-modal="true" aria-label="阅读设置">
+          <header class="rd-drawer-head">
+            <div class="rd-drawer-title"><h3>阅读设置</h3></div>
+            <button class="rd-drawer-close" aria-label="关闭设置" @click="showSet = false"><X class="size-4" /></button>
+          </header>
+          <div class="rd-drawer-body b-set">
+            <div class="b-set-group">
+              <button class="b-set-chip" :class="{ on: rprefs.pages }" @click="rprefs.pages = !rprefs.pages; savePrefs()">{{ rprefs.pages ? '切为滚动' : '切为分页' }}</button>
+              <button class="b-set-chip" :class="{ on: rprefs.serif }" @click="rprefs.serif = !rprefs.serif; savePrefs()">{{ rprefs.serif ? '默认字体' : '宋体' }}</button>
+              <button class="b-set-chip" @click="texts('save')">保存本章</button>
+            </div>
+            <p v-if="rprefs.pages" class="b-set-hint">轻点两侧或左右滑动翻页 · 轻点中间显隐工具栏</p>
+            <div v-if="rprefs.pages && pageTotal > 1" class="b-set-row">
+              <span class="b-set-label">{{ pageNumber }}/{{ pageTotal }} 页</span>
+              <input aria-label="跳转到分页" type="range" min="1" :max="pageTotal" :value="pageNumber" @input="jumpPage(($event.target as HTMLInputElement).valueAsNumber)" />
+            </div>
+            <div class="b-set-row">
+              <span class="b-set-label">段间距</span>
+              <input aria-label="段间距" type="range" min="0" max="2" step="0.2" v-model.number="rprefs.spacing" @change="savePrefs" />
+            </div>
+            <div class="b-set-row">
+              <span class="b-set-label">字号</span>
+              <div class="b-seg">
+                <button aria-label="缩小字号" :disabled="sizeIdx <= 0" @click="stepSize(-1)">
+                  <Minus class="size-4" />
+                </button>
+                <span class="b-val">{{ rprefs.size }}</span>
+                <button aria-label="增大字号" :disabled="sizeIdx >= R_SIZES.length - 1" @click="stepSize(1)">
+                  <Plus class="size-4" />
+                </button>
+              </div>
+            </div>
+            <div class="b-set-row">
+              <span class="b-set-label">行距</span>
+              <div class="b-seg">
+                <button
+                  v-for="l in R_LHS"
+                  :key="l"
+                  :class="{ on: rprefs.lh === l }"
+                  @click="rprefs.lh = l; savePrefs()"
+                >
+                  {{ l }}
+                </button>
+              </div>
+            </div>
+            <div class="b-set-row">
+              <span class="b-set-label">背景</span>
+              <div class="b-seg">
+                <button
+                  v-for="b in R_BGS"
+                  :key="b.id"
+                  class="b-swatch"
+                  :class="{ on: rprefs.bg === b.id }"
+                  :style="{ background: b.color }"
+                  :title="b.name"
+                  :aria-label="b.name"
+                  :aria-pressed="rprefs.bg === b.id"
+                  @click="setBg(b.id)"
+                ></button>
+                <span class="b-val">{{ R_BGS.find((b) => b.id === rprefs.bg)?.name }}</span>
+              </div>
+            </div>
+            <div class="b-set-footer">
+              <button class="b-reset" @click="resetPrefs">恢复默认</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
-.breader .paged :deep(img) { max-height: calc(100dvh - 130px - env(safe-area-inset-bottom)); object-fit: contain; }
-.breader .paged { height: calc(100dvh - 124px - env(safe-area-inset-bottom)); column-width: 100vw; column-count: 1; column-gap: 0; overflow: hidden; touch-action: pan-y pinch-zoom; }
-.breader {
-  padding: 68px clamp(20px, 4vw, 40px) 40px;
-  transition: background 0.25s ease, color 0.25s ease;
+.b-reader {
+  --b-page: #f6f1e4;
+  --b-ink: #3a3328;
+  --b-muted: #7f7564;
+  --b-panel: #fbf8ef;
+  --b-line: rgba(58, 51, 40, 0.13);
+  --b-accent: #8a6236;
+  --b-pad-top: 28px;
+  --b-pad-bottom: 32px;
+  --b-pad-x: clamp(20px, 5vw, 40px);
+  --rd-text: var(--b-ink);
+  --rd-muted: var(--b-muted);
+  --rd-bar-bg: rgba(246, 241, 228, 0.86);
+  --rd-bar-border: var(--b-line);
+  --rd-panel: var(--b-panel);
+  --rd-line: var(--b-line);
+  --rd-btn-bg: rgba(58, 51, 40, 0.04);
+  --rd-btn-border: var(--b-line);
+  --rd-btn-bg-hover: rgba(58, 51, 40, 0.08);
+  --rd-divider: rgba(58, 51, 40, 0.1);
+  --rd-active-bg: rgba(138, 98, 54, 0.1);
+  --rd-active-text: var(--b-accent);
+  --rd-active-border: rgba(138, 98, 54, 0.32);
+  --rd-input-bg: rgba(58, 51, 40, 0.055);
+  --rd-progress-track: rgba(58, 51, 40, 0.08);
+  --rd-progress-bar: linear-gradient(90deg, #c29968, #8a6236);
+  --rd-top-shadow: 0 10px 28px rgba(58, 51, 40, 0.08);
+  --rd-bottom-shadow: 0 -12px 30px rgba(58, 51, 40, 0.08);
+  position: relative;
+  min-height: 100dvh;
+  background: var(--b-page);
+  color: var(--b-ink);
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
-.breader :deep(.prose) {
-  margin-top: 0;
+.b-reader[data-bg="green"] {
+  --b-page: #dfeadb;
+  --b-ink: #2c3a2a;
+  --b-muted: #61745e;
+  --b-panel: #e9f2e6;
+  --b-line: rgba(44, 58, 42, 0.14);
+  --b-accent: #4d7148;
+  --rd-bar-bg: rgba(223, 234, 219, 0.88);
+  --rd-btn-bg: rgba(44, 58, 42, 0.04);
+  --rd-btn-bg-hover: rgba(44, 58, 42, 0.09);
+  --rd-divider: rgba(44, 58, 42, 0.11);
+  --rd-active-bg: rgba(77, 113, 72, 0.12);
+  --rd-active-border: rgba(77, 113, 72, 0.32);
+  --rd-input-bg: rgba(44, 58, 42, 0.055);
+  --rd-progress-track: rgba(44, 58, 42, 0.08);
+  --rd-progress-bar: linear-gradient(90deg, #95b78f, #4d7148);
+  --rd-top-shadow: 0 10px 28px rgba(44, 58, 42, 0.09);
+  --rd-bottom-shadow: 0 -12px 30px rgba(44, 58, 42, 0.09);
+}
+.b-reader[data-bg="gray"] {
+  --b-page: #d9dde2;
+  --b-ink: #2b3038;
+  --b-muted: #68707d;
+  --b-panel: #e7eaee;
+  --b-line: rgba(43, 48, 56, 0.14);
+  --b-accent: #4f627a;
+  --rd-bar-bg: rgba(217, 221, 226, 0.88);
+  --rd-btn-bg: rgba(43, 48, 56, 0.04);
+  --rd-btn-bg-hover: rgba(43, 48, 56, 0.09);
+  --rd-divider: rgba(43, 48, 56, 0.11);
+  --rd-active-bg: rgba(79, 98, 122, 0.12);
+  --rd-active-border: rgba(79, 98, 122, 0.32);
+  --rd-input-bg: rgba(43, 48, 56, 0.055);
+  --rd-progress-track: rgba(43, 48, 56, 0.08);
+  --rd-progress-bar: linear-gradient(90deg, #8497ad, #4f627a);
+  --rd-top-shadow: 0 10px 28px rgba(43, 48, 56, 0.09);
+  --rd-bottom-shadow: 0 -12px 30px rgba(43, 48, 56, 0.09);
+}
+.b-reader[data-bg="night"] {
+  --b-page: #1a1c20;
+  --b-ink: #b9bec7;
+  --b-muted: #8b92a0;
+  --b-panel: #21242a;
+  --b-line: rgba(255, 255, 255, 0.1);
+  --b-accent: #d0a66d;
+  --rd-text: #e7eaf0;
+  --rd-muted: #98a1b0;
+  --rd-bar-bg: rgba(20, 22, 26, 0.76);
+  --rd-panel: #202329;
+  --rd-line: rgba(255, 255, 255, 0.1);
+  --rd-btn-bg: rgba(255, 255, 255, 0.05);
+  --rd-btn-border: rgba(255, 255, 255, 0.11);
+  --rd-btn-bg-hover: rgba(255, 255, 255, 0.1);
+  --rd-divider: rgba(255, 255, 255, 0.09);
+  --rd-active-bg: rgba(208, 166, 109, 0.14);
+  --rd-active-text: #f0cf9f;
+  --rd-active-border: rgba(208, 166, 109, 0.35);
+  --rd-input-bg: rgba(255, 255, 255, 0.06);
+  --rd-progress-track: rgba(255, 255, 255, 0.07);
+  --rd-progress-bar: linear-gradient(90deg, #c29968, #e0bd86);
+  --rd-top-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  --rd-bottom-shadow: 0 -12px 30px rgba(0, 0, 0, 0.3);
+}
+.b-reader[data-bg="night"] :deep(.prose a) {
+  color: #8ea2ff;
+}
+.b-reader .rd-back {
+  background: none;
+  border: 0;
+}
+.b-content {
+  padding: calc(var(--rd-top-h) + var(--b-pad-top)) max(var(--b-pad-x), var(--rd-safe-right)) calc(var(--rd-bottom-h) + var(--b-pad-bottom)) max(var(--b-pad-x), var(--rd-safe-left));
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+.b-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 100dvh;
+  text-align: center;
+  color: var(--b-muted);
+  font-size: 13.5px;
+}
+.b-state-text {
+  max-width: 480px;
+  line-height: 1.65;
+  color: var(--b-ink);
+}
+.b-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.b-state-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 9px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.b-state-btn:hover {
+  background: var(--rd-btn-bg-hover);
+}
+.b-reader :deep(.prose) {
   max-width: 720px;
+  margin-top: 0;
   margin-inline: auto;
   /* 长链接、长串不加约束会撑破 720px，整页多出一条横向滚动条 */
   overflow-wrap: anywhere;
 }
-.breader :deep(.prose p) {
-  margin-block: var(--gap,1.2em);
+.b-reader :deep(.prose p) {
+  margin-block: var(--gap, 1.2em);
   text-indent: 2em;
 }
-.breader :deep(.prose img) {
+.b-reader :deep(.prose img) {
   max-width: 100%;
   height: auto;
   margin-inline: auto;
 }
-
-.breader[data-bg='paper'] {
-  background: #f6f1e4;
-  color: #3a3328;
+.b-reader .paged :deep(img) {
+  max-height: calc(100dvh - var(--rd-top-h) - var(--rd-bottom-h) - var(--b-pad-top) - var(--b-pad-bottom));
+  object-fit: contain;
 }
-.breader[data-bg='green'] {
-  background: #dfeadb;
-  color: #2c3a2a;
-}
-.breader[data-bg='gray'] {
-  background: #d9dde2;
-  color: #2b3038;
-}
-.breader[data-bg='night'] {
-  background: #1a1c20;
-  color: #b9bec7;
-}
-.breader[data-bg='night'] :deep(.prose a) {
-  color: #8ea2ff;
-}
-
-/* 正文末尾的翻章条：四种背景上都要看得清，所以固定用深色半透明 */
-.b-bar-end {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 999px;
-  background: rgba(20, 21, 25, 0.62);
-  backdrop-filter: blur(10px);
-}
-.b-nav {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 32px;
-  padding-inline: 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #c9cbd1;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.b-nav:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-}
-.b-nav:disabled {
-  opacity: 0.35;
-}
-
-/* 顶部导航条与设置面板：和漫画阅读器同一套深色悬浮风格 */
-.b-top {
-  position: fixed;
-  top: 12px;
-  left: 50%;
-  z-index: 95;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 92vw;
-  padding: 6px 8px 6px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  background: rgba(24, 25, 30, 0.82);
-  backdrop-filter: blur(12px);
-  transform: translateX(-50%);
-  transition: opacity var(--dur-normal) var(--ease-out);
-}
-.b-top.dim {
-  opacity: 0.28;
-}
-.b-top:hover,
-.b-top:focus-within {
-  opacity: 1;
-}
-.b-top-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  font-size: 13px;
-  font-weight: 600;
-  color: #c9cbd1;
-  transition: color var(--dur-fast) var(--ease-out);
-}
-.b-top-btn:hover {
-  color: #fff;
-}
-.b-top-title {
+.b-reader .paged {
+  height: calc(100dvh - var(--rd-top-h) - var(--rd-bottom-h) - var(--b-pad-top) - var(--b-pad-bottom));
+  column-width: 100vw;
+  column-count: 1;
+  column-gap: 0;
   overflow: hidden;
-  font-size: 12.5px;
-  color: #9a9ca3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  touch-action: pan-y pinch-zoom;
 }
 
-.b-set-mask {
-  position: fixed;
-  top: 0;
-  left: 0;
-  z-index: 97;
-  /* 用 100vw/100vh 而不是 inset:0：后者只盖到 client 区域，滚动条轨道会露在遮罩外面 */
-  width: 100vw;
-  height: 100vh;
-  height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgba(0, 0, 0, 0.35);
+.b-toc-tools {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 10px;
 }
-.b-set {
-  max-height: 90dvh;
+.b-toc-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.b-toc-search > svg {
+  position: absolute;
+  left: 12px;
+  width: 16px;
+  height: 16px;
+  color: var(--rd-muted);
+  pointer-events: none;
+}
+.b-toc-search input {
+  width: 100%;
+  height: 40px;
+  padding: 0 38px 0 36px;
+  border: 1px solid var(--rd-line);
+  border-radius: 10px;
+  background: var(--rd-input-bg);
+  color: var(--rd-text);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.b-toc-search input:focus {
+  border-color: var(--rd-active-border);
+}
+.b-toc-search input::placeholder {
+  color: var(--rd-muted);
+  opacity: 0.8;
+}
+.b-toc-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.b-toc-clear {
+  position: absolute;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  color: var(--rd-muted);
+}
+.b-toc-clear:hover {
+  background: var(--rd-btn-bg-hover);
+  color: var(--rd-text);
+}
+.b-toc-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--rd-muted);
+}
+.b-toc-sort {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--rd-line);
+  border-radius: 8px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.b-toc-sort:hover {
+  background: var(--rd-btn-bg-hover);
+}
+.b-toc-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  width: min(360px, 92vw);
-  padding: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-panel);
-  background: rgba(24, 25, 30, 0.94);
-  backdrop-filter: blur(12px);
+  gap: 2px;
+  padding: 2px 10px 10px;
 }
-.b-set-head {
+.b-toc-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--rd-text);
+  font-size: 13.5px;
+  line-height: 1.45;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
-.b-set-head h3 {
-  font-size: 14.5px;
-  font-weight: 800;
-  color: #e6e7ea;
+.b-toc-item > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.b-toc-item:hover {
+  background: var(--rd-btn-bg-hover);
+}
+.b-toc-item.on {
+  background: var(--rd-active-bg);
+  color: var(--rd-active-text);
+  font-weight: 600;
+}
+.b-toc-now {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--rd-active-border);
+  border-radius: 999px;
+  color: var(--rd-active-text);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.b-toc-pager {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--rd-line);
+  color: var(--rd-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.b-toc-pager button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--rd-line);
+  border-radius: 8px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.b-toc-pager button:disabled {
+  opacity: 0.35;
+}
+.b-toc-foot {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--rd-line);
+}
+.b-toc-foot button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 40px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 10px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.b-toc-foot button:hover:not(:disabled) {
+  background: var(--rd-btn-bg-hover);
+}
+.b-toc-foot button:disabled {
+  opacity: 0.35;
+}
+.b-toc-foot svg {
+  width: 16px;
+  height: 16px;
+}
+.b-toc-retry {
+  min-height: 34px;
+  margin-top: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 8px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.b-set {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 16px;
+  padding-bottom: 20px;
+}
+.b-set-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.b-set-chip {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 9px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.b-set-chip:hover {
+  background: var(--rd-btn-bg-hover);
+}
+.b-set-chip.on {
+  border-color: var(--rd-active-border);
+  background: var(--rd-active-bg);
+  color: var(--rd-active-text);
+}
+.b-set-hint {
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--rd-muted);
 }
 .b-set-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-height: 40px;
 }
 .b-set-label {
+  flex: none;
   font-size: 13px;
-  color: #9a9ca3;
+  color: var(--rd-muted);
+}
+.b-set-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  accent-color: var(--b-accent);
 }
 .b-seg {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 .b-seg button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding-inline: 10px;
-  border-radius: var(--radius-tag);
-  background: rgba(255, 255, 255, 0.06);
+  min-width: 36px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 8px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
   font-size: 12.5px;
   font-weight: 600;
-  color: #c9cbd1;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .b-seg button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: var(--rd-btn-bg-hover);
 }
 .b-seg button.on {
-  background: var(--color-primary);
-  color: var(--on-primary);
+  border-color: var(--rd-active-border);
+  background: var(--rd-active-bg);
+  color: var(--rd-active-text);
 }
 .b-seg button:disabled {
   opacity: 0.35;
 }
 .b-val {
-  min-width: 34px;
+  min-width: 36px;
   text-align: center;
   font-size: 12.5px;
   font-weight: 600;
-  color: #c9cbd1;
+  color: var(--rd-text);
 }
 .b-seg .b-swatch {
-  width: 28px;
-  padding-inline: 0;
-  border: 2px solid rgba(255, 255, 255, 0.18);
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 2px solid var(--rd-btn-border);
   border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.16);
 }
 .b-seg .b-swatch.on {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.2);
+  border-color: var(--b-accent);
+  box-shadow: 0 0 0 2px var(--rd-active-bg);
+}
+.b-set-footer {
+  display: flex;
+  padding-top: 2px;
 }
 .b-reset {
-  height: 28px;
-  padding-inline: 12px;
-  border-radius: var(--radius-tag);
-  background: rgba(255, 255, 255, 0.06);
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 8px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-muted);
   font-size: 12.5px;
   font-weight: 600;
-  color: #c9cbd1;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .b-reset:hover {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
+  background: var(--rd-btn-bg-hover);
+  color: var(--rd-text);
 }
 
 @media (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
-  .b-set-mask {
-    place-items: end center;
-    padding: 0;
+  .b-reader {
+    --b-pad-top: 16px;
+    --b-pad-bottom: 22px;
+    --b-pad-x: 20px;
   }
-  .b-set {
-    width: 100%;
-    padding-bottom: max(28px, env(safe-area-inset-bottom));
-    border-radius: 22px 22px 0 0;
+  .b-toc-search input {
+    height: 42px;
+    font-size: 16px;
   }
-  /* 触屏要够大：设计案 10.5「翻章按钮足够容易触摸」 */
-  .b-nav {
-    height: 40px;
-    min-width: 84px;
+  .b-toc-item {
+    min-height: 46px;
+    font-size: 14px;
   }
-}
-@media (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
-  .b-top { width: calc(100vw - 24px); gap: 6px; padding-block: 2px; }
-  .b-top-title { flex: 1; text-align: center; }
-  .b-top-btn { min-width: 40px; justify-content: center; min-height: 40px; flex-shrink: 0; }
-  .b-set-row { gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
-  .b-set-row input { min-width: 0; flex: 1; height: 36px; accent-color: var(--color-primary); }
-  .b-set { padding-top: 0; gap: 10px; background: #1b1d24; color: #e7ecf5; }
-  .b-set-head { position: sticky; top: 0; z-index: 1; background: #1b1d24; border-bottom: 1px solid #ffffff18; }
-  .b-set-head button { min-height: 44px; }
-  .b-set-label { min-width: 60px; color: #c2c6d0; }
-  .b-set .chip { background: #ffffff12; color: #e7ecf5; min-height: 40px; }
-  .b-seg button, .b-reset { height: 38px; padding-inline: 8px; }
-  .b-seg .b-swatch { width: 34px; height: 34px; }
+  .b-toc-sort {
+    min-height: 34px;
+  }
+  .b-toc-pager button {
+    min-height: 34px;
+  }
+  .b-set-chip {
+    min-height: 40px;
+  }
+  .b-seg button {
+    min-width: 40px;
+    height: 38px;
+  }
+  .b-seg .b-swatch {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+  }
+  .b-set-row input[type="range"] {
+    height: 38px;
+  }
+  .b-reset {
+    height: 38px;
+  }
 }
 
 .result-search, .intro-toggle { display: none; }
@@ -2165,9 +2600,5 @@ onMounted(() => {
   .book-results :deep(.browse-bar > button), .book-results :deep(.browse-pills button) { min-height: 42px; }
   .book-results :deep(.browse-pills) { flex-wrap: nowrap; overflow-x: auto; }
   .book-results :deep(.browse-pills button) { flex: none; }
-}
-@media (max-height: 500px) and (max-width: 960px) {
-  .b-set { width: min(100%, 520px); max-height: 95dvh; }
-  .b-set-head { flex: none; }
 }
 </style>

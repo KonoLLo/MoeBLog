@@ -11,11 +11,11 @@ import {useShelf} from '@/lib/readerLocal'
 import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ArrowLeft,
-  ArrowUp,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Compass,
+  LayoutGrid,
   Loader2,
   Settings2,
   Trash2,
@@ -35,7 +35,7 @@ import { ComicPageCache } from '@/lib/comicPageCache'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
-import { tapStep } from '@/lib/readerTap'
+import { tapZone } from '@/lib/readerTap'
 import BrowseHero from '@/components/BrowseHero.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
@@ -133,6 +133,9 @@ const imageWorker = ref(false)
 const thumbWorker = reactive<Record<string, boolean>>({})
 const curEp = ref<Chapter | null>(null)
 const loadingEp = ref(false)
+const chromeVisible = ref(true)
+const tocOpen = ref(false)
+const tocList = ref<HTMLElement>()
 
 import {choose} from '@/lib/discoveryRows'
 import Discovery from '@/components/Discovery.vue'
@@ -1028,6 +1031,8 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false) {
   images.value = []
   curEp.value = ep
   setOpen.value = false
+  tocOpen.value = false
+  chromeVisible.value = true
   err.value = ''
   try {
     const [r, pipelineReady] = await Promise.all([
@@ -1175,6 +1180,9 @@ watch(stage, (s) => {
     pageCache.clear()
     readerScope.abort()
     prefetchScope.abort()
+    setOpen.value = false
+    tocOpen.value = false
+    chromeVisible.value = true
   }
 })
 onBeforeUnmount(() => {
@@ -1201,6 +1209,25 @@ function stepEpisode(delta: number, fromEnd=false) {
   openReader(episodes.value[i], false, fromEnd)
 }
 
+function openToc() {
+  setOpen.value = false
+  tocOpen.value = true
+  void nextTick(() => {
+    const root = tocList.value
+    if (!root) return
+    const el = root.querySelector<HTMLElement>('[aria-current="true"]')
+    if (el) root.scrollTop = Math.max(0, el.offsetTop - root.clientHeight / 2 + el.clientHeight / 2)
+  })
+}
+function pickEpisode(e: Chapter) {
+  tocOpen.value = false
+  void openReader(e)
+}
+function openSettings() {
+  tocOpen.value = false
+  setOpen.value = true
+}
+
 function backDetail() {
   saveImagePosition()
   stopAuto()
@@ -1218,6 +1245,8 @@ function backDetail() {
   restorePosition(beforeReader)
   images.value = []
   setOpen.value = false
+  tocOpen.value = false
+  chromeVisible.value = true
   err.value = ''
 }
 
@@ -1274,7 +1303,7 @@ function toggleAuto() {
     if (!auto.value || stage.value !== 'reader') return stopAuto()
     const elapsed = Math.max(0, Math.min(80, now - last))
     last = now
-    if (!document.hidden && !setOpen.value) {
+    if (!document.hidden && !setOpen.value && !tocOpen.value) {
       if (scrollY + innerHeight >= document.documentElement.scrollHeight - 2) return stopAuto()
       carry += elapsed * 0.05
       const pixels = Math.floor(carry)
@@ -1339,17 +1368,24 @@ function imageReady(index:number) {
 }
 
 function comicTap(event: MouseEvent) {
-  if (!rprefs.pages || setOpen.value || rprefs.zoom !== 100 || event.timeStamp < ignoreClickUntil) return
-  const step = tapStep(event, rprefs.rtl)
-  if (step) goPage(step)
+  if (tocOpen.value || setOpen.value || event.timeStamp < ignoreClickUntil) return
+  const zone = tapZone(event)
+  if (zone === null) return
+  if (rprefs.pages && zone) {
+    if (rprefs.zoom !== 100) return
+    goPage(zone * (rprefs.rtl ? -1 : 1))
+    return
+  }
+  if (zone === 0) chromeVisible.value = !chromeVisible.value
 }
 
 let swipe: {x:number; y:number; at:number} | null = null
 let ignoreClickUntil = 0
 function swipeStart(e:TouchEvent) {
   swipe = null
-  if (!rprefs.pages || setOpen.value || rprefs.zoom !== 100 || e.touches.length !== 1 ||
-      (window.visualViewport?.scale ?? 1) > 1 || (e.target as Element).closest('button')) return
+  if (tocOpen.value || setOpen.value || e.touches.length !== 1 ||
+      (window.visualViewport?.scale ?? 1) > 1 ||
+      (e.target as Element).closest('a,button,input,select,textarea,[role="button"]')) return
   const t = e.touches[0]
   if (t.clientX < 24 || t.clientX > innerWidth - 24) return
   swipe = {x:t.clientX,y:t.clientY,at:e.timeStamp}
@@ -1357,10 +1393,13 @@ function swipeStart(e:TouchEvent) {
 function swipeEnd(e:TouchEvent) {
   const start = swipe
   swipe = null
-  if (!start || e.touches.length || !e.changedTouches.length || !rprefs.pages || setOpen.value ||
-      rprefs.zoom !== 100 || (window.visualViewport?.scale ?? 1) > 1) return
+  if (!start || e.touches.length || !e.changedTouches.length || tocOpen.value || setOpen.value) return
   const t = e.changedTouches[0]
-  const step = swipeStep(t.clientX-start.x,t.clientY-start.y,e.timeStamp-start.at,innerWidth,rprefs.rtl)
+  const dx = t.clientX - start.x
+  const dy = t.clientY - start.y
+  if (Math.hypot(dx, dy) > 12) ignoreClickUntil = e.timeStamp + 400
+  if (!rprefs.pages || rprefs.zoom !== 100 || (window.visualViewport?.scale ?? 1) > 1) return
+  const step = swipeStep(dx, dy, e.timeStamp - start.at, innerWidth, rprefs.rtl)
   if (step) {
     if (e.cancelable) e.preventDefault()
     else ignoreClickUntil = e.timeStamp + 350
@@ -1433,10 +1472,23 @@ const pages = computed(() => {
     url, i: start + offset, ahead: start + offset >= end,
   }))
 })
+const pageLabel = computed(() => {
+  const len = images.value.length
+  if (!len) return ''
+  const start = Math.min(len, page.value + 1)
+  if (rprefs.pages === 2 && start < len) return `${start}–${Math.min(len, start + 1)}`
+  return String(start)
+})
+const progressPct = computed(() => {
+  const len = images.value.length
+  if (!len) return 0
+  if (rprefs.pages) return Math.min(100, Math.max(0, ((page.value + rprefs.pages) / len) * 100))
+  return Math.min(100, Math.max(0, (page.value / Math.max(1, len - 1)) * 100))
+})
 const setOpen = ref(false)
-watch(setOpen, (open, _, cleanup) => {
+watch([setOpen, tocOpen], ([settingsOpen, toc], _, cleanup) => {
   seekPreview.value = null
-  if (!open) return
+  if (!settingsOpen && !toc) return
   const root = document.documentElement
   const previous = root.style.overflow
   root.style.overflow = 'hidden'
@@ -1454,37 +1506,32 @@ function savePrefs() {
   localStorage.setItem(PREF_KEY, JSON.stringify(rprefs))
 }
 
-/** 滚动时工具栏弱化，但入口还在，不会彻底找不到返回 */
-const barDim = ref(false)
-const showTop = ref(false)
-let lastY = 0
-
 function onScroll() {
-  const y = scrollY
-  showTop.value = y > 600
-  if (stage.value !== 'reader') return
-  if (!rprefs.pages && readingKey.value && scrollTimer === undefined) {
+  if (stage.value !== 'reader' || rprefs.pages) return
+  if (readingKey.value && scrollTimer === undefined) {
     scrollTimer = window.setTimeout(() => {
       scrollTimer = undefined
       recordPosition(false)
       maybePrepareNext()
     }, 150)
   }
-  if (rprefs.autoHide) barDim.value = y > 120 && y > lastY
-  lastY = y
 }
 
 function onKey(e: KeyboardEvent) {
-  if (setOpen.value && e.key === 'Escape') setOpen.value = false
-  if (stage.value !== 'reader' || setOpen.value || e.altKey || e.ctrlKey || e.metaKey || loadingEp.value) return
-  if(rprefs.pages && ['ArrowLeft','ArrowRight'].includes(e.key))return goPage((e.key==='ArrowRight'?1:-1)*(rprefs.rtl?-1:1))
-  if (e.key === 'ArrowLeft') stepEpisode(-1)
-  else if (e.key === 'ArrowRight') stepEpisode(1)
-}
-
-/** 模板里不能直接写 scrollTo：Vue 3 会编译成 _ctx.scrollTo，组件上没有就抛错 */
-function scrollTop() {
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  if (e.key === 'Escape' && (setOpen.value || tocOpen.value)) {
+    e.preventDefault()
+    setOpen.value = false
+    tocOpen.value = false
+    return
+  }
+  if (stage.value !== 'reader' || setOpen.value || tocOpen.value ||
+      e.altKey || e.ctrlKey || e.metaKey || loadingEp.value) return
+  if (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable]')) return
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+  const dir = e.key === 'ArrowLeft' ? -1 : 1
+  e.preventDefault()
+  if (rprefs.pages) goPage(dir * (rprefs.rtl ? -1 : 1))
+  else stepEpisode(dir)
 }
 
 // 换源后首页分区和分类都跟着换；旧源的在途请求一并中止
@@ -1845,122 +1892,167 @@ onMounted(async () => {
   </div>
 
   <!-- ===== 阅读器 ===== -->
-  <div v-else class="c-reader">
-    <header class="c-bar" :class="{ dim: barDim }">
-      <button class="c-bar-btn" @click="backDetail"><ArrowLeft class="size-4" />章节目录</button>
-      <span class="c-bar-title">
-        {{ detail?.title }}<template v-if="curEp?.title"> · {{ curEp.title }}</template>
-      </span>
-      <span v-if="rprefs.pages && images.length" class="text-xs tabular-nums text-white" aria-live="polite">
-        {{page+1}}<template v-if="rprefs.pages === 2 && page + 1 < images.length">–{{page+2}}</template>/{{images.length}}
-      </span>
-      <button class="c-bar-btn" aria-label="阅读设置" @click="setOpen = !setOpen"><Settings2 class="size-4" /></button>
-      <button v-if="showTop" class="c-bar-btn" aria-label="回到顶部" @click="scrollTop"><ArrowUp class="size-4" /></button>
+  <div v-else class="c-reader rd-shell" :class="{ 'is-chrome-hidden': !chromeVisible }">
+    <header class="rd-top c-top" :inert="!chromeVisible">
+      <div class="rd-top-inner">
+        <button class="rd-back" aria-label="返回章节目录" @click="backDetail">
+          <ArrowLeft />返回
+        </button>
+        <div class="rd-top-title" :title="[detail?.title, curEp?.title].filter(Boolean).join(' · ')">
+          {{ detail?.title }}<template v-if="curEp?.title"><span class="sep">·</span>{{ curEp.title }}</template>
+        </div>
+        <div class="rd-top-right">
+          <span v-if="images.length" class="rd-page" aria-live="polite">
+            <b>{{ pageLabel }}</b><span class="total">/{{ images.length }}</span>
+          </span>
+          <button class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
+        </div>
+      </div>
     </header>
 
-    <div v-if="setOpen" class="c-mask" @click.self="setOpen = false">
-    <section class="c-set" role="dialog" aria-label="阅读设置">
-      <header class="c-set-heading">
-        <strong>阅读设置</strong>
-        <button class="c-set-close" aria-label="关闭设置" @click="setOpen = false"><X class="size-5" /></button>
-      </header>
-      <label v-if="images.length" class="c-set-row">
-        <span class="c-label">第 {{ seekPreview ?? page + 1 }} / {{ images.length }} 张</span>
-        <input type="range" aria-label="跳转到图片" min="1" :max="images.length" :value="seekPreview ?? page + 1"
-          @input="seekPreview = Number(($event.target as HTMLInputElement).value)" @change="seekImage" @blur="seekPreview = null" />
-      </label>
-      <p v-if="rprefs.pages && rprefs.zoom === 100" class="text-xs text-center">轻点两侧或左右滑动翻页，放大后可拖动图片</p>
-      <div class="c-set-row">
-        <span class="c-label">阅读模式</span>
-        <div class="c-seg"><button v-for="(label,i) in ['条漫','单页','双页']" :key="label" :class="{on:rprefs.pages===i}" @click="layout(i)">{{label}}</button></div>
-      </div>
-      <div class="c-set-row">
-        <span class="c-label">{{ rprefs.pages ? '翻页方向' : '自动阅读' }}</span>
-        <button v-if="rprefs.pages" class="chip" @click="rprefs.rtl=!rprefs.rtl;savePrefs()">{{rprefs.rtl?'从右到左':'从左到右'}}</button>
-        <button v-else class="chip" @click="toggleAuto();setOpen=false">{{auto?'停止滚动':'自动滚动'}}</button>
-      </div>
-      <div class="c-set-row">
-        <label class="c-label" for="comic-zoom">缩放 {{rprefs.zoom}}%</label>
-        <input id="comic-zoom" type="range" min="100" max="250" step="10" v-model.number="rprefs.zoom" @change="savePrefs">
-      </div>
-      <div class="c-set-row">
-        <span class="c-label">图片宽度</span>
-        <div class="c-seg">
-          <button
-            v-for="w in WIDTHS"
-            :key="w.v"
-            :class="{ on: rprefs.width === w.v }"
-            @click="((rprefs.width = w.v), savePrefs())"
-          >
-            {{ w.name }}
-          </button>
-        </div>
-      </div>
-      <div class="c-set-row">
-        <span class="c-label">图片间距</span>
-        <div class="c-seg">
-          <button
-            v-for="g in GAPS"
-            :key="g.v"
-            :class="{ on: rprefs.gap === g.v }"
-            @click="((rprefs.gap = g.v), savePrefs())"
-          >
-            {{ g.name }}
-          </button>
-        </div>
-      </div>
-      <div class="c-set-row">
-        <span class="c-label">滚动时弱化工具栏</span>
-        <div class="c-seg">
-          <button :class="{ on: rprefs.autoHide }" @click="((rprefs.autoHide = true), savePrefs())">开</button>
-          <button :class="{ on: !rprefs.autoHide }" @click="((rprefs.autoHide = false), savePrefs())">关</button>
-        </div>
-      </div>
-    </section>
-    </div>
-
-    <div v-if="loadingEp" class="c-state">
+    <div v-if="loadingEp" class="c-content c-state" role="status">
       <Loader2 class="size-5 animate-spin" />加载图片…
     </div>
-    <div v-else-if="err" class="c-state">
-      <span>{{ err }}</span>
-      <a v-if="originalReader" :href="originalReader" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站阅读</a>
-      <button class="btn btn-soft btn-sm" type="button" @click="retryEpisode">重试</button>
+    <div v-else-if="err" class="c-content c-state" role="alert">
+      <span class="c-state-text">{{ err }}</span>
+      <div class="c-state-actions">
+        <a v-if="originalReader" :href="originalReader" target="_blank" rel="noopener noreferrer" class="c-state-btn">原站阅读</a>
+        <button class="c-state-btn" type="button" @click="retryEpisode">重试</button>
+      </div>
     </div>
-    <div v-else-if="!images.length" class="c-state">这一话没有图片</div>
+    <div v-else-if="!images.length" class="c-content c-state">这一话没有图片</div>
 
-    <div v-else class="overflow-x-auto" :class="{ 'c-paged': rprefs.pages, zoomed: rprefs.zoom !== 100 }" @click="comicTap" @touchstart.passive="swipeStart"
+    <div v-else class="c-content" @click="comicTap" @touchstart.passive="swipeStart"
       @touchend="swipeEnd" @touchcancel.passive="swipe = null">
-      <div ref="strip" class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
-      <ComicImage
-        v-for="{url,i,ahead} in pages"
-        :key="rprefs.pages+'-'+i+'-'+url"
-        v-show="!ahead"
-        :paged="!!rprefs.pages"
-        :ahead="ahead"
-        @ready="imageReady(i)"
-        :data-image-index="i"
-        :page-cache="pageCache"
-        :src="url"
-        :max-width="rprefs.width*rprefs.zoom/100"
-        :worker="imageWorker"
-        :direct-first="curComic?.sourceKey !== 'bilimanga'"
-        :source-key="curComic?.sourceKey"
-        :comic-id="curComic?.comicId"
-        :ep-id="curEp?.single ? null : curEp?.id ?? curEp?.url ?? curEp?.title"
-      />
+      <div class="overflow-x-auto" :class="{ 'c-paged': rprefs.pages, zoomed: rprefs.zoom !== 100 }">
+        <div ref="strip" class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
+          <ComicImage
+            v-for="{url,i,ahead} in pages"
+            :key="rprefs.pages+'-'+i+'-'+url"
+            v-show="!ahead"
+            :paged="!!rprefs.pages"
+            :ahead="ahead"
+            @ready="imageReady(i)"
+            :data-image-index="i"
+            :page-cache="pageCache"
+            :src="url"
+            :max-width="rprefs.width*rprefs.zoom/100"
+            :worker="imageWorker"
+            :direct-first="curComic?.sourceKey !== 'bilimanga'"
+            :source-key="curComic?.sourceKey"
+            :comic-id="curComic?.comicId"
+            :ep-id="curEp?.single ? null : curEp?.id ?? curEp?.url ?? curEp?.title"
+          />
+        </div>
+      </div>
     </div>
 
-    </div>
-    <footer v-if="!setOpen && !loadingEp && (!rprefs.pages || page + rprefs.pages >= images.length || err)" class="c-foot">
-      <button class="c-nav" :disabled="epIndex <= 0" @click="stepEpisode(-1)">
-        <ChevronLeft class="size-4" />上一话
-      </button>
-      <button class="c-nav" @click="backDetail">目录</button>
-      <button class="c-nav" :disabled="epIndex < 0 || epIndex >= episodes.length - 1" @click="stepEpisode(1)">
-        下一话<ChevronRight class="size-4" />
-      </button>
+    <footer class="rd-bottom c-bottom" :inert="!chromeVisible">
+      <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
+      <div class="rd-actions">
+        <button class="rd-action" :disabled="epIndex <= 0" @click="stepEpisode(-1)">
+          <ChevronsLeft /><span>上一话</span>
+        </button>
+        <button class="rd-action" :class="{ on: tocOpen }" :aria-expanded="tocOpen" @click="openToc">
+          <LayoutGrid /><span>目录</span>
+        </button>
+        <button class="rd-action" :disabled="epIndex < 0 || epIndex >= episodes.length - 1" @click="stepEpisode(1)">
+          <ChevronsRight /><span>下一话</span>
+        </button>
+      </div>
     </footer>
+
+    <Transition name="rd-drawer">
+      <div v-if="tocOpen" class="rd-mask" @click.self="tocOpen = false">
+        <aside class="rd-drawer left c-toc" role="dialog" aria-modal="true" aria-label="话目录">
+          <header class="rd-drawer-head">
+            <div class="rd-drawer-title">
+              <h3>目录</h3><span>{{ episodes.length }} 话</span>
+            </div>
+            <button class="rd-drawer-close" aria-label="关闭目录" @click="tocOpen = false"><X class="size-4" /></button>
+          </header>
+          <div ref="tocList" class="rd-drawer-body c-toc-list">
+            <template v-if="episodes.length">
+              <button
+                v-for="(e, i) in episodes"
+                :key="i"
+                class="c-toc-item"
+                :class="{ on: e === curEp }"
+                :aria-current="e === curEp ? 'true' : undefined"
+                :title="e.title"
+                @click="pickEpisode(e)"
+              >
+                <span class="c-toc-name">
+                  <span v-if="curComic && shelf.positions.value[episodeKey(curComic, e)] != null" class="c-toc-saved" aria-label="有阅读进度">✓ </span>{{ e.group ? e.group + ' · ' : '' }}{{ e.title || `第 ${i + 1} 话` }}
+                </span>
+                <span v-if="e === curEp" class="c-toc-now">当前</span>
+              </button>
+            </template>
+            <div v-else class="rd-empty">这个书源没有返回章节</div>
+          </div>
+        </aside>
+      </div>
+    </Transition>
+
+    <Transition name="rd-drawer">
+      <div v-if="setOpen" class="rd-mask" @click.self="setOpen = false">
+        <aside class="rd-drawer right c-set" role="dialog" aria-modal="true" aria-label="阅读设置">
+          <header class="rd-drawer-head">
+            <div class="rd-drawer-title"><h3>阅读设置</h3></div>
+            <button class="rd-drawer-close" aria-label="关闭设置" @click="setOpen = false"><X class="size-4" /></button>
+          </header>
+          <div class="rd-drawer-body c-set-body">
+            <label v-if="images.length" class="c-set-row">
+              <span class="c-set-label">第 {{ seekPreview ?? page + 1 }} / {{ images.length }} 张</span>
+              <input type="range" aria-label="跳转到图片" min="1" :max="images.length" :value="seekPreview ?? page + 1"
+                @input="seekPreview = Number(($event.target as HTMLInputElement).value)" @change="seekImage" @blur="seekPreview = null" />
+            </label>
+            <p v-if="rprefs.pages && rprefs.zoom === 100" class="c-set-hint">轻点两侧或左右滑动翻页，轻点中间显隐工具栏，放大后可拖动图片</p>
+            <div class="c-set-row">
+              <span class="c-set-label">阅读模式</span>
+              <div class="c-seg">
+                <button v-for="(label, i) in ['条漫', '单页', '双页']" :key="label" :class="{ on: rprefs.pages === i }" @click="layout(i)">{{ label }}</button>
+              </div>
+            </div>
+            <div class="c-set-row">
+              <span class="c-set-label">{{ rprefs.pages ? '翻页方向' : '自动阅读' }}</span>
+              <button v-if="rprefs.pages" class="c-chip" @click="rprefs.rtl = !rprefs.rtl; savePrefs()">{{ rprefs.rtl ? '从右到左' : '从左到右' }}</button>
+              <button v-else class="c-chip" @click="toggleAuto(); setOpen = false">{{ auto ? '停止滚动' : '自动滚动' }}</button>
+            </div>
+            <div class="c-set-row">
+              <label class="c-set-label" for="comic-zoom">缩放 {{ rprefs.zoom }}%</label>
+              <input id="comic-zoom" type="range" min="100" max="250" step="10" v-model.number="rprefs.zoom" @change="savePrefs">
+            </div>
+            <div class="c-set-row">
+              <span class="c-set-label">图片宽度</span>
+              <div class="c-seg">
+                <button
+                  v-for="w in WIDTHS"
+                  :key="w.v"
+                  :class="{ on: rprefs.width === w.v }"
+                  @click="((rprefs.width = w.v), savePrefs())"
+                >
+                  {{ w.name }}
+                </button>
+              </div>
+            </div>
+            <div class="c-set-row">
+              <span class="c-set-label">图片间距</span>
+              <div class="c-seg">
+                <button
+                  v-for="g in GAPS"
+                  :key="g.v"
+                  :class="{ on: rprefs.gap === g.v }"
+                  @click="((rprefs.gap = g.v), savePrefs())"
+                >
+                  {{ g.name }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -1972,11 +2064,6 @@ onMounted(async () => {
   gap: 28px;
 }
 
-.c-label {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--color-text-subtle);
-}
 .c-cur {
   font-size: 12.5px;
   color: var(--color-primary);
@@ -2099,194 +2186,238 @@ onMounted(async () => {
 
 /* ---- 阅读器：深色沉浸，图片是主体 ---- */
 .c-reader {
+  --c-pad-top: 8px;
+  --c-pad-bottom: 10px;
+  --c-pad-x: clamp(12px, 2vw, 24px);
+  --rd-text: #eef1f7;
+  --rd-muted: rgba(231, 235, 245, 0.64);
+  --rd-bar-bg: rgba(8, 10, 16, 0.72);
+  --rd-bar-border: rgba(255, 255, 255, 0.085);
+  --rd-panel: #12151c;
+  --rd-line: rgba(255, 255, 255, 0.09);
+  --rd-btn-bg: rgba(255, 255, 255, 0.045);
+  --rd-btn-border: rgba(255, 255, 255, 0.1);
+  --rd-btn-bg-hover: rgba(255, 255, 255, 0.09);
+  --rd-divider: rgba(255, 255, 255, 0.085);
+  --rd-active-bg: rgba(182, 167, 243, 0.16);
+  --rd-active-text: #f5eaff;
+  --rd-active-border: rgba(182, 167, 243, 0.36);
+  --rd-input-bg: rgba(255, 255, 255, 0.06);
+  --rd-progress-track: rgba(255, 255, 255, 0.055);
+  --rd-progress-bar: linear-gradient(90deg, #f29ac1 0%, #b6a7f3 52%, #8cbef8 100%);
+  --rd-top-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+  --rd-bottom-shadow: 0 -14px 34px rgba(0, 0, 0, 0.34);
   position: relative;
   min-height: 100dvh;
-  /* 阅读外壳已经去掉了页面宽度限制和上下留白，这里只补工具栏的位置 */
-  padding: 68px clamp(8px, 2vw, 24px) max(16px, env(safe-area-inset-bottom));
-  /* 阅读背景固定深色，不跟亮色主题走 */
   background: #0e0f12;
   color: #e6e7ea;
 }
-
-.c-bar {
-  position: fixed;
-  top: 12px;
-  left: 50%;
-  z-index: 95;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  max-width: 92vw;
-  padding: 6px 8px 6px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 999px;
-  background: rgba(24, 25, 30, 0.82);
-  backdrop-filter: blur(12px);
-  transform: translateX(-50%);
-  transition: opacity var(--dur-normal) var(--ease-out);
+.c-reader .rd-back {
+  background: none;
+  border: 0;
 }
-.c-bar.dim {
-  opacity: 0.28;
+.c-content {
+  padding: calc(var(--rd-top-h) + var(--c-pad-top)) max(var(--c-pad-x), var(--rd-safe-right)) calc(var(--rd-bottom-h) + var(--c-pad-bottom)) max(var(--c-pad-x), var(--rd-safe-left));
 }
-.c-bar:hover,
-.c-bar:focus-within {
-  opacity: 1;
-}
-.c-bar-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  font-size: 13px;
-  font-weight: 600;
-  color: #c9cbd1;
-  transition: color var(--dur-fast) var(--ease-out);
-}
-.c-bar-btn:hover {
-  color: #fff;
-}
-.c-bar-title {
-  overflow: hidden;
-  font-size: 12.5px;
-  color: #9a9ca3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.c-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 97;
-  background: #0006;
-  touch-action: pan-y;
-}
-.c-set {
-  position: fixed;
-  top: 64px;
-  max-height: calc(100dvh - 84px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  left: 50%;
-  z-index: 96;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(360px, 92vw);
-  padding: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-panel);
-  background: rgba(24, 25, 30, 0.94);
-  backdrop-filter: blur(12px);
-  transform: translateX(-50%);
-}
-.c-set-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.c-seg {
-  display: flex;
-  gap: 4px;
-}
-.c-seg button {
-  height: 28px;
-  padding-inline: 10px;
-  border-radius: var(--radius-tag);
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #c9cbd1;
-}
-.c-seg button.on {
-  background: var(--color-primary);
-  color: var(--on-primary);
-}
-.c-set-heading, .c-set-close { display: flex; align-items: center; }
-.c-set-heading { justify-content: space-between; border-bottom: 1px solid #ffffff18; }
-.c-set-close { width: 44px; height: 44px; justify-content: center; }
-.c-set input[type=range] { min-width: 0; flex: 1; height: 36px; accent-color: var(--color-primary); }
-.c-set .c-label { color: #c2c6d0; font-size: 13px; }
-.c-set .chip { color: #e7ecf5; background: #ffffff12; min-height: 40px; }
-.c-paged { min-height: calc(100dvh - 80px); }
-.c-paged:not(.zoomed) { touch-action: pan-y pinch-zoom; }
-
 .c-state {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 80px 0;
+  gap: 10px;
+  min-height: 100dvh;
+  text-align: center;
   font-size: 14px;
-  color: #9a9ca3;
+  color: var(--rd-muted);
 }
-
+.c-state-text {
+  max-width: 480px;
+  line-height: 1.65;
+  color: var(--rd-text);
+}
+.c-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.c-state-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 9px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.c-state-btn:hover {
+  background: var(--rd-btn-bg-hover);
+}
+.c-paged {
+  display: flex;
+  align-items: center;
+  min-height: calc(100dvh - var(--rd-top-h) - var(--rd-bottom-h) - var(--c-pad-top) - var(--c-pad-bottom));
+}
+.c-paged .c-pages {
+  flex: none;
+}
+.c-paged:not(.zoomed) {
+  touch-action: pan-y pinch-zoom;
+}
 .c-pages {
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
-.c-foot {
-  width: fit-content;
-  margin: 14px auto 0;
+.c-toc-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 10px 12px;
+}
+.c-toc-item {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 999px;
-  background: rgba(20, 21, 25, 0.62);
-  backdrop-filter: blur(10px);
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--rd-text);
+  font-size: 13.5px;
+  line-height: 1.45;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
-.c-nav {
+.c-toc-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.c-toc-item:hover {
+  background: var(--rd-btn-bg-hover);
+}
+.c-toc-item.on {
+  background: var(--rd-active-bg);
+  color: var(--rd-active-text);
+  font-weight: 600;
+}
+.c-toc-saved {
+  color: #8cbef8;
+  font-size: 11px;
+  font-weight: 700;
+}
+.c-toc-now {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--rd-active-border);
+  border-radius: 999px;
+  color: var(--rd-active-text);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.c-set-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 16px;
+  padding-bottom: 20px;
+}
+.c-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+}
+.c-set-label {
+  flex: none;
+  font-size: 13px;
+  color: var(--rd-muted);
+}
+.c-set-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  accent-color: #b6a7f3;
+}
+.c-set-hint {
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--rd-muted);
+}
+.c-seg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.c-seg button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  height: 32px;
-  padding-inline: 12px;
-  border-radius: 999px;
-  font-size: 13px;
+  min-width: 36px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 8px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 12.5px;
   font-weight: 600;
-  color: #c9cbd1;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-.c-nav:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
+.c-seg button:hover {
+  background: var(--rd-btn-bg-hover);
 }
-.c-nav:disabled {
-  opacity: 0.35;
+.c-seg button.on {
+  border-color: var(--rd-active-border);
+  background: var(--rd-active-bg);
+  color: var(--rd-active-text);
+}
+.c-chip {
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--rd-btn-border);
+  border-radius: 9px;
+  background: var(--rd-btn-bg);
+  color: var(--rd-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color 0.15s ease;
+}
+.c-chip:hover {
+  background: var(--rd-btn-bg-hover);
 }
 
 @media (max-width: 640px), (max-height: 500px) and (max-width: 960px) {
   .c-reader {
-    padding-inline: 0;
+    --c-pad-top: 4px;
+    --c-pad-bottom: 8px;
+    --c-pad-x: 12px;
   }
-  .c-bar { width: calc(100vw - 24px); gap: 6px; padding-block: 2px; }
-  .c-bar-title { flex: 1; text-align: center; }
-  .c-bar-btn { min-width: 40px; justify-content: center; min-height: 40px; flex-shrink: 0; }
-  .c-set {
-    top: auto;
-    bottom: 0;
-    width: 100%;
-    max-height: 90dvh;
-    border-radius: 22px 22px 0 0;
-    padding: 0 16px max(16px, env(safe-area-inset-bottom));
-    gap: 10px;
-    background: #1b1d24;
+  .c-toc-item {
+    min-height: 46px;
+    font-size: 14px;
   }
-  .c-set-heading { position: sticky; top: 0; background: #1b1d24; z-index: 1; }
-  .c-set-row, .c-set-heading { flex: none; }
-  .c-set-row { gap: 6px; }
-  .c-set-row .c-label { min-width: 92px; }
-  .c-seg button { height: 40px; padding-inline: 8px; }
-
-  /* 触屏要够大：设计案 9.4「工具栏按钮足够大」「底部上一话/下一话区域适合触屏」 */
-  .c-nav {
-    height: 40px;
-    min-width: 84px;
+  .c-set-row input[type="range"] {
+    height: 38px;
+  }
+  .c-seg button {
+    min-width: 40px;
+    height: 38px;
+  }
+  .c-chip {
+    min-height: 40px;
   }
 }
 
@@ -2306,8 +2437,5 @@ onMounted(async () => {
   .c-info-desc { overflow-wrap: anywhere; }
   .c-eps { margin-top: 12px; }
   .c-ep { min-height: 46px; }
-}
-@media (max-height: 500px) and (max-width: 960px) {
-  .c-set { width: min(100%, 520px); max-height: 95dvh; }
 }
 </style>
