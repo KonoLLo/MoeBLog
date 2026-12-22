@@ -231,10 +231,20 @@ try {
   assert.equal(await js('return [...document.querySelectorAll(".toc-list button")].find(e=>e.textContent.includes("会员禁用"))?.disabled'),true)
   await click('.toc-list button','第1章')
   await wait('return !!document.querySelector(".dock .info")&&document.querySelector(".dock .info").textContent.includes("合成音频书")','audio queue selected')
-  // If an async browser policy paused autoplay, use the visibly offered Play button.
-  if(await js('return !!document.querySelector(".dock button[aria-label=播放]")'))await click('.dock button[aria-label=播放]')
-  await wait('return !!document.querySelector(".dock button[aria-label=暂停]")&&parseFloat(document.querySelector(".dock > i")?.style.width||"0")>0','actual dock audio playing/progress')
+  // Observe the actual audio instance. During URL resolution the spinner is
+  // deliberately actionable/cancellable, so do not click a stale Pause/Play label.
+  const playerObserver=await wd(session+'/execute/async','POST',{args:[],script:`
+    const done=arguments[arguments.length-1];import('/src/music/player.ts').then(p=>{window.__fixturePlayer=p;done(true)},e=>done({error:String(e)}))
+  `})
+  assert.equal(playerObserver,true)
+  await wait('const p=window.__fixturePlayer;return !p.resolving.value&&p.audio.value.readyState>=2&&p.audio.value.currentSrc.includes("ui.wav")','audio media resolved')
+  if(await js('return window.__fixturePlayer.audio.value.paused')){
+    await wait('return !!document.querySelector(".dock button[aria-label=播放]")&&!document.querySelector(".dock button[aria-label=播放] .animate-spin")','play ready')
+    await click('.dock button[aria-label=播放]')
+  }
+  await wait('const a=window.__fixturePlayer.audio.value;return !a.paused&&a.currentTime>0.1&&!!document.querySelector(".dock button[aria-label=暂停]")&&parseFloat(document.querySelector(".dock > i")?.style.width||"0")>0','actual dock audio playing/progress')
   await click('.dock button[aria-label=暂停]')
+  await wait('return window.__fixturePlayer.audio.value.paused','actual dock paused')
   assert.ok(uiMedia.includes('https://media.example.org/ui.png')&&uiMedia.includes('https://media.example.org/ui.wav'))
   for(const mode of ['text','image','audio'])for(const part of ['search','book','toc','chapter'])assert.ok(uiHits.some(h=>h[0]===mode&&h[1]===part),mode+' '+part)
   result.value.checks.push('Actual Vue discovery/search/detail/TOC/text/back','Actual Vue image reader decode and VIP disabled','Actual Vue audio selection, dock play/progress/pause and VIP disabled')
