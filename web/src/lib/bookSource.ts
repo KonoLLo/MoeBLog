@@ -1429,7 +1429,7 @@ const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:
 
 // 同一行的字段可以通过 @put/@get 传值，并行解析的其他行不能覆盖它。
 function rowContext(ctx: RuleCtx): RuleCtx {
-  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,loginInfo:{...ctx.rt.state.loginInfo},sourceValues:{...ctx.rt.state.sourceValues}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values},metadata:{...ctx.book?.metadata}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
+  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,loginInfo:{...ctx.rt.state.loginInfo},sourceValues:{...ctx.rt.state.sourceValues},ruleCache:{...ctx.rt.state.ruleCache}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values},metadata:{...ctx.book?.metadata}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
 }
 
 async function pickBooks(

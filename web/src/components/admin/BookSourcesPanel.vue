@@ -380,7 +380,7 @@ onMounted(() => {
           </table>
         </div>
         <p class="src-note">
-          支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。敏感字段不会回显，配置保存在服务端，由代理请求源站时注入。
+          支持 CSS、JSON 路径、正则替换以及部分 XPath 和 JS 规则；原生 App 专属接口仍有兼容限制。敏感字段不会回显，配置保存在服务端，由代理请求源站时注入。
         </p>
       </section>
     </template>
@@ -421,7 +421,7 @@ onMounted(() => {
             placeholder='{"bookSourceName":"…","bookSourceUrl":"…","ruleSearch":{…}}'
           ></textarea>
         </label>
-        <p class="src-modal-note">支持 CSS 选择器、JSON 路径、正则替换。不支持 XPath 和 JS 规则。</p>
+        <p class="src-modal-note">支持 CSS、JSON 路径、正则替换以及部分 XPath 和 JS 规则；原生 App 专属接口仍有兼容限制。</p>
       </div>
       <template #footer>
         <button type="button" class="btn" :disabled="submitting" @click="closeModal">取消</button>

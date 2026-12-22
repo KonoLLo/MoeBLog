@@ -59,11 +59,64 @@ function boundedBook(raw: unknown): SandboxBookState | undefined {
   if(typeof o.type!=='number'||!Number.isSafeInteger(o.type)||o.type < -1||o.type>255)return
   return {type:o.type,values:boundedValues(o.values),metadata:boundedMetadata(o.metadata)}
 }
+/** Volatile per-source cache; never backed by KV, IndexedDB or browser storage. */
+interface RuleCacheEntry { encoded: string; expiresAt: number }
+type RuleCache = Record<string, RuleCacheEntry>
+const RULE_CACHE_ENTRIES = 32
+const RULE_CACHE_VALUE_LIMIT = 8192
+const RULE_CACHE_TOTAL = 64 * 1024
+const RULE_CACHE_TTL = 10 * 60 * 1000
+function validCacheKey(key: string): boolean {
+  if(!/^(?:text|mem):/.test(key))return false
+  const name=key.slice(key.indexOf(':')+1)
+  return !!name && name.length<=128 && !/[\x00-\x1f\x7f]/.test(name) &&
+    !/^(?:__proto__|prototype|constructor)$/i.test(name) &&
+    !/password|cookie|token|auth|credential|secret|session|device|account|login|登录|密码|令牌|验证码|设备|账号|凭据/i.test(name)
+}
+function boundedCache(raw: unknown, now: number): RuleCache {
+  const out:RuleCache=Object.create(null)
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return out
+  let size=0,count=0
+  const encoder=new TextEncoder()
+  for(const [key,value] of Object.entries(raw).slice(0,RULE_CACHE_ENTRIES*4)){
+    if(count>=RULE_CACHE_ENTRIES)break
+    if(!validCacheKey(key)||!value||typeof value!=='object')continue
+    const {encoded,expiresAt}=value as Partial<RuleCacheEntry>
+    if(typeof encoded!=='string'||encoded.length>RULE_CACHE_VALUE_LIMIT||
+      typeof expiresAt!=='number'||!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt>now+RULE_CACHE_TTL)continue
+    try {
+      const parsed=JSON.parse(encoded)
+      if(key.startsWith('text:')&&typeof parsed!=='string')continue
+    } catch {continue}
+    const bytes=encoder.encode(encoded).length
+    const entrySize=bytes+encoder.encode(key).length
+    if(bytes>RULE_CACHE_VALUE_LIMIT||size+entrySize>RULE_CACHE_TOTAL)continue
+    out[key]={encoded,expiresAt};size+=entrySize;count++
+  }
+  return out
+}
+function sameEntry(a:RuleCacheEntry|undefined,b:RuleCacheEntry|undefined):boolean {
+  return a?.encoded===b?.encoded&&a?.expiresAt===b?.expiresAt
+}
+/** Merge only this evaluation's actual changes, avoiding stale snapshots
+ * erasing unrelated keys written by a concurrent evaluation. */
+function commitCache(current:RuleCache|undefined, before:RuleCache, after:RuleCache, now:number):RuleCache {
+  const live=boundedCache(current,now)
+  for(const key of Object.keys(before)){
+    if(!after[key]&&sameEntry(live[key],before[key]))delete live[key]
+  }
+  for(const [key,entry] of Object.entries(after)){
+    if(!sameEntry(entry,before[key]))live[key]=entry
+  }
+  return boundedCache(live,now)
+}
+
 export interface SandboxState {
   variable: string
   loginHeader: string
   loginInfo: Record<string, string>
   sourceValues?: Record<string,string>
+  ruleCache?: RuleCache
 }
 
 export interface EvalOptions {
@@ -94,6 +147,7 @@ interface SandboxMessage {
   variable?: unknown
   loginHeader?: unknown
   sourceValues?: unknown
+  ruleCache?: unknown
   book?: unknown
   chapter?: unknown
 }
@@ -104,6 +158,7 @@ interface RawResult {
   variable?: string
   loginHeader?: string
   sourceValues?: Record<string,string>
+  ruleCache?: unknown
   book?: SandboxBookState
   chapter?: SandboxChapterState
 }
@@ -221,6 +276,7 @@ function onWindowMessage(event: MessageEvent): void {
       variable: typeof data.variable === 'string' ? data.variable : undefined,
       loginHeader: typeof data.loginHeader === 'string' ? data.loginHeader : undefined,
       sourceValues: data.sourceValues === undefined ? undefined : boundedValues(data.sourceValues),
+      ruleCache:data.ruleCache,
       book: boundedBook(data.book),
       chapter: data.chapter && typeof data.chapter === 'object' ? {values:boundedValues((data.chapter as SandboxChapterState).values)} : undefined,
     })
@@ -342,6 +398,8 @@ export async function evalBookSourceJs(
   // never retry a distinct side-effecting request across replay rounds.
   const initial = { variable: state.variable, loginHeader: state.loginHeader,
     loginInfo: { ...state.loginInfo }, sourceValues: boundedValues(state.sourceValues) }
+  const cacheClock=Date.now()
+  const ruleCache=boundedCache(state.ruleCache,cacheClock)
   const book = boundedBook(options?.book)
   const chapter = boundedChapter(options?.chapter)
   let fetched = 0
@@ -355,7 +413,7 @@ export async function evalBookSourceJs(
         baseUrl: String(baseUrl ?? ''),
         lib,
         ...initial,
-        book, chapter,
+        book, chapter, ruleCache, cacheClock,
         ...(options?.jsonValue !== undefined ? {jsonValue:options.jsonValue} : {}),
         net: netCache,
         sourceKey: String(options?.sourceKey ?? ''),
@@ -371,6 +429,10 @@ export async function evalBookSourceJs(
       if (outcome.variable !== undefined) state.variable = outcome.variable.slice(0,8192)
       if (outcome.loginHeader !== undefined) state.loginHeader = outcome.loginHeader.slice(0,8192)
       if(outcome.sourceValues!==undefined)state.sourceValues=outcome.sourceValues
+      if(outcome.ruleCache!==undefined){
+        const next=boundedCache(outcome.ruleCache,cacheClock)
+        state.ruleCache=commitCache(state.ruleCache,ruleCache,next,Date.now())
+      }
       if(options?.book&&outcome.book){options.book.type=outcome.book.type;options.book.values=outcome.book.values}
       if(options?.chapter&&outcome.chapter)options.chapter.values=outcome.chapter.values
       return outcome.value

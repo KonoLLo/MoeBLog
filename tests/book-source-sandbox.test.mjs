@@ -175,6 +175,7 @@ function createHarness({ workerWorks = true } = {}) {
     self: iframeWindow,
     parent: hostParent,
     console,
+    TextEncoder, TextDecoder, atob, btoa,
     setTimeout,
     clearTimeout,
     queueMicrotask,
@@ -578,8 +579,8 @@ test('内部参数地址从搜索到详情、目录、选中音频全链路（�
   const source={sourceId:42,bookSourceUrl:'fixture-source-id',bookSourceName:'合成媒体源',bookSourceType:0,
     searchUrl:js(pack('{key:key,page:page}','search')),
     ruleSearch:{bookList:get('encodeURIComponent(p.key)','search?q=')+'$.data',name:'$.title',author:'$.author',bookUrl:js(pack('{id:result.book_id}','detail'))},
-    ruleBookInfo:{init:get('p.id','detail/','book.type=32; book.putVariable("id",p.id); source.put("count",String(Number(source.get("count")||"0")+1));')+'$.data',name:'$.title',tocUrl:js('if(source.bookSourceName!=="合成媒体源"||book.name!=="合成听书")throw Error("metadata");'+pack('{id:result.book_id}','toc'))},
-    ruleToc:{chapterList:get('p.id','toc/','if(book.getVariable("id")!==p.id||source.get("count")!=="1")throw Error("state"); book.type=32;')+'$.data',
+    ruleBookInfo:{init:get('p.id','detail/','book.type=32; book.putVariable("id",p.id); cache.put("fixture_book",p.id,120); source.put("count",String(Number(source.get("count")||"0")+1));')+'$.data',name:'$.title',tocUrl:js('if(source.bookSourceName!=="合成媒体源"||book.name!=="合成听书")throw Error("metadata");'+pack('{id:result.book_id}','toc'))},
+    ruleToc:{chapterList:get('p.id','toc/','if(book.getVariable("id")!==p.id||cache.get("fixture_book")!==p.id||source.get("count")!=="1")throw Error("state"); book.type=32;')+'$.data',
       chapterName:'$.title',chapterUrl:js(pack('{id:result.id}','chapter')),isVip:'$.vip'},
     ruleContent:{content:get('p.id','chapter/','if(book.name!=="合成听书"||chapter.title!=="第一集"||chapter.index!==0)throw Error("metadata");')+'$.content'}}
   const found=await book.search(source,'公开',1)
@@ -616,4 +617,67 @@ test('宿主公开元数据限制长度，章节索引不跨评估传播，也�
   assert.deepEqual(JSON.parse(output),['合成源','测试作品','作者',4096,'第一章',0])
   assert.equal(book.metadata.name,'测试作品');assert.equal(chapter.index,0)
   assert.equal(await host.evalBookSourceJs('String(chapter.index)','','https://example.org',{state,book}),'-1')
+})
+
+test('Legado 有界缓存支持当前源文本及 JSON 内存值，隔离命名空间和源状态',async()=>{
+  const {host}=realHost(createHarness())
+  const state={variable:'',loginHeader:'',loginInfo:{},sourceValues:{}}
+  const other={variable:'',loginHeader:'',loginInfo:{},sourceValues:{}}
+  const run=(code,opts={state})=>host.evalBookSourceJs(code,'','https://example.org',opts)
+  const output=await run('cache.put("分类","小说",120); cache.putMemory("分类",{name:"听书",page:1}); var obj=cache.getFromMemory("分类");obj.name="改写";JSON.stringify([cache.get("分类"),cache.getFromMemory("分类"),cache.get("missing")])')
+  assert.deepEqual(JSON.parse(output),['小说',{name:'听书',page:1},null])
+  assert.equal(await run('cache.get("分类")'),'小说')
+  assert.equal(await run('String(cache.get("分类"))',{state:other}),'null')
+  assert.equal(await run('cache.delete("分类");String(cache.get("分类"))'),'null')
+  assert.deepEqual(JSON.parse(await run('JSON.stringify(cache.getFromMemory("分类"))')),{name:'听书',page:1})
+  assert.equal(await run('cache.deleteMemory("分类");String(cache.getFromMemory("分类"))'),'null')
+  assert.equal(await run('java.hexDecodeToString(java.hexEncodeToString("中文🎧"))'),'中文🎧')
+})
+
+test('Legado 缓存过期、敏感键、恶意原型键和容量限制，不会创建浏览器持久缓存',async()=>{
+  const h=createHarness()
+  const {host}=realHost(h)
+  const state={variable:'',loginHeader:'',loginInfo:{},ruleCache:{
+    'text:expired':{encoded:'"outdated"',expiresAt:Date.now()-100},
+    'text:token':{encoded:'"fixture"',expiresAt:Date.now()+10000}
+  }}
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{state})
+  const result=await run('cache.put("token","x");cache.put("账号","secret");cache.put("__proto__","x");cache.put("tooBig","x".repeat(9000));cache.put("unicodeBig","中".repeat(3000));for(var i=0;i<50;i++)cache.put("key"+i,"v");JSON.stringify([cache.get("expired"),cache.get("token"),cache.get("账号"),cache.get("__proto__"),cache.get("tooBig"),cache.get("unicodeBig"),cache.get("key31"),cache.get("key32")])')
+  assert.deepEqual(JSON.parse(result),[null,null,null,null,null,null,'v',null])
+  assert.equal(Object.keys(state.ruleCache).length,32)
+  assert.ok(state.ruleCache['text:key31'].expiresAt<=Date.now()+600000)
+  assert.equal(h.hits.length,0)
+})
+
+test('网络重放时缓存只提交一次，失败或并发孤立状态不会覆盖其他成功键',async()=>{
+  const {host}=realHost(createHarness())
+  const state={variable:'',loginHeader:'',loginInfo:{}}
+  const run=(code,net)=>host.evalBookSourceJs(code,'','https://example.org',{state,net})
+  let calls=0
+  const net=async()=>{calls++;return{status:200,body:'yes'}}
+  assert.equal(await run('cache.put("count",String(Number(cache.get("count")||0)+1));java.ajax("https://example.org/a");cache.get("count")',net),'1')
+  assert.equal(calls,1)
+  assert.equal(await run('cache.get("count")'),'1')
+  await assert.rejects(run('cache.put("count","bad");var response=java.post("https://example.org/a","x");if(response)java.post("https://example.org/b","y");"done"',net),/多个不同的 POST/)
+  assert.equal(await run('cache.get("count")'),'1')
+  let started,release
+  const waiting=new Promise(r=>started=r)
+  const unblock=new Promise(r=>release=r)
+  const p=run('cache.put("left","one");java.ajax("https://example.org/delayed");cache.get("left")',async()=>{started();await unblock;return{status:200,body:'yes'}})
+  await waiting
+  assert.equal(await run('cache.put("right","two");cache.get("right")'),'two')
+  release()
+  assert.equal(await p,'one')
+  assert.deepEqual(JSON.parse(await run('JSON.stringify([cache.get("left"),cache.get("right")])')),['one','two'])
+})
+
+test('缓存总量上限与 iframe 回退模式兼容',async()=>{
+  const {host}=realHost(createHarness({workerWorks:false}))
+  const state={variable:'',loginHeader:'',loginInfo:{}}
+  const run=code=>host.evalBookSourceJs(code,'','https://example.org',{state})
+  assert.equal(await run('for(var i=0;i<10;i++)cache.put("big"+i,"x".repeat(8190));String(cache.get("big7"))'),'null')
+  const entries=Object.entries(state.ruleCache)
+  assert.equal(entries.length,7)
+  assert.ok(entries.reduce((sum,[key,entry])=>sum+key.length+entry.encoded.length,0)<=65536)
+  assert.equal(await run('String(cache.get("big0").length)'),'8190')
 })
