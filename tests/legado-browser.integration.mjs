@@ -1,0 +1,366 @@
+// Opt-in, existing GitHub-hosted Ubuntu runner only; no browser downloads.
+import assert from 'node:assert/strict'
+import { spawn, execFileSync } from 'node:child_process'
+import { createServer } from 'vite'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createServer as createHttpServer } from 'node:http'
+import { connect as connectTcp } from 'node:net'
+
+// Original deterministic fixtures, no external content or credentials.
+const text = ('A public-domain synthetic passage for browser acceptance. ').repeat(15)
+const documents = {
+  '/search': '<div class="book"><a href="/book">Fixture reader</a><span>Test author</span></div>',
+  '/book': '<main><h1>Fixture reader</h1><a class="toc" href="/toc">Contents</a></main>',
+  '/toc': '<ul><li><a href="/chapter">Chapter one</a></li></ul>',
+  '/chapter': '<article><p>'+text+'</p></article>',
+}
+const wav = Buffer.alloc(44+16000*2*5)
+wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8)
+wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22)
+wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34)
+wav.write('data',36);wav.writeUInt32LE(wav.length-44,40)
+for(let i=0;i<16000*5;i++)wav.writeInt16LE(Math.round(1000*Math.sin(2*Math.PI*440*i/16000)),44+i*2)
+const received=[]
+const uiHits=[]
+const uiModes=[['text',0,'合成文字书'],['image',2,'合成图片书'],['audio',1,'合成音频书']]
+const sources=uiModes.map(([mode,type,title],i)=>({id:i+1,name:title+'源',source_url:'https://catalog.example.org/ui-'+mode,is_special:0,rule_json:JSON.stringify({
+  bookSourceName:title+'源',bookSourceUrl:'https://catalog.example.org/ui-'+mode,bookSourceType:type,searchUrl:'https://catalog.example.org/ui-'+mode+'/search?q={{key}}&page={{page}}',
+  ruleSearch:{bookList:'$.items[*]',name:'$.name',author:'$.author',bookUrl:'$.url'},ruleBookInfo:{name:'$.name',author:'$.author',intro:'$.intro',tocUrl:'$.toc'},
+  ruleToc:{chapterList:'$.chapters[*]',chapterName:'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:'$.content'}
+})}))
+const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
+function uiDocument(url){
+  const m=/^\/ui-(text|audio|image)\/(search|book|toc|chapter|protected)$/.exec(url.pathname)
+  assert.ok(m,'unknown UI fixture address');const [,mode,part]=m,title=uiModes.find(x=>x[0]===mode)[2],prefix='/ui-'+mode+'/'
+  uiHits.push([mode,part]);assert.notEqual(part,'protected','VIP chapter must not be resolved')
+  if(part==='search')return {items:url.searchParams.get('page')==='1'?[{name:title,author:'合成作者',url:prefix+'book'}]:[]}
+  if(part==='book')return {name:title,author:'合成作者',intro:'用于浏览器验收的原创内容',toc:prefix+'toc'}
+  if(part==='toc')return {chapters:[{name:'第1章 '+title,url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}])]}
+  return {content:mode==='text'?('这是合成章节正文，用于实际阅读器验收。'.repeat(30)):mode==='image'?JSON.stringify(['https://media.example.org/ui.png']):'https://media.example.org/ui.wav'}
+}
+const uiMedia=[]
+const fail=[]
+const fixture = {
+  name:'isolated-reader-fixtures',
+  configureServer(server) {
+    server.middlewares.use((req,res,next)=>{
+      const u=new URL(req.url,'http://127.0.0.1')
+      const send=(body,type,status=200)=>{res.writeHead(status,{'content-type':type,'cache-control':'no-store'});res.end(body)}
+      if(u.pathname==='/__browser_acceptance')return send('<!doctype html><meta charset="utf-8"><title>Reader acceptance</title><body></body>','text/html')
+      const apiFixture={'/api/site-config':uiConfig,'/api/auth/me':{admin:false},'/api/read/sources':{sources},'/api/read/source-levels':{sources:sources.map(({id,is_special})=>({id,is_special}))},'/api/cover-list':{covers:[]}}
+      if(Object.hasOwn(apiFixture,u.pathname))return send(JSON.stringify(apiFixture[u.pathname]),'application/json')
+      if(u.pathname==='/api/read/sign'&&req.method==='POST'){
+        let body='';req.on('data',x=>body+=x);req.on('end',()=>{
+          try{
+            const b=JSON.parse(body);assert.equal(new URL(b.base).origin,'https://catalog.example.org')
+            assert.match(b.sourceKey,/^https:\/\/catalog\.example\.org(?:\/ui-(text|audio|image))?$/);send('{"key":"fixture","ttl":600}','application/json')
+          }catch{fail.push('invalid sign request');send('denied','text/plain',403)}
+        });return
+      }
+      if(u.pathname==='/proxy/fetch'){
+        try{
+          const url=new URL(u.searchParams.get('u'));assert.equal(url.origin,'https://catalog.example.org')
+          assert.equal(u.searchParams.get('k'),'fixture');assert.equal(req.method,'GET')
+          if(url.pathname.startsWith('/ui-'))return send(JSON.stringify(uiDocument(url)),'application/json; charset=utf-8')
+          assert.ok(Object.hasOwn(documents,url.pathname));received.push(url.pathname)
+          return send(documents[url.pathname],'text/html; charset=utf-8')
+        }catch{fail.push('invalid proxy request');return send('denied','text/plain',403)}
+      }
+      if(u.pathname==='/__sample.wav')return send(wav,'audio/wav')
+      if(u.pathname.startsWith('/api/')||u.pathname.startsWith('/proxy/')){fail.push('unexpected API');return send('denied','text/plain',403)}
+      // Vite modules and the actual static book-source sandbox.
+      next()
+    })
+  },
+}
+const version = execFileSync('google-chrome',['--version'],{encoding:'utf8'}).trim()
+const driverVersion=execFileSync('chromedriver',['--version'],{encoding:'utf8'}).trim()
+console.log(version,driverVersion)
+const vite=await createServer({plugins:[fixture],server:{host:'127.0.0.1',port:4176,strictPort:true,hmr:false}})
+let driver,session,cdpSocket
+const wd=async(path,method='GET',body)=>{
+  const response=await fetch('http://127.0.0.1:9515'+path,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(90000)})
+  const result=await response.json()
+  if(!response.ok||result.value?.error)throw Error('ChromeDriver '+path+': '+JSON.stringify(result.value))
+  return result.value
+}
+try {
+  await vite.listen()
+  driver=spawn('chromedriver',['--port=9515'],{stdio:'inherit'})
+  let ready=false
+  for(let i=0;i<80;i++){
+    try{if((await wd('/status')).ready){ready=true;break}}catch{}
+    await delay(100)
+  }
+  assert.ok(ready,'preinstalled ChromeDriver did not start')
+  const created=await wd('/session','POST',{capabilities:{alwaysMatch:{
+    browserName:'chrome','goog:chromeOptions':{args:['--headless=new','--disable-dev-shm-usage','--disable-background-networking','--disable-sync','--no-first-run','--no-default-browser-check','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']}
+  }}})
+  session='/session/'+created.sessionId
+  const debuggerAddress=created.capabilities['goog:chromeOptions'].debuggerAddress
+  assert.match(debuggerAddress,/^localhost:\d+$|^127\.0\.0\.1:\d+$/)
+  const pages=await fetch('http://'+debuggerAddress+'/json/list').then(r=>r.json())
+  const target=pages.find(p=>p.type==='page');assert.ok(target)
+  cdpSocket=new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((ok,bad)=>{cdpSocket.addEventListener('open',ok,{once:true});cdpSocket.addEventListener('error',bad,{once:true})})
+  let cdpSeq=0;const pending=new Map()
+  const cdp=(method,params={})=>new Promise((resolve,reject)=>{const id=++cdpSeq;pending.set(id,{resolve,reject});cdpSocket.send(JSON.stringify({id,method,params}))})
+  // A tiny original 1x1 PNG. Serve media to Chrome's real network stack (CDP interception),
+  // not a replacement of HTMLMediaElement/image/fetch. No requests leave this runner.
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNYxcAAAAICAKtef57WAAAAAElFTkSuQmCC','base64')
+  cdpSocket.addEventListener('message',async event=>{
+    const msg=JSON.parse(event.data)
+    if(msg.id){const p=pending.get(msg.id);pending.delete(msg.id);if(p)(msg.error?p.reject(msg.error):p.resolve(msg.result));return}
+    if(msg.method!=='Fetch.requestPaused')return
+    const {request,requestId}=msg.params
+    try{
+      const isImage=request.url==='https://media.example.org/ui.png',isAudio=request.url==='https://media.example.org/ui.wav'
+      if((!isImage&&!isAudio)||request.method!=='GET')throw Error('unexpected intercepted resource')
+      assert.ok(!Object.keys(request.headers).some(k=>/^(cookie|authorization)$/i.test(k)))
+      if(isImage)assert.ok(!Object.keys(request.headers).some(k=>/^referer$/i.test(k)))
+      uiMedia.push(request.url)
+      const bytes=isImage?png:wav
+      await cdp('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:isImage?'image/png':'audio/wav'},{name:'Content-Length',value:String(bytes.length)},{name:'Access-Control-Allow-Origin',value:'*'},{name:'Cache-Control',value:'no-store'}],body:bytes.toString('base64')})
+    }catch(error){fail.push(String(error));await cdp('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'}).catch(()=>{})}
+  })
+  await cdp('Fetch.enable',{patterns:[{urlPattern:'https://media.example.org/*',requestStage:'Request'}]})
+  // Unreachable local proxy + DNS denial prevent accidental external requests.
+  await wd(session+'/timeouts','POST',{script:60000,pageLoad:30000})
+  await wd(session+'/url','POST',{url:'http://127.0.0.1:4176/__browser_acceptance'})
+  const result=await wd(session+'/execute/async','POST',{args:[],script:`
+    const done=arguments[arguments.length-1];
+    (async()=>{
+      const ck=(value,label)=>{if(!value)throw Error(label)}
+      const book=await import('/src/lib/bookSource.ts');
+      const {evalBookSourceJs}=await import('/src/lib/bookSourceSandbox.ts');
+      const {fetchPublicBookImage}=await import('/src/lib/publicBookImage.ts');
+      const html='<div><a href="/a"><b>Native bridge</b></a></div>';
+      const js=await evalBookSourceJs('JSON.stringify([java.getString("a b@text"),java.getString("@xpath://a/@href",null,true)])',html,'https://catalog.example.org/');
+      ck(JSON.stringify(JSON.parse(js))===JSON.stringify(['Native bridge','https://catalog.example.org/a']),'native CSS/XPath/JS bridge');
+      const source={bookSourceUrl:'https://catalog.example.org',bookSourceType:0,
+       searchUrl:'https://catalog.example.org/search?q={{key}}',
+       ruleSearch:{bookList:'.book',name:'<js>java.getString("a@text")</js>',author:'span@text',bookUrl:'a@href'},
+       ruleBookInfo:{name:'h1@text',tocUrl:'.toc@href'},
+       ruleToc:{chapterList:'li',chapterName:'a@text',chapterUrl:'a@href'},
+       ruleContent:{content:'article@html'}};
+      const books=await book.search(source,'fixture');ck(books.length===1&&books[0].name==='Fixture reader','search result');
+      const info=await book.bookInfo(source,books[0].url);ck(info.name==='Fixture reader','book detail');
+      const chapters=await book.toc(source,books[0].url,info.tocUrl);ck(chapters.length===1&&chapters[0].name==='Chapter one','TOC');
+      const body=await book.chapterContent(source,chapters[0]);ck(body.includes('synthetic passage'),'text chapter body');
+      const audio=await book.chapterMediaResource({bookSourceUrl:'https://catalog.example.org',bookSourceType:1},{name:'Sample',url:'https://media.example.org/sample.wav',mediaKind:'audio'});
+      ck(audio.url==='https://media.example.org/sample.wav','public audio resolver');
+      // Substitute only our own locally generated WAV; verify the browser actually plays.
+      const el=new Audio('/__sample.wav');el.id='fixture-audio';el.muted=true;document.body.append(el);
+      const button=document.createElement('button');button.id='fixture-play';button.textContent='Play fixture';document.body.append(button);
+      button.addEventListener('click',()=>{el.play().then(()=>button.dataset.play='ok',error=>button.dataset.play=String(error))},{once:true});
+      const image=await book.chapterImageResources({bookSourceUrl:'https://catalog.example.org',bookSourceType:2},{name:'Sample image',url:'https://media.example.org/sample.png',mediaKind:'image'});
+      ck(image.urls.length===1&&image.urls[0]==='https://media.example.org/sample.png','public image resolver');
+      const canvas=document.createElement('canvas');canvas.width=2;canvas.height=3;canvas.getContext('2d').fillRect(0,0,2,3);
+      const png=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      let fetched=false;
+      const verified=await fetchPublicBookImage(image.urls[0],undefined,async(url,init)=>{
+        ck(url===image.urls[0]&&init.credentials==='omit'&&init.redirect==='error'&&init.referrerPolicy==='no-referrer','anonymous image request');
+        fetched=true;return new Response(png,{headers:{'content-type':'image/png'}});
+      });
+      const img=new Image();const blob=URL.createObjectURL(verified);
+      try{img.src=blob;document.body.append(img);await img.decode();ck(fetched&&img.naturalWidth===2&&img.naturalHeight===3,'actual PNG browser decode');}
+      finally{URL.revokeObjectURL(blob)}
+      return {checks:['CSS, XPath and sandbox JS','search/detail/TOC/text','public audio resolver','image resolver/byte guard plus PNG browser decode']};
+    })().then(value=>done({value}),error=>done({error:String(error.stack||error)}));
+  `})
+  assert.ok(!result.error,result.error)
+  const element=await wd(session+'/element','POST',{using:'css selector',value:'#fixture-play'})
+  await wd(session+'/element/'+element['element-6066-11e4-a52e-4f735466cecf']+'/click','POST',{})
+  const playback=await wd(session+'/execute/async','POST',{args:[],script:`
+    const done=arguments[arguments.length-1],el=document.getElementById('fixture-audio'),button=document.getElementById('fixture-play');
+    const end=Date.now()+5000;
+    (function check(){
+      if(button.dataset.play&&button.dataset.play!=='ok')return done({error:button.dataset.play});
+      if(el.currentTime>0&&el.readyState>=2&&el.duration>0){const t=el.currentTime;el.pause();return done({time:t,duration:el.duration})}
+      if(Date.now()>end)return done({error:'WAV did not decode/play after user click'});
+      setTimeout(check,50)
+    })();
+  `})
+  assert.ok(playback.time>0,JSON.stringify(playback))
+  result.value.checks.push('WAV browser playback after real WebDriver click')
+  result.value.playback=playback
+  // Actual Vue app (desktop viewport) with no production config; all clicks are
+  // WebDriver user gestures and use the real discovery/TOC/reader/player UI.
+  await cdp('Page.addScriptToEvaluateOnNewDocument',{source:"if(location.origin==='http://127.0.0.1:4176'&&!localStorage.getItem('moehub_prefs'))localStorage.setItem('moehub_prefs',JSON.stringify({wallpaper:'solid',petals:false,decor:false,carousel:false,wave:false,glass:false,dark:false}))"})
+  await wd(session+'/window/rect','POST',{width:1440,height:900})
+  const js=(script,args=[])=>wd(session+'/execute/sync','POST',{script,args})
+  const wait=async(script,label,args=[])=>{
+    for(let i=0;i<120;i++){if(await js(script,args))return;await delay(100)}
+    throw Error('UI timeout: '+label+'; page='+String(await js('return document.body.innerText.slice(0,1200)')))
+  }
+  const selector=async(sel,match='')=>{
+    const el=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height&&(!arguments[1]||e.textContent.includes(arguments[1])))||null',[sel,match])
+    assert.ok(el,'missing visible UI element '+sel+' '+match);return el['element-6066-11e4-a52e-4f735466cecf']
+  }
+  const click=async(sel,match='')=>{
+    const id=await selector(sel,match)
+    const element={'element-6066-11e4-a52e-4f735466cecf':id}
+    await js('arguments[0].scrollIntoView({block:"center",behavior:"instant"})',[element])
+    await wait('const e=arguments[0],r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!h&&(e===h||e.contains(h))','clickable '+sel+' '+match,[element])
+    console.log('UI click',sel,match)
+    await wd(session+'/element/'+id+'/click','POST',{})
+  }
+  const openBook=async(title)=>{
+    await wd(session+'/url','POST',{url:'http://127.0.0.1:4176/read/'})
+    await wait('return !!document.querySelector(".discovery .sel-btn")','discovery loaded')
+    await click('.discovery .sel-btn')
+    await wait('return !!document.querySelector("[role=option]")','source menu')
+    await click('[role=option]',title+'源')
+    const field=await selector('.searchbar input')
+    await wd(session+'/element/'+field+'/value','POST',{text:title})
+    await click('.searchbar button[type=submit]')
+    await wait('return [...document.querySelectorAll(".book-results .mcard")].some(e=>e.textContent.includes(arguments[0]))','search '+title,[title])
+    await click('.book-results .mcard',title)
+    await wait('return document.querySelector(".book-detail h1")?.textContent.includes(arguments[0])&&!!document.querySelector(".toc-list button")','TOC '+title,[title])
+  }
+  await openBook('合成文字书')
+  await click('.toc-list button','第1章')
+  await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是合成章节正文")','actual text render')
+  await click('.rd-back');await wait('return !!document.querySelector(".toc-list button")','back to directory')
+  await openBook('合成图片书')
+  assert.equal(await js('return [...document.querySelectorAll(".toc-list button")].find(e=>e.textContent.includes("会员禁用"))?.disabled'),true)
+  await click('.toc-list button','第1章')
+  await wait('return [...document.querySelectorAll(".b-reader img")].some(i=>i.complete&&i.naturalWidth===1&&i.naturalHeight===1&&i.src.startsWith("blob:"))','actual image reader decode')
+  await click('.rd-back');await wait('return !!document.querySelector(".toc-list button")','image reader back')
+  await openBook('合成音频书')
+  assert.equal(await js('return [...document.querySelectorAll(".toc-list button")].find(e=>e.textContent.includes("会员禁用"))?.disabled'),true)
+  await click('.toc-list button','第1章')
+  await wait('return !!document.querySelector(".dock .info")&&document.querySelector(".dock .info").textContent.includes("合成音频书")','audio queue selected')
+  // Observe the actual audio instance. During URL resolution the spinner is
+  // deliberately actionable/cancellable, so do not click a stale Pause/Play label.
+  const playerObserver=await wd(session+'/execute/async','POST',{args:[],script:`
+    const done=arguments[arguments.length-1];import('/src/music/player.ts').then(p=>{window.__fixturePlayer=p;done(true)},e=>done({error:String(e)}))
+  `})
+  assert.equal(playerObserver,true)
+  await wait('const p=window.__fixturePlayer;return !p.resolving.value&&p.audio.value.readyState>=2&&p.audio.value.currentSrc.includes("ui.wav")','audio media resolved')
+  if(await js('return window.__fixturePlayer.audio.value.paused')){
+    await wait('return !!document.querySelector(".dock button[aria-label=播放]")&&!document.querySelector(".dock button[aria-label=播放] .animate-spin")','play ready')
+    await click('.dock button[aria-label=播放]')
+  }
+  await wait('const a=window.__fixturePlayer.audio.value;return !a.paused&&a.currentTime>0.1&&!!document.querySelector(".dock button[aria-label=暂停]")&&parseFloat(document.querySelector(".dock > i")?.style.width||"0")>0','actual dock audio playing/progress')
+  await click('.dock button[aria-label=暂停]')
+  await wait('return window.__fixturePlayer.audio.value.paused','actual dock paused')
+  assert.ok(uiMedia.includes('https://media.example.org/ui.png')&&uiMedia.includes('https://media.example.org/ui.wav'))
+  for(const mode of ['text','image','audio'])for(const part of ['search','book','toc','chapter'])assert.ok(uiHits.some(h=>h[0]===mode&&h[1]===part),mode+' '+part)
+  result.value.checks.push('Actual Vue discovery/search/detail/TOC/text/back','Actual Vue image reader decode and VIP disabled','Actual Vue audio selection, dock play/progress/pause and VIP disabled')
+  result.value.uiMedia=uiMedia
+  assert.deepEqual(received,['/search','/book','/toc','/chapter'])
+  assert.deepEqual(fail,[])
+  console.log(JSON.stringify(result.value))
+  // Explicitly opt-in, only attempt 1. Normal CI never opens this proxy or
+  // requests external media, including workflow reruns.
+  if(process.env.LEGADO_WIKIMEDIA_ONCE==='1'&&process.env.GITHUB_RUN_ATTEMPT==='1'){
+    await wd(session,'DELETE');session=undefined;cdpSocket.close();cdpSocket=undefined
+    await wikipediaOnce()
+  }
+
+  async function wikipediaOnce(){
+    const imageUrl='https://upload.wikimedia.org/wikipedia/commons/c/ce/Example_image.png'
+    const audioUrl='https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg'
+    const origin='http://127.0.0.1:4176'
+    const seen=new Set(), connections=new Set()
+    let allowed=imageUrl, tunnels=0, channel, secondSession
+    // Ordinary HTTPS CONNECT tunnel; no interception, TLS override, credentials,
+    // redirect following, header changes, or other destination. CDP below gates
+    // the exact path before each allowed GET; all other destinations are denied.
+    const proxy=createHttpServer((_req,res)=>res.writeHead(403).end())
+    proxy.on('connect',(req,socket,head)=>{
+      if(req.url!=='upload.wikimedia.org:443'||tunnels>=seen.size){socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');return}
+      tunnels++
+      const upstream=connectTcp({host:'upload.wikimedia.org',port:443})
+      connections.add(socket);connections.add(upstream)
+      const cleanup=()=>{socket.destroy();upstream.destroy();connections.delete(socket);connections.delete(upstream)}
+      socket.on('error',cleanup);upstream.on('error',cleanup);socket.on('close',cleanup);upstream.on('close',cleanup)
+      upstream.setTimeout(15000,cleanup)
+      upstream.once('connect',()=>{socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);socket.pipe(upstream).pipe(socket)})
+    })
+    await new Promise(ok=>proxy.listen(0,'127.0.0.1',ok))
+    try {
+      const opts={args:['--headless=new','--disable-dev-shm-usage','--disable-background-networking','--disable-sync','--disable-quic','--no-first-run','--no-default-browser-check','--proxy-server=http://127.0.0.1:'+proxy.address().port,'--proxy-bypass-list=127.0.0.1','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']}
+      const browser=await wd('/session','POST',{capabilities:{alwaysMatch:{browserName:'chrome','goog:chromeOptions':opts}}})
+      secondSession='/session/'+browser.sessionId
+      const debuggerAddress=browser.capabilities['goog:chromeOptions'].debuggerAddress
+      assert.match(debuggerAddress,/^localhost:\d+$|^127\.0\.0\.1:\d+$/)
+      const pages=await fetch('http://'+debuggerAddress+'/json/list').then(r=>r.json())
+      channel=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl)
+      await new Promise((ok,bad)=>{channel.addEventListener('open',ok,{once:true});channel.addEventListener('error',bad,{once:true})})
+      let seq=0;const pending=new Map()
+      const cmd=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});channel.send(JSON.stringify({id,method,params}))})
+      channel.addEventListener('message',async event=>{
+        const msg=JSON.parse(event.data)
+        if(msg.id){const p=pending.get(msg.id);pending.delete(msg.id);if(p)(msg.error?p.reject(msg.error):p.resolve(msg.result));return}
+        if(msg.method!=='Fetch.requestPaused')return
+        const {request,requestId}=msg.params
+        const deny=()=>cmd('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'}).catch(()=>{})
+        try{
+          const target=new URL(request.url)
+          if(target.origin===origin||target.protocol==='blob:'||target.protocol==='data:'){await cmd('Fetch.continueRequest',{requestId});return}
+          if(request.method!=='GET'||request.url!==allowed||seen.has(request.url)||Object.keys(request.headers).some(k=>/^(cookie|authorization|referer)$/i.test(k))){await deny();return}
+          seen.add(request.url)
+          await cmd('Fetch.continueRequest',{requestId})
+        }catch{await deny()}
+      })
+      await cmd('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]})
+      await wd(secondSession+'/timeouts','POST',{script:25000,pageLoad:15000})
+      await wd(secondSession+'/url','POST',{url:origin+'/__browser_acceptance'})
+      const image=await wd(secondSession+'/execute/async','POST',{args:[imageUrl],script:`
+        const url=arguments[0],done=arguments[arguments.length-1];
+        (async()=>{
+          const {fetchPublicBookImage}=await import('/src/lib/publicBookImage.ts');
+          const blob=await fetchPublicBookImage(url,AbortSignal.timeout(12000));
+          const img=new Image();const src=URL.createObjectURL(blob);
+          try{img.src=src;document.body.append(img);await img.decode();if(img.naturalWidth!==600||img.naturalHeight!==400)throw Error('unexpected image dimensions');return {bytes:blob.size,type:blob.type,width:img.naturalWidth,height:img.naturalHeight}}
+          finally{URL.revokeObjectURL(src)}
+        })().then(value=>done({value}),error=>done({error:String(error)}))
+      `})
+      assert.ok(image.value&&!image.error,JSON.stringify(image))
+      assert.equal(seen.size,1)
+      console.log('Wikimedia public domain PNG browser CORS and decode',JSON.stringify(image.value))
+      allowed=audioUrl
+      const audio=await wd(secondSession+'/execute/async','POST',{args:[audioUrl],script:`
+        const url=arguments[0],done=arguments[arguments.length-1];
+        (async()=>{
+          const {publicAudioUrl}=await import('/src/lib/legadoAddress.ts');
+          if(publicAudioUrl(url)!==url)throw Error('audio URL rejected');
+          const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',mode:'cors',redirect:'error',signal:AbortSignal.timeout(12000)});
+          if(!res.ok||res.redirected)throw Error('audio HTTP '+res.status);
+          const blob=await res.blob();if(blob.size>200000||blob.type.split(';')[0]!=='audio/ogg')throw Error('unexpected audio size/type');
+          const header=new Uint8Array(await blob.slice(0,4).arrayBuffer());if(String.fromCharCode(...header)!=='OggS')throw Error('not Ogg');
+          const audio=new Audio(URL.createObjectURL(blob));audio.id='commons-audio';audio.muted=true;document.body.append(audio);
+          const btn=document.createElement('button');btn.id='commons-play';btn.textContent='Play JesseW example (CC BY-SA 3.0)';document.body.append(btn);
+          btn.onclick=()=>audio.play().then(()=>btn.dataset.play='ok',error=>btn.dataset.play=String(error));
+          return {status:res.status,bytes:blob.size,type:blob.type}
+        })().then(value=>done({value}),error=>done({error:String(error)}))
+      `})
+      assert.ok(audio.value&&!audio.error,JSON.stringify(audio))
+      assert.equal(seen.size,2)
+      const button=await wd(secondSession+'/element','POST',{using:'css selector',value:'#commons-play'})
+      await wd(secondSession+'/element/'+button['element-6066-11e4-a52e-4f735466cecf']+'/click','POST',{})
+      const state=await wd(secondSession+'/execute/async','POST',{args:[],script:`
+        const done=arguments[arguments.length-1],audio=document.getElementById('commons-audio'),btn=document.getElementById('commons-play'),end=Date.now()+5000;
+        (function check(){if(btn.dataset.play&&btn.dataset.play!=='ok')return done({error:btn.dataset.play});if(audio.currentTime>0.1&&audio.duration>0){const out={time:audio.currentTime,duration:audio.duration};audio.pause();URL.revokeObjectURL(audio.src);return done(out)}if(Date.now()>end)return done({error:'audio playback timeout'});setTimeout(check,50)})()
+      `})
+      assert.ok(state.time>0.1,JSON.stringify(state))
+      console.log('Wikimedia CC BY-SA 3.0 Ogg browser CORS, decode and user click',JSON.stringify({...audio.value,...state}))
+      console.log('Wikimedia anonymous one-time acceptance PASS',JSON.stringify({image:image.value,audio:{...audio.value,...state},requests:seen.size}))
+    }catch(error){
+      // Stop immediately and do not retry either resource (nor follow redirects).
+      console.log('Wikimedia anonymous one-time acceptance STOPPED',JSON.stringify({error:String(error),requests:seen.size}))
+    }finally{
+      allowed=''
+      if(secondSession)await wd(secondSession,'DELETE').catch(()=>{})
+      channel?.close();for(const socket of connections)socket.destroy()
+      await new Promise(ok=>proxy.close(ok))
+    }
+  }
+} finally {
+  if(session)await wd(session,'DELETE').catch(()=>{})
+  cdpSocket?.close()
+  driver?.kill()
+  await vite.close()
+}

@@ -9,7 +9,7 @@ import { measure, firstValid, within, problem } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
-import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
+import { computed,defineAsyncComponent,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronsLeft, ChevronsRight, Compass, LayoutGrid, Loader2, Minus, Moon, Plus, Search, Settings2, Sun, Trash2, X } from 'lucide-vue-next'
 import { bounded, canPrepareNext, pageLeft, pageMetrics, visibleParagraph } from '@/lib/bookPaging'
 import { api } from '@/lib/api'
@@ -21,7 +21,7 @@ import {bookKind} from '@/lib/sourceSnapshot'
 import { shencouCover } from '@/lib/shencouCover'
 import Discovery from '@/components/Discovery.vue'
 import {choose} from '@/lib/discoveryRows'
-import {bookInfo as loadBookInfo,chapterContent,chapterMediaResource,sourceMediaKind,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
+import {bookInfo as loadBookInfo,chapterContent,chapterMediaResource,chapterImageResources,sourceMediaKind,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
   type BookInfo,
   type BookItem,
   type BookSource,
@@ -30,6 +30,7 @@ import {bookInfo as loadBookInfo,chapterContent,chapterMediaResource,sourceMedia
   type ExploreCategory,
 } from '@/lib/bookSource'
 import MediaCard from '@/components/MediaCard.vue'
+const ReaderImage=defineAsyncComponent(()=>import('@/components/ComicImage.vue'))
 import MediaRow from '@/components/MediaRow.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -155,6 +156,9 @@ const curChapter = ref<Chapter | null>(null)
 const preparingAudio = ref(false)
 const audioRecent = ref<Chapter | null>(null)
 const html = ref('')
+const imagePages=ref<string[]>([])
+const imageRecent=ref<Chapter|null>(null)
+const imagePositions=new Map<string,number>()
 const loadingChapter = ref(false)
 const showSet = ref(false)
 const showToc = ref(false)
@@ -310,10 +314,19 @@ function position(box: HTMLElement, paged: boolean) {
 
 function recordPosition() {
   const box = pageBox.value
-  if (!box || !activeKey.value || stage.value !== 'reader' || !html.value) return
-  const ratio = position(box, rprefs.pages)
+  if(!box||stage.value!=='reader')return
+  if(isImageReader.value&&imagePages.value.length&&curChapter.value){
+    const ratio=position(box,false)
+    readRatio.value=ratio;showTop.value=scrollY>innerHeight
+    const key=curChapter.value.url
+    if(!imagePositions.has(key)&&imagePositions.size>=64)imagePositions.delete(imagePositions.keys().next().value!)
+    imagePositions.set(key,ratio)
+    return
+  }
+  if (!activeKey.value || !html.value) return
+  const ratio = position(box, readerPaged.value)
   readRatio.value = ratio
-  if (rprefs.pages) {
+  if (readerPaged.value) {
     const { index, total } = pageMetrics(box)
     pageNumber.value = index + 1
     pageTotal.value = total
@@ -325,11 +338,12 @@ function recordPosition() {
 
 function updateReading() {
   recordPosition()
+  if(isImageReader.value)return
   const box = pageBox.value
   if (prepared || !box || !curChapter.value || !activeKey.value || stage.value !== 'reader') return
-  const screens = rprefs.pages ? pageTotal.value : document.documentElement.scrollHeight / Math.max(1, innerHeight)
+  const screens = readerPaged.value ? pageTotal.value : document.documentElement.scrollHeight / Math.max(1, innerHeight)
   const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } }
-  if (canPrepareNext(position(box, rprefs.pages), screens, document.hidden, !!connection?.saveData)) {
+  if (canPrepareNext(position(box, readerPaged.value), screens, document.hidden, !!connection?.saveData)) {
     prepared = true
     prefetchNext(curChapter.value)
   }
@@ -338,16 +352,16 @@ function updateReading() {
 function restorePosition(ratio: number) {
   const box = pageBox.value
   if (!box) return
-  const top = rprefs.pages ? 0 : bounded(ratio) * Math.max(0, document.documentElement.scrollHeight - innerHeight)
+  const top = readerPaged.value ? 0 : bounded(ratio) * Math.max(0, document.documentElement.scrollHeight - innerHeight)
   window.scrollTo({ top, behavior: 'instant' })
-  box.scrollTo({ left: rprefs.pages ? pageLeft(ratio, box) : 0, behavior: 'instant' })
+  box.scrollTo({ left: readerPaged.value ? pageLeft(ratio, box) : 0, behavior: 'instant' })
 }
 
 function queuePosition() {
   clearTimeout(scrollTimer)
   scrollTimer = window.setTimeout(() => {
     const box = pageBox.value
-    if (box && rprefs.pages) {
+    if (box && readerPaged.value) {
       const { index, width } = pageMetrics(box)
       if (Math.abs(index * width - box.scrollLeft) > 1)
         box.scrollTo({ left: index * width, behavior: 'instant' })
@@ -370,7 +384,7 @@ function bookTap(event: MouseEvent) {
   if (showSet.value || showToc.value || event.timeStamp < ignoreClickUntil) return
   const zone = tapZone(event)
   if (zone === null) return
-  if (rprefs.pages && zone) {
+  if (readerPaged.value && zone) {
     turnPage(zone)
     return
   }
@@ -393,7 +407,7 @@ function finishSwipe(event: TouchEvent) {
   const dx = t.clientX - start.x
   const dy = t.clientY - start.y
   if (Math.hypot(dx, dy) > 12) ignoreClickUntil = event.timeStamp + 400
-  if (!rprefs.pages || showSet.value || showToc.value ||
+  if (!readerPaged.value || showSet.value || showToc.value ||
       (window.visualViewport?.scale ?? 1) > 1 || window.getSelection()?.isCollapsed === false) return
   const step = swipeStep(dx, dy, event.timeStamp - start.at, innerWidth, false)
   if (step) {
@@ -420,7 +434,7 @@ function readerKey(event: KeyboardEvent) {
     }
     return
   }
-  if (showSet.value || showToc.value || !rprefs.pages || !html.value || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) return
+  if (showSet.value || showToc.value || !readerPaged.value || !html.value || (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]'))) return
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault()
     turnPage(event.key === 'ArrowLeft' ? -1 : 1)
@@ -436,7 +450,7 @@ watch(pageBox, (box, _, cleanup) => {
     if (width === box.clientWidth && height === box.clientHeight) return
     width = box.clientWidth
     height = box.clientHeight
-    if (pageBox.value !== box || !rprefs.pages || !activeKey.value || !width) return
+    if (pageBox.value !== box || !readerPaged.value || !activeKey.value || !width) return
     const ratio = (pageNumber.value - 1) / Math.max(1, pageTotal.value - 1)
     box.scrollTo({ left: pageLeft(ratio, box), behavior: 'instant' })
     updateReading()
@@ -464,6 +478,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', readerKey)
 })
 const rprefs = reactive({ ...DEFAULT_PREFS })
+const isImageReader=computed(()=>stage.value==='reader'&&chapterKind(curChapter.value??undefined)==='image')
+const readerPaged=computed(()=>rprefs.pages&&!isImageReader.value)
 
 watch(() => [rprefs.pages, rprefs.size, rprefs.serif, rprefs.lh, rprefs.spacing] as const, async (_, [wasPaged]) => {
   const box = pageBox.value
@@ -1312,6 +1328,8 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
   legadoAudioScope.abort()
   preparingAudio.value = false
   audioRecent.value = null
+  if(book.value?.url!==bookUrl||srcIndex.value!==idx){imageRecent.value=null;imagePositions.clear()}
+  imagePages.value=[]
   tocPage.value = 1
   tocQuery.value = ''
   const seq = ++detailSeq
@@ -1383,9 +1401,13 @@ function chapterKind(chapter?: Chapter): BookMediaKind {
     (curSource.value ? sourceMediaKind(curSource.value) : 'text')
 }
 const isAudioBook = computed(() => chapterKind() === 'audio' ||
-  chapters.value.some(ch => chapterKind(ch) === 'audio'))
+  (chapterKind()!=='image'&&chapters.value.some(ch => chapterKind(ch) === 'audio')))
 function audioAllowed(chapter: Chapter) {
   return chapterKind(chapter) === 'audio' && !chapter.isVip && !chapter.isPay && !chapter.isVolume && !!chapter.url
+}
+const isImageBook=computed(()=>chapterKind()==='image'||(chapterKind()!=='audio'&&chapters.value.some(ch=>chapterKind(ch)==='image')))
+function imageAllowed(chapter:Chapter){
+  return chapterKind(chapter)==='image'&&!chapter.isVip&&!chapter.isPay&&!chapter.isVolume&&!!chapter.url
 }
 async function restoreLegadoResume(signal: AbortSignal) {
   const src=curSource.value, b=book.value
@@ -1442,7 +1464,8 @@ let readSeq = 0
 async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) {
   const kind = chapterKind(chapter)
   if (kind === 'audio') { await playLegadoChapter(chapter); return }
-  if (kind !== 'text') { toast('此媒体类型暂未接入阅读页', 'err'); return }
+  if(kind==='image'&&!imageAllowed(chapter)){toast('该章节不是可直接阅读的普通图片','err');return}
+  if (kind !== 'text' && kind!=='image') { toast('此媒体类型暂未接入阅读页', 'err'); return }
   clearTimeout(scrollTimer)
   prepared = false
   recordPosition()
@@ -1455,12 +1478,30 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
   loadingChapter.value = true
   stage.value = 'reader'
   html.value = ''
+  imagePages.value=[]
   err.value = ''
   showSet.value = false
   showToc.value = false
   chromeVisible.value = true
   curChapter.value = chapter
   try {
+    if(kind==='image'){
+      prefetchScope.abort()
+      if(!src.sourceId)throw Error('书源不可用')
+      const current=await loadSearchLevels('read',signal)
+      if(!current.has(src.sourceId))throw Error('该书源已停用')
+      const pages=await chapterImageResources(src,chapter,{signal,fresh})
+      if(seq!==readSeq||signal.aborted)return
+      imagePages.value=pages.urls
+      imageRecent.value=chapter
+      const offset=fromEnd?1:resume?(imagePositions.get(chapter.url)??0):0
+      loadingChapter.value=false
+      await nextTick()
+      if(seq!==readSeq||signal.aborted)return
+      restorePosition(offset)
+      recordPosition()
+      return
+    }
     const keys = chapterUrls(chapter).map(posKey)
     const key = keys[0]
     const positionKey = keys.find(k => shelf.positions.value[k] != null)
@@ -1509,6 +1550,7 @@ function prefetchNext(chapter: Chapter) {
 /** 目录页的「继续阅读」：优先匹配章节地址，旧记录仅在标题唯一时恢复 */
 const recentChapter = computed(() => {
   if (isAudioBook.value) return audioRecent.value
+  if(isImageBook.value)return imageRecent.value
   const b = book.value
   if (!b) return null
   const legacy=progressAll.value[b.url]
@@ -1518,7 +1560,7 @@ const recentChapter = computed(() => {
 })
 
 function readFirst() {
-  const first = isAudioBook.value ? chapters.value.find(audioAllowed) : chapters.value.find(ch => chapterKind(ch) === 'text' && !ch.isVolume)
+  const first = isAudioBook.value ? chapters.value.find(audioAllowed) : isImageBook.value ? chapters.value.find(imageAllowed) : chapters.value.find(ch => chapterKind(ch) === 'text' && !ch.isVolume)
   if (first) {
     if (chapterKind(first) === 'audio') void playLegadoChapter(first,true)
     else void read(first)
@@ -1589,6 +1631,7 @@ function backHome() {
   info.value = null
   chapters.value = []
   html.value = ''
+  imagePages.value=[];imageRecent.value=null;imagePositions.clear()
   err.value = ''
 }
 
@@ -1615,6 +1658,7 @@ function backFromBook() {
   info.value = null
   chapters.value = []
   html.value = ''
+  imagePages.value=[];imageRecent.value=null;imagePositions.clear()
   err.value = ''
 }
 
@@ -1636,6 +1680,7 @@ function backToDetail() {
   prefetchScope.abort()
   readingSeqReset()
   stage.value = 'detail'
+  imagePages.value=[]
   void nextTick(() => {
     const row = tocStart.value?.querySelectorAll('.toc-list button')[index % tocPageSize]
     if (stage.value === 'detail' && row) row.scrollIntoView({block: 'center', behavior:'instant'})
@@ -1658,13 +1703,13 @@ function syncScrollState() {
 }
 
 function onScroll() {
-  if (stage.value !== 'reader' || rprefs.pages) return
+  if (stage.value !== 'reader' || readerPaged.value) return
   queuePosition()
   syncScrollState()
 }
 
 const progressPct = computed(() => {
-  if (rprefs.pages) return pageTotal.value > 0 ? Math.min(100, (pageNumber.value / pageTotal.value) * 100) : 0
+  if (readerPaged.value) return pageTotal.value > 0 ? Math.min(100, (pageNumber.value / pageTotal.value) * 100) : 0
   return Math.min(100, Math.max(0, readRatio.value * 100))
 })
 
@@ -1938,7 +1983,7 @@ onMounted(() => {
           :class="{ 'bg-primary-soft text-primary-deep': recentChapter?.url === c.url }"
           class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
           :title="c.name"
-          :disabled="preparingAudio || (chapterKind(c)==='audio' && !audioAllowed(c)) || c.isVolume"
+          :disabled="preparingAudio || (chapterKind(c)==='audio' && !audioAllowed(c)) || (chapterKind(c)==='image' && !imageAllowed(c)) || c.isVolume"
           @click="read(c)"
         >
           {{ chapterKind(c) === 'audio' && audioAllowed(c) ? '▶ ' : '' }}{{ c.name }}
@@ -1959,14 +2004,14 @@ onMounted(() => {
           {{ book?.name }}<template v-if="curChapter?.name"><span class="sep">·</span>{{ curChapter.name }}</template>
         </div>
         <div class="rd-top-right">
-          <button v-if="!rprefs.pages && showTop" class="rd-top-textbtn" @click="scrollTop">回到顶部</button>
-          <span v-else-if="rprefs.pages && html" class="rd-page" aria-live="polite">
+          <button v-if="!readerPaged && showTop" class="rd-top-textbtn" @click="scrollTop">回到顶部</button>
+          <span v-else-if="readerPaged && html" class="rd-page" aria-live="polite">
             <b>{{ pageNumber }}</b><span class="total">/{{ pageTotal }}</span>
           </span>
           <button class="rd-top-btn" :aria-label="isNight ? '切换为白天' : '切换为夜间'" :aria-pressed="isNight" @click="toggleNight">
             <component :is="isNight ? Sun : Moon" />
           </button>
-          <button class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
+          <button v-if="!isImageReader" class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
         </div>
       </div>
     </header>
@@ -1977,7 +2022,7 @@ onMounted(() => {
     <div v-else-if="err" class="b-content b-state" role="alert">
       <p class="b-state-text">{{ err }}</p>
       <div class="b-state-actions">
-        <a v-if="curChapter && /^https?:\/\//i.test(curChapter.url)" :href="curChapter.url" target="_blank" rel="noopener noreferrer" class="b-state-btn">原站阅读</a>
+        <a v-if="!isImageReader && curChapter && /^https?:\/\//i.test(curChapter.url)" :href="curChapter.url" target="_blank" rel="noopener noreferrer" class="b-state-btn">原站阅读</a>
         <button v-if="err.includes('爱下电子书') && book?.name && sources.length > 1" class="b-state-btn" @click="findOtherEdition">搜索同名书</button>
         <button v-if="curChapter" class="b-state-btn" @click="read(curChapter, true, true)">重试本章</button>
       </div>
@@ -1986,8 +2031,12 @@ onMounted(() => {
     <!-- 正文来自源站，已经过白名单过滤。整页底色已跟着 data-bg 走，这里不再套卡片 -->
     <div v-else class="b-content" @click="bookTap"
       @touchstart.passive="beginSwipe" @touchend="finishSwipe" @touchcancel.passive="touch = null">
-      <div
-        ref="pageBox" class="prose" :class="{paged:rprefs.pages}" @scroll="queuePosition"
+      <div v-if="isImageReader" ref="pageBox" class="mx-auto w-full" @scroll="queuePosition">
+        <ReaderImage v-for="(url,index) in imagePages" :key="index+'-'+url" :src="url" public-only
+          :alt="'第 '+(index+1)+' 页'" :max-width="900" />
+      </div>
+      <div v-else
+        ref="pageBox" class="prose" :class="{paged:readerPaged}" @scroll="queuePosition"
         :style="{ '--gap':rprefs.spacing+'em', fontFamily:rprefs.serif?'serif':undefined,fontSize: rprefs.size + 'px', lineHeight: String(rprefs.lh) }"
         v-html="html"
       ></div>

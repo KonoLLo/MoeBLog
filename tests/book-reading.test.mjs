@@ -214,7 +214,7 @@ test('分页跨章回翻落在章末，显式上一章从章首开始，旋转�
   let resize
   const ctx = {pageBox:{value:box}, chIndex:{value:1}, chapters:{value:['A','B','C']},
     pageMetrics, pageLeft, read: (...args) => calls.push(args), jumpPage: n => calls.push(n),
-    pageNumber:{value:3}, pageTotal:{value:5}, activeKey:{value:'B'}, rprefs:{pages:true},
+    pageNumber:{value:3}, pageTotal:{value:5}, activeKey:{value:'B'}, rprefs:{pages:true},readerPaged:{value:true},
     watch: (ref, cb) => cb(ref.value, undefined, () => {}), updateReading: () => {},
     ResizeObserver: class { constructor(cb) { resize = cb } observe() {} }}
   runInNewContext(ts.transpile(code), ctx)
@@ -228,4 +228,7 @@ test('分页跨章回翻落在章末，显式上一章从章首开始，旋转�
   box.scrollWidth = 4480
   resize()
   assert.equal(box.scrollLeft, 1920)
+  ctx.readerPaged.value=false
+  box.clientWidth=500;box.scrollLeft=100;resize()
+  assert.equal(box.scrollLeft,100)
 })

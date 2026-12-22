@@ -67,6 +67,8 @@ const props = defineProps<{
   hasAccountLogin?: boolean
   login?: (account: string, password: string) => Promise<LoginOutcome>
   captchaLogin?: boolean
+  bookLoginMode?: "captcha" | "website" | "native" | "https-required" | "none"
+  bookLoginPage?: string | null
 }>()
 
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -99,6 +101,15 @@ const busy = computed(() => saving.value || loggingIn.value || clearing.value !=
 const errMsg = ref('')
 // Links are read from source metadata; no source JavaScript runs in the admin page.
 const loginPage=computed(()=>{
+  // Book sources are classified by the server; never reinterpret script text
+  // as a link. Keep the existing separate comic adapter behavior unchanged.
+  if(props.bookLoginMode!==undefined){
+    if(props.bookLoginMode!=='website'||!props.bookLoginPage)return ''
+    try{
+      const url=new URL(props.bookLoginPage)
+      return url.protocol==='https:'&&!url.username&&!url.password?url.href:''
+    }catch{return ''}
+  }
   const raw=props.definition||''
   try{
     const config=raw.trim().startsWith('{')?JSON.parse(raw):null
@@ -349,6 +360,13 @@ function onCaptchaEnter() {
       <span>登录后可在下方保存该源的 Cookie 或令牌，本站无法自动读取其他网站的登录信息。</span>
     </p>
 
+    <p v-if="bookLoginMode === 'native'" class="src-cfg-warn" role="status">
+      此书源包含阅读 App 的原生登录规则，当前尚无对应网页登录适配。
+      保存配置不会自动执行该登录脚本，也不会判定会员已登录。请勿通过填写账号密码尝试执行未适配的登录。
+    </p>
+    <p v-else-if="bookLoginMode === 'https-required'" class="src-cfg-warn" role="status">
+      该书源需要合法 HTTPS 地址才能登录或续期，避免明文传输账号和令牌。
+    </p>
     <div class="src-cfg-list">
       <div v-for="f in visibilityFields" :key="f.key" class="field">
         <div class="src-cfg-label">

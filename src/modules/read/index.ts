@@ -15,7 +15,7 @@ import {
   type ConfigField,
   type SourceSecretColumns,
 } from '../../lib/sourceConfig'
-import { aliceLogin, bookAuthBase, fetchAliceCaptcha, hasBookAccountLogin } from '../../lib/bookAuth'
+import { aliceLogin, bookCredentialAuthBase, fetchAliceCaptcha, hasBookAccountLogin, inspectBookLogin } from '../../lib/bookAuth'
 
 const read = new Hono<{ Bindings: Bindings }>()
 
@@ -83,13 +83,25 @@ read.post('/sign', async (c) => {
 
 const admin = new Hono<{ Bindings: Bindings }>()
 admin.use('*', requireAdmin())
+admin.use('*', async(c,next)=>{ await next(); c.header('Cache-Control','private, no-store') })
 /** 写操作后统一清源缓存，挂中间件是为了让以后新增的写接口自动生效 */
 admin.use('*', async (c, next) => {
   await next()
   if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'read-sources-v2')
 })
 
-const BOOK_HAS_ACCOUNT_LOGIN_COLUMN = `CASE WHEN instr(rule_json, '/api/v1/auth/captcha') > 0 AND instr(rule_json, '/api/v1/auth/login') > 0 THEN 1 ELSE 0 END AS has_account_login`
+const BOOK_LOGIN_COLUMNS = `
+  CASE WHEN json_valid(rule_json) THEN json_extract(rule_json, '$.loginUrl') ELSE NULL END AS _login_url,
+  CASE WHEN json_valid(rule_json) THEN
+    CASE WHEN COALESCE(TRIM(json_extract(rule_json, '$.loginUi')), '') NOT IN ('', '[]', '{}') THEN 1 ELSE 0 END
+    ELSE 0 END AS _login_ui`
+
+// Admin list needs only a capability summary, not the actual source login code.
+function summarizeLogin<T extends Record<string,unknown>>(row: T) {
+  const {_login_url,_login_ui,...rest}=row
+  const login=inspectBookLogin(_login_url,Boolean(_login_ui),String(rest.source_url??''))
+  return {...rest,has_account_login:login.mode==='captcha'?1:0,login_mode:login.mode,login_page:login.page??null}
+}
 const BOOK_CONFIG_SELECT_COLUMNS = 'headers, cookie, token, account, password, refresh_token, token_expires_at, auth_error'
 
 const LOGIN_CONTROL_RE = /[\u0000-\u001f\u007f]/
@@ -115,10 +127,10 @@ function parseBookLoginInput(body: Record<string, unknown>):
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT id, name, source_url, enabled, is_special, length(rule_json) AS rule_size,
-      ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_HAS_ACCOUNT_LOGIN_COLUMN}, last_checked_at, last_latency_ms
+      ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_LOGIN_COLUMNS}, last_checked_at, last_latency_ms
      FROM book_sources ORDER BY COALESCE(sort_order, id), id`,
   ).all()
-  return c.json({ sources: results ?? [] })
+  return c.json({ sources: (results ?? []).map(summarizeLogin) })
 })
 
 /** 更新源配置：缺省或空字符串保持原值，null 清除；响应只返回是否已配置 */
@@ -169,8 +181,8 @@ admin.post('/sources/:id/login/captcha', async (c) => {
     .first<{ source_url: string; rule_json: string }>()
   if (!row) return c.json({ error: '书源不存在' }, 404)
   if (!hasBookAccountLogin(row.rule_json)) return c.json({ error: '该书源不支持账号密码登录' }, 400)
-  const base = bookAuthBase(row.source_url)
-  if (!base) return c.json({ error: '书源地址无效' }, 400)
+  const base = bookCredentialAuthBase(row.source_url)
+  if (!base) return c.json({ error: '书源登录需要合法的 HTTPS 服务地址' }, 400)
 
   const res = await fetchAliceCaptcha(base)
   if (!res.ok) return c.json({ error: res.error }, res.kind === 'transient' ? 502 : 400)
@@ -189,6 +201,7 @@ admin.post('/sources/:id/login', async (c) => {
   } catch {
     return c.json({ error: '请求格式错误' }, 400)
   }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式错误' }, 400)
   const input = parseBookLoginInput(body)
   if (!input.ok) return c.json({ error: input.error }, 400)
 
@@ -197,8 +210,8 @@ admin.post('/sources/:id/login', async (c) => {
     .first<{ source_url: string; rule_json: string }>()
   if (!row) return c.json({ error: '书源不存在' }, 404)
   if (!hasBookAccountLogin(row.rule_json)) return c.json({ error: '该书源不支持账号密码登录' }, 400)
-  const base = bookAuthBase(row.source_url)
-  if (!base) return c.json({ error: '书源地址无效' }, 400)
+  const base = bookCredentialAuthBase(row.source_url)
+  if (!base) return c.json({ error: '书源登录需要合法的 HTTPS 服务地址' }, 400)
 
   const res = await aliceLogin(base, input.value)
   if (!res.ok) return c.json({ error: res.error }, res.kind === 'transient' ? 502 : 400)
@@ -267,13 +280,13 @@ admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
   const row = await c.env.DB.prepare(
-    `SELECT id, name, source_url, rule_json, enabled, is_special, ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_HAS_ACCOUNT_LOGIN_COLUMN}
+    `SELECT id, name, source_url, rule_json, enabled, is_special, ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_LOGIN_COLUMNS}
      FROM book_sources WHERE id = ?`,
   )
     .bind(id)
     .first()
   if (!row) return c.json({ error: '书源不存在' }, 404)
-  return c.json({ source: row })
+  return c.json({ source: summarizeLogin(row) })
 })
 
 /** 导入「阅读」App 格式的书源 JSON，可以一次传一个或一组 */

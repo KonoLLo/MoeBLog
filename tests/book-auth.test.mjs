@@ -4,6 +4,8 @@ import {
   aliceLogin,
   aliceRefresh,
   bookAuthBase,
+  bookCredentialAuthBase,
+  inspectBookLogin,
   fetchAliceCaptcha,
   hasBookAccountLogin,
   isBookAuthFailure,
@@ -302,4 +304,28 @@ test('鉴权失败判定：排除阅读票据和盾页，只对明确的登录/T
   assert.equal(isBookAuthFailure(403, JSON.stringify({ code: 'FORBIDDEN' })), false)
   assert.equal(isBookAuthFailure(200, JSON.stringify({ data: { can_read: false } })), false)
   assert.equal(isBookAuthFailure(404, JSON.stringify({ error: 'not found' })), false)
+})
+
+test('管理员能区分已支持验证码、官方网页链接、未适配原生脚本和无登录',()=>{
+  const script='captcha_id captcha_answer /api/v1/auth/captcha /api/v1/auth/login'
+  assert.deepEqual(inspectBookLogin(script,false,'https://catalog.example.org'),{mode:'captcha'})
+  assert.deepEqual(inspectBookLogin(script,false,'http://catalog.example.org'),{mode:'https-required'})
+  assert.deepEqual(inspectBookLogin('https://catalog.example.org/login',false,'fixture-key'),{mode:'website',page:'https://catalog.example.org/login'})
+  for(const code of ['@js:java.startBrowser("https://catalog.example.org")','//native login\nfunction login() {}','https://user:pass@catalog.example.org/','https://localhost/login','https://catalog.example.org/ login','//catalog.example.org/login','javascript:alert(1)']){
+    assert.deepEqual(inspectBookLogin(code,true,'https://catalog.example.org'),{mode:'native'},code)
+  }
+  assert.deepEqual(inspectBookLogin('',true,'fixture-key'),{mode:'native'})
+  assert.deepEqual(inspectBookLogin('',false,'fixture-key'),{mode:'none'})
+  assert.equal(bookCredentialAuthBase('http://catalog.example.org'),null)
+  assert.equal(bookCredentialAuthBase('https://catalog.example.org/path'),'https://catalog.example.org')
+})
+
+test('明文 HTTP 账号登录和续期不产生请求',async()=>{
+  await withFetch(()=>{assert.fail('cannot transmit credentials over HTTP')},async()=>{
+    const base='http://catalog.example.org'
+    assert.equal((await fetchAliceCaptcha(base)).ok,false)
+    const login=await aliceLogin(base,{account:'fixture@example.org',password:'fixture',captchaId:'a',captchaAnswer:'b'})
+    assert.equal(login.ok,false)
+    assert.equal((await aliceRefresh(base,'fixture-refresh')).ok,false)
+  })
 })

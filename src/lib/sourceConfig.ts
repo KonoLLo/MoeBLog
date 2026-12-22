@@ -5,7 +5,7 @@ import {
   BOOK_RELOGIN_MESSAGE,
   BOOK_REFRESH_FAILED_MESSAGE,
   aliceRefresh,
-  bookAuthBase,
+  bookCredentialAuthBase,
 } from './bookAuth'
 
 export type SourceKind = 'comic' | 'book'
@@ -481,7 +481,7 @@ export async function refreshBookSourceConfig(
       return { ok: true, row }
     }
 
-    const base = bookAuthBase(row.source_url ?? '')
+    const base = bookCredentialAuthBase(row.source_url ?? '')
     if (!base) return { ok: false, reloginRequired: false, message: '书源地址无效，无法续期' }
 
     const refreshToken = (row.refresh_token ?? '').trim()

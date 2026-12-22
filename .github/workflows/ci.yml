@@ -25,4 +25,6 @@ jobs:
       - run: npm test
       - name: Isolated Worker authentication acceptance
         run: node --test tests/auth-hardening.integration.mjs
+      - name: Isolated Legado real-browser acceptance
+        run: node tests/legado-browser.integration.mjs
       - run: npm run build
