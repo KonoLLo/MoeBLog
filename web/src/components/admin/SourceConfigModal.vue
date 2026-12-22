@@ -4,6 +4,8 @@ import { Loader2 } from 'lucide-vue-next'
 import { post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import SourceModal from './SourceModal.vue'
+import BookLoginPreview from './BookLoginPreview.vue'
+import type { LoginPreview } from '../../../../src/lib/readerLoginPreview'
 
 interface ConfigFlags {
   headers_configured: number | boolean
@@ -69,6 +71,7 @@ const props = defineProps<{
   captchaLogin?: boolean
   bookLoginMode?: "captcha" | "website" | "native" | "https-required" | "none"
   bookLoginPage?: string | null
+  bookLoginPreview?: LoginPreview
 }>()
 
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -372,6 +375,7 @@ function onCaptchaEnter() {
     <p v-if="unverifiedBookLogin" class="src-cfg-warn" role="status">
       本站未验证登录：保存配置仅保存字段，不代表登录成功或已获得授权。请勿将个人网站会话复制到共享书源。
     </p>
+    <BookLoginPreview v-if="bookLoginPreview" :preview="bookLoginPreview" />
     <div class="src-cfg-list">
       <div v-for="f in visibilityFields" :key="f.key" class="field">
         <div class="src-cfg-label">

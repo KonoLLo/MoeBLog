@@ -9,6 +9,8 @@ import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 import SourceModal from './SourceModal.vue'
+import AdminReaderDemo from './AdminReaderDemo.vue'
+import type { LoginPreview } from '../../../../src/lib/readerLoginPreview'
 
 type FilterKey = 'all' | 'enabled' | 'disabled'
 type ModalTab = 'file' | 'paste'
@@ -34,12 +36,13 @@ interface BookSourceRow {
 }
 
 interface BookSourceDetail extends BookSourceRow {
-  rule_json: string
+  login_preview: LoginPreview
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
 const BAPI = '/api/read/admin'
+const showPersonalReader=ref(false)
 
 const sources = ref<BookSourceRow[]>([])
 const loading = ref(true)
@@ -196,7 +199,7 @@ async function openConfig(s: BookSourceRow) {
   if (configLoadingId.value) return
   configLoadingId.value = s.id
   try {
-    const r = await api<{ source: BookSourceDetail }>(`${BAPI}/sources/${s.id}`)
+    const r = await api<{ source: BookSourceDetail }>(`${BAPI}/sources/${s.id}/config-summary`)
     configTarget.value = r.source
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
@@ -226,9 +229,12 @@ onMounted(() => {
       </div>
       <div class="src-head-actions">
         <DefaultSource kind="book" :items="sources" />
+        <button id="personal-reader-toggle" type="button" class="btn btn-soft" :aria-expanded="showPersonalReader" @click="showPersonalReader=!showPersonalReader">个人阅读授权示例</button>
         <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
       </div>
     </div>
+
+    <AdminReaderDemo v-if="showPersonalReader" />
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载中…
@@ -447,7 +453,7 @@ onMounted(() => {
       :source-id="configTarget.id"
       :source-name="configTarget.name"
       :initial="configTarget"
-      :definition="configTarget.rule_json"
+      :book-login-preview="configTarget.login_preview"
       :captcha-login="!!configTarget.has_account_login"
       :book-login-mode="configTarget.login_mode"
       :book-login-page="configTarget.login_page"
