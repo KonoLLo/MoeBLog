@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'vite'
 import { setTimeout as delay } from 'node:timers/promises'
+import { createServer as createHttpServer } from 'node:http'
+import { connect as connectTcp } from 'node:net'
 
 // Original deterministic fixtures, no external content or credentials.
 const text = ('A public-domain synthetic passage for browser acceptance. ').repeat(15)
@@ -240,6 +242,112 @@ try {
   assert.deepEqual(received,['/search','/book','/toc','/chapter'])
   assert.deepEqual(fail,[])
   console.log(JSON.stringify(result.value))
+  // Explicitly opt-in, only attempt 1. Normal CI never opens this proxy or
+  // requests external media, including workflow reruns.
+  if(process.env.LEGADO_WIKIMEDIA_ONCE==='1'&&process.env.GITHUB_RUN_ATTEMPT==='1'){
+    await wd(session,'DELETE');session=undefined;cdpSocket.close();cdpSocket=undefined
+    await wikipediaOnce()
+  }
+
+  async function wikipediaOnce(){
+    const imageUrl='https://upload.wikimedia.org/wikipedia/commons/c/ce/Example_image.png'
+    const audioUrl='https://upload.wikimedia.org/wikipedia/commons/c/c8/Example.ogg'
+    const origin='http://127.0.0.1:4176'
+    const seen=new Set(), connections=new Set()
+    let allowed=imageUrl, tunnels=0, channel, secondSession
+    // Ordinary HTTPS CONNECT tunnel; no interception, TLS override, credentials,
+    // redirect following, header changes, or other destination. CDP below gates
+    // the exact path before each allowed GET; all other destinations are denied.
+    const proxy=createHttpServer((_req,res)=>res.writeHead(403).end())
+    proxy.on('connect',(req,socket,head)=>{
+      if(req.url!=='upload.wikimedia.org:443'||tunnels>=seen.size){socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');return}
+      tunnels++
+      const upstream=connectTcp({host:'upload.wikimedia.org',port:443})
+      connections.add(socket);connections.add(upstream)
+      const cleanup=()=>{socket.destroy();upstream.destroy();connections.delete(socket);connections.delete(upstream)}
+      socket.on('error',cleanup);upstream.on('error',cleanup);socket.on('close',cleanup);upstream.on('close',cleanup)
+      upstream.setTimeout(15000,cleanup)
+      upstream.once('connect',()=>{socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');if(head.length)upstream.write(head);socket.pipe(upstream).pipe(socket)})
+    })
+    await new Promise(ok=>proxy.listen(0,'127.0.0.1',ok))
+    try {
+      const opts={args:['--headless=new','--disable-dev-shm-usage','--disable-background-networking','--disable-sync','--disable-quic','--no-first-run','--no-default-browser-check','--proxy-server=http://127.0.0.1:'+proxy.address().port,'--proxy-bypass-list=127.0.0.1','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']}
+      const browser=await wd('/session','POST',{capabilities:{alwaysMatch:{browserName:'chrome','goog:chromeOptions':opts}}})
+      secondSession='/session/'+browser.sessionId
+      const debuggerAddress=browser.capabilities['goog:chromeOptions'].debuggerAddress
+      assert.match(debuggerAddress,/^localhost:\d+$|^127\.0\.0\.1:\d+$/)
+      const pages=await fetch('http://'+debuggerAddress+'/json/list').then(r=>r.json())
+      channel=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl)
+      await new Promise((ok,bad)=>{channel.addEventListener('open',ok,{once:true});channel.addEventListener('error',bad,{once:true})})
+      let seq=0;const pending=new Map()
+      const cmd=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;pending.set(id,{resolve,reject});channel.send(JSON.stringify({id,method,params}))})
+      channel.addEventListener('message',async event=>{
+        const msg=JSON.parse(event.data)
+        if(msg.id){const p=pending.get(msg.id);pending.delete(msg.id);if(p)(msg.error?p.reject(msg.error):p.resolve(msg.result));return}
+        if(msg.method!=='Fetch.requestPaused')return
+        const {request,requestId}=msg.params
+        const deny=()=>cmd('Fetch.failRequest',{requestId,errorReason:'BlockedByClient'}).catch(()=>{})
+        try{
+          const target=new URL(request.url)
+          if(target.origin===origin||target.protocol==='blob:'||target.protocol==='data:'){await cmd('Fetch.continueRequest',{requestId});return}
+          if(request.method!=='GET'||request.url!==allowed||seen.has(request.url)||Object.keys(request.headers).some(k=>/^(cookie|authorization|referer)$/i.test(k))){await deny();return}
+          seen.add(request.url)
+          await cmd('Fetch.continueRequest',{requestId})
+        }catch{await deny()}
+      })
+      await cmd('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]})
+      await wd(secondSession+'/timeouts','POST',{script:25000,pageLoad:15000})
+      await wd(secondSession+'/url','POST',{url:origin+'/__browser_acceptance'})
+      const image=await wd(secondSession+'/execute/async','POST',{args:[imageUrl],script:`
+        const url=arguments[0],done=arguments[arguments.length-1];
+        (async()=>{
+          const {fetchPublicBookImage}=await import('/src/lib/publicBookImage.ts');
+          const blob=await fetchPublicBookImage(url,AbortSignal.timeout(12000));
+          const img=new Image();const src=URL.createObjectURL(blob);
+          try{img.src=src;document.body.append(img);await img.decode();if(img.naturalWidth!==600||img.naturalHeight!==400)throw Error('unexpected image dimensions');return {bytes:blob.size,type:blob.type,width:img.naturalWidth,height:img.naturalHeight}}
+          finally{URL.revokeObjectURL(src)}
+        })().then(value=>done({value}),error=>done({error:String(error)}))
+      `})
+      assert.ok(image.value&&!image.error,JSON.stringify(image))
+      assert.equal(seen.size,1)
+      console.log('Wikimedia public domain PNG browser CORS and decode',JSON.stringify(image.value))
+      allowed=audioUrl
+      const audio=await wd(secondSession+'/execute/async','POST',{args:[audioUrl],script:`
+        const url=arguments[0],done=arguments[arguments.length-1];
+        (async()=>{
+          const {publicAudioUrl}=await import('/src/lib/legadoAddress.ts');
+          if(publicAudioUrl(url)!==url)throw Error('audio URL rejected');
+          const res=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',mode:'cors',redirect:'error',signal:AbortSignal.timeout(12000)});
+          if(!res.ok||res.redirected)throw Error('audio HTTP '+res.status);
+          const blob=await res.blob();if(blob.size>200000||blob.type.split(';')[0]!=='audio/ogg')throw Error('unexpected audio size/type');
+          const header=new Uint8Array(await blob.slice(0,4).arrayBuffer());if(String.fromCharCode(...header)!=='OggS')throw Error('not Ogg');
+          const audio=new Audio(URL.createObjectURL(blob));audio.id='commons-audio';audio.muted=true;document.body.append(audio);
+          const btn=document.createElement('button');btn.id='commons-play';btn.textContent='Play JesseW example (CC BY-SA 3.0)';document.body.append(btn);
+          btn.onclick=()=>audio.play().then(()=>btn.dataset.play='ok',error=>btn.dataset.play=String(error));
+          return {status:res.status,bytes:blob.size,type:blob.type}
+        })().then(value=>done({value}),error=>done({error:String(error)}))
+      `})
+      assert.ok(audio.value&&!audio.error,JSON.stringify(audio))
+      assert.equal(seen.size,2)
+      const button=await wd(secondSession+'/element','POST',{using:'css selector',value:'#commons-play'})
+      await wd(secondSession+'/element/'+button['element-6066-11e4-a52e-4f735466cecf']+'/click','POST',{})
+      const state=await wd(secondSession+'/execute/async','POST',{args:[],script:`
+        const done=arguments[arguments.length-1],audio=document.getElementById('commons-audio'),btn=document.getElementById('commons-play'),end=Date.now()+5000;
+        (function check(){if(btn.dataset.play&&btn.dataset.play!=='ok')return done({error:btn.dataset.play});if(audio.currentTime>0.1&&audio.duration>0){const out={time:audio.currentTime,duration:audio.duration};audio.pause();URL.revokeObjectURL(audio.src);return done(out)}if(Date.now()>end)return done({error:'audio playback timeout'});setTimeout(check,50)})()
+      `})
+      assert.ok(state.time>0.1,JSON.stringify(state))
+      console.log('Wikimedia CC BY-SA 3.0 Ogg browser CORS, decode and user click',JSON.stringify({...audio.value,...state}))
+      console.log('Wikimedia anonymous one-time acceptance PASS',JSON.stringify({image:image.value,audio:{...audio.value,...state},requests:seen.size}))
+    }catch(error){
+      // Stop immediately and do not retry either resource (nor follow redirects).
+      console.log('Wikimedia anonymous one-time acceptance STOPPED',JSON.stringify({error:String(error),requests:seen.size}))
+    }finally{
+      allowed=''
+      if(secondSession)await wd(secondSession,'DELETE').catch(()=>{})
+      channel?.close();for(const socket of connections)socket.destroy()
+      await new Promise(ok=>proxy.close(ok))
+    }
+  }
 } finally {
   if(session)await wd(session,'DELETE').catch(()=>{})
   cdpSocket?.close()
