@@ -18,6 +18,7 @@ let specialFixture=false, activeImages=0,maxActiveImages=0,heldFirst=null,direct
 const verifiedPublicPaths=[]
 const imageTimers=new Set()
 const coverHits=new Map()
+const verticalHits=new Map()
 const comic=(id,title)=>({id,title,subTitle:'Synthetic content',description:'Original local fixture'})
 const grouped=comic('grouped','Fixture grouped comic')
 const short=comic('short','Fixture single comic')
@@ -63,12 +64,16 @@ const fixtureScript=`class Fixture extends ComicSource {
 }`
 const directScript=`class Direct extends ComicSource {
   key='direct'; name='Fixture Direct'; version='1.0.0'
-  search={load:keyword=>({comics:keyword==="cover-fixture"?[{id:"cover",title:"Fixture cover spreads"}]:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
+  search={load:keyword=>({comics:keyword==="vertical-fixture"?[{id:"vertical",title:"Fixture vertical single"}]:keyword==="cover-fixture"?[{id:"cover",title:"Fixture cover spreads"}]:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
   comic={
-    loadInfo:id=>id==='cover'?{id,title:'Fixture cover spreads',chapters:{'even':'Even cover chapter','odd':'Odd cover chapter'}}:id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
+    loadInfo:id=>id==='vertical'?{id,title:'Fixture vertical single',chapters:{'vertical-ep':'Vertical chapter'}}:id==='cover'?{id,title:'Fixture cover spreads',chapters:{'even':'Even cover chapter','odd':'Odd cover chapter'}}:id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
     // Static preview must never call this dynamic API (fixture server rejects it).
     loadThumbnails:()=>Network.get('${host}/forbidden-preview'),
     loadEp:(id,ep)=>{
+      if(id==='vertical'){
+        if(ep!=='vertical-ep')throw Error('Wrong vertical chapter')
+        return {images:Array.from({length:5},(_,i)=>'/__fixture/direct.png?vertical='+i)}
+      }
       if(id==='cover'){
         if(ep!=='even'&&ep!=='odd')throw Error('Wrong cover chapter')
         const length=ep==='even'?274:5
@@ -132,7 +137,7 @@ function png(w,h,seed){
   }
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))])
 }
-const png1=png(2,3,140),png2=png(3,2,220),directPng=png(4,2,70),sprite=png(4,2,'sprite')
+const png1=png(2,3,140),png2=png(3,2,220),directPng=png(4,2,70),sprite=png(4,2,'sprite'),verticalLongPng=png(4,80,95)
 const oversized=Buffer.from(sprite);oversized.writeUInt32BE(100000,16)
 const mime={'.html':'text/html;charset=utf-8','.js':'text/javascript;charset=utf-8','.css':'text/css;charset=utf-8',
   '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.woff2':'font/woff2','.json':'application/json','.wasm':'application/wasm'}
@@ -230,7 +235,9 @@ const server=createServer(async(req,res)=>{
       directHits++
       const cover=u.searchParams.get('cover')
       if(cover!==null)coverHits.set(cover,(coverHits.get(cover)||0)+1)
-      return send(res,directPng,'image/png')
+      const vertical=u.searchParams.get('vertical')
+      if(vertical!==null)verticalHits.set(vertical,(verticalHits.get(vertical)||0)+1)
+      return send(res,vertical==='2'?verticalLongPng:directPng,'image/png')
     }
     if(u.pathname==='/api/site-config')return send(res,config)
     if(u.pathname==='/api/comic/sources')return send(res,{sources})
@@ -959,6 +966,113 @@ try{
   // Restore the long fixture's existing result context was replaced by this
   // cover search; the subsequent empty chapter can use the same source.
   console.log('PASS cover solo default off, no-store decoded DOM retained, at most five nodes, repeated toggle anchor, seek/resume, LTR/RTL cross-chapter, odd/even last spread')
+  await click('.browse-bar button','返回首页')
+  await search('vertical-fixture')
+  await detail('Fixture vertical single')
+  await click('.c-ep','Vertical chapter')
+  await click('.rd-top-btn','')
+  await click('.c-set .c-seg button','单页')
+  const verticalSwitch='.c-set [aria-label="单页竖向翻页"]'
+  assert.equal(await js('return document.querySelector(arguments[0]).getAttribute("aria-checked")',[verticalSwitch]),'false')
+  const savedVerticalPrefs=await js('return localStorage.getItem("moehub_comic_prefs")')
+  await click('.c-set button[aria-label="关闭设置"]')
+  const waitVerticalPage=n=>wait(`return document.querySelector('.rd-page b')?.textContent===String(${n})&&document.querySelector('.c-pages [data-image-index="'+(${n}-1)+'"] img.opacity-100')?.naturalWidth>0`,'vertical fixture page '+n+' decoded')
+  await waitVerticalPage(1)
+  assert.equal(await js(exists('.vertical-page-fit')),false,'default horizontal')
+  await waitDecodedIndices([0,1])
+  await pause(300)
+  const beforeVerticalToggle=new Map(verticalHits)
+  await click('.rd-top-btn','')
+  await click(verticalSwitch,'关闭')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await wait(exists('.vertical-page-fit'),'current decoded short image fits real visual viewport')
+  assert.equal(await js('return getComputedStyle(document.querySelector(".c-paged")).touchAction.includes("pan-x")'),true)
+  assert.deepEqual([...verticalHits],[...beforeVerticalToggle],'axis setting itself must not fetch')
+  assert.equal(await js('return localStorage.getItem("moehub_comic_prefs")'),savedVerticalPrefs,'vertical mode stays session only')
+  const verticalTap=async(fraction)=>{
+    const {x,y}=await js('return {x:Math.floor(innerWidth*.5),y:Math.floor(innerHeight*arguments[0])}',[fraction])
+    await wait(`return !!document.elementFromPoint(${x},${y})?.closest(".c-content")`,'vertical tap target actually reachable')
+    await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]})
+    await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  }
+  const verticalUpSwipe=async()=>{
+    const {x,y0,y1}=await js('return {x:Math.floor(innerWidth/2),y0:Math.floor(innerHeight*.76),y1:Math.floor(innerHeight*.26)}')
+    await wait(`return !!document.elementFromPoint(${x},${y0})?.closest(".c-content")`,'up swipe target actually reachable')
+    await cdp('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y:y0,id:1}]})
+    for(let i=1;i<=4;i++){
+      await cdp('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:Math.round(y0+(y1-y0)*i/4),id:1}]})
+      await pause(35)
+    }
+    await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+  }
+  const verticalKey=async(key,code)=>{
+    await cdp('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:code})
+    await cdp('Input.dispatchKeyEvent',{type:'keyUp',key,code:key,windowsVirtualKeyCode:code})
+  }
+  await verticalTap(.8)
+  await waitVerticalPage(2);await wait(exists('.vertical-page-fit'),'next short image remains fit')
+  await verticalTap(.2)
+  await waitVerticalPage(1);await wait(exists('.vertical-page-fit'),'previous short image fit')
+  await verticalUpSwipe()
+  await waitVerticalPage(2);await wait(exists('.vertical-page-fit'),'actual vertical swipe turns fit page')
+  await verticalKey('ArrowUp',38)
+  await waitVerticalPage(1);await wait(exists('.vertical-page-fit'),'ArrowUp previous')
+  await verticalKey('ArrowDown',40)
+  await waitVerticalPage(2);await wait(exists('.vertical-page-fit'),'ArrowDown next')
+  // The next page is much taller than the viewport. Do not force-fit it or
+  // take over its native vertical scroll, even with vertical option selected.
+  await verticalKey('ArrowDown',40)
+  await waitVerticalPage(3)
+  await wait('return !document.querySelector(".vertical-page-fit")&&document.scrollingElement.scrollHeight>innerHeight+50','tall image loses fit and keeps scroll')
+  assert.ok(await js('return getComputedStyle(document.querySelector(".c-paged")).touchAction.includes("pan-y")'))
+  assert.ok(await js('return document.querySelector(".c-pages img").getBoundingClientRect().height>innerHeight'),'long image retains its real scrollable height')
+  await pause(450)
+  const initialLongScroll=await js('return scrollY')
+  await verticalUpSwipe()
+  await wait(`return scrollY>${initialLongScroll+50}`,'actual long image swipe scrolls natively')
+  assert.equal(await coverLabel(),'3/5','long native scroll does not turn page')
+  await verticalKey('ArrowDown',40)
+  assert.equal(await coverLabel(),'3/5','ArrowDown not intercepted on long image')
+  // RTL horizontal fallback remains available for the long image.
+  await realSwipeRight()
+  await waitVerticalPage(4)
+  await wait(exists('.vertical-page-fit'),'short image fit restored after horizontal fallback')
+  await pause(450)
+  await click('.rd-top-btn','')
+  await js(`const slider=document.querySelector('#comic-zoom');slider.value='150';slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}))`)
+  await click('.c-set button[aria-label="关闭设置"]')
+  await wait('return !document.querySelector(".vertical-page-fit")&&!!document.querySelector(".c-paged.zoomed")','zoom suspends vertical touch policy')
+  assert.equal(await js('return getComputedStyle(document.querySelector(".c-paged")).touchAction.includes("pan-x")'),false)
+  await verticalKey('ArrowDown',40)
+  assert.equal(await coverLabel(),'4/5','zoomed ArrowDown is native')
+  await click('.rd-top-btn','')
+  await js(`const slider=document.querySelector('#comic-zoom');slider.value='100';slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}))`)
+  await click('.c-set button[aria-label="关闭设置"]')
+  await js('window.scrollTo(0,0)')
+  await wait(exists('.vertical-page-fit'),'fit restored after zoom reset')
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:160,deviceScaleFactor:2,mobile:true})
+  await wait('return !document.querySelector(".vertical-page-fit")','shorter visual viewport revokes fit')
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true})
+  await js('window.scrollTo(0,0)')
+  await wait(exists('.vertical-page-fit'),'fit restored after viewport resize')
+  await cdp('Emulation.setPageScaleFactor',{pageScaleFactor:1.2})
+  await wait('return window.visualViewport.scale>1&&!document.querySelector(".vertical-page-fit")','visual viewport pinch scale suspends vertical paging')
+  await cdp('Emulation.setPageScaleFactor',{pageScaleFactor:1})
+  await js('window.scrollTo(0,0)')
+  await wait(exists('.vertical-page-fit'),'fit restored after pinch reset')
+  // Single-page option does not change existing RTL double-page behavior.
+  await click('.rd-top-btn','')
+  await click('.c-set .c-seg button','双页')
+  await wait('return !document.querySelector(".vertical-page-fit")&&!document.querySelector(".c-set [aria-label=单页竖向翻页]")','double-page stays horizontal')
+  await click('.c-set button[aria-label="关闭设置"]')
+  assert.equal(await js('return getComputedStyle(document.querySelector(".c-pages")).flexDirection'),'row-reverse')
+  await click('.rd-top-btn','')
+  await click('.c-set .c-seg button','单页')
+  await click(verticalSwitch,'开启')
+  await click('.c-set button[aria-label="关闭设置"]')
+  assert.equal(await js(exists('.vertical-page-fit')),false,'explicit off retains default horizontal')
+  await backToResults('Fixture vertical single')
+  console.log('PASS optional vertical single-page real fit, up/down taps/swipe/keys, long native scrolling, zoom/viewport/pinch fallback, RTL double-page unchanged, no re-fetch on setting')
   await cdp('Emulation.setTouchEmulationEnabled',{enabled:false})
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
   console.log('PASS 274-page synthetic dark mobile viewport, visible controls, lazy scroll, return')
