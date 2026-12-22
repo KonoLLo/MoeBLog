@@ -301,7 +301,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">视频源</h1>
-        <p class="src-lead">苹果 CMS 协议采集站，填接口地址即可，不用写适配器。管理接口地址、响应延迟与单源超时。 点击普通源 / 特殊源标识切换；特殊源默认不参与搜索；视频搜索默认聚合全部已启用的普通源。</p>
+        <p class="src-lead">苹果 CMS 协议采集站，填接口地址即可，不用写适配器。管理接口地址、响应延迟与单源超时。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索；视频搜索默认聚合全部已启用的普通源。</p>
         <div class="src-stats" aria-label="视频源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个采集站</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>

@@ -150,14 +150,13 @@ video.get('/search', async (c) => {
   if (!ids.length) return c.json({ error: '要指定查哪几个采集站（一次最多 6 个）' }, 400)
 
   // 采集站普遍要几秒才响应，结果缓存 5 分钟，重复搜同一个词不用再等一遍
-  const includeSpecial = c.req.query('includeSpecial') === '1'
-  // 分类必须以本次请求的 D1 状态为准，旧浏览器源列表/KV 不能绕过默认搜索范围。
+  // 分类必须以本次请求的 D1 状态为准，旧浏览器源列表/KV 和旧 opt-in 参数都不能绕过搜索范围。
   const { results } = await c.env.DB.prepare(
-    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 AND id IN (${ids.map(() => '?').join(',')}) AND (is_special = 0 OR ? = 1) ORDER BY COALESCE(sort_order, id), id`,
-  ).bind(...ids, includeSpecial ? 1 : 0).all<SiteRow>()
+    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 AND id IN (${ids.map(() => '?').join(',')}) AND is_special = 0 ORDER BY COALESCE(sort_order, id), id`,
+  ).bind(...ids).all<SiteRow>()
   const wanted = new Set(ids)
-  const sites = (results ?? []).filter(s => wanted.has(s.id) && (!s.is_special || includeSpecial))
-  const payload = await cacheJson(c.executionCtx, `video-search:v2:${await siteVersion(sites)}:${includeSpecial ? 1 : 0}:${q}:${ids.join('.')}`, 300, async () => {
+  const sites = (results ?? []).filter(s => wanted.has(s.id) && !s.is_special)
+  const payload = await cacheJson(c.executionCtx, `video-search:v3:${await siteVersion(sites)}:${q}:${ids.join('.')}`, 300, async () => {
     const settled = await Promise.allSettled(sites.map((s) => searchSite(s, q)))
 
     const items: VideoItem[] = []

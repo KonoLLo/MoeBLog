@@ -14,7 +14,7 @@ export async function loadSearchLevels(kind: 'video' | 'comic' | 'read', signal?
 }
 
 export function sourceLabel(name: string, special: boolean | undefined): string {
-  return special ? name + ' · 特殊源' : name
+  return special ? name + ' · 特殊源（仅浏览）' : name
 }
 
 export function chooseSearchSources<T>(
@@ -22,17 +22,15 @@ export function chooseSearchSources<T>(
   idOf: (item: T) => number | undefined,
   levels: SourceLevels,
   selected: number | undefined,
-  options: { includeSpecial?: boolean; explicitSpecial?: number; exclude?: number } = {},
+  options: { exclude?: number } = {},
 ): T[] {
-  // Only enabled IDs returned by the server may take part. Explicit choice may
-  // select one special source; it never implicitly enables other special sources.
+  // Only currently enabled ordinary IDs returned by the server may take part.
   const available = sources.filter(s => {
     const id = idOf(s)
-    return id != null && levels.has(id)
+    return id != null && levels.get(id) === false
   })
-  const ordinary = (s: T) => options.includeSpecial || !levels.get(idOf(s)!)
-  if (options.exclude != null) return available.filter(s => idOf(s) !== options.exclude && ordinary(s))
+  if (options.exclude != null) return available.filter(s => idOf(s) !== options.exclude)
   const current = available.find(s => idOf(s) === selected)
-  if (current && (ordinary(current) || options.explicitSpecial === selected)) return [current]
-  return available.filter(ordinary)
+  if (current) return [current]
+  return available
 }

@@ -26,23 +26,20 @@ const rows = [{id:1},{id:2},{id:3},{id:4}]
 const levels = levelMap([{id:1,is_special:0},{id:2,is_special:1},{id:3,is_special:1}])
 const ids = (selected, options) => chooseSearchSources(rows, s => s.id, levels, selected, options).map(s => s.id)
 
-test('默认聚合及默认直搜跳过特殊源，显式选择/勾选才允许，停用源永不参与', () => {
+test('所有前台搜索都排除特殊和停用源，旧开关与明确选择也不能开启', () => {
   assert.deepEqual(ids(undefined), [1])
   assert.deepEqual(ids(1), [1])
   assert.deepEqual(ids(2), [1])
-  assert.deepEqual(ids(2, {explicitSpecial:2}), [2])
-  assert.deepEqual(ids(undefined, {explicitSpecial:2}), [1])
-  assert.deepEqual(ids(undefined, {includeSpecial:true}), [1,2,3])
-  assert.deepEqual(ids(2, {includeSpecial:true}), [2])
-  assert.deepEqual(ids(4, {includeSpecial:true}), [1,2,3])
-  assert.deepEqual(ids(1, {exclude:1,explicitSpecial:2}), [])
-  assert.deepEqual(ids(1, {exclude:1,includeSpecial:true}), [2,3])
+  assert.deepEqual(ids(2, {explicitSpecial:2}), [1])
+  assert.deepEqual(ids(undefined, {includeSpecial:true}), [1])
+  assert.deepEqual(ids(2, {includeSpecial:true}), [1])
+  assert.deepEqual(ids(4, {includeSpecial:true}), [1])
+  assert.deepEqual(ids(1, {exclude:1,includeSpecial:true}), [])
   assert.deepEqual(chooseSearchSources([{id:2}], s=>s.id, levels, 2), [])
-  // A previous ordinary source selection is not permission to include it after reclassification.
   assert.deepEqual(ids(2, {explicitSpecial:undefined}), [1])
 })
 
-test('视频浏览器聚合请求默认不带 opt-in，明确启用时每批传递 opt-in', async t => {
+test('视频浏览器聚合请求永不向 API 传递 includeSpecial 参数', async t => {
   const calls = []
   t.mock.method(globalThis,'fetch',async input => {
     calls.push(new URL(String(input),'https://test.invalid'))
@@ -54,7 +51,7 @@ test('视频浏览器聚合请求默认不带 opt-in，明确启用时每批传�
   calls.length=0
   await aggregateSearch('普通标题', [1,2,3,4,5,6,7], undefined, undefined, true)
   assert.equal(calls.length,2)
-  assert.ok(calls.every(u=>u.searchParams.get('includeSpecial')==='1'))
+  assert.ok(calls.every(u=>!u.searchParams.has('includeSpecial')))
 })
 
 function fixture(t) {
@@ -123,9 +120,9 @@ test('真实 Hono 管理/公开/搜索接口保留源配置，默认请求不命
   assert.deepEqual(videoCalls.splice(0),[1])
   assert.deepEqual((await search('ids=2')).items,[])
   assert.deepEqual(videoCalls.splice(0),[])
-  assert.deepEqual((await search('ids=2&includeSpecial=1')).items.map(s=>s.siteId),[2])
-  assert.deepEqual(videoCalls.splice(0),[2])
-  assert.deepEqual((await search('ids=1,2,3&includeSpecial=1')).items.map(s=>s.siteId),[1,2])
+  assert.deepEqual((await search('ids=2&includeSpecial=1')).items,[])
+  assert.deepEqual(videoCalls.splice(0),[])
+  assert.deepEqual((await search('ids=1,2,3&includeSpecial=1')).items.map(s=>s.siteId),[1])
   assert.deepEqual((await search('ids=2&includeSpecial=true')).items,[])
   const publicSites = await (await get(video,'/sites')).json()
   assert.deepEqual(publicSites.sites.map(s=>[s.id,s.is_special]),[[1,0],[2,1]])
@@ -160,14 +157,12 @@ test('真实 Hono 管理/公开/搜索接口保留源配置，默认请求不命
   videoCalls.length = 0
   const normalScope = await loadVideoSearchScope()
   assert.deepEqual(normalScope.ids,[1,6])
-  assert.equal(normalScope.allowSpecial,false)
-  await aggregateSearch('聚合测试',normalScope.ids,undefined,undefined,normalScope.allowSpecial)
+  await aggregateSearch('聚合测试',normalScope.ids)
   assert.deepEqual(videoCalls.splice(0),[1,6])
-  const allScope = await loadVideoSearchScope(true)
-  assert.deepEqual(allScope.ids,[1,2,6])
-  assert.equal(allScope.allowSpecial,true)
-  await aggregateSearch('聚合测试',allScope.ids,undefined,undefined,allScope.allowSpecial)
-  assert.deepEqual(videoCalls.splice(0),[1,2,6])
+  // Even direct API opt-in cannot bypass the source classification.
+  const opted = await (await get(video,'/search?q=another&ids=1,2,6&includeSpecial=1')).json()
+  assert.deepEqual(opted.items.map(s=>s.siteId),[1,6])
+  assert.deepEqual(videoCalls.splice(0),[1,6])
   assert.equal(sql.prepare("SELECT value FROM site_config WHERE key='video_default'").get().value,'2')
 })
 
@@ -181,4 +176,13 @@ test('视频搜索和单站浏览使用独立入口；后台不再提供默认�
   assert.doesNotMatch(view,/video_default/)
   assert.match(view,/pickBrowseSite\(s.id\)/)
   assert.doesNotMatch(admin,/DefaultSource/)
+})
+
+test('三种前台首页和搜索结果页都不存在允许特殊源的开关，后台仍可标记', () => {
+  for (const path of ['views/VideoView.vue','views/ComicView.vue','views/BookView.vue','components/Discovery.vue']) {
+    const view=readFileSync(new URL('../web/src/'+path,import.meta.url),'utf8')
+    assert.doesNotMatch(view,/SpecialSourceToggle|includeSpecial|include-special|explicitSpecial|包含特殊源/)
+  }
+  const admin=readFileSync(new URL('../web/src/components/admin/SourceLevelControl.vue',import.meta.url),'utf8')
+  assert.match(admin,/普通源|特殊源/)
 })

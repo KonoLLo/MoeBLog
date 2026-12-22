@@ -265,7 +265,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">漫画源</h1>
-        <p class="src-lead">Venera .js 书源，脚本在浏览器 Web Worker 沙箱里运行。管理书源、图片策略与默认源。 点击普通源 / 特殊源标识切换；特殊源默认不参与搜索。</p>
+        <p class="src-lead">Venera .js 书源，脚本在浏览器 Web Worker 沙箱里运行。管理书源、图片策略与默认源。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索。</p>
         <div class="src-stats" aria-label="漫画源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>

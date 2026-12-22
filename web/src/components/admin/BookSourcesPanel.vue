@@ -215,7 +215,7 @@ onMounted(() => {
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">小说源</h1>
-        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。管理书源、登录状态与默认源。 点击普通源 / 特殊源标识切换；特殊源默认不参与搜索。</p>
+        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。管理书源、登录状态与默认源。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索。</p>
         <div class="src-stats" aria-label="小说源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
