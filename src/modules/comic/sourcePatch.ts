@@ -100,6 +100,14 @@ const GODA_IMAGE_NEW = `  comic = {
     },
     onThumbnailLoad: (url) => {`
 
+const GODA_ID_OLD = `      const mangaEl = document.querySelector("#mangachapters");
+      const mangaId = mangaEl && mangaEl.attributes ? mangaEl.attributes["data-mid"] : null;`
+
+const GODA_ID_NEW = `      const mangaEl = document.querySelector("#mangachapters") ||
+        document.querySelector("#bookmarkData[data-mid]") ||
+        document.querySelector("[data-mid]");
+      const mangaId = mangaEl && mangaEl.attributes ? mangaEl.attributes["data-mid"] : null;`
+
 function replaceOnce(script: string, from: string, to: string): string {
   if (!script.includes(from)) return script
   return script.replace(from, to)
@@ -115,6 +123,10 @@ export function patchComicSourceScript(script: string): string {
     src.includes(GODA_IMAGE_OLD)
   ) {
     src = replaceOnce(src, GODA_IMAGE_OLD, GODA_IMAGE_NEW)
+  }
+  // 部分作品详情页没有 #mangachapters，只有 #bookmarkData[data-mid]，旧脚本会误报“无法获取漫画ID”
+  if (src.includes('class Goda extends ComicSource') && src.includes(GODA_ID_OLD)) {
+    src = replaceOnce(src, GODA_ID_OLD, GODA_ID_NEW)
   }
   // Baozi's catalog links contain the section and slot, which need not be sequential.
   // Prefer the chapter URL published by the cn.webmota.com redirect (no extra proxy hop).

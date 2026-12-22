@@ -734,10 +734,10 @@ function clearResults() {
 
 function loadSourceRows(signal?: AbortSignal) {
   return cached<SourceRow[]>(
-    'comic:sources:v4',
+    'comic:sources:v5',
     TTL.sources,
     async (runSignal) => {
-      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=4', { signal: runSignal, cache:'reload' })
+      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=5', { signal: runSignal, cache:'reload' })
       return d.sources || []
     },
     signal,

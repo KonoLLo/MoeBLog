@@ -150,3 +150,22 @@ test('盾页/限流页识别：挑战标题、CF 标记、短错误页与空页'
     false,
   )
 })
+
+test('GoDa 源脚本补丁：详情页回退读取 bookmarkData 的 data-mid', () => {
+  const sample = `class Goda extends ComicSource {
+  comic = {
+    loadInfo: async (id) => {
+      const mangaEl = document.querySelector("#mangachapters");
+      const mangaId = mangaEl && mangaEl.attributes ? mangaEl.attributes["data-mid"] : null;
+      if (!mangaId) {
+        throw "无法获取漫画ID";
+      }
+      return mangaId;
+    }
+  }
+}`
+  const patched = patchComicSourceScript(sample)
+  assert.match(patched, /#bookmarkData\[data-mid\]/)
+  assert.match(patched, /document\.querySelector\("\[data-mid\]"\)/)
+  assert.equal(patchComicSourceScript(patched), patched)
+})
