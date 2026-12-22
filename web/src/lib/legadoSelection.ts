@@ -86,6 +86,35 @@ function attrSteps(rule:string):string[] {
   parts.push(rule.slice(start).trim())
   return parts
 }
+// Only inspect rules containing %% so legacy &&/|| evaluation is untouched.
+// Ignore quotes, escaped delimiters and balanced CSS/JSON groups; reject a
+// top-level mix or malformed/dangling interleave instead of guessing precedence.
+function interleaveColumns(rule:string):string[]|undefined {
+  if(!rule.includes('%%'))return
+  const stack:string[]=[],parts:string[]=[],ops:string[]=[]
+  let quote='',start=0,invalid=false
+  const close:Record<string,string>={'(':')','[':']','{':'}'}
+  for(let i=0;i<rule.length;i++){
+    const c=rule[i]
+    if(c==='\\'){i++;continue}
+    if(quote){if(c===quote)quote='';continue}
+    if(c==='"'||c==="'"){quote=c;continue}
+    if(Object.hasOwn(close,c)){stack.push(close[c]);continue}
+    if(')]}'.includes(c)){if(stack.pop()!==c)invalid=true;continue}
+    if(stack.length)continue
+    const op=rule.slice(i,i+2)
+    if(op==='%%'||op==='&&'||op==='||'){
+      parts.push(rule.slice(start,i).trim());ops.push(op);i++;start=i+1
+    }
+  }
+  if(!ops.includes('%%')){
+    if(invalid||quote||stack.length)throw Error('书源 JS 交错列表分隔符不明确')
+    return
+  }
+  parts.push(rule.slice(start).trim())
+  if(invalid||quote||stack.length||ops.some(op=>op!=='%%')||parts.length>8||parts.some(p=>!p))throw Error('书源 JS 交错列表规则无效、混合组合或超出预算')
+  return parts
+}
 function isRuleSafe(rule:string):boolean {
   return !!rule&&rule.length<=MAX_RULE&&!/@js:|<\s*\/?\s*js\s*>|@(?:put|get):|\{\{|##/i.test(rule)
 }
@@ -170,12 +199,35 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
   }
   let html:DocumentFragment|undefined
   const budget={nodes:0}
-  let indexedScanned=0
-  function one(raw:string,depth=0):SelectionResult {
+  let indexedScanned=0,interleaveScanned=0
+  function spendInterleaveNodes(count:number){interleaveScanned+=count;if(interleaveScanned>MAX_NODES)throw Error('书源 JS 交错列表节点超出预算')}
+  const interleaveBudget={remaining:50000}
+  function one(raw:string,depth=0,strictColumn=false):SelectionResult {
     if(depth>16||!isRuleSafe(raw))throw Error('书源 JS 选择器规则超出预算或无效')
+    const columns=interleaveColumns(raw)
+    if(columns){
+      if(strictColumn)throw Error('书源 JS 交错列表不支持嵌套组合')
+      let total=0
+      const lists=columns.map(column=>{
+        const result=one(column,depth+1,true)
+        total+=result.items.length
+        if(total>MAX_ITEMS)throw Error('书源 JS 交错列表结果超出数量预算')
+        return result
+      })
+      const kind=lists[0].kind
+      if(lists.some(list=>list.kind!==kind))throw Error('书源 JS 交错列表结果类型不一致')
+      // Original Legado drops empty text/JSON lists before choosing the first
+      // anchor. JSoup getElements retains empty lists, including the first.
+      const active=req.kind==='elements'&&!hasJson?lists:lists.filter(list=>list.items.length)
+      const items:unknown[]=[]
+      for(let row=0;row<(active[0]?.items.length??0);row++){
+        for(const list of active)if(row<list.items.length)items.push(list.items[row])
+      }
+      return {kind,items:boundItems(items)}
+    }
     const pair=combine(raw,req.kind==='elements')
     if(pair){
-      if(pair.op==='%%')throw Error('书源 JS 选择器暂不支持交错列表')
+      if(pair.op==='%%'||strictColumn)throw Error('书源 JS 交错列表规则无效')
       const left=one(pair.left.trim(),depth+1)
       if(pair.op==='||'){
         const found=req.kind==='texts'?left.items.some(x=>req.isUrl?!!urlValue(stringValue(x),req.baseUrl):!!stringValue(x)):left.items.length>0
@@ -188,6 +240,8 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
       return {kind:left.kind,items:boundItems([...left.items,...right.items])}
     }
     const clean=raw.replace(/^@(?:json|css):\s*/i,'')
+    const jsonRule=clean==='$'||clean.startsWith('$.')||clean.startsWith('$[')
+    if(strictColumn&&(isXPathRule(clean)||hasJson!==jsonRule||hasJson&&/^@css:/i.test(raw)||!hasJson&&/^@json:/i.test(raw)))throw Error('书源 JS 交错列表仅支持同类纯 CSS 或 JSONPath')
     if(isXPathRule(clean)){
       if(hasJson)return {kind:'values',items:[]}
       if(clean.length>512||(clean.match(/\/\//g)?.length??0)>6||(clean.match(/\[/g)?.length??0)>8||
@@ -200,13 +254,14 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
       }
       return {kind:'values',items:list.map(x=>typeof x==='string'?x:(x as Node).textContent?.trim()??'')}
     }
-    if(clean==='$'||clean.startsWith('$.')||clean.startsWith('$[')){
+    if(jsonRule){
       if(!hasJson)return {kind:'values',items:[]}
-      const result=clean==='$'?json:jsonPath(json,clean)
+      const result=clean==='$'?json:jsonPath(json,clean,strictColumn?{strict:true,budget:interleaveBudget}:undefined)
       const list=Array.isArray(result)?result:result===''?[]:[result]
       return {kind:'values',items:boundItems(list)}
     }
     if(!hasJson&&/^@?text$/.test(clean)&&!input.startsWith('<')){
+      if(strictColumn)throw Error('书源 JS 交错列表仅支持 CSS 或 JSONPath')
       return {kind:'values',items:input?[req.input]:[]}
     }
     if(hasJson){
@@ -215,9 +270,10 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
     }
     html??=inertRoot(req.input)
     const steps=attrSteps(clean)
+    if(strictColumn&&steps.some(step=>!step))throw Error('书源 JS 交错列表 CSS 规则无效')
     const last=steps.at(-1)??''
     const attr=req.kind==='texts'&&(steps.length>1||ATTRS.has(last))?steps.pop()||'text':'text'
-    if(req.kind==='texts'&&!/^[a-zA-Z][-\w:.]*$/.test(attr))throw Error('书源 JS 选择器属性无效')
+    if(req.kind==='texts'&&(!/^[a-zA-Z][-\w:.]*$/.test(attr)||strictColumn&&!ATTRS.has(attr)&&!/^data-[-\w]+$/.test(attr)))throw Error('书源 JS 选择器属性无效')
     let els:Element[]=[]
     if(!steps.some(x=>x))els=Array.from(html.children)
     else {
@@ -232,6 +288,7 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
           for(const node of ps){
             const list=kind==='children'?Array.from(node.children):Array.from(node.querySelectorAll(kind==='class'?'[class~="'+name+'"]':kind==='id'?'[id="'+name+'"]':name))
             indexedScanned+=list.length
+            if(strictColumn)spendInterleaveNodes(list.length)
             if(indexedScanned>MAX_NODES)throw Error('书源 JS 索引选择器节点超出预算')
             const selected=spec==null?list:readIndexes(list,spec,exclude)
             if(matched.length+selected.length>MAX_ITEMS)throw Error('书源 JS 选择结果超出数量预算')
@@ -239,7 +296,15 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
           }
         }else{
           const sel=css(step)
-          try{matched=ps.flatMap(node=>Array.from(node.querySelectorAll(sel)))}catch{return {kind:req.kind==='elements'?'nodes':'values',items:[]}}
+          if(strictColumn){
+            for(const node of ps){
+              let list:Element[]
+              try{list=Array.from(node.querySelectorAll(sel))}catch{throw Error('书源 JS 交错列表 CSS 规则无效')}
+              spendInterleaveNodes(list.length)
+              if(matched.length+list.length>MAX_ITEMS)throw Error('书源 JS 交错列表结果超出数量预算')
+              matched.push(...list)
+            }
+          }else try{matched=ps.flatMap(node=>Array.from(node.querySelectorAll(sel)))}catch{return {kind:req.kind==='elements'?'nodes':'values',items:[]}}
         }
         els=boundItems(matched) as Element[]
         if(!els.length)break

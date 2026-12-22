@@ -842,3 +842,38 @@ test('JS 选择器可完整返回千章级简单目录，超过数量上限明�
   assert.deepEqual(JSON.parse(result),[1025,'章1024'])
   await assert.rejects(host.evalBookSourceJs('java.getStringList("$.rows[*]")',JSON.stringify({rows:Array.from({length:2049},(_,i)=>i)}),'https://example.org'),/超出数量预算/)
 })
+
+test('JS 纯 CSS/JSONPath %% 交错列表：首列锚定、空列差异、预算与原组合语义',async()=>{
+  const json=JSON.stringify({left:['甲','乙'],right:['一','二','多余'],third:['末'],'%%':['引号内'],empty:[]})
+  const html='<div><p class=left>甲</p><p class=left>乙</p><p class=right>一</p><p class=right>二</p><p class=right>多余</p><p class=third>末</p><p data-mark="%%">引号内</p></div>'
+  for(const workerWorks of [true,false]){
+    const {host}=realHost(createHarness({workerWorks}))
+    const run=(code,input)=>host.evalBookSourceJs(code,input,'https://fixture.invalid')
+    const select=(method,rule,input)=>run(`JSON.stringify(java.${method}(${JSON.stringify(rule)}))`,input).then(JSON.parse)
+    assert.deepEqual(await select('getStringList','$.left[*]%%$.right[*]%%$.third[*]',json),['甲','一','末','乙','二'])
+    assert.deepEqual(await select('getStringList','$.right[*]%%$.left[*]',json),['一','甲','二','乙','多余'])
+    assert.deepEqual(await select('getStringList','$.empty[*]%%$.left[*]%%$.right[*]',json),['甲','一','乙','二'])
+    assert.deepEqual(await select('getElements','$.empty[*]%%$.left[*]%%$.right[*]',json),['甲','一','乙','二'])
+    assert.deepEqual(await select('getStringList','$.empty[*]%%$.empty[*]',json),[])
+    assert.deepEqual(await select('getStringList',`$['%%'][*]%%$.left[*]`,json),['引号内','甲'])
+    assert.deepEqual(await select('getStringList','.left@text%%.right@text%%.third@text',html),['甲','一','末','乙','二'])
+    assert.deepEqual(await select('getStringList','.missing@text%%.left@text%%.right@text',html),['甲','一','乙','二'])
+    assert.deepEqual(await select('getStringList','[data-mark="%%"]@text',html),['引号内'])
+    assert.deepEqual(await select('getStringList','.missing@text||.left@text',html),['甲','乙'])
+    assert.deepEqual(await select('getStringList','.left@text&&.third@text',html),['甲','乙','末'])
+    const elems=rule=>run(`JSON.stringify(java.getElements(${JSON.stringify(rule)}).map(x=>x.text()))`,html).then(JSON.parse)
+    assert.deepEqual(await elems('.left%%.right%%.third'),['甲','一','末','乙','二'])
+    assert.deepEqual(await elems('.missing%%.left'),[],'JSoup getElements retains empty first column')
+    assert.deepEqual(await elems('.left%%.missing%%.right'),['甲','一','乙','二'])
+    for(const rule of ['$.left[*]%%$.right[*]&&$.third[*]','$.left[*]||$.right[*]%%$.third[*]','%%$.left[*]','$.left[*]%%','$.left[*]%%$.right[*]%%.invalid','$.left[*]%%@xpath://a','$.left[*]%%$.right[?()]','$.left[%%$.right[*]','$.left[*]%%@js:evil()',Array(9).fill('$.left[*]').join('%%')])
+      await assert.rejects(select('getStringList',rule,json),/交错|纯规则|JSONPath rule invalid/)
+    for(const rule of ['.left@text%%.right@onclick','.left@text%%.right[foo?]@text','.left@text%%@xpath://p','a@text%%a@text##.*'])
+      await assert.rejects(select('getStringList',rule,html),/交错|属性无效|纯规则/)
+    const big=JSON.stringify({a:Array.from({length:1025},(_,i)=>i)})
+    await assert.rejects(select('getStringList','$.a[*]%%$.a[*]',big),/数量预算/)
+    const wide='<section>'+('<p>x</p>'.repeat(1024))+'</section>'
+    await assert.rejects(select('getStringList',Array(7).fill('p@text').join('%%'),wide),/节点|数量预算/)
+    const deep=JSON.stringify({rows:Array.from({length:1800},()=>({x:1}))})
+    await assert.rejects(select('getStringList',Array(8).fill('$..missing').join('%%'),deep),/JSONPath budget|预算/)
+  }
+})

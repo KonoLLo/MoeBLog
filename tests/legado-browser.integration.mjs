@@ -106,7 +106,7 @@ const uiModes=[['text',0,'合成文字书'],['image',2,'合成图片书'],['audi
 const sources=uiModes.map(([mode,type,title],i)=>({id:i+1,name:title+'源',source_url:'https://catalog.example.org/ui-'+mode,is_special:0,rule_json:JSON.stringify({
   bookSourceName:title+'源',bookSourceUrl:'https://catalog.example.org/ui-'+mode,bookSourceType:type,searchUrl:'https://catalog.example.org/ui-'+mode+'/search?q={{key}}&page={{page}}',
   ruleSearch:{bookList:'$.items[*]',name:mode==='text'?'<js>java.getString("class.title.-1@text",result.markup)</js>':'$.name',author:mode==='text'?'<js>java.getString("tag.p@children.1@text",result.authorMarkup)</js>':'$.author',bookUrl:'$.url'},ruleBookInfo:{name:mode==='text'?'<js>java.getString("class.title[1,0]@text",result.markup).split("\\n")[0]</js>':'$.name',author:'$.author',intro:'$.intro',tocUrl:'$.toc'},
-  ruleToc:{chapterList:'$.chapters[*]',chapterName:mode==='text'?'<js>java.setContent(result.markup);java.getElement("tag.p.-1").text()</js>':'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:'$.content'}
+  ruleToc:{chapterList:'$.chapters[*]',chapterName:mode==='text'?'<js>java.getStringList(".prefix@text%%.suffix@text",result.interleaveMarkup).join(" ")</js>':'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:mode==='text'?'<js>java.getStringList("$.left[*]%%$.right[*]",result).join("\\n")</js>':'$.content'}
 })}))
 const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
 function uiDocument(url){
@@ -115,14 +115,15 @@ function uiDocument(url){
   uiHits.push([mode,part]);assert.notEqual(part,'protected','VIP chapter must not be resolved')
   if(part==='search')return {items:url.searchParams.get('page')==='1'?[{name:mode==='text'?'wrong title':title,author:mode==='text'?'wrong author':'合成作者',markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',authorMarkup:'<p><b>wrong</b><b>合成作者</b></p>',url:prefix+'book'}]:[]}
   if(part==='book')return {name:mode==='text'?'wrong detail':title,markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',author:'合成作者',intro:'用于浏览器验收的原创内容',toc:prefix+'toc'}
-  if(part==='toc')return {chapters:[{name:mode==='text'?'wrong chapter':'第1章 '+title,markup:'<p>wrong</p><p>第1章 '+title+'</p>',url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}]),...(mode==='audio'?audioFixtures.map((f,i)=>({name:'第'+(i+3)+'章 '+f.id,url:prefix+'formats/'+f.id,vip:false})):[])]}
+  if(part==='toc')return {chapters:[{name:mode==='text'?'wrong chapter':'第1章 '+title,markup:'<p>wrong</p><p>第1章 '+title+'</p>',interleaveMarkup:'<p class=prefix>第1章</p><p class=suffix>'+title+'</p><p class=suffix>不应出现的目录尾项</p>',url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}]),...(mode==='audio'?audioFixtures.map((f,i)=>({name:'第'+(i+3)+'章 '+f.id,url:prefix+'formats/'+f.id,vip:false})):[])]}
   if(part.startsWith('formats/')){
     assert.equal(mode,'audio')
     const f=audioFixtures.find(f=>f.id===part.slice(8))
     assert.ok(f,'unknown audio format fixture')
     return {content:f.url}
   }
-  return {content:mode==='text'?('这是合成章节正文，用于实际阅读器验收。'.repeat(30)):mode==='image'?JSON.stringify(['https://media.example.org/ui.png']):'https://media.example.org/ui.wav'}
+  if(mode==='text')return {content:'错误旧正文',left:['这是合成章节正文，用于实际阅读器验收。'.repeat(30),'交错正文第二行甲'],right:['交错正文第一行乙','交错正文第二行乙','不应出现的正文尾项']}
+  return {content:mode==='image'?JSON.stringify(['https://media.example.org/ui.png']):'https://media.example.org/ui.wav'}
 }
 const uiMedia=[]
 const fail=[]
@@ -251,6 +252,12 @@ try {
       const ix='<section><p class=title>A</p><p class=title>B</p></section><section><p class=title>C</p><p class=title>D</p></section>';
       const selected=await evalBookSourceJs('JSON.stringify([java.getStringList("class.title[2,0,2,99]@text"),java.getStringList("tag.section@children.-1@text"),java.getStringList("class.title!1@text"),java.getElement("class.title.-1").text()])',ix,'https://catalog.example.org/');
       ck(JSON.stringify(JSON.parse(selected))===JSON.stringify([['C','A'],['B','D'],['A','C','D'],'D']),'native indexed selector bridge');
+      const zig='<p class="left">甲</p><p class="left">乙</p><p class="right">一</p><p class="right">二</p><p class="right">尾</p><p class="third">末</p>';
+      const interleaved=await evalBookSourceJs('JSON.stringify([java.getStringList(".left@text%%.right@text%%.third@text"),java.getElements(".missing%%.left").size(),java.getStringList(".missing@text%%.left@text")])',zig,'https://catalog.example.org/');
+      ck(JSON.stringify(JSON.parse(interleaved))===JSON.stringify([['甲','一','末','乙','二'],0,['甲','乙']]),'native CSS interleave and empty column semantics');
+      const jsonInterleave=await evalBookSourceJs('JSON.stringify(java.getStringList("$.empty[*]%%$.left[*]%%$.right[*]"))',JSON.stringify({empty:[],left:['甲','乙'],right:['一','二','尾']}),'https://catalog.example.org/');
+      ck(JSON.stringify(JSON.parse(jsonInterleave))===JSON.stringify(['甲','一','乙','二']),'native JSON interleave semantics');
+
       const source={bookSourceUrl:'https://catalog.example.org',bookSourceType:0,
        searchUrl:'https://catalog.example.org/search?q={{key}}',
        ruleSearch:{bookList:'.book',name:'<js>java.getString("a@text")</js>',author:'span@text',bookUrl:'a@href'},
@@ -334,8 +341,12 @@ try {
     await wait('return document.querySelector(".book-detail h1")?.textContent.includes(arguments[0])&&!!document.querySelector(".toc-list button")','TOC '+title,[title])
   }
   await openBook('合成文字书')
+  assert.equal(await js('return [...document.querySelectorAll(".toc-list button")].some(e=>e.textContent.includes("第1章 合成文字书"))&&!document.querySelector(".toc-list").textContent.includes("不应出现的目录尾项")'),true,'actual interleaved directory title')
   await click('.toc-list button','第1章')
   await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是合成章节正文")','actual text render')
+  assert.equal(await js('const t=document.querySelector(".b-reader .prose").textContent;return t.indexOf("这是合成章节正文")<t.indexOf("交错正文第一行乙")&&t.indexOf("交错正文第一行乙")<t.indexOf("交错正文第二行甲")&&t.indexOf("交错正文第二行甲")<t.indexOf("交错正文第二行乙")&&!t.includes("不应出现的正文尾项")&&!t.includes("错误旧正文")'),true,'actual interleaved chapter text and first-column anchor')
+  console.log('PASS Legado JS pure %% interleave on actual Vue directory and chapter text')
+
   await click('.rd-back');await wait('return !!document.querySelector(".toc-list button")','back to directory')
   await openBook('合成图片书')
   assert.equal(await js('return [...document.querySelectorAll(".toc-list button")].find(e=>e.textContent.includes("会员禁用"))?.disabled'),true)
