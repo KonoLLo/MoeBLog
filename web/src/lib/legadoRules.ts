@@ -290,3 +290,32 @@ export function combine(rule: string, list = false) {
       return { left: rule.slice(0, i), right: rule.slice(i + 2), op }
   }
 }
+
+// 阅读的 .0:2 指两个位置，[0:2] 则包含中间项和终点。
+export function readIndexes<T>(list: T[], spec: string, exclude: boolean) {
+  const n = list.length
+  if (!n) return []
+  const positions = new Set<number>()
+  const offset = (s: string) => Number(s) < 0 ? n + Number(s) : Number(s)
+  const clamp = (i: number) => Math.max(0, Math.min(i, n - 1))
+  for (const part of spec.split(',')) {
+    const fields = part.split(':').map(s => s.trim())
+    if (fields.length > 3 || fields.some(s => s && !/^-?\d+$/.test(s))) return []
+    const [a, b, stride] = fields
+    if (fields.length === 1) {
+      const i = offset(a)
+      if (a && i >= 0 && i < n) positions.add(i)
+      continue
+    }
+    const start = a ? offset(a) : 0
+    const end = b ? offset(b) : n - 1
+    if ((start < 0 && end < 0) || (start >= n && end >= n)) continue
+    const step = Number(stride || 1)
+    const distance = step > 0 ? step : Math.max(1, n + step)
+    const first = clamp(start), last = clamp(end)
+    const direction = first <= last ? 1 : -1
+    for (let i = first; direction * (last - i) >= 0; i += direction * distance) positions.add(i)
+    if (positions.size === n) break
+  }
+  return exclude ? list.filter((_, i) => !positions.has(i)) : Array.from(positions, i => list[i])
+}
