@@ -23,6 +23,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+      - name: Isolated Worker authentication acceptance
+        run: node --test tests/auth-hardening.integration.mjs
       - name: Isolated Worker security acceptance
         run: node --test tests/security-acceptance.integration.mjs
       - name: Venera Chromium regression (local fixture)
