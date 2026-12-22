@@ -43,6 +43,8 @@ import BrowseHero from '@/components/BrowseHero.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
+import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
+import { comicTagSuggestions } from '@/lib/comicTagSuggestions'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
 
@@ -214,6 +216,16 @@ const sourceOptions = computed(() =>
       ]
     : [],
 )
+
+// Suggestions only use the known enabled ordinary source and the current
+// input. They are never gathered from search/shelf history or fetched.
+const localTagSuggestions = computed(() => {
+  const key = srcKey.value
+  const id = sourceIds.get(key)
+  if (!key || booting.value || loadingHome.value || id == null ||
+      levels.value.get(id) !== false || sources.value.find(s=>s.key===key)?.tagSuggestions !== true) return undefined
+  return comicTagSuggestions(q.value)
+})
 
 function readProgress(): Record<string, ProgressItem> {
   try {
@@ -1200,6 +1212,13 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex
     maybePrepareNext()
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== readerSeq) return
+    if (previewIndex !== undefined) {
+      loadingEp.value = false
+      stage.value = 'detail'
+      restorePosition(beforeReader)
+      toast('无法确认此预览对应的公开正文页，请重试或使用普通阅读入口。','err')
+      return
+    }
     if (seq === readerSeq) err.value = e instanceof Error ? e.message : '加载图片失败'
   } finally {
     if (seq === readerSeq && !signal.aborted) loadingEp.value = false
@@ -1232,8 +1251,10 @@ async function imagePipelineFor(sourceKey: string, signal?: AbortSignal) {
   try {
     return (await imagePipeline(sourceKey, signal)).image
   } catch (e) {
-    if (signal?.aborted) throw e
-    return false
+    if (signal?.aborted || isAbortError(e)) throw e
+    // Unknown is not a source declaration of no image hook. Do not fall back
+    // to an unprocessed URL or use an unverified static preview as a reader.
+    throw new Error('无法确认漫画图片处理方式，请重试。')
   }
 }
 
@@ -1715,7 +1736,7 @@ onMounted(async () => {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
+  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :search-component="ComicTagSearchBar" :suggestions="localTagSuggestions" :loading="booting || loadingHome" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
     <template #cover="{item}">
       <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>

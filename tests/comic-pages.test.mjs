@@ -142,3 +142,43 @@ test('图片解码卡住不触发 load 时超时释放名额并重试，且支�
   assert.equal(component.sniffType(avif.buffer), 'image/avif')
   assert.equal(sniffImageMime(avif.buffer), 'image/avif')
 })
+
+test('图片管线查询必须明确返回布尔值，错误状态不能伪装为无 hook', async () => {
+  const transport = readFileSync(new URL('../web/src/lib/comicWorker.ts', import.meta.url), 'utf8')
+  const body = transport.slice(transport.indexOf('export async function imagePipeline('), transport.indexOf('/**', transport.indexOf('export async function imagePipeline(')))
+  const exports = {}, sandbox = {
+    exports, sourceRevision: 1, TTL: {static: 1}, CALL_TIMEOUT: 1,
+    cached: (_key, _ttl, run, signal) => run(signal),
+    send: async () => ({ result: { image: false, thumb: false } }),
+  }
+  vm.runInNewContext(ts.transpile(body, {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}), sandbox)
+  assert.equal((await exports.imagePipeline('fixture')).image, false)
+  sandbox.send = async () => ({ result: { image: true, thumb: false } })
+  assert.equal((await exports.imagePipeline('fixture')).image, true)
+  for (const result of [undefined, {}, {image:'false',thumb:false}, {image:false}]) {
+    sandbox.send = async () => ({ result })
+    await assert.rejects(exports.imagePipeline('fixture'), /无法确认漫画图片处理方式/)
+  }
+  const view = readFileSync(new URL('../web/src/views/ComicView.vue', import.meta.url), 'utf8')
+  const mode = view.slice(view.indexOf('async function imagePipelineFor('),view.indexOf('type ReaderContext'))
+  const scope = {
+    exports: {}, imagePipeline: async () => ({image:false}),
+    isAbortError: e => e?.name === 'AbortError',
+  }
+  vm.runInNewContext(ts.transpile(mode + '\nexport {imagePipelineFor}', {target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}), scope)
+  assert.equal(await scope.exports.imagePipelineFor('fixture'), false)
+  scope.imagePipeline = async () => ({image:true})
+  assert.equal(await scope.exports.imagePipelineFor('fixture'), true)
+  for (const message of ['书源响应超时','sensitive error URL or token']) {
+    scope.imagePipeline = async () => { throw new Error(message) }
+    await assert.rejects(scope.exports.imagePipelineFor('fixture'), e => e.message === '无法确认漫画图片处理方式，请重试。')
+  }
+  const abort = new DOMException('cancelled','AbortError')
+  scope.imagePipeline = async () => { throw abort }
+  await assert.rejects(scope.exports.imagePipelineFor('fixture'), e=>e===abort)
+  const cancellation = new AbortController()
+  cancellation.abort()
+  const cancelled = new Error('cancelled before response')
+  scope.imagePipeline = async () => { throw cancelled }
+  await assert.rejects(scope.exports.imagePipelineFor('fixture', cancellation.signal),e=> e===cancelled)
+})

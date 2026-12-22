@@ -24,6 +24,7 @@ export interface LoadedSource {
   key: string
   name: string
   version: string
+  tagSuggestions?: true
   settings?: Array<{
     key: string
     title: string
@@ -338,7 +339,10 @@ export async function imagePipeline(
         '书源响应超时',
         sharedSignal,
       )
-      return { image: !!res.result?.image, thumb: !!res.result?.thumb }
+      if (typeof res.result?.image !== 'boolean' || typeof res.result?.thumb !== 'boolean') {
+        throw new Error('无法确认漫画图片处理方式，请重试。')
+      }
+      return { image: res.result.image, thumb: res.result.thumb }
     },
     signal,
   )

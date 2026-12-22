@@ -2,12 +2,12 @@
 import {readBackup,importBackup} from '@/lib/readerBackup'
 import {toast} from '@/lib/toast'
 import {originals,snapshot,type SnapshotKind} from '@/lib/sourceSnapshot'
-import {computed,ref,watch} from 'vue'
+import {computed,ref,watch,type Component} from 'vue'
 import {ChevronRight,BookOpen,Bookmark,ArrowRight} from 'lucide-vue-next'
 import SearchBar from './SearchBar.vue'
 import SelectMenu from './SelectMenu.vue'
 import LazyImage from './LazyImage.vue'
-const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[]}>()
+const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[],suggestions?:readonly {value:string;label:string;detail:string}[],searchComponent?:Component}>()
 const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more'])
 const query=defineModel<string>('query',{required:true})
 const source=defineModel<string|number>('source',{required:true})
@@ -59,7 +59,7 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
      <button v-if="canBrowse" @click="emit('browse')">分类</button>
      <button :class="{active:library}" @click="library=true"><Bookmark :size="16"/>我的收藏<span v-if="shelf.length">{{shelf.length}}</span></button>
    </div>
-   <SearchBar v-model="query" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" :model-value="source" :options="options" @update:model-value="pickSource"/></SearchBar>
+   <component :is="searchComponent||SearchBar" v-model="query" :suggestions="suggestions" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" :model-value="source" :options="options" @update:model-value="pickSource"/></component>
  </div>
 
  <div v-if="!library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">
