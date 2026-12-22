@@ -115,15 +115,20 @@ test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览
   t.after(()=>driver.kill())
   const endpoint='http://127.0.0.1:'+port,sessions=[]
   async function wd(p,body,method=body===undefined?'GET':'POST'){
-    const r=await fetch(endpoint+p,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(15000)})
-    const {value}=await r.json();if(!r.ok||value?.error)throw Error(value?.message||r.status);return value
+    // Finite command timeout with safe command-only diagnostic (no body or
+    // IDs, values, cookies, or credentials). Navigation need not wait for
+    // background resources; the DOM checks below remain mandatory.
+    try{
+      const r=await fetch(endpoint+p,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000)})
+      const {value}=await r.json();if(!r.ok||value?.error)throw Error(value?.error||String(r.status));return value
+    }catch(cause){throw Error('WebDriver '+method+' '+p.replace(/\/session\/[^/]+/,'/session/:id').replace(/\/element\/[^/]+/,'/element/:id')+' failed: '+cause.name+': '+cause.message)}
   }
   t.after(async()=>{for(const s of sessions)await wd('/session/'+s,undefined,'DELETE').catch(()=>{})})
   let ready=false
   for(let i=0;i<60;i++){try{if((await wd('/status')).ready){ready=true;break}}catch{}await pause(100)}
   assert.ok(ready,'ChromeDriver ready')
   async function browser(){
-    const s=await wd('/session',{capabilities:{alwaysMatch:{browserName:'chrome','goog:chromeOptions':{args:[
+    const s=await wd('/session',{capabilities:{alwaysMatch:{browserName:'chrome',pageLoadStrategy:'eager',timeouts:{pageLoad:20000,script:10000,implicit:0},'goog:chromeOptions':{args:[
       '--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-component-update',
       '--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1;localhost','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'
     ]}}}})
@@ -139,7 +144,9 @@ test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览
     await click('#login');await wait('测试管理员已登录')
     return {click,fill,wait,js,version:s.capabilities.browserVersion}
   }
+  console.log('D1 account Chrome: start first test browser')
   const a=await browser()
+  console.log('D1 account Chrome: first admin gate complete')
   await a.click('#read');await a.wait('阅读未授权')
   async function consent(browser,checkError=false){
     if(checkError){
@@ -165,7 +172,9 @@ test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览
   await consent(a,true)
   await a.click('#verify');await a.wait('合成授权已验证')
   await a.click('#read');await a.wait('已获授权');assert.match(await a.js('return document.querySelector("#chapter").textContent'),/原创合成正文/)
+  console.log('D1 account Chrome: first reader complete; start independent browser')
   const b=await browser()
+  console.log('D1 account Chrome: second admin gate complete')
   await b.click('#read');await b.wait('阅读未授权')
   assert.equal(await b.js('return document.querySelector("#chapter").textContent'),'')
   await b.click('#open-reader');await b.wait('个人阅读已开启')
