@@ -1,7 +1,14 @@
+import type { BookMediaKind } from './legadoAddress'
+
 export interface Chapter {
   name: string
   url: string
   alternate?: string
+  bookUrl?: string
+  mediaKind?: BookMediaKind
+  isVip?: boolean
+  isPay?: boolean
+  isVolume?: boolean
 }
 
 export function chapterUrls(ch: Chapter) {
@@ -11,6 +18,7 @@ export function chapterUrls(ch: Chapter) {
 // 只在源站的原始顺序里配对，避免排序后把不同分卷的同名章节合并。
 function adjacent(a: Chapter, b: Chapter) {
   const name = a.name.trim()
+  if (a.mediaKind && a.mediaKind !== 'text' || b.mediaKind && b.mediaKind !== 'text' || a.isVolume || b.isVolume || a.isVip || b.isVip || a.isPay || b.isPay) return false
   if (name !== b.name.trim() || !/^第\s*\d+\s*章\s*\S/.test(name)) return false
   const left = a.url.match(/^(.*\/)(\d+)(\.\w+)?$/)
   const right = b.url.match(/^(.*\/)(\d+)(\.\w+)?$/)

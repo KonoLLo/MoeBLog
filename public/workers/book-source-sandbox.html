@@ -827,6 +827,13 @@
           for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
           return btoa(bin)
         },
+        hexDecodeToString: function(s) {
+          var hex=toStr(s)
+          if(hex.length>49152||hex.length%2||!/^[0-9a-f]*$/i.test(hex))return ''
+          var bytes=new Uint8Array(hex.length/2)
+          for(var i=0;i<bytes.length;i++)bytes[i]=parseInt(hex.slice(i*2,i*2+2),16)
+          return new TextDecoder('utf-8').decode(bytes)
+        },
         base64Decode: function (s) {
           try {
             var bin = atob(toStr(s))
@@ -840,13 +847,61 @@
       }
     }
 
+    function scopedValues(raw) {
+      var values = Object.create(null)
+      function put(k,v) {
+        k=String(k);v=toStr(v)
+        if(!/^[A-Za-z0-9_.-]{1,64}$/.test(k)||/^(?:__proto__|prototype|constructor)$/i.test(k)||
+           /password|cookie|token|auth|credential|secret/i.test(k)||v.length>2048) return ''
+        if(!Object.prototype.hasOwnProperty.call(values,k)&&Object.keys(values).length>=64)return ''
+        values[k]=v
+        return v
+      }
+      if(raw&&typeof raw==='object')Object.keys(raw).slice(0,64).forEach(function(k){put(k,raw[k])})
+      return {put:put,get:function(k){return values[String(k)]||''},snapshot:function(){return values}}
+    }
+
+    function makeBook(raw) {
+      var fields=scopedValues(raw&&raw.values)
+      var type=raw&&typeof raw.type==='number'?raw.type:-1
+      return {
+        get type(){return type},set type(v){var n=Number(v);if(Number.isInteger(n)&&n>=-1&&n<=255)type=n},
+        setVariable:function(v){return fields.put('variable',v)},
+        getVariableMap:function(){return new HashMap(fields.snapshot())},
+        putVariable:fields.put,getVariable: function(k){return fields.get(k===undefined?'variable':k)},
+        put:fields.put,get:fields.get,
+        snapshot:function(){return {type:type,values:fields.snapshot()}}
+      }
+    }
+
+    function makeChapter(raw) {
+      var fields=scopedValues(raw&&raw.values)
+      return {
+        putVariable:fields.put,getVariable:function(k){return fields.get(k===undefined?'variable':k)},
+        setVariable:function(v){return fields.put('variable',v)},put:fields.put,get:fields.get,
+        snapshot:function(){return {values:fields.snapshot()}}
+      }
+    }
+
+    function jsonResult(value) {
+      if(value&&typeof value==='object'&&!Array.isArray(value)&&
+           !Object.prototype.hasOwnProperty.call(value,'toString')) {
+        // Row objects support result.field; older web rules using
+        // JSON.parse(result) still work by serializing this plain data object.
+        Object.defineProperty(value,'toString',{value:function(){return JSON.stringify(value)},enumerable:false})
+      }
+      return value
+    }
+
     function makeSource(msg) {
       var variable = typeof msg.variable === 'string' ? msg.variable : ''
       var loginHeader = typeof msg.loginHeader === 'string' ? msg.loginHeader : ''
       var loginInfo = msg.loginInfo && typeof msg.loginInfo === 'object' ? msg.loginInfo : {}
       var sourceKey = typeof msg.sourceKey === 'string' ? msg.sourceKey : ''
       var sourceHeader = typeof msg.sourceHeader === 'string' ? msg.sourceHeader : ''
+      var fields=scopedValues(msg.sourceValues)
       return {
+        put:fields.put,get:fields.get,snapshot:fields.snapshot,
         getVariable: function () { return variable },
         setVariable: function (v) { variable = toStr(v) },
         getLoginHeader: function () { return loginHeader },
@@ -862,43 +917,35 @@
       }
     }
 
-    function runJsExpr(code, result, baseUrl, lib, java, source) {
+    function runJsExpr(code, result, baseUrl, lib, java, source, book, chapter) {
       if (!code) return ''
       var prelude = lib ? lib + '\n' : ''
       function make(body) {
         var fn = new Function(
-          'result', 'baseUrl', 'java', 'Packages', 'source', ...JS_BLOCKED_GLOBALS,
+          'result', 'baseUrl', 'java', 'Packages', 'source', 'book', 'chapter', ...JS_BLOCKED_GLOBALS,
           prelude + body,
         )
         return fn.apply(
           null,
-          [result, baseUrl, java, Packages, source].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })),
+          [result, baseUrl, java, Packages, source, book, chapter].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })),
         )
       }
-      // 先用 eval 取完成值（语句块/表达式只执行一次），带顶层 return 的代码再走函数体
-      var attempts = [
-        function () { return make('return eval(' + JSON.stringify(code) + ')') },
-        function () { return make('return (' + code + ')') },
-        function () { return make(code) },
-      ]
-      for (var i = 0; i < attempts.length; i++) {
-        var v
-        try {
-          v = attempts[i]()
-        } catch (_) {
-          continue
-        }
-        try {
-          if (v == null) return ''
-          if (Array.isArray(v) || Object.prototype.toString.call(v) === '[object Object]') {
-            return JSON.stringify(v) || ''
-          }
-          return String(v)
-        } catch (_) {
-          return ''
-        }
+      var v
+      try { v=make('return eval(' + JSON.stringify(code) + ')') }
+      catch(err) {
+        // A missing synchronous request is replayed by the host. Never
+        // execute another interpretation of the same rule after runtime work.
+        if(activeMissing.length)return ''
+        if(err&&err.name==='SyntaxError'&&/return/i.test(String(err.message||''))) {
+          try{v=make(code)}catch(next){if(activeMissing.length)return '';throw Error('书源规则 JS 执行失败或宿主功能暂不支持')}
+        } else throw Error('书源规则 JS 执行失败或宿主功能暂不支持')
       }
-      return ''
+      try {
+        if(v==null)return ''
+        if(Array.isArray(v)||Object.prototype.toString.call(v)==='[object Object]')return JSON.stringify(v)||''
+        return String(v)
+      }catch(_){return ''}
+
     }
 
     env.onMessage(function (msg) {
@@ -907,22 +954,24 @@
       var value = ''
       var error = ''
       var java = null
-      var source = null
+      var source = null, book = null, chapter = null
       activeNet = msg.net && typeof msg.net === 'object' ? msg.net : {}
       activeMissing = []
       activeSeen = {}
       try {
         java = makeJava()
         source = makeSource(msg)
+        book=makeBook(msg.book);chapter=makeChapter(msg.chapter)
         value = runJsExpr(
           String(msg.code == null ? '' : msg.code),
           Array.isArray(msg.elements)
             ? deserializeElements(msg.elements)
-            : String(msg.result == null ? '' : msg.result),
+            : msg.jsonValue !== undefined ? jsonResult(msg.jsonValue) : String(msg.result == null ? '' : msg.result),
           String(msg.baseUrl == null ? '' : msg.baseUrl),
           String(msg.lib == null ? '' : msg.lib),
           java,
           source,
+          book, chapter,
         )
       } catch (err) {
         error = String((err && err.message) || err || '书源规则执行失败')
@@ -932,6 +981,7 @@
         try {
           extra.variable = String(source.getVariable() || '')
           extra.loginHeader = String(source.getLoginHeader() || '')
+          extra.sourceValues=source.snapshot();extra.book=book.snapshot();extra.chapter=chapter.snapshot()
         } catch (_) {}
       }
       if (error) {
@@ -946,6 +996,7 @@
           missing: activeMissing,
           variable: extra.variable,
           loginHeader: extra.loginHeader,
+          sourceValues:extra.sourceValues,book:extra.book,chapter:extra.chapter,
         })
       }
     })

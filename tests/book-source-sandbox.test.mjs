@@ -1,3 +1,4 @@
+import * as addresses from '../web/src/lib/legadoAddress.ts'
 import { shencouCover } from '../web/src/lib/shencouCover.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -240,7 +241,7 @@ test('书源 JS 在沙箱 Worker 中执行并保持三种规则写法', async ()
   assert.equal(completion.value, 'abc!')
 
   const bad = await h.evaluate('throw new Error("boom")', 'abc')
-  assert.deepEqual({ ok: bad.ok, value: bad.value }, { ok: true, value: '' })
+  assert.equal(bad.ok,false);assert.match(bad.error,/宿主功能暂不支持/)
 
   const empty = await h.evaluate('', 'abc')
   assert.equal(empty.value, '')
@@ -252,7 +253,7 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
   let calls = 0
   const mocks = {
     './shencouCover': { shencouCover },
-    './legadoRules': rules,
+    './legadoRules': rules, './legadoAddress': addresses,
     './abort': { throwIfAborted: signal => signal?.throwIfAborted() },
     './bookSourceSandbox': {
       async evalBookSourceJs(code, input, url, options) {
@@ -342,8 +343,8 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
   }
   const toc = await book.chaptersOf(tocSrc, tocHtml, 'https://example.test/info.php?aid=1')
   assert.deepEqual(JSON.parse(JSON.stringify(toc.list)), [
-    { name: '序', url: 'https://example.test/c.php?aid=1&cid=2' },
-    { name: '后记', url: 'https://example.test/c.php?aid=1&cid=3' },
+    { name: '序', url: 'https://example.test/c.php?aid=1&cid=2', isVolume:false },
+    { name: '后记', url: 'https://example.test/c.php?aid=1&cid=3', isVolume:false },
   ])
   assert.equal(toc.next, 'https://example.test/info.php?aid=1&pagecheck=abc&page=2')
   assert.equal(await book.pick(ctx, { text: '序', href: '/c/1', vo: true }, 'vo', url), 'true')
@@ -376,9 +377,9 @@ test('规则代码拿不到 window、Cookie、网络与存储能力', async () =
   assert.equal(escaped.value, new Array(20).fill('undefined').join(','))
 
   const tryFetch = await h.evaluate('fetch("https://example.test/api/auth/me")')
-  assert.equal(tryFetch.value, '')
+  assert.equal(tryFetch.ok,false)
   const tryCookie = await h.evaluate('new Function("return self.document.cookie")()')
-  assert.equal(tryCookie.value, '')
+  assert.equal(tryCookie.ok,false)
   assert.equal(h.hits.length, 0, 'dangerous globals must not be invoked')
 })
 
@@ -526,4 +527,81 @@ test('小说静态分类先显示，慢源完成时不覆盖当前分类，切�
     assert.equal(context.categories.value[0].name,'快')
     assert.equal(context.sectionsSeq,1)
   }
+})
+
+function realHost(h) {
+  const listeners = new Set()
+  const dispatch = data => { for(const fn of listeners) fn({source:target,data}) }
+  const target = { postMessage(payload) {
+    const {id,flag,kind,code,result,baseUrl,...extra}=payload
+    h.evaluate(code,result,baseUrl,extra).then(out=>dispatch({...out,id}))
+  }}
+  const frame={style:{},setAttribute(){},contentWindow:target,remove(){}}
+  const abort = { abortError:()=>Object.assign(new Error('abort'),{name:'AbortError'}),
+    throwIfAborted:s=>s?.throwIfAborted(),isAbortError:e=>e?.name==='AbortError',
+    runShared:(_map,_key,run,signal)=>run(signal),raceAbort:p=>p }
+  const host=loadTs('bookSourceSandbox', {
+    '@/lib/assets':{versionedAssetUrl:x=>x},'@/lib/abort':abort
+  },{window:{addEventListener(_t,fn){listeners.add(fn)},setTimeout,clearTimeout},
+    document:{createElement:()=>frame,body:{appendChild(){h.ready().then(dispatch)}}}})
+  return {host,abort}
+}
+function loadTs(name, modules, extra={}) {
+  const code=readFileSync(root+'web/src/lib/'+name+'.ts','utf8')
+  const out=ts.transpileModule(code,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+  const exports={}
+  vm.runInNewContext(out,{exports,require:id=>modules[id]??{},URL,URLSearchParams,TextEncoder,TextDecoder,atob,btoa,DOMParser,setTimeout,clearTimeout,...extra})
+  return exports
+}
+
+test('内部参数地址从搜索到详情、目录、选中音频全链路（无真实网络）',async()=>{
+  const {host,abort}=realHost(createHarness())
+  const requests=[]
+  const choice=loadTs('chapterChoice',{'./abort':abort})
+  const response=body=>new Response(JSON.stringify(body),{headers:{'content-type':'application/json'}})
+  const book=loadTs('bookSource',{'./bookSourceSandbox':host,'./abort':abort,
+    './legadoAddress':addresses,'./legadoRules':rules,'./shencouCover':{shencouCover},
+    './chapterChoice':choice,'./sessionCache':{TTL:{},cached:(_k,_t,fn,s)=>fn(s),hashText:s=>s,cacheGet(){},cacheDelete(){}}},
+    {fetch:async(path,init)=>{
+      if(path==='/api/read/sign'){const body=JSON.parse(init.body);assert.equal(body.sourceKey,'fixture-source-id');assert.equal(body.referer,'https://catalog.example.org/');return response({key:'fixture',ttl:600})}
+      const url=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'))
+      assert.equal(url.origin,'https://catalog.example.org');requests.push(url.pathname)
+      const payload={'/search':{data:[{book_id:'book',title:'合成听书',author:'测试'}]},
+      '/detail/book':{data:{book_id:'book',title:'合成听书'}},
+      '/toc/book':{data:[{id:'episode',title:'第一集',vip:false},{id:'locked',title:'第二集',vip:true}]},
+      '/chapter/episode':{content:'https://audio.example.org/public/episode.mp3'}}[url.pathname]
+      assert.ok(payload);return response(payload)
+    }})
+  const pack=(payload,type)=>"'data:;base64,'+java.base64Encode(JSON.stringify("+payload+"))+',{\"type\":\""+type+"\"}'"
+  const js=code=>'<js>'+code+'</js>'
+  const get=(expr,path,post='')=>js('var p=JSON.parse(java.hexDecodeToString(result));'+post+'JSON.parse(java.ajax("https://catalog.example.org/'+path+'"+'+expr+'));')
+  const source={sourceId:42,bookSourceUrl:'fixture-source-id',bookSourceType:0,
+    searchUrl:js(pack('{key:key,page:page}','search')),
+    ruleSearch:{bookList:get('encodeURIComponent(p.key)','search?q=')+'$.data',name:'$.title',author:'$.author',bookUrl:js(pack('{id:result.book_id}','detail'))},
+    ruleBookInfo:{init:get('p.id','detail/','book.type=32; book.putVariable("id",p.id); source.put("count",String(Number(source.get("count")||"0")+1));')+'$.data',name:'$.title',tocUrl:js(pack('{id:result.book_id}','toc'))},
+    ruleToc:{chapterList:get('p.id','toc/','if(book.getVariable("id")!==p.id||source.get("count")!=="1")throw Error("state"); book.type=32;')+'$.data',
+      chapterName:'$.title',chapterUrl:js(pack('{id:result.id}','chapter')),isVip:'$.vip'},
+    ruleContent:{content:get('p.id','chapter/')+'$.content'}}
+  const found=await book.search(source,'公开',1)
+  assert.equal(found.length,1);assert.equal(found[0].name,'合成听书');assert.ok(addresses.isLegadoDataAddress(found[0].url))
+  const info=await book.bookInfo(source,found[0].url)
+  assert.equal(info.mediaKind,'audio');assert.equal(info.name,'合成听书')
+  const chapters=await book.toc(source,found[0].url,info.tocUrl)
+  assert.equal(chapters.length,2);assert.equal(chapters[0].mediaKind,'audio');assert.equal(chapters[1].isVip,true)
+  assert.deepEqual(requests,['/search','/detail/book','/toc/book'])
+  await assert.rejects(book.chapterMediaResource(source,chapters[1]),/会员/)
+  await assert.rejects(book.chapterContent(source,chapters[0]),/不是文字/)
+  const result=await book.chapterMediaResource(source,chapters[0])
+  assert.equal(result.url,'https://audio.example.org/public/episode.mp3')
+  assert.deepEqual(requests,['/search','/detail/book','/toc/book','/chapter/episode'])
+})
+
+test('宿主重放状态仅在成功收敛后提交，且拒绝第二个不同 POST',async()=>{
+  const {host}=realHost(createHarness())
+  let calls=0
+  const state={variable:'',loginHeader:'',loginInfo:{},sourceValues:{}}
+  const net=async()=>{calls++;return {status:200,body:'yes'}}
+  const options={state,net,book:{type:8,values:{}}}
+  await assert.rejects(host.evalBookSourceJs('source.put("count","1"); book.type=32; var a=java.post("https://example.org/a","x"); if(a)java.post("https://example.org/a","y"); "done"','','https://example.org',options),/多个不同的 POST/)
+  assert.equal(calls,1);assert.equal(state.sourceValues.count,undefined);assert.equal(options.book.type,8)
 })
