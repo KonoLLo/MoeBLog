@@ -60,6 +60,8 @@ interface PixiApplicationLike {
     removeChild: (child: unknown) => void
   }
   renderer?: PixiRendererLike
+  start?: () => void
+  stop?: () => void
   destroy?: (removeView?: boolean, options?: unknown) => void
 }
 
@@ -85,6 +87,7 @@ export interface Live2dController {
     render: (text: string | string[]) => void
   }
   setCompact: (compact: boolean) => void
+  setPaused: (paused: boolean) => void
   hide: () => void
   show: () => void
   switchModel: () => void
@@ -595,6 +598,8 @@ export function mountLive2D(models: string[], compact = false): Live2dController
   let model: Live2DModelLike | null = null
   let app: PixiApplicationLike | null = null
   let destroyed = false
+  let paused = false
+  let loadingModel = false
   let loadSeq = 0
   let expressionIndex = -1
   let dialogTimer: number | undefined
@@ -769,7 +774,7 @@ export function mountLive2D(models: string[], compact = false): Live2dController
     const instance = new PIXI.Application({
       view: canvas,
       transparent: true,
-      autoStart: true,
+      autoStart: !paused && !container.classList.contains('is-hidden'),
       width,
       height,
       resolution: dpr,
@@ -810,17 +815,17 @@ export function mountLive2D(models: string[], compact = false): Live2dController
     conceal()
   }
 
+  function updateRendering() {
+    const enabled = !paused && !container.classList.contains('is-hidden')
+    try { if (model) model.autoUpdate = enabled } catch { /* optional model feature */ }
+    try { if (enabled) app?.start?.(); else app?.stop?.() } catch { /* optional runtime feature */ }
+  }
+
   function conceal() {
     hideActions()
     container.classList.add('is-hidden')
     dialog.classList.remove('active')
-    if (model) {
-      try {
-        model.autoUpdate = false
-      } catch {
-        // 个别模型版本不允许改 autoUpdate，隐藏 CSS 已经足够
-      }
-    }
+    updateRendering()
   }
 
   function playWhaleMotion() {
@@ -884,11 +889,12 @@ export function mountLive2D(models: string[], compact = false): Live2dController
   }
 
   async function loadModel(target: number, greet: boolean): Promise<boolean> {
-    if (destroyed || !urls[target]) return false
+    if (destroyed || paused || !urls[target]) return false
     const seq = ++loadSeq
+    loadingModel = true
     try {
       await ensureRuntime()
-      if (destroyed || seq !== loadSeq) return false
+      if (destroyed || paused || seq !== loadSeq) return false
       const w = live2dGlobals()
       const PIXI = w.PIXI
       const Live2DModel = PIXI?.live2d?.Live2DModel
@@ -897,7 +903,7 @@ export function mountLive2D(models: string[], compact = false): Live2dController
       let next: Live2DModelLike | null = null
       let lastError: unknown = null
       for (const candidate of modelLoadUrls(urls[target])) {
-        if (destroyed || seq !== loadSeq) return false
+        if (destroyed || paused || seq !== loadSeq) return false
         try {
           const loaded = await loadModelWithTimeout(Live2DModel, candidate, MODEL_LOAD_TIMEOUT_MS)
           if (destroyed || seq !== loadSeq) {
@@ -936,6 +942,7 @@ export function mountLive2D(models: string[], compact = false): Live2dController
       applyModelSetup(next, currentProfile, currentModelKey)
       expressionIndex = -1
       fitModel(next)
+      updateRendering()
       container.classList.add('pio-ready')
       retryDelay = 4000
       if (retryTimer !== undefined) {
@@ -947,17 +954,19 @@ export function mountLive2D(models: string[], compact = false): Live2dController
     } catch {
       container.classList.remove('pio-ready')
       if (!model) controller.model = null
-      if (!destroyed && retryTimer === undefined) {
+      if (!destroyed && !paused && retryTimer === undefined) {
         const delay = retryDelay
         retryDelay = Math.min(60_000, Math.round(retryDelay * 1.6))
         retryTimer = window.setTimeout(() => {
           retryTimer = undefined
-          if (destroyed || model) return
+          if (destroyed || paused || model) return
           if (container.classList.contains('is-hidden')) return
           void loadModel(index, false)
         }, delay)
       }
       return false
+    } finally {
+      if (seq === loadSeq) loadingModel = false
     }
   }
 
@@ -970,16 +979,12 @@ export function mountLive2D(models: string[], compact = false): Live2dController
 
   function reveal() {
     container.classList.remove('is-hidden')
+    updateRendering()
     if (model) {
-      try {
-        model.autoUpdate = true
-      } catch {
-        // 同上
-      }
       scheduleLayout()
       return
     }
-    void loadModel(index, true)
+    if (!loadingModel) void loadModel(index, true)
   }
 
   function switchModel() {
@@ -1059,6 +1064,18 @@ export function mountLive2D(models: string[], compact = false): Live2dController
       } else if (!compact && restoreOnExit) {
         restoreOnExit = false
         reveal()
+      }
+    },
+    setPaused(next) {
+      if (destroyed || paused === next) return
+      paused = next
+      updateRendering()
+      if (paused && retryTimer !== undefined) {
+        window.clearTimeout(retryTimer)
+        retryTimer = undefined
+      }
+      if (!paused && !model && !loadingModel && !container.classList.contains('is-hidden')) {
+        void loadModel(index, false)
       }
     },
     hide,

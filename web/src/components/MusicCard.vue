@@ -18,6 +18,7 @@ import {
 } from 'lucide-vue-next'
 import { whenPageLoaded } from '@/lib/postLoad'
 import { prefs } from '@/lib/prefs'
+import { loadSiteConfig } from '@/lib/siteConfig'
 import {
   MODE_LABEL,
   configured,
@@ -62,56 +63,39 @@ import {
 } from '@/music/player'
 let unmounted = false
 let io: IntersectionObserver | undefined
-let fallbackTimer = 0
+let requested = false
+function kick() {
+  if (unmounted || requested || list.value.length) return
+  requested = true
+  io?.disconnect()
+  io = undefined
+  void whenPageLoaded().then(() => {
+    if (!unmounted) void start()
+  })
+}
 onMounted(() => {
+  // 显式开启自动播放时不等卡片进入视口，保持原有站长设置。
+  void loadSiteConfig().then(cfg => { if (cfg.music_autoplay === 'true') kick() })
   const el = box.value
-  const kick = () => {
-    if (unmounted || list.value.length) return
-    void whenPageLoaded().then(() => {
-      if (!unmounted) void start()
-    })
-  }
-  if (!el) {
+  if (!el || typeof IntersectionObserver === 'undefined') {
     kick()
     return
   }
-  /**
-   * 歌单和音频都走第三方接口（实测 meting 一次要 1.7–3 秒）。
-   * 首屏就发请求会把首页拖慢，所以等卡片真正进入视口、且页面加载完成后再拉。
-   */
-  io = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        io?.disconnect()
-        io = undefined
-        window.clearTimeout(fallbackTimer)
-        kick()
-      }
-    },
-    { rootMargin: '120px' },
-  )
+  io = new IntersectionObserver(entries => {
+    if (entries.some(e => e.isIntersecting)) kick()
+  }, { rootMargin: '120px' })
   io.observe(el)
-  /**
-   * 兜底：观察器因为任何原因没回调（祖先隐藏、打印、极老的 WebView）时，
-   * 3 秒后照样加载。首屏已经画完，这时再拉不影响卡顿，但保证播放器不会出现不了。
-   */
-  fallbackTimer = window.setTimeout(() => {
-    io?.disconnect()
-    io = undefined
-    kick()
-  }, 3000)
 })
 
 onBeforeUnmount(() => {
   unmounted = true
   io?.disconnect()
   io = undefined
-  window.clearTimeout(fallbackTimer)
 })
 </script>
 
 <template>
-  <section ref="box" class="card card-soft pb-4">
+  <section ref="box" @pointerdown="kick" @focusin="kick" class="card card-soft pb-4">
     <h2 class="h-side"><RouterLink to="/music/">音乐 ›</RouterLink></h2>
 
     <div v-if="!configured" class="px-2.5">
