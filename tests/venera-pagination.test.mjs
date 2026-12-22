@@ -47,7 +47,7 @@ test('新版方法使用各自的配置，旧版方法保留源实例', async ()
 
 function imageReader(comic, fetchBytes) {
   const src = { comic }
-  const instanceMeta = new Map([[src, {net: {network: {fetchBytes}}}]])
+  const instanceMeta = new Map([[src, {net: {runWithContext:(_referer,_signal,fn)=>fn(), fetchImage:fetchBytes}}]])
   const load = vm.runInNewContext(
     text.slice(text.indexOf('const MAX_IMAGE_ATTEMPTS'), text.indexOf('const uiMessages')) + ';loadImageBytes',
     { instanceMeta, TextDecoder, sleep: async () => {} },

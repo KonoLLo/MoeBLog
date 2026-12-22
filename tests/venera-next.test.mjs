@@ -9,7 +9,7 @@ const file = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8'
 const worker = file('public/workers/venera-worker.js').replace(/^import .*$/gm, '')
 const compute = file('public/workers/venera-compute.js')
 
-function runtime(fetch = assert.fail) {
+function runtime(fetch = assert.fail, extras = {}) {
   let reply, live = 0
   const messages = []
   class Task {
@@ -26,9 +26,9 @@ function runtime(fetch = assert.fail) {
     terminate() { live-- }
   }
   const scope = {
-    TextDecoder, TextEncoder, URL, AbortController, setTimeout, clearTimeout, Worker:Task, digestBytes, hmacBytes,
+    TextDecoder, TextEncoder, URL, AbortController, AbortSignal, DOMException, ArrayBuffer, setTimeout, clearTimeout, Worker:Task, digestBytes, hmacBytes,
     navigator:{language:'zh-CN'}, location:new URL('https://example.org/workers/venera-worker.js?v=1'),
-    fetch, postMessage:value => { reply=structuredClone(value); messages.push(reply) },
+    ...extras, fetch, postMessage:value => { reply=structuredClone(value); messages.push(reply) },
   }
   scope.self = scope
   const api = vm.runInNewContext('(() => {' + worker +
@@ -89,7 +89,7 @@ test('源初始化前恢复有效设置，区分无分章与空目录，并兼�
   assert.deepEqual((await call('loadEpisodes','empty')).episodes,[])
   const net = rt.instanceMeta.get(rt.sources.get('demo')).net
   let request
-  net.network.fetchBytes = async (method,url,headers,data) => {
+  net.fetchImage = async (method,url,headers,data) => {
     request = [method,url,headers.X,data]
     return {status:200,body:rt.image()}
   }
@@ -137,7 +137,7 @@ test('缩略图处理失败切换线路，备用 GET 不带 POST 内容，不执
   await rt.send({cmd:'load', sources:[{key:'cover',script}]})
   const requests = []
   const src = rt.sources.get('cover')
-  rt.instanceMeta.get(src).net.network.fetchBytes = async (method,url,headers,body) => {
+  rt.instanceMeta.get(src).net.fetchImage = async (method,url,headers,body) => {
     requests.push([method,url,body])
     return {status:200,body:rt.image()}
   }
@@ -455,4 +455,182 @@ test('Venera 同步摘要及 HMAC：标准字节向量、空输入、不完整�
   for (const hash of ['sha3','constructor','__proto__',undefined]) {
     assert.throws(()=>api.hmac('key','value',hash),/不支持的 HMAC/)
   }
+})
+
+test('同一源等待中的调用不能被其他调用的 Referer / 取消信号覆盖，不同源仍可并发', async () => {
+  let release
+  const gate=new Promise(r=>release=r)
+  const signed=[]
+  const rt=runtime(async (url,init)=>{
+    if (url==='/api/comic/sign') {
+      const data=JSON.parse(init.body)
+      signed.push(data)
+      return new Response(JSON.stringify({key:'fake',ttl:600}))
+    }
+    assert.equal(init.signal?.aborted,false)
+    return new Response('ok')
+  },{gate})
+  const script=`class Demo extends ComicSource {
+    comic={loadInfo:async id=>{
+      if(id==='first')await gate
+      const r=await Network.get('https://example.org/'+id)
+      return {title:r.body}
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'a',script},{key:'b',script}]})
+  const first=rt.dispatch({id:50,cmd:'call',sourceKey:'a',method:'loadComicDetails',args:['first'],referer:'https://example.org/first'})
+  await new Promise(setImmediate)
+  const canceled=rt.dispatch({id:51,cmd:'call',sourceKey:'a',method:'loadComicDetails',args:['canceled'],referer:'https://example.org/canceled'})
+  await rt.dispatch({id:52,cmd:'cancel',targetId:51})
+  await rt.dispatch({id:53,cmd:'call',sourceKey:'b',method:'loadComicDetails',args:['other'],referer:'https://example.org/other'})
+  release()
+  await Promise.all([first,canceled])
+  assert.equal(rt.messages.find(x=>x.id===50)?.result?.title,'ok')
+  assert.equal(rt.messages.find(x=>x.id===53)?.result?.title,'ok')
+  assert.deepEqual(signed.map(x=>[x.sourceKey,x.referer]),[['b','https://example.org/other'],['a','https://example.org/first']])
+  assert.equal(rt.messages.some(x=>x.id===51),false)
+})
+
+
+test('同源后台回调串行但图片原始网络并行，每张图片保持自己的 Referer', async () => {
+  let releaseFirst, firstStarted
+  const gate=new Promise(r=>releaseFirst=r), started=new Promise(r=>firstStarted=r)
+  const signed=new Map(), imageRequests=[], hookRequests=[]
+  const bytes=Uint8Array.of(137,80,78,71,13,10,26,10)
+  const rt=runtime(async (url,init)=>{
+    if (url==='/api/comic/sign') {
+      const data=JSON.parse(init.body), key='k'+signed.size
+      signed.set(key,data.referer)
+      return new Response(JSON.stringify({key,ttl:600}))
+    }
+    const query=new URL(url,'https://local.example').searchParams
+    const target=query.get('u')
+    if(target.endsWith('/hook')) { hookRequests.push(signed.get(query.get('k'))); return new Response('ok') }
+    imageRequests.push([target,signed.get(query.get('k'))])
+    if(target.endsWith('/first')) { firstStarted(); await gate }
+    assert.equal(init.signal?.aborted,false)
+    return new Response(bytes,{headers:{'Content-Type':'image/png'}})
+  })
+  const script=`class Demo extends ComicSource {
+    comic={onImageLoad:async url=>{
+      await Network.get('https://example.org/hook')
+      return {url,onResponse:async bytes=>{
+        await Network.get('https://example.org/hook')
+        return bytes
+      }}
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=(id,target)=>rt.dispatch({id,cmd:'call',sourceKey:'demo',method:'__loadImage',args:['https://example.org/'+target,'c','e',false],referer:'https://example.org/ref-'+target})
+  const first=call(60,'first')
+  await started
+  // The second image can finish while the first transfer is deliberately held.
+  const second=call(61,'second')
+  await Promise.race([second,new Promise((_,reject)=>setTimeout(()=>reject(new Error('图片网络被串行化')),500))])
+  assert.equal(rt.messages.find(x=>x.id===61)?.result?.buffer.byteLength,8)
+  releaseFirst()
+  await first
+  assert.equal(rt.messages.find(x=>x.id===60)?.result?.buffer.byteLength,8)
+  assert.deepEqual(imageRequests,[['https://example.org/first','https://example.org/ref-first'],['https://example.org/second','https://example.org/ref-second']])
+  assert.deepEqual(hookRequests,['https://example.org/ref-first','https://example.org/ref-second','https://example.org/ref-second','https://example.org/ref-first'])
+})
+
+test('请求结束及取消不遗留 Referer，不同 Referer 的同一详情缓存互不污染', async () => {
+  const signed=new Map()
+  const rt=runtime(async (url,init)=>{
+    if (url==='/api/comic/sign') {
+      const data=JSON.parse(init.body),key='k'+signed.size
+      signed.set(key,data.referer)
+      return new Response(JSON.stringify({key,ttl:600}))
+    }
+    const key=new URL(url,'https://local.example').searchParams.get('k')
+    return new Response(signed.get(key))
+  })
+  const script="class Demo extends ComicSource { comic={loadInfo:async()=>({title:(await Network.get('https://example.org/info')).body})} }"
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=async referer=>(await rt.send({cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['same'],referer})).result.title
+  assert.equal(await call('https://example.org/a'),'https://example.org/a')
+  assert.equal(await call('https://example.org/b'),'https://example.org/b')
+  assert.equal(await call(undefined),'')
+})
+
+test('不同源同名内存状态彼此隔离，取消的纯回调结果不发布亦不写入详情缓存', async () => {
+  let release
+  const gate=new Promise(r=>release=r)
+  const rt=runtime(assert.fail,{gate})
+  const script=`class Demo extends ComicSource {
+    init(){this.saveData('count',0)}
+    comic={loadInfo:async()=>{
+      const count=this.loadData('count')+1
+      this.saveData('count',count)
+      if(count===1) await gate
+      return {title:String(count)}
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'a',script},{key:'b',script}]})
+  const first=rt.dispatch({id:70,cmd:'call',sourceKey:'a',method:'loadComicDetails',args:['same']})
+  await new Promise(setImmediate)
+  await rt.dispatch({id:71,cmd:'cancel',targetId:70})
+  release()
+  await first
+  assert.equal(rt.messages.some(x=>x.id===70),false)
+  const read=async sourceKey=>(await rt.send({cmd:'call',sourceKey,method:'loadComicDetails',args:['same']})).result.title
+  assert.equal(await read('a'),'2')
+  assert.equal(await read('b'),'1')
+  await rt.send({cmd:'load',sources:[{key:'a',script}]})
+  assert.equal(await read('a'),'1')
+})
+
+
+test('源自定义辅助方法和 APP 副本不覆盖其他源的兼容接口', async () => {
+  const rt=runtime()
+  const scriptA=`class Demo extends ComicSource {
+    init(){Convert.sha256=()=>Convert.encodeUtf8('custom');APP.version='custom'}
+    comic={loadInfo:()=>({title:APP.version,subtitle:Convert.decodeUtf8(Convert.sha256('abc'))})}
+  }`
+  const scriptB=`class Demo extends ComicSource {
+    comic={loadInfo:()=>({title:APP.version,subtitle:Convert.hexEncode(Convert.sha256('abc'))})}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'a',script:scriptA},{key:'b',script:scriptB}]})
+  const call=async sourceKey=>(await rt.send({cmd:'call',sourceKey,method:'loadComicDetails',args:['same']})).result
+  assert.deepEqual(await call('a'),{title:'custom',subtitle:'custom'})
+  assert.deepEqual(await call('b'),{title:'1.6.0',subtitle:'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'})
+})
+
+
+test('取消当前网络请求能够中止源自定义子信号，释放队列供下一请求使用', async () => {
+  let started
+  const ready=new Promise(r=>started=r)
+  let aborted=false
+  let nextSignal
+  const rt=runtime(async(url,init)=>{
+    if(url==='/api/comic/sign')return new Response(JSON.stringify({key:'fixture'}))
+    const target=new URL(url,'https://local.example').searchParams.get('u')
+    if(target.endsWith('/stop'))return new Promise((_,reject)=>{
+      init.signal.addEventListener('abort',()=>{
+        aborted=true
+        reject(new DOMException('Aborted','AbortError'))
+      },{once:true})
+      started()
+    })
+    nextSignal=init.signal
+    return new Response('ok')
+  })
+  const script=`class Demo extends ComicSource {
+    comic={loadInfo:async id=>{
+      const sub=new AbortController()
+      const result=await Network.sendRequest('GET','https://example.org/'+id,{},undefined,sub.signal)
+      return {title:result.body}
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const canceled=rt.dispatch({id:80,cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['stop']})
+  await ready
+  await rt.dispatch({id:81,cmd:'cancel',targetId:80})
+  await canceled
+  assert.equal(aborted,true)
+  assert.equal(rt.messages.some(x=>x.id===80),false)
+  const next=await rt.send({cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['next']})
+  assert.equal(next.result.title,'ok')
+  assert.equal(nextSignal.aborted,false)
 })
