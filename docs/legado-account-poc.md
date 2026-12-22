@@ -23,3 +23,11 @@
 生命周期显式 pending→confirming（调用者必须先原子提交一次性状态）→granted→verified→ended；授权结果与校验结果必须对应完全相同的 provider/source/reader/session/scope、外部主体、内部授权引用和期限。时间由可信服务提供，截止时间受读者会话及明确策略约束，只有已验证记录且验证尚新鲜时可授权阅读。验证失败必须停止阅读并提交结束状态，退出先使本地状态结束，再由真实适配器撤销，不在状态机做 I/O。状态对象复制并冻结保留必要元数据，不能把 Core 返回的引用当可向前台公开凭据。真实集成仍需每次操作可靠读取可信身份、选用预先审核 adapter、原子状态提交/并发恢复、真正逐人权限以及官方授权和撤销协议。
 
 原测试 Worker 现在实际调用这些纯函数；假 adapter 仅在 tests/fixtures 中，真实 Workerd 与两 Chrome 浏览器原型不变。独立单测覆盖绑定不一致、错 scope、确认重放、过期、验证新鲜度、撤销状态及无关数据不保留。尚无生产路由、账号存储、供应商适配或动态表单运行。
+
+## 独立候选声明式登录表单
+
+参照固定版本 [Legado 官方 JS 帮助：登录](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/assets/web/help/md/jsHelp.md) 的旧版表单数组/JSON 与动态 `rows` 形状，而不是执行 `loginUi(state)` 或 `loginAction` 函数。候选 `src/lib/readerLoginSchema.ts` 仅接受有界 JSON 声明（或可信 adapter 生成的普通数据对象），支持 text/password/label/select/toggle/button、旧行缺 key 时明确合法 name 回退、唯一区分字段 key、有限选项及声明默认值。所有动作必须是审核注册的 opaque ID；不接受 URL、HTML、脚本、未知属性、非空 text/password 预填。暂不实现原版 countdown、任意 JS 动态行、任意状态、原生 WebView、持久化 login 命令、自动副作用或请求头。表单命令只允许审核的非敏感枚举 state、当前字段/通用错误文本和 close；close 自身不代表授权。
+
+候选组件 `web/src/lib/readerLoginForm.ts` 用普通 DOM 安全控件和 textContent 渲染，无 innerHTML、网络、脚本执行或存储。显式事件只给审核调用者 action、已声明选择/开关值与 text/password 是否填写的布尔值；不会导出原值，不保留已关闭或替换步骤输入。这里验证的是通用表单体验和安全动作编排，**不是实际密码验证**；正式审核 provider 才可能设计受控、独立的秘密输入传输/清除路径，必须先确定真实逐人身份、合法官方认证和访问策略。
+
+测试-only fixture 实际使用两个候选模块，旧数组初始化→空输入错误提示→输入自造文字及虚构占位值、切换合法选项及开关→现代 rows 确认→显式执行已有 mock 生命周期→验证、正文、过期、出口与独立第二浏览器隔离。候选不挂载生产，依旧固定本机假服务，原型未处理实际账号、凭据或真实源；未新增路由、生产权限、资源、依赖。生产入口模块图不含候选；正常构建不打包表单和 mock。

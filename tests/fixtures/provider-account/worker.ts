@@ -7,7 +7,7 @@ import { requireAdmin } from '../../../src/lib/auth'
 import type { Bindings } from '../../../src/lib/types'
 import {beginReaderAuthorization,confirmReaderAuthorization,acceptReaderGrant,currentReaderGrant,verifyReaderGrant,canReadAuthorized,endReaderAuthorization,type AccountBinding,type ReaderAccountState,type ReaderAccountAdapter,type ProviderGrant} from '../../../src/lib/readerAccount'
 
-type Env = Bindings & { FIXTURE_PROVIDER: Fetcher; FIXTURE_CLOCK: Fetcher }
+type Env = Bindings & { FIXTURE_PROVIDER: Fetcher; FIXTURE_CLOCK: Fetcher; FIXTURE_UI: Fetcher }
 type Session = {binding:AccountBinding; state:ReaderAccountState}
 const cookie='fixture_reader_session'
 const sessions=new Map<string,Session>()
@@ -53,26 +53,14 @@ app.get('/api/read/sources',c=>production.fetch(c.req.raw,c.env,c.executionCtx))
 app.get('/__fixture/account',c=>c.html(`<!doctype html><html lang="zh"><meta charset="utf-8"><title>合成阅读授权原型</title>
 <h1>合成阅读授权原型（非真实源）</h1>
 <form id="admin"><label>测试管理员密码<input id="password" type="password"></label><button id="login">测试登录</button></form>
-<button id="begin">开始模拟授权</button><button id="approve" disabled>同意合成阅读授权</button>
-<button id="verify">验证状态</button><button id="read">阅读合成正文</button><button id="exit">退出授权</button>
+<div id="provider-form"></div>
+<button id="restart">重新填写模拟表单</button><button id="verify">验证状态</button><button id="read">阅读合成正文</button><button id="exit">退出授权</button>
 <p id="status" role="status">未验证</p><article id="chapter"></article><script src="/__fixture/account.js"></script></html>`))
-app.get('/__fixture/account.js',c=>c.text(`
-let state='';
-const el=id=>document.getElementById(id);
-async function call(path,body){
- const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
- const v=await r.json();return {r,v};
-}
-function notice(text){el('status').textContent=text;el('chapter').textContent=''}
-el('admin').onsubmit=async e=>{e.preventDefault();const {r}=await call('/api/auth/login',{password:el('password').value});el('password').value='';notice(r.ok?'测试管理员已登录，阅读未授权':'测试登录失败')};
-el('begin').onclick=async()=>{const {r,v}=await call('/__fixture/account/begin',{});state=r.ok?v.state:'';el('approve').disabled=!state;notice(r.ok?'待本人同意（合成服务）':'请先测试登录')};
-el('approve').onclick=async()=>{const {r}=await call('/__fixture/account/approve',{state});state='';el('approve').disabled=true;notice(r.ok?'授权已获得，尚未验证':'授权失败')};
-el('verify').onclick=async()=>{const {r,v}=await call('/__fixture/account/status');notice(r.ok&&v.verified?'合成授权已验证':'未验证或已过期')};
-el('read').onclick=async()=>{const {r,v}=await call('/__fixture/account/read');notice(r.ok?'已获授权的合成正文':'阅读未授权');if(r.ok)el('chapter').textContent=v.chapter};
-el('exit').onclick=async()=>{await call('/__fixture/account/exit',{});state='';el('approve').disabled=true;notice('已退出授权')};
-`,200,{'Content-Type':'text/javascript; charset=utf-8'}))
+app.get('/__fixture/account.js',c=>c.env.FIXTURE_UI.fetch('https://fixture-ui.invalid/form.js'))
 app.use('/__fixture/account/*',requireAdmin())
 app.post('/__fixture/account/begin',async c=>{
+  const payload=await c.req.json().catch(()=>null)
+  if(!payload||typeof payload!=='object'||Array.isArray(payload)||Object.keys(payload).length)return c.json({error:'fixture begin accepts no form values'},400)
   const current=await now(c.env)
   const old=getCookie(c,cookie)
   if(old){
@@ -97,7 +85,8 @@ app.post('/__fixture/account/begin',async c=>{
 app.post('/__fixture/account/approve',async c=>{
   const s=lookup(c),current=await now(c.env),data=await c.req.json().catch(()=>null)
   if(!s)return c.json({error:'invalid fixture request'},403)
-  const confirming=confirmReaderAuthorization(s.state,s.binding,data?.state,current)
+  if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).length!==1||typeof data.state!=='string')return c.json({error:'fixture confirmation accepts only state'},400)
+  const confirming=confirmReaderAuthorization(s.state,s.binding,data.state,current)
   if(!confirming)return c.json({error:'invalid or expired fixture request'},403)
   s.state=confirming // commit before invoking external adapter
   const selected=adapter(c.env),grant=await selected.authorize(confirming.request)

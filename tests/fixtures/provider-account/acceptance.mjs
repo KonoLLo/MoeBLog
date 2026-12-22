@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 import { setTimeout as pause } from 'node:timers/promises'
 
 const bundle=await build({entryPoints:['tests/fixtures/provider-account/worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
+const ui=await build({entryPoints:['tests/fixtures/provider-account/form-client.ts'],bundle:true,write:false,format:'iife',platform:'browser',target:'es2022'})
 const password='synthetic-account-poc-password'
 const path='/__fixture/account'
 function fixture(t){
@@ -19,6 +20,7 @@ function fixture(t){
     bindings:{ADMIN_PASSWORD:password,SESSION_SECRET:'fixture-only-session-secret',STREAM_SECRET:'fixture-only-stream-secret'},
     serviceBindings:{
       ASSETS:async()=>new Response('',{status:404}),
+      FIXTURE_UI:async request=>{assert.equal(request.url,'https://fixture-ui.invalid/form.js');return new Response(ui.outputFiles[0].text,{headers:{'Content-Type':'text/javascript; charset=utf-8'}})},
       FIXTURE_CLOCK:async request=>{
         assert.equal(request.url,'https://fixture-clock.invalid/now')
         return new Response(String(clock))
@@ -62,6 +64,7 @@ test('合成个人阅读授权：真实 Worker 管理门、确认、验证、独
   const admin=extract(login)
   assert.ok(admin)
   assert.equal((await req('/api/read/sources')).status,200,'public catalog unchanged')
+  assert.equal((await req(path+'/begin',{unexpected:'synthetic-value'},admin)).status,400)
   const begin=await req(path+'/begin',{},admin)
   assert.equal(begin.status,200)
   const owner=extract(begin)
@@ -121,16 +124,35 @@ test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览
     const js=(script)=>call('/execute/sync',{script,args:[]})
     const elem=async selector=>(await call('/element',{using:'css selector',value:selector}))['element-6066-11e4-a52e-4f735466cecf']
     const click=async selector=>call('/element/'+await elem(selector)+'/click',{})
+    const fill=async(selector,text)=>call('/element/'+await elem(selector)+'/value',{text})
     const wait=async(text)=>{for(let i=0;i<80;i++){if(await js('return document.querySelector("#status")?.textContent.includes('+JSON.stringify(text)+')'))return;await pause(100)}throw Error('missing state: '+text)}
     await call('/url',{url:root+path})
     await call('/element/'+await elem('#password')+'/value',{text:password})
     await click('#login');await wait('测试管理员已登录')
-    return {click,wait,js,version:s.capabilities.browserVersion}
+    return {click,fill,wait,js,version:s.capabilities.browserVersion}
   }
   const a=await browser()
   await a.click('#read');await a.wait('阅读未授权')
-  await a.click('#begin');await a.wait('待本人同意')
-  await a.click('#approve');await a.wait('授权已获得')
+  async function consent(browser,checkError=false){
+    if(checkError){
+      await browser.click('[data-action=prepare]');await browser.wait('请检查合成表单')
+      assert.equal(await browser.js('return document.querySelector("[data-field=alias]").getAttribute("aria-invalid")'),'true')
+      assert.equal(await browser.js('return !!document.querySelector("#provider-form [role=alert]")'),true)
+    }
+    await browser.fill('[data-field=alias]','原创合成昵称')
+    await browser.fill('[data-field=sample]','not-a-real-secret-test-only')
+    await browser.click('[data-field=line] option:nth-child(2)')
+    await browser.click('[data-field=consent]')
+    assert.equal(await browser.js('return document.querySelector("[data-field=line]").value'),'备用线路')
+    assert.equal(await browser.js('return document.querySelector("[data-field=consent]").checked'),true)
+    // Hold removed DOM references solely to assert input contents are cleared.
+    await browser.js('window.fixtureOldInputs=[document.querySelector("[data-field=alias]"),document.querySelector("[data-field=sample]")]')
+    await browser.click('[data-action=prepare]');await browser.wait('待本人同意')
+    assert.equal(await browser.js('return window.fixtureOldInputs.every(input=>input.value==="")'),true)
+    assert.equal(await browser.js('return !!document.querySelector("[data-field=sample]")'),false)
+    await browser.click('[data-action=approve]');await browser.wait('授权已获得')
+  }
+  await consent(a,true)
   await a.click('#verify');await a.wait('合成授权已验证')
   await a.click('#read');await a.wait('已获授权');assert.match(await a.js('return document.querySelector("#chapter").textContent'),/原创合成正文/)
   const b=await browser()
@@ -139,9 +161,9 @@ test('真实 Chrome 合成个人阅读授权：显式确认、正文、两浏览
   f.advance(46)
   await a.click('#verify');await a.wait('未验证或已过期')
   await a.click('#read');await a.wait('阅读未授权')
-  await a.click('#begin');await a.wait('待本人同意');await a.click('#approve');await a.wait('授权已获得')
+  await a.click('#restart');await a.wait('准备新的合成表单');await consent(a)
   await a.click('#exit');await a.wait('已退出授权')
   await a.click('#read');await a.wait('阅读未授权')
   assert.equal(f.grants.size,0)
-  console.log('PASS test-only provider account lifecycle, explicit Chrome user actions, independent browser, expiration and revocation; Chrome',a.version)
+  console.log('PASS test-only provider account lifecycle, actual declarative form fields/error/clear/consent, independent browser, expiration and revocation; Chrome',a.version)
 })
