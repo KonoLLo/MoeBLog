@@ -4,6 +4,7 @@ import { toast } from '@/lib/toast'
 import { identity, mediaUrl, type Song } from './tracks'
 import { readChapterPosition, saveAudiobookProgress } from './progress'
 import { call } from './client'
+import { isRateLimitedError, UPSTREAM_LIMIT_MESSAGE } from './errors'
 interface LrcLine {
   time: number
   text: string
@@ -181,6 +182,7 @@ async function resolveTrack(song: Song, from: number, position = 0) {
   lrc.value = []
   lrcIdx.value = -1
   const reasons: string[] = []
+  let limited = false
   for (let i = from; i < (song.entries?.length || 0); i++) {
     const { source, item } = song.entries![i]
     sourceIndex.value = i
@@ -241,6 +243,7 @@ async function resolveTrack(song: Song, from: number, position = 0) {
       return
     } catch (e) {
       if (seq !== sequence) return
+      if (isRateLimitedError(e)) limited = true
       const message = e instanceof Error && e.message ? e.message : '暂时无法播放'
       reasons.push(message)
     }
@@ -249,7 +252,7 @@ async function resolveTrack(song: Song, from: number, position = 0) {
   loadedSong = undefined
   resolving.value = false
   const unique = [...new Set(reasons.filter(Boolean))]
-  errText.value = unique[0] || '暂时没有可用的播放地址，请尝试其他音源'
+  errText.value = limited ? UPSTREAM_LIMIT_MESSAGE : unique[0] || '暂时没有可用的播放地址，请尝试其他音源'
   toast(errText.value, 'err')
 }
 export function switchSource(i: number) {
