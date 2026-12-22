@@ -7,7 +7,7 @@ import {setTimeout as pause} from 'node:timers/promises'
 import {Miniflare,convertV4MiniflareOptions} from 'miniflare'
 const bundle=await build({entryPoints:['tests/fixtures/reader-private/worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
 const client=await build({entryPoints:['tests/fixtures/reader-private/client.ts'],bundle:true,write:false,format:'iife',platform:'browser',target:'es2022',define:{'process.env.NODE_ENV':'"production"','__VUE_OPTIONS_API__':'true','__VUE_PROD_DEVTOOLS__':'false','__VUE_PROD_HYDRATION_MISMATCH_DETAILS__':'false'}})
-const tables=(await readFile(new URL('../reader-session/schema.sql',import.meta.url),'utf8'))+'\n'+await readFile(new URL('./authorization.sql',import.meta.url),'utf8')
+const tables=(await readFile(new URL('../reader-session/schema.sql',import.meta.url),'utf8'))
 const password='synthetic-own-content-admin-only'
 const path='/api/reader-private'
 const router=`export default {async fetch(request,env){const path=new URL(request.url).pathname;const worker=['/api/reader-private/begin','/api/reader-private/chapter','/api/reader-private/status'].includes(path)?env.B:env.A;return worker.fetch(request)}}`
@@ -24,6 +24,7 @@ async function fixture(t){
   const root=(await mf.ready).origin
   const db=await mf.getD1Database('DB','reader-a')
   await db.batch(tables.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)))
+  await db.prepare('INSERT INTO personal_reader_owner(slot,owner_id,enabled) VALUES(1,?,1)').bind('synthetic-owner-principal').run()
   const req=(endpoint,body,cookie='')=>mf.dispatchFetch(root+endpoint,body===undefined?{headers:{Cookie:cookie}}:{method:'POST',headers:{Origin:root,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)})
   return {mf,root,db,req,advance(seconds){now+=seconds}}
 }

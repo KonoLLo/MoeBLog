@@ -51,6 +51,7 @@ async function fixture(t){
   t.after(async()=>{try{assert.equal(outbound,0)}finally{await mf.dispose()}})
   const db=await mf.getD1Database('DB')
   await db.batch(schema.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)))
+  await db.prepare('INSERT INTO personal_reader_owner(slot,owner_id,enabled) VALUES(1,?,1)').bind('synthetic-owner-principal').run()
   return {mf,db,events,grants,advance(seconds){clock+=seconds}}
 }
 const extract=r=>r.headers.get('Set-Cookie')?.split(';')[0]

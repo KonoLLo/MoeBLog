@@ -20,6 +20,7 @@ test('单站 owner 候选：真实管理员门、独立 D1 会话、公开阅读
   t.after(async()=>{try{assert.equal(external,0)}finally{await mf.dispose()}})
   const root=(await mf.ready).origin,db=await mf.getD1Database('DB')
   await db.batch(schema.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)))
+  await db.prepare('INSERT INTO personal_reader_owner(slot,owner_id,enabled) VALUES(1,?,1)').bind('synthetic-owner-principal').run()
   const req=(endpoint,body,session='')=>mf.dispatchFetch(root+endpoint,body===undefined?{headers:{Cookie:session}}:{method:'POST',headers:{Origin:root,'Content-Type':'application/json',Cookie:session},body:JSON.stringify(body)})
   assert.equal((await req('/api/read/sources')).status,200)
   assert.equal((await req(path+'/read')).status,403)

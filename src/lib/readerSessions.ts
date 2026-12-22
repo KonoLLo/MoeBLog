@@ -1,4 +1,4 @@
-/** Single-owner, server-side candidate; not mounted or migrated in production.
+/** Single-owner server-side reader session; enabled only by the dedicated owner gate.
  * Caller supplies the existing real administrator authorization check, invoked
  * for every operation. Shared admin passwords cannot distinguish individuals.
  * Use the primary D1 binding (not a replica or cached epoch). Never serialize
@@ -25,7 +25,7 @@ type CheckAdmin=()=>Promise<boolean>
 export type IssuedReaderSession=Readonly<{token:string;identity:TrustedReaderIdentity}>
 export class ReaderSessions {
   constructor(private readonly db:D1Database,private readonly checkAdmin:CheckAdmin,private readonly clock=()=>Math.floor(Date.now()/1000)){}
-  /** Explicit request only; owner identity is initialized server-side once. */
+  /** Explicit request only; owner must have enabled the new feature. */
   async issue():Promise<IssuedReaderSession|null>{
     const now=this.clock();if(!validTime(now))return null
     const initial=await epoch(this.db)
@@ -35,13 +35,12 @@ export class ReaderSessions {
     // rows expire naturally. Count applies only to active current-epoch sessions.
     const results=await this.db.batch([
       this.db.prepare(`DELETE FROM personal_reader_session WHERE token_hash IN (SELECT token_hash FROM personal_reader_session WHERE expires_at<=? ORDER BY expires_at LIMIT 16)`).bind(now),
-      this.db.prepare(`INSERT INTO personal_reader_owner(slot,owner_id) SELECT 1,? WHERE ${epochSql}=? ON CONFLICT(slot) DO NOTHING`).bind(crypto.randomUUID(),initial),
       this.db.prepare(`INSERT INTO personal_reader_session(token_hash,session_id,owner_id,epoch,created_at,expires_at)
-        SELECT ?,?,owner_id,?,?,? FROM personal_reader_owner WHERE slot=1 AND ${epochSql}=?
+        SELECT ?,?,owner_id,?,?,? FROM personal_reader_owner WHERE slot=1 AND enabled=1 AND ${epochSql}=?
         AND (SELECT COUNT(*) FROM personal_reader_session WHERE owner_id=personal_reader_owner.owner_id AND epoch=? AND expires_at>?)<?`)
         .bind(hash,sessionId,initial,now,expires,initial,initial,now,READER_SESSION_CAP)
     ])
-    if(results[2]?.meta.changes!==1)return null
+    if(results[1]?.meta.changes!==1)return null
     // Check current epoch/time and admin again before issuing cookie. A mutation
     // after this point is denied on the next fresh verify.
     const identity=await this.verify(token)
@@ -53,7 +52,7 @@ export class ReaderSessions {
     const initial=await epoch(this.db)
     if(initial===null||!await this.checkAdmin())return null
     const now=this.clock();if(!validTime(now))return null
-    const row=await this.db.prepare(`SELECT s.owner_id,s.session_id,s.expires_at FROM personal_reader_session s JOIN personal_reader_owner o ON o.owner_id=s.owner_id AND o.slot=1
+    const row=await this.db.prepare(`SELECT s.owner_id,s.session_id,s.expires_at FROM personal_reader_session s JOIN personal_reader_owner o ON o.owner_id=s.owner_id AND o.slot=1 AND o.enabled=1
       WHERE s.token_hash=? AND s.epoch=? AND ${epochSql}=? AND s.created_at<=? AND s.expires_at>?`)
       .bind(await digest(token),initial,initial,now,now).first<{owner_id:string;session_id:string;expires_at:number}>()
     return row?Object.freeze({readerId:row.owner_id,sessionId:row.session_id,sessionExpiresAt:row.expires_at}):null

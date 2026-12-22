@@ -1,10 +1,10 @@
-/** Candidate durable state store. No production migration or import yet.
+/** Durable private reader state store, gated by the isolated reader schema and owner switch.
  * All binding values must come from a verified server-issued reader session.
  * Persist only the state machine's opaque references, never provider secrets. */
 import type {AccountBinding,ReaderAccountState} from './readerAccount'
 type Snapshot=Readonly<{version:number;state:ReaderAccountState}>
 const live=
-  `EXISTS (SELECT 1 FROM personal_reader_session s JOIN personal_reader_owner o ON o.slot=1 AND o.owner_id=s.owner_id
+  `EXISTS (SELECT 1 FROM personal_reader_session s JOIN personal_reader_owner o ON o.slot=1 AND o.owner_id=s.owner_id AND o.enabled=1
    WHERE s.session_id=? AND s.owner_id=? AND s.expires_at=? AND s.created_at<=? AND s.expires_at>?
      AND s.epoch=COALESCE((SELECT value FROM site_config WHERE key='session_epoch'),'0'))`
 const identity=(binding:AccountBinding,now:number)=>[binding.identity.sessionId,binding.identity.readerId,binding.identity.sessionExpiresAt,now,now]

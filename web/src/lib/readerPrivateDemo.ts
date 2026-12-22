@@ -1,4 +1,4 @@
-/** Unmounted Vue candidate for the explicitly site-owned authorization demo.
+/** Lazily loaded Vue interface for the explicitly site-owned authorization demo.
  * No external provider, secret input or source script. */
 import {defineComponent,h,ref,watch,nextTick} from 'vue'
 import {parseReaderLoginSchema} from '../../../src/lib/readerLoginSchema'
@@ -25,12 +25,12 @@ export const ReaderPrivateDemo=defineComponent({
       if(!schema)return
       renderReaderLoginForm(form.value,schema,event=>{if(event.action==='confirm')void run(async()=>{const result=await call('/confirm',{requestId:challenge.value});challenge.value='';status.value=result.ok?'原创授权已确认':'授权未确认'})})
     })
-    const button=(id:string,label:string,onClick:()=>void)=>h('button',{id,type:'button',disabled:busy.value,onClick},label)
-    return ()=>h('section',{class:'reader-private-demo'},[
+    const button=(id:string,label:string,onClick:()=>void)=>h('button',{id,type:'button',class:'btn btn-soft',disabled:busy.value,onClick},label)
+    return ()=>h('section',{class:'reader-private-demo space-y-3'},[
       h('h1','本站原创授权阅读示例'),h('p','仅测试本站自有内容的私人阅读，不是外部书源、会员登录，也不接收真实账号密码。'),
       button('reader-open','开启个人阅读',open),button('reader-begin','申请原创章节授权',begin),h('div',{ref:form,id:'reader-consent'}),
       button('reader-verify','验证授权',verify),button('reader-read','阅读原创正文',read),button('reader-exit','退出个人阅读',exit),
-      h('p',{id:'reader-status',role:'status'},status.value),chapter.value?h('article',{id:'reader-chapter'},[h('h2',chapter.value.title),h('h3',chapter.value.chapter),h('p',chapter.value.content)]):null
+      h('p',{id:'reader-status',role:'status'},status.value),chapter.value?h('article',{id:'reader-chapter',class:'card p-4 leading-relaxed'},[h('h2',chapter.value.title),h('h3',chapter.value.chapter),h('p',chapter.value.content)]):null
     ])
   }
 })

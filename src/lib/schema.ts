@@ -6,7 +6,10 @@
  * migrations/ 仍然保留，给本地开发和手动部署用，两边内容保持一致。
  */
 
+import { READER_SCHEMA_STATEMENTS, validateReaderDefinitions } from './readerSchema'
+
 const STATEMENTS: string[] = [
+  ...READER_SCHEMA_STATEMENTS,
   /* ---------- 博客 ---------- */
   `CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -270,7 +273,7 @@ const NEED_COLUMNS: [string, string, string][] = [
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '4'
+const SCHEMA_VERSION = '5'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 
@@ -301,8 +304,9 @@ async function initialize(db: D1Database): Promise<void> {
 
 async function reconcile(db: D1Database, now: number): Promise<void> {
   // 每个旧表只读一次列名。尚不存在的表直接按最新定义创建。
-  const { results } = await db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','index')").all<{ name: string }>()
-  const existing = new Set(results.map(row => row.name))
+  const { results } = await db.prepare("SELECT name,sql,type FROM sqlite_master WHERE type IN ('table','index','view','trigger')").all<{ name: string; sql: string|null; type:string }>()
+  validateReaderDefinitions(results)
+  const existing = new Set(results.filter(row=>row.type==='table'||row.type==='index').map(row => row.name))
   const tables = [...new Set(NEED_COLUMNS.map(([table]) => table))].filter(table => existing.has(table))
   const columns = new Set<string>()
   if (tables.length) {

@@ -2,11 +2,13 @@
 // Disposable local Workerd/D1, no production resource identifiers or network access.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import {readFile,readdir} from 'node:fs/promises'
 import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 
 const bundle=await build({entryPoints:['src/index.ts'],bundle:true,metafile:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
-assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('fixtures/provider-account')||path.includes('src/modules/reader-private/')||path.endsWith('src/lib/readerAuthorizationStore.ts')||path.endsWith('src/lib/readerSessions.ts')||path.endsWith('src/lib/readerAccount.ts')||path.endsWith('src/lib/readerLoginSchema.ts')||path.endsWith('web/src/lib/readerLoginForm.ts')), 'provider fixture and candidate core must not enter production module graph')
+assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('tests/fixtures/')||path.endsWith('src/lib/readerLoginSchema.ts')||path.endsWith('web/src/lib/readerLoginForm.ts')), 'provider fixtures and generic browser form must not enter production worker graph')
+assert.ok(Object.keys(bundle.metafile.inputs).some(path=>path.endsWith('src/modules/reader-private/index.ts')),'reviewed default-off route must be mounted')
 const run=(bindings,outboundService=async()=>{assert.fail('auth fixture must never make external requests')})=>new Miniflare({...convertV4MiniflareOptions({
   modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-01',
   d1Databases:{DB:'isolated-auth-db'},kvNamespaces:{CACHE:'isolated-auth-cache'},
@@ -212,3 +214,47 @@ test('后台书源配置摘要：管理员只读静态表单结构，无脚本/�
 })
 
 import "./fixtures/reader-private/acceptance.mjs"
+
+test('正式入口本地 v4 D1→v5，默认关闭、HTTPS独立本人阅读、开启/关闭撤销且公开不变',async t=>{
+  let outbound=0
+  const password='synthetic-prod-wiring-admin'
+  const mf=run({ADMIN_PASSWORD:password},async()=>{outbound++;assert.fail('owned reader does not access external services')})
+  t.after(async()=>{try{assert.equal(outbound,0)}finally{await mf.dispose()}})
+  const db=await mf.getD1Database('DB'),root=new URL('../migrations/',import.meta.url)
+  // Apply actual shipped v1-v4 migration history to disposable Workerd D1.
+  for(const name of (await readdir(root)).filter(n=>n<'0015'&&n.endsWith('.sql')).sort()){
+    const text=(await readFile(new URL(name,root),'utf8')).replace(/^\s*--.*$/gm,'')
+    await db.batch(text.split(';').map(s=>s.trim()).filter(Boolean).map(s=>db.prepare(s)))
+  }
+  await (await import('./fixtures/reader-session/v4-schema.ts')).ensureSchema(db)
+  await db.prepare("INSERT OR REPLACE INTO site_config VALUES('_schema_version','4',0)").run()
+  await db.prepare("INSERT INTO book_sources(id,name,source_url,rule_json,token,created_at,is_special) VALUES(42,'synthetic-v4-source','https://fixture.invalid','{}','synthetic-existing-value',1,1)").run()
+  const source=await db.prepare('SELECT * FROM book_sources WHERE id=42').first()
+  const origin='https://fixture.invalid',p='/api/reader-private'
+  const req=(endpoint,body,cookie='')=>mf.dispatchFetch(origin+endpoint,body===undefined?{headers:{Cookie:cookie}}:{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)})
+  const publicBefore=await(await req('/api/read/sources')).json()
+  assert.equal((await db.prepare("SELECT value FROM site_config WHERE key='_schema_version'").first()).value,'5')
+  assert.equal((await db.prepare('SELECT COUNT(*) AS n FROM personal_reader_owner').first()).n,0)
+  assert.deepEqual(await db.prepare('SELECT * FROM book_sources WHERE id=42').first(),source)
+  assert.equal((await req(p+'/settings',{enabled:true})).status,401)
+  const signed=await req('/api/auth/login',{password});assert.equal(signed.status,200);const admin=signed.headers.get('Set-Cookie').split(';')[0]
+  assert.deepEqual(await(await req(p+'/settings',undefined,admin)).json(),{enabled:false})
+  assert.equal((await req(p+'/open',{},admin)).status,403)
+  assert.equal((await mf.dispatchFetch('http://fixture.invalid'+p+'/settings',{headers:{Cookie:admin}})).status,403)
+  assert.deepEqual(await(await req(p+'/settings',{enabled:true},admin)).json(),{enabled:true})
+  const open=await req(p+'/open',{},admin);assert.equal(open.status,200,await open.clone().text());const cookie=open.headers.get('Set-Cookie')
+  assert.match(cookie,/__Secure-moe_reader=/);assert.match(cookie,/Secure/);assert.match(cookie,/HttpOnly/);assert.match(cookie,/SameSite=Strict/);assert.match(cookie,/Path=\/api\/reader-private/)
+  const owner=admin+'; '+cookie.split(';')[0]
+  assert.equal((await req(p+'/chapter',undefined,admin)).status,403)
+  const begin=await req(p+'/begin',{},owner);assert.equal(begin.status,200);const {requestId}=await begin.json()
+  assert.equal((await req(p+'/confirm',{requestId},owner)).status,200)
+  const chapter=await req(p+'/chapter',undefined,owner);assert.equal(chapter.status,200);assert.match((await chapter.json()).content,/纸船/);assert.match(chapter.headers.get('Cache-Control'),/private, no-store/)
+  assert.deepEqual(await(await req(p+'/settings',{enabled:false},admin)).json(),{enabled:false})
+  assert.equal((await req(p+'/chapter',undefined,owner)).status,403)
+  for(const table of ['personal_reader_session','personal_reader_authorization'])assert.equal((await db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first()).n,0)
+  assert.deepEqual(await(await req(p+'/settings',{enabled:true},admin)).json(),{enabled:true})
+  assert.equal((await req(p+'/chapter',undefined,owner)).status,403,'disabled session cannot be revived')
+  await req(p+'/settings',{enabled:false},admin)
+  assert.deepEqual(await(await req('/api/read/sources')).json(),publicBefore)
+  assert.deepEqual(await db.prepare('SELECT * FROM book_sources WHERE id=42').first(),source)
+})

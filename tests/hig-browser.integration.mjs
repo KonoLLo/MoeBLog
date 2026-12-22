@@ -62,6 +62,8 @@ function wav(){
 }
 let admin = false
 let guardAdminWrites = false
+let readerDemoEnabled=false
+const readerDemoChanges=[]
 const unexpectedAdminWrites = []
 const api = p => {
   if (p === '/api/site-config') return config
@@ -113,6 +115,16 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Content-Security-Policy', "default-src 'self' data: blob:; connect-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")
     if(u.pathname==='/fixture.wav'){res.setHeader('Content-Type','audio/wav');res.end(wav());return}
     if(u.pathname==='/fixture-comic.svg'){res.setHeader('Content-Type','image/svg+xml');res.end('<svg xmlns="http://www.w3.org/2000/svg" width="420" height="600" viewBox="0 0 420 600"><rect width="420" height="600" fill="#f5f2ea"/><rect x="30" y="30" width="360" height="250" rx="20" fill="#bcd7db"/><circle cx="210" cy="150" r="70" fill="#355f75"/><rect x="30" y="305" width="360" height="265" rx="20" fill="#f2cba7"/><path stroke="#8d583f" fill="none" stroke-width="12" d="M80 480L160 390 230 465 300 378 350 460"/></svg>');return}
+    if(u.pathname==='/api/reader-private/settings'){
+      if(!admin){res.writeHead(401).end();return}
+      if(req.method==='POST'){
+        const chunks=[];for await(const chunk of req)chunks.push(chunk)
+        const input=JSON.parse(Buffer.concat(chunks).toString())
+        assert.deepEqual(Object.keys(input),['enabled']);assert.equal(typeof input.enabled,'boolean')
+        readerDemoEnabled=input.enabled;readerDemoChanges.push(input.enabled)
+      }else assert.equal(req.method,'GET')
+      res.setHeader('Content-Type','application/json;charset=utf-8');res.end(JSON.stringify({enabled:readerDemoEnabled}));return
+    }
     if(guardAdminWrites && !['GET','HEAD'].includes(req.method) && !['/api/auth/login','/api/auth/logout'].includes(u.pathname)){
       unexpectedAdminWrites.push(req.method+' '+u.pathname)
       res.writeHead(403).end();return
@@ -383,6 +395,21 @@ try{
           assert.equal(await js('return document.documentElement.dataset.theme'),theme)
           await layout('admin '+name)
           if(name==='小说源'&&mode==='desktop'&&theme==='light'){
+            await click('#personal-reader-toggle','打开个人阅读控制')
+            await wait(visible('#enable-reader-demo'),'default-off reader demo')
+            assert.equal(await js('return !document.querySelector(".reader-private-demo")'),true)
+            await click('#enable-reader-demo','明确启用自有演示')
+            await wait(visible('#enter-reader-demo'),'reader demo enabled')
+            await click('#enter-reader-demo','进入原创阅读')
+            await wait(textIs('.reader-private-demo','本站原创授权阅读示例'),'actual Vue reader entry')
+            assert.equal(await js(textIs('.reader-private-demo','不是外部书源')),true)
+            await click('#disable-reader-demo','关闭并撤销个人阅读会话')
+            await wait(visible('#enable-reader-demo'),'reader demo disabled again')
+            assert.equal(await js('return !document.querySelector(".reader-private-demo")'),true)
+            assert.deepEqual(readerDemoChanges,[true,false])
+            await click('#personal-reader-toggle','收起个人阅读控制')
+            console.log('PASS explicit admin reader feature defaults off, opens own-content reader, closes and revokes through isolated mock settings')
+
             for(const [index,label] of ['原站网页登录','原生登录待适配','需 HTTPS 登录'].entries()){
               const row='.adm-src tbody tr:nth-child('+(index+1)+')'
               await wait(textIs(row,label),'login capability '+label)

@@ -1,6 +1,7 @@
 // Only locally mounted fixture. Production index never imports this candidate.
 import {Hono} from 'hono'
 import production from '../../../src/index'
+import {READER_PRIVATE_COOKIE} from '../../../src/lib/readerSessions'
 import {createReaderPrivate} from '../../../src/modules/reader-private/index'
 import type {Bindings} from '../../../src/lib/types'
 type Env=Bindings&{FIXTURE_CLOCK:Fetcher;FIXTURE_UI:Fetcher;FIXTURE_ISOLATE:string}
@@ -18,5 +19,5 @@ app.on(['GET','POST'],'/api/auth/:action',c=>{
 app.get('/api/read/sources',c=>production.fetch(c.req.raw,c.env,c.executionCtx))
 app.get('/__fixture/private',c=>c.html('<!doctype html><html lang="zh"><meta charset="utf-8"><title>本站原创授权示例</title><form id="admin"><label>测试管理员<input id="password" type="password"></label><button id="login">测试登录</button></form><p id="admin-status"></p><main id="demo"></main><script src="/__fixture/private.js"></script></html>'))
 app.get('/__fixture/private.js',c=>c.env.FIXTURE_UI.fetch('https://fixture-ui.invalid/private.js'))
-app.route('/api/reader-private',createReaderPrivate({testLoopback:true,clock:async env=>Number(await(await (env as Env).FIXTURE_CLOCK.fetch('https://fixture-clock.invalid/now')).text())}))
+app.route('/api/reader-private',createReaderPrivate({cookie:{...READER_PRIVATE_COOKIE,name:'fixture_owned_reader',secure:false},allowTransport:url=>url.protocol==='http:'&&url.hostname==='127.0.0.1',now:async env=>Number(await(await (env as Env).FIXTURE_CLOCK.fetch('https://fixture-clock.invalid/now')).text())}))
 export default app

@@ -2,7 +2,7 @@
 import DefaultSource from "./DefaultSource.vue"
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -41,6 +41,8 @@ interface BookSourceDetail extends BookSourceRow {
 const emit = defineEmits<{ unauthorized: [] }>()
 
 const BAPI = '/api/read/admin'
+const showPersonalReader=ref(false)
+const AdminReaderDemo=defineAsyncComponent(()=>import('./AdminReaderDemo.vue'))
 
 const sources = ref<BookSourceRow[]>([])
 const loading = ref(true)
@@ -227,9 +229,12 @@ onMounted(() => {
       </div>
       <div class="src-head-actions">
         <DefaultSource kind="book" :items="sources" />
+        <button id="personal-reader-toggle" type="button" class="btn btn-soft" :aria-expanded="showPersonalReader" @click="showPersonalReader=!showPersonalReader">个人阅读授权示例</button>
         <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
       </div>
     </div>
+
+    <AdminReaderDemo v-if="showPersonalReader" />
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载中…

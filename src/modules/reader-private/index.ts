@@ -1,29 +1,31 @@
-/** Candidate production-style router, NOT mounted by src/index.ts.
+/** Production-style router, disabled until the site owner explicitly enables it.
  * Fixed site-owned demo only. Explicit reviewed provider registrations can be
  * added separately; no source-supplied URL/script/token or proxy accepted. */
 import {Hono,type Context} from 'hono'
 import {getCookie,setCookie,deleteCookie} from 'hono/cookie'
 import type {Bindings} from '../../lib/types'
 import {isAdmin,requireAdmin} from '../../lib/auth'
-import {ReaderSessions,READER_PRIVATE_COOKIE} from '../../lib/readerSessions'
+import {ReaderSessions} from '../../lib/readerSessions'
+import {assertReaderSchema} from '../../lib/readerSchema'
+import {readerEnabled,setReaderEnabled} from '../../lib/readerFeature'
 import {ReaderAuthorizationStore} from '../../lib/readerAuthorizationStore'
 import {beginReaderAuthorization,confirmReaderAuthorization,acceptReaderGrant,currentReaderGrant,verifyReaderGrant,canReadAuthorized,endReaderAuthorization,type AccountBinding} from '../../lib/readerAccount'
 import {ownedDemoAdapter,OWNED_PROVIDER,OWNED_PUBLICATION,OWNED_TITLE,OWNED_CHAPTER,OWNED_CONTENT} from './ownedDemo'
 type Env={Bindings:Bindings}
-type Options={clock?:(env:Bindings)=>Promise<number>;testLoopback?:boolean}
-export function createReaderPrivate(options:Options={}){
+type Runtime={now:(env:Bindings)=>Promise<number>;allowTransport:(url:URL)=>boolean;cookie:{name:string;httpOnly:true;sameSite:'Strict';path:string;secure:boolean;maxAge:number}}
+// The production wiring supplies only real wall-clock/HTTPS/secure cookie. Tests
+// inject isolated transport and clock implementations outside src.
+export function createReaderPrivate(runtime:Runtime){
   const app=new Hono<Env>()
-  const {name,...secureCookie}=READER_PRIVATE_COOKIE
-  const cookie=options.testLoopback?'fixture_owned_reader':name
-  const cookieOptions=options.testLoopback?{...secureCookie,secure:false}:secureCookie
-  const time=(env:Bindings)=>options.clock?options.clock(env):Promise.resolve(Math.floor(Date.now()/1000))
+  const {name:cookie,...cookieOptions}=runtime.cookie
+  const time=runtime.now
   async function context(c:Context<Env>){
     const now=await time(c.env),sessions=new ReaderSessions(c.env.DB,()=>isAdmin(c),()=>now)
     const token=getCookie(c,cookie),who=await sessions.verify(token)
     const binding:AccountBinding|null=who?{identity:who,providerId:OWNED_PROVIDER,sourceId:OWNED_PUBLICATION}:null
     return {now,sessions,token,binding,store:new ReaderAuthorizationStore(c.env.DB),adapter:ownedDemoAdapter(()=>now)}
   }
-  async function body(c:Context<Env>,key?:string){
+  async function body(c:Context<Env>,key?:string,boolean=false){
     if((c.req.header('Content-Length')&&Number(c.req.header('Content-Length'))>1024)||!c.req.header('Content-Type')?.startsWith('application/json'))return null
     // Read a small bounded stream rather than unlimited JSON input.
     const stream=c.req.raw.body?.getReader();if(!stream)return null
@@ -31,17 +33,32 @@ export function createReaderPrivate(options:Options={}){
     try{while(true){const {value,done}=await stream.read();if(done)break;size+=value.byteLength;if(size>1024){await stream.cancel();return null}text+=decoder.decode(value,{stream:true})}text+=decoder.decode()}
     finally{stream.releaseLock()}
     try{const value=JSON.parse(text);if(!value||typeof value!=='object'||Array.isArray(value))return null
-      return key?Object.keys(value).length===1&&typeof value[key]==='string'?value:null:Object.keys(value).length===0?value:null
+      return key?Object.keys(value).length===1&&typeof value[key]===(boolean?'boolean':'string')?value:null:Object.keys(value).length===0?value:null
     }catch{return null}
   }
   app.use('*',async(c,next)=>{
     c.header('Cache-Control','private, no-store');c.header('X-Content-Type-Options','nosniff')
     const url=new URL(c.req.url)
-    if(url.protocol!=='https:'&&!(options.testLoopback&&url.protocol==='http:'&&url.hostname==='127.0.0.1'))return c.json({error:'HTTPS required'},403)
+    if(!runtime.allowTransport(url))return c.json({error:'HTTPS required'},403)
     if(c.req.method==='POST'&&c.req.header('Origin')!==url.origin)return c.json({error:'same origin required'},403)
     await next()
   })
   app.use('*',requireAdmin())
+  app.use('*',async(c,next)=>{
+    await assertReaderSchema(c.env.DB)
+    if(c.req.path.endsWith('/settings'))return next()
+    if(!await readerEnabled(c.env.DB)){deleteCookie(c,cookie,{...cookieOptions,maxAge:0});return c.json({error:'personal reading disabled'},403)}
+    await next()
+  })
+  app.get('/settings',async c=>c.json({enabled:await readerEnabled(c.env.DB)}))
+  app.post('/settings',async c=>{
+    // Same bounded JSON decoder as existing private requests, one boolean only.
+    const input=await body(c,'enabled',true)
+    if(!input||typeof input.enabled!=='boolean')return c.json({error:'invalid setting'},400)
+    await setReaderEnabled(c.env.DB,input.enabled)
+    if(!input.enabled)deleteCookie(c,cookie,{...cookieOptions,maxAge:0})
+    return c.json({enabled:input.enabled})
+  })
   app.get('/status',async c=>{
     const a=await context(c)
     if(!a.binding)return c.json({open:false,verified:false})
