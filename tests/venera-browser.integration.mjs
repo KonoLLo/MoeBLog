@@ -17,6 +17,7 @@ const signed=new Map()
 let specialFixture=false, activeImages=0,maxActiveImages=0,heldFirst=null,directHits=0,anonymousCheck=false,adminSaves=0
 const verifiedPublicPaths=[]
 const imageTimers=new Set()
+const coverHits=new Map()
 const comic=(id,title)=>({id,title,subTitle:'Synthetic content',description:'Original local fixture'})
 const grouped=comic('grouped','Fixture grouped comic')
 const short=comic('short','Fixture single comic')
@@ -62,12 +63,17 @@ const fixtureScript=`class Fixture extends ComicSource {
 }`
 const directScript=`class Direct extends ComicSource {
   key='direct'; name='Fixture Direct'; version='1.0.0'
-  search={load:keyword=>({comics:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
+  search={load:keyword=>({comics:keyword==="cover-fixture"?[{id:"cover",title:"Fixture cover spreads"}]:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
   comic={
-    loadInfo:id=>id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
+    loadInfo:id=>id==='cover'?{id,title:'Fixture cover spreads',chapters:{'even':'Even cover chapter','odd':'Odd cover chapter'}}:id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
     // Static preview must never call this dynamic API (fixture server rejects it).
     loadThumbnails:()=>Network.get('${host}/forbidden-preview'),
     loadEp:(id,ep)=>{
+      if(id==='cover'){
+        if(ep!=='even'&&ep!=='odd')throw Error('Wrong cover chapter')
+        const length=ep==='even'?274:5
+        return {images:Array.from({length},(_,i)=>'/__fixture/direct.png?cover='+ep+'-'+i)}
+      }
       if(id==='empty-images'){
         if(ep!=='empty-ep')throw Error('Wrong empty chapter')
         return {images:[]}
@@ -220,7 +226,12 @@ const server=createServer(async(req,res)=>{
     res.setHeader('Content-Security-Policy',u.pathname==='/workers/venera-worker.js'?workerCsp:u.pathname==='/workers/venera-compute.js'?computeCsp:mainCsp)
     if(u.pathname==='/__fixture/harness')return send(res,'<!doctype html><meta charset="utf-8"><title>Venera fixture</title>','text/html')
     if(u.pathname==='/__fixture/hitokoto')return send(res,{hitokoto:'Local fixture'})
-    if(u.pathname==='/__fixture/direct.png'){directHits++;return send(res,directPng,'image/png')}
+    if(u.pathname==='/__fixture/direct.png'){
+      directHits++
+      const cover=u.searchParams.get('cover')
+      if(cover!==null)coverHits.set(cover,(coverHits.get(cover)||0)+1)
+      return send(res,directPng,'image/png')
+    }
     if(u.pathname==='/api/site-config')return send(res,config)
     if(u.pathname==='/api/comic/sources')return send(res,{sources})
     if(u.pathname==='/api/comic/source-levels')return send(res,{sources:sources.map(({id,is_special})=>({id,is_special:id===1&&specialFixture?1:is_special}))})
@@ -852,6 +863,102 @@ try{
   assert.equal(await js('return getComputedStyle(document.querySelector(".c-pages")).flexDirection'),'row-reverse')
   await backToResults('Fixture long chapter')
   console.log('PASS RTL double/single physical order, actual left/right touch, right swipe, keyboard, page badge, exact resume position')
+
+  // Independent local no-store image fixture; verify actual mounted decoded
+  // nodes survive a cover regroup, not just browser cache behavior.
+  await click('.browse-bar button','返回首页')
+  await search('cover-fixture')
+  await detail('Fixture cover spreads')
+  await click('.c-ep','Even cover chapter')
+  await click('.rd-top-btn','')
+  await click('.c-set .c-seg button','双页')
+  await click('.c-set .c-chip','从右到左')
+  const coverSwitch='.c-set [aria-label="双页首页单图"]'
+  assert.equal(await js('return document.querySelector(arguments[0]).getAttribute("aria-checked")',[coverSwitch]),'false')
+  await click('.c-set button[aria-label="关闭设置"]')
+  const coverLabel=()=>js(`return document.querySelector('.rd-page').textContent.trim()`)
+  const waitCoverLabel=label=>wait(`return document.querySelector('.rd-page')?.textContent.trim()===${JSON.stringify(label)}`,'cover spread '+label)
+  const waitDecodedIndices=indices=>wait(`return ${JSON.stringify(indices)}.every(i=>document.querySelector('.c-pages [data-image-index="'+i+'"] img.opacity-100')?.naturalWidth>0)`,'cover decoded '+indices.join(','))
+  const visibleIndices=()=>js(`return Array.from(document.querySelectorAll('.c-pages > [data-image-index]')).filter(e=>e.style.display!=='none').map(e=>Number(e.getAttribute('data-image-index')))`)
+  const toggleCover=async(enabled)=>{
+    await click('.rd-top-btn','')
+    await click(coverSwitch,enabled?'关闭':'开启')
+    await click('.c-set button[aria-label="关闭设置"]')
+  }
+  const snapshotCover=async()=>{
+    const indices=await js(`window.fixtureCoverNodes=new Map(Array.from(document.querySelectorAll('.c-pages > [data-image-index]')).filter(e=>e.querySelector('img.opacity-100')?.naturalWidth>0).map(e=>[Number(e.getAttribute('data-image-index')),e.querySelector('img')]));
+       return [...window.fixtureCoverNodes.keys()]`)
+    return {indices, counts:new Map(coverHits)}
+  }
+  const assertSameNodes=async(old,chapter='even')=>{
+    assert.ok(await js(`return [...window.fixtureCoverNodes.entries()].every(([i,node])=>document.querySelector('.c-pages [data-image-index="'+i+'"] img')===node)`),'already decoded no-store image elements retained')
+    for(const i of old.indices)assert.equal(coverHits.get(chapter+'-'+i),old.counts.get(chapter+'-'+i),'regroup did not refetch decoded '+i)
+    assert.ok(await js('return document.querySelectorAll(".c-pages > [data-image-index]").length<=5'),'cover transition keeps at most five nodes')
+  }
+  const visibleCount=async(expected)=>assert.deepEqual(await visibleIndices(),expected)
+  const seekCover=async(indexOneBased)=>{
+    await click('.rd-top-btn','')
+    await wait(exists('.c-set input[aria-label="跳转到图片"]'),'cover seek control')
+    await js(`const slider=document.querySelector('.c-set input[aria-label="跳转到图片"]');slider.value=String(arguments[0]);slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));`,[indexOneBased])
+    await click('.c-set button[aria-label="关闭设置"]')
+  }
+  const beforeCoverPrefs=await js('return localStorage.getItem("moehub_comic_prefs")')
+  await waitCoverLabel('1–2/274');await waitDecodedIndices([0,1,2,3])
+  const coverFirst=await snapshotCover()
+  assert.deepEqual(coverFirst.indices,[0,1,2,3])
+  await toggleCover(true)
+  await waitCoverLabel('1/274');await visibleCount([0]);await assertSameNodes(coverFirst)
+  await assertHiddenBadge('1/274');await restoreChrome()
+  await toggleCover(false)
+  await waitCoverLabel('1–2/274');await visibleCount([0,1]);await assertSameNodes(coverFirst)
+  await toggleCover(true)
+  await waitCoverLabel('1/274');await assertSameNodes(coverFirst)
+  await centerTap(.82)
+  await waitCoverLabel('2–3/274');await waitDecodedIndices([1,2,3,4]);await visibleCount([1,2])
+  assert.equal(await js('return document.querySelectorAll(".c-pages > [data-image-index]").length'),4,'active turn releases transition-only nodes')
+  // At a nonzero anchor only the new necessary neighbour can load. Repeated
+  // toggles must neither drift the logical image nor recreate old nodes.
+  await seekCover(138)
+  await waitCoverLabel('138–139/274');await waitDecodedIndices([137,138,139,140])
+  const midCover=await snapshotCover()
+  assert.deepEqual(midCover.indices,[137,138,139,140])
+  const newNeighbourBefore=coverHits.get('even-136')||0
+  await toggleCover(false)
+  await waitCoverLabel('137–138/274');await waitDecodedIndices([136,137,138,139,140])
+  await assertSameNodes(midCover)
+  assert.equal(coverHits.get('even-136'),newNeighbourBefore+1,'new necessary neighbour loads precisely once')
+  const midUnion=await snapshotCover()
+  await toggleCover(true)
+  await waitCoverLabel('138–139/274');await assertSameNodes(midUnion)
+  await toggleCover(false)
+  await waitCoverLabel('137–138/274');await assertSameNodes(midUnion)
+  await toggleCover(true)
+  await waitCoverLabel('138–139/274');await assertSameNodes(midUnion)
+  assert.equal(await js('return localStorage.getItem("moehub_comic_prefs")'),beforeCoverPrefs,'cover setting remains session-only')
+  await click('.rd-back')
+  await wait(textIs('.c-info h1','Fixture cover spreads'),'cover returns to chapter detail')
+  await click('.c-info button','继续阅读')
+  await waitCoverLabel('138–139/274');await waitDecodedIndices([137,138])
+  await seekCover(274)
+  await waitCoverLabel('274/274');await waitDecodedIndices([273]);await visibleCount([273])
+  await click('.rd-top-btn','')
+  await click('.c-set .c-chip','从左到右')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await centerTap(.18) // RTL next across the chapter boundary.
+  await waitCoverLabel('1/5');await waitDecodedIndices([0]);await visibleCount([0])
+  await centerTap(.82) // RTL previous from first page -> even chapter last page.
+  await waitCoverLabel('274/274');await waitDecodedIndices([273]);await visibleCount([273])
+  await centerTap(.18)
+  await waitCoverLabel('1/5');await waitDecodedIndices([0])
+  await seekCover(5)
+  await waitCoverLabel('4–5/5');await waitDecodedIndices([3,4]);await visibleCount([3,4])
+  await toggleCover(false)
+  await seekCover(5)
+  await waitCoverLabel('5/5');await waitDecodedIndices([4]);await visibleCount([4])
+  await backToResults('Fixture cover spreads')
+  // Restore the long fixture's existing result context was replaced by this
+  // cover search; the subsequent empty chapter can use the same source.
+  console.log('PASS cover solo default off, no-store decoded DOM retained, at most five nodes, repeated toggle anchor, seek/resume, LTR/RTL cross-chapter, odd/even last spread')
   await cdp('Emulation.setTouchEmulationEnabled',{enabled:false})
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
   console.log('PASS 274-page synthetic dark mobile viewport, visible controls, lazy scroll, return')
