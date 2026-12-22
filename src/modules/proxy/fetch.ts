@@ -570,6 +570,8 @@ export async function handleFetch(c: Context<Env>) {
       let retries = 0
       while (looksLikePollutedHtml(buf, ct) && retries < 2) {
         retries += 1
+        // 污染/干净版本按秒级时间片切换，立刻重试会命中同一片，稍等再取
+        await new Promise((resolve) => setTimeout(resolve, 900))
         const retryHeaders = new Headers(prepared.headers)
         retryHeaders.set('Cache-Control', 'no-cache')
         retryHeaders.set('Pragma', 'no-cache')

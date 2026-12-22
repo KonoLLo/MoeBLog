@@ -654,6 +654,8 @@ async function fetchChapterText(
   let polluted = res.polluted || pollutedBookText(res.text)
   if (polluted && !fresh) {
     try {
+      await new Promise((resolve) => setTimeout(resolve, 900))
+      throwIfAborted(signal)
       const retry = await requestRaw(
         url,
         src.bookSourceUrl,
