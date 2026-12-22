@@ -90,3 +90,9 @@
 ### 登录能力与本站验证状态
 
 纯 HTTPS 登录地址只打开独立的源站网页，不会在 MoeBLog 建立或验证会话；原生规则和不安全 HTTP 地址也没有自动登录适配。后台区分登录能力和“本站未验证”提示，已有普通配置字段和保存/清除接口保持不变，配置存在不代表授权有效。不会指导复制个人网站会话到共享书源，不新增账号接入或后台验证权限。这里仅修复通用状态提示及合成回归，并不代表轻小说文库（Wenku8）实际登录已恢复。
+
+## JS 本地交错列表补充（纯 CSS/JSONPath）
+
+固定原版 Legado `330e606c4d57e08adc056ff8ab7a4132c784da9a` 的 [JSoup 字符串与元素交错算法](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSoup.kt#L68-L190)、[JSONPath 交错算法](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSonPath.kt#L74-L168) 支持 `%%`。此前普通目录解析已有交错逻辑，但 JS 局部 `getStringList` 返回空，`getElements` 明确拒绝。现在仅在现有惰性局部选择桥中实现纯 CSS（含本来支持的有界索引简写）和有效 JSONPath 的同类列交错。结果按首列长度、从左至右逐行取值，不把较长列尾部拼入；字符串与 JSON 列表跳过空列，HTML `getElements` 保留空首列，所以空首列结果为空。三列以上一次合并，而非二元递归交错。原有 `&&`/`||`、普通规则不改，引用字面文本、转义或括号里的 `%%` 不识别为操作符。
+
+最多8列，共享已有 JSONPath 50000 遍历预算、6000 CSS 命中/节点预算、2048 累积项、128 KiB输出及原有局部选择限制。无效/混合顶层组合、未知属性/超限、XPath 混搭、脚本或正则均明确拒绝，不能将一个失败列假装为空后返回其他列。普通 JSONPath 以往行为保持不变；严格错误与共享预算只用于本地交错。无新增权限/请求/原生脚本/账号/依赖/资源。合成 Worker/iframe 测试覆盖首列较长/较短、第三列、两种空列语义、引号、原有&&/||、拒绝混合/危险规则和累积预算；现有真实 Chrome Vue 隔离文字源目录与正文经局部交错规则生成，检查目录和正文顺序及较长尾列不显示。真实供应商、会员或 Safari 未接入/验证。

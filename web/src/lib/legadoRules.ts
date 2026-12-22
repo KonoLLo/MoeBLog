@@ -164,11 +164,15 @@ function tokenize(path:string,filters=true):JsonToken[]|undefined {
   return tokens
 }
 
-export function jsonPath(root:any,path:string):any {
+// Strict mode is used only by the bounded local interleave bridge: malformed
+// or over-budget operand must not silently turn into an empty column. A shared
+// budget keeps all columns within the existing single-evaluation JSONPath cap.
+export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:{remaining:number}}):any {
   const tokens=tokenize(path)
-  if(!tokens)return ''
-  let nodes=[root],many=false,budget=50000
-  const spend=(count=1)=>{budget-=count;if(budget<0)throw Error('JSONPath budget')}
+  if(!tokens){if(options?.strict)throw Error('JSONPath rule invalid');return ''}
+  let nodes=[root],many=false
+  const budget=options?.budget??{remaining:50000}
+  const spend=(count=1)=>{budget.remaining-=count;if(budget.remaining<0)throw Error('JSONPath budget')}
   const children=(node:any):any[]=>{
     if(!node||typeof node!=='object')return []
     const keys=Object.keys(node)
@@ -232,7 +236,7 @@ export function jsonPath(root:any,path:string):any {
       }
       nodes=result
     }
-  }catch{return ''}
+  }catch(e){if(options?.strict)throw e;return ''}
   return many?nodes:(nodes[0]??'')
 }
 
