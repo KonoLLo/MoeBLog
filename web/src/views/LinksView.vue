@@ -23,7 +23,7 @@ function hostOf(url: string): string {
 <template>
   <div class="space-y-5">
     <section class="card p-6">
-      <h1 class="text-[21px] font-extrabold">友链</h1>
+      <h1 class="text-[length:var(--type-large-title)] font-bold leading-tight tracking-tight">友链</h1>
       <p class="mt-1 text-[13.5px] text-dim">互相串门的地方。想交换链接可以在关于页找到联系方式。</p>
     </section>
 

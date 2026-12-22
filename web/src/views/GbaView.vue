@@ -67,7 +67,7 @@ onBeforeUnmount(() => {
   <section class="emu">
     <header class="tool-heading emu-heading mb-4 flex flex-wrap items-center gap-3">
       <div class="min-w-0 flex-1">
-        <h1 class="text-[21px] font-extrabold">模拟器</h1>
+        <h1 class="text-[length:var(--type-large-title)] font-bold leading-tight tracking-tight">模拟器</h1>
         <p class="mt-1 text-[13.5px] text-dim">
           游戏文件由你在浏览器本地选择，不上传、不内置任何 ROM。
         </p>

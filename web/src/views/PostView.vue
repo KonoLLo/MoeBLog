@@ -432,8 +432,8 @@ onBeforeUnmount(() => {
 }
 .a-head h1 {
   margin-top: 10px;
-  font-size: clamp(26px, 3.4vw, 36px);
-  font-weight: 800;
+  font-size: var(--type-large-title);
+  font-weight: 700;
   line-height: 1.28;
   letter-spacing: -0.015em;
 }

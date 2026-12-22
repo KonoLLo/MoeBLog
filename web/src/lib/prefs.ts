@@ -87,6 +87,8 @@ export function applyPrefs() {
   const root = document.documentElement
   root.style.setProperty('--hue', String(prefs.hue))
   root.setAttribute('data-theme', prefs.dark ? 'dark' : 'light')
+  // Browser chrome should match user-selected appearance, not the decorative accent.
+  document.head.querySelector('meta[name="theme-color"]')?.setAttribute('content', prefs.dark ? '#101014' : '#f4f4f6')
   document.body.classList.toggle('no-border', !prefs.border)
   document.body.classList.toggle('tint', prefs.tint)
   document.body.classList.toggle('glass', prefs.glass)

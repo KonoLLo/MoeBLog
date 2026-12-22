@@ -214,8 +214,8 @@ onBeforeUnmount(() => loadScope.abort())
 
 .e-title {
   margin-top: 6px;
-  font-size: clamp(20px, 1.9vw, 23px);
-  font-weight: 700;
+  font-size: var(--type-title);
+  font-weight: 650;
   line-height: 1.4;
   letter-spacing: -0.01em;
   transition: color var(--dur-fast) var(--ease-out);
@@ -230,8 +230,8 @@ onBeforeUnmount(() => loadScope.abort())
   -webkit-box-orient: vertical;
   overflow: hidden;
   margin-top: 6px;
-  font-size: 14.5px;
-  line-height: 1.7;
+  font-size: var(--type-callout);
+  line-height: 1.6;
   color: var(--color-text-muted);
 }
 

@@ -1,0 +1,224 @@
+// A local, pure selector bridge for Legado rule JS. No network, live DOM,
+// browser storage, source credentials, arbitrary scripts or regex evaluation.
+import { combine, jsonPath, isXPathRule, xpath } from './legadoRules'
+import { isLegadoDataAddress } from './legadoAddress'
+
+export type SelectionKind = 'texts' | 'elements'
+export interface SelectionRequest {
+  kind: SelectionKind
+  rule: string
+  input: string
+  baseUrl: string
+  isUrl: boolean
+}
+export interface SelectionResult {
+  kind: 'values' | 'nodes'
+  items: unknown[]
+}
+const MAX_INPUT = 128 * 1024
+const MAX_OUTPUT = 128 * 1024
+const MAX_ITEMS = 2048
+const MAX_NODES = 6000
+const MAX_RULE = 2048
+
+export function selectionKey(req:SelectionRequest):string {
+  return JSON.stringify([req.kind,req.rule,req.input,req.baseUrl,req.isUrl])
+}
+
+export function validateSelection(raw:unknown):SelectionRequest {
+  if(!raw||typeof raw!=='object')throw Error('书源选择器参数无效')
+  const o=raw as Partial<SelectionRequest>
+  if((o.kind!=='texts'&&o.kind!=='elements')||typeof o.rule!=='string'||typeof o.input!=='string'||
+    typeof o.baseUrl!=='string'||typeof o.isUrl!=='boolean'||o.rule.length>MAX_RULE||o.baseUrl.length>2048||
+    o.input.length>MAX_INPUT||new TextEncoder().encode(o.input).length>MAX_INPUT)throw Error('书源选择器输入超出预算或无效')
+  return {kind:o.kind,rule:o.rule,input:o.input,baseUrl:o.baseUrl,isUrl:o.isUrl}
+}
+
+// HTML parsed only as an inert template in a detached blank document.
+// Never append the template or selected nodes to an active page/document.
+function inertRoot(input:string):DocumentFragment {
+  const detached=new DOMParser().parseFromString('<html><body></body></html>','text/html')
+  const template=detached.createElement('template')
+  template.innerHTML=input
+  const root=template.content
+  if(!root||typeof root.querySelectorAll!=='function')throw Error('当前浏览器不支持独立书源选择器')
+  if(root.querySelectorAll('*').length>MAX_NODES)throw Error('书源选择器节点超出预算')
+  return root
+}
+function ownText(el:Element):string {
+  return [...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent??'').join('').trim()
+}
+function valueOf(el:Element,attr:string):string {
+  if(attr==='text')return (el.textContent??'').trim()
+  if(attr==='ownText')return ownText(el)
+  if(attr==='textNodes')return [...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent??'').join('\n').trim()
+  if(attr==='html')return el.innerHTML
+  if(attr==='outerHtml')return el.outerHTML
+  return (el.getAttribute(attr)??'').trim()
+}
+function urlValue(raw:string,base:string):string {
+  if(!raw.trim())return ''
+  if(isLegadoDataAddress(raw))return raw
+  try{
+    const url=base?new URL(raw,base):new URL(raw)
+    return /^https?:$/.test(url.protocol)&&!url.username&&!url.password?url.href:''
+  }catch{
+    try{const url=new URL(raw);return /^https?:$/.test(url.protocol)&&!url.username&&!url.password?url.href:''}catch{return ''}
+  }
+}
+function stringValue(x:unknown):string {
+  if(x==null)return ''
+  if(typeof x==='object')return JSON.stringify(x)
+  return String(x)
+}
+function attrSteps(rule:string):string[] {
+  let quote='',depth=0,start=0
+  const parts:string[]=[]
+  for(let i=0;i<rule.length;i++){
+    const c=rule[i]
+    if(c==='\\'){i++;continue}
+    if(quote){if(c===quote)quote='';continue}
+    if(c==="'"||c==='"')quote=c
+    else if(c==='('||c==='[')depth++
+    else if(c===')'||c===']')depth--
+    else if(c==='@'&&!depth){parts.push(rule.slice(start,i).trim());start=i+1}
+  }
+  parts.push(rule.slice(start).trim())
+  return parts
+}
+function isRuleSafe(rule:string):boolean {
+  return !!rule&&rule.length<=MAX_RULE&&!/@js:|<\s*\/?\s*js\s*>|@(?:put|get):|\{\{|##/i.test(rule)
+}
+function css(rule:string):string {
+  // Common Legado shorthand without index/range syntax; selectors with
+  // more elaborate native behavior are intentionally not emulated here.
+  const m=rule.match(/^(class|id|tag)\.([-\w]+)$/)
+  if(m)return m[1]==='class'?'.'+m[2]:m[1]==='id'?'#'+m[2]:m[2]
+  if(rule.length>512||/:has\s*\(|::|^(?:class|id|tag|text)\.|^children(?:\.|$)|:eq\s*\(/i.test(rule))throw Error('书源 JS 选择器暂不支持该 CSS 简写')
+  return rule
+}
+const ATTRS=new Set(['text','ownText','textNodes','html','outerHtml','href','src','title','alt','id','class','value'])
+function safeNode(el:Element,budget:{nodes:number},depth=0):unknown {
+  if(depth>64||++budget.nodes>MAX_NODES)throw Error('书源选择器序列化超出节点预算')
+  const attrs:Record<string,string>=Object.create(null)
+  for(const a of [...el.attributes])attrs[a.name]=a.value
+  const children:unknown[]=[]
+  for(const n of [...el.childNodes]){
+    if(n.nodeType===3){if(++budget.nodes>MAX_NODES)throw Error('书源选择器序列化超出节点预算');children.push(n.textContent??'')}
+    else if(n.nodeType===1)children.push(safeNode(n as Element,budget,depth+1))
+  }
+  return {tag:el.tagName.toLowerCase(),attrs,children}
+}
+// Project the already-inert template into an unnamespaced XML document
+// created from a *constant* literal. No active HTML elements, DTDs or live
+// document are created from untrusted data. This gives common browser XPath
+// paths/axes/predicates a local context without attaching resource elements.
+function xpathProjection(root:DocumentFragment):Document {
+  const doc=new DOMParser().parseFromString('<html><body/></html>','application/xml')
+  const body=doc.documentElement.firstElementChild
+  if(!body||typeof doc.evaluate!=='function')throw Error('当前浏览器不支持书源 JS XPath')
+  let count=0
+  function copy(node:Node,parent:Node,depth=0){
+    if(depth>64||++count>MAX_NODES)throw Error('书源 JS XPath 节点超出预算')
+    if(node.nodeType===3){parent.appendChild(doc.createTextNode(node.textContent??''));return}
+    if(node.nodeType!==1)return
+    const el=node as Element
+    const name=el.tagName.toLowerCase()
+    if(!/^[a-z][a-z0-9_.-]*$/.test(name))return
+    const next=doc.createElementNS(null,name)
+    for(const a of [...el.attributes]){
+      if(/^[a-z_][a-z0-9_.-]*$/i.test(a.name)&&a.name!=='xmlns')next.setAttribute(a.name,a.value)
+    }
+    parent.appendChild(next)
+    for(const n of [...el.childNodes])copy(n,next,depth+1)
+  }
+  for(const n of [...root.childNodes])copy(n,body)
+  return doc
+}
+function boundItems(items:unknown[]):unknown[] {
+  if(items.length>MAX_ITEMS)throw Error('书源 JS 选择结果超出数量预算')
+  return items
+}
+export function selectLocal(request:SelectionRequest):SelectionResult {
+  const req=validateSelection(request)
+  const rule=req.rule.trim()
+  if(!isRuleSafe(rule))throw Error('书源 JS 选择器仅支持纯规则，不执行脚本或正则')
+  const input=req.input.trim()
+  let json:unknown,hasJson=false
+  if(input.startsWith('{')||input.startsWith('[')){
+    try{json=JSON.parse(input);hasJson=true}catch{/* HTML/text selector */}
+  }
+  let html:DocumentFragment|undefined
+  const budget={nodes:0}
+  function one(raw:string,depth=0):SelectionResult {
+    if(depth>16||!isRuleSafe(raw))throw Error('书源 JS 选择器规则超出预算或无效')
+    const pair=combine(raw,req.kind==='elements')
+    if(pair){
+      if(pair.op==='%%')throw Error('书源 JS 选择器暂不支持交错列表')
+      const left=one(pair.left.trim(),depth+1)
+      if(pair.op==='||'){
+        const found=req.kind==='texts'?left.items.some(x=>req.isUrl?!!urlValue(stringValue(x),req.baseUrl):!!stringValue(x)):left.items.length>0
+        return found?left:one(pair.right.trim(),depth+1)
+      }
+      const right=one(pair.right.trim(),depth+1)
+      if(!left.items.length)return right
+      if(!right.items.length)return left
+      if(left.kind!==right.kind)throw Error('书源 JS 选择器组合结果类型不一致')
+      return {kind:left.kind,items:boundItems([...left.items,...right.items])}
+    }
+    const clean=raw.replace(/^@(?:json|css):\s*/i,'')
+    if(isXPathRule(clean)){
+      if(hasJson)return {kind:'values',items:[]}
+      if(clean.length>512||(clean.match(/\/\//g)?.length??0)>6||(clean.match(/\[/g)?.length??0)>8||
+        /\b(?:count|sum|id)\s*\(/i.test(clean))throw Error('书源 JS XPath 规则超出安全子集')
+      html??=inertRoot(req.input)
+      const projected=xpathProjection(html)
+      const list=boundItems(xpath(projected,clean))
+      if(req.kind==='elements'&&list.every(x=>typeof x==='object'&&x!==null&&(x as Node).nodeType===1)){
+        return {kind:'nodes',items:(list as Element[]).map(el=>safeNode(el,budget))}
+      }
+      return {kind:'values',items:list.map(x=>typeof x==='string'?x:(x as Node).textContent?.trim()??'')}
+    }
+    if(clean==='$'||clean.startsWith('$.')||clean.startsWith('$[')){
+      if(!hasJson)return {kind:'values',items:[]}
+      const result=clean==='$'?json:jsonPath(json,clean)
+      const list=Array.isArray(result)?result:result===''?[]:[result]
+      return {kind:'values',items:boundItems(list)}
+    }
+    if(!hasJson&&/^@?text$/.test(clean)&&!input.startsWith('<')){
+      return {kind:'values',items:input?[req.input]:[]}
+    }
+    if(hasJson){
+      if(json&&typeof json==='object'&&!Array.isArray(json)&&Object.hasOwn(json,clean))return {kind:'values',items:[(json as Record<string,unknown>)[clean]]}
+      return {kind:'values',items:[]}
+    }
+    html??=inertRoot(req.input)
+    const steps=attrSteps(clean)
+    const last=steps.at(-1)??''
+    const attr=req.kind==='texts'&&(steps.length>1||ATTRS.has(last))?steps.pop()||'text':'text'
+    if(req.kind==='texts'&&!/^[a-zA-Z][-\w:.]*$/.test(attr))throw Error('书源 JS 选择器属性无效')
+    let els:Element[]=[]
+    if(!steps.some(x=>x))els=Array.from(html.children)
+    else {
+      for(const step of steps){
+        if(!step)continue
+        const sel=css(step)
+        const ps=els.length?els:[html]
+        let matched:Element[]
+        try{matched=ps.flatMap(node=>Array.from(node.querySelectorAll(sel)))}catch{return {kind:req.kind==='elements'?'nodes':'values',items:[]}}
+        els=boundItems(matched) as Element[]
+        if(!els.length)break
+      }
+    }
+    return req.kind==='elements'
+      ?{kind:'nodes',items:els.map(el=>safeNode(el,budget))}
+      :{kind:'values',items:els.map(el=>valueOf(el,attr)).filter(Boolean)}
+  }
+  const selected=one(rule)
+  if(req.kind==='texts'){
+    selected.items=selected.items.map(stringValue).map(s=>req.isUrl?urlValue(s,req.baseUrl):s)
+    selected.items=selected.items.filter(x=>x!=='')
+  }
+  if(new TextEncoder().encode(JSON.stringify(selected)).length>MAX_OUTPUT)throw Error('书源 JS 选择结果超出大小预算')
+  return selected
+}

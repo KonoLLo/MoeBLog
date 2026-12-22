@@ -508,6 +508,9 @@
           enumerable: false,
         })
       }
+      define('get',function(i){return Number.isInteger(Number(i))?list[Number(i)]??null:null})
+      define('size',function(){return list.length})
+      define('isEmpty',function(){return !list.length})
       // 目录规则会把提示行的链接也拿来取文字，单个节点取不到内容时跳过，不拖垮整页
       define('forEach', function (fn, thisArg) {
         for (var i = 0; i < list.length; i++) {
@@ -647,6 +650,9 @@
     var activeNet = {}
     var activeMissing = []
     var activeSeen = {}
+    var activeSelectionCache=Object.create(null)
+    var activeSelectionMissing=[]
+    var activeSelectionSeen=Object.create(null)
 
     function netKey(req) {
       var keys = Object.keys(req.headers).sort()
@@ -682,24 +688,84 @@
       return out
     }
 
-    function netRequest(method, url, body, headers) {
-      var req = {
-        url: toStr(url),
-        method: String(method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET',
-        body: body == null ? '' : toStr(body),
-        headers: normalizeHeaders(headers),
+    function requestMethod(raw) {
+      var method=String(raw==null?'GET':raw).toUpperCase()
+      if(method!=='GET'&&method!=='POST')throw Error('书源请求方法暂不支持，仅允许 GET 和 POST')
+      return method
+    }
+
+    function requestResult(method,url,body,headers) {
+      var req={
+        url:toStr(url),method:requestMethod(method),
+        body:body==null?'':toStr(body),headers:normalizeHeaders(headers)
       }
-      if (!req.url) return ''
-      var key = netKey(req)
-      if (Object.prototype.hasOwnProperty.call(activeNet, key)) {
-        var cached = activeNet[key]
-        return cached && typeof cached.body === 'string' ? cached.body : ''
+      if(!req.url)return {status:0,body:'',headers:{}}
+      var key=netKey(req)
+      if(Object.prototype.hasOwnProperty.call(activeNet,key)){
+        return activeNet[key]||{status:0,body:'',headers:{}}
       }
-      if (!activeSeen[key]) {
-        activeSeen[key] = true
+      if(!activeSeen[key]){
+        activeSeen[key]=true
         activeMissing.push(req)
       }
-      return ''
+      return null
+    }
+
+    function netRequest(method,url,body,headers) {
+      var response=requestResult(method,url,body,headers)
+      if(!response&&requestMethod(method)==='POST')throw Error('等待书源响应')
+      return response&&typeof response.body==='string'?response.body:''
+    }
+
+    // Legacy java.ajax still returns a primitive string. The response-style
+    // helpers return a string-coercible object without exposing raw HTTP data.
+    function responseObject(method,url,body,headers) {
+      var res=requestResult(method,url,body,headers)
+      // Synchronize the response-style APIs by replaying only after the
+      // missing request completes, instead of branching on a fake response.
+      if(!res)throw Error('等待书源响应')
+      var text=typeof res.body==='string'?res.body:''
+      var code=Number.isInteger(res.status)?res.status:0
+      var responseHeaders=Object.create(null)
+      if(res.headers&&typeof res.headers==='object'){
+        ['content-type','retry-after'].forEach(function(name){
+          if(typeof res.headers[name]==='string')responseHeaders[name]=res.headers[name]
+        })
+      }
+      var message=code?'HTTP '+code:''
+      var value=new String(text)
+      Object.defineProperties(value,{
+        body:{value:function(){return text}},
+        code:{value:function(){return code}},
+        statusCode:{value:function(){return code}},
+        message:{value:function(){return message}},
+        statusMessage:{value:function(){return message}},
+        header:{value:function(name){return responseHeaders[String(name).toLowerCase()]||null}},
+        headers:{value:function(){
+          var map=new HashMap(responseHeaders)
+          map.get=function(name){return HashMap.prototype.get.call(map,String(name).toLowerCase())}
+          map.containsKey=function(name){return HashMap.prototype.containsKey.call(map,String(name).toLowerCase())}
+          return map
+        }}
+      })
+      return value
+    }
+
+    // Pure URL parsing; used for composing rules, never performs a request.
+    function parseJsURL(raw,base){
+      var address=toStr(raw),parent=toStr(base)
+      if(!address||address.length>16384||parent.length>16384)throw Error('书源地址格式无效')
+      var parsed=parent?new URL(address,parent):new URL(address)
+      if(!/^https?:$/.test(parsed.protocol)||parsed.username||parsed.password)throw Error('书源地址类型不受支持')
+      var query=null
+      if(parsed.search){
+        query=new HashMap()
+        parsed.search.slice(1).split('&').forEach(function(part){
+          var i=part.indexOf('=')
+          if(i>=0)query.put(part.slice(0,i),decodeURIComponent(part.slice(i+1).replace(/\+/g,' ')))
+        })
+      }
+      return {host:parsed.hostname,origin:parsed.origin,pathname:parsed.pathname,searchParams:query}
     }
 
     function parseOptions(raw) {
@@ -720,7 +786,7 @@
         Object.prototype.hasOwnProperty.call(o, 'method') ||
         Object.prototype.hasOwnProperty.call(o, 'body')
       if (looksLikeOptions) {
-        if (o.method != null) out.method = String(o.method).toUpperCase() === 'POST' ? 'POST' : 'GET'
+        if (o.method != null) out.method = requestMethod(o.method)
         if (o.body != null) out.body = toStr(o.body)
         if (o.headers != null) out.headers = normalizeHeaders(o.headers)
       } else {
@@ -732,23 +798,86 @@
     function parseAjaxArgs(urlArg, optArg) {
       var url = toStr(urlArg)
       var opts = parseOptions(optArg)
-      var comma = url.indexOf(',')
-      if (comma > 0) {
-        var rest = url.slice(comma + 1).trim()
-        if (rest.charAt(0) === '{') {
-          var parsed = parseOptions(rest)
-          if (parsed) {
-            opts = parsed
-            url = url.slice(0, comma).trim()
+      if(!url.startsWith('data:')){
+        var suffix=/,\s*\{/g,match,attempts=0
+        while((match=suffix.exec(url))&&++attempts<=16){
+          var rest=url.slice(match.index+1).trim()
+          if(rest.length>16384)continue
+          var obj
+          try{obj=JSON.parse(rest)}catch(_){
+            try{obj=JSON.parse(rest.replace(/'/g,'"'))}catch(_){continue}
           }
+          if(!obj||typeof obj!=='object'||Array.isArray(obj))continue
+          opts=parseOptions(obj)
+          url=url.slice(0,match.index).trim()
+          break
         }
       }
       return { url: url, method: opts.method, body: opts.body, headers: opts.headers }
     }
 
-    function makeJava() {
-      var stored = {}
+    function selectionInput(content){
+      if(content==null)return ''
+      if(typeof content==='string'||Object.prototype.toString.call(content)==='[object String]')return String(content)
+      if(content instanceof BookElement)return content.outerHtml()
+      if(Array.isArray(content)&&content.some(function(x){return x instanceof BookElement})&&content.every(function(x){return x instanceof BookElement||typeof x==='string'})){
+        return content.map(toStringSafe).join('\n')
+      }
+      try{
+        var encoded=JSON.stringify(content)
+        if(typeof encoded==='string')return encoded
+      }catch(_){}
+      throw Error('书源 JS 选择器内容暂不支持')
+    }
+
+    function addListAccess(list){
+      Object.defineProperties(list,{
+        get:{value:function(i){return Number.isInteger(Number(i))?list[Number(i)]??null:null},enumerable:false},
+        size:{value:function(){return list.length},enumerable:false},
+        isEmpty:{value:function(){return !list.length},enumerable:false}
+      })
+      return list
+    }
+
+    function makeSelection(initialContent,initialBase){
+      var content=initialContent
+      var selectionBase=toStr(initialBase)
+      function resolve(kind,rule,explicit,isUrl){
+        var input=selectionInput(explicit===undefined||explicit===null?content:explicit)
+        var req={kind:kind,rule:toStr(rule),input:input,baseUrl:selectionBase,isUrl:isUrl===true}
+        if(req.rule.length>2048||req.input.length>131072||req.baseUrl.length>2048)throw Error('书源 JS 选择器输入超出预算')
+        var key=JSON.stringify([req.kind,req.rule,req.input,req.baseUrl,req.isUrl])
+        if(Object.prototype.hasOwnProperty.call(activeSelectionCache,key)){
+          var result=activeSelectionCache[key]
+          var items=Array.isArray(result.items)?result.items:[]
+          if(result.kind==='nodes')return deserializeElements(items)
+          return addListAccess(JSON.parse(JSON.stringify(items)))
+        }
+        if(!activeSelectionSeen[key]){
+          if(activeSelectionMissing.length>=16)throw Error('书源 JS 选择器请求超出预算')
+          activeSelectionSeen[key]=true;activeSelectionMissing.push(req)
+        }
+        // Do not supply a fake value that could steer an upstream write.
+        throw Error('等待书源 JS 选择器')
+      }
       return {
+        setContent:function(value,base){content=value;if(base!==undefined&&base!==null)selectionBase=toStr(base)},
+        getString:function(rule,mContent,isUrl){return resolve('texts',rule,mContent,isUrl).map(toStringSafe).join('\n')},
+        getStringList:function(rule,mContent,isUrl){return resolve('texts',rule,mContent,isUrl)},
+        getElement:function(rule){return resolve('elements',rule,undefined,false)[0]??null},
+        getElements:function(rule){return resolve('elements',rule,undefined,false)}
+      }
+    }
+
+    function makeJava(initialContent, initialBase) {
+      var stored = {}
+      var selection=makeSelection(initialContent,initialBase)
+      return {
+        setContent:selection.setContent,
+        getString:selection.getString,
+        getStringList:selection.getStringList,
+        getElement:selection.getElement,
+        getElements:selection.getElements,
         put: function (key, value) {
           var k = String(key)
           var v = toStr(value)
@@ -763,19 +892,21 @@
           if (headers === undefined && Object.prototype.hasOwnProperty.call(stored, String(url))) {
             return stored[String(url)]
           }
-          return netRequest('GET', url, '', headers)
+          return responseObject('GET', url, '', headers)
         },
         post: function (url, body, headers) {
-          return netRequest('POST', url, body, headers)
+          return responseObject('POST', url, body, headers)
         },
-        connect: function (url) {
-          var reqUrl = toStr(url)
-          var method = 'GET'
-          var headers = {}
-          var body = ''
+        connect: function (url, initialHeaders) {
+          var args=parseAjaxArgs(url,initialHeaders)
+          var reqUrl=args.url
+          var method=args.method
+          var headers=args.headers
+          var body=args.body
+          function execute(){return responseObject(method,reqUrl,method==='POST'?body:'',headers)}
           var b = {
             method: function (m) {
-              method = String(m).toUpperCase() === 'POST' ? 'POST' : 'GET'
+              method = requestMethod(m)
               return b
             },
             header: function (k, v) {
@@ -793,20 +924,23 @@
             timeout: function () { return b },
             followRedirects: function () { return b },
             get: function () {
-              return netRequest('GET', reqUrl, '', headers)
+              return responseObject('GET', reqUrl, '', headers)
             },
             post: function () {
-              return netRequest('POST', reqUrl, body, headers)
+              return responseObject('POST', reqUrl, body, headers)
             },
-            execute: function () {
-              return netRequest(method, reqUrl, method === 'POST' ? body : '', headers)
-            },
-            body: function () {
-              return netRequest(method, reqUrl, method === 'POST' ? body : '', headers)
-            },
+            execute:execute,
+            body:function(){return execute().body()},
+            code:function(){return execute().code()},
+            statusCode:function(){return execute().statusCode()},
+            message:function(){return execute().message()},
+            headerValue:function(name){return execute().header(name)},
+            headers:function(){return execute().headers()},
+            toString:function(){return execute().body()},
           }
           return b
         },
+        toURL:parseJsURL,
         log: function () {},
         toast: function () {},
         refreshContent: function () {},
@@ -826,6 +960,13 @@
           var bin = ''
           for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
           return btoa(bin)
+        },
+        hexEncodeToString: function(s) {
+          var bytes=new TextEncoder().encode(toStr(s))
+          if(bytes.length>24576)return ''
+          var hex=''
+          for(var i=0;i<bytes.length;i++)hex+=bytes[i].toString(16).padStart(2,'0')
+          return hex
         },
         hexDecodeToString: function(s) {
           var hex=toStr(s)
@@ -861,10 +1002,83 @@
       return {put:put,get:function(k){return values[String(k)]||''},snapshot:function(){return values}}
     }
 
+    // Compatibility subset of Legado cache. Each evaluation receives the
+    // same initial snapshot on network replay. A parent commits successful
+    // changes only; no actual file, persistent storage or credential API.
+    function makeRuleCache(raw, now) {
+      var entries=Object.create(null)
+      var maxSize=65536,maxValue=8192,maxEntries=32,maxTTL=600000,encoder=new TextEncoder()
+      if(!Number.isSafeInteger(now)||now<=0)now=Date.now()
+      function cacheKey(prefix,key) {
+        if(typeof key!=='string')return ''
+        if(!key||key.length>128||/[\x00-\x1f\x7f]/.test(key)||
+          /^(?:__proto__|prototype|constructor)$/i.test(key)||
+          /password|cookie|token|auth|credential|secret|session|device|account|login|登录|密码|令牌|验证码|设备|账号|凭据/i.test(key))return ''
+        return prefix+key
+      }
+      function accept(key,entry) {
+        if(!key||!entry||typeof entry.encoded!=='string'||entry.encoded.length>maxValue||
+          !Number.isSafeInteger(entry.expiresAt)||entry.expiresAt<=now||entry.expiresAt>now+maxTTL)return
+        try{
+          var parsed=JSON.parse(entry.encoded)
+          if(key.startsWith('text:')&&typeof parsed!=='string')return
+        }catch(_){return}
+        var keys=Object.keys(entries)
+        if(!Object.prototype.hasOwnProperty.call(entries,key)&&keys.length>=maxEntries)return
+        var bytes=encoder.encode(entry.encoded).length
+        if(bytes>maxValue)return
+        var size=encoder.encode(key).length+bytes
+        for(var i=0;i<keys.length;i++){
+          if(keys[i]!==key)size+=encoder.encode(keys[i]).length+encoder.encode(entries[keys[i]].encoded).length
+        }
+        if(size>maxSize)return
+        entries[key]={encoded:entry.encoded,expiresAt:entry.expiresAt}
+      }
+      if(raw&&typeof raw==='object'&&!Array.isArray(raw)){
+        Object.keys(raw).forEach(function(k){
+          var prefix=k.startsWith('text:')?'text:':k.startsWith('mem:')?'mem:':''
+          if(prefix)accept(cacheKey(prefix,k.slice(prefix.length)),raw[k])
+        })
+      }
+      function put(prefix,key,value,seconds){
+        var k=cacheKey(prefix,key)
+        if(!k)return
+        var duration=maxTTL
+        if(typeof seconds==='number'&&Number.isFinite(seconds)&&seconds>0)duration=Math.min(maxTTL,Math.max(1,Math.floor(seconds*1000)))
+        try{
+          var text=prefix==='text:'&&typeof value!=='string'?
+            (value&&typeof value==='object'?JSON.stringify(value):toStr(value)):value
+          var encoded=JSON.stringify(text)
+          if(typeof encoded==='string')accept(k,{encoded:encoded,expiresAt:now+duration})
+        }catch(_){}
+      }
+      function get(prefix,key){
+        var k=cacheKey(prefix,key)
+        if(!k||!Object.prototype.hasOwnProperty.call(entries,k))return null
+        try{return JSON.parse(entries[k].encoded)}catch(_){return null}
+      }
+      function remove(prefix,key){var k=cacheKey(prefix,key);if(k)delete entries[k]}
+      return {
+        api:{
+          put:function(k,v,t){put('text:',k,v,t)},
+          get:function(k){return get('text:',k)},
+          delete:function(k){remove('text:',k)},
+          putMemory:function(k,v){put('mem:',k,v)},
+          getFromMemory:function(k){return get('mem:',k)},
+          deleteMemory:function(k){remove('mem:',k)}
+        },
+        snapshot:function(){return entries}
+      }
+    }
+
     function makeBook(raw) {
       var fields=scopedValues(raw&&raw.values)
       var type=raw&&typeof raw.type==='number'?raw.type:-1
+      var metadata=raw&&raw.metadata||{}
       return {
+        name:typeof metadata.name==='string'?metadata.name:'',
+        author:typeof metadata.author==='string'?metadata.author:'',
+        abstract:typeof metadata.abstract==='string'?metadata.abstract:'',
         get type(){return type},set type(v){var n=Number(v);if(Number.isInteger(n)&&n>=-1&&n<=255)type=n},
         setVariable:function(v){return fields.put('variable',v)},
         getVariableMap:function(){return new HashMap(fields.snapshot())},
@@ -877,6 +1091,8 @@
     function makeChapter(raw) {
       var fields=scopedValues(raw&&raw.values)
       return {
+        title:raw&&typeof raw.title==='string'?raw.title:'',
+        index:raw&&Number.isSafeInteger(raw.index)&&raw.index>=0?raw.index:-1,
         putVariable:fields.put,getVariable:function(k){return fields.get(k===undefined?'variable':k)},
         setVariable:function(v){return fields.put('variable',v)},put:fields.put,get:fields.get,
         snapshot:function(){return {values:fields.snapshot()}}
@@ -912,22 +1128,23 @@
         getHeader: function () { return sourceHeader },
         getSource: function () { return sourceKey },
         bookSourceUrl: sourceKey,
+        bookSourceName: typeof msg.sourceName==='string'?msg.sourceName:'',
         header: sourceHeader,
         toString: function () { return '' },
       }
     }
 
-    function runJsExpr(code, result, baseUrl, lib, java, source, book, chapter) {
+    function runJsExpr(code, result, baseUrl, lib, java, source, book, chapter, cache) {
       if (!code) return ''
       var prelude = lib ? lib + '\n' : ''
       function make(body) {
         var fn = new Function(
-          'result', 'baseUrl', 'java', 'Packages', 'source', 'book', 'chapter', ...JS_BLOCKED_GLOBALS,
+          'result', 'baseUrl', 'java', 'Packages', 'source', 'book', 'chapter', 'cache', ...JS_BLOCKED_GLOBALS,
           prelude + body,
         )
         return fn.apply(
           null,
-          [result, baseUrl, java, Packages, source, book, chapter].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })),
+          [result, baseUrl, java, Packages, source, book, chapter, cache].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })),
         )
       }
       var v
@@ -935,10 +1152,11 @@
       catch(err) {
         // A missing synchronous request is replayed by the host. Never
         // execute another interpretation of the same rule after runtime work.
-        if(activeMissing.length)return ''
+        if(activeMissing.length||activeSelectionMissing.length)return ''
         if(err&&err.name==='SyntaxError'&&/return/i.test(String(err.message||''))) {
-          try{v=make(code)}catch(next){if(activeMissing.length)return '';throw Error('书源规则 JS 执行失败或宿主功能暂不支持')}
-        } else throw Error('书源规则 JS 执行失败或宿主功能暂不支持')
+          try{v=make(code)}catch(next){if(activeMissing.length||activeSelectionMissing.length)return '';throw Error('书源规则 JS 执行失败或宿主功能暂不支持')}
+        } else if(err&&err.message==='书源请求方法暂不支持，仅允许 GET 和 POST')throw Error(err.message)
+        else throw Error('书源规则 JS 执行失败或宿主功能暂不支持')
       }
       try {
         if(v==null)return ''
@@ -954,24 +1172,27 @@
       var value = ''
       var error = ''
       var java = null
-      var source = null, book = null, chapter = null
+      var source = null, book = null, chapter = null, ruleCache = null
       activeNet = msg.net && typeof msg.net === 'object' ? msg.net : {}
       activeMissing = []
       activeSeen = {}
+      activeSelectionCache=msg.selectionCache&&typeof msg.selectionCache==='object'?msg.selectionCache:Object.create(null)
+      activeSelectionMissing=[]
+      activeSelectionSeen=Object.create(null)
       try {
-        java = makeJava()
+        var initialContent=Array.isArray(msg.elements)?deserializeElements(msg.elements):
+          msg.jsonValue!==undefined?jsonResult(msg.jsonValue):String(msg.result==null?'':msg.result)
+        java = makeJava(initialContent,msg.baseUrl)
         source = makeSource(msg)
-        book=makeBook(msg.book);chapter=makeChapter(msg.chapter)
+        book=makeBook(msg.book);chapter=makeChapter(msg.chapter);ruleCache=makeRuleCache(msg.ruleCache,msg.cacheClock)
         value = runJsExpr(
           String(msg.code == null ? '' : msg.code),
-          Array.isArray(msg.elements)
-            ? deserializeElements(msg.elements)
-            : msg.jsonValue !== undefined ? jsonResult(msg.jsonValue) : String(msg.result == null ? '' : msg.result),
+          initialContent,
           String(msg.baseUrl == null ? '' : msg.baseUrl),
           String(msg.lib == null ? '' : msg.lib),
           java,
           source,
-          book, chapter,
+          book, chapter, ruleCache.api,
         )
       } catch (err) {
         error = String((err && err.message) || err || '书源规则执行失败')
@@ -993,10 +1214,10 @@
           id: id,
           ok: true,
           value: value,
-          missing: activeMissing,
+          missing: activeMissing, selectionMissing:activeSelectionMissing,
           variable: extra.variable,
           loginHeader: extra.loginHeader,
-          sourceValues:extra.sourceValues,book:extra.book,chapter:extra.chapter,
+          sourceValues:extra.sourceValues,book:extra.book,chapter:extra.chapter,ruleCache:ruleCache&&ruleCache.snapshot(),
         })
       }
     })

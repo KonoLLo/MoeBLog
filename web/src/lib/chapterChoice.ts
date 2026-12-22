@@ -5,6 +5,8 @@ export interface Chapter {
   url: string
   alternate?: string
   bookUrl?: string
+  /** Zero-based index in the resolved directory. */
+  index?: number
   mediaKind?: BookMediaKind
   isVip?: boolean
   isPay?: boolean

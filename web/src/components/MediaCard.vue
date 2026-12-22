@@ -37,7 +37,7 @@ watch(
           v-if="cover && !broken"
           :src="cover"
           :alt="title"
-          class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+          class="h-full w-full object-cover transition-opacity duration-200 ease-out"
           @error="broken = true"
         />
         <div v-else class="nopic">{{ title || '无封面' }}</div>
@@ -66,29 +66,27 @@ watch(
   justify-content: flex-start;
   width: 100%;
   cursor: pointer;
-  transition: transform var(--dur-normal) var(--ease-out);
+  border-radius: var(--radius-image);
 }
-.mcard:hover {
-  transform: translateY(-2px);
-}
+.mcard:active .mcover { opacity: 0.88; }
 
 .mcover {
   position: relative;
   flex: none;
   aspect-ratio: 2 / 3;
   overflow: hidden;
-  border-radius: var(--r);
+  border-radius: var(--radius-image);
   background: var(--surface-3);
   border: 1px solid var(--line);
   box-shadow: var(--sh-1);
-  transition: box-shadow 0.3s var(--ease-out), border-color 0.3s var(--ease-out);
+  transition: opacity var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .mcard.square .mcover {
   aspect-ratio: 1;
 }
 .mcard:hover .mcover {
   border-color: var(--primary-line);
-  box-shadow: var(--sh-2);
+  box-shadow: var(--sh-1);
 }
 
 .nopic {
@@ -100,7 +98,7 @@ watch(
   font-size: 13px;
   font-weight: 600;
   color: var(--faint);
-  background: linear-gradient(140deg, var(--surface-2), var(--surface-3));
+  background: var(--surface-3);
 }
 
 .score {
@@ -113,9 +111,8 @@ watch(
   height: 22px;
   padding-inline: 7px;
   border-radius: var(--r-xs);
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(6px);
-  color: #ffd66b;
+  background: #262629;
+  color: #ffdf86;
   font-size: 12px;
   font-weight: 700;
 }
@@ -131,7 +128,7 @@ watch(
   height: 22px;
   padding-inline: 8px;
   border-radius: var(--r-xs);
-  background: color-mix(in oklch, var(--primary) 88%, transparent);
+  background: var(--primary);
   color: var(--on-primary);
   font-size: 11.5px;
   font-weight: 700;
@@ -147,7 +144,7 @@ watch(
   height: 32px;
   padding-inline: 16px;
   border-radius: var(--r-full);
-  background: color-mix(in oklch, var(--primary) 92%, transparent);
+  background: var(--primary);
   color: var(--on-primary);
   font-size: 13px;
   font-weight: 700;
@@ -156,12 +153,12 @@ watch(
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
-.mcard:hover .go {
+.mcard:is(:hover, :focus-visible) .go {
   opacity: 1;
 }
 
 .mname {
-  font-size: 14px;
+  font-size: var(--type-callout);
   font-weight: 600;
   line-height: 1.45;
   /* 标题区固定两行高：一行标题的卡片也占两行，同一排卡片底部才对得齐 */

@@ -81,7 +81,7 @@ const mainClass = computed(() => {
   // 酒馆自己算高度：酒馆页不显示站点导航，整块工作区贴着视口排
   if (shell.value === 'workspace') return 'w-full px-0 pt-5 pb-4'
   if (shell.value === 'workspace-immersive') return 'w-full p-0'
-  return ['page', padded.value ? 'pt-22 pb-12' : 'pt-8 pb-12']
+  return ['page', padded.value ? 'site-main-padded pb-12' : 'pt-8 pb-12']
 })
 
 // 外壳状态挂到 body 上，供 reader.css / admin.css 关装饰用
