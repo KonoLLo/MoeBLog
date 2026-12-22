@@ -877,3 +877,68 @@ test('JS 纯 CSS/JSONPath %% 交错列表：首列锚定、空列差异、预算
     await assert.rejects(select('getStringList',Array(8).fill('$..missing').join('%%'),deep),/JSONPath budget|预算/)
   }
 })
+
+test('文字副文：既有首次响应提取、分页后一次追加、不增请求、不影响主文/备用/取消/媒体',async()=>{
+  const {abort}=realHost(createHarness()),choice=loadTs('chapterChoice',{'./abort':abort})
+  const selection=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const session=loadTs('sessionCache',{'./abort':abort})
+  // Linkedom requires an explicit body for fragments real browsers wrap implicitly.
+  class BrowserLikeParser {parseFromString(html,type){return new DOMParser().parseFromString(/<html[\s>]/i.test(html)?html:'<html><body>'+html+'</body></html>',type)}}
+  const pages={
+    '/one':'<html><body><article><p>旧正文第一页</p></article><aside>旧附注 &amp; 说明</aside><a class="next" href="/two">下一页</a></body></html>',
+    '/two':'<html><body><article><p>正文第二页</p></article><aside>不得追加次页副文</aside></body></html>',
+    '/empty':'<html><body><article></article><aside>不能替代主文</aside></body></html>',
+    '/alt':'<html><body><article><p>备用正文</p></article><aside>备用附注</aside></body></html>',
+    '/json':JSON.stringify({content:'JSON正文',note:['附注甲','附注乙']}),
+    '/url':JSON.stringify({content:'JSON正文',note:'https://supplement.invalid/note'}),
+    '/markup':JSON.stringify({content:'JSON正文',note:'<img src="https://supplement.invalid/p.png">'}),
+    '/audio':JSON.stringify({content:'https://audio.example.org/sample.mp3',note:'https://supplement.invalid/lyrics.lrc'}),
+    '/image':JSON.stringify({content:['https://img.example.org/page.png'],note:'https://supplement.invalid/comment'}),
+  }
+  const requests=[];let cancel
+  const book=loadTs('bookSource',{'./legadoSelection':selection,'./legadoAddress':addresses,'./legadoRules':rules,'./chapterChoice':choice,'./abort':abort,'./sessionCache':session,'./shencouCover':{shencouCover},'./bookSourceSandbox':{evalBookSourceJs:()=>assert.fail('副文不可执行脚本')}},{DOMParser:BrowserLikeParser,
+    fetch:async(path,init)=>{
+      if(path==='/api/read/sign')return new Response('{"key":"fixture","ttl":600}',{headers:{'content-type':'application/json'}})
+      const u=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'))
+      assert.equal(u.origin,'https://catalog.example.org');assert.equal(init.method||'GET','GET')
+      assert.ok(Object.hasOwn(pages,u.pathname),'unexpected supplemental request '+u.pathname)
+      requests.push(u.pathname);if(cancel&&u.pathname==='/one')cancel.abort()
+      return new Response(pages[u.pathname],{headers:{'content-type':pages[u.pathname].startsWith('{')?'application/json':'text/html'}})
+    }
+  })
+  const base='https://catalog.example.org',src={sourceId:1,bookSourceType:0,bookSourceUrl:base,ruleContent:{content:'article@html',nextContentUrl:'.next@href',replaceRegex:'##旧正文##新正文',subContent:'aside@text'}},chapter={name:'合成章',url:base+'/one'}
+  const body=await book.chapterContent(src,chapter)
+  assert.match(body,/新正文第一页/);assert.ok(body.indexOf('正文第二页')<body.indexOf('旧附注 &amp; 说明'))
+  assert.ok(!body.includes('不得追加次页副文'));assert.deepEqual(requests,['/one','/two'])
+  assert.equal(await book.chapterContent(src,chapter),body);assert.deepEqual(requests,['/one','/two'])
+  const primary=await book.chapterContent({...src,ruleContent:{...src.ruleContent,subContent:undefined}},chapter,{fresh:true})
+  assert.equal(body,primary+'<p>旧附注 &amp; 说明</p>');assert.deepEqual(requests.slice(-2),['/one','/two'])
+  const json={...src,sourceId:2,ruleContent:{content:'$.content',subContent:'$.note'}}
+  const jsonBody=await book.chapterContent(json,{name:'JSON',url:base+'/json'});assert.match(jsonBody,/JSON正文/);assert.ok(jsonBody.endsWith('<p>附注甲</p><p>附注乙</p>'));assert.equal(requests.at(-1),'/json')
+  for(const bad of ['@js:java.ajax("https://supplement.invalid/")','<js>unknown()</js>','aside@html','aside@href','aside@text##.*##','aside@text&&p@text']){
+    const before=requests.length,result=await book.chapterContent({...src,ruleContent:{...src.ruleContent,subContent:bad}},chapter,{fresh:true})
+    assert.equal(result,primary);assert.deepEqual(requests.slice(before),['/one','/two'])
+  }
+  for(const path of ['/url','/markup']){
+    const count=requests.length,result=await book.chapterContent(json,{name:'异常副文',url:base+path})
+    assert.match(result,/JSON正文/);assert.ok(!result.includes('supplement.invalid'));assert.deepEqual(requests.slice(count),[path])
+  }
+  const before=requests.length,alternate=await book.chapterContent(src,{name:'备用',url:base+'/empty',alternate:base+'/alt'})
+  assert.match(alternate,/备用正文.*备用附注/);assert.ok(!alternate.includes('不能替代主文'));assert.deepEqual(requests.slice(before),['/empty','/alt'])
+  cancel=new AbortController();await assert.rejects(book.chapterContent(src,chapter,{fresh:true,signal:cancel.signal}),/abort|Abort/i);cancel=undefined
+  const audio=await book.chapterMediaResource({...json,bookSourceType:1},{name:'公开音频',mediaKind:'audio',url:base+'/audio'});assert.deepEqual({...audio},{kind:'audio',url:'https://audio.example.org/sample.mp3'})
+  const image=await book.chapterImageResources({...json,bookSourceType:2},{name:'公开图片',mediaKind:'image',url:base+'/image'});assert.deepEqual(Array.from(image.urls),['https://img.example.org/page.png'])
+  assert.deepEqual(requests.slice(-2),['/audio','/image'])
+})
+
+test('纯文字副文预算、危险字段或内容、无效数据全部失败关闭',()=>{
+  const {textSupplement}=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const html='<article><aside><b>安全</b><script>隐藏脚本</script><img src="https://supplement.invalid/a.png"> &amp; 文本</aside></article>'
+  assert.equal(textSupplement('aside@text',html),'安全 & 文本');assert.equal(textSupplement('@css:article@aside@text',html),'安全 & 文本')
+  assert.equal(textSupplement('$.note',JSON.stringify({note:['甲','乙']})),'甲\n乙')
+  for(const bad of ['aside@html','aside@outerHtml','aside@href','aside@onclick','aside@text%%article@text','aside@text||p@text','@xpath://aside','@js:evil()','aside@text##.*##','aside[bad?]@text'])assert.equal(textSupplement(bad,html),'')
+  for(const note of [['甲',{}],['甲',42],Array(65).fill('行'),'界'.repeat(6000),'a\r'.repeat(65),'https://supplement.invalid/lrc','<b>原始HTML</b>','//supplement.invalid/ref','读取 javascript:alert(1)'])assert.equal(textSupplement('$.note',JSON.stringify({note})),'')
+  assert.equal(textSupplement('$.note','{"note":'), '')
+  assert.equal(textSupplement('$.note',JSON.stringify({note:'x'.repeat(130000),padding:'z'.repeat(3000)})),'')
+  assert.equal(textSupplement('$.note',JSON.stringify({note:'a'.repeat(16*1024)})).length,16*1024)
+})

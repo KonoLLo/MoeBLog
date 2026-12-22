@@ -106,7 +106,7 @@ const uiModes=[['text',0,'合成文字书'],['image',2,'合成图片书'],['audi
 const sources=uiModes.map(([mode,type,title],i)=>({id:i+1,name:title+'源',source_url:'https://catalog.example.org/ui-'+mode,is_special:0,rule_json:JSON.stringify({
   bookSourceName:title+'源',bookSourceUrl:'https://catalog.example.org/ui-'+mode,bookSourceType:type,searchUrl:'https://catalog.example.org/ui-'+mode+'/search?q={{key}}&page={{page}}',
   ruleSearch:{bookList:'$.items[*]',name:mode==='text'?'<js>java.getString("class.title.-1@text",result.markup)</js>':'$.name',author:mode==='text'?'<js>java.getString("tag.p@children.1@text",result.authorMarkup)</js>':'$.author',bookUrl:'$.url'},ruleBookInfo:{name:mode==='text'?'<js>java.getString("class.title[1,0]@text",result.markup).split("\\n")[0]</js>':'$.name',author:'$.author',intro:'$.intro',tocUrl:'$.toc'},
-  ruleToc:{chapterList:'$.chapters[*]',chapterName:mode==='text'?'<js>java.getStringList(".prefix@text%%.suffix@text",result.interleaveMarkup).join(" ")</js>':'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:mode==='text'?'<js>java.getStringList("$.left[*]%%$.right[*]",result).join("\\n")</js>':'$.content'}
+  ruleToc:{chapterList:'$.chapters[*]',chapterName:mode==='text'?'<js>java.getStringList(".prefix@text%%.suffix@text",result.interleaveMarkup).join(" ")</js>':'$.name',chapterUrl:'$.url',isVip:'$.vip'},ruleContent:{content:mode==='text'?'<js>java.getStringList("$.left[*]%%$.right[*]",result).join("\\n")</js>':'$.content',...(mode==='text'?{subContent:'$.note'}:{})}
 })}))
 const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
 function uiDocument(url){
@@ -122,7 +122,7 @@ function uiDocument(url){
     assert.ok(f,'unknown audio format fixture')
     return {content:f.url}
   }
-  if(mode==='text')return {content:'错误旧正文',left:['这是合成章节正文，用于实际阅读器验收。'.repeat(30),'交错正文第二行甲'],right:['交错正文第一行乙','交错正文第二行乙','不应出现的正文尾项']}
+  if(mode==='text')return {content:'错误旧正文',left:['这是合成章节正文，用于实际阅读器验收。'.repeat(30),'交错正文第二行甲'],right:['交错正文第一行乙','交错正文第二行乙','不应出现的正文尾项'],note:['这是首次响应的合成副文','副文 & 原创说明']}
   return {content:mode==='image'?JSON.stringify(['https://media.example.org/ui.png']):'https://media.example.org/ui.wav'}
 }
 const uiMedia=[]
@@ -346,6 +346,9 @@ try {
   await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是合成章节正文")','actual text render')
   assert.equal(await js('const t=document.querySelector(".b-reader .prose").textContent;return t.indexOf("这是合成章节正文")<t.indexOf("交错正文第一行乙")&&t.indexOf("交错正文第一行乙")<t.indexOf("交错正文第二行甲")&&t.indexOf("交错正文第二行甲")<t.indexOf("交错正文第二行乙")&&!t.includes("不应出现的正文尾项")&&!t.includes("错误旧正文")'),true,'actual interleaved chapter text and first-column anchor')
   console.log('PASS Legado JS pure %% interleave on actual Vue directory and chapter text')
+  assert.equal(await js('const t=document.querySelector(".b-reader .prose").textContent;return t.indexOf("交错正文第二行乙")<t.indexOf("这是首次响应的合成副文")&&t.indexOf("这是首次响应的合成副文")<t.indexOf("副文 & 原创说明")&&t.split("这是首次响应的合成副文").length===2'),true,'text supplement appended once to actual reader')
+  assert.equal(uiHits.filter(([mode,part])=>mode==='text'&&part==='chapter').length,1,'supplement must not add a chapter request')
+  console.log('PASS Legado text-only local subContent appended once on actual Vue reader with no additional fetch')
 
   await click('.rd-back');await wait('return !!document.querySelector(".toc-list button")','back to directory')
   await openBook('合成图片书')
