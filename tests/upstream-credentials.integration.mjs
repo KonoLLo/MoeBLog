@@ -189,3 +189,78 @@ test('Telegram 上传/getFile/文件GET不跟随跳转，正常上传和图片�
   assert.deepEqual(new Uint8Array(await valid.arrayBuffer()),new Uint8Array(png))
   assert.ok(calls.every(c=>c.origin==='https://api.telegram.org'))
 })
+
+test('网盘路径拒绝点段、反斜杠、控制和嵌套百分号变形，且非法路径不触发登录或上游',async t=>{
+  const calls=[]
+  const mf=run(async request=>{
+    calls.push([new URL(request.url).pathname,request.method])
+    if(new URL(request.url).pathname==='/api/auth/login')return Response.json({code:200,data:{token:'fixture-token'}})
+    return Response.json({code:200,data:{content:[],raw_url:'https://files.fixture.invalid/download'}})
+  })
+  t.after(()=>mf.dispose());await initDrive(mf)
+  const invalid=[
+    '../fixture',' /fixture','/a/../b','/a/./b','/a\\b','/a\u0000b','/a\nb','/a\u007fb','/a\u0085b',
+    '/a/%2e%2E/b','/a/%252e%252E/b','/a/%25%32%65%25%32%65/b','/a%2f..%2fb','/a/%2e/b',
+    '/a/%255c/b','/a/%250a/b','/a/%00/b','/a/%7F/b','/a/%C2%85/b','/a/%25C2%2585/b','/a/%2525252525252e/b','/'+ 'a'.repeat(400),
+  ]
+  for(const path of invalid)for(const route of ['list','link']){
+    const r=await req(mf,'/api/drive/'+route+'?path='+encodeURIComponent(path),{redirect:'manual'})
+    assert.equal(r.status,400,JSON.stringify({route,path}))
+  }
+  assert.deepEqual(calls,[])
+})
+
+test('公开网盘正常目录、中文空格及字面百分号名称原样透传，已有双斜杠归一化保留；目录签名响应不缓存',async t=>{
+  const paths=[]
+  const mf=run(async request=>{
+    assert.equal(request.url,'https://drive.fixture.invalid/api/fs/list')
+    assert.equal(request.method,'POST');assert.equal(request.headers.get('authorization'),'fixture-direct-token')
+    const body=await request.json();paths.push(body.path)
+    assert.equal(body.page,2);assert.equal(body.per_page,200)
+    return Response.json({code:200,data:{content:[{name:'公开中文 文件 100%.txt',size:7,is_dir:false,sign:'fixture-sign',thumb:'https://files.fixture.invalid/thumb?sign=fixture'}],total:1}})
+  })
+  t.after(()=>mf.dispose());await initDrive(mf,{openlist_url:'https://drive.fixture.invalid',openlist_token:'fixture-direct-token'})
+  const rows=[
+    ['/','/'],['/中文 目录/100% 完成.txt','/中文 目录/100% 完成.txt'],
+    ['/%20literal/%E4%B8%AD.txt','/%20literal/%E4%B8%AD.txt'],['/name%2e.txt','/name%2e.txt'],
+    ['/%2e.hidden','/%2e.hidden'],['/100%zz.bin','/100%zz.bin'],['/报告%25最终.txt','/报告%25最终.txt'],
+    ['/ space end / file ','/ space end / file '],['/one//two','/one/two'],
+  ]
+  for(const [input,expected] of rows){
+    const r=await req(mf,'/api/drive/list?page=2&path='+encodeURIComponent(input))
+    assert.equal(r.status,200,await r.clone().text())
+    assert.equal(r.headers.get('Cache-Control'),'private, no-store')
+    const body=await r.json();assert.equal(body.path,expected);assert.equal(body.files[0].name,'公开中文 文件 100%.txt')
+    assert.equal(body.files[0].sign,'fixture-sign');assert.equal(body.files[0].thumb,'https://files.fixture.invalid/thumb?sign=fixture')
+  }
+  assert.deepEqual(paths,rows.map(x=>x[1]))
+})
+
+test('网盘下载仅绝对HTTP(S)无用户名密码及原始控制字符，签名查询和合法 fallback 不变且不缓存/不泄露 Referer',async t=>{
+  const calls=[];let payload={}
+  const mf=run(async request=>{
+    assert.equal(request.url,'https://drive.fixture.invalid/api/fs/get')
+    assert.equal(request.method,'POST');assert.equal(request.headers.get('authorization'),'fixture-direct-token')
+    calls.push((await request.json()).path)
+    return Response.json({code:200,data:payload})
+  })
+  t.after(()=>mf.dispose());await initDrive(mf,{openlist_url:'https://drive.fixture.invalid',openlist_token:'fixture-direct-token'})
+  const path='/正常中文 空格/文件100%.txt'
+  const get=()=>req(mf,'/api/drive/link?path='+encodeURIComponent(path),{redirect:'manual'})
+  for(const raw of ['data:text/plain,fixture','javascript:void(0)','file:///fixture','//files.fixture.invalid/a','/relative','https:files.fixture.invalid/a',
+    'https://user:pass@files.fixture.invalid/a','https://user@files.fixture.invalid/a','https://@files.fixture.invalid/a','https:///files.fixture.invalid/a','https://files.fixture.invalid/a\r\nb',
+    'https://files.fixture.invalid/a\u007f','https://files.fixture.invalid\\a',' https://files.fixture.invalid/a',{}]){
+    payload={raw_url:raw}
+    const r=await get();assert.equal(r.status,502,JSON.stringify(raw));assert.equal(r.headers.get('Location'),null)
+    assert.equal(r.headers.get('Cache-Control'),'private, no-store');assert.equal(r.headers.get('Referrer-Policy'),'no-referrer')
+  }
+  for(const url of ['https://files.fixture.invalid/download?sign=AbC%2B%2F%3D&part=1+2&empty=','http://files.fixture.invalid/download?sign=fixture']){
+    payload={raw_url:url};const r=await get();assert.equal(r.status,302);assert.equal(r.headers.get('Location'),url)
+    assert.equal(r.headers.get('Cache-Control'),'private, no-store');assert.equal(r.headers.get('Referrer-Policy'),'no-referrer')
+  }
+  payload={sign:'fixture+/%='}
+  const r=await get();assert.equal(r.status,302)
+  assert.equal(r.headers.get('Location'),'https://drive.fixture.invalid/d'+path.split('/').map(encodeURIComponent).join('/')+'?sign='+encodeURIComponent(payload.sign))
+  assert.equal(r.headers.get('Cache-Control'),'private, no-store');assert.equal(r.headers.get('Referrer-Policy'),'no-referrer')
+  assert.ok(calls.every(p=>p===path))
+})
