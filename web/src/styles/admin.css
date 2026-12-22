@@ -14,12 +14,12 @@
     margin-bottom: 16px;
   }
   .adm-head h2 {
-    font-size: 21px;
-    font-weight: 800;
+    font-size: var(--type-title);
+    font-weight: 650;
   }
   .adm-head p {
     margin-top: 2px;
-    font-size: 13.5px;
+    font-size: var(--type-callout);
     color: var(--color-text-muted);
   }
   .adm-tools {
@@ -73,8 +73,8 @@
     margin-bottom: 14px;
   }
   .field > label {
-    font-size: 12.5px;
-    font-weight: 700;
+    font-size: var(--type-caption);
+    font-weight: 650;
     color: var(--color-text-muted);
   }
 

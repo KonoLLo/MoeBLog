@@ -1,63 +1,39 @@
-/* =====================================================================
-   Design Tokens
-   ---------------------------------------------------------------------
-   配色沿用 OKLCH + 单一 --hue：换色相时亮度感知一致，不会出现「黄色刺眼蓝色发暗」。
-   浅色走暖白背景 + 低饱和樱粉主色 + 天空蓝辅色 + 淡紫点缀；
-   深色走深蓝灰背景 + 深灰蓝表面 + 柔和浅粉/浅天蓝高亮，不只是把白色变黑。
-
-   命名策略（设计案 18.2）：语义变量是新增的对外接口（--color-* / --radius-* /
-   --shadow-* / --content-width），原始值暂时仍写在旧名字下（--surface / --primary …），
-   语义变量指向旧名字。这样全站旧引用零改动，新代码用语义名，
-   后续可以逐个把原始值搬到语义名下，不需要一次性替换。
-   ===================================================================== */
-
+/* MoeBLog HIG-inspired web tokens. Values are adapted for CSS pixels,
+   user-selected anime accent hues, and WCAG-readable contrast. Native Apple
+   colors/fonts are not bundled; public aliases remain compatible. */
 :root {
   --hue: 345;
+  color-scheme: light;
 
-  /* ---- 表面层级 ----
-     页面底色照 Ethereal 的 --page-bg: oklch(0.95 0.01 hue)。原来是 98.2%，
-     白卡压在近白底上只差 1.8 个亮度点，卡片轮廓根本看不出来；
-     它的差值是 5 个点，这才是"卡片浮起来"的来源。卡片本身保持纯白。
-     二级面／分隔线同样对应它的 --btn-regular-bg / --line-divider。
-     边框用 rgba 而不是 oklch：它的分隔线在深浅两侧都是纯中性半透明，
-     带色相的边框在 95% 底色上几乎读不出来，卡片边缘就发糊。 */
-  --bg: oklch(95% 0.01 var(--hue));
-  --surface: oklch(100% 0 0);
-  --surface-2: oklch(95% 0.025 var(--hue));
-  --surface-3: oklch(90% 0.05 var(--hue));
-  --line: rgba(0, 0, 0, 0.08);
-  --line-2: rgba(0, 0, 0, 0.1);
+  /* Neutral, grouped content surfaces; color signifies action and state. */
+  --bg: #f4f4f6;
+  --surface: #ffffff;
+  --surface-2: #ededf0;
+  --surface-3: #e4e4e9;
+  --line: rgba(36, 36, 40, 0.11);
+  --line-2: rgba(36, 36, 40, 0.22);
 
-  /* ---- 文字 ----
-     --text 照 --deep-text oklch(0.25 0.02)；原来 32% 太浅，正文对比度不够。
-     --dim／--faint 它没有同名 token（正文次要文字走 Tailwind neutral 灰阶），
-     所以亮度取它的 --btn-content 55% 和 neutral-400 70.8%，彩度压到 .05／.03：
-     直接抄 .12 在 345 色相上会让次要文字整片发粉，读起来像链接。 */
-  --text: oklch(25% 0.02 var(--hue));
-  --dim: oklch(55% 0.05 var(--hue));
-  --faint: oklch(68% 0.03 var(--hue));
+  --text: #202024;
+  --dim: #4f4f57;
+  --faint: #626269;
 
-  /* ---- 主色：照 Ethereal 的 --primary oklch(0.7 0.14)，比原来的 .11 更实 ---- */
-  --primary: oklch(70% 0.14 var(--hue));
-  --primary-deep: oklch(60% 0.1 var(--hue));
+  /* Preserve hue control, but keep action foregrounds/fills readable. */
+  --primary: oklch(48% 0.115 var(--hue));
+  --primary-deep: oklch(41% 0.105 var(--hue));
   --primary-soft: oklch(95% 0.025 var(--hue));
-  --primary-line: oklch(93% 0.04 var(--hue));
-  --on-primary: oklch(99% 0.005 var(--hue));
+  --primary-line: oklch(87% 0.048 var(--hue));
+  --on-primary: #ffffff;
+  --accent: oklch(47% 0.10 calc(var(--hue) - 130));
+  --accent-soft: oklch(96% 0.02 calc(var(--hue) - 130));
+  --accent-line: oklch(87% 0.04 calc(var(--hue) - 130));
+  --spark: oklch(50% 0.10 calc(var(--hue) + 20));
 
-  /* ---- 辅色：主色相 -130° 的天空蓝 ---- */
-  --accent: oklch(72% 0.1 calc(var(--hue) - 130));
-  --accent-soft: oklch(96% 0.025 calc(var(--hue) - 130));
-  --accent-line: oklch(88% 0.05 calc(var(--hue) - 130));
-
-  /* ---- 点缀色：淡紫，只用在极少量装饰上 ---- */
-  --spark: oklch(74% 0.09 calc(var(--hue) + 20));
-
-  /* ---- 语义状态色 ---- */
-  --ok: oklch(70% 0.11 155);
-  --ok-soft: oklch(95% 0.04 155);
-  --warn: oklch(80% 0.12 80);
-  --warn-soft: oklch(96% 0.05 80);
-  --err: oklch(63% 0.15 25);
+  --ok: #186b3f;
+  --ok-soft: #e4f3e9;
+  --warn: #795000;
+  --warn-soft: #fff1d4;
+  --err: #b32631;
+  --on-status: #ffffff;
 
   /* ---- 语义别名（新增代码用这一组）---- */
   --color-page: var(--bg);
@@ -76,10 +52,10 @@
 
   /* ---- 圆角：标签 8 / 按钮 10 / 输入框 12 / 面板 16 / 大面板 22 / 图片 14 ---- */
   --r-xs: 8px;
-  --r-s: 10px;
-  --r: 16px;
-  --r-l: 22px;
-  --r-xl: 26px;
+  --r-s: 12px;
+  --r: 18px;
+  --r-l: 20px;
+  --r-xl: 24px;
   --r-full: 999px;
   --radius-tag: var(--r-xs);
   --radius-control: var(--r-s);
@@ -89,11 +65,11 @@
   --radius-image: 14px;
 
   /* ---- 阴影：克制。面板默认只靠背景、留白和边框区分 ---- */
-  --sh-1: 0 1px 2px oklch(40% 0.05 var(--hue) / 0.05);
-  --sh-card: 0 1px 2px oklch(40% 0.05 var(--hue) / 0.05);
-  --sh-card-h: 0 8px 24px oklch(40% 0.05 var(--hue) / 0.1);
-  --sh-2: 0 2px 6px oklch(40% 0.05 var(--hue) / 0.07), 0 14px 32px oklch(40% 0.05 var(--hue) / 0.1);
-  --sh-3: 0 4px 12px oklch(40% 0.05 var(--hue) / 0.08), 0 26px 60px oklch(40% 0.05 var(--hue) / 0.16);
+  --sh-1: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --sh-card: 0 1px 2px rgba(0, 0, 0, 0.035);
+  --sh-card-h: 0 2px 8px rgba(0, 0, 0, 0.08);
+  --sh-2: 0 3px 12px rgba(0, 0, 0, 0.09);
+  --sh-3: 0 8px 28px rgba(0, 0, 0, 0.16);
   --shadow-panel: var(--sh-card);
   --shadow-panel-hover: var(--sh-card-h);
   --glow: 0 0 0 3px color-mix(in oklch, var(--primary) 18%, transparent);
@@ -109,20 +85,29 @@
 
   /* ---- 版心 ---- */
   --content-width: 1440px;
+  --page-gutter: clamp(16px, 3vw, 36px);
+  --touch-target: 44px;
+  --nav-height: 56px;
+  --nav-top: max(12px, env(safe-area-inset-top, 0px));
+  --type-large-title: clamp(1.625rem, 3vw, 2.125rem);
+  --type-title: 1.375rem;
+  --type-headline: 1.0625rem;
+  --type-body: 1rem;
+  --type-callout: 0.9375rem;
+  --type-caption: 0.8125rem;
 
   /* ---- 字体：标题与正文都用系统无衬线，装饰圆体只给品牌位 ---- */
-  --font-ui: "Yuanti SC", "YuanTi SC", "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-code: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, Consolas, monospace;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --font-brand: "ZCOOL KuaiLe", var(--font-ui);
   /* 旧名保留，避免历史引用失效 */
   --font-display: var(--font-brand);
 
   /* ---- 动效：hover 160ms / 面板 240ms / 页面切换 220ms / 图片预览 260ms ---- */
-  --dur-fast: 160ms;
-  --dur-normal: 240ms;
-  --dur-page: 220ms;
-  --dur-preview: 260ms;
+  --dur-fast: 120ms;
+  --dur-normal: 180ms;
+  --dur-page: 150ms;
+  --dur-preview: 200ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease: cubic-bezier(0.2, 1, 0.3, 1);
   --dur: var(--dur-normal);
@@ -137,41 +122,55 @@
 }
 
 html[data-theme="dark"] {
-  /* 照 Ethereal 暗色：--page-bg oklch(0.16 0.014) / --card-bg oklch(0.23 0.015)，
-     差 7 个点亮度。我们原来是 21% 对 25.5%，只差 4.5，暗色下同样发平。
-     二级面／边框同样照抄它的 --btn-regular-bg(0.33 0.035)、
-     --btn-regular-bg-hover(0.38 0.04)、--line-divider rgba(255,255,255,.08) */
-  --bg: oklch(16% 0.014 var(--hue));
-  --surface: oklch(23% 0.015 var(--hue));
-  --surface-2: oklch(33% 0.035 var(--hue));
-  --surface-3: oklch(38% 0.04 var(--hue));
-  --line: rgba(255, 255, 255, 0.08);
-  --line-2: rgba(255, 255, 255, 0.1);
+  color-scheme: dark;
+  --bg: #101014;
+  --surface: #1c1c20;
+  --surface-2: #28282d;
+  --surface-3: #34343a;
+  --line: rgba(235, 235, 245, 0.14);
+  --line-2: rgba(235, 235, 245, 0.28);
 
-  /* 正文照 --deep-text oklch(0.85 0.02)：原来 95% 在近黑底上过曝，
-     大段白字刺眼，它这档才是暗色正文的对比度 */
-  --text: oklch(85% 0.02 var(--hue));
-  --dim: oklch(75% 0.05 var(--hue));
-  --faint: oklch(64% 0.03 var(--hue));
+  --text: #f1f1f4;
+  --dim: #c4c4ca;
+  --faint: #a7a7af;
 
-  --primary: oklch(75% 0.14 var(--hue));
-  --primary-deep: oklch(82% 0.14 var(--hue));
-  --primary-soft: oklch(33% 0.035 var(--hue));
-  --primary-line: oklch(40% 0.08 var(--hue));
-  --on-primary: oklch(22% 0.03 var(--hue));
+  --primary: oklch(80% 0.11 var(--hue));
+  --primary-deep: oklch(87% 0.075 var(--hue));
+  --primary-soft: oklch(34% 0.035 var(--hue));
+  --primary-line: oklch(45% 0.065 var(--hue));
+  --on-primary: #161619;
+  --accent: oklch(80% 0.085 calc(var(--hue) - 130));
+  --accent-soft: oklch(30% 0.035 calc(var(--hue) - 130));
+  --accent-line: oklch(43% 0.05 calc(var(--hue) - 130));
+  --spark: oklch(85% 0.07 calc(var(--hue) + 20));
 
-  --accent: oklch(80% 0.09 calc(var(--hue) - 130));
-  --accent-soft: oklch(30% 0.045 calc(var(--hue) - 130));
-  --accent-line: oklch(40% 0.06 calc(var(--hue) - 130));
+  --ok: #94ddb1;
+  --ok-soft: #163724;
+  --warn: #f3cf87;
+  --warn-soft: #3a2d13;
+  --err: #ffabb1;
+  --on-status: #161619;
 
-  --spark: oklch(80% 0.08 calc(var(--hue) + 20));
+  --sh-1: 0 1px 2px rgba(0, 0, 0, 0.22);
+  --sh-card: 0 1px 2px rgba(0, 0, 0, 0.16);
+  --sh-card-h: 0 2px 8px rgba(0, 0, 0, 0.25);
+  --sh-2: 0 3px 12px rgba(0, 0, 0, 0.28);
+  --sh-3: 0 8px 28px rgba(0, 0, 0, 0.42);
+}
 
-  --ok-soft: oklch(28% 0.05 155);
-  --warn-soft: oklch(31% 0.06 80);
-
-  --sh-1: 0 1px 2px oklch(0% 0 0 / 0.3);
-  --sh-card: 0 1px 2px oklch(0% 0 0 / 0.28);
-  --sh-card-h: 0 8px 24px oklch(0% 0 0 / 0.36);
-  --sh-2: 0 2px 6px oklch(0% 0 0 / 0.32), 0 14px 32px oklch(0% 0 0 / 0.4);
-  --sh-3: 0 4px 12px oklch(0% 0 0 / 0.36), 0 26px 60px oklch(0% 0 0 / 0.5);
+/* Explicit appearance preferences stay intact; improve legibility where
+   the browser exposes the corresponding system preference. */
+@media (prefers-contrast: more) {
+  :root, html[data-theme="light"] {
+    --line: #a0a0a7;
+    --line-2: #66666e;
+    --dim: #35353b;
+    --faint: #4b4b53;
+  }
+  html[data-theme="dark"] {
+    --line: #777780;
+    --line-2: #b3b3bc;
+    --dim: #e0e0e5;
+    --faint: #ccccd3;
+  }
 }

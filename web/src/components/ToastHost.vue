@@ -11,8 +11,8 @@ import { toasts } from '@/lib/toast'
         class="flex items-center gap-2 rounded-[var(--r-s)] px-4 py-2.5 text-[13.5px] font-semibold shadow-3 backdrop-blur-xl"
         :class="{
           'bg-text/92 text-surface': t.kind === 'info',
-          'bg-ok text-white': t.kind === 'ok',
-          'bg-err text-white': t.kind === 'err',
+          'bg-ok text-[var(--on-status)]': t.kind === 'ok',
+          'bg-err text-[var(--on-status)]': t.kind === 'err',
         }"
       >
         <span

@@ -368,7 +368,7 @@ onMounted(() => { load(); loadAlbums() })
               <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="加入相册" @click="picking = picking === im.id ? 0 : im.id">
                 <Images class="mx-auto size-3.5" />
               </button>
-              <button class="flex-1 rounded-[var(--r-s)] bg-err/80 py-1 text-[11.5px] font-semibold text-white hover:bg-err" @click="remove(im.id)">
+              <button class="flex-1 rounded-[var(--r-s)] bg-err py-1 text-[11.5px] font-semibold text-[var(--on-status)] hover:bg-err" @click="remove(im.id)">
                 <Trash2 class="mx-auto size-3.5" />
               </button>
             </div>
@@ -412,7 +412,7 @@ onMounted(() => { load(); loadAlbums() })
                 />
                 <div v-else class="grid h-full place-items-center text-[11px] text-faint">图已删</div>
                 <button
-                  class="ops absolute inset-x-0 bottom-0 bg-err/80 py-1 text-[11.5px] font-semibold text-white"
+                  class="ops absolute inset-x-0 bottom-0 bg-err py-1 text-[11.5px] font-semibold text-[var(--on-status)]"
                   @click="removeFromAlbum(a)"
                 >
                   移出

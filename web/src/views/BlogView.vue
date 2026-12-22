@@ -303,13 +303,14 @@ onBeforeUnmount(() => {
   margin-bottom: 14px;
 }
 .head h1 {
-  font-size: clamp(22px, 2.4vw, 28px);
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-size: var(--type-large-title);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
 }
 .sub {
   margin-top: 4px;
-  font-size: 13.5px;
+  font-size: var(--type-callout);
   color: var(--color-text-muted);
 }
 

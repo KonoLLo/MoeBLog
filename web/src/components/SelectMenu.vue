@@ -251,7 +251,8 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   border-radius: var(--r-s);
   color: var(--dim);
-  font-size: 14px;
+  font-size: var(--type-callout);
+  min-height: 40px;
   text-align: left;
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -261,7 +262,7 @@ onBeforeUnmount(() => {
 }
 .sel-item.on {
   color: var(--primary);
-  font-weight: 700;
+  font-weight: 650;
 }
-@media (max-width: 639px) { .sel-item { min-height: 44px; } }
+@media (pointer: coarse), (max-width: 639px) { .sel-item { min-height: var(--touch-target); } }
 </style>
