@@ -1,6 +1,6 @@
 // A local, pure selector bridge for Legado rule JS. No network, live DOM,
 // browser storage, source credentials, arbitrary scripts or regex evaluation.
-import { combine, jsonPath, isXPathRule, xpath } from './legadoRules'
+import { combine, jsonPath, isXPathRule, xpath, readIndexes } from './legadoRules'
 import { isLegadoDataAddress } from './legadoAddress'
 
 export type SelectionKind = 'texts' | 'elements'
@@ -97,6 +97,26 @@ function css(rule:string):string {
   if(rule.length>512||/:has\s*\(|::|^(?:class|id|tag|text)\.|^children(?:\.|$)|:eq\s*\(/i.test(rule))throw Error('书源 JS 选择器暂不支持该 CSS 简写')
   return rule
 }
+// Indexed shorthand is applied to each parent's matches, not the flattened
+// list. Only the same fixed class/tag/id/children grammar and numeric selection
+// as the ordinary reader are accepted; no new selector engine or evaluation.
+function indexedStep(step:string) {
+  const m=/^(children|(?:class|id|tag)\.[-\w]+)(?:([.!])(-?\d+(?::-?\d+)*)|\[\s*(!?)([^\]]*)\])?$/.exec(step)
+  if(!m)return null
+  const [kind,name]=m[1].split('.')
+  if(kind!=='children'&&m[3]==null&&m[5]==null)return null // original CSS shorthand
+  const spec=m[3]!=null?m[3].replace(/:/g,','):m[5]
+  const exclude=m[2]==='!'||m[4]==='!'
+  if(spec!=null){
+    const terms=spec.split(',')
+    if(terms.length>64||terms.some(term=>{
+      const fields=term.split(':').map(s=>s.trim())
+      return fields.length>3||fields.some(f=>f!==''&&(!/^-?\d{1,7}$/.test(f)||Math.abs(Number(f))>1000000))||
+        (fields.length===1&&!fields[0])||(fields.length===3&&fields[2]!==''&&Number(fields[2])===0)
+    }))throw Error('书源 JS 选择器索引无效或超出预算')
+  }
+  return {kind,name,spec,exclude}
+}
 const ATTRS=new Set(['text','ownText','textNodes','html','outerHtml','href','src','title','alt','id','class','value'])
 function safeNode(el:Element,budget:{nodes:number},depth=0):unknown {
   if(depth>64||++budget.nodes>MAX_NODES)throw Error('书源选择器序列化超出节点预算')
@@ -150,6 +170,7 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
   }
   let html:DocumentFragment|undefined
   const budget={nodes:0}
+  let indexedScanned=0
   function one(raw:string,depth=0):SelectionResult {
     if(depth>16||!isRuleSafe(raw))throw Error('书源 JS 选择器规则超出预算或无效')
     const pair=combine(raw,req.kind==='elements')
@@ -202,10 +223,24 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
     else {
       for(const step of steps){
         if(!step)continue
-        const sel=css(step)
+        const indexed=indexedStep(step)
         const ps=els.length?els:[html]
-        let matched:Element[]
-        try{matched=ps.flatMap(node=>Array.from(node.querySelectorAll(sel)))}catch{return {kind:req.kind==='elements'?'nodes':'values',items:[]}}
+        let matched:Element[]=[]
+        if(indexed){
+          if(req.kind==='texts'&&!ATTRS.has(attr)&&!/^data-[-\w]+$/.test(attr))throw Error('书源 JS 索引选择器属性无效')
+          const {kind,name,spec,exclude}=indexed
+          for(const node of ps){
+            const list=kind==='children'?Array.from(node.children):Array.from(node.querySelectorAll(kind==='class'?'[class~="'+name+'"]':kind==='id'?'[id="'+name+'"]':name))
+            indexedScanned+=list.length
+            if(indexedScanned>MAX_NODES)throw Error('书源 JS 索引选择器节点超出预算')
+            const selected=spec==null?list:readIndexes(list,spec,exclude)
+            if(matched.length+selected.length>MAX_ITEMS)throw Error('书源 JS 选择结果超出数量预算')
+            matched.push(...selected)
+          }
+        }else{
+          const sel=css(step)
+          try{matched=ps.flatMap(node=>Array.from(node.querySelectorAll(sel)))}catch{return {kind:req.kind==='elements'?'nodes':'values',items:[]}}
+        }
         els=boundItems(matched) as Element[]
         if(!els.length)break
       }

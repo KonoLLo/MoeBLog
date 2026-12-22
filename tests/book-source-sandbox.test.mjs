@@ -754,6 +754,20 @@ test('JS 本地选择器：JSON/HTML、getStringList、元素和 setContent 在�
   }
 })
 
+test('JS 本地索引选择：负值、排除、顺序、每父节点、CSS 与两个沙箱',async()=>{
+  const html='<section><p class="title">甲</p><p class="title">乙</p><p class="title">丙</p></section><section><p class="title">丁</p><p class="title">戊</p></section>'
+  for(const workerWorks of [true,false]){
+    const {host}=realHost(createHarness({workerWorks}))
+    const run=(code)=>host.evalBookSourceJs(code,html,'https://fixture.invalid')
+    const out=await run('JSON.stringify([java.getString("class.title.-1@text"),java.getStringList("class.title[2,0,2,99]@text"),java.getStringList("class.title!1@text"),java.getStringList("tag.section@children.1@text"),java.getElements("tag.p[-1:0]").get(0).text(),java.getElement("class.title.0").text(),java.getStringList("@css:section > p:first-child@text")])')
+    assert.deepEqual(JSON.parse(out),['戊',['丙','甲'],['甲','丙','丁','戊'],['乙','戊'],'戊','甲',['甲','丁']])
+    assert.equal(await run('java.getString("class.title.99@text")'),'')
+    for(const rule of ['class.title[0:3:0]@text','class.title[0,evil()]@text','class.title[99999999]@text','class.title[0]@onclick','class.title[0]@js:evil()'])
+      await assert.rejects(run('java.getString('+JSON.stringify(rule)+')'),/索引|纯规则|宿主功能暂不支持/)
+    const nested='<section>'.repeat(4)+'<p>x</p>'.repeat(1600)+'</section>'.repeat(4)
+    await assert.rejects(host.evalBookSourceJs('java.getStringList("tag.section@tag.p.0@text")',nested,'https://fixture.invalid'),/节点超出预算/)
+  }
+})
 test('JS 本地选择器依赖先读取真实数据，不发送基于占位值的 POST，状态失败不提交',async()=>{
   const {host}=realHost(createHarness())
   const state={variable:'',loginHeader:'',loginInfo:{}}
