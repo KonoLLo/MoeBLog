@@ -3,13 +3,15 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { digestBytes, hmacBytes } from '../public/vendor/venera-digest-4.2.0.js'
 
 const file = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8')
-const worker = file('public/workers/venera-worker.js').replace(/^import .*$/m, '')
+const worker = file('public/workers/venera-worker.js').replace(/^import .*$/gm, '')
 const compute = file('public/workers/venera-compute.js')
 
-function runtime() {
+function runtime(fetch = assert.fail, extras = {}) {
   let reply, live = 0
+  const messages = []
   class Task {
     constructor(url) {
       assert.equal(url.href, 'https://example.org/workers/venera-compute.js?v=1')
@@ -24,9 +26,9 @@ function runtime() {
     terminate() { live-- }
   }
   const scope = {
-    TextDecoder, TextEncoder, URL, AbortController, setTimeout, clearTimeout, Worker:Task,
+    TextDecoder, TextEncoder, URL, AbortController, AbortSignal, DOMException, ArrayBuffer, setTimeout, clearTimeout, Worker:Task, digestBytes, hmacBytes,
     navigator:{language:'zh-CN'}, location:new URL('https://example.org/workers/venera-worker.js?v=1'),
-    fetch:assert.fail, postMessage:value => { reply=structuredClone(value) },
+    ...extras, fetch, postMessage:value => { reply=structuredClone(value); messages.push(reply) },
   }
   scope.self = scope
   const api = vm.runInNewContext('(() => {' + worker +
@@ -37,7 +39,7 @@ function runtime() {
     assert.equal(reply?.ok, true, reply?.error)
     return reply
   }
-  return {...api, send, live:()=>live}
+  return {...api, send, dispatch: data => scope.onmessage({data}), messages, live:()=>live}
 }
 
 test('有序和分组目录保持原顺序与稳定 ID，拒绝重复及混合格式', () => {
@@ -87,7 +89,7 @@ test('源初始化前恢复有效设置，区分无分章与空目录，并兼�
   assert.deepEqual((await call('loadEpisodes','empty')).episodes,[])
   const net = rt.instanceMeta.get(rt.sources.get('demo')).net
   let request
-  net.network.fetchBytes = async (method,url,headers,data) => {
+  net.fetchImage = async (method,url,headers,data) => {
     request = [method,url,headers.X,data]
     return {status:200,body:rt.image()}
   }
@@ -135,7 +137,7 @@ test('缩略图处理失败切换线路，备用 GET 不带 POST 内容，不执
   await rt.send({cmd:'load', sources:[{key:'cover',script}]})
   const requests = []
   const src = rt.sources.get('cover')
-  rt.instanceMeta.get(src).net.network.fetchBytes = async (method,url,headers,body) => {
+  rt.instanceMeta.get(src).net.fetchImage = async (method,url,headers,body) => {
     requests.push([method,url,body])
     return {status:200,body:rt.image()}
   }
@@ -321,4 +323,381 @@ test('详情返回恢复书目、标签和目录位置，再返回恢复原列�
   await Promise.resolve()
   assert.equal(state.stage.value,'results')
   assert.equal(offset,345)
+})
+
+test('GET/POST 通过原代理保留方法和正文，其他方法不得签名或发送', async () => {
+  const requests = []
+  const rt = runtime(async (url, init) => {
+    requests.push([url, init])
+    if (url === '/api/comic/sign') return new Response(JSON.stringify({key:'fake',ttl:600}))
+    return new Response('ok')
+  })
+  await rt.send({cmd:'load',sources:[{key:'demo',script:`class Demo extends ComicSource {
+    network = Network
+    globalFetch = fetch
+  }`}]})
+  const source = rt.sources.get('demo')
+  const url = 'https://example.org/resource'
+  for (const method of ['PUT','PATCH','DELETE','HEAD','OPTIONS','']) {
+    await assert.rejects(source.network.sendRequest(method,url,{},'body'), /不支持请求方法/)
+    await assert.rejects(source.globalFetch(url,{method}), /不支持请求方法/)
+  }
+  await assert.rejects(source.network.sendRequest('GET',url,{},'body'), /GET 请求不支持/)
+  assert.equal(requests.length,0)
+  assert.equal((await source.network.sendRequest('get',url,{})).body,'ok')
+  assert.equal((await source.network.post(url,{}, {hello:'world'})).body,'ok')
+  assert.equal(requests[0][0],'/api/comic/sign')
+  assert.deepEqual(requests.slice(1).map(([,i]) => [i.method,i.body]),[['GET',undefined],['POST','{"hello":"world"}']])
+})
+
+test('加载仅发布成功源，重复标识不覆盖，最低版本和旧源回退保持稳定', async () => {
+  const rt = runtime()
+  const script = fields => `class Demo extends ComicSource { ${fields} }`
+  await rt.send({cmd:'load',sources:[{key:'previous',script:script('')}]})
+  const result = await rt.send({cmd:'load',sources:[
+    {key:'one',script:script("key='same'; minAppVersion='1.6.0'; version='1.2'; name='first'")},
+    {key:'duplicate',script:script("key='same'; name='second'")},
+    {key:'bad',script:script("init(){throw Error('init failed')}")},
+    {key:'future',script:script("minAppVersion='1.10.0'")},
+    {key:'invalid',script:script("minAppVersion='nope'")},
+    {key:'rename',script:script("init(){this.key='mutated'}")},
+    {key:'legacy',script:script('')},
+    {key:'legacy',script:script("key='other'")},
+  ]})
+  assert.deepEqual(result.loaded.map(x=>[x.configuredKey,x.key]),[['one','same'],['legacy','legacy']])
+  assert.deepEqual(result.failed.map(x=>x.key),['duplicate','bad','future','invalid','rename','legacy'])
+  assert.deepEqual([...rt.sources.keys()],['same','legacy'])
+  assert.equal(rt.sources.get('same').name,'first')
+  assert.match(result.failed[2].error,/1.10.0/)
+  await rt.send({cmd:'load',sources:[]})
+  assert.equal(rt.sources.size,0)
+})
+
+test('首源渐进加载、取消及重叠重载不发布过时或初始化失败的源', async () => {
+  const rt = runtime()
+  const simple = 'class Demo extends ComicSource {}'
+  const slow = 'class Demo extends ComicSource { async init(){await new Promise(r=>setTimeout(r,40))} }'
+  const previous = rt.dispatch({id:20,cmd:'load',progress:true,sources:[
+    {key:'ready',script:simple},{key:'slow',script:slow},
+  ]})
+  await new Promise(setImmediate)
+  assert.deepEqual([...rt.sources.keys()],['ready'])
+  assert.equal(rt.messages.find(x=>x.id===20)?.progress?.key,'ready')
+  await rt.dispatch({id:21,cmd:'cancel',targetId:20})
+  assert.equal(rt.sources.size,0)
+  await previous
+  assert.equal(rt.sources.size,0)
+  const obsolete = rt.dispatch({id:22,cmd:'load',sources:[{key:'obsolete',script:slow}]})
+  await rt.dispatch({id:23,cmd:'load',sources:[{key:'current',script:simple}]})
+  await obsolete
+  assert.deepEqual([...rt.sources.keys()],['current'])
+  assert.match(rt.messages.find(x=>x.id===22).error,/新配置替换/)
+})
+
+test('重载前在途的详情不能污染新源的详情缓存', async () => {
+  const rt = runtime()
+  const old = "class Demo extends ComicSource { comic={loadInfo:async()=>{await new Promise(r=>setTimeout(r,40));return {title:'old'}}} }"
+  const fresh = "class Demo extends ComicSource { comic={loadInfo:()=>({title:'new'})} }"
+  await rt.send({cmd:'load',sources:[{key:'demo',script:old}]})
+  const call = rt.dispatch({id:31,cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['same']})
+  await rt.send({cmd:'load',sources:[{key:'demo',script:fresh}]})
+  await call
+  const result=await rt.send({cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['same']})
+  assert.equal(result.result.title,'new')
+})
+
+test('后台单独登录不发布禁用源，也不把配置 key 当成其他源的脚本 key', async () => {
+  const rt = runtime()
+  const reader = "class Demo extends ComicSource { key='configured'; account={login(){throw Error('wrong source')}} }"
+  const admin = "class Demo extends ComicSource { key='admin'; account={login(){return true}} }"
+  await rt.send({cmd:'load',sources:[{key:'other',script:reader}]})
+  const login=await rt.send({cmd:'login',sourceKey:'configured',script:admin,account:'fixture',password:'fixture'})
+  assert.equal(login.savedToken,false)
+  assert.deepEqual([...rt.sources.keys()],['configured'])
+  await rt.dispatch({id:41,cmd:'login',sourceKey:'configured',account:'fixture',password:'fixture'})
+  assert.match(rt.messages.find(x=>x.id===41).error,/书源未加载/)
+})
+
+test('Venera 同步摘要及 HMAC：标准字节向量、空输入、不完整视图和算法错误', async () => {
+  const {createHash,createHmac} = await import('node:crypto')
+  const rt = runtime()
+  const script = `class Demo extends ComicSource {
+    convert=Convert
+    comic={loadInfo:()=>new ComicDetails({
+      title:Convert.hexEncode(Convert.sha256(Convert.encodeUtf8('abc'))),
+      subTitle:Convert.hmacString(Convert.encodeUtf8('key'),Convert.encodeUtf8('hello'),'md5')
+    })}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'digest',script}]})
+  const details=(await rt.send({cmd:'call',sourceKey:'digest',method:'loadComicDetails',args:['fixture']})).result
+  assert.equal(details.title,'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  assert.equal(details.subTitle,createHmac('md5','key').update('hello').digest('hex'))
+  const api=rt.sources.get('digest').convert
+  const text=new TextEncoder().encode('hello，世界')
+  const byteView=Uint8Array.of(99,0,1,2,255,4,98).subarray(1,6)
+  const inputs=[new Uint8Array(),text,byteView,Uint8Array.from({length:129},(_,i)=>i)]
+  const keys=[new Uint8Array(),new TextEncoder().encode('test key'),Uint8Array.from({length:150},(_,i)=>i)]
+  const hex = bytes => Buffer.from(bytes).toString('hex')
+  for (const hash of ['md5','sha1','sha256','sha512']) {
+    for (const bytes of inputs) {
+      const result=api[hash](bytes)
+      assert.equal(Object.prototype.toString.call(result),'[object ArrayBuffer]')
+      assert.equal(typeof result.then,'undefined')
+      assert.equal(hex(result),createHash(hash).update(bytes).digest('hex'))
+      for (const key of keys) {
+        const expected=createHmac(hash,key).update(bytes).digest('hex')
+        assert.equal(hex(api.hmac(key,bytes,hash)),expected)
+        assert.equal(api.hmacString(key,bytes,hash),expected)
+      }
+    }
+  }
+  assert.equal(api.hmacString('key','value','SHA-256'),createHmac('sha256','key').update('value').digest('hex'))
+  for (const hash of ['sha3','constructor','__proto__',undefined]) {
+    assert.throws(()=>api.hmac('key','value',hash),/不支持的 HMAC/)
+  }
+})
+
+test('同一源等待中的调用不能被其他调用的 Referer / 取消信号覆盖，不同源仍可并发', async () => {
+  let release
+  const gate=new Promise(r=>release=r)
+  const signed=[]
+  const rt=runtime(async (url,init)=>{
+    if (url==='/api/comic/sign') {
+      const data=JSON.parse(init.body)
+      signed.push(data)
+      return new Response(JSON.stringify({key:'fake',ttl:600}))
+    }
+    assert.equal(init.signal?.aborted,false)
+    return new Response('ok')
+  },{gate})
+  const script=`class Demo extends ComicSource {
+    comic={loadInfo:async id=>{
+      if(id==='first')await gate
+      const r=await Network.get('https://example.org/'+id)
+      return {title:r.body}
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'a',script},{key:'b',script}]})
+  const first=rt.dispatch({id:50,cmd:'call',sourceKey:'a',method:'loadComicDetails',args:['first'],referer:'https://example.org/first'})
+  await new Promise(setImmediate)
+  const canceled=rt.dispatch({id:51,cmd:'call',sourceKey:'a',method:'loadComicDetails',args:['canceled'],referer:'https://example.org/canceled'})
+  await rt.dispatch({id:52,cmd:'cancel',targetId:51})
+  await rt.dispatch({id:53,cmd:'call',sourceKey:'b',method:'loadComicDetails',args:['other'],referer:'https://example.org/other'})
+  release()
+  await Promise.all([first,canceled])
+  assert.equal(rt.messages.find(x=>x.id===50)?.result?.title,'ok')
+  assert.equal(rt.messages.find(x=>x.id===53)?.result?.title,'ok')
+  assert.deepEqual(signed.map(x=>[x.sourceKey,x.referer]),[['b','https://example.org/other'],['a','https://example.org/first']])
+  assert.equal(rt.messages.some(x=>x.id===51),false)
+})
+
+
+test('同源后台回调串行但图片原始网络并行，每张图片保持自己的 Referer', async () => {
+  let releaseFirst, firstStarted
+  const gate=new Promise(r=>releaseFirst=r), started=new Promise(r=>firstStarted=r)
+  const signed=new Map(), imageRequests=[], hookRequests=[]
+  const bytes=Uint8Array.of(137,80,78,71,13,10,26,10)
+  const rt=runtime(async (url,init)=>{
+    if (url==='/api/comic/sign') {
+      const data=JSON.parse(init.body), key='k'+signed.size
+      signed.set(key,data.referer)
+      return new Response(JSON.stringify({key,ttl:600}))
+    }
+    const query=new URL(url,'https://local.example').searchParams
+    const target=query.get('u')
+    if(target.endsWith('/hook')) { hookRequests.push(signed.get(query.get('k'))); return new Response('ok') }
+    imageRequests.push([target,signed.get(query.get('k'))])
+    if(target.endsWith('/first')) { firstStarted(); await gate }
+    assert.equal(init.signal?.aborted,false)
+    return new Response(bytes,{headers:{'Content-Type':'image/png'}})
+  })
+  const script=`class Demo extends ComicSource {
+    comic={onImageLoad:async url=>{
+      await Network.get('https://example.org/hook')
+      return {url,onResponse:async bytes=>{
+        await Network.get('https://example.org/hook')
+        return bytes
+      }}
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=(id,target)=>rt.dispatch({id,cmd:'call',sourceKey:'demo',method:'__loadImage',args:['https://example.org/'+target,'c','e',false],referer:'https://example.org/ref-'+target})
+  const first=call(60,'first')
+  await started
+  // The second image can finish while the first transfer is deliberately held.
+  const second=call(61,'second')
+  await Promise.race([second,new Promise((_,reject)=>setTimeout(()=>reject(new Error('图片网络被串行化')),500))])
+  assert.equal(rt.messages.find(x=>x.id===61)?.result?.buffer.byteLength,8)
+  releaseFirst()
+  await first
+  assert.equal(rt.messages.find(x=>x.id===60)?.result?.buffer.byteLength,8)
+  assert.deepEqual(imageRequests,[['https://example.org/first','https://example.org/ref-first'],['https://example.org/second','https://example.org/ref-second']])
+  assert.deepEqual(hookRequests,['https://example.org/ref-first','https://example.org/ref-second','https://example.org/ref-second','https://example.org/ref-first'])
+})
+
+test('请求结束及取消不遗留 Referer，不同 Referer 的同一详情缓存互不污染', async () => {
+  const signed=new Map()
+  const rt=runtime(async (url,init)=>{
+    if (url==='/api/comic/sign') {
+      const data=JSON.parse(init.body),key='k'+signed.size
+      signed.set(key,data.referer)
+      return new Response(JSON.stringify({key,ttl:600}))
+    }
+    const key=new URL(url,'https://local.example').searchParams.get('k')
+    return new Response(signed.get(key))
+  })
+  const script="class Demo extends ComicSource { comic={loadInfo:async()=>({title:(await Network.get('https://example.org/info')).body})} }"
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=async referer=>(await rt.send({cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['same'],referer})).result.title
+  assert.equal(await call('https://example.org/a'),'https://example.org/a')
+  assert.equal(await call('https://example.org/b'),'https://example.org/b')
+  assert.equal(await call(undefined),'')
+})
+
+test('不同源同名内存状态彼此隔离，取消的纯回调结果不发布亦不写入详情缓存', async () => {
+  let release
+  const gate=new Promise(r=>release=r)
+  const rt=runtime(assert.fail,{gate})
+  const script=`class Demo extends ComicSource {
+    init(){this.saveData('count',0)}
+    comic={loadInfo:async()=>{
+      const count=this.loadData('count')+1
+      this.saveData('count',count)
+      if(count===1) await gate
+      return {title:String(count)}
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'a',script},{key:'b',script}]})
+  const first=rt.dispatch({id:70,cmd:'call',sourceKey:'a',method:'loadComicDetails',args:['same']})
+  await new Promise(setImmediate)
+  await rt.dispatch({id:71,cmd:'cancel',targetId:70})
+  release()
+  await first
+  assert.equal(rt.messages.some(x=>x.id===70),false)
+  const read=async sourceKey=>(await rt.send({cmd:'call',sourceKey,method:'loadComicDetails',args:['same']})).result.title
+  assert.equal(await read('a'),'2')
+  assert.equal(await read('b'),'1')
+  await rt.send({cmd:'load',sources:[{key:'a',script}]})
+  assert.equal(await read('a'),'1')
+})
+
+
+test('源自定义辅助方法和 APP 副本不覆盖其他源的兼容接口', async () => {
+  const rt=runtime()
+  const scriptA=`class Demo extends ComicSource {
+    init(){Convert.sha256=()=>Convert.encodeUtf8('custom');APP.version='custom'}
+    comic={loadInfo:()=>({title:APP.version,subtitle:Convert.decodeUtf8(Convert.sha256('abc'))})}
+  }`
+  const scriptB=`class Demo extends ComicSource {
+    comic={loadInfo:()=>({title:APP.version,subtitle:Convert.hexEncode(Convert.sha256('abc'))})}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'a',script:scriptA},{key:'b',script:scriptB}]})
+  const call=async sourceKey=>(await rt.send({cmd:'call',sourceKey,method:'loadComicDetails',args:['same']})).result
+  assert.deepEqual(await call('a'),{title:'custom',subtitle:'custom'})
+  assert.deepEqual(await call('b'),{title:'1.6.0',subtitle:'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'})
+})
+
+
+test('取消当前网络请求能够中止源自定义子信号，释放队列供下一请求使用', async () => {
+  let started
+  const ready=new Promise(r=>started=r)
+  let aborted=false
+  let nextSignal
+  const rt=runtime(async(url,init)=>{
+    if(url==='/api/comic/sign')return new Response(JSON.stringify({key:'fixture'}))
+    const target=new URL(url,'https://local.example').searchParams.get('u')
+    if(target.endsWith('/stop'))return new Promise((_,reject)=>{
+      init.signal.addEventListener('abort',()=>{
+        aborted=true
+        reject(new DOMException('Aborted','AbortError'))
+      },{once:true})
+      started()
+    })
+    nextSignal=init.signal
+    return new Response('ok')
+  })
+  const script=`class Demo extends ComicSource {
+    comic={loadInfo:async id=>{
+      const sub=new AbortController()
+      const result=await Network.sendRequest('GET','https://example.org/'+id,{},undefined,sub.signal)
+      return {title:result.body}
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const canceled=rt.dispatch({id:80,cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['stop']})
+  await ready
+  await rt.dispatch({id:81,cmd:'cancel',targetId:80})
+  await canceled
+  assert.equal(aborted,true)
+  assert.equal(rt.messages.some(x=>x.id===80),false)
+  const next=await rt.send({cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['next']})
+  assert.equal(next.result.title,'ok')
+  assert.equal(nextSignal.aborted,false)
+})
+
+
+test('原版单页探索两种类型均无页码且末页不重复请求，mixed 从索引0开始', async () => {
+  const rt=runtime()
+  const script=`class Demo extends ComicSource {
+    calls=[]
+    explore=[
+      {type:'singlePageWithMultiPart',load:(...args)=>{this.calls.push(args);return {'旧版':[{id:'a'}]}}},
+      {type:'multiPartPage',load:(...args)=>{this.calls.push(args);return [{title:'新版',comics:[{id:'b'}]}]}},
+      {type:'mixed',load:index=>{this.calls.push([index]);return {data:[[{id:'m'+index}]],maxPage:2}}},
+      {type:'multiPageComicList',load:page=>{this.calls.push([page]);return {comics:[{id:'p'+page}],maxPage:2}}}
+    ]
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=async(index,page)=>(await rt.send({cmd:'call',sourceKey:'demo',method:'__loadExplore',args:[index,page]})).result
+  assert.equal((await call(0,1)).maxPage,1)
+  assert.equal((await call(1,1)).maxPage,1)
+  for(const index of [0,1])assert.deepEqual(await call(index,2),{parts:[],maxPage:1})
+  assert.equal((await call(2,1)).parts[0].comics[0].id,'m0')
+  assert.equal((await call(2,2)).parts[0].comics[0].id,'m1')
+  assert.equal((await call(3,1)).comics[0].id,'p1')
+  assert.deepEqual(structuredClone(rt.sources.get('demo').calls),[[],[],[0],[1],[1]])
+})
+
+test('原版缺省 chapters 和 null 同属无章节漫画，空目录仍为空且 loadEp 收到 null', async () => {
+  const rt=runtime()
+  const script=`class Demo extends ComicSource {
+    comic={
+      loadInfo:id=>id==='missing'?{id,title:'短篇'}:id==='null'?{id,title:'短篇',chapters:null}:id==='empty'?{id,title:'空目录',chapters:{}}:null,
+      loadEp:(id,ep)=>({images:[ep===null?'https://example.org/full.png':'wrong']})
+    }
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=async(method,...args)=>(await rt.send({cmd:'call',sourceKey:'demo',method,args})).result
+  for(const id of ['missing','null']){
+    const [episode]=(await call('loadEpisodes',id)).episodes
+    assert.equal(episode.single,true)
+    assert.equal((await call('loadImages',id,episode.single?null:episode.id)).images[0],'https://example.org/full.png')
+  }
+  assert.deepEqual((await call('loadEpisodes','empty')).episodes,[])
+  assert.deepEqual((await call('loadEpisodes','invalid')).episodes,[])
+})
+
+
+test('原版旧分类关键字、命名空间搜索与动态分区支持本地分页，不识别外部跳转',async()=>{
+  const rt=runtime()
+  const script=`class Demo extends ComicSource {
+    category={title:'分类',parts:[
+      {name:'author',type:'fixed',categories:['A:B'],itemType:'search_with_namespace'},
+      {name:'group',type:'fixed',categories:['G'],itemType:'category',groupParam:'group',categoryParams:['wrong']},
+      {name:'dynamic',type:'dynamic',loader:async()=>[
+        {label:'keyword',target:{page:'search',attributes:{keyword:'old'}}},
+        {label:'legacy',target:'category:genre@all'},
+        {label:'legacySearch',target:'search:author:A'},
+        {label:'oldAction',target:{action:'category',keyword:'old',param:'p'}},
+        {label:'external',target:{page:'url',attributes:{text:'https://example.org'}}}
+      ]}
+    ]}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const result=(await rt.send({cmd:'call',sourceKey:'demo',method:'__categoryParts',args:[]})).result
+  assert.deepEqual(result.parts[0].items,[{label:'A:B',category:'author:A:B',kind:'search',param:null}])
+  assert.deepEqual(result.parts[1].items,[{label:'G',category:'G',param:'group'}])
+  assert.deepEqual(result.parts[2].items.map(x=>[x.category,x.param,x.kind??'category']),[
+    ['old',null,'search'],['genre','all','category'],['author:A',null,'search'],['old','p','category']
+  ])
 })

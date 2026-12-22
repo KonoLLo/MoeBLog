@@ -1,0 +1,358 @@
+// Opt-in integration, using only the existing public CI runner's Chrome/ChromeDriver.
+// Serve the actual production dist over loopback, and simulate all comic upstreams.
+// No real outside source, credentials, browser installation or deployment.
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readFile, stat } from 'node:fs/promises'
+import { resolve, extname, sep } from 'node:path'
+import { spawn, execFileSync } from 'node:child_process'
+import { setTimeout as pause } from 'node:timers/promises'
+import { deflateSync } from 'node:zlib'
+
+const dist=resolve('dist')
+const host='https://fixture.invalid'
+const started=[]
+const rejected=[]
+const signed=new Map()
+let activeImages=0,maxActiveImages=0,heldFirst=null,directHits=0
+const imageTimers=new Set()
+const comic=(id,title)=>({id,title,subTitle:'Synthetic content',description:'Original local fixture'})
+const grouped=comic('grouped','Fixture grouped comic')
+const short=comic('short','Fixture single comic')
+const direct=comic('direct','Fixture direct comic')
+const rows1=[grouped,...Array.from({length:17},(_,i)=>comic('first-'+i,'Fixture item '+i))]
+const rows2=[short,comic('last','Fixture last item')]
+const fixtureScript=`class Fixture extends ComicSource {
+  key='fixture'; name='Fixture Venera'; version='1.0.0'; minAppVersion='1.6.0'
+  get=async(path)=>JSON.parse((await Network.get('${host}'+path)).body)
+  explore=[
+    {title:'Old single',type:'singlePageWithMultiPart',load:(...args)=>{
+      if(args.length)throw Error('single page must use no args')
+      return {'Local group':[${JSON.stringify(grouped)}]}
+    }},
+    {title:'Mixed fixture',type:'mixed',load:index=>({data:[[{id:'mixed'+index,title:'Mixed '+index}]],maxPage:2})},
+    {title:'Page fixture',type:'multiPageComicList',load:page=>({comics:[{id:'p'+page,title:'Page '+page}],maxPage:2})}
+  ]
+  category={title:'Local categories',parts:[{name:'author',type:'fixed',itemType:'search_with_namespace',categories:['Fixture']}]}
+  search={loadNext:(keyword,options,next)=>this.get('/search?q='+encodeURIComponent(keyword)+'&cursor='+encodeURIComponent(next??''))}
+  comic={
+    loadInfo:id=>this.get('/detail?id='+encodeURIComponent(id)),
+    loadEp:(id,ep)=>this.get('/episode?id='+encodeURIComponent(id)+'&ep='+encodeURIComponent(String(ep))),
+    onImageLoad:url=>({url,headers:{Accept:'image/png'},onResponse:bytes=>bytes})
+  }
+}`
+const directScript=`class Direct extends ComicSource {
+  key='direct'; name='Fixture Direct'; version='1.0.0'
+  search={load:()=>({comics:[${JSON.stringify(direct)}],maxPage:1})}
+  comic={
+    loadInfo:()=>({id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}}),
+    loadEp:(id,ep)=>{if(ep!=='direct-ep')throw Error('Wrong direct chapter');return{images:['/__fixture/direct.png']}}
+  }
+}`
+const sources=[
+  {id:1,name:'Fixture Venera',source_key:'fixture',script:fixtureScript,is_special:0},
+  {id:2,name:'Fixture Direct',source_key:'direct',script:directScript,is_special:0},
+]
+const config={site_name:'Venera local fixture',site_slogan:'Synthetic content only',default_hue:'345',
+  comic_default:'1',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',
+  music_fixed:'false',comments_enabled:'false',hitokoto_api:'/__fixture/hitokoto',hitokoto_fallback_text:'Local fixture'}
+const crc32=buf=>{
+  let crc=0xffffffff
+  for(const byte of buf){crc^=byte;for(let j=0;j<8;j++)crc=(crc>>>1)^((crc&1)?0xedb88320:0)}
+  return (crc^0xffffffff)>>>0
+}
+function chunk(type,data){
+  const head=Buffer.alloc(8);head.writeUInt32BE(data.length);head.write(type,4)
+  const crc=Buffer.alloc(4);crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4),data])))
+  return Buffer.concat([head,data,crc])
+}
+function png(w,h,seed){
+  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(w);ihdr.writeUInt32BE(h,4);ihdr[8]=8;ihdr[9]=2
+  const pixels=Buffer.alloc(h*(1+w*3))
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const p=y*(1+w*3)+1+x*3
+    pixels[p]=seed;pixels[p+1]=50+x;pixels[p+2]=90+y
+  }
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(pixels)),chunk('IEND',Buffer.alloc(0))])
+}
+const png1=png(2,3,140),png2=png(3,2,220),directPng=png(4,2,70)
+const mime={'.html':'text/html;charset=utf-8','.js':'text/javascript;charset=utf-8','.css':'text/css;charset=utf-8',
+  '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.jpg':'image/jpeg','.woff2':'font/woff2','.json':'application/json','.wasm':'application/wasm'}
+const mainCsp="default-src 'self' data: blob:; connect-src 'self'; img-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
+const workerCsp="default-src 'none'; script-src 'self' 'unsafe-eval'; connect-src 'self'; worker-src 'self'; img-src 'self' data: blob:"
+function send(res,body,type='application/json;charset=utf-8',status=200){
+  if(res.destroyed||res.writableEnded)return
+  res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
+  res.end(type.startsWith('application/json')&&!Buffer.isBuffer(body)?JSON.stringify(body):body)
+}
+async function jsonBody(req){
+  let body=''
+  for await(const chunk of req){body+=chunk;if(body.length>10000)throw Error('oversized fixture request')}
+  return JSON.parse(body)
+}
+function deferImage(ms,fn){
+  const timer=setTimeout(()=>{imageTimers.delete(timer);fn()},ms);imageTimers.add(timer)
+}
+function serveProxy(req,res,u){
+  assert.equal(req.method,'GET')
+  const target=new URL(u.searchParams.get('u'))
+  assert.equal(target.origin,host)
+  assert.equal(target.username,'');assert.equal(target.password,'')
+  assert.ok(signed.has(u.searchParams.get('k')),'expected synthetic sign')
+  const sourceKey=signed.get(u.searchParams.get('k')).sourceKey
+  started.push({sourceKey,path:target.pathname,params:Object.fromEntries(target.searchParams)})
+  if(target.pathname==='/search'){
+    const q=target.searchParams.get('q'),cursor=target.searchParams.get('cursor')
+    if(q==='cycle'){
+      const next=cursor===''?'a':cursor==='a'?'b':'a'
+      return send(res,{comics:[comic('cycle-'+(cursor||'start'),'Cycle '+cursor)],next})
+    }
+    if(q==='aggregate')return send(res,{comics:[comic('aggregate','Fixture aggregate comic')],next:null})
+    if(q==='author:Fixture')return send(res,{comics:[grouped],next:null})
+    assert.equal(q,'fixture');assert.ok(cursor===''||cursor==='second')
+    return send(res,cursor===''?{comics:rows1,next:'second'}:{comics:rows2,next:null})
+  }
+  if(target.pathname==='/detail'){
+    const id=target.searchParams.get('id')
+    if(id==='grouped')return send(res,{...grouped,chapters:{'Volume A':{ep1:'Chapter one',ep2:'Chapter two'}}})
+    if(id==='short')return send(res,short) // Missing chapters is a single work.
+    if(id==='empty')return send(res,{id,title:'Empty fixture',chapters:{}})
+    throw Error('Unexpected detail fixture')
+  }
+  if(target.pathname==='/episode'){
+    const id=target.searchParams.get('id'),ep=target.searchParams.get('ep')
+    assert.ok(id==='short'&&ep==='null'||id==='grouped'&&['ep1','ep2'].includes(ep),'unexpected chapter identifier')
+    return send(res,{images:[host+'/image/'+id+'/'+ep+'/1.png',host+'/image/'+id+'/'+ep+'/2.png']})
+  }
+  if(/^\/image\/(?:short\/null|grouped\/ep[12])\/[12]\.png$/.test(target.pathname)){
+    assert.equal(req.headers['x-proxy-accept'],'image/png','image hook request header')
+    activeImages++;maxActiveImages=Math.max(maxActiveImages,activeImages)
+    let finished=false
+    const done=()=>{if(!finished){finished=true;activeImages--}}
+    res.once('close',done);res.once('finish',done)
+    const reply=()=>send(res,target.pathname.endsWith('/1.png')?png1:png2,'image/png')
+    if(target.pathname==='/image/grouped/ep1/1.png'){
+      // The UI must allow image #2 to start while #1 is held. Timeout releases
+      // a serialized implementation so the test fails cleanly, not by hanging.
+      let released=false
+      heldFirst=()=>{if(!released){released=true;reply()}}
+      deferImage(3000,heldFirst)
+    }else if(target.pathname==='/image/grouped/ep1/2.png'){
+      deferImage(100,()=>{reply();heldFirst?.()})
+    }else deferImage(80,reply)
+    return
+  }
+  throw Error('Unexpected proxy path: '+target.pathname)
+}
+
+const server=createServer(async(req,res)=>{
+  try{
+    const u=new URL(req.url,'http://127.0.0.1')
+    res.setHeader('Content-Security-Policy',u.pathname==='/workers/venera-worker.js'?workerCsp:mainCsp)
+    if(u.pathname==='/__fixture/harness')return send(res,'<!doctype html><meta charset="utf-8"><title>Venera fixture</title>','text/html')
+    if(u.pathname==='/__fixture/hitokoto')return send(res,{hitokoto:'Local fixture'})
+    if(u.pathname==='/__fixture/direct.png'){directHits++;return send(res,directPng,'image/png')}
+    if(u.pathname==='/api/site-config')return send(res,config)
+    if(u.pathname==='/api/comic/sources')return send(res,{sources})
+    if(u.pathname==='/api/comic/source-levels')return send(res,{sources:sources.map(({id,is_special})=>({id,is_special}))})
+    if(u.pathname==='/api/comic/sign'){
+      assert.equal(req.method,'POST')
+      const b=await jsonBody(req)
+      assert.equal(new URL(b.base).origin,host)
+      assert.ok(['raw','fixture'].includes(b.sourceKey))
+      assert.equal(typeof b.referer,'string')
+      const key='fixture-key-'+signed.size;signed.set(key,b)
+      return send(res,{key,ttl:600})
+    }
+    if(u.pathname==='/proxy/fetch')return serveProxy(req,res,u)
+    if(u.pathname.startsWith('/api/comic/')||u.pathname.startsWith('/proxy/'))throw Error('Unexpected comic API: '+u.pathname)
+    // Unrelated app shell metadata remains local, with no external forwarding.
+    if(u.pathname==='/api/auth/me')return send(res,{admin:false})
+    if(u.pathname.startsWith('/api/'))return send(res,{items:[],list:[],sources:[],categories:[],plugins:[],tracks:[],posts:[],links:[],total:0,hasNext:false})
+    let file=resolve(dist,'.'+decodeURIComponent(u.pathname))
+    assert.ok(file===dist||file.startsWith(dist+sep))
+    try{if(!(await stat(file)).isFile())file=resolve(dist,'index.html')}catch{
+      if(extname(file))return send(res,'not found','text/plain',404)
+      file=resolve(dist,'index.html')
+    }
+    if(file===resolve(dist,'index.html'))res.setHeader('Content-Security-Policy',mainCsp)
+    const body=await readFile(file)
+    return send(res,body,mime[extname(file)]||'application/octet-stream')
+  }catch(e){
+    rejected.push(String(e.message||e));send(res,'fixture denied','text/plain',403)
+  }
+})
+let driver,session
+const driverPort=9515
+const endpoint='http://127.0.0.1:'+driverPort
+async function wd(path,body,method=body===undefined?'GET':'POST'){
+  const res=await fetch(endpoint+path,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(90000)})
+  const {value}=await res.json()
+  if(!res.ok||value?.error)throw Error(value?.message||'WebDriver '+res.status)
+  return value
+}
+const sess=(path,body,method)=>wd('/session/'+session+path,body,method)
+const js=(script,args=[])=>sess('/execute/sync',{script,args})
+const cdp=(cmd,params)=>sess('/goog/cdp/execute',{cmd,params})
+async function wait(script,label,timeout=20000){
+  const end=Date.now()+timeout
+  do{if(await js(script))return;await pause(150)}while(Date.now()<end)
+  const summary=await js('return document.body.innerText.slice(0,500)')
+  throw Error('Timed out: '+label+'; page='+summary)
+}
+const exists=selector=>'return !!document.querySelector('+JSON.stringify(selector)+')'
+const textIs=(selector,content)=>'return Array.from(document.querySelectorAll('+JSON.stringify(selector)+')).some(e=>e.textContent.includes('+JSON.stringify(content)+'))'
+async function pickElement(selector,match=''){
+  const element=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height&&(!arguments[1]||e.textContent.includes(arguments[1]))&&!e.disabled)||null',[selector,match])
+  assert.ok(element,'visible target '+selector+' '+match)
+  return element['element-6066-11e4-a52e-4f735466cecf']
+}
+async function click(selector,match){
+  // Real users scroll controls out from under the sticky navigation before
+  // interacting. Scroll only if necessary; keep the actual WebDriver click.
+  const id=await pickElement(selector,match)
+  await js(`const e=arguments[0],r=e.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    if(hit!==e&&!e.contains(hit))e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});`,[{'element-6066-11e4-a52e-4f735466cecf':id}])
+  await pause(120)
+  await sess('/element/'+await pickElement(selector,match)+'/click',{})
+}
+async function fill(selector,text){const id=await pickElement(selector);await sess('/element/'+id+'/clear',{});await sess('/element/'+id+'/value',{text})}
+async function selectSource(label){
+  await click('.discovery .sel-btn')
+  await wait(textIs('.sel-item',label),'source select '+label)
+  await click('.sel-item',label)
+  await wait(textIs('.discovery .sel-btn',label),'selected source '+label)
+}
+async function search(text){
+  await fill('.discovery .searchbar input',text)
+  await click('.discovery .searchbar button[type=submit]')
+  await wait(exists('main .mcard'),'search results')
+}
+async function detail(title){
+  await click('main .mcard',title)
+  await wait(textIs('.c-info h1',title),'detail '+title)
+}
+async function decodeImages(expected,mode='blob'){
+  await wait('return !!document.querySelector(".c-reader")&&document.querySelectorAll(".c-pages img").length==='+String(expected.length)+'&&Array.from(document.querySelectorAll(".c-pages img")).every(i=>i.complete&&i.naturalWidth&&i.classList.contains("opacity-100"))','actual Vue reader image decode')
+  const got=await js('return Array.from(document.querySelectorAll(".c-pages img")).map(i=>({w:i.naturalWidth,h:i.naturalHeight,mode:i.currentSrc.startsWith("blob:")?"blob":"direct"}))')
+  assert.deepEqual(got,expected.map(([w,h])=>({w,h,mode})))
+}
+async function backToResults(title){
+  await click('.rd-back')
+  await wait(textIs('.c-info h1',title),'reader returns detail')
+  await click('.detail-actions .back')
+  await wait(textIs('main .mcard',title),'detail returns preserved results')
+}
+
+try{
+  console.log(execFileSync('google-chrome',['--version'],{encoding:'utf8'}).trim(),execFileSync('chromedriver',['--version'],{encoding:'utf8'}).trim())
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
+  const root='http://127.0.0.1:'+server.address().port
+  driver=spawn('chromedriver',['--port='+driverPort,'--allowed-ips=127.0.0.1'],{stdio:'inherit'})
+  let ready=false
+  for(let i=0;i<80;i++){if(await fetch(endpoint+'/status').then(r=>r.ok).catch(()=>false)){ready=true;break}await pause(100)}
+  assert.ok(ready,'preinstalled ChromeDriver not ready')
+  const created=await wd('/session',{capabilities:{alwaysMatch:{browserName:'chrome','goog:chromeOptions':{args:[
+    '--headless=new','--disable-dev-shm-usage','--disable-background-networking','--disable-sync','--no-first-run','--no-default-browser-check',
+    '--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    '--window-size=1440,900'
+  ]}}}})
+  session=created.sessionId
+  console.log('Chrome',created.capabilities.browserVersion)
+  await sess('/timeouts',{script:60000,pageLoad:30000})
+  await sess('/url',{url:root+'/__fixture/harness'})
+  // Actual module Worker, not vm/source slicing; network requests handled only by local fixtures.
+  const raw=await sess('/execute/async',{args:[fixtureScript],script:`
+    const done=arguments[arguments.length-1],script=arguments[0];
+    (async()=>{
+      const w=new Worker('/workers/venera-worker.js',{type:'module'});
+      const ck=(value,label)=>{if(!value)throw Error(label)};
+      let id=0;
+      const send=(message)=>new Promise((resolve,reject)=>{
+        const thisId=++id;
+        const timer=setTimeout(()=>finish(new Error('Worker timeout '+message.cmd+' '+message.method)),10000);
+        function finish(error,value){clearTimeout(timer);w.removeEventListener('message',onMessage);w.removeEventListener('error',onError);error?reject(error):resolve(value)}
+        function onError(e){finish(new Error(e.message||'Worker error'))}
+        function onMessage({data}){if(data.id!==thisId||data.progress)return;data.ok?finish(null,data):finish(new Error(data.error))}
+        w.addEventListener('message',onMessage);w.addEventListener('error',onError);w.postMessage({...message,id:thisId})
+      });
+      const call=async(method,...args)=>(await send({cmd:'call',sourceKey:'fixture',method,args})).result;
+      try{
+        const load=await send({cmd:'load',sources:[{key:'raw',script},{key:'duplicate',script}]});
+        ck(load.loaded.length===1&&load.failed.length===1,'source lifecycle/duplicate');
+        const one=await call('__loadExplore',0,1),end=await call('__loadExplore',0,2);
+        ck(one.maxPage===1&&one.parts[0].comics[0].id==='grouped'&&end.parts.length===0&&end.maxPage===1,'single explore');
+        ck((await call('__loadExplore',1,2)).parts[0].comics[0].id==='mixed1','mixed zero-based');
+        ck((await call('__loadExplore',2,1)).comics[0].id==='p1','paged one-based');
+        for(let page=1;page<=3;page++){const result=await call('search','cycle',[],page);ck(result.comics.length===1&&result.maxPage===(page===3?3:null),'cursor page '+page)}
+        ck((await call('search','cycle',[],4)).comics.length===0,'cursor terminal');
+        ck((await call('__categoryParts')).parts[0].items[0].category==='author:Fixture','legacy category target');
+        ck((await call('loadComicDetails','grouped')).title==='Fixture grouped comic','detail');
+        const eps=(await call('loadEpisodes','grouped')).episodes;
+        ck(eps.length===2&&eps[0].group==='Volume A'&&eps[1].id==='ep2','grouped chapters');
+        const single=(await call('loadEpisodes','short')).episodes[0];
+        ck(single.single&&single.title==='正文'&&(await call('loadEpisodes','empty')).episodes.length===0,'missing/empty chapters');
+        ck((await call('loadImages','short',single.single?null:single.id)).images.length===2,'single chapter loadEp');
+        return ['actual module worker','source lifecycle','single-page/mixed/numbered explore','cursor cycle/end','category','detail/grouped/missing/empty chapters'];
+      }finally{w.terminate()}
+    })().then(value=>done({value}),error=>done({error:String(error.stack||error)}));
+  `})
+  assert.ok(!raw.error,raw.error)
+  console.log('PASS',JSON.stringify(raw.value))
+  // Disable unrelated animation, set a stable narrow reader width, and keep controls visible.
+  await cdp('Page.addScriptToEvaluateOnNewDocument',{source:`if(location.origin===${JSON.stringify(root)}){
+    localStorage.setItem('moehub_prefs',JSON.stringify({wallpaper:'solid',petals:false,decor:false,carousel:false,wave:false,glass:false,dark:false}));
+    localStorage.setItem('moehub_comic_prefs',JSON.stringify({pages:0,rtl:false,zoom:100,width:180,gap:6,autoHide:false}));
+  }`})
+  await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'Vue default source')
+  await search('fixture')
+  await wait(textIs('main .mcard','Fixture grouped comic'),'first search result')
+  await wait(exists('main .pager button[aria-label="下一页"]'),'search next enabled')
+  await detail('Fixture grouped comic')
+  await wait(textIs('.c-ep','Volume A · Chapter one'),'grouped chapter in actual directory')
+  await click('.c-ep','Chapter one')
+  await decodeImages([[2,3],[3,2]])
+  assert.ok(maxActiveImages>=2,'reader serialized the two independent image transfers')
+  console.log('PASS Vue grouped chapter, PNG decode and parallel image transfer',maxActiveImages)
+  await click('.rd-action','下一话')
+  await wait(textIs('.rd-top-title','Chapter two'),'next chapter')
+  await decodeImages([[2,3],[3,2]])
+  await backToResults('Fixture grouped comic')
+  await click('main .pager button[aria-label="下一页"]')
+  await wait(textIs('main .mcard','Fixture single comic'),'last search page')
+  await wait('return !document.querySelector(\'main .pager button[aria-label="下一页"]\')','terminal search page')
+  await detail('Fixture single comic')
+  await wait(textIs('.c-ep','正文'),'single no-chapters UI')
+  await click('.c-ep','正文')
+  await decodeImages([[2,3],[3,2]])
+  await backToResults('Fixture single comic')
+  await wait(textIs('main .pager','第 2 页'),'preserved page after reader/detail return')
+  console.log('PASS Vue cursor next/terminal, missing-chapter read and return to page 2')
+  await click('.browse-bar button','返回首页')
+  await wait(exists('.discovery .sel-btn'),'search returns home')
+  await selectSource('全部书源')
+  await search('aggregate')
+  await wait(textIs('main .mcard','Fixture aggregate comic'),'aggregate worker result')
+  await wait(textIs('main .mcard','Fixture direct comic'),'aggregate direct result')
+  await detail('Fixture direct comic')
+  await wait(textIs('.c-ep','Direct chapter'),'direct chapter')
+  await click('.c-ep','Direct chapter')
+  await decodeImages([[4,2]],'direct')
+  assert.ok(directHits>0,'local public direct PNG not served')
+  await backToResults('Fixture direct comic')
+  console.log('PASS aggregate search and actual anonymous local direct PNG decode')
+  assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
+  assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
+  assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))
+  assert.deepEqual(rejected,[],'unexpected fixture requests')
+  console.log('PASS only local synthetic traffic; no external/production sources')
+}finally{
+  if(session)await sess('',undefined,'DELETE').catch(()=>{})
+  driver?.kill()
+  for(const timer of imageTimers)clearTimeout(timer)
+  server.closeAllConnections()
+  await new Promise(ok=>server.close(ok))
+}

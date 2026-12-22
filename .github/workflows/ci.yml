@@ -30,3 +30,5 @@ jobs:
       - run: npm run build
       - name: Isolated HIG browser visual acceptance
         run: node tests/hig-browser.integration.mjs
+      - name: Isolated Venera real-browser acceptance
+        run: node tests/venera-browser.integration.mjs

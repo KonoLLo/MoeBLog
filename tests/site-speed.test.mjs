@@ -24,7 +24,7 @@ test('explicit responsive variant mapping is bounded, sanitized, and retains val
 })
 
 test('Venera Worker makes first initialized source usable before the next slow source finishes', async () => {
-  const worker = file('public/workers/venera-worker.js').replace(/^import .*$/m,'')
+  const worker = file('public/workers/venera-worker.js').replace(/^import .*$/gm,'')
   const gate = Promise.withResolvers()
   const messages = []
   const scope = { TextDecoder, TextEncoder, URL, AbortController, setTimeout, clearTimeout,
