@@ -653,30 +653,32 @@ async function fetchChapterText(
   if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
   let polluted = res.polluted || pollutedBookText(res.text)
   if (polluted && !fresh) {
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 900))
-      throwIfAborted(signal)
-      const retry = await requestRaw(
-        url,
-        src.bookSourceUrl,
-        { method: 'GET', headers: readerToken ? withReader(readerToken) : headers },
-        src.sourceId,
-        src.bookSourceUrl,
-        signal,
-        true,
-      )
-      if (
-        retry.status >= 200 &&
-        retry.status < 300 &&
-        !retry.polluted &&
-        !pollutedBookText(retry.text)
-      ) {
-        res = retry
-        polluted = false
+    for (let attempt = 0; attempt < 2 && polluted; attempt++) {
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 900))
+        throwIfAborted(signal)
+        const retry = await requestRaw(
+          url,
+          src.bookSourceUrl,
+          { method: 'GET', headers: readerToken ? withReader(readerToken) : headers },
+          src.sourceId,
+          src.bookSourceUrl,
+          signal,
+          true,
+        )
+        if (
+          retry.status >= 200 &&
+          retry.status < 300 &&
+          !retry.polluted &&
+          !pollutedBookText(retry.text)
+        ) {
+          res = retry
+          polluted = false
+        }
+      } catch (e) {
+        if (isAbortError(e) || signal?.aborted) throw abortError()
+        // 重试失败时保留上一次响应
       }
-    } catch (e) {
-      if (isAbortError(e) || signal?.aborted) throw abortError()
-      // 重试失败时保留首次响应
     }
   }
   return { text: res.text, polluted }
@@ -1295,7 +1297,7 @@ function purify(text: string, rule: string | undefined): string {
   }
 }
 
-const POLLUTED_BOOK_RE = /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|此转载版本与原文出入较多|阅读完整原文请在|jiuxiaozw\s*点\s*com/i
+const POLLUTED_BOOK_RE = /您看到的并非完整原文|准确版本收录于九霄中文网|读到这里如觉混乱|本章内容有缺有错|此转载版本与原文出入较多|阅读完整原文请在|本章下文会出现|九霄中文网\s*jiuxiaozw|jiuxiaozw\s*点\s*com/i
 
 export function pollutedBookText(text: string): boolean {
   return POLLUTED_BOOK_RE.test(String(text || ''))
@@ -1308,6 +1310,7 @@ const POLLUTED_STRIP_RES = [
   /本章内容有缺有错[，,][^。！!]*[。！!]?/g,
   /此转载版本与原文出入较多[，,][^。！!]*[。！!]?/g,
   /阅读完整原文请在[^。！!]*[。！!]?/g,
+  /本章下文会出现[^。！!]*[。！!]?/g,
   /jiuxiaozw\s*(?:点\s*com|\.com)[^，,。！!]*[，,。！!]?/g,
   /页面无弹窗[！!]?/g,
 ]
