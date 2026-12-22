@@ -334,13 +334,14 @@ export async function loadImage(
   epId: string | null,
   isThumb = false,
   signal?: AbortSignal,
+  noCache = false,
 ): Promise<ArrayBuffer> {
   const res = await send<{ result: { buffer: ArrayBuffer } }>(
     {
       cmd: 'call',
       sourceKey,
       method: '__loadImage',
-      args: [url, comicId, epId, isThumb],
+      args: [url, comicId, epId, isThumb, noCache],
     },
     IMAGE_TIMEOUT,
     '书源图片加载超时',

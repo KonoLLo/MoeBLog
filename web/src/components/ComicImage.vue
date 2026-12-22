@@ -57,14 +57,24 @@ let releaseFn: (() => void) | null = null
 let observer: IntersectionObserver | null = null
 let usingProxy = false
 let deadline: number | undefined
-function watchSlot(current:number, direct = false) {
-  started = performance.now()
+function clearDeadline() {
+  if (deadline === undefined) return
+  clearTimeout(deadline)
+  deadline = undefined
+}
+function armDeadline(current:number, ms:number) {
+  clearDeadline()
   deadline = window.setTimeout(() => {
+    deadline = undefined
     if(current!==token || loaded.value)return
     controller?.abort()
     real.value=''
     scheduleRetry(current)
-  },direct ? 8000 : 25000)
+  },ms)
+}
+function watchSlot(current:number, direct = false) {
+  started = performance.now()
+  armDeadline(current, direct ? 8000 : 25000)
 }
 let started = 0
 let attempt = 0
@@ -73,13 +83,21 @@ const MAX_AUTO_RETRIES = 2
 
 /** Worker 只回字节、不带 content-type，按魔数认格式，类型错了浏览器不显示 */
 function sniffType(buf: ArrayBuffer): string {
-  const b = new Uint8Array(buf.slice(0, 12))
+  const b = new Uint8Array(buf.slice(0, 64))
+  const ascii = (from: number, to: number) => String.fromCharCode(...b.slice(from, to))
   if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg'
   if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png'
   if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif'
   if (b[0] === 0x42 && b[1] === 0x4d) return 'image/bmp'
-  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46) return 'image/webp'
-  if (String.fromCharCode(...b.slice(4, 8)) === 'ftyp' && /^avi[fs]$/.test(String.fromCharCode(...b.slice(8, 12)))) return 'image/avif'
+  if (b.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp'
+  if (b.length >= 12 && ascii(4, 8) === 'ftyp') {
+    const boxSize = b[0] * 0x1000000 + (b[1] << 16) + (b[2] << 8) + b[3]
+    const end = Math.min(b.length, boxSize >= 16 ? boxSize : b.length)
+    const brands = [ascii(8, 12)]
+    for (let off = 16; off + 4 <= end; off += 4) brands.push(ascii(off, off + 4))
+    if (brands.some((brand) => /^avi[fs]$/.test(brand))) return 'image/avif'
+    if (brands.some((brand) => /^(?:heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1)$/.test(brand))) return 'image/heic'
+  }
   return 'application/octet-stream'
 }
 
@@ -103,8 +121,13 @@ function showBlob(blob: Blob) {
   real.value = blobUrl
 }
 
+// 字节下载完只代表 blob 就绪，解码/load 仍可能卡住；解码期间继续占名额并留超时兜底。
+function ensureBlobDecode(current: number) {
+  armDeadline(current, 15000)
+}
+
 function releaseSlot() {
-  clearTimeout(deadline)
+  clearDeadline()
   if (!releaseFn) return
   releaseFn()
   releaseFn = null
@@ -172,6 +195,7 @@ function start(keepAttempt = false) {
   if (props.worker && !keepAttempt) {
     const hit = props.pageCache?.take(src)
     if (hit) {
+      ensureBlobDecode(current)
       showBlob(hit)
       return
     }
@@ -190,10 +214,10 @@ function start(keepAttempt = false) {
       watchSlot(current, !!props.directFirst && props.worker && !keepAttempt)
       releaseFn = release
       if (props.worker && props.sourceKey && (!props.directFirst || keepAttempt)) {
-        loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal)
+        loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal, attempt > 0)
           .then((buf) => {
             if (current !== token || ctrl.signal.aborted) return
-            releaseSlot()
+            ensureBlobDecode(current)
             showBlob(new Blob([buf], { type: sniffType(buf) }))
           })
           .catch((err) => {
@@ -390,13 +414,12 @@ function onLoad(event: Event) {
 
     <img
       v-if="!broken && real"
-      v-show="!props.pageCache || props.paged || loaded"
       :src="real"
       alt=""
       referrerpolicy="no-referrer"
       decoding="async"
       :class="[props.imgClass || 'mx-auto block w-full', 'transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0']"
-      :style="props.imgClass ? undefined : { maxWidth: props.maxWidth + 'px' }"
+      :style="[props.imgClass ? {} : { maxWidth: props.maxWidth + 'px' }, props.pageCache && !props.paged && !loaded ? { height: '1px' } : {}]"
       @load="onLoad"
       @error="onError"
     />

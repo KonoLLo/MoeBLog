@@ -567,11 +567,14 @@ async function fetchKey(url, referer, sourceKey) {
       let lastError = null
       for (let attempt = 0; attempt < 3; attempt++) {
         let r
+        const signController = new AbortController()
+        const signTimer = setTimeout(() => signController.abort(), 10000)
         try {
           r = await nativeFetch('/api/comic/sign', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ base: url, referer: referer || '', sourceKey: sourceKey || '' }),
+            signal: signController.signal,
           })
         } catch (e) {
           lastError = e
@@ -580,6 +583,8 @@ async function fetchKey(url, referer, sourceKey) {
             continue
           }
           break
+        } finally {
+          clearTimeout(signTimer)
         }
         if (!r.ok) {
           lastError = new Error(`申请转发密钥失败（${r.status}）`)
@@ -929,7 +934,7 @@ function sourceImageModes(src) {
 
 const MAX_IMAGE_ATTEMPTS = 8
 
-async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
+async function loadImageBytes(src, url, comicId, epId, isThumb, signal, noCache = false) {
   let cfg
   try {
     cfg = await (isThumb ? src.comic?.onThumbnailLoad?.(url) : src.comic?.onImageLoad?.(url, comicId, epId))
@@ -937,6 +942,7 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal) {
     cfg = undefined
   }
   const baseHeaders = { ...(src.imageHeaders || {}), ...(cfg?.headers || {}) }
+  if (noCache) baseHeaders['cache-time'] = 'no'
   const net = instanceMeta.get(src)?.net
   if (!net) throw new Error('书源网络未初始化')
 
@@ -1691,9 +1697,9 @@ async function handleMessage(msg, callSignal) {
       if (msg.method === '__loadImage') {
         const src = sources.get(msg.sourceKey)
         if (!src) throw new Error('书源未加载：' + msg.sourceKey)
-        const [url, comicId, epId, isThumb] = msg.args ?? []
+        const [url, comicId, epId, isThumb, noCache] = msg.args ?? []
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
-        const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb, callSignal)
+        const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb, callSignal, !!noCache)
         if (!(buffer instanceof ArrayBuffer) || !buffer.byteLength) throw new Error('书源没有返回有效图片数据')
         if (!callSignal?.aborted) self.postMessage({ id: msg.id, ok: true, result: { buffer } }, [buffer])
         return
@@ -1849,7 +1855,7 @@ self.onmessage = async (e) => {
   const controller = new AbortController()
   const call = { id: msg.id, controller }
   if (msg.id != null) activeCalls.set(msg.id, call)
-  if (msg.sourceKey) {
+  if (msg.sourceKey && msg.method !== '__loadImage') {
     const inst = sources.get(msg.sourceKey)
     const meta = inst ? instanceMeta.get(inst) : null
     if (meta?.net?.setCallSignal) meta.net.setCallSignal(controller.signal)
