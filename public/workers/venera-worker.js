@@ -1491,7 +1491,10 @@ async function handleMessage(msg, callSignal) {
           const result = { configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '', settings }
           loaded.push(result)
           // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。
-          if (msg.progress && loaded.length === 1) self.postMessage({ id: msg.id, progress: result })
+          if (msg.progress && loaded.length === 1) {
+            const sendProgress = typeof respond === 'function' ? respond : self.postMessage.bind(self)
+            sendProgress({ id: msg.id, progress: result })
+          }
         } catch (err) {
           failed.push({ key: s.key, error: String(err?.message ?? err) })
         }
