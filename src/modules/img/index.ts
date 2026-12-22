@@ -6,6 +6,20 @@ import { cacheJson, invalidate, invalidatePrefix } from '../../lib/cache'
 
 const img = new Hono<{ Bindings: Bindings }>()
 
+// Keep historical public files and MIME/streaming behavior, but never give
+// their contents the blog's document privileges when opened as a page.
+const IMAGE_RESPONSE_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Content-Security-Policy': "sandbox; default-src 'none'",
+  'Referrer-Policy': 'no-referrer',
+} as const
+
+function safeCachedImage(hit: Response): Response {
+  const headers = new Headers(hit.headers)
+  for (const [key, value] of Object.entries(IMAGE_RESPONSE_HEADERS)) headers.set(key, value)
+  return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers })
+}
+
 /** 按文件头判断真实类型，不信任上传方给的 Content-Type */
 function sniffMime(buf: ArrayBuffer): string | null {
   const b = new Uint8Array(buf.slice(0, 12))
@@ -162,6 +176,7 @@ img.get('/r2/*', async (c) => {
 
   return new Response(obj.body, {
     headers: {
+      ...IMAGE_RESPONSE_HEADERS,
       'Content-Type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
       'Cache-Control': 'public, max-age=31536000, immutable',
       ETag: obj.httpEtag,
@@ -173,10 +188,11 @@ img.get('/r2/*', async (c) => {
 img.get('/tg/:fileId', async (c) => {
   const fileId = c.req.param('fileId')
   const cache = caches.default
-  const cacheKey = new Request(`https://moehub-cache.internal/img-tg/${encodeURIComponent(fileId)}`)
+  // Do not reuse entries cached before the document-isolation headers.
+  const cacheKey = new Request(`https://moehub-cache.internal/img-tg-v2/${encodeURIComponent(fileId)}`)
   try {
     const hit = await cache.match(cacheKey)
-    if (hit) return hit
+    if (hit) return safeCachedImage(hit)
   } catch {
     // 缓存不可用就回源
   }
@@ -223,6 +239,7 @@ img.get('/tg/:fileId', async (c) => {
 
     const response = new Response(file.body, {
       headers: {
+        ...IMAGE_RESPONSE_HEADERS,
         'Content-Type': stored || (upstream.startsWith('image/') ? upstream : mimeOf(path)),
         // getFile 给的地址一小时就换，缓存只开一小时，别拿过期地址喂用户
         'Cache-Control': 'public, max-age=3600',
