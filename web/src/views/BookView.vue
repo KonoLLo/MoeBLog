@@ -2182,8 +2182,12 @@ onMounted(() => {
   max-width: 720px;
   margin-top: 0;
   margin-inline: auto;
+  color: var(--b-ink);
   /* 长链接、长串不加约束会撑破 720px，整页多出一条横向滚动条 */
   overflow-wrap: anywhere;
+}
+.b-reader :deep(.prose blockquote) {
+  color: var(--b-muted);
 }
 .b-reader :deep(.prose p) {
   margin-block: var(--gap, 1.2em);
