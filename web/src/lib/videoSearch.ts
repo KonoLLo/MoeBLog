@@ -20,6 +20,7 @@ export async function aggregateSearch(
   siteIds: number[],
   onBatch?: (merged: GroupedVideo[], doneBatches: number, totalBatches: number) => void,
   signal?: AbortSignal,
+  includeSpecial = false,
 ): Promise<GroupedVideo[]> {
   const chunks: number[][] = []
   for (let i = 0; i < siteIds.length; i += BATCH) chunks.push(siteIds.slice(i, i + BATCH))
@@ -36,7 +37,7 @@ export async function aggregateSearch(
     await Promise.all(chunks.map(async (ids) => {
       try {
         const r = await api<{ items: RawVideoItem[] }>(
-          '/api/video/search?q=' + encodeURIComponent(keyword) + '&ids=' + ids.join(','),
+          '/api/video/search?q=' + encodeURIComponent(keyword) + '&ids=' + ids.join(',') + (includeSpecial ? '&includeSpecial=1' : ''),
           { signal },
         )
         const items = r.items || []

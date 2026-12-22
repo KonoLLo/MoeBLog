@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
+import { publicSourceLevels, setSourceSpecial } from '../../lib/sourceLevel'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
@@ -21,15 +22,21 @@ const read = new Hono<{ Bindings: Bindings }>()
 /** 启用的书源：规则 JSON 一起给前端，前端负责解析 */
 read.get('/sources', async (c) => {
   // 整份规则集进 KV，后台写操作会清键；避免每次进小说页都重读 D1 并序列化
-  const sources = await cached(c.env, 'read-sources', 3600, async () => {
+  const sources = await cached(c.env, 'read-sources-v2', 3600, async () => {
     const { results } = await c.env.DB.prepare(
-      'SELECT id, name, source_url, rule_json FROM book_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id',
+      'SELECT id, name, source_url, rule_json, is_special FROM book_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id',
     ).all()
     return results ?? []
   })
   /** 同漫画源：给浏览器 5 分钟缓存，再进小说页不必重跑一趟跨洋请求 */
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
   return c.json({ sources })
+})
+
+/** 搜索前读取轻量分类，避免浏览器/脚本长缓存影响最新管理员分级。 */
+read.get('/source-levels', async c => {
+  c.header('Cache-Control', 'private, no-store')
+  return c.json({ sources: await publicSourceLevels(c.env.DB, 'book_sources') })
 })
 
 read.post('/sign', async (c) => {
@@ -79,7 +86,7 @@ admin.use('*', requireAdmin())
 /** 写操作后统一清源缓存，挂中间件是为了让以后新增的写接口自动生效 */
 admin.use('*', async (c, next) => {
   await next()
-  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'read-sources')
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'read-sources-v2')
 })
 
 const BOOK_HAS_ACCOUNT_LOGIN_COLUMN = `CASE WHEN instr(rule_json, '/api/v1/auth/captcha') > 0 AND instr(rule_json, '/api/v1/auth/login') > 0 THEN 1 ELSE 0 END AS has_account_login`
@@ -107,7 +114,7 @@ function parseBookLoginInput(body: Record<string, unknown>):
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT id, name, source_url, enabled, length(rule_json) AS rule_size,
+    `SELECT id, name, source_url, enabled, is_special, length(rule_json) AS rule_size,
       ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_HAS_ACCOUNT_LOGIN_COLUMN}, last_checked_at, last_latency_ms
      FROM book_sources ORDER BY COALESCE(sort_order, id), id`,
   ).all()
@@ -260,7 +267,7 @@ admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
   const row = await c.env.DB.prepare(
-    `SELECT id, name, source_url, rule_json, enabled, ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_HAS_ACCOUNT_LOGIN_COLUMN}
+    `SELECT id, name, source_url, rule_json, enabled, is_special, ${BOOK_CONFIG_SUMMARY_COLUMNS}, ${BOOK_HAS_ACCOUNT_LOGIN_COLUMN}
      FROM book_sources WHERE id = ?`,
   )
     .bind(id)
@@ -311,6 +318,14 @@ admin.post('/sources', async (c) => {
   }
 
   return c.json({ ok: true, added, skipped }, 201)
+})
+
+admin.put('/sources/:id/special', async c => {
+  const body = await c.req.json<{ special?: unknown }>().catch(() => null)
+  const result = await setSourceSpecial(c.env.DB, 'book_sources', Number(c.req.param('id')), body?.special)
+  if (result === 'invalid') return c.json({ error: '源 ID 或特殊标识无效' }, 400)
+  if (result === 'missing') return c.json({ error: '书源不存在' }, 404)
+  return c.json({ ok: true })
 })
 
 admin.put('/sources/:id', async (c) => {

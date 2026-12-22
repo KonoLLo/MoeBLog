@@ -6,6 +6,7 @@ export interface SiteRow {
   api_url: string
   protocol: string
   enabled: number
+  is_special?: number
   timeout_ms: number
 }
 

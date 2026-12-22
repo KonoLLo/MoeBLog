@@ -211,12 +211,12 @@ export async function clearCaches(env: Bindings): Promise<string[]> {
   const names = new Set<string>([
     'site-config',
     'blog-meta:v2',
-    'comic-sources-v3',
-    'read-sources',
+    'comic-sources-v4',
+    'read-sources-v2',
     'proxy-rules',
     'openlist-token',
     'video-home',
-    'video-sites',
+    'video-sites-v2',
     'img-config',
     'cover-urls',
   ])

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import DefaultSource from "./DefaultSource.vue"
+import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
@@ -18,6 +19,7 @@ interface BookSourceRow {
   source_url: string
   rule_size: number
   enabled: number
+  is_special: number
   headers_configured: number
   cookie_configured: number
   token_configured: number
@@ -213,7 +215,7 @@ onMounted(() => {
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">小说源</h1>
-        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。管理书源、登录状态与默认源。</p>
+        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。管理书源、登录状态与默认源。 点击普通源 / 特殊源标识切换；特殊源默认不参与搜索。</p>
         <div class="src-stats" aria-label="小说源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
@@ -308,7 +310,7 @@ onMounted(() => {
                 </td>
                 <td>
                   <span class="src-name">
-                    <strong>{{ s.name }}</strong>
+                    <strong>{{ s.name }}</strong> <SourceLevelControl :endpoint="BAPI + '/sources/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" />
                     <span class="src-sub">{{ s.source_url }}</span>
                   </span>
                 </td>

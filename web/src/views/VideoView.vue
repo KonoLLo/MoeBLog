@@ -30,6 +30,8 @@ import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVide
 import { mergeHistory, readLocalHistory, saveLocalHistory, cloudSyncEnabled, setCloudSync, storedUserKey, historyMigrated, markHistoryMigrated, type ProgressItem } from '@/lib/videoHistory'
 import { searchKey } from '@/lib/videoResults'
 import { aggregateSearch, type GroupedVideo } from '@/lib/videoSearch'
+import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevel, type SourceLevels } from '@/lib/sourceSearch'
+import SpecialSourceToggle from '@/components/SpecialSourceToggle.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -76,7 +78,12 @@ const searchDone = ref(0)
 const searchTotal = ref(0)
 
 /** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
-const siteList = ref<{ id: number; name: string }[]>([])
+const siteList = ref<(SourceLevel & { name: string })[]>([])
+const levels = ref<SourceLevels>(new Map())
+const includeSpecial = ref(false)
+const explicitSpecial = ref<number>()
+const hasSpecial = computed(() => [...levels.value.values()].some(Boolean))
+const searchedScope = ref('')
 const results = ref<GroupedVideo[]>([])
 const history = ref<ProgressItem[]>(readLocalHistory())
 const cloudSync = ref(cloudSyncEnabled())
@@ -85,6 +92,32 @@ const anime = ref<AnimeItem[]>([])
 
 /** 按站点浏览：'all' 聚合全部站，数字为单个采集站 */
 const browseSite = ref<'all' | number>('all')
+const searchOptions = computed(() => [
+  { value: 'all', label: includeSpecial.value ? '全部视频源（含特殊）' : '全部普通视频源' },
+  ...siteList.value.map(s => ({ value: s.id, label: sourceLabel(s.name, levels.value.get(s.id)) })),
+])
+function selectSearchSite(value: string | number) {
+  if (value !== 'all' && typeof value !== 'number') return
+  browseSite.value = value
+  explicitSpecial.value = typeof value === 'number' && levels.value.get(value) ? value : undefined
+}
+function toggleSearchSpecial(value: boolean) {
+  includeSpecial.value = value
+  if (stage.value === 'search') void search()
+}
+async function searchTargets(signal?: AbortSignal) {
+  const latest = await loadSearchLevels('video', signal)
+  if (signal?.aborted) return { ids: [], allowSpecial: false }
+  levels.value = latest
+  const selected = browseSite.value === 'all' ? undefined : browseSite.value
+  const targets = chooseSearchSources(siteList.value, s => s.id, latest, selected, {
+    includeSpecial: includeSpecial.value, explicitSpecial: explicitSpecial.value,
+  })
+  const allowSpecial = includeSpecial.value || targets.some(s => latest.get(s.id) && s.id === explicitSpecial.value)
+  searchedScope.value = targets.length === 1 ? sourceLabel(targets[0].name, latest.get(targets[0].id)) : includeSpecial.value ? '全部视频源（含特殊）' : '普通视频源'
+  return { ids: targets.map(s => s.id), allowSpecial }
+}
+
 import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
 let upstreamPage = 1, upstreamOffset = 0
 const browsePool=mediaPages<VideoItem>(x=>JSON.stringify([x.siteId,x.vodId]),true)
@@ -287,10 +320,12 @@ function loadSites() {
 
 async function fetchSites(signal: AbortSignal) {
   try {
-    const r = await api<{ sites: { id: number; name: string }[] }>('/api/video/sites', { signal })
+    const r = await api<{ sites: (SourceLevel & { name: string })[] }>('/api/video/sites?v=2', { signal })
     const cfg=await loadSiteConfig().catch(()=>null)
     if (!signal?.aborted) {
       siteList.value=r.sites||[]
+      levels.value=levelMap(siteList.value)
+      explicitSpecial.value=undefined
       browseSite.value=(siteList.value.find(x=>String(x.id)===cfg?.video_default)??siteList.value[0])?.id??'all'
     }
   } catch {
@@ -374,9 +409,10 @@ async function search() {
   try {
     if (!siteList.value.length) await loadSites()
     if (seq !== searchSeq || signal.aborted) return
-    const ids = siteList.value.filter(s=>browseSite.value==='all'||s.id===browseSite.value).map(s=>s.id)
+    const { ids, allowSpecial } = await searchTargets(signal)
+    if (seq !== searchSeq || signal.aborted) return
     if (!ids.length) {
-      err.value = '还没有启用任何采集站，去后台「视频源」里加几个'
+      err.value = siteList.value.length ? '没有可参与默认搜索的视频源。请选择特殊源或启用包含特殊源。' : '还没有启用任何采集站，去后台「视频源」里添加'
       return
     }
 
@@ -392,6 +428,7 @@ async function search() {
         if (merged.length || done === total) searching.value = false
       },
       signal,
+      allowSpecial,
     )
     if (seq !== searchSeq || signal.aborted) return
     if (!results.value.length) err.value = '没搜到，换个片名试试'
@@ -735,7 +772,8 @@ async function openAnime(it: AnimeItem) {
   try {
     if (!siteList.value.length) await loadSites()
     if (signal?.aborted) return
-    const found = await aggregateSearch(it.title, siteList.value.filter(s=>browseSite.value==='all'||s.id===browseSite.value).map(s=>s.id), undefined, signal)
+    const { ids, allowSpecial } = await searchTargets(signal)
+    const found = await aggregateSearch(it.title, ids, undefined, signal, allowSpecial)
     if (signal?.aborted) return
     const want = searchKey(it.title)
     const hit = found.find(x => searchKey(x.name) === want)
@@ -819,10 +857,13 @@ onBeforeUnmount(() => {
   <div v-if="stage === 'home'" class="flex flex-col gap-7">
     <BrowseHero title="视频" description="多个采集站聚合。播放优先直连，被拦才走代理。">
       <template #form>
-        <SearchBar v-model="q" placeholder="搜索片名…" :busy="searching" @submit="search" />
+        <SearchBar v-model="q" placeholder="搜索片名…" :busy="searching" @submit="search">
+          <SelectMenu v-if="siteList.length" :model-value="browseSite" :options="searchOptions" @update:model-value="selectSearchSite" sr-label="搜索视频源" />
+        </SearchBar>
       </template>
 
       <template #meta>
+        <SpecialSourceToggle v-if="hasSpecial" :model-value="includeSpecial" @update:model-value="toggleSearchSpecial" />
         <div class="v-discover">
           <button class="btn btn-soft btn-sm" type="button" :disabled="!siteList.length" @click="pickBrowseSite(browseSite)">
             <Compass class="size-4" />浏览全部视频
@@ -890,12 +931,15 @@ onBeforeUnmount(() => {
   <!-- ===== 搜索结果 ===== -->
   <div v-else-if="stage === 'search'" class="flex flex-col gap-7">
     <BrowseBar back-label="返回" @back="backHome">
-      <SearchBar v-model="q" placeholder="搜索片名…" :busy="searching" @submit="search" />
+      <SearchBar v-model="q" placeholder="搜索片名…" :busy="searching" @submit="search">
+          <SelectMenu v-if="siteList.length" :model-value="browseSite" :options="searchOptions" @update:model-value="selectSearchSite" sr-label="搜索视频源" />
+        </SearchBar>
     </BrowseBar>
 
+    <SpecialSourceToggle v-if="hasSpecial" :model-value="includeSpecial" @update:model-value="toggleSearchSpecial" />
     <BrowsePanel title="搜索结果">
       <template #filters>
-        <span class="text-[12.5px] text-faint">搜索「{{ q.trim() }}」· 找到 {{ results.length }} 部</span>
+        <span class="text-[12.5px] text-faint">搜索「{{ q.trim() }}」· {{ searchedScope }} · 找到 {{ results.length }} 部</span>
         <span v-if="searchDone < searchTotal" class="text-[12.5px] text-faint">
           还有 {{ searchTotal - searchDone }} 批源在返回
         </span>
@@ -936,7 +980,7 @@ onBeforeUnmount(() => {
           :class="{ on: browseSite === s.id }"
           @click="pickBrowseSite(s.id)"
         >
-          {{ s.name }}
+          {{ sourceLabel(s.name, levels.get(s.id)) }}
         </button>
         <div class="flex w-full flex-wrap items-center gap-2" role="group" aria-label="视频分类">
           <span class="text-[12.5px] text-faint">{{ !catalogLoading && !catalogNames.length ? '本页分类' : '分类' }}</span>
