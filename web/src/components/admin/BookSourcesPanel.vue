@@ -29,6 +29,8 @@ interface BookSourceRow {
   token_expires_at?: number | null
   relogin_required?: number
   has_account_login?: number
+  login_mode?: "captcha" | "website" | "native" | "https-required" | "none"
+  login_page?: string | null
 }
 
 interface BookSourceDetail extends BookSourceRow {
@@ -315,8 +317,11 @@ onMounted(() => {
                   </span>
                 </td>
                 <td>
-                  <div v-if="s.has_account_login || s.relogin_required" class="src-chips">
+                  <div v-if="s.has_account_login || s.relogin_required || (s.login_mode && s.login_mode !== 'none')" class="src-chips">
                     <span v-if="s.has_account_login" class="src-pill info">账号登录</span>
+                    <span v-else-if="s.login_mode === 'website'" class="src-pill info">源站登录</span>
+                    <span v-else-if="s.login_mode === 'native'" class="src-pill">原生登录待适配</span>
+                    <span v-else-if="s.login_mode === 'https-required'" class="src-pill bad">需 HTTPS 登录</span>
                     <span v-if="s.relogin_required" class="src-pill bad">需要重新登录</span>
                     <span v-else-if="s.refresh_token_configured" class="src-pill ok">自动续期</span>
                   </div>
@@ -443,6 +448,8 @@ onMounted(() => {
       :initial="configTarget"
       :definition="configTarget.rule_json"
       :captcha-login="!!configTarget.has_account_login"
+      :book-login-mode="configTarget.login_mode"
+      :book-login-page="configTarget.login_page"
       @close="configTarget = null"
       @saved="load"
     />
