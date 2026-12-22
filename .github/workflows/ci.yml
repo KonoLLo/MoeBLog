@@ -23,8 +23,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
-      - name: Isolated Worker authentication acceptance
-        run: node --test tests/auth-hardening.integration.mjs
+      - name: Isolated Worker authentication and upstream credential acceptance
+        run: node --test tests/auth-hardening.integration.mjs tests/upstream-credentials.integration.mjs
       - name: Isolated Legado real-browser acceptance
         run: node tests/legado-browser.integration.mjs
       - run: npm run build

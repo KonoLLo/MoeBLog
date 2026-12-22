@@ -188,7 +188,12 @@ img.get('/tg/:fileId', async (c) => {
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`, {
       signal: AbortSignal.timeout(10_000),
+      redirect: 'manual',
     })
+    if (!r.ok) {
+      void r.body?.cancel().catch(() => undefined)
+      return c.json({ error: `Telegram 返回 ${r.status}` }, 502)
+    }
     const d = (await r.json()) as { ok?: boolean; description?: string; result?: { file_path?: string } }
     const path = d.result?.file_path
     // Telegram 把原因写在 description 里，吞掉就没法判断是 file_id 不对还是权限不对
@@ -197,8 +202,12 @@ img.get('/tg/:fileId', async (c) => {
     // 不能 302 到 api.telegram.org/file/bot<token>/... ：那等于把 Bot Token 发给每个看图的人
     const file = await fetch(`https://api.telegram.org/file/bot${token}/${path}`, {
       signal: AbortSignal.timeout(20_000),
+      redirect: 'manual',
     })
-    if (!file.ok) return c.json({ error: `Telegram 返回 ${file.status}` }, 502)
+    if (!file.ok) {
+      void file.body?.cancel().catch(() => undefined)
+      return c.json({ error: `Telegram 返回 ${file.status}` }, 502)
+    }
 
     // Telegram 的下载地址恒给 application/octet-stream，照抄过去，站外引用和
     // 直接打开链接会被当成文件下载而不是显示图片
