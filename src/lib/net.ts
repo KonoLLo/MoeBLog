@@ -165,6 +165,73 @@ export async function fetchWithTimeout(
   }
 }
 
+/** 按实际字节数和剩余时间读取有限响应体，不能信任 Content-Length。 */
+export async function readBoundedBody(res: Response, maxBytes: number, timeoutMs = 15_000): Promise<ArrayBuffer> {
+  const rawLen = res.headers.get('content-length')
+  if (rawLen !== null && Number(rawLen) > maxBytes) {
+    void res.body?.cancel().catch(() => undefined)
+    throw new Error('响应过大')
+  }
+  if (!res.body) return new ArrayBuffer(0)
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('响应超时')), timeoutMs)
+    })
+    while (true) {
+      const { done, value } = await Promise.race([reader.read(), deadline])
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes || chunks.length >= 8192) throw new Error('响应过大')
+      chunks.push(value)
+    }
+    const out = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength }
+    return out.buffer
+  } catch (err) {
+    void reader.cancel().catch(() => undefined)
+    throw err
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    reader.releaseLock()
+  }
+}
+
+/** 不限制合法长视频的总时长；仅在等待上游下一块数据时计时。 */
+export function withIdleStreamTimeout(body: ReadableStream<Uint8Array>, timeoutMs = 30_000): ReadableStream<Uint8Array> {
+  const reader = body.getReader()
+  let cancelled = false
+  const release = () => { try { reader.releaseLock() } catch {} }
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('视频源响应超时')), timeoutMs) })
+        const next = await Promise.race([reader.read(), timeout])
+        if (cancelled) return
+        if (next.done) { controller.close(); release() }
+        else controller.enqueue(next.value)
+      } catch (error) {
+        if (!cancelled) {
+          void reader.cancel().catch(() => undefined)
+          controller.error(error)
+          release()
+        }
+      } finally { if (timer !== undefined) clearTimeout(timer) }
+    },
+    cancel(reason) {
+      cancelled = true
+      const done = reader.cancel(reason)
+      release()
+      return done
+    },
+  }, { highWaterMark: 0 })
+}
+
 export function bytesToB64url(bytes: Uint8Array): string {
   let bin = ''
   for (const b of bytes) bin += String.fromCharCode(b)
