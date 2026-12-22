@@ -141,7 +141,7 @@ watch(active, (on) => {
               </option>
             </select></label
           >
-          <template v-if="current.entries">
+          <template v-if="current.entries && !current.entries[0]?.source.startsWith('legado-book:')">
             <label
               >优先音质
               <select class="inp" v-model="quality" @change="switchSource(sourceIndex)">

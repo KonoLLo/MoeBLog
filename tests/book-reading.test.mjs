@@ -1,3 +1,4 @@
+import * as addresses from '../web/src/lib/legadoAddress.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -14,7 +15,7 @@ const { outputText } = ts.transpileModule(source + '\nexport {pick, pickList, re
 })
 const cache = new Map()
 const modules = {
-  './legadoRules': rules, './chapterChoice': choice,
+  './legadoRules': rules, './legadoAddress': addresses, './chapterChoice': choice,
   './bookSourceSandbox': { evalBookSourceJs: async (_code, input) => input + '脚本结果' },
   './abort': { throwIfAborted: signal => signal?.throwIfAborted() },
   './sessionCache': { cacheGet: key => cache.get(key) },
@@ -85,7 +86,7 @@ test('按自身文字匹配目录和下一页，排除父容器和脚本，支�
 test('章节地址移除独立 WebView 标志，保留查询中的逗号', async () => {
   const root = doc('<dd><a href="1.html?ids=3,5">第一章</a></dd>')
   const ruleToc = {chapterList:'dd', chapterName:'a@text', chapterUrl:'a@href##$##,{"webView":true}'}
-  const [chapter] = await book.readChapters({src:{ruleToc}}, root, base)
+  const [chapter] = await book.readChapters({src:{ruleToc},rt:{state:{variable:'',loginHeader:'',loginInfo:{}},books:new Map()},book:{type:8,values:{}}}, root, base)
   assert.equal(chapter.url, 'https://example.org/book/1.html?ids=3,5')
 })
 
@@ -104,7 +105,7 @@ test('正文取完整段落，显式索引和单值字段只取指定节点', as
 
 test('目录保留规则指定的标题并按目录页定位相对地址', async () => {
   const root = doc('<a data-path="1.html">VIP<span>第一章</span></a>')
-  const ctx = { src: { ruleToc: { chapterList: 'a', chapterName: 'span@text', chapterUrl: 'data-path' } } }
+  const ctx = { src: { ruleToc: { chapterList: 'a', chapterName: 'span@text', chapterUrl: 'data-path' } }, rt:{state:{variable:'',loginHeader:'',loginInfo:{}},books:new Map()},book:{type:8,values:{}} }
   const [chapter] = await book.readChapters(ctx, root, base)
   assert.equal(chapter.name, '第一章')
   assert.equal(chapter.url, 'https://example.org/book/1.html')

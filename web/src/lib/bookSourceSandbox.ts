@@ -25,10 +25,29 @@ export interface SandboxNetResponse {
   body: string
 }
 
+export interface SandboxBookState { type: number; values: Record<string,string> }
+export interface SandboxChapterState { values: Record<string,string> }
+function boundedValues(raw: unknown): Record<string,string> {
+  const out: Record<string,string> = Object.create(null)
+  if(!raw||typeof raw!=='object'||Array.isArray(raw))return out
+  for(const [k,v] of Object.entries(raw).slice(0,64)) {
+    if(!/^[A-Za-z0-9_.-]{1,64}$/.test(k)||/^(?:__proto__|prototype|constructor)$/i.test(k)||
+       /password|cookie|token|auth|credential|secret/i.test(k)||typeof v!=='string'||v.length>2048)continue
+    out[k]=v
+  }
+  return out
+}
+function boundedBook(raw: unknown): SandboxBookState | undefined {
+  if(!raw||typeof raw!=='object')return
+  const o=raw as Partial<SandboxBookState>
+  if(typeof o.type!=='number'||!Number.isSafeInteger(o.type)||o.type < -1||o.type>255)return
+  return {type:o.type,values:boundedValues(o.values)}
+}
 export interface SandboxState {
   variable: string
   loginHeader: string
   loginInfo: Record<string, string>
+  sourceValues?: Record<string,string>
 }
 
 export interface EvalOptions {
@@ -42,6 +61,9 @@ export interface EvalOptions {
   sourceHeader?: string
   /** 目录 JS 规则拿到的轻量元素树，存在时沙箱里的 result 是元素数组 */
   elements?: unknown
+  jsonValue?: unknown
+  book?: SandboxBookState
+  chapter?: SandboxChapterState
 }
 
 interface SandboxMessage {
@@ -54,6 +76,9 @@ interface SandboxMessage {
   missing?: unknown
   variable?: unknown
   loginHeader?: unknown
+  sourceValues?: unknown
+  book?: unknown
+  chapter?: unknown
 }
 
 interface RawResult {
@@ -61,6 +86,9 @@ interface RawResult {
   missing: SandboxNetRequest[]
   variable?: string
   loginHeader?: string
+  sourceValues?: Record<string,string>
+  book?: SandboxBookState
+  chapter?: SandboxChapterState
 }
 
 interface PendingEval {
@@ -175,6 +203,9 @@ function onWindowMessage(event: MessageEvent): void {
       missing: parseMissing(data.missing),
       variable: typeof data.variable === 'string' ? data.variable : undefined,
       loginHeader: typeof data.loginHeader === 'string' ? data.loginHeader : undefined,
+      sourceValues: data.sourceValues === undefined ? undefined : boundedValues(data.sourceValues),
+      book: boundedBook(data.book),
+      chapter: data.chapter && typeof data.chapter === 'object' ? {values:boundedValues((data.chapter as SandboxChapterState).values)} : undefined,
     })
   } else {
     p.reject(new Error(typeof data.error === 'string' && data.error ? data.error : '书源规则执行失败'))
@@ -289,8 +320,15 @@ export async function evalBookSourceJs(
   const state: SandboxState = options?.state ?? { variable: '', loginHeader: '', loginInfo: {} }
   const lib = String(options?.lib ?? '')
   const netCache: Record<string, SandboxNetResponse> = {}
-  const seen = new Set<string>()
-
+  // Replay is a provisional computation: publish source/book/chapter state only
+  // after no network dependencies remain. A dynamic second POST is unsafe;
+  // never retry a distinct side-effecting request across replay rounds.
+  const initial = { variable: state.variable, loginHeader: state.loginHeader,
+    loginInfo: { ...state.loginInfo }, sourceValues: boundedValues(state.sourceValues) }
+  const book = boundedBook(options?.book)
+  const chapter = options?.chapter ? {values:boundedValues(options.chapter.values)} : undefined
+  let fetched = 0
+  let postKey = ''
   for (let round = 0; round < MAX_NET_ROUNDS; round++) {
     throwIfAborted(signal)
     const outcome = await evalOnceWithDetails(
@@ -299,9 +337,9 @@ export async function evalBookSourceJs(
         result: String(result ?? ''),
         baseUrl: String(baseUrl ?? ''),
         lib,
-        variable: state.variable,
-        loginHeader: state.loginHeader,
-        loginInfo: state.loginInfo,
+        ...initial,
+        book, chapter,
+        ...(options?.jsonValue !== undefined ? {jsonValue:options.jsonValue} : {}),
         net: netCache,
         sourceKey: String(options?.sourceKey ?? ''),
         sourceHeader: String(options?.sourceHeader ?? ''),
@@ -309,33 +347,29 @@ export async function evalBookSourceJs(
       },
       signal,
     )
-    if (outcome.variable !== undefined) state.variable = outcome.variable
-    if (outcome.loginHeader !== undefined) state.loginHeader = outcome.loginHeader
-
-    const missing = outcome.missing.filter(
-      (req) => !Object.prototype.hasOwnProperty.call(netCache, netKey(req)),
-    )
-    if (!missing.length || !options?.net) return outcome.value
-
-    let fetched = 0
+    const missing = outcome.missing.filter(req => !Object.prototype.hasOwnProperty.call(netCache, netKey(req)))
+    if (!missing.length) {
+      throwIfAborted(signal)
+      if (outcome.variable !== undefined) state.variable = outcome.variable.slice(0,8192)
+      if (outcome.loginHeader !== undefined) state.loginHeader = outcome.loginHeader.slice(0,8192)
+      if(outcome.sourceValues!==undefined)state.sourceValues=outcome.sourceValues
+      if(options?.book&&outcome.book){options.book.type=outcome.book.type;options.book.values=outcome.book.values}
+      if(options?.chapter&&outcome.chapter)options.chapter.values=outcome.chapter.values
+      return outcome.value
+    }
+    if(!options?.net)throw new Error('书源规则需要网络，但此处不支持网络访问')
     for (const req of missing) {
       throwIfAborted(signal)
-      const key = netKey(req)
-      if (Object.prototype.hasOwnProperty.call(netCache, key)) continue
-      if (fetched >= MAX_NET_REQUESTS) break
-      fetched += 1
-      if (seen.has(key)) {
-        netCache[key] = { status: 0, body: '' }
-        continue
+      const key=netKey(req)
+      if(Object.prototype.hasOwnProperty.call(netCache,key))continue
+      if(fetched >= MAX_NET_REQUESTS)throw new Error('书源规则请求超出总预算')
+      if(req.method==='POST'){
+        if(postKey&&postKey!==key)throw new Error('书源规则需要多个不同的 POST，安全重放暂不支持')
+        postKey=key
       }
-      seen.add(key)
-      try {
-        netCache[key] = await options.net(req, signal)
-      } catch (e) {
-        if (isAbortError(e) || signal?.aborted) throw abortError()
-        netCache[key] = { status: 0, body: '' }
-      }
+      fetched++
+      netCache[key]=await options.net(req,signal)
     }
   }
-  return ''
+  throw new Error('书源规则网络重放未收敛')
 }

@@ -1,3 +1,4 @@
+import * as addresses from '../web/src/lib/legadoAddress.ts'
 import { shencouCover } from '../web/src/lib/shencouCover.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -43,10 +44,10 @@ test('并行提取书目时每行的 @put 和 @get 独立', async () => {
   const exports = {}
   runInNewContext(outputText, {
     exports, URL,
-    require: (name) => (name === './shencouCover' ? { shencouCover } : name === './legadoRules' ? { jsonPath, combine } : {}),
+    require: (name) => (name === './shencouCover' ? { shencouCover } : name === './legadoRules' ? { jsonPath, combine } : name === './legadoAddress' ? addresses : {}),
   })
   const rows = await exports.pickBooks(
-    {},
+    { src: {}, rt: { state: { variable: '', loginHeader: '', loginInfo: {} }, books: new Map() }, book: { type: 8, values: {} } },
     [
       { id: 'one', name: '甲' },
       { id: 'two', name: '乙' },
