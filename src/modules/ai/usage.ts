@@ -16,7 +16,7 @@ function today(): string {
 
 function positiveInt(raw: string | undefined, fallback: number): number {
   const n = Number(raw)
-  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : fallback
+  return raw?.trim() && Number.isSafeInteger(n) && n >= 0 ? n : fallback
 }
 
 async function readLimits(env: Bindings): Promise<{ daily: number; items: Record<AiCategory, number> }> {
@@ -39,7 +39,7 @@ async function readLimits(env: Bindings): Promise<{ daily: number; items: Record
 export async function charge(
   env: Bindings,
   cat: AiCategory,
-): Promise<{ ok: true; used: number; limit: number } | { ok: false; used: number; limit: number }> {
+): Promise<{ ok: true; used: number; limit: number; day: string } | { ok: false; used: number; limit: number }> {
   const day = today()
   const limits = await readLimits(env)
   const limit = limits.items[cat]
@@ -77,16 +77,16 @@ export async function charge(
     return { ok: false, used: Number(latest?.used ?? used), limit }
   }
 
-  return { ok: true, used: used + 1, limit }
+  return { ok: true, used: used + 1, limit, day }
 }
 
 /** 调用失败时退还本次已扣额度 */
-export async function refund(env: Bindings, cat: AiCategory): Promise<void> {
+export async function refund(env: Bindings, cat: AiCategory, day: string): Promise<void> {
   try {
     await env.DB.prepare(
       'UPDATE ai_usage SET count = CASE WHEN count > 0 THEN count - 1 ELSE 0 END WHERE day = ? AND category = ?',
     )
-      .bind(today(), cat)
+      .bind(day, cat)
       .run()
   } catch {
     // 退还是尽力而为，不覆盖原始错误

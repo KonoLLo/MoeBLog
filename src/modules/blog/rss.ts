@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
-import { cached } from '../../lib/cache'
+import { cachedBlog } from '../../lib/cache'
 import { SITE_DEFAULTS, getPublicSiteConfig, normalizeSiteUrl, siteEnabled, siteInt } from '../../lib/site'
 import { makeExcerpt, parseTags } from './post'
 
@@ -105,7 +105,7 @@ rss.get('/rss.xml', async (c) => {
   }
 
   const origin = normalizeSiteUrl(cfg.site_url) || new URL(c.req.url).origin
-  const xml = await cached<string>(c.env, `blog-posts:rss:${limit}:${encodeURIComponent(origin)}`, 300, async () => {
+  const xml = await cachedBlog<string>(c.env, c.executionCtx, `blog-posts:rss:${limit}:${encodeURIComponent(origin)}`, 300, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT slug, title, excerpt, substr(content, 1, 4000) AS content, category, tags,
               created_at, updated_at
@@ -127,7 +127,7 @@ rss.get('/rss.xml', async (c) => {
     status: 200,
     headers: {
       'Content-Type': 'application/rss+xml; charset=utf-8',
-      'Cache-Control': 'public, max-age=300, stale-while-revalidate=3600',
+      'Cache-Control': 'no-store',
     },
   })
 })

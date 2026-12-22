@@ -27,7 +27,7 @@ import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVideoPlayer'
-import { mergeHistory, type ProgressItem } from '@/lib/videoHistory'
+import { mergeHistory, readLocalHistory, saveLocalHistory, cloudSyncEnabled, setCloudSync, storedUserKey, historyMigrated, markHistoryMigrated, type ProgressItem } from '@/lib/videoHistory'
 import { searchKey } from '@/lib/videoResults'
 import { aggregateSearch, type GroupedVideo } from '@/lib/videoSearch'
 import MediaCard from '@/components/MediaCard.vue'
@@ -78,7 +78,8 @@ const searchTotal = ref(0)
 /** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
 const siteList = ref<{ id: number; name: string }[]>([])
 const results = ref<GroupedVideo[]>([])
-const history = ref<ProgressItem[]>([])
+const history = ref<ProgressItem[]>(readLocalHistory())
+const cloudSync = ref(cloudSyncEnabled())
 const anime = ref<AnimeItem[]>([])
 /** 首页只留「新番放送 + 热门电影 + 热门剧集」三块，豆瓣两行回来前先铺骨架 */
 
@@ -215,6 +216,7 @@ const { bufferMode, skipStart, skipEnd, stats, mode, playerBox, play, warm, curr
   onGiveUp: giveUp,
   onProgress(item) {
     history.value = mergeHistory([item], history.value)
+    saveLocalHistory(history.value)
   },
 })
 
@@ -253,12 +255,29 @@ function searchByName(name: string) {
 let historyVersion = 0
 async function loadHistory(signal?: AbortSignal) {
   const version = historyVersion
+  const existing = storedUserKey()
+  if (!cloudSync.value && (!existing || historyMigrated())) return
   try {
-    const r = await api<{ items: ProgressItem[] }>('/api/video/progress?key=' + encodeURIComponent(userKey()), { signal })
-    if (!signal?.aborted && version === historyVersion) history.value = mergeHistory(history.value, r.items || [])
+    const key = existing || userKey()
+    const r = await api<{ items: ProgressItem[] }>('/api/video/progress', { signal, headers: { 'X-Video-Progress-Key': key } })
+    if (!signal?.aborted && version === historyVersion) {
+      history.value = mergeHistory(history.value, r.items || [])
+      if (saveLocalHistory(history.value)) markHistoryMigrated()
+    }
   } catch {
     // 历史请求失败时保留本次观看记录。
   }
+}
+
+async function changeCloudSync(event: Event) {
+  const checked = (event.target as HTMLInputElement).checked
+  if (!setCloudSync(checked)) {
+    (event.target as HTMLInputElement).checked = cloudSync.value
+    toast('浏览器无法保存设置', 'err')
+    return
+  }
+  cloudSync.value = checked
+  if (checked) await loadHistory(mountSignal)
 }
 
 let pendingSites: Promise<void> | undefined
@@ -655,9 +674,12 @@ function resumeRecent(index: number) {
 async function clearHistory() {
   if (!(await confirmDialog({ title: '清除播放记录', text: '清除全部播放记录？', okText: '清除', danger: true }))) return
   try {
-    await del('/api/video/progress?key=' + encodeURIComponent(userKey()))
+    const key = storedUserKey()
+    if (key) await del('/api/video/progress', { headers: { 'X-Video-Progress-Key': key } })
     historyVersion++
     history.value = []
+    saveLocalHistory([])
+    markHistoryMigrated()
     toast('已清除', 'ok')
   } catch (e) {
     toast(e instanceof Error ? e.message : '清除失败', 'err')
@@ -811,6 +833,9 @@ onBeforeUnmount(() => {
       </template>
     </BrowseHero>
 
+    <label class="flex items-center gap-2 text-sm text-dim">
+      <input type="checkbox" :checked="cloudSync" @change="changeCloudSync" /> 云端保存播放进度（默认仅保存在本机浏览器）
+    </label>
     <RecentList
       v-if="history.length"
       title="继续观看"
