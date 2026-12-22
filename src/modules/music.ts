@@ -728,6 +728,34 @@ function responseHeaders(response: Response) {
   return out
 }
 
+// A limited upstream must not be hammered by repeated plugin attempts. This is
+// an isolate-local cooldown, scoped to the actual API endpoint and login scope.
+const upstreamCooldowns = new Map<string, number>()
+const RATE_LIMIT_MESSAGE = '上游音乐服务请求过于频繁，请稍后重试或切换音源'
+function retryDeadline(value: string | null, now = Date.now()) {
+  if (value && /^\d+$/.test(value)) {
+    const seconds = Number(value)
+    if (Number.isSafeInteger(seconds) && seconds > 0)
+      return Math.min(Number.MAX_SAFE_INTEGER, now + seconds * 1000)
+  }
+  if (value && !/^\d+$/.test(value)) {
+    const date = Date.parse(value)
+    if (Number.isFinite(date) && date > now) return date
+  }
+  return now + 60_000
+}
+function rememberRateLimit(key: string, header: string | null) {
+  const now = Date.now()
+  for (const [k, until] of upstreamCooldowns) if (until <= now) upstreamCooldowns.delete(k)
+  if (upstreamCooldowns.size >= 256 && !upstreamCooldowns.has(key)) {
+    const oldest = upstreamCooldowns.keys().next().value
+    if (oldest !== undefined) upstreamCooldowns.delete(oldest)
+  }
+  const until = Math.max(upstreamCooldowns.get(key) || 0, retryDeadline(header, now))
+  upstreamCooldowns.set(key, until)
+  return until
+}
+
 function refererFor(host: string) {
   if (host.endsWith('.kuwo.cn')) return 'https://www.kuwo.cn/'
   if (host === 'c.y.qq.com' || host === 'u.y.qq.com') return 'https://y.qq.com/'
@@ -1310,6 +1338,15 @@ music.post('/request', async (c) => {
       'Content-Type',
       (url.hostname === 'music.163.com' || url.hostname === 'interface3.music.163.com') ? 'application/x-www-form-urlencoded' : 'application/json',
     )
+  const scope = typeof input.loginId === 'string' ? input.loginId + ':' + input.hash : 'public'
+  const cooldownKey = (target: URL) => target.origin + target.pathname + '|' + scope
+  const limitedResult = (until: number) => {
+    c.header('Retry-After', String(Math.max(1, Math.ceil((until - Date.now()) / 1000))))
+    c.header('X-Music-Status', 'rate_limited')
+    return c.json({ error: RATE_LIMIT_MESSAGE, code: 'rate_limited' }, 429)
+  }
+  const cooldown = upstreamCooldowns.get(cooldownKey(url)) || 0
+  if (cooldown > Date.now()) return limitedResult(cooldown)
   try {
     if (method === 'POST') {
       const search = qqMusicSearch(url, method, body)
@@ -1322,6 +1359,8 @@ music.post('/request', async (c) => {
           target.searchParams.set('format', 'json')
           target.searchParams.set('cr', '1')
           target.searchParams.set('new_json', '1')
+          const searchCooldown = upstreamCooldowns.get(cooldownKey(target)) || 0
+          if (searchCooldown > Date.now()) return limitedResult(searchCooldown)
           const r = await fetch(target, {
             method: 'GET',
             headers: new Headers({
@@ -1332,6 +1371,9 @@ music.post('/request', async (c) => {
             signal: AbortSignal.timeout(9000),
             redirect: 'manual',
           })
+          if (r.status === 429) {
+            return limitedResult(rememberRateLimit(cooldownKey(target), r.headers.get('Retry-After')))
+          }
           if (r.ok) {
             const converted = qqMusicSearchResult(
               JSON.parse(await upstreamText(r.body, 1200000)),
@@ -1355,6 +1397,8 @@ music.post('/request', async (c) => {
       signal: AbortSignal.timeout(9000),
       redirect: 'manual',
     })
+    if (r.status === 429)
+      return limitedResult(rememberRateLimit(cooldownKey(url), r.headers.get('Retry-After')))
     const responseHeadersValue = responseHeaders(r)
     if (responseType === 'arraybuffer') {
       const bytes = await upstreamBytes(r.body, 131072)

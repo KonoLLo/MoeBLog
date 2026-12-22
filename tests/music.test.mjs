@@ -2680,3 +2680,65 @@ test('听书客户端接口校验返回章节并复用缓存', async (t) => {
   await assert.rejects(fetchKwtingAlbum('bad'), /专辑标识无效/)
   assert.equal(calls, 1)
 })
+
+
+test('上游 429 限流后保持播放错误原因并阻止插件重复请求同一接口', async () => {
+  const code = `module.exports={async getMediaSource(){
+    const axios=require('axios');
+    for(let i=0;i<3;i++){
+      try{await axios.post('https://example.test/open?try='+i,{action:'open'})}catch(e){}
+    }
+    throw Error('后端返回异常')
+  }}`
+  let calls=0
+  await assert.rejects(() => invoke(code, 'getMediaSource', [], async () => {
+    calls++
+    throw Object.assign(Error('上游音乐服务请求过于频繁，请稍后重试或切换音源'), {code:'rate_limited'})
+  }), e => e.code === 'rate_limited' && /请求过于频繁/.test(e.message))
+  assert.equal(calls, 1)
+  await assert.rejects(() => invoke(
+    `module.exports.getMediaSource=async()=>{try{await fetch('https://example.test/open')}catch(e){};return {url:''}}`,
+    'getMediaSource', [], async () => ({status:429,text:'rate limited'})), e=>e.code==='rate_limited')
+
+  // A catalog operation may still recover using another legitimate endpoint.
+  const search = `module.exports={async search(){
+    const axios=require('axios');
+    try{await axios.get('https://example.test/open')}catch(e){}
+    const res=await axios.get('https://catalog.test/search');return res.data
+  }}`
+  const result = await invoke(search, 'search', [], async (request) =>
+    request.url.includes('example.test') ? {status:429, text:'rate limited'} : {status:200, text:'{"data":[{"id":"1"}]}'})
+  assert.deepEqual(result, {data:[{id:'1'}]})
+})
+
+test('音乐代理上游 429 返回真实限流状态、遵循 Retry-After 且不阻断其他接口', async (t) => {
+  const {db, env}=makeEnv()
+  t.after(()=>db.close())
+  let calls=0
+  let time=Date.now()
+  t.mock.method(Date,'now',()=>time)
+  t.mock.method(globalThis,'fetch',async (input)=>{
+    calls++
+    if (String(input).includes('/api/wy') && calls===1)
+      return new Response('upstream error page', {status:429, headers:{'Retry-After':'120'}})
+    return Response.json({ok:true})
+  })
+  const body={url:'https://moro.cn.mt/api/wy',method:'POST',body:'{"action":"open"}',headers:{}}
+  const first=await music.request('/request',requestJson(body),env)
+  assert.equal(first.status,429)
+  assert.equal(first.headers.get('Retry-After'),'120')
+  assert.equal(first.headers.get('X-Music-Status'),'rate_limited')
+  assert.equal((await first.json()).code,'rate_limited')
+  const retry=await music.request('/request',requestJson(body),env)
+  assert.equal(retry.status,429)
+  assert.equal(calls,1)
+  const other=await music.request('/request',requestJson({...body,url:'https://moro.cn.mt/api/tx'}),env)
+  assert.equal(other.status,200)
+  assert.equal(calls,2)
+  const forbidden=await music.request('/request',requestJson({...body,url:'https://moro.cn.mt/api/unknown'}),env)
+  assert.equal(forbidden.status,403)
+  assert.equal(calls,2)
+  time+=120000
+  assert.equal((await music.request('/request',requestJson(body),env)).status,200)
+  assert.equal(calls,3)
+})
