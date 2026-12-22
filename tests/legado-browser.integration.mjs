@@ -100,10 +100,9 @@ try {
       const audio=await book.chapterMediaResource({bookSourceUrl:'https://catalog.example.org',bookSourceType:1},{name:'Sample',url:'https://media.example.org/sample.wav',mediaKind:'audio'});
       ck(audio.url==='https://media.example.org/sample.wav','public audio resolver');
       // Substitute only our own locally generated WAV; verify the browser actually plays.
-      const el=new Audio('/__sample.wav');el.muted=true;document.body.append(el);
-      await el.play();await new Promise(resolve=>setTimeout(resolve,250));
-      ck(el.currentTime>0&&el.readyState>=2&&el.duration>0,'real browser WAV decode/play');
-      const audioTime=el.currentTime;el.pause();
+      const el=new Audio('/__sample.wav');el.id='fixture-audio';el.muted=true;document.body.append(el);
+      const button=document.createElement('button');button.id='fixture-play';button.textContent='Play fixture';document.body.append(button);
+      button.addEventListener('click',()=>{el.play().then(()=>button.dataset.play='ok',error=>button.dataset.play=String(error))},{once:true});
       const image=await book.chapterImageResources({bookSourceUrl:'https://catalog.example.org',bookSourceType:2},{name:'Sample image',url:'https://media.example.org/sample.png',mediaKind:'image'});
       ck(image.urls.length===1&&image.urls[0]==='https://media.example.org/sample.png','public image resolver');
       const canvas=document.createElement('canvas');canvas.width=2;canvas.height=3;canvas.getContext('2d').fillRect(0,0,2,3);
@@ -116,10 +115,25 @@ try {
       const img=new Image();const blob=URL.createObjectURL(verified);
       try{img.src=blob;document.body.append(img);await img.decode();ck(fetched&&img.naturalWidth===2&&img.naturalHeight===3,'actual PNG browser decode');}
       finally{URL.revokeObjectURL(blob)}
-      return {checks:['CSS, XPath and sandbox JS','search/detail/TOC/text','audio resolver plus WAV browser play','image resolver/byte guard plus PNG browser decode'],audioTime};
+      return {checks:['CSS, XPath and sandbox JS','search/detail/TOC/text','public audio resolver','image resolver/byte guard plus PNG browser decode']};
     })().then(value=>done({value}),error=>done({error:String(error.stack||error)}));
   `})
   assert.ok(!result.error,result.error)
+  const element=await wd(session+'/element','POST',{using:'css selector',value:'#fixture-play'})
+  await wd(session+'/element/'+element['element-6066-11e4-a52e-4f735466cecf']+'/click','POST',{})
+  const playback=await wd(session+'/execute/async','POST',{args:[],script:`
+    const done=arguments[arguments.length-1],el=document.getElementById('fixture-audio'),button=document.getElementById('fixture-play');
+    const end=Date.now()+5000;
+    (function check(){
+      if(button.dataset.play&&button.dataset.play!=='ok')return done({error:button.dataset.play});
+      if(el.currentTime>0&&el.readyState>=2&&el.duration>0){const t=el.currentTime;el.pause();return done({time:t,duration:el.duration})}
+      if(Date.now()>end)return done({error:'WAV did not decode/play after user click'});
+      setTimeout(check,50)
+    })();
+  `})
+  assert.ok(playback.time>0,JSON.stringify(playback))
+  result.value.checks.push('WAV browser playback after real WebDriver click')
+  result.value.playback=playback
   assert.deepEqual(received,['/search','/book','/toc','/chapter'])
   assert.deepEqual(fail,[])
   console.log(JSON.stringify(result.value))
