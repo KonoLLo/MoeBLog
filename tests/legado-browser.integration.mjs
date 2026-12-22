@@ -185,6 +185,7 @@ try {
   // Actual Vue app (desktop viewport) with no production config; all clicks are
   // WebDriver user gestures and use the real discovery/TOC/reader/player UI.
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:"if(location.origin==='http://127.0.0.1:4176'&&!localStorage.getItem('moehub_prefs'))localStorage.setItem('moehub_prefs',JSON.stringify({wallpaper:'solid',petals:false,decor:false,carousel:false,wave:false,glass:false,dark:false}))"})
+  await wd(session+'/window/rect','POST',{width:1440,height:900})
   const js=(script,args=[])=>wd(session+'/execute/sync','POST',{script,args})
   const wait=async(script,label,args=[])=>{
     for(let i=0;i<120;i++){if(await js(script,args))return;await delay(100)}
@@ -194,7 +195,14 @@ try {
     const el=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height&&(!arguments[1]||e.textContent.includes(arguments[1])))||null',[sel,match])
     assert.ok(el,'missing visible UI element '+sel+' '+match);return el['element-6066-11e4-a52e-4f735466cecf']
   }
-  const click=async(sel,match)=>wd(session+'/element/'+await selector(sel,match)+'/click','POST',{})
+  const click=async(sel,match='')=>{
+    const id=await selector(sel,match)
+    const element={'element-6066-11e4-a52e-4f735466cecf':id}
+    await js('arguments[0].scrollIntoView({block:"center",behavior:"instant"})',[element])
+    await wait('const e=arguments[0],r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!h&&(e===h||e.contains(h))','clickable '+sel+' '+match,[element])
+    console.log('UI click',sel,match)
+    await wd(session+'/element/'+id+'/click','POST',{})
+  }
   const openBook=async(title)=>{
     await wd(session+'/url','POST',{url:'http://127.0.0.1:4176/read/'})
     await wait('return !!document.querySelector(".discovery .sel-btn")','discovery loaded')
