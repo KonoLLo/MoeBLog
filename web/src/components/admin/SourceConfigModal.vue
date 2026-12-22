@@ -121,6 +121,7 @@ const loginPage=computed(()=>{
 })
 const canLogin = computed(() => !!(props.supportsLogin && props.hasAccountLogin && props.login))
 const canCaptchaLogin = computed(() => !!props.captchaLogin)
+const unverifiedBookLogin = computed(() => props.bookLoginMode === 'website' || props.bookLoginMode === 'native' || props.bookLoginMode === 'https-required')
 
 const refreshConfigured = ref(!!props.initial.refresh_token_configured)
 const reloginRequired = ref(!!props.initial.relogin_required)
@@ -198,7 +199,7 @@ async function save() {
   saving.value = true
   try {
     await saveConfig(payload)
-    toast('配置已保存', 'ok')
+    toast(unverifiedBookLogin.value ? '配置已保存，未验证登录' : '配置已保存', 'ok')
   } catch (e) {
     errMsg.value = e instanceof Error ? e.message : '保存失败'
     toast(errMsg.value, 'err')
@@ -357,15 +358,19 @@ function onCaptchaEnter() {
   >
     <p v-if="loginPage" class="src-cfg-login">
       <a class="btn btn-soft btn-sm" :href="loginPage" target="_blank" rel="noopener noreferrer">前往源站登录</a>
-      <span>登录后可在下方保存该源的 Cookie 或令牌，本站无法自动读取其他网站的登录信息。</span>
+      <span v-if="bookLoginMode === 'website'">原站网页中的登录仅在源站生效，本站不会自动获取或验证该会话。</span>
+      <span v-else>登录后可在下方保存该源的 Cookie 或令牌，本站无法自动读取其他网站的登录信息。</span>
     </p>
 
     <p v-if="bookLoginMode === 'native'" class="src-cfg-warn" role="status">
       此书源包含阅读 App 的原生登录规则，当前尚无对应网页登录适配。
-      保存配置不会自动执行该登录脚本，也不会判定会员已登录。请勿通过填写账号密码尝试执行未适配的登录。
+      保存配置不会自动执行该登录脚本。请勿通过填写账号密码尝试执行未适配的登录。
     </p>
     <p v-else-if="bookLoginMode === 'https-required'" class="src-cfg-warn" role="status">
       该书源需要合法 HTTPS 地址才能登录或续期，避免明文传输账号和令牌。
+    </p>
+    <p v-if="unverifiedBookLogin" class="src-cfg-warn" role="status">
+      本站未验证登录：保存配置仅保存字段，不代表登录成功或已获得授权。请勿将个人网站会话复制到共享书源。
     </p>
     <div class="src-cfg-list">
       <div v-for="f in visibilityFields" :key="f.key" class="field">

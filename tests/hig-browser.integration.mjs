@@ -38,6 +38,11 @@ const sources = [{id:1,name:'本地视觉书源',source_url:'https://fixture.inv
   ruleToc:{chapterList:'$.chapters[*]',chapterName:'$.name',chapterUrl:'$.url'},
   ruleContent:{content:'$.content'}
 })}]
+const adminBookLoginFixtures=[
+  ['website','原站网页样本','https://fixture.invalid/login'],
+  ['native','原生登录样本',null],
+  ['https-required','需 HTTPS 样本',null],
+].map(([mode,name,page],i)=>({id:i+10,name,source_url:'https://fixture.invalid',rule_size:64,enabled:1,is_special:0,headers_configured:0,cookie_configured:0,token_configured:mode==='website'?1:0,account_configured:0,password_configured:0,refresh_token_configured:0,relogin_required:0,has_account_login:0,login_mode:mode,login_page:page,rule_json:'{}'}))
 const config = {site_name:'视觉验收',site_slogan:'合成数据',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'1'}
 const video={siteId:1,siteName:'本地视频源',vodId:'fixture',name:'视觉验收视频',pic:null,remarks:'两集',year:'2026',category:'合成短片'}
 const comicTitle='视觉验收漫画'
@@ -81,6 +86,8 @@ const api = p => {
   if (p === '/api/video/detail') return {detail:{...video,content:'视觉验收使用的合成简介。',sources:[{name:'本地合成线路',episodes:[{name:'第一集',url:root+'/fixture.wav'},{name:'第二集',url:root+'/fixture.wav'}]}],proxy:''}}
   if (p === '/api/comic/sources') return {sources:[{id:1,source_key:'visualfixture',name:'本地漫画源',script:comicScript(),is_special:0}]}
   if (p === '/api/video/admin/rules') return {rules:[]}
+  if (p === '/api/read/admin/sources') return {sources:adminBookLoginFixtures.map(({rule_json,...row})=>row)}
+  if (/^\/api\/read\/admin\/sources\/1[012]$/.test(p)) return {source:adminBookLoginFixtures.find(row=>row.id===Number(p.split('/').at(-1)))}
   if (p === '/api/read/sources') return {sources}
   if (p === '/api/read/source-levels') return {sources:[{id:1,is_special:0}]}
   if (p === '/api/read/sign') return {key:'synthetic',ttl:3600}
@@ -371,6 +378,23 @@ try{
           await wait(expected?textIs(sel,expected):visible(sel),'render '+description)
           assert.equal(await js('return document.documentElement.dataset.theme'),theme)
           await layout('admin '+name)
+          if(name==='小说源'&&mode==='desktop'&&theme==='light'){
+            for(const [index,label] of ['原站网页登录','原生登录待适配','需 HTTPS 登录'].entries()){
+              const row='.adm-src tbody tr:nth-child('+(index+1)+')'
+              await wait(textIs(row,label),'login capability '+label)
+              assert.equal(await js(textIs(row,'本站未验证')),true)
+              await click(row+' .src-btn.accent','配置')
+              await wait(textIs('.src-modal','本站未验证登录'),'unverified modal '+label)
+              assert.equal(await js(textIs('.src-modal','不代表登录成功或已获得授权')),true)
+              assert.equal(await js(textIs('.src-modal','请勿将个人网站会话复制到共享书源')),true)
+              assert.equal(await js('return !!document.querySelector(".src-modal #src-cfg-account")&&!!document.querySelector(".src-modal #src-cfg-password")&&!!document.querySelector(".src-modal #src-cfg-token")'),true,'existing fields remain visible')
+              assert.equal(await js('return !!document.querySelector(".src-modal .src-cfg-login a[target=_blank]")'),index===0)
+              if(index===0)assert.equal(await js(textIs('.src-modal','已配置')),true,'stored token is not verified sign-in')
+              // Inspect only; never follow link or submit the form.
+              await click('.src-modal button[aria-label="关闭弹窗"]')
+              await wait('return !document.querySelector(".src-modal")','modal closed')
+            }
+          }
         })
       }
       // The final panel is settings; click every real tab in its visible scroller.
