@@ -43,6 +43,8 @@ import BrowseHero from '@/components/BrowseHero.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
+import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
+import { comicTagSuggestions } from '@/lib/comicTagSuggestions'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
 
@@ -214,6 +216,16 @@ const sourceOptions = computed(() =>
       ]
     : [],
 )
+
+// Suggestions only use the known enabled ordinary source and the current
+// input. They are never gathered from search/shelf history or fetched.
+const localTagSuggestions = computed(() => {
+  const key = srcKey.value
+  const id = sourceIds.get(key)
+  if (!key || booting.value || loadingHome.value || id == null ||
+      levels.value.get(id) !== false || sources.value.find(s=>s.key===key)?.tagSuggestions !== true) return undefined
+  return comicTagSuggestions(q.value)
+})
 
 function readProgress(): Record<string, ProgressItem> {
   try {
@@ -1715,7 +1727,7 @@ onMounted(async () => {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :loading="booting || loadingHome" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
+  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :search-component="ComicTagSearchBar" :suggestions="localTagSuggestions" :loading="booting || loadingHome" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="resumeSaved" @more="onMore">
     <template #cover="{item}">
       <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>

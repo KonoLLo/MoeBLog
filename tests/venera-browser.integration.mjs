@@ -52,7 +52,8 @@ const fixtureScript=`class Fixture extends ComicSource {
   ]
   category={title:'Local categories',parts:[{name:'author',type:'fixed',itemType:'search_with_namespace',categories:['Fixture']}]}
   categoryComics={load:(category,param,filters,page)=>this.get('/category?name='+encodeURIComponent(category)+'&param='+encodeURIComponent(param)+'&page='+page)}
-  search={loadNext:(keyword,options,next)=>this.get('/search?q='+encodeURIComponent(keyword)+'&cursor='+encodeURIComponent(next??''))}
+  search={enableTagsSuggestions:true,onTagSuggestionSelected(){throw Error('must not execute suggestion callback')},
+    loadNext:(keyword,options,next)=>this.get('/search?q='+encodeURIComponent(keyword)+'&cursor='+encodeURIComponent(next??''))}
   comic={
     loadInfo:id=>this.get('/detail?id='+encodeURIComponent(id)),
     loadEp:(id,ep)=>this.get('/episode?id='+encodeURIComponent(id)+'&ep='+encodeURIComponent(String(ep))),
@@ -443,6 +444,38 @@ try{
   await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
   await sess('/url',{url:root+'/comic/'})
   await wait(textIs('.discovery .sel-btn','Fixture Venera'),'Vue default source')
+  // An opted-in ordinary source receives only local, user-selectable text hints.
+  const searchCount=started.filter(x=>x.path==='/search').length
+  const field='.discovery .searchbar input'
+  await fill(field,'fan')
+  await wait(textIs('.searchbar__hints [role="option"]','fantasy'),'explicit source local text suggestion')
+  const fieldId=await pickElement(field)
+  await sess('/element/'+fieldId+'/value',{text:'\uE015'})
+  await wait('return !!document.querySelector(".searchbar__hints [aria-selected=true]")','keyboard selects hint')
+  await sess('/element/'+fieldId+'/value',{text:'\uE007'})
+  await wait('return document.querySelector(".searchbar input").value==="fantasy "','Enter inserts text only')
+  assert.ok(await js(exists('.discovery')))
+  assert.equal(started.filter(x=>x.path==='/search').length,searchCount)
+  await fill(field,'fan')
+  await wait(exists('.searchbar__hints'),'hints reopen with input')
+  await sess('/element/'+fieldId+'/value',{text:'\uE00C'})
+  await wait('return !document.querySelector(".searchbar__hints")','Escape dismisses')
+  assert.equal(await js('return document.querySelector(".searchbar input").value'),'fan')
+  await fill(field,'fan')
+  await wait(exists('.searchbar__hints'),'hints reopen')
+  await js('const e=document.querySelector(".searchbar input");e.setSelectionRange(1,1);e.dispatchEvent(new Event("select",{bubbles:true}))')
+  await wait('return !document.querySelector(".searchbar__hints")','mid-text caret hides end-token hints')
+  await js('const e=document.querySelector(".searchbar input");e.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));e.value="运";e.setSelectionRange(1,1);e.dispatchEvent(new InputEvent("input",{bubbles:true,isComposing:true,data:"运"}))')
+  await pause(100)
+  assert.equal(await js(exists('.searchbar__hints')),false,'suggestions hidden during IME')
+  await js('document.querySelector(".searchbar input").dispatchEvent(new CompositionEvent("compositionend",{bubbles:true,data:"运"}))')
+  await wait(textIs('.searchbar__hints [role="option"]','sports'),'Chinese IME result has local hint')
+  await click('.searchbar__hints [role="option"]','sports')
+  await wait('return document.querySelector(".searchbar input").value==="sports "','click inserts text only')
+  assert.equal(await js('return document.activeElement===document.querySelector(".searchbar input")'),true)
+  assert.equal(started.filter(x=>x.path==='/search').length,searchCount)
+  await fill(field,'')
+  console.log('PASS local opted-in neutral hints, keyboard/pointer selection, composition, caret, focus, no automatic search or script callback')
   // The actual browser's category catalog retains targets without automatic requests.
   await wait(textIs('.discovery button','分类'),'category entry')
   await click('.discovery button','分类')
@@ -478,6 +511,12 @@ try{
   await pause(1700)
   assert.equal(await js(textIs('main .mcard','Stale slow full result')),false)
   assert.equal(await js(exists('.explore-more')),false)
+  await fill(field,'fan')
+  assert.equal(await js(exists('.searchbar__hints')),false,'aggregate has no suggestions')
+  await selectSource('Fixture Direct')
+  await fill(field,'fan')
+  assert.equal(await js(exists('.searchbar__hints')),false,'non opted-in source has no suggestions')
+  await fill(field,'')
   await selectSource('Fixture Venera')
   await wait(textIs('.discovery button','分类'),'reenter ordinary source')
   await click('.discovery button','分类')
@@ -490,6 +529,10 @@ try{
   specialFixture=false
   await click('.browse-bar button','返回首页')
   await wait(exists('.discovery .sel-btn'),'exploration returns home')
+  await fill(field,'fan')
+  assert.equal(await js(exists('.searchbar__hints')),false,'known special source has no suggestions')
+  await fill(field,'')
+  console.log('PASS aggregate, non opted-in and known special source do not show tag hints')
   console.log('PASS explicit Venera viewMore modern/legacy, page 2, original section, special recheck and source switch cancellation')
   await search('fixture')
   await wait(textIs('main .mcard','Fixture grouped comic'),'first search result')

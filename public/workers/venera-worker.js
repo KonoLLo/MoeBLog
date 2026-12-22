@@ -976,6 +976,15 @@ async function runModifyImage(bytes, code) {
 }
 
 /** 这个源的图要不要走 Worker 管线：只有提供了 onImageLoad / onThumbnailLoad 的才要（加密、重组、强制请求头） */
+// Only an explicit own boolean data field enables local text hints.
+function sourceTagSuggestions(src) {
+  try {
+    const search = Object.getOwnPropertyDescriptor(src, 'search')?.value
+    return !!search && typeof search === 'object' &&
+      Object.getOwnPropertyDescriptor(search, 'enableTagsSuggestions')?.value === true
+  } catch { return false }
+}
+
 function sourceImageModes(src) {
   return {
     image: typeof src.comic?.onImageLoad === 'function',
@@ -1616,7 +1625,7 @@ async function handleMessage(msg, callSignal) {
             checkGeneration()
             if (inst.key !== key) throw new Error('漫画源初始化时修改了标识')
             validateSourceVersion(inst)
-            const result = { configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings }
+            const result = { configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings, ...(sourceTagSuggestions(inst) ? { tagSuggestions: true } : {}) }
             sources.set(key, inst)
             loaded.push(result)
             // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。

@@ -24,6 +24,7 @@ export interface LoadedSource {
   key: string
   name: string
   version: string
+  tagSuggestions?: true
   settings?: Array<{
     key: string
     title: string
