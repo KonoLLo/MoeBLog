@@ -82,7 +82,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 | 名称 | 说明 |
 | --- | --- |
-| `ADMIN_PASSWORD` | 后台初始密码，默认 `admin`；后台修改后以加盐哈希存 D1 |
+| `ADMIN_PASSWORD` | 后台初始密码，须设置 Worker secret；后台修改后以加盐哈希存 D1 |
 | `SESSION_SECRET` / `STREAM_SECRET` | 会话与播放/转发代理的签名密钥；未设或为 `change-me` 时自动生成并存入 D1 |
 | `OPENLIST_URL` / `OPENLIST_TOKEN` | OpenList 网盘对接兜底（后台「网盘对接」填写优先） |
 | `GEMINI_API_KEY` / `GEMINI_BASE` | AI 密钥与接口基址兜底（后台「AI 接入」填写优先） |
@@ -101,7 +101,7 @@ Live2D 运行时在 `public/live2d/`，内置 Whale（小鲸鱼）模型。因 W
 
 ## 注意事项
 
-- 默认后台密码为 `admin`，登录后立即修改；`SESSION_SECRET`、`STREAM_SECRET` 建议设置随机值（未设置会自动生成）。
+- `ADMIN_PASSWORD` 必须设置为强随机密码，新部署未设置时禁止登录；`SESSION_SECRET`、`STREAM_SECRET` 建议设置随机值（未设置会自动生成）。
 - 视频、音乐、漫画、小说为第三方采集内容，本站不存储，请自行确保合规；音乐插件、书源凭据存服务端，仅向对应音源/书源域名由代理注入且不明文下发，只导入可信插件与书源。
 - R2 可能产生超额费用，按需启用；中国大陆访问 Cloudflare 无就近节点，可前置 CDN 加速。
 

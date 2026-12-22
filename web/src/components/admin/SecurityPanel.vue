@@ -33,7 +33,7 @@ async function save() {
     <div class="adm-head">
       <div>
         <h2>修改密码</h2>
-        <p>改完之后存的是加盐哈希，默认密码和 .dev.vars 里的 ADMIN_PASSWORD 都不再生效</p>
+        <p>改完之后存的是加盐哈希，环境变量里的 ADMIN_PASSWORD 都不再生效</p>
       </div>
     </div>
 
