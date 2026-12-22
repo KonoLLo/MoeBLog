@@ -29,7 +29,7 @@ test('新版方法使用各自的配置，旧版方法保留源实例', async ()
   let response
   const handle = vm.runInNewContext(
     text.slice(text.indexOf('const cursorPages'), text.indexOf('self.onmessage = async')) + ';handleMessage',
-    { sources: new Map([['a', modern], ['b', old]]), self: { postMessage(value) { response = value } } },
+    { sources: new Map([['a', modern], ['b', old]]), respond(value) { response = value } },
   )
   async function call(method, sourceKey = 'a') {
     response = null
