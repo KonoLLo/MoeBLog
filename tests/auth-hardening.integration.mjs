@@ -61,7 +61,8 @@ test('实际 Worker 登录、无效输入、4KiB 限制、改密后会话及旧�
 })
 
 test('真实 Worker：后台书源登录方式识别与不支持的登录在网络请求前拒绝',async t=>{
-  const mf=run({ADMIN_PASSWORD:'fixture-explicit-password'})
+  let outbound=0
+  const mf=run({ADMIN_PASSWORD:'fixture-explicit-password'},async()=>{outbound++;assert.fail('unsupported login must not make outbound requests')})
   t.after(()=>mf.dispose())
   const {req,post}=routes(mf)
   const signed=await post('/api/auth/login',{password:'fixture-explicit-password'})
@@ -94,7 +95,7 @@ test('真实 Worker：后台书源登录方式识别与不支持的登录在网�
     assert.equal('_login_ui' in row,false)
     assert.equal('rule_json' in row,false)
   }
-  for(const name of ['原生','不安全地址','误判校验']){
+  for(const name of ['原生','不安全地址','误判校验','网页']){
     const row=rows[name]
     assert.equal((await post('/api/read/admin/sources/'+row.id+'/login/captcha',{},cookie)).status,400)
     assert.equal((await post('/api/read/admin/sources/'+row.id+'/login',{account:'a@b.example',password:'fixture',captcha_id:'c',captcha_answer:'d'},cookie)).status,400)
@@ -102,6 +103,20 @@ test('真实 Worker：后台书源登录方式识别与不支持的登录在网�
     assert.equal(detail.status,200)
     assert.equal((await detail.json()).source.login_mode,row.login_mode)
   }
+  const webId=rows['网页'].id
+  const save=await req('/api/read/admin/sources/'+webId+'/config',{method:'PUT',headers:{'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify({headers:'{"Accept":"application/json"}',token:'synthetic-not-an-authorized-token'})})
+  assert.equal(save.status,200)
+  const {config}=await save.json()
+  assert.equal(config.token_configured,1)
+  assert.equal(config.refresh_token_configured,0)
+  assert.equal(config.token_expires_at,null)
+  const updated=(await (await req('/api/read/admin/sources/'+webId,{headers:{Cookie:cookie}})).json()).source
+  assert.equal(updated.login_mode,'website')
+  assert.equal(updated.has_account_login,0)
+  assert.equal(updated.token_configured,1)
+  assert.equal(updated.refresh_token_configured,0)
+  assert.equal(updated.token_expires_at,null)
+  assert.equal(outbound,0)
 })
 
 test('真实 Worker：复用现有后台验证码登录及摘要，凭据不会下发到公共书源列表',async t=>{

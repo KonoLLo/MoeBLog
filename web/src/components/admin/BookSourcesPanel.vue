@@ -293,7 +293,7 @@ onMounted(() => {
                   />
                 </th>
                 <th>名称</th>
-                <th>登录状态</th>
+                <th>登录方式 / 状态</th>
                 <th>大小</th>
                 <th>启用</th>
                 <th>操作</th>
@@ -319,11 +319,12 @@ onMounted(() => {
                 <td>
                   <div v-if="s.has_account_login || s.relogin_required || (s.login_mode && s.login_mode !== 'none')" class="src-chips">
                     <span v-if="s.has_account_login" class="src-pill info">账号登录</span>
-                    <span v-else-if="s.login_mode === 'website'" class="src-pill info">源站登录</span>
+                    <span v-else-if="s.login_mode === 'website'" class="src-pill info">原站网页登录</span>
                     <span v-else-if="s.login_mode === 'native'" class="src-pill">原生登录待适配</span>
                     <span v-else-if="s.login_mode === 'https-required'" class="src-pill bad">需 HTTPS 登录</span>
+                    <span v-if="s.login_mode === 'website' || s.login_mode === 'native' || s.login_mode === 'https-required'" class="src-pill">本站未验证</span>
                     <span v-if="s.relogin_required" class="src-pill bad">需要重新登录</span>
-                    <span v-else-if="s.refresh_token_configured" class="src-pill ok">自动续期</span>
+                    <span v-else-if="s.refresh_token_configured" class="src-pill ok">自动续期已配置</span>
                   </div>
                   <span v-else class="src-pill">无需登录</span>
                 </td>
