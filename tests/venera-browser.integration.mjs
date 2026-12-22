@@ -461,8 +461,12 @@ try{
   await sess('/element/'+fieldId+'/value',{text:'\uE00C'})
   await wait('return !document.querySelector(".searchbar__hints")','Escape dismisses')
   assert.equal(await js('return document.querySelector(".searchbar input").value'),'fan')
-  await fill(field,'fan')
-  await wait(exists('.searchbar__hints'),'hints reopen')
+  assert.equal(await js('return document.activeElement===document.querySelector(".searchbar input")'),true)
+  // Escape dismisses the current input's candidates; type a genuinely different
+  // token (not WebDriver clear+retype the same value) to reopen suggestions.
+  await sess('/element/'+fieldId+'/value',{text:'t'})
+  await wait('return document.querySelector(".searchbar input").value==="fant"','changed token after Escape')
+  await wait(exists('.searchbar__hints'),'hints reopen after query changes')
   await js('const e=document.querySelector(".searchbar input");e.setSelectionRange(1,1);e.dispatchEvent(new Event("select",{bubbles:true}))')
   await wait('return !document.querySelector(".searchbar__hints")','mid-text caret hides end-token hints')
   await js('const e=document.querySelector(".searchbar input");e.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));e.value="运";e.setSelectionRange(1,1);e.dispatchEvent(new InputEvent("input",{bubbles:true,isComposing:true,data:"运"}))')
