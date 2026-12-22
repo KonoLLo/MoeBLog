@@ -20,7 +20,7 @@ const PREFIX = 'legado-book:'
 // Avoid building an unbounded in-memory playlist for very long books. URLs are
 // never stored in the music library; resolve only the actively selected track.
 export const LEGADO_QUEUE_LIMIT = 200
-let active = new Map<string, (signal?: AbortSignal) => Promise<{ kind: 'audio'; url: string }>>()
+let active = new Map<string, (signal?: AbortSignal) => Promise<{ kind: 'audio'; url: string; rawLrc?:string }>>()
 
 export function isLegadoAudioEntry(entry: Entry | undefined): boolean {
   return !!entry && /^legado-book:[1-9]\d*$/.test(entry.source)
@@ -53,7 +53,7 @@ function token(source: string, id: string) {
 export async function prepareLegadoAudioQueue(
   input: LegadoAudioBook,
   selectedIndex: number,
-  resolve: (chapter: LegadoAudioChapter, signal?: AbortSignal) => Promise<{ kind: 'audio'; url: string }>,
+  resolve: (chapter: LegadoAudioChapter, signal?: AbortSignal) => Promise<{ kind: 'audio'; url: string; rawLrc?:string }>,
   signal?: AbortSignal,
 ) {
   if (!Number.isSafeInteger(input.sourceId) || input.sourceId <= 0 || !input.albumUrl || !input.title ||
@@ -63,7 +63,7 @@ export async function prepareLegadoAudioQueue(
   const {source, albumId} = await legadoAlbumIdentity(input.sourceId, input.albumUrl)
   const low = Math.floor(selectedIndex / LEGADO_QUEUE_LIMIT) * LEGADO_QUEUE_LIMIT
   const high = Math.min(input.chapters.length, low + LEGADO_QUEUE_LIMIT)
-  const next = new Map<string, (signal?: AbortSignal) => Promise<{ kind: 'audio'; url: string }>>()
+  const next = new Map<string, (signal?: AbortSignal) => Promise<{ kind: 'audio'; url: string; rawLrc?:string }>>()
   const rows: Song[] = []
   let index = -1
   for (let i = low; i < high; ++i) {
@@ -101,5 +101,5 @@ export async function resolveLegadoAudioEntry(entry: Entry, signal?: AbortSignal
       /\/drm\/|\.m4s(?:[?#]|$)/i.test(result.url)) throw Error('该音频格式不支持直接播放')
   const url = mediaUrl(result.url)
   if (!url) throw Error('音频地址不受支持')
-  return { url }
+  return typeof result.rawLrc==='string'&&result.rawLrc.length<=16*1024?{url,rawLrc:result.rawLrc}:{url}
 }

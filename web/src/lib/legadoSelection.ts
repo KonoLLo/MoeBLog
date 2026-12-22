@@ -374,3 +374,20 @@ export function textSupplement(rule:unknown,input:string):string {
     return lines.join('\n')
   }catch{return ''}
 }
+
+/** Already-fetched, local plain timed lyrics only; never resolves an address. */
+export function localTimedLyrics(rule:unknown,input:string):string {
+  const raw=textSupplement(rule,input)
+  if(!raw)return ''
+  let count=0
+  for(const line of raw.split('\n')){
+    const marks=line.match(/^(?:\[\d{2}:[0-5]\d\.\d{2,3}\]){1,4}/)?.[0]
+    if(!marks)return ''
+    const body=line.slice(marks.length).trim()
+    if(!body||/[\[\]<>]/.test(body)||/^\s*\//.test(body)||
+       /(?:^|\s)(?:\.{1,2}\/|www\.)|\.(?:lrc|txt|html?|json|xml|mp3|wav|m4a)(?:[?#]|\s|$)/i.test(body))return ''
+    count+=(marks.match(/\[/g)||[]).length
+    if(count>128)return ''
+  }
+  return raw
+}

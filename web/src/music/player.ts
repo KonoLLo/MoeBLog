@@ -169,6 +169,11 @@ export function stop() {
   sleepMinutes.value = 0
   ++sequence
   active.value = resolving.value = false
+  if (isLegadoAudioSong(current.value)) {
+    lrc.value = []
+    lrcIdx.value = -1
+    lrcLoadedIdx = -1
+  }
   ignorePause = true
   audio.value.pause()
   audio.value.removeAttribute('src')
@@ -250,6 +255,11 @@ async function resolveTrack(song: Song, from: number, position?: number) {
       }
       if (start > 0 && a.readyState < 1) a.addEventListener('loadedmetadata', begin, { once: true })
       else begin()
+      if (legado && typeof result?.rawLrc === 'string') {
+        lrcLoadedIdx = cur.value
+        lrc.value = parseLrc(result.rawLrc)
+        markLrc(a.currentTime)
+      }
       if (!legado) void call(source, 'getLyric', item)
         .then((r) => {
           if (seq !== sequence || typeof r?.rawLrc !== 'string') return
