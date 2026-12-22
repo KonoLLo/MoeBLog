@@ -215,7 +215,7 @@ try {
       const mime=isImage?'image/png':format?format.mime:'audio/wav'
       const headers=[{name:'Content-Type',value:mime},{name:'Access-Control-Allow-Origin',value:'*'},{name:'Cache-Control',value:'no-store'}]
       let body=bytes,responseCode=200
-      if(format){
+      if(format||isAudio){
         headers.push({name:'Accept-Ranges',value:'bytes'})
         const range=Object.entries(request.headers).find(([name])=>/^range$/i.test(name))?.[1]
         if(range){
