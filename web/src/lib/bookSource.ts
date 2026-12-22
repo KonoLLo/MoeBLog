@@ -23,6 +23,7 @@ export interface BookFetchOptions {
   fresh?: boolean
   /** Internal reader context; not a network destination. */
   bookUrl?: string
+  chapter?: Pick<Chapter, 'name' | 'index'>
 }
 
 export interface BookSource {
@@ -902,6 +903,7 @@ async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: st
     net: (req, signal) => bridgeNet(ctx, req, signal),
     signal: ctx.signal,
     sourceKey: ctx.src.bookSourceUrl,
+    sourceName:ctx.src.bookSourceName??ctx.src.name??'',
     sourceHeader: String(ctx.src.header ?? ''),
     book:ctx.book,chapter:ctx.chapter,
     ...(jsonValue!==undefined?{jsonValue}:{}),
@@ -917,6 +919,7 @@ async function runJsElements(ctx: RuleCtx, code: string, elements: any[], baseUr
     net: (req, signal) => bridgeNet(ctx, req, signal),
     signal: ctx.signal,
     sourceKey: ctx.src.bookSourceUrl,
+    sourceName:ctx.src.bookSourceName??ctx.src.name??'',
     sourceHeader: String(ctx.src.header ?? ''),
     elements: serializeElements(elements),
     book:ctx.book,chapter:ctx.chapter,
@@ -1426,7 +1429,7 @@ const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:
 
 // 同一行的字段可以通过 @put/@get 传值，并行解析的其他行不能覆盖它。
 function rowContext(ctx: RuleCtx): RuleCtx {
-  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,loginInfo:{...ctx.rt.state.loginInfo},sourceValues:{...ctx.rt.state.sourceValues}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
+  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,loginInfo:{...ctx.rt.state.loginInfo},sourceValues:{...ctx.rt.state.sourceValues}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values},metadata:{...ctx.book?.metadata}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
 }
 
 async function pickBooks(
@@ -1439,7 +1442,9 @@ async function pickBooks(
     list.map(async (item) => {
       const row = rowContext(ctx)
       const name = await pick(row, item, rules.name, baseUrl)
+      row.book.metadata={name}
       const author = await pick(row, item, rules.author, baseUrl)
+      row.book.metadata.author=author
       const url = abs((await pick(row, item, rules.bookUrl, baseUrl)).trim(), baseUrl)
       const cover = shencouCover(url, item)
       return {
@@ -1779,11 +1784,17 @@ async function bookInfoRaw(
   }
   const baseUrl = bookUrl
   if (ri.init?.trim()) root = await detailRoot(ctx, root, ri.init.trim(), baseUrl)
-  const fields = [ri.name,ri.author,ri.kind,ri.intro,ri.coverUrl,ri.lastChapter,ri.updateTime,ri.wordCount,ri.tocUrl]
-  const values:string[]=[]
   ctx.typedRow=isPlainObjectRoot(root)
-  for(const rule of fields)values.push(await pick(ctx,root,rule,baseUrl))
-  const [name,author,kind,intro,cover,lastChapter,updateTime,wordCount,tocUrl]=values
+  const name=await pick(ctx,root,ri.name,baseUrl)
+  ctx.book.metadata={name}
+  const author=await pick(ctx,root,ri.author,baseUrl)
+  ctx.book.metadata.author=author
+  const kind=await pick(ctx,root,ri.kind,baseUrl)
+  const intro=await pick(ctx,root,ri.intro,baseUrl)
+  ctx.book.metadata.abstract=intro
+  const values:string[]=[]
+  for(const rule of [ri.coverUrl,ri.lastChapter,ri.updateTime,ri.wordCount,ri.tocUrl])values.push(await pick(ctx,root,rule,baseUrl))
+  const [cover,lastChapter,updateTime,wordCount,tocUrl]=values
   return {
     name,
     author,
@@ -1806,13 +1817,18 @@ export async function bookInfo(
   const id = src.sourceId ?? src.bookSourceUrl
   const cacheKey = `book:info:${id}:${hashText(bookUrl)}`
   if (opts?.fresh) cacheDelete(cacheKey)
-  return cached(
+  const info=await cached(
     cacheKey,
     TTL.detail,
     (signal) => bookInfoRaw(src, bookUrl, signal, !!opts?.fresh),
     opts?.signal,
     (info) => !!(info.name || info.intro || info.cover || info.tocUrl || info.author),
   )
+  // A cache hit must hydrate the context just as a fresh detail does.
+  const ctx=ctxOf(src,{...opts,bookUrl})
+  ctx.book.metadata={name:info.name,author:info.author,abstract:info.intro}
+  if(info.mediaKind&&runtimeMediaKind(ctx.book.type)!==info.mediaKind)ctx.book.type=runtimeType(info.mediaKind)
+  return info
 }
 
 /** 有些站把完整目录单独放一页，书籍页只留一个入口。阅友写的是「查看目录」，最初没进名单 ⇒ 只显示试读 3 章 */
@@ -1924,13 +1940,14 @@ export async function toc(
   const id = src.sourceId ?? src.bookSourceUrl
   const cacheKey = `book:toc:v2:${id}:${hashText(`${bookUrl}|${tocUrl || ''}`)}`
   if (opts?.fresh) cacheDelete(cacheKey)
-  return cached(
+  const chapters=await cached(
     cacheKey,
     TTL.detail,
     (signal) => tocRaw(src, bookUrl, tocUrl, signal, !!opts?.fresh),
     opts?.signal,
     (list) => list.length > 0,
   )
+  return chapters.map((chapter,index)=>({...chapter,index}))
 }
 
 /** 目录翻页上限：规则写错时别把源站抓爆 */
@@ -2143,10 +2160,11 @@ async function contentRaw(
   fresh = false,
   meta?: { polluted?: boolean },
   bookUrl?:string,
+  chapter?:Pick<Chapter,'name'|'index'>,
 ): Promise<string> {
   throwIfAborted(signal)
   const ctx = ctxOf(src, { signal, fresh,bookUrl })
-  ctx.chapter={values:{}}
+  ctx.chapter={values:{},title:chapter?.name,index:chapter?.index}
   const rc = src.ruleContent || {}
   // 用户手动重试时走完整路径，兼容需要先访问章节页的源。
   if (!fresh && usesChapterAddressOnly(src)) {
@@ -2237,7 +2255,7 @@ export async function content(
     TTL.content,
     async (signal) => {
       const meta = { polluted: false }
-      const html = await contentRaw(src, chapterUrl, signal, !!opts?.fresh, meta,opts?.bookUrl)
+      const html = await contentRaw(src, chapterUrl, signal, !!opts?.fresh, meta,opts?.bookUrl,opts?.chapter)
       return { html, polluted: !!meta.polluted }
     },
     opts?.signal,
@@ -2259,7 +2277,7 @@ export async function chapterContent(src: BookSource, chapter: Chapter, opts?: B
       cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.alternate)))
     if (hit) return hit
   }
-  return loadChapter(chapter, url => content(src, url, {...opts,bookUrl:chapter.bookUrl}), opts?.signal)
+  return loadChapter(chapter, url => content(src, url, {...opts,bookUrl:chapter.bookUrl,chapter}), opts?.signal)
 }
 
 /** Resolve only the selected, explicitly audio chapter. No audio bytes,
@@ -2269,7 +2287,7 @@ export async function chapterMediaResource(src: BookSource, chapter: Chapter, op
   if ((chapter.mediaKind ?? sourceMediaKind(src))!=='audio')throw Error('该章节不是已识别的音频类型')
   if(chapter.isVip||chapter.isPay||chapter.isVolume)throw Error('会员、付费或分卷章节暂不支持直接播放')
   const ctx=ctxOf(src,{...opts,bookUrl:chapter.bookUrl})
-  ctx.chapter={values:{}}
+  ctx.chapter={values:{},title:chapter.name,index:chapter.index}
   const rule=src.ruleContent?.content
   let value=chapter.url
   if(rule){

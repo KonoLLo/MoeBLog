@@ -25,8 +25,24 @@ export interface SandboxNetResponse {
   body: string
 }
 
-export interface SandboxBookState { type: number; values: Record<string,string> }
-export interface SandboxChapterState { values: Record<string,string> }
+export interface SandboxBookMetadata { name?: string; author?: string; abstract?: string }
+export interface SandboxBookState { type: number; values: Record<string,string>; metadata?: SandboxBookMetadata }
+export interface SandboxChapterState { values: Record<string,string>; title?: string; index?: number }
+function boundedMetadata(raw: unknown): SandboxBookMetadata {
+  const out: SandboxBookMetadata = {}
+  if(!raw || typeof raw !== 'object')return out
+  const record=raw as Record<string,unknown>
+  for(const key of ['name','author','abstract'] as const){
+    const value=record[key]
+    if(typeof value==='string')out[key]=value.slice(0,key==='abstract'?4096:512)
+  }
+  return out
+}
+function boundedChapter(raw: SandboxChapterState | undefined): SandboxChapterState | undefined {
+  if(!raw)return
+  return {values:boundedValues(raw.values),title:typeof raw.title==='string'?raw.title.slice(0,512):'',
+    index:typeof raw.index==='number'&&Number.isSafeInteger(raw.index)&&raw.index>=0?raw.index:undefined}
+}
 function boundedValues(raw: unknown): Record<string,string> {
   const out: Record<string,string> = Object.create(null)
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return out
@@ -41,7 +57,7 @@ function boundedBook(raw: unknown): SandboxBookState | undefined {
   if(!raw||typeof raw!=='object')return
   const o=raw as Partial<SandboxBookState>
   if(typeof o.type!=='number'||!Number.isSafeInteger(o.type)||o.type < -1||o.type>255)return
-  return {type:o.type,values:boundedValues(o.values)}
+  return {type:o.type,values:boundedValues(o.values),metadata:boundedMetadata(o.metadata)}
 }
 export interface SandboxState {
   variable: string
@@ -58,6 +74,7 @@ export interface EvalOptions {
   signal?: AbortSignal
   /** 书源地址与原始 header，供 source.getKey() / source.header 使用 */
   sourceKey?: string
+  sourceName?: string
   sourceHeader?: string
   /** 目录 JS 规则拿到的轻量元素树，存在时沙箱里的 result 是元素数组 */
   elements?: unknown
@@ -326,7 +343,7 @@ export async function evalBookSourceJs(
   const initial = { variable: state.variable, loginHeader: state.loginHeader,
     loginInfo: { ...state.loginInfo }, sourceValues: boundedValues(state.sourceValues) }
   const book = boundedBook(options?.book)
-  const chapter = options?.chapter ? {values:boundedValues(options.chapter.values)} : undefined
+  const chapter = boundedChapter(options?.chapter)
   let fetched = 0
   let postKey = ''
   for (let round = 0; round < MAX_NET_ROUNDS; round++) {
@@ -342,6 +359,7 @@ export async function evalBookSourceJs(
         ...(options?.jsonValue !== undefined ? {jsonValue:options.jsonValue} : {}),
         net: netCache,
         sourceKey: String(options?.sourceKey ?? ''),
+        sourceName: String(options?.sourceName ?? '').slice(0,512),
         sourceHeader: String(options?.sourceHeader ?? ''),
         ...(options?.elements !== undefined ? { elements: options.elements } : {}),
       },

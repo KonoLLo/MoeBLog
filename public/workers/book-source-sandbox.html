@@ -864,7 +864,11 @@
     function makeBook(raw) {
       var fields=scopedValues(raw&&raw.values)
       var type=raw&&typeof raw.type==='number'?raw.type:-1
+      var metadata=raw&&raw.metadata||{}
       return {
+        name:typeof metadata.name==='string'?metadata.name:'',
+        author:typeof metadata.author==='string'?metadata.author:'',
+        abstract:typeof metadata.abstract==='string'?metadata.abstract:'',
         get type(){return type},set type(v){var n=Number(v);if(Number.isInteger(n)&&n>=-1&&n<=255)type=n},
         setVariable:function(v){return fields.put('variable',v)},
         getVariableMap:function(){return new HashMap(fields.snapshot())},
@@ -877,6 +881,8 @@
     function makeChapter(raw) {
       var fields=scopedValues(raw&&raw.values)
       return {
+        title:raw&&typeof raw.title==='string'?raw.title:'',
+        index:raw&&Number.isSafeInteger(raw.index)&&raw.index>=0?raw.index:-1,
         putVariable:fields.put,getVariable:function(k){return fields.get(k===undefined?'variable':k)},
         setVariable:function(v){return fields.put('variable',v)},put:fields.put,get:fields.get,
         snapshot:function(){return {values:fields.snapshot()}}
@@ -912,6 +918,7 @@
         getHeader: function () { return sourceHeader },
         getSource: function () { return sourceKey },
         bookSourceUrl: sourceKey,
+        bookSourceName: typeof msg.sourceName==='string'?msg.sourceName:'',
         header: sourceHeader,
         toString: function () { return '' },
       }

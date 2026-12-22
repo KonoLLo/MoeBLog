@@ -575,19 +575,19 @@ test('内部参数地址从搜索到详情、目录、选中音频全链路（�
   const pack=(payload,type)=>"'data:;base64,'+java.base64Encode(JSON.stringify("+payload+"))+',{\"type\":\""+type+"\"}'"
   const js=code=>'<js>'+code+'</js>'
   const get=(expr,path,post='')=>js('var p=JSON.parse(java.hexDecodeToString(result));'+post+'JSON.parse(java.ajax("https://catalog.example.org/'+path+'"+'+expr+'));')
-  const source={sourceId:42,bookSourceUrl:'fixture-source-id',bookSourceType:0,
+  const source={sourceId:42,bookSourceUrl:'fixture-source-id',bookSourceName:'合成媒体源',bookSourceType:0,
     searchUrl:js(pack('{key:key,page:page}','search')),
     ruleSearch:{bookList:get('encodeURIComponent(p.key)','search?q=')+'$.data',name:'$.title',author:'$.author',bookUrl:js(pack('{id:result.book_id}','detail'))},
-    ruleBookInfo:{init:get('p.id','detail/','book.type=32; book.putVariable("id",p.id); source.put("count",String(Number(source.get("count")||"0")+1));')+'$.data',name:'$.title',tocUrl:js(pack('{id:result.book_id}','toc'))},
+    ruleBookInfo:{init:get('p.id','detail/','book.type=32; book.putVariable("id",p.id); source.put("count",String(Number(source.get("count")||"0")+1));')+'$.data',name:'$.title',tocUrl:js('if(source.bookSourceName!=="合成媒体源"||book.name!=="合成听书")throw Error("metadata");'+pack('{id:result.book_id}','toc'))},
     ruleToc:{chapterList:get('p.id','toc/','if(book.getVariable("id")!==p.id||source.get("count")!=="1")throw Error("state"); book.type=32;')+'$.data',
       chapterName:'$.title',chapterUrl:js(pack('{id:result.id}','chapter')),isVip:'$.vip'},
-    ruleContent:{content:get('p.id','chapter/')+'$.content'}}
+    ruleContent:{content:get('p.id','chapter/','if(book.name!=="合成听书"||chapter.title!=="第一集"||chapter.index!==0)throw Error("metadata");')+'$.content'}}
   const found=await book.search(source,'公开',1)
   assert.equal(found.length,1);assert.equal(found[0].name,'合成听书');assert.ok(addresses.isLegadoDataAddress(found[0].url))
   const info=await book.bookInfo(source,found[0].url)
   assert.equal(info.mediaKind,'audio');assert.equal(info.name,'合成听书')
   const chapters=await book.toc(source,found[0].url,info.tocUrl)
-  assert.equal(chapters.length,2);assert.equal(chapters[0].mediaKind,'audio');assert.equal(chapters[1].isVip,true)
+  assert.equal(chapters.length,2);assert.equal(chapters[0].mediaKind,'audio');assert.equal(chapters[1].isVip,true);assert.equal(chapters[0].index,0);assert.equal(chapters[1].index,1)
   assert.deepEqual(requests,['/search','/detail/book','/toc/book'])
   await assert.rejects(book.chapterMediaResource(source,chapters[1]),/会员/)
   await assert.rejects(book.chapterContent(source,chapters[0]),/不是文字/)
@@ -604,4 +604,16 @@ test('宿主重放状态仅在成功收敛后提交，且拒绝第二个不同 P
   const options={state,net,book:{type:8,values:{}}}
   await assert.rejects(host.evalBookSourceJs('source.put("count","1"); book.type=32; var a=java.post("https://example.org/a","x"); if(a)java.post("https://example.org/a","y"); "done"','','https://example.org',options),/多个不同的 POST/)
   assert.equal(calls,1);assert.equal(state.sourceValues.count,undefined);assert.equal(options.book.type,8)
+})
+
+test('宿主公开元数据限制长度，章节索引不跨评估传播，也不接受沙箱回写',async()=>{
+  const {host}=realHost(createHarness())
+  const state={variable:'',loginHeader:'',loginInfo:{},sourceValues:{}}
+  const book={type:8,values:{},metadata:{name:'测试作品',author:'作者',abstract:'x'.repeat(5000)}}
+  const chapter={values:{},title:'第一章',index:0}
+  const options={state,book,chapter,sourceName:'合成源'}
+  const output=await host.evalBookSourceJs('var out=[source.bookSourceName,book.name,book.author,book.abstract.length,chapter.title,chapter.index];book.name="改写";chapter.index=99;JSON.stringify(out)','','https://example.org',options)
+  assert.deepEqual(JSON.parse(output),['合成源','测试作品','作者',4096,'第一章',0])
+  assert.equal(book.metadata.name,'测试作品');assert.equal(chapter.index,0)
+  assert.equal(await host.evalBookSourceJs('String(chapter.index)','','https://example.org',{state,book}),'-1')
 })
