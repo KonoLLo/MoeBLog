@@ -1476,6 +1476,7 @@ async function handleMessage(msg, callSignal) {
       const loaded = []
       const failed = []
       for (const s of msg.sources) {
+        if (callSignal?.aborted) return
         try {
           const inst = loadSource(s.key, s.script)
           storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
@@ -1486,7 +1487,11 @@ async function handleMessage(msg, callSignal) {
           // 真正的 token 在服务端代理转发时替换进去。
           if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
           if (inst.init) await inst.init()
-          loaded.push({ configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '', settings })
+          if (callSignal?.aborted) return
+          const result = { configuredKey: s.key, key: inst.key, name: inst.name || s.name, version: inst.version || '', settings }
+          loaded.push(result)
+          // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。
+          if (msg.progress && loaded.length === 1) self.postMessage({ id: msg.id, progress: result })
         } catch (err) {
           failed.push({ key: s.key, error: String(err?.message ?? err) })
         }

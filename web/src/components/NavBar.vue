@@ -26,6 +26,8 @@ import PrefPanel from '@/components/PrefPanel.vue'
 /** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
 function preload(to: string) {
   if (!isInternalLink(to)) return
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+  if (connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType || '')) return
   if (to === '/tavern/') {
     warmTavernOrigin()
     void preloadAstralAssets(true)
@@ -42,17 +44,6 @@ const menu = computed(() => parseNavMenu(cfg.value.nav_menu))
 const navMain = computed(() => menu.value.main)
 const navMore = computed(() => menu.value.more)
 const showTavern = computed(() => isTavernConfigured())
-
-// 移动端没有悬停。头图发起请求后立即预热酒馆，不等慢图片触发 window.load。
-watch([showTavern, () => cfg.value.asset_cdn_base], ([shown], _, cleanup) => {
-  if (!shown) return
-  const frame = requestAnimationFrame(() => {
-    warmTavernOrigin()
-    void preloadAstralAssets()
-    void preloadRoute('/tavern/')
-  })
-  cleanup(() => cancelAnimationFrame(frame))
-}, { immediate: true, flush: 'post' })
 
 const q = ref('')
 const moreOpen = ref(false)

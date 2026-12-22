@@ -25,7 +25,7 @@ import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
-import { cached, TTL } from '@/lib/sessionCache'
+import { cacheDelete, cached, TTL } from '@/lib/sessionCache'
 import { callSource, imagePipeline, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
@@ -79,6 +79,7 @@ const readerScope = new RequestScope()
 const prefetchScope = new NextChapter<{ images: string[] }>()
 
 const sources = ref<LoadedSource[]>([])
+let allSourcesReady: Promise<void> = Promise.resolve()
 /** 空字符串表示不限定书源，全部一起搜 */
 const srcKey = ref('')
 const q = ref('')
@@ -142,6 +143,8 @@ import Discovery from '@/components/Discovery.vue'
 const shelf=useShelf('comic')
 function fillCovers(){
   void shelf.restoreCovers(async(entry,signal)=>{
+    if(!sources.value.some(x=>x.key===entry.source)) await allSourcesReady
+    if(signal.aborted)return
     if(!sources.value.some(x=>x.key===entry.source))return
     const listed=sections.value.flatMap(row=>row.items).find(x=>x.sourceKey===entry.source&&x.id===entry.id)
     return listed?.cover || (await callSource<Comic>(entry.source,'loadComicDetails',[entry.id],undefined,signal))?.cover
@@ -154,13 +157,17 @@ const displayShelf = computed(()=>shelf.items.value.map(item=>{
 }))
 async function resumeSaved(i:number) {
   const item=shelf.items.value[i]
+  if (!sources.value.some(x=>x.key===item.source)) await allSourcesReady
+  if (!bootScope.signal || bootScope.signal.aborted) return
   if (!sources.value.some(x=>x.key===item.source)) return toast('书源不可用','err')
   await openComic(item.source,item.id)
   if (curComic.value?.comicId===item.id && curComic.value?.sourceKey===item.source && stage.value==='detail' && recentEp.value) resumeComic()
 }
 
-function openSaved(i:number) {
+async function openSaved(i:number) {
   const item=shelf.items.value[i]
+  if (!sources.value.some(x=>x.key===item.source)) await allSourcesReady
+  if (!bootScope.signal || bootScope.signal.aborted) return
   if(!sources.value.some(x=>x.key===item.source))return toast('书源不可用','err')
   void openComic(item.source,item.id)
 }
@@ -174,9 +181,11 @@ const recentEntries = computed(() =>
   })),
 )
 
-function openRecent(index: number) {
+async function openRecent(index: number) {
   const r = recent.value[index]
-  if (r) openComic(r.sourceKey, r.comicId)
+  if (!r) return
+  if (!sources.value.some(x=>x.key===r.sourceKey)) await allSourcesReady
+  if (bootScope.signal && !bootScope.signal.aborted) openComic(r.sourceKey, r.comicId)
 }
 
 const curSourceName = computed(() => sources.value.find((s) => s.key === srcKey.value)?.name || '')
@@ -408,8 +417,9 @@ async function loadHome(catsReady?: Promise<void>, fresh = false) {
   }
 }
 
-function retryHome() {
-  void reloadHome(true)
+async function retryHome() {
+  if (!sources.value.length) await boot(true)
+  if (bootScope.signal && !bootScope.signal.aborted) void reloadHome(true)
 }
 /* ---------- 分区页：点「查看全部」进来，网格 + 翻页 ---------- */
 
@@ -743,12 +753,15 @@ function clearResults() {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-function loadSourceRows(signal?: AbortSignal) {
+function loadSourceRows(signal?: AbortSignal, fresh = false) {
+  if (fresh) cacheDelete('comic:sources:v5')
   return cached<SourceRow[]>(
     'comic:sources:v5',
     TTL.sources,
     async (runSignal) => {
-      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=5', { signal: runSignal, cache:'reload' })
+      const d = await api<{ sources: SourceRow[] }>('/api/comic/sources?v=5', {
+        signal: runSignal, cache: fresh ? 'reload' : 'default',
+      })
       return d.sources || []
     },
     signal,
@@ -756,57 +769,69 @@ function loadSourceRows(signal?: AbortSignal) {
   )
 }
 
-async function boot() {
+async function boot(fresh = false) {
   booting.value = true
   err.value = ''
   const signal = bootScope.next()
-  try {
-    const rows = await loadSourceRows(signal)
-    if (signal.aborted) return
-    if (!rows.length) {
-      err.value = '还没有添加漫画源。在后台「漫画源」里导入 Venera 的 .js 书源文件。'
-      return
-    }
-    const ids = new Map(rows.map(row => [row.source_key, row.id]))
-    const res = await loadSources(
-      rows.map((s) => ({ key: s.source_key, script: s.script, settings:s.preferences?.settings, hasToken: !!s.has_token, hasCookie: !!s.has_cookie })),
-      signal,
-    )
-    if (signal.aborted) return
-    sources.value = res.loaded || []
-    sourceIds.clear()
-    searchDefaults.clear()
-    for (const source of sources.value) {
-      const id = ids.get(source.configuredKey ?? source.key)
-      if (id != null) {
-        sourceIds.set(source.key, id)
-        searchDefaults.set(source.key,rows.find(row=>row.id===id)?.preferences?.search??[])
+  let releaseFirst!: () => void
+  const first = new Promise<void>(resolve => { releaseFirst = resolve })
+  allSourcesReady = (async () => {
+    try {
+      // 配置和脚本并行获取；默认源先初始化，失败时自然尝试下一个。
+      const [rows, cfg] = await Promise.all([loadSourceRows(signal, fresh), loadSiteConfig().catch(()=>null)])
+      if (signal.aborted) return
+      if (!rows.length) {
+        err.value = '还没有添加漫画源。在后台「漫画源」里导入 Venera 的 .js 书源文件。'
+        return
       }
-    }
-    const cfg=await loadSiteConfig().catch(()=>null)
-    if(signal.aborted)return
-    srcKey.value=(sources.value.find(s=>String(sourceIds.get(s.key))===cfg?.comic_default)??sources.value[0])?.key??''
-    if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
-    /**
-     * 封面管线要逐个源问，问不出来的按直连处理。
-     * 这里必须并发：串行 await 的话 7 个源就是 7 趟往返，全压在「加载书源…」那一步上。
-     */
-    await Promise.allSettled(
-      sources.value.map(async (s) => {
-        thumbWorker[s.key] = false
-        try {
-          thumbWorker[s.key] = (await imagePipeline(s.key, signal)).thumb
-        } catch {
-          /* 保持直连 */
+      const ids = new Map(rows.map(row => [row.source_key, row.id]))
+      const order = new Map(rows.map((row, index) => [row.id, index]))
+      const prioritized = [...rows].sort((a,b) => Number(String(b.id)===cfg?.comic_default)-Number(String(a.id)===cfg?.comic_default))
+      sourceIds.clear()
+      searchDefaults.clear()
+      async function prepare(source: LoadedSource) {
+        const id = ids.get(source.configuredKey ?? source.key)
+        if (id != null) {
+          sourceIds.set(source.key, id)
+          searchDefaults.set(source.key, rows.find(row=>row.id===id)?.preferences?.search??[])
         }
-      }),
-    )
-  } catch (e) {
-    if (isAbortError(e) || signal.aborted) return
-    err.value = e instanceof Error ? e.message : '书源加载失败'
-  } finally {
-    if (!signal.aborted) booting.value = false
-  }
+        thumbWorker[source.key] = false
+        try { thumbWorker[source.key] = (await imagePipeline(source.key, signal)).thumb } catch { /* 原有直连回退 */ }
+      }
+      let firstSource: LoadedSource | undefined
+      let firstPrepared: Promise<void> | undefined
+      const res = await loadSources(
+        prioritized.map(s => ({ key:s.source_key, script:s.script, settings:s.preferences?.settings, hasToken:!!s.has_token, hasCookie:!!s.has_cookie })),
+        signal,
+        source => {
+          firstSource = source
+          firstPrepared = prepare(source).then(() => {
+            if (signal.aborted) return
+            sources.value = [source]
+            srcKey.value = source.key
+            releaseFirst()
+          })
+        },
+      )
+      await firstPrepared
+      if (signal.aborted) return
+      // 保证每个源的封面管线已准备好再将它暴露给全源搜索和源切换。
+      await Promise.allSettled(res.loaded.filter(s => s.key !== firstSource?.key).map(prepare))
+      if (signal.aborted) return
+      sources.value = res.loaded.slice().sort((a,b)=>(order.get(sourceIds.get(a.key)??0)??0)-(order.get(sourceIds.get(b.key)??0)??0))
+      if (!firstSource) srcKey.value = (sources.value.find(s=>String(sourceIds.get(s.key))===cfg?.comic_default)??sources.value[0])?.key??''
+      if (res.failed?.length) console.warn('部分书源加载失败', res.failed)
+      if (!sources.value.length) err.value = '书源加载失败'
+    } catch (e) {
+      if (isAbortError(e) || signal.aborted) return
+      if (!sources.value.length) err.value = e instanceof Error ? e.message : '书源加载失败'
+      else console.warn('其他书源加载失败', e)
+    } finally {
+      releaseFirst()
+    }
+  })()
+  await first
+  if (!signal.aborted) booting.value = false
 }
 
 /**
@@ -840,6 +865,8 @@ async function search(page = 1, others = false) {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  if (otherSources.value || !srcKey.value) await allSourcesReady
+  if (seq !== searchSeq || signal.aborted) return
   const targets = otherSources.value ? sources.value.filter(s => s.key !== 'comicabc')
     : srcKey.value ? sources.value.filter((s) => s.key === srcKey.value) : sources.value
 
@@ -1566,6 +1593,8 @@ async function reloadHome(fresh = false) {
   searching.value = false
   sections.value = []
   homeErr.value = ''
+  if (!srcKey.value) await allSourcesReady
+  if (seq !== reloadSeq || !bootScope.signal || bootScope.signal.aborted) return
   const cats = loadCategories()
   await Promise.allSettled([cats, loadHome(cats, fresh)])
   if (seq !== reloadSeq) return
@@ -1581,7 +1610,7 @@ onMounted(async () => {
   addEventListener('scroll', onScroll, { passive: true })
   addEventListener('keydown', onKey)
   await boot()
-  if (bootScope.signal?.aborted) return
+  if (!bootScope.signal || bootScope.signal.aborted) return
   await reloadHome()
 })
 </script>

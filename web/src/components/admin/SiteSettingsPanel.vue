@@ -215,6 +215,7 @@ const ALL = [
   ...INTEGRATION_FIELDS,
   ...HERO_FIELDS,
   { key: 'hero_carousel_seconds' },
+  { key: 'image_variants' },
   ...VERIFY_FIELDS,
   ...ANALYTICS_FIELDS,
   ...CUSTOM_FIELDS,
@@ -232,7 +233,7 @@ const TAB_KEYS: Record<TabId, readonly string[]> = {
     ...HITOKOTO.map((f) => f.key),
   ],
   nav: ['nav_menu', ...FOOTER_FIELDS.map((f) => f.key)],
-  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls'],
+  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls', 'image_variants'],
   appearance: [
     'live2d_enabled',
     'live2d_model',
@@ -954,6 +955,18 @@ onMounted(load)
               <code>/api/random-cover</code> 也从这份清单里挑，加图只改 GitHub 仓库、不用重新部署。
             </p>
           </div>
+        </section>
+        <section class="card mt-4 p-5">
+          <h3 class="h-sec mb-4">响应式缩略图（可选）</h3>
+          <div class="field">
+            <label for="st-image-variants">原图地址 → 已上传的尺寸版本（JSON）</label>
+            <textarea id="st-image-variants" v-model="form.image_variants" class="ta !min-h-[130px]"
+              maxlength="8000" placeholder='{"https://example.com/original.webp":[{"url":"https://example.com/small.webp","width":448}]}'></textarea>
+          </div>
+          <p class="mt-2 text-[12px] leading-relaxed text-faint">
+            支持首页、文章列表、头像、相册和轮播图。先用现有图床上传等比例缩略图，再填写实际宽度；每个原图最多 4 个尺寸，最多 24 张原图。
+            只填无凭据、无查询参数的公开图片地址。留空或缩略图失效时仍使用原图；相册大图预览始终使用原图。
+          </p>
         </section>
       </div>
 

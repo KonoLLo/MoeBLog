@@ -1,5 +1,6 @@
 import type { Bindings } from './types'
 import { cached } from './cache'
+import { compactImageVariants } from './imageVariants'
 
 export const SITE_DEFAULTS = {
   posts_per_page: 10,
@@ -22,7 +23,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'music_volume','music_api','music_tracks','music_sources','music_order','music_kinds','music_plugins','book_default','comic_default','music_default','video_default',
   'live2d_enabled','live2d_model',
   'ad_filter_code',
-  'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls',
+  'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls','image_variants',
   'footer_copyright','footer_icp','footer_since',
   'default_hue','default_dark',
   'posts_per_page','rss_enabled','rss_limit','comments_enabled','comment_max_length','comment_author_max_length',
@@ -184,7 +185,9 @@ export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, 
         ? sanitizeLive2dModelValue(v)
         : k === 'cover_urls'
           ? compactCoverUrls(v)
-          : v
+          : k === 'image_variants'
+            ? compactImageVariants(v)
+            : v
   }
   return out
 }
