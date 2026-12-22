@@ -2,6 +2,7 @@
 // 网络请求走本站的 /proxy/fetch 转发；HTML 解析用 linkedom（Worker 里没有 DOMParser）；
 // 加密用 SubtleCrypto。
 import { DOMParser } from '/vendor/linkedom-worker.js'
+import { digestBytes, hmacBytes } from '/vendor/venera-digest-4.2.0.js'
 
 // 内部请求先拿到原生 fetch，再封锁书源脚本对全局网络能力的直接访问。
 // 合法书源的网络请求仍然通过注入的 fetch / createNetwork 走本站代理。
@@ -32,6 +33,8 @@ const dec = new TextDecoder()
 function toBuf(v) {
   if (v instanceof ArrayBuffer) return v
   if (ArrayBuffer.isView(v)) return v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)
+  // Byte buffers supplied by another realm are still bytes, not "[object ArrayBuffer]".
+  if (Object.prototype.toString.call(v) === '[object ArrayBuffer]') return ArrayBuffer.prototype.slice.call(v, 0)
   return enc.encode(String(v)).buffer
 }
 
@@ -109,7 +112,19 @@ function md5(buf) {
 }
 
 /* ---------------- Convert ---------------- */
-const HASH = { 'sha-1': 'SHA-1', sha1: 'SHA-1', 'sha-256': 'SHA-256', sha256: 'SHA-256', 'sha-512': 'SHA-512', sha512: 'SHA-512' }
+// Venera's host API is synchronous. Retain the previously accepted hyphen/case
+// aliases, but reject unknown algorithms instead of silently computing SHA-256.
+function hashName(hash) {
+  switch (String(hash).toLowerCase()) {
+    case 'md5': return 'md5'
+    case 'sha1': case 'sha-1': return 'sha1'
+    case 'sha256': case 'sha-256': return 'sha256'
+    case 'sha512': case 'sha-512': return 'sha512'
+    default: throw new Error('不支持的 HMAC 算法')
+  }
+}
+
+const syncDigest = (hash, value) => new Uint8Array(digestBytes(hash, new Uint8Array(toBuf(value)))).buffer
 
 /**
  * GBK 编码表。浏览器只有解码器没有编码器，
@@ -406,18 +421,14 @@ const Convert = {
   encodeBase64: (v) => bufToB64(toBuf(v)),
   decodeBase64: (s) => b64ToBuf(String(s)),
   md5: (v) => md5(v),
-  sha1: (v) => crypto.subtle.digest('SHA-1', toBuf(v)),
-  sha256: (v) => crypto.subtle.digest('SHA-256', toBuf(v)),
-  sha512: (v) => crypto.subtle.digest('SHA-512', toBuf(v)),
-  async hmac(key, value, hash) {
-    const name = HASH[String(hash).toLowerCase()] ?? 'SHA-256'
-    const k = await crypto.subtle.importKey('raw', toBuf(key), { name: 'HMAC', hash: name }, false, ['sign'])
-    return crypto.subtle.sign('HMAC', k, toBuf(value))
+  sha1: (v) => syncDigest('sha1', v),
+  sha256: (v) => syncDigest('sha256', v),
+  sha512: (v) => syncDigest('sha512', v),
+  hmac(key, value, hash) {
+    return new Uint8Array(hmacBytes(hashName(hash), new Uint8Array(toBuf(key)), new Uint8Array(toBuf(value)))).buffer
   },
-  async hmacString(key, value, hash) {
-    // Venera 里 hmacString 返回十六进制，拷贝漫画的 x-auth-signature 靠它
-    const sig = await Convert.hmac(key, value, hash)
-    return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  hmacString(key, value, hash) {
+    return [...new Uint8Array(Convert.hmac(key, value, hash))].map((b) => b.toString(16).padStart(2, '0')).join('')
   },
   // AES 全同步（Venera-Next 语义）：书源直接当同步用，不 await
   encryptAesEcb: (bytes, key) => aesEcb(key, bytes, true),

@@ -3,9 +3,10 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { digestBytes, hmacBytes } from '../public/vendor/venera-digest-4.2.0.js'
 
 const file = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8')
-const worker = file('public/workers/venera-worker.js').replace(/^import .*$/m, '')
+const worker = file('public/workers/venera-worker.js').replace(/^import .*$/gm, '')
 const compute = file('public/workers/venera-compute.js')
 
 function runtime(fetch = assert.fail) {
@@ -25,7 +26,7 @@ function runtime(fetch = assert.fail) {
     terminate() { live-- }
   }
   const scope = {
-    TextDecoder, TextEncoder, URL, AbortController, setTimeout, clearTimeout, Worker:Task,
+    TextDecoder, TextEncoder, URL, AbortController, setTimeout, clearTimeout, Worker:Task, digestBytes, hmacBytes,
     navigator:{language:'zh-CN'}, location:new URL('https://example.org/workers/venera-worker.js?v=1'),
     fetch, postMessage:value => { reply=structuredClone(value); messages.push(reply) },
   }
@@ -415,4 +416,43 @@ test('后台单独登录不发布禁用源，也不把配置 key 当成其他源
   assert.deepEqual([...rt.sources.keys()],['configured'])
   await rt.dispatch({id:41,cmd:'login',sourceKey:'configured',account:'fixture',password:'fixture'})
   assert.match(rt.messages.find(x=>x.id===41).error,/书源未加载/)
+})
+
+test('Venera 同步摘要及 HMAC：标准字节向量、空输入、不完整视图和算法错误', async () => {
+  const {createHash,createHmac} = await import('node:crypto')
+  const rt = runtime()
+  const script = `class Demo extends ComicSource {
+    convert=Convert
+    comic={loadInfo:()=>new ComicDetails({
+      title:Convert.hexEncode(Convert.sha256(Convert.encodeUtf8('abc'))),
+      subTitle:Convert.hmacString(Convert.encodeUtf8('key'),Convert.encodeUtf8('hello'),'md5')
+    })}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'digest',script}]})
+  const details=(await rt.send({cmd:'call',sourceKey:'digest',method:'loadComicDetails',args:['fixture']})).result
+  assert.equal(details.title,'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  assert.equal(details.subTitle,createHmac('md5','key').update('hello').digest('hex'))
+  const api=rt.sources.get('digest').convert
+  const text=new TextEncoder().encode('hello，世界')
+  const byteView=Uint8Array.of(99,0,1,2,255,4,98).subarray(1,6)
+  const inputs=[new Uint8Array(),text,byteView,Uint8Array.from({length:129},(_,i)=>i)]
+  const keys=[new Uint8Array(),new TextEncoder().encode('test key'),Uint8Array.from({length:150},(_,i)=>i)]
+  const hex = bytes => Buffer.from(bytes).toString('hex')
+  for (const hash of ['md5','sha1','sha256','sha512']) {
+    for (const bytes of inputs) {
+      const result=api[hash](bytes)
+      assert.equal(Object.prototype.toString.call(result),'[object ArrayBuffer]')
+      assert.equal(typeof result.then,'undefined')
+      assert.equal(hex(result),createHash(hash).update(bytes).digest('hex'))
+      for (const key of keys) {
+        const expected=createHmac(hash,key).update(bytes).digest('hex')
+        assert.equal(hex(api.hmac(key,bytes,hash)),expected)
+        assert.equal(api.hmacString(key,bytes,hash),expected)
+      }
+    }
+  }
+  assert.equal(api.hmacString('key','value','SHA-256'),createHmac('sha256','key').update('value').digest('hex'))
+  for (const hash of ['sha3','constructor','__proto__',undefined]) {
+    assert.throws(()=>api.hmac('key','value',hash),/不支持的 HMAC/)
+  }
 })
