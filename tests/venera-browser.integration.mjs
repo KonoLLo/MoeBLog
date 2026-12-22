@@ -61,12 +61,16 @@ const fixtureScript=`class Fixture extends ComicSource {
 }`
 const directScript=`class Direct extends ComicSource {
   key='direct'; name='Fixture Direct'; version='1.0.0'
-  search={load:()=>({comics:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
+  search={load:keyword=>({comics:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
   comic={
-    loadInfo:id=>id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
+    loadInfo:id=>id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
     // Static preview must never call this dynamic API (fixture server rejects it).
     loadThumbnails:()=>Network.get('${host}/forbidden-preview'),
     loadEp:(id,ep)=>{
+      if(id==='long'){
+        if(ep!=='long-ep')throw Error('Wrong long chapter')
+        return{images:Array.from({length:274},(_,i)=>'/__fixture/direct.png?long='+i)}
+      }
       if(id==='preview'){
         if(ep!==null)throw Error('Preview chapter must be null')
         return{images:['${media}/body1.png','${media}/body2.png']}
@@ -76,9 +80,23 @@ const directScript=`class Direct extends ComicSource {
     }
   }
 }`
+const uncertainScript=`class Uncertain extends ComicSource {
+  key='uncertain'; name='Fixture Uncertain'; version='1.0.0'
+  search={load:()=>({comics:[{id:'uncertain',title:'Fixture unavailable pipeline'}],maxPage:1})}
+  comic={
+    checks:0,
+    get onImageLoad(){
+      if(++this.checks<=3)throw Error('synthetic private diagnostic')
+      return undefined
+    },
+    loadInfo:id=>({id,title:'Fixture unavailable pipeline',thumbnails:['${atlas}@x=0-2&y=0-2']}),
+    loadEp:()=>({images:['${media}/body1.png']})
+  }
+}`
 const sources=[
   {id:1,name:'Fixture Venera',source_key:'fixture',script:fixtureScript,is_special:0,has_token:0,has_cookie:0},
   {id:2,name:'Fixture Direct',source_key:'direct',script:directScript,is_special:0,has_token:0,has_cookie:0},
+  {id:3,name:'Fixture Uncertain',source_key:'uncertain',script:uncertainScript,is_special:0,has_token:0,has_cookie:0},
 ]
 const config={site_name:'Venera local fixture',site_slogan:'Synthetic content only',default_hue:'345',
   comic_default:'1',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',
@@ -577,6 +595,57 @@ try{
   assert.ok(!mediaRequests.includes('/bad.svg')&&!mediaRequests.includes('/private.png'),'invalid URLs were requested')
   assert.ok(abortedPreviewRequests>0||canceledPreviewRequests>0,'Chrome did not observe cancellation of delayed preview fetch')
   console.log('PASS static public preview pixel crop, atlas dedup, paging, bounds/size/MIME, click page2, close and source switch cancellation',JSON.stringify({mediaRequests,canceledPreviewRequests,abortedPreviewRequests}))
+  await selectSource('Fixture Uncertain')
+  await search('fixture')
+  await detail('Fixture unavailable pipeline')
+  await click('.comic-public-preview button','展开预览')
+  await wait('return document.querySelector(".preview-tile img")?.complete','uncertain source static preview loaded')
+  const beforeUncertainBody = mediaRequests.filter(p=>p==='/body1.png').length
+  await click('.preview-tile button','阅读')
+  await wait(textIs('.c-info h1','Fixture unavailable pipeline'),'unknown preview returns to detail')
+  assert.equal(await js(exists('.c-reader')),false)
+  assert.equal(mediaRequests.filter(p=>p==='/body1.png').length,beforeUncertainBody,'unexpected direct page from unknown preview')
+  await click('.c-ep','正文')
+  await wait(textIs('.c-state','无法确认漫画图片处理方式，请重试。'),'unknown pipeline explicit reader error')
+  assert.equal(await js(exists('.c-pages img')),false)
+  assert.equal(await js('return document.body.textContent.includes("synthetic private diagnostic")'),false)
+  assert.equal(mediaRequests.filter(p=>p==='/body1.png').length,beforeUncertainBody,'unknown pipeline must not load raw image')
+  await click('.c-state-btn','重试')
+  await decodeImages([[2,3]],'direct')
+  assert.equal(mediaRequests.filter(p=>p==='/body1.png').length,beforeUncertainBody+1,'explicit retry after confirmed no-hook')
+  await backToResults('Fixture unavailable pipeline')
+  console.log('PASS uncertain pipeline fails closed, static preview does not jump, explicit retry recovers after known result')
+  await click('.browse-bar button','返回首页')
+  await selectSource('Fixture Direct')
+  await search('long-fixture')
+  await detail('Fixture long chapter')
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true})
+  await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5})
+  await cdp('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'},{name:'prefers-reduced-motion',value:'reduce'}]})
+  const beforeLong=directHits
+  await click('.c-ep','Long chapter')
+  await click('.rd-top-btn','')
+  await wait(exists('.c-set'),'mobile reader layout settings')
+  await click('.c-set .c-seg button','条漫')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await wait(`return document.querySelectorAll('.c-pages > [data-image-index]').length===274&&document.querySelector('.c-pages [data-image-index="0"] img')?.naturalWidth>0`,'long chapter placeholders and decoded first page')
+  assert.equal(await js('return getComputedStyle(document.querySelector(".c-reader")).backgroundColor'),'rgb(14, 15, 18)')
+  assert.ok(await js('return document.querySelector(".rd-top").getBoundingClientRect().bottom>0&&document.querySelector(".rd-bottom").getBoundingClientRect().top<innerHeight'))
+  assert.ok(directHits-beforeLong<40,'long strip must not eagerly download chapter')
+  await js(`document.querySelector('.c-pages [data-image-index="137"]').scrollIntoView({block:'center'})`)
+  await wait(`return document.querySelector('.c-pages [data-image-index="137"] img')?.naturalWidth>0`,'long chapter visible middle image')
+  assert.ok(directHits-beforeLong<65,'long strip scroll must remain lazy')
+  assert.ok(await js('return document.querySelector(".rd-top").getBoundingClientRect().bottom>0&&document.querySelector(".rd-page").textContent.includes("/274")'))
+  await click('.rd-top-btn','')
+  await wait(exists('.c-set'),'long chapter settings on mobile')
+  await click('.c-set .c-seg button','单页')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await wait('return document.querySelectorAll(".c-pages > [data-image-index]").length<=2&&Array.from(document.querySelectorAll(".c-pages img")).some(i=>i.naturalWidth>0)','switch long chapter to single page')
+  assert.ok(await js('return document.querySelector(".rd-top").getBoundingClientRect().bottom>0&&document.querySelector(".rd-bottom").getBoundingClientRect().top<innerHeight'))
+  await backToResults('Fixture long chapter')
+  await cdp('Emulation.setTouchEmulationEnabled',{enabled:false})
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false})
+  console.log('PASS 274-page synthetic dark mobile viewport, visible controls, lazy scroll, return')
   assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))
