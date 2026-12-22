@@ -119,3 +119,19 @@ Live2D 运行时在 `public/live2d/`，内置 Whale（小鲸鱼）模型。因 W
 代理只为已启用书/漫画源签发凭据。默认根据源 URL、规则里的完整 HTTP(S) 地址及独立域名字符串识别 origin（协议、主机、端口）。动态拼接的图床/API、跨域跳转等需要显式配置；不会回退为任意站点的开放代理。来源未识别时，可在 Worker 环境变量 `SOURCE_PROXY_ORIGINS` 中按后台源 ID 补充 JSON，例如 `{"book:12":["https://images.example.org"],"comic:3":["https://api.example.org:8443"]}`。只加入实际所需 origin；凭据仅通过 HTTPS 发送。配置变更后刷新页面重获签名。仅无凭据 GET 可安全跟随显式列出的 HTTPS 新 origin，并清除 Referer 等头；含凭据或 POST 的源应直接请求最终允许地址。
 
 网盘后台可设置公开目录；旧配置继续使用 `/` 以保留访问方式，建议设置独立公开目录，并在 OpenList 为站点使用专用只读账号。
+
+
+### 细粒度源策略（升级前迁移）
+
+默认只允许匿名 GET 与普通请求头。使用真实账号、Token、Cookie、额外认证头、POST 搜索或登录的来源，必须先按其可信源规则设置 Worker 变量 `SOURCE_PROXY_POLICIES`，否则明确拒绝。原有凭据保留，不会删除。示例是占位，不能直接复制到现网：
+
+```json
+{
+  "book:12": [
+    {"origin":"https://fiction.example.org","pathPrefix":"/api/books","methods":["GET"],"credentials":true,"headers":["authorization"],"queryFields":["id","page"]},
+    {"origin":"https://fiction.example.org","path":"/api/search","methods":["POST"],"credentials":true,"headers":["authorization","content-type"],"bodyFields":["keyword","page"]}
+  ]
+}
+```
+
+`path` 精确匹配，`pathPrefix` 按完整路径段匹配，两者择一。含凭据仅 HTTPS。每个保存的自定义头、认证头、Cookie 头、查询字段及 JSON 顶层/表单字段必须声明；占位符只能在声明的字段值中，不能用于路径或嵌套对象。无凭据 POST 也需配置方法和路径。策略格式错误或无匹配路径时失败即关闭。配置前逐源核验搜索、目录、正文、图片、登录，避免扩大至修改账户/管理等 API；公共来源务必使用上游只读账号。对同一 API 内根据 action 值执行不同操作的接口，仍需上游只读权限或更精确的值限制。本期 Venera 的 CSP 和宿主能力收窄是防御层，不代表完整不透明源沙箱。

@@ -5,7 +5,10 @@ import { DOMParser } from '/vendor/linkedom-worker.js'
 
 // 内部请求先拿到原生 fetch，再封锁书源脚本对全局网络能力的直接访问。
 // 合法书源的网络请求仍然通过注入的 fetch / createNetwork 走本站代理。
-const nativeFetch = self.fetch.bind(self)
+const rawFetch = self.fetch.bind(self)
+const nativeFetch = (input, init = {}) => rawFetch(input, { ...init, credentials: 'omit' })
+const saveLoginResult = (input, init = {}) => rawFetch(input, { ...init, credentials: 'include', redirect: 'error' })
+const respond = self.postMessage.bind(self)
 // 仅宿主模块可创建固定地址的计算线程，漫画源仍看不到 Worker 构造函数。
 const ComputeWorker = self.Worker
 const computeUrl = new URL('venera-compute.js', self.location.href)
@@ -13,15 +16,12 @@ computeUrl.search = self.location.search
 for (const name of [
   'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts',
   'Worker', 'SharedWorker', 'caches', 'indexedDB',
+  'WebTransport', 'RTCPeerConnection', 'BroadcastChannel', 'postMessage',
 ]) {
-  try {
-    Object.defineProperty(self, name, { value: undefined, writable: false, configurable: false })
-  } catch {
-    try {
-      self[name] = undefined
-    } catch {
-      /* 某些运行时不支持覆盖，忽略 */
-    }
+  // 防御层，不是完整隔离；同时封住相关原型属性。
+  for (let owner = self; owner; owner = Object.getPrototypeOf(owner)) {
+    if (owner !== self && !Object.prototype.hasOwnProperty.call(owner, name)) continue
+    try { Object.defineProperty(owner, name, {value:undefined,writable:false,configurable:false}) } catch {}
   }
 }
 
@@ -1491,7 +1491,7 @@ async function handleMessage(msg, callSignal) {
           failed.push({ key: s.key, error: String(err?.message ?? err) })
         }
       }
-      self.postMessage({ id: msg.id, ok: true, loaded, failed, loginErrors: [] })
+      respond({ id: msg.id, ok: true, loaded, failed, loginErrors: [] })
       return
     }
 
@@ -1595,7 +1595,7 @@ async function handleMessage(msg, callSignal) {
           saveUrl = ''
         }
         if (!saveUrl) throw new Error('保存登录结果的地址无效')
-        const r = await nativeFetch(saveUrl, {
+        const r = await saveLoginResult(saveUrl, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
@@ -1612,7 +1612,7 @@ async function handleMessage(msg, callSignal) {
         savedCookie = !!resp?.savedCookie
         if (savedToken || savedCookie) storeOf(inst).logged = true
       }
-      self.postMessage({
+      respond({
         id: msg.id,
         ok: true,
         savedToken,
@@ -1630,7 +1630,7 @@ async function handleMessage(msg, callSignal) {
       // 这两个内部方法把它拆开调：先列分类，再按索引加载其中一页。
       if (msg.method === '__explorePages') {
         const list = Array.isArray(src.explore) ? src.explore : []
-        self.postMessage({
+        respond({
           id: msg.id,
           ok: true,
           result: list.map((x, i) => ({
@@ -1651,7 +1651,7 @@ async function handleMessage(msg, callSignal) {
         const out = typeof item.load !== 'function'
           ? await cursorPage(JSON.stringify([msg.sourceKey,'explore',index]),page??1,t=>item.loadNext(t),callSignal)
           : item.type==='multiPartPage' ? await item.load() : await item.load(item.type==='mixed'?(page??1)-1:page??1)
-        self.postMessage({ id: msg.id, ok: true, result: normalizeExplore(out) })
+        respond({ id: msg.id, ok: true, result: normalizeExplore(out) })
         return
       }
 
@@ -1659,7 +1659,7 @@ async function handleMessage(msg, callSignal) {
         const [comicId] = msg.args ?? []
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const out = await loadInfo(src, msg.sourceKey, comicId)
-        self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+        respond({ id: msg.id, ok: true, result: out ?? null })
         return
       }
 
@@ -1672,7 +1672,7 @@ async function handleMessage(msg, callSignal) {
           : chaptersToEpisodes(info?.chapters)
         const legacy=!episodes.length && !src.comic?.loadInfo && typeof src.loadEpisodes==='function'
           ? await src.loadEpisodes(comicId) : null
-        self.postMessage({id:msg.id,ok:true,result:{episodes:Array.isArray(legacy)?legacy:legacy?.episodes??episodes}})
+        respond({id:msg.id,ok:true,result:{episodes:Array.isArray(legacy)?legacy:legacy?.episodes??episodes}})
         return
       }
 
@@ -1690,14 +1690,14 @@ async function handleMessage(msg, callSignal) {
           const url = value.trim()
           return url.startsWith('//') ? 'https:' + url : url
         }).filter(Boolean) : []
-        self.postMessage({ id: msg.id, ok: true, result: {images} })
+        respond({ id: msg.id, ok: true, result: {images} })
         return
       }
 
       if (msg.method === '__imagePipeline') {
         const src = sources.get(msg.sourceKey)
         if (!src) throw new Error('书源未加载：' + msg.sourceKey)
-        self.postMessage({ id: msg.id, ok: true, result: sourceImageModes(src) })
+        respond({ id: msg.id, ok: true, result: sourceImageModes(src) })
         return
       }
 
@@ -1708,7 +1708,7 @@ async function handleMessage(msg, callSignal) {
         if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
         const buffer = await loadImageBytes(src, url, comicId, epId, !!isThumb, callSignal, !!noCache)
         if (!(buffer instanceof ArrayBuffer) || !buffer.byteLength) throw new Error('书源没有返回有效图片数据')
-        if (!callSignal?.aborted) self.postMessage({ id: msg.id, ok: true, result: { buffer } }, [buffer])
+        if (!callSignal?.aborted) respond({ id: msg.id, ok: true, result: { buffer } }, [buffer])
         return
       }
 
@@ -1768,7 +1768,7 @@ async function handleMessage(msg, callSignal) {
             return {kind:'ranking', label, category:'排行榜', param:value}
           })})
         }
-        self.postMessage({ id: msg.id, ok: true, result: { title: String(cat?.title ?? ''), parts: out } })
+        respond({ id: msg.id, ok: true, result: { title: String(cat?.title ?? ''), parts: out } })
         return
       }
 
@@ -1779,25 +1779,25 @@ async function handleMessage(msg, callSignal) {
           ? await ranking.load(option, page)
           : await cursorPage(JSON.stringify([msg.sourceKey,'ranking',option]), page,
               token => ranking.loadWithNext(option, token), callSignal)
-        self.postMessage({id:msg.id, ok:true, result:normalizeExplore(result)})
+        respond({id:msg.id, ok:true, result:normalizeExplore(result)})
         return
       }
 
       if (msg.method === '__tagTarget') {
         const [namespace, tag] = msg.args ?? []
-        self.postMessage({id:msg.id, ok:true, result:tagTarget(src, namespace, tag)})
+        respond({id:msg.id, ok:true, result:tagTarget(src, namespace, tag)})
         return
       }
 
       if (msg.method === '__searchOptions') {
-        self.postMessage({id:msg.id, ok:true, result:optionGroups(src.search?.optionList)})
+        respond({id:msg.id, ok:true, result:optionGroups(src.search?.optionList)})
         return
       }
 
       if (msg.method === '__categoryOptions') {
         const [category, param] = msg.args ?? []
         const result = await categoryOptions(src.categoryComics, category, param)
-        self.postMessage({id:msg.id, ok:true, result})
+        respond({id:msg.id, ok:true, result})
         return
       }
 
@@ -1810,7 +1810,7 @@ async function handleMessage(msg, callSignal) {
         const filters = selected ?? (await categoryOptions(raw, category, param)).map(o => o.value)
         callSignal?.throwIfAborted()
         const out = await fn.call(typeof raw === 'function' ? src : raw, category, param, filters, page ?? 1)
-        self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+        respond({ id: msg.id, ok: true, result: out ?? null })
         return
       }
 
@@ -1822,7 +1822,7 @@ async function handleMessage(msg, callSignal) {
           ? await src.search.load(keyword,filters,page??1)
           : await cursorPage(JSON.stringify([msg.sourceKey,'search',keyword,filters]),page??1,
             token=>src.search.loadNext(keyword,filters,token),callSignal)
-        self.postMessage({id:msg.id,ok:true,result:Array.isArray(result)?{comics:result,maxPage:1}:result})
+        respond({id:msg.id,ok:true,result:Array.isArray(result)?{comics:result,maxPage:1}:result})
         return
       }
       const raw = src[msg.method]
@@ -1831,19 +1831,19 @@ async function handleMessage(msg, callSignal) {
       if (msg.referer !== undefined) instanceMeta.get(src)?.net.setReferer(msg.referer)
 
       const out = await fn.apply(src, msg.args ?? [])
-      self.postMessage({ id: msg.id, ok: true, result: out ?? null })
+      respond({ id: msg.id, ok: true, result: out ?? null })
       return
     }
 
     if (msg.cmd === 'ui') {
-      self.postMessage({ id: msg.id, ok: true, messages: uiMessages.splice(0) })
+      respond({ id: msg.id, ok: true, messages: uiMessages.splice(0) })
       return
     }
 
     throw new Error('未知指令')
   } catch (err) {
     if (!callSignal?.aborted) {
-      self.postMessage({ id: msg.id, ok: false, error: String(err?.message ?? err) })
+      respond({ id: msg.id, ok: false, error: String(err?.message ?? err) })
     }
   }
 }
@@ -1851,7 +1851,7 @@ async function handleMessage(msg, callSignal) {
 self.onmessage = async (e) => {
   const msg = e.data || {}
   if (msg.cmd === 'ping') {
-    self.postMessage({ id: msg.id, ok: true })
+    respond({ id: msg.id, ok: true })
     return
   }
   if (msg.cmd === 'cancel') {

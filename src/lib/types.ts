@@ -9,6 +9,8 @@ export type Bindings = {
   ADMIN_PASSWORD?: string
   /** JSON：按已启用源 ID 配置额外允许的代理 origin。 */
   SOURCE_PROXY_ORIGINS?: string
+  /** 逐源 origin、路径、方法及凭据字段 JSON 白名单 */
+  SOURCE_PROXY_POLICIES?: string
   /** 登录会话签名密钥 */
   SESSION_SECRET?: string
   /** 播放地址签名密钥，上线用 wrangler secret 设置 */

@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
 import type { Bindings } from './lib/types'
 import { rateLimit } from './lib/ratelimit'
 import { ensureSchema } from './lib/schema'
@@ -157,7 +158,8 @@ function sweepLoginFails(now: number): void {
   }
 }
 
-app.post('/api/auth/login', async (c) => {
+const authBodyLimit = bodyLimit({ maxSize:4096, onError:c=>c.json({error:'请求体太大'},413) })
+app.post('/api/auth/login', authBodyLimit, async (c) => {
   const ip = c.req.header('CF-Connecting-IP') ?? 'local'
   const now = Date.now()
   sweepLoginFails(now)
@@ -175,7 +177,8 @@ app.post('/api/auth/login', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
-  const password = String(body.password ?? '')
+  if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.password !== 'string') return c.json({ error:'请求格式错误' },400)
+  const password = body.password
   if (password.length > 512 || !(await verifyPassword(c.env, c.env.DB, password))) {
     const b = bucket && now < bucket.reset ? bucket : { count: 0, reset: now + LOGIN_WINDOW }
     b.count++
@@ -201,7 +204,7 @@ app.post('/api/auth/logout', async (c) => {
 app.get('/api/auth/me', async (c) => c.json({ admin: await isAdmin(c) }))
 
 /** 改密码。要登录态，并且再验一次当前密码 */
-app.post('/api/auth/password', async (c) => {
+app.post('/api/auth/password', authBodyLimit, async (c) => {
   if (!(await isAdmin(c))) return c.json({ error: '需要登录' }, 401)
 
   let body: { current?: unknown; next?: unknown }
@@ -211,10 +214,11 @@ app.post('/api/auth/password', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
-  const next = String(body.next ?? '')
+  if (!body || typeof body !== 'object' || Array.isArray(body) || typeof body.next !== 'string' || typeof body.current !== 'string') return c.json({error:'请求格式错误'},400)
+  const next = body.next
   if (next.length < 8 || next.length > 512) return c.json({ error: '新密码需要 8–512 位' }, 400)
 
-  if (!(await verifyPassword(c.env, c.env.DB, String(body.current ?? '')))) {
+  if (!(await verifyPassword(c.env, c.env.DB, body.current))) {
     return c.json({ error: '当前密码不对' }, 401)
   }
 

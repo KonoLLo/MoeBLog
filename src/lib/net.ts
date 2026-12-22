@@ -200,6 +200,24 @@ export async function readBoundedBody(res: Response, maxBytes: number, timeoutMs
   }
 }
 
+/** 不限制合法长视频的总时长；仅在等待上游下一块数据时计时。 */
+export function withIdleStreamTimeout(body: ReadableStream<Uint8Array>, timeoutMs = 30_000): ReadableStream<Uint8Array> {
+  const reader = body.getReader()
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('视频源响应超时')), timeoutMs) })
+        const next = await Promise.race([reader.read(), timeout])
+        if (next.done) { controller.close(); reader.releaseLock() }
+        else controller.enqueue(next.value)
+      } catch (error) { void reader.cancel().catch(() => undefined); controller.error(error) }
+      finally { if (timer !== undefined) clearTimeout(timer) }
+    },
+    cancel(reason) { return reader.cancel(reason) },
+  }, { highWaterMark: 0 })
+}
+
 export function bytesToB64url(bytes: Uint8Array): string {
   let bin = ''
   for (const b of bytes) bin += String.fromCharCode(b)

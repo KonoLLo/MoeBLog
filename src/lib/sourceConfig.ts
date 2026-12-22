@@ -1,5 +1,6 @@
 import type { Bindings } from './types'
 import { invalidate } from './cache'
+import { sourcePolicyOrigins } from './sourcePolicy'
 import {
   BOOK_AUTH_ERROR_RELOGIN,
   BOOK_RELOGIN_MESSAGE,
@@ -259,7 +260,7 @@ export function bookConfigSummary(row: Partial<SourceSecretColumns>): BookConfig
   }
 }
 
-function parseHeadersColumn(raw: string | null): Record<string, string> {
+export function parseHeadersColumn(raw: string | null): Record<string, string> {
   if (!raw) return {}
   try {
     const obj = JSON.parse(raw)
@@ -564,7 +565,7 @@ export function explicitSourceProxyOrigins(env: Bindings, kind: SourceKind, id: 
 }
 
 export function sourceProxyOrigins(env: Bindings, kind: SourceKind, id: number, source: { script?: string | null; rule_json?: string | null; source_url?: string | null }): Set<string> {
-  return new Set([...allowedHostsForSource(kind, source), ...explicitSourceProxyOrigins(env, kind, id)])
+  return new Set([...allowedHostsForSource(kind, source), ...explicitSourceProxyOrigins(env, kind, id), ...sourcePolicyOrigins(env, kind, id)])
 }
 
 export function isHostAllowed(url: string, hosts: Set<string>): boolean {

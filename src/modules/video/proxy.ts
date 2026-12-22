@@ -8,6 +8,7 @@ import {
   b64urlEncode,
   fetchWithTimeout,
   readBoundedBody,
+  withIdleStreamTimeout,
   isPublicHost,
   parsePublicHttpUrl,
   safeEqual,
@@ -215,7 +216,9 @@ export async function handleStream(c: Context<Env>) {
 
   const playlistByHint = isPlaylist(target, '')
   const range = c.req.header('Range')
-  const cacheKey = new Request(target.toString(), { method: 'GET' })
+  if (range && !/^bytes=(?:\d+-\d*|-\d+)$/.test(range)) return c.json({ error: 'Range 格式无效' }, 416)
+  const variant = new URLSearchParams({ u: target.toString(), r: rule?.referer || parsed.referer, ua: rule?.user_agent || CHROME_UA, o: rule?.origin || '' })
+  const cacheKey = new Request('https://edge-proxy.invalid/stream-v2?' + variant, { method: 'GET' })
   const cache = caches.default
 
   if (!playlistByHint && !range) {
@@ -231,6 +234,7 @@ export async function handleStream(c: Context<Env>) {
   let current = target
   let upstream: Response | null = null
   const MAX_REDIRECTS = 4
+  const headerDeadline = Date.now() + 25_000
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const hopRule = matchRule(rules, current.hostname)
@@ -243,9 +247,10 @@ export async function handleStream(c: Context<Env>) {
     if (hopRule?.origin) headers.set('Origin', hopRule.origin)
     if (range) headers.set('Range', range)
 
+    if (Date.now() >= headerDeadline) return c.json({ error: '源站响应超时' }, 502)
     let res: Response
     try {
-      res = await fetchWithTimeout(current.toString(), { headers, redirect: 'manual' }, 25_000)
+      res = await fetchWithTimeout(current.toString(), { headers, redirect: 'manual' }, Math.max(1, headerDeadline - Date.now()))
     } catch {
       return c.json({ error: '源站连不上' }, 502)
     }
@@ -305,21 +310,35 @@ export async function handleStream(c: Context<Env>) {
     return c.json({ error: '源站返回的是网页，不是播放地址' }, 502)
   }
 
-  const out = new Response(upstream.body, {
+  // 只缓存明确大小的小分片，整部电影或 Range 请求不 tee、不全量缓冲。
+  const contentLength = upstream.headers.get('Content-Length')
+  const size = contentLength === null ? NaN : Number(contentLength)
+  const control = upstream.headers.get('Cache-Control') || ''
+  const ages = [...control.matchAll(/(?:s-maxage|max-age)\s*=\s*(\d+)/gi)].map(m => Number(m[1]))
+  const smallCacheable = upstream.status === 200 && !range && Number.isFinite(size) && size > 0 && size <= 8 * 1024 * 1024 &&
+    !upstream.headers.has('Set-Cookie') && !upstream.headers.has('Vary') && !upstream.headers.has('Expires') &&
+    !/\b(?:no-store|private|no-cache)\b/i.test(control) && ages.every(age => age >= 600) &&
+    !/[?&](?:token|key|auth|sign|signature|session|password)=/i.test(current.toString())
+  let mediaBody: BodyInit | null = null
+  if (smallCacheable) {
+    try { mediaBody = await readBoundedBody(upstream, 8 * 1024 * 1024, 30_000) }
+    catch { return c.json({ error: '视频分片过大或响应超时' }, 502) }
+  } else if (upstream.body) mediaBody = withIdleStreamTimeout(upstream.body)
+  const out = new Response(mediaBody, {
     status: upstream.status,
     headers: {
       'Content-Type': upstream.headers.get('Content-Type') ?? 'video/mp2t',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "sandbox; default-src 'none'; frame-ancestors 'none'",
       'Accept-Ranges': 'bytes',
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': smallCacheable ? 'public, max-age=600' : 'private, no-store',
       ...(upstream.headers.get('Content-Range') ? { 'Content-Range': upstream.headers.get('Content-Range')! } : {}),
       ...(upstream.headers.get('Content-Length') ? { 'Content-Length': upstream.headers.get('Content-Length')! } : {}),
     },
   })
 
-  if (upstream.status === 200 && !range) {
-    c.executionCtx.waitUntil(cache.put(cacheKey, out.clone()))
+  if (smallCacheable) {
+    try { c.executionCtx.waitUntil(cache.put(cacheKey, out.clone()).catch(() => undefined)) } catch {}
   }
 
   return out

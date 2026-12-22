@@ -5,6 +5,7 @@ import {
   applySourceConfig,
   loadSourceConfig,
   sourceProxyOrigins,
+  parseHeadersColumn,
   explicitSourceProxyOrigins,
   isHostAllowed,
   markBookReloginRequired,
@@ -29,6 +30,7 @@ import {
   parsePublicHttpUrl,
   safeEqual,
 } from '../../lib/net'
+import { allowsRequestFields, selectSourcePolicy, type SourcePolicy } from '../../lib/sourcePolicy'
 import { patchComicSourceScript } from '../comic/sourcePatch'
 import { isImageLikeUrl, looksLikeChallengeHtml, looksLikePollutedHtml, sniffImageMime } from './guards'
 
@@ -136,9 +138,9 @@ function secureResponseHeaders(out: Headers): void {
 
 function canShareResponse(res: Response): boolean {
   const control = res.headers.get('Cache-Control') || ''
-  const maxAge = control.match(/(?:s-maxage|max-age)\s*=\s*(\d+)/i)
+  const maxAges = [...control.matchAll(/(?:s-maxage|max-age)\s*=\s*(\d+)/gi)].map(m => Number(m[1]))
   return !res.headers.has('Set-Cookie') && !res.headers.has('Vary') && !res.headers.has('Expires') &&
-    !/\b(?:private|no-store|no-cache)\b/i.test(control) && (!maxAge || Number(maxAge[1]) >= CACHE_TTL_SECONDS)
+    !/\b(?:private|no-store|no-cache)\b/i.test(control) && maxAges.every(age => age >= CACHE_TTL_SECONDS)
 }
 
 function sourceHasCredentials(cfg: SourceSecretColumns | null): boolean {
@@ -296,6 +298,7 @@ async function fetchWithRedirects(
   headers: Headers,
   body: string | undefined,
   redirectOrigins: Set<string> = new Set(),
+  allowTarget: (url: URL, method: 'GET' | 'POST') => boolean = () => true,
 ): Promise<UpstreamFetchResult> {
   const deadline = Date.now() + 20_000
   let current = initial
@@ -357,6 +360,10 @@ async function fetchWithRedirects(
       currentBody = undefined
       currentHeaders.delete('content-type')
     }
+    if (!allowTarget(checked, currentMethod)) {
+      void res.body?.cancel().catch(() => undefined)
+      return { ok: false, error: '重定向路径未获授权', status: 403 }
+    }
     res.body?.cancel().catch(() => undefined)
     current = checked
   }
@@ -397,7 +404,8 @@ async function handleFetchInner(c: Context<Env>) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
 
-  const method: 'GET' | 'POST' = c.req.method === 'POST' ? 'POST' : 'GET'
+  if (c.req.method !== 'GET' && c.req.method !== 'POST') return c.json({ error: '代理方法不允许' }, 405)
+  const method: 'GET' | 'POST' = c.req.method
   if (!parsed.scope && (!isCoverProxyOrigin(target) || method !== 'GET')) return c.json({ error: '无源代理仅允许已知图床 GET' }, 403)
   // 客户端发现内容异常（如空分区）重试时带这个头，绕过边缘缓存的读和写
   const noCache = (c.req.header('x-moe-nocache') || '') === '1'
@@ -438,6 +446,15 @@ async function handleFetchInner(c: Context<Env>) {
   if (!parsed.scope && hasSensitiveHeaders(baseHeaders)) return c.json({ error: '封面代理不支持凭据' }, 403)
   if (hasSensitiveHeaders(baseHeaders) && target.protocol !== 'https:') return c.json({ error: '含凭据的源必须使用 HTTPS' }, 403)
 
+  let policy: SourcePolicy | null = null
+  if (parsed.scope) {
+    policy = selectSourcePolicy(c.env, parsed.scope, target, method)
+    if (!policy || (sourceHasCredentials(scopeCfg) && !policy.credentials) ||
+      (scopeCfg?.headers && Object.keys(parseHeadersColumn(scopeCfg.headers)).some(name => !policy!.headers.includes(name.toLowerCase()))) ||
+      !allowsRequestFields(policy, target, baseHeaders, reqBody)) {
+      return c.json({ error: '源路径、方法或凭据字段未获授权；请管理员配置 SOURCE_PROXY_POLICIES' }, 403)
+    }
+  }
   const bookScopeId = parsed.scope?.kind === 'book' ? parsed.scope.id : null
   let reloginRequired = false
   let refreshFailure: string | null = null
@@ -493,7 +510,8 @@ async function handleFetchInner(c: Context<Env>) {
       finalBody = applied.body
     }
     const initial = parsePublicHttpUrl(finalUrl)
-    if (!initial || !sameHost(initial, base)) return null
+    if (!initial || !sameHost(initial, base) || initial.pathname !== target.pathname) return null
+    if (policy && !allowsRequestFields(policy, initial, headers, finalBody)) return null
     if (method === 'GET' && needsBrowserNavigation(initial)) {
       const accept = (headers.get('accept') || '').toLowerCase()
       if (!accept || accept === '*/*' || /text\/html|application\/xhtml/.test(accept)) {
@@ -517,6 +535,12 @@ async function handleFetchInner(c: Context<Env>) {
   const permittedRedirects = (headers: Headers) => parsed.scope && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared!.initial.toString())
     ? explicitSourceProxyOrigins(c.env, parsed.scope.kind, parsed.scope.id) : new Set<string>()
 
+  const allowRedirectTarget = (url: URL, redirectMethod: 'GET' | 'POST') => {
+    if (!parsed.scope) return isCoverProxyOrigin(url)
+    const next = selectSourcePolicy(c.env, parsed.scope, url, redirectMethod)
+    return !!next && (!sourceHasCredentials(scopeCfg) || next.credentials) &&
+      allowsRequestFields(next, url, prepared!.headers, redirectMethod === 'POST' ? prepared!.body : undefined)
+  }
   let upstream: Response | null = null
   let cache: Cache | null = null
   let cacheReq: Request | null = null
@@ -569,7 +593,7 @@ async function handleFetchInner(c: Context<Env>) {
       }
     }
 
-    const fetched = await fetchWithRedirects(prepared.initial, method, prepared.headers, prepared.body, permittedRedirects(prepared.headers))
+    const fetched = await fetchWithRedirects(prepared.initial, method, prepared.headers, prepared.body, permittedRedirects(prepared.headers), allowRedirectTarget)
     if (!fetched.ok || !fetched.upstream) {
       return c.json({ error: fetched.error ?? '源站连不上' }, (fetched.status ?? 502) as 403 | 502)
     }
@@ -656,7 +680,7 @@ async function handleFetchInner(c: Context<Env>) {
         const retryHeaders = new Headers(prepared.headers)
         retryHeaders.set('Cache-Control', 'no-cache')
         retryHeaders.set('Pragma', 'no-cache')
-        const again = await fetchWithRedirects(prepared.initial, 'GET', retryHeaders, undefined, permittedRedirects(prepared.headers))
+        const again = await fetchWithRedirects(prepared.initial, 'GET', retryHeaders, undefined, permittedRedirects(prepared.headers), allowRedirectTarget)
         if (!again.ok || !again.upstream) break
         const againCt = again.upstream.headers.get('Content-Type') ?? ''
         if (!/text\/html/i.test(againCt)) {

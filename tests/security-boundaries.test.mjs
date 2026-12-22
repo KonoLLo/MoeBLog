@@ -106,7 +106,7 @@ test('凭据源禁止跨源重定向且配置变更后不能向旧 origin 转发
     return new Response(null, { status: 307, headers: { Location: 'https://other.example.org/' } })
   }
   const cfg = { ...noSecrets, token: 'fixture-token', source_url: base, policy_rule: row.rule_json }
-  const env = envFor(dbFor(row, cfg))
+  const env = { ...envFor(dbFor(row, cfg)), SOURCE_PROXY_POLICIES: JSON.stringify({ 'book:3': [{ origin: base, path: '/chapter', methods: ['GET'], credentials: true, headers: ['authorization'] }] }) }
   const key = await makeFetchKey(env, env.DB, base, '', 60, { kind: 'book', id: 3 })
   assert.equal((await proxyRequest(key, base + '/chapter', env)).status, 403)
   assert.equal(calls, 1)
