@@ -1,5 +1,5 @@
 import type { Bindings } from './types'
-import { cached, invalidate } from './cache'
+import { invalidate } from './cache'
 import {
   BOOK_AUTH_ERROR_RELOGIN,
   BOOK_RELOGIN_MESSAGE,
@@ -28,6 +28,7 @@ export interface SourceSecretColumns {
   token_expires_at?: number | null
   auth_error?: string | null
   source_url?: string | null
+  policy_rule?: string | null
 }
 
 export interface SourceConfigSummary {
@@ -421,20 +422,11 @@ export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: numb
   const table = kind === 'comic' ? 'comic_sources' : 'book_sources'
   const columns =
     kind === 'book'
-      ? 'headers, cookie, token, account, password, refresh_token, token_expires_at, auth_error, source_url'
-      : 'headers, cookie, token, account, password'
-  const data = await cached<{ row: SourceSecretColumns | null }>(
-    env,
-    sourceConfigCacheKey(kind, id),
-    3600,
-    async () => {
-      const row = await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ?`)
-        .bind(id)
-        .first<SourceSecretColumns>()
-      return { row: row ?? null }
-    },
-  )
-  return data.row
+      ? 'headers, cookie, token, account, password, refresh_token, token_expires_at, auth_error, source_url, CASE WHEN headers IS NOT NULL OR cookie IS NOT NULL OR token IS NOT NULL OR account IS NOT NULL OR password IS NOT NULL OR refresh_token IS NOT NULL THEN rule_json END AS policy_rule'
+      : 'headers, cookie, token, account, password, CASE WHEN headers IS NOT NULL OR cookie IS NOT NULL OR token IS NOT NULL OR account IS NOT NULL OR password IS NOT NULL THEN script END AS policy_rule'
+  // 授权状态必须实时读取 D1，而不是最终一致的 KV。
+  return await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ? AND enabled = 1`)
+    .bind(id).first<SourceSecretColumns>()
 }
 
 export async function invalidateSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<void> {
@@ -467,7 +459,7 @@ export async function refreshBookSourceConfig(
   const task = (async (): Promise<BookRefreshResult> => {
     const row = await env.DB.prepare(
       `SELECT headers, cookie, token, account, password, refresh_token, token_expires_at, auth_error, source_url
-       FROM book_sources WHERE id = ?`,
+       FROM book_sources WHERE id = ? AND enabled = 1`,
     )
       .bind(id)
       .first<BookAuthRow>()
@@ -527,16 +519,16 @@ function extractHostsFromText(text: string, hosts: Set<string>): void {
     try {
       const u = new URL(candidate)
       if (u.protocol === 'http:' || u.protocol === 'https:') {
-        hosts.add(u.host.toLowerCase())
-        hosts.add(u.hostname.toLowerCase())
+        hosts.add(u.origin.toLowerCase())
       }
     } catch {
       /* 忽略解析不了的片段 */
     }
   }
-  for (const m of text.matchAll(/\b((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?)\b/gi)) {
+  // 兼容 JS 用独立字符串保存 host 的书源，但不从任意注释/文本片段推断域名。
+  for (const m of text.matchAll(/["'`]((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?)["'`]/gi)) {
     const h = m[1].toLowerCase()
-    if (!/^[\d.]+$/.test(h)) hosts.add(h)
+    hosts.add('https://' + h)
   }
 }
 
@@ -555,10 +547,30 @@ export function allowedHostsForSource(
   return hosts
 }
 
+/** 可选运维白名单：仅给指定已启用源补充明确的 origin，不接受通配符。 */
+export function explicitSourceProxyOrigins(env: Bindings, kind: SourceKind, id: number): Set<string> {
+  const origins = new Set<string>()
+  try {
+    const configured = JSON.parse(env.SOURCE_PROXY_ORIGINS || '{}')[kind + ':' + id]
+    if (Array.isArray(configured)) for (const raw of configured.slice(0, 32)) {
+      if (typeof raw !== 'string') continue
+      try {
+        const u = new URL(raw)
+        if (['http:', 'https:'].includes(u.protocol) && raw === u.origin && !u.username && !u.password) origins.add(u.origin)
+      } catch { /* 不合法的项不影响其余 origin */ }
+    }
+  } catch { /* 格式异常只使用现有规则 */ }
+  return origins
+}
+
+export function sourceProxyOrigins(env: Bindings, kind: SourceKind, id: number, source: { script?: string | null; rule_json?: string | null; source_url?: string | null }): Set<string> {
+  return new Set([...allowedHostsForSource(kind, source), ...explicitSourceProxyOrigins(env, kind, id)])
+}
+
 export function isHostAllowed(url: string, hosts: Set<string>): boolean {
   try {
     const u = new URL(url)
-    return hosts.has(u.host.toLowerCase()) || hosts.has(u.hostname.toLowerCase())
+    return hosts.has(u.origin.toLowerCase())
   } catch {
     return false
   }

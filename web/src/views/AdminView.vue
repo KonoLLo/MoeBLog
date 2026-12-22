@@ -233,7 +233,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </p>
 
       <p class="mt-4 text-[12px] leading-relaxed text-faint">
-        首次登录的默认密码是 <code>admin</code>，登录后请到「修改密码」里换掉。
+        首次部署请先在 Worker 设置 <code>ADMIN_PASSWORD</code> 密钥，登录后可在「修改密码」更新。
       </p>
     </form>
   </div>

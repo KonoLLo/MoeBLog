@@ -4,6 +4,9 @@ import { getSecret } from '../../lib/secret'
 import {
   applySourceConfig,
   loadSourceConfig,
+  sourceProxyOrigins,
+  explicitSourceProxyOrigins,
+  isHostAllowed,
   markBookReloginRequired,
   refreshBookSourceConfig,
   type SourceKind,
@@ -21,10 +24,12 @@ import {
   b64urlDecode,
   b64urlEncode,
   fetchWithTimeout,
+  readBoundedBody,
   parseHttpReferer,
   parsePublicHttpUrl,
   safeEqual,
 } from '../../lib/net'
+import { patchComicSourceScript } from '../comic/sourcePatch'
 import { isImageLikeUrl, looksLikeChallengeHtml, looksLikePollutedHtml, sniffImageMime } from './guards'
 
 type Env = { Bindings: Bindings }
@@ -70,7 +75,7 @@ export async function makeFetchKey(
   base = parsedBase.toString()
   const exp = Math.floor(Date.now() / 1000) + ttlSec
   const scopePart = scope ? `${scope.kind}:${scope.id}` : ''
-  const payload = scope ? `${base}|${referer}|${exp}|${scopePart}` : `${base}|${referer}|${exp}`
+  const payload = scope ? `v2|${base}|${referer}|${exp}|${scopePart}` : `v2|${base}|${referer}|${exp}`
   const sig = await hmacB64(await getSecret(env, db, 'stream'), payload)
   const data: Record<string, unknown> = { b: base, r: referer, e: exp, s: sig }
   if (scope) data.sc = [scope.kind, scope.id]
@@ -98,7 +103,7 @@ export async function parseFetchKey(env: Bindings, db: D1Database, key: string):
         scope = { kind, id }
       }
     }
-    const payload = scope ? `${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `${o.b}|${referer}|${o.e}`
+    const payload = scope ? `v2|${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `v2|${o.b}|${referer}|${o.e}`
     const expect = await hmacB64(await getSecret(env, db, 'stream'), payload)
     if (!safeEqual(expect, o.s)) return null
 
@@ -113,7 +118,31 @@ export async function parseFetchKey(env: Bindings, db: D1Database, key: string):
 
 /** 目标必须和签名时的主地址同域 */
 function sameHost(target: URL, base: URL): boolean {
-  return target.host === base.host
+  return target.origin === base.origin
+}
+
+/** 内置小说封面图床的无源签名仅允许 HTTPS 图像 GET，禁止转发任意站点。 */
+export function isCoverProxyOrigin(url: URL): boolean {
+  return url.protocol === 'https:' && !url.port &&
+    (url.hostname === 'cuoceng.com' || url.hostname.endsWith('.cuoceng.com'))
+}
+
+function secureResponseHeaders(out: Headers): void {
+  // 正文由客户端 fetch 解码；直接导航永远形成不可信的隔离文档。
+  out.set('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+  out.set('X-Content-Type-Options', 'nosniff')
+  out.set('Referrer-Policy', 'no-referrer')
+}
+
+function canShareResponse(res: Response): boolean {
+  const control = res.headers.get('Cache-Control') || ''
+  const maxAge = control.match(/(?:s-maxage|max-age)\s*=\s*(\d+)/i)
+  return !res.headers.has('Set-Cookie') && !res.headers.has('Vary') && !res.headers.has('Expires') &&
+    !/\b(?:private|no-store|no-cache)\b/i.test(control) && (!maxAge || Number(maxAge[1]) >= CACHE_TTL_SECONDS)
+}
+
+function sourceHasCredentials(cfg: SourceSecretColumns | null): boolean {
+  return !!(cfg && (cfg.headers || cfg.cookie || cfg.token || cfg.account || cfg.password || cfg.refresh_token))
 }
 
 const FORWARDABLE = new Set([
@@ -163,6 +192,7 @@ const FORWARDABLE = new Set([
 
 const CACHE_TTL_SECONDS = 600
 const MAX_CACHE_BYTES = 8 * 1024 * 1024
+const MAX_PROXY_BYTES = 16 * 1024 * 1024
 const HTML_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8'
 const NON_DOCUMENT_EXT_RE =
   /\.(?:js|mjs|css|json|xml|txt|rss|atom|map|ico|svg|woff2?|ttf|otf|eot|mp3|wav|ogg|m4a|mp4|webm|pdf|zip|jpe?g|png|gif|webp|avif|bmp)$/i
@@ -197,11 +227,10 @@ function edgeCache(): Cache | null {
   }
 }
 
-function cacheKeyFor(url: string, referer: string): Request | null {
+function cacheKeyFor(url: string, headers: Headers): Request | null {
   try {
-    const q = new URLSearchParams({ u: url })
-    if (referer) q.set('r', referer)
-    return new Request(`https://edge-proxy.invalid/fetch?${q.toString()}`, { method: 'GET' })
+    const q = new URLSearchParams({ u: url, h: JSON.stringify([...headers.entries()].sort()) })
+    return new Request(`https://edge-proxy.invalid/fetch-v2?${q.toString()}`, { method: 'GET' })
   } catch {
     return null
   }
@@ -209,7 +238,7 @@ function cacheKeyFor(url: string, referer: string): Request | null {
 
 function hasSensitiveHeaders(headers: Headers): boolean {
   for (const name of headers.keys()) {
-    if (SENSITIVE_HEADERS.has(name.toLowerCase())) return true
+    if (SENSITIVE_HEADERS.has(name.toLowerCase()) || !['accept','accept-language','user-agent','referer','content-type','sec-fetch-dest','sec-fetch-mode','sec-fetch-site','sec-fetch-user','upgrade-insecure-requests'].includes(name.toLowerCase())) return true
   }
   return false
 }
@@ -244,15 +273,6 @@ async function readLimitedText(req: Request, maxBytes: number): Promise<string |
   return new TextDecoder().decode(buf)
 }
 
-function minimalHeaders(headers: Headers): Headers {
-  const out = new Headers()
-  for (const name of ['accept', 'accept-language', 'user-agent', 'content-type']) {
-    const value = headers.get(name)
-    if (value) out.set(name, value)
-  }
-  return out
-}
-
 function sourceAuthErrorResponse(code: string, message: string, status: 401 | 502): Response {
   return new Response(JSON.stringify({ code, error: message, message }), {
     status,
@@ -275,19 +295,22 @@ async function fetchWithRedirects(
   method: 'GET' | 'POST',
   headers: Headers,
   body: string | undefined,
+  redirectOrigins: Set<string> = new Set(),
 ): Promise<UpstreamFetchResult> {
+  const deadline = Date.now() + 20_000
   let current = initial
   let currentMethod: 'GET' | 'POST' = method
   let currentBody = body
   let currentHeaders = headers
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (Date.now() >= deadline) return { ok: false, error: '源站响应超时', status: 502 }
     let res: Response
     try {
       res = await fetchWithTimeout(
         current.toString(),
         { method: currentMethod, headers: currentHeaders, body: currentBody, redirect: 'manual' },
-        20_000,
+        Math.max(1, deadline - Date.now()),
       )
     } catch {
       return { ok: false, error: '源站连不上', status: 502 }
@@ -316,9 +339,18 @@ async function fetchWithRedirects(
       res.body?.cancel().catch(() => undefined)
       return { ok: false, error: '重定向目标不允许访问', status: 403 }
     }
-    if (checked.host !== current.host) {
-      currentHeaders = minimalHeaders(currentHeaders)
-      currentHeaders.set('Referer', checked.toString())
+    if (checked.origin !== current.origin) {
+      // 只允许管理员显式批准的 HTTPS CDN，且原始请求为不含凭据/请求体的 GET。
+      if (method !== 'GET' || checked.protocol !== 'https:' || !redirectOrigins.has(checked.origin)) {
+        void res.body?.cancel().catch(() => undefined)
+        return { ok: false, error: '跨源重定向需要重新授权', status: 403 }
+      }
+      const safeHeaders = new Headers()
+      for (const name of ['accept', 'accept-language', 'user-agent']) {
+        const value = currentHeaders.get(name)
+        if (value) safeHeaders.set(name, value)
+      }
+      currentHeaders = safeHeaders
     }
     if ([301, 302, 303].includes(res.status) && currentMethod === 'POST') {
       currentMethod = 'GET'
@@ -333,6 +365,13 @@ async function fetchWithRedirects(
 }
 
 export async function handleFetch(c: Context<Env>) {
+  try { return await handleFetchInner(c) } catch (err) {
+    if (err instanceof Error && /响应(?:过大|超时)/.test(err.message)) return c.json({ error: err.message }, 502)
+    throw err
+  }
+}
+
+async function handleFetchInner(c: Context<Env>) {
   const key = c.req.query('k') ?? ''
   const raw = c.req.query('u') ?? ''
   if (!key || !raw) return c.json({ error: '缺少参数' }, 400)
@@ -359,6 +398,7 @@ export async function handleFetch(c: Context<Env>) {
   }
 
   const method: 'GET' | 'POST' = c.req.method === 'POST' ? 'POST' : 'GET'
+  if (!parsed.scope && (!isCoverProxyOrigin(target) || method !== 'GET')) return c.json({ error: '无源代理仅允许已知图床 GET' }, 403)
   // 客户端发现内容异常（如空分区）重试时带这个头，绕过边缘缓存的读和写
   const noCache = (c.req.header('x-moe-nocache') || '') === '1'
 
@@ -387,7 +427,16 @@ export async function handleFetch(c: Context<Env>) {
   let scopeCfg: SourceSecretColumns | null = null
   if (parsed.scope) {
     scopeCfg = await loadSourceConfig(c.env, parsed.scope.kind, parsed.scope.id)
+    if (!scopeCfg) return c.json({ error: '源已停用或删除' }, 403)
+    if (sourceHasCredentials(scopeCfg)) {
+      if (target.protocol !== 'https:') return c.json({ error: '含凭据的源必须使用 HTTPS' }, 403)
+      const policy = parsed.scope.kind === 'book' ? { source_url: scopeCfg.source_url, rule_json: scopeCfg.policy_rule } : { script: patchComicSourceScript(scopeCfg.policy_rule || '') }
+      if (!isHostAllowed(target.toString(), sourceProxyOrigins(c.env, parsed.scope.kind, parsed.scope.id, policy))) return c.json({ error: '源配置已更新，请重新授权' }, 403)
+    }
   }
+
+  if (!parsed.scope && hasSensitiveHeaders(baseHeaders)) return c.json({ error: '封面代理不支持凭据' }, 403)
+  if (hasSensitiveHeaders(baseHeaders) && target.protocol !== 'https:') return c.json({ error: '含凭据的源必须使用 HTTPS' }, 403)
 
   const bookScopeId = parsed.scope?.kind === 'book' ? parsed.scope.id : null
   let reloginRequired = false
@@ -465,6 +514,9 @@ export async function handleFetch(c: Context<Env>) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
 
+  const permittedRedirects = (headers: Headers) => parsed.scope && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared!.initial.toString())
+    ? explicitSourceProxyOrigins(c.env, parsed.scope.kind, parsed.scope.id) : new Set<string>()
+
   let upstream: Response | null = null
   let cache: Cache | null = null
   let cacheReq: Request | null = null
@@ -473,8 +525,8 @@ export async function handleFetch(c: Context<Env>) {
   while (true) {
     // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
     // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
-    cache = method === 'GET' && !noCache && !hasSensitiveHeaders(prepared.headers) ? edgeCache() : null
-    cacheReq = cache ? cacheKeyFor(prepared.initial.toString(), parsed.referer) : null
+    cache = method === 'GET' && permittedRedirects(prepared.headers).size === 0 && !noCache && !sourceHasCredentials(scopeCfg) && !hasSensitiveHeaders(prepared.headers) && !/[?&](?:token|key|auth|sign|session|password)=/i.test(prepared.initial.toString()) ? edgeCache() : null
+    cacheReq = cache ? cacheKeyFor(prepared.initial.toString(), prepared.headers) : null
     if (cache && cacheReq) {
       try {
         const hit = await cache.match(cacheReq)
@@ -487,7 +539,7 @@ export async function handleFetch(c: Context<Env>) {
               valid = false
             } else {
               try {
-                const hitBuf = await hit.clone().arrayBuffer()
+                const hitBuf = await readBoundedBody(hit.clone(), MAX_PROXY_BYTES)
                 if (looksLikeChallengeHtml(hitBuf, hitCt) || looksLikePollutedHtml(hitBuf, hitCt)) valid = false
               } catch {
                 valid = false
@@ -496,8 +548,10 @@ export async function handleFetch(c: Context<Env>) {
           } else if (imageUrl && !/^image\//i.test(hitCt)) {
             valid = false
           }
+          if (!parsed.scope && !/^image\/(?:jpeg|png|gif|webp|avif|bmp)$/i.test(hitCt)) valid = false
           if (valid) {
             const out = new Headers()
+            secureResponseHeaders(out)
             out.set('Content-Type', hitCt)
             out.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
             return new Response(hit.body, { status: hit.status, headers: out })
@@ -515,7 +569,7 @@ export async function handleFetch(c: Context<Env>) {
       }
     }
 
-    const fetched = await fetchWithRedirects(prepared.initial, method, prepared.headers, prepared.body)
+    const fetched = await fetchWithRedirects(prepared.initial, method, prepared.headers, prepared.body, permittedRedirects(prepared.headers))
     if (!fetched.ok || !fetched.upstream) {
       return c.json({ error: fetched.error ?? '源站连不上' }, (fetched.status ?? 502) as 403 | 502)
     }
@@ -523,7 +577,7 @@ export async function handleFetch(c: Context<Env>) {
 
     let authFailure = false
     if (bookAuthManaged && (upstream.status === 401 || upstream.status === 403)) {
-      const buf = await upstream.arrayBuffer()
+      const buf = await readBoundedBody(upstream, MAX_PROXY_BYTES)
       const sample = new TextDecoder().decode(buf.slice(0, 8192))
       authFailure = isBookAuthFailure(upstream.status, sample)
       if (!authFailure) {
@@ -587,7 +641,7 @@ export async function handleFetch(c: Context<Env>) {
   let pollutedHtml = false
 
   if (/text\/html/i.test(ct) && (method === 'GET' || !/charset\s*=/i.test(ct))) {
-    let buf = await upstream.arrayBuffer()
+    let buf = await readBoundedBody(upstream, MAX_PROXY_BYTES)
     if (
       method === 'GET' &&
       !imageUrl &&
@@ -602,14 +656,14 @@ export async function handleFetch(c: Context<Env>) {
         const retryHeaders = new Headers(prepared.headers)
         retryHeaders.set('Cache-Control', 'no-cache')
         retryHeaders.set('Pragma', 'no-cache')
-        const again = await fetchWithRedirects(prepared.initial, 'GET', retryHeaders, undefined)
+        const again = await fetchWithRedirects(prepared.initial, 'GET', retryHeaders, undefined, permittedRedirects(prepared.headers))
         if (!again.ok || !again.upstream) break
         const againCt = again.upstream.headers.get('Content-Type') ?? ''
         if (!/text\/html/i.test(againCt)) {
           again.upstream.body?.cancel().catch(() => undefined)
           break
         }
-        const againBuf = await again.upstream.arrayBuffer()
+        const againBuf = await readBoundedBody(again.upstream, MAX_PROXY_BYTES)
         if (!looksLikePollutedHtml(againBuf, againCt)) {
           upstream = again.upstream
           ct = againCt
@@ -632,11 +686,7 @@ export async function handleFetch(c: Context<Env>) {
   if (ok && imageUrl && !/^image\//i.test(ct) && !/text\/html/i.test(ct)) {
     let buf = buffered
     if (!buf) {
-      try {
-        buf = await upstream.arrayBuffer()
-      } catch {
-        buf = null
-      }
+      buf = await readBoundedBody(upstream, MAX_PROXY_BYTES)
     }
     if (buf) {
       buffered = buf
@@ -646,6 +696,17 @@ export async function handleFetch(c: Context<Env>) {
     }
   }
 
+  if (!buffered) {
+    buffered = await readBoundedBody(upstream, MAX_PROXY_BYTES)
+    body = buffered
+  }
+  if (!parsed.scope) {
+    const sniffed = sniffImageMime(buffered)
+    if (!sniffed) return c.json({ error: '封面代理仅允许图片' }, 502)
+    ct = sniffed
+  }
+  const shareable = !!cache && !!cacheReq && canShareResponse(upstream)
+  secureResponseHeaders(out)
   const isJson = /application\/json/i.test(ct)
   const htmlMismatch = imageUrl && /text\/html/i.test(ct)
   const challenge = !!buffered && /text\/html/i.test(ct) && looksLikeChallengeHtml(buffered, ct)
@@ -655,46 +716,23 @@ export async function handleFetch(c: Context<Env>) {
   if (ok && (suspicious || pollutedHtml) && !out.has('Retry-After')) out.set('Retry-After', '2')
   out.set(
     'Cache-Control',
-    !ok || isJson || suspicious || pollutedHtml ? 'no-store' : `public, max-age=${CACHE_TTL_SECONDS}`,
+    !ok || !shareable || isJson || suspicious || pollutedHtml ? 'private, no-store' : `public, max-age=${CACHE_TTL_SECONDS}`,
   )
   if (pollutedHtml) out.set('X-Moe-Polluted', '1')
   out.set('Content-Type', ct || 'text/html; charset=utf-8')
 
-  if (cache && cacheReq && ok && !isJson && !suspicious && !pollutedHtml) {
-    const len = Number(upstream.headers.get('content-length') ?? '')
-    const fits = !Number.isFinite(len) || len <= MAX_CACHE_BYTES
-    if (fits) {
-      let buf = buffered
-      if (!buf) {
-        try {
-          buf = await upstream.arrayBuffer()
-        } catch {
-          buf = null
-        }
-      }
-      if (buf) {
-        if (
-          buf.byteLength <= MAX_CACHE_BYTES &&
-          !looksLikeChallengeHtml(buf, ct) &&
-          !looksLikePollutedHtml(buf, ct)
-        ) {
-          const storeHeaders = new Headers()
-          storeHeaders.set('Content-Type', ct || 'text/html; charset=utf-8')
-          storeHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
-          const storeRes = new Response(buf.slice(0), { status: upstream.status, headers: storeHeaders })
-          const task = cache.put(cacheReq, storeRes).catch(() => undefined)
-          try {
-            c.executionCtx.waitUntil(task)
-          } catch {
-            // 没有 executionCtx 时不等写入完成
-          }
-        }
-        return new Response(buf, { status: upstream.status, headers: out })
-      }
-    }
+  if (shareable && cache && cacheReq && ok && !isJson && !suspicious && !pollutedHtml &&
+      buffered.byteLength <= MAX_CACHE_BYTES &&
+      !looksLikeChallengeHtml(buffered, ct) && !looksLikePollutedHtml(buffered, ct)) {
+    const storeHeaders = new Headers()
+    secureResponseHeaders(storeHeaders)
+    storeHeaders.set('Content-Type', ct || 'text/html; charset=utf-8')
+    storeHeaders.set('Cache-Control', `public, max-age=${CACHE_TTL_SECONDS}`)
+    const task = cache.put(cacheReq, new Response(buffered.slice(0), { status: upstream.status, headers: storeHeaders })).catch(() => undefined)
+    try { c.executionCtx.waitUntil(task) } catch { /* 缓存失败不影响响应 */ }
   }
 
   // 盾页或「图片地址返回 HTML」统一转成可重试的网关错误，客户端退避后会再试
   const status = ok && suspicious ? (challenge ? 503 : 502) : upstream.status
-  return new Response(body, { status, headers: out })
+  return new Response([204, 205, 304].includes(status) ? null : body, { status, headers: out })
 }

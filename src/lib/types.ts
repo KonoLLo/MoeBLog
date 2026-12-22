@@ -5,8 +5,10 @@ export type Bindings = {
   CACHE?: KVNamespace
   /** 图床可选后端。注意 R2 在大陆访问同样慢，图片要快得走国内 CDN */
   IMG_BUCKET?: R2Bucket
-  /** 管理员初始密码；未设置时默认 admin，建议线上用 wrangler secret 设置强密码并在后台修改。 */
+  /** 管理员初始密码；首次部署必须通过 wrangler secret 设置强密码。 */
   ADMIN_PASSWORD?: string
+  /** JSON：按已启用源 ID 配置额外允许的代理 origin。 */
+  SOURCE_PROXY_ORIGINS?: string
   /** 登录会话签名密钥 */
   SESSION_SECRET?: string
   /** 播放地址签名密钥，上线用 wrangler secret 设置 */

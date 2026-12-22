@@ -7,6 +7,7 @@ import { toast } from '@/lib/toast'
 interface DriveConfig {
   url: string
   user: string
+  publicRoot: string
   urlFromEnv: boolean
   tokenConfigured: boolean
   passConfigured: boolean
@@ -19,6 +20,7 @@ const DAPI = '/api/drive/admin'
 const cfg = ref<DriveConfig | null>(null)
 const url = ref('')
 const user = ref('')
+const publicRoot = ref('/')
 const pass = ref('')
 const token = ref('')
 const loading = ref(true)
@@ -32,6 +34,7 @@ async function load() {
     cfg.value = await api<DriveConfig>(DAPI + '/config')
     url.value = cfg.value.url || ''
     user.value = cfg.value.user || ''
+    publicRoot.value = cfg.value.publicRoot || '/'
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -42,7 +45,7 @@ async function load() {
 
 async function save() {
   try {
-    await put(DAPI + '/config', { url: url.value, user: user.value, pass: pass.value, token: token.value })
+    await put(DAPI + '/config', { url: url.value, user: user.value, publicRoot: publicRoot.value, pass: pass.value, token: token.value })
     // 凭据不回显，存完就清掉输入框
     pass.value = ''
     token.value = ''
@@ -96,6 +99,11 @@ onMounted(load)
           <div class="field">
             <label>服务地址</label>
             <input v-model="url" class="inp" placeholder="http://127.0.0.1:8788" />
+          </div>
+          <div class="field">
+            <label>公开目录（访客只能访问此目录内的内容）</label>
+            <input v-model="publicRoot" class="inp" placeholder="/public" />
+            <p class="text-xs text-faint">旧配置保留 /；/ 表示公开当前账号所有可读目录，建议指定专用目录并使用只读账号。</p>
           </div>
           <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div class="field !mb-0">

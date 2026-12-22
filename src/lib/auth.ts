@@ -100,9 +100,6 @@ export async function validSession(env: Bindings, db: D1Database, token: string 
   return false
 }
 
-/** 首次部署的默认密码。登录后可以在后台改，改完存哈希，之后默认密码就不再生效 */
-export const DEFAULT_PASSWORD = 'admin'
-
 async function sha256(text: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', enc.encode(text))
   let out = ''
@@ -124,7 +121,7 @@ async function pbkdf2(password: string, salt: Uint8Array, iterations: number): P
 }
 
 /**
- * 密码来源按优先级：后台改过的（数据库里存的是加盐哈希）> 环境变量 ADMIN_PASSWORD > 默认 admin。
+ * 密码来源按优先级：后台改过的（数据库里存的是加盐哈希）> 环境变量 ADMIN_PASSWORD；未配置则拒绝登录。
  * 兼容旧版 salt:sha256 和现行 pbkdf2-sha256$... 两种格式。
  */
 export async function verifyPassword(env: Bindings, db: D1Database, input: string): Promise<boolean> {
@@ -154,7 +151,7 @@ export async function verifyPassword(env: Bindings, db: D1Database, input: strin
     return safeEqual(await sha256(salt + input), hash)
   }
 
-  return safeEqual(input, env.ADMIN_PASSWORD || DEFAULT_PASSWORD)
+  return !!env.ADMIN_PASSWORD && safeEqual(input, env.ADMIN_PASSWORD)
 }
 
 export async function setPassword(db: D1Database, next: string): Promise<void> {

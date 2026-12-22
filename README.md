@@ -82,7 +82,7 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 
 | 名称 | 说明 |
 | --- | --- |
-| `ADMIN_PASSWORD` | 后台初始密码，默认 `admin`；后台修改后以加盐哈希存 D1 |
+| `ADMIN_PASSWORD` | 后台初始密码，须设置 Worker secret；后台修改后以加盐哈希存 D1 |
 | `SESSION_SECRET` / `STREAM_SECRET` | 会话与播放/转发代理的签名密钥；未设或为 `change-me` 时自动生成并存入 D1 |
 | `OPENLIST_URL` / `OPENLIST_TOKEN` | OpenList 网盘对接兜底（后台「网盘对接」填写优先） |
 | `GEMINI_API_KEY` / `GEMINI_BASE` | AI 密钥与接口基址兜底（后台「AI 接入」填写优先） |
@@ -101,7 +101,7 @@ Live2D 运行时在 `public/live2d/`，内置 Whale（小鲸鱼）模型。因 W
 
 ## 注意事项
 
-- 默认后台密码为 `admin`，登录后立即修改；`SESSION_SECRET`、`STREAM_SECRET` 建议设置随机值（未设置会自动生成）。
+- `ADMIN_PASSWORD` 必须设置为强随机密码，新部署未设置时禁止登录；`SESSION_SECRET`、`STREAM_SECRET` 建议设置随机值（未设置会自动生成）。
 - 视频、音乐、漫画、小说为第三方采集内容，本站不存储，请自行确保合规；音乐插件、书源凭据存服务端，仅向对应音源/书源域名由代理注入且不明文下发，只导入可信插件与书源。
 - R2 可能产生超额费用，按需启用；中国大陆访问 Cloudflare 无就近节点，可前置 CDN 加速。
 
@@ -112,3 +112,10 @@ Live2D 运行时在 `public/live2d/`，内置 Whale（小鲸鱼）模型。因 W
 ## 许可协议
 
 本仓库采用 [PolyForm Noncommercial License 1.0.0](./LICENSE)，仅限非商业用途；完整条款见 [LICENSE](./LICENSE)，官方说明见 <https://polyformproject.org/licenses/noncommercial/1.0.0>。
+
+
+### 阅读与漫画代理的来源范围
+
+代理只为已启用书/漫画源签发凭据。默认根据源 URL、规则里的完整 HTTP(S) 地址及独立域名字符串识别 origin（协议、主机、端口）。动态拼接的图床/API、跨域跳转等需要显式配置；不会回退为任意站点的开放代理。来源未识别时，可在 Worker 环境变量 `SOURCE_PROXY_ORIGINS` 中按后台源 ID 补充 JSON，例如 `{"book:12":["https://images.example.org"],"comic:3":["https://api.example.org:8443"]}`。只加入实际所需 origin；凭据仅通过 HTTPS 发送。配置变更后刷新页面重获签名。仅无凭据 GET 可安全跟随显式列出的 HTTPS 新 origin，并清除 Referer 等头；含凭据或 POST 的源应直接请求最终允许地址。
+
+网盘后台可设置公开目录；旧配置继续使用 `/` 以保留访问方式，建议设置独立公开目录，并在 OpenList 为站点使用专用只读账号。

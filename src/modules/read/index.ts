@@ -3,10 +3,10 @@ import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
-import { makeFetchKey, type FetchScope } from '../proxy/fetch'
+import { isCoverProxyOrigin, makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
   BOOK_CONFIG_SUMMARY_COLUMNS,
-  allowedHostsForSource,
+  sourceProxyOrigins,
   bookConfigSummary,
   isHostAllowed,
   parseConfigUpdate,
@@ -40,6 +40,7 @@ read.post('/sign', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式错误' }, 400)
   const base = String(body.base ?? '').trim()
   let referer = String(body.referer ?? '').trim()
   const sourceId = Number(body.sourceId)
@@ -54,7 +55,7 @@ read.post('/sign', async (c) => {
   }
 
   let scope: FetchScope | undefined
-  let ttl = 600
+  const ttl = 600
   if (Number.isInteger(sourceId) || sourceKey) {
     const row = Number.isInteger(sourceId)
       ? await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE id = ? AND enabled = 1')
@@ -64,10 +65,10 @@ read.post('/sign', async (c) => {
           .bind(sourceKey)
           .first<{ id: number; source_url: string; rule_json: string }>()
     if (!row) return c.json({ error: '书源不可用' }, 403)
-    if (isHostAllowed(base, allowedHostsForSource('book', { source_url: row.source_url, rule_json: row.rule_json }))) {
-      scope = { kind: 'book', id: row.id }
-      ttl = 3600
-    }
+    if (!isHostAllowed(base, sourceProxyOrigins(c.env, 'book', row.id, { source_url: row.source_url, rule_json: row.rule_json }))) return c.json({ error: '地址不属于已启用书源' }, 403)
+    scope = { kind: 'book', id: row.id }
+  } else if (!isCoverProxyOrigin(parsedBase)) {
+    return c.json({ error: '需要已启用书源' }, 403)
   }
 
   const key = await makeFetchKey(c.env, c.env.DB, parsedBase.toString(), referer, ttl, scope)

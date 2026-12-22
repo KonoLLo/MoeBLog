@@ -3,6 +3,7 @@ import type { Bindings } from '../../lib/types'
 export interface OpenListConfig {
   url: string
   token: string
+  root: string
 }
 
 /** 配好了给 cfg，配不好给一句能直接显示给用户的 error */
@@ -29,36 +30,40 @@ export interface DriveFile {
  */
 export async function resolveConfig(env: Bindings, db: D1Database): Promise<OpenListState> {
   const { results } = await db
-    .prepare("SELECT key, value FROM site_config WHERE key IN ('openlist_url','openlist_token','openlist_user','openlist_pass')")
+    .prepare("SELECT key, value FROM site_config WHERE key IN ('openlist_url','openlist_token','openlist_user','openlist_pass','openlist_public_root')")
     .all<{ key: string; value: string }>()
   const m = new Map((results ?? []).map((r) => [r.key, (r.value ?? '').trim()]))
 
   const url = (m.get('openlist_url') || (env.OPENLIST_URL ?? '').trim()).replace(/\/+$/, '')
   if (!url) return { cfg: null, error: '还没有填 OpenList 地址' }
 
+  const root = normalizePath(m.get('openlist_public_root') || '/')
+  if (!root) return { cfg: null, error: '公开目录配置无效' }
   const token = m.get('openlist_token') || (env.OPENLIST_TOKEN ?? '').trim()
-  if (token) return { cfg: { url, token }, error: '' }
+  if (token) return { cfg: { url, token, root }, error: '' }
 
   const user = m.get('openlist_user') || ''
   const pass = m.get('openlist_pass') || ''
   if (!user || !pass) return { cfg: null, error: '既没有令牌，也没填用户名和密码' }
 
   try {
-    return { cfg: { url, token: await loginToken(env, url, user, pass) }, error: '' }
+    return { cfg: { url, token: await loginToken(env, url, user, pass), root }, error: '' }
   } catch (e) {
     return { cfg: null, error: e instanceof Error ? e.message : '登录失败' }
   }
 }
 
 async function loginToken(env: Bindings, url: string, user: string, pass: string): Promise<string> {
-  const hit = await env.CACHE?.get('openlist-token')
-  if (hit) return hit
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([url, user, pass])))
+  const key = 'openlist-token-v2:' + Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('')
+  try { const hit = await env.CACHE?.get(key); if (hit) return hit } catch { /* KV 限额时仍可登录 */ }
 
   const res = await fetch(url + '/api/auth/login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0 (compatible; MoeBLog/1.0)' },
     body: JSON.stringify({ username: user, password: pass }),
     signal: AbortSignal.timeout(12_000),
+    redirect: 'manual',
   })
   const data = (await res.json().catch(() => null)) as
     | { code?: number; message?: string; data?: { token?: string } }
@@ -68,7 +73,7 @@ async function loginToken(env: Bindings, url: string, user: string, pass: string
     throw new Error('OpenList 登录没通过：' + String(data?.message || 'HTTP ' + res.status).slice(0, 60))
   }
 
-  await env.CACHE?.put('openlist-token', token, { expirationTtl: 600 })
+  try { await env.CACHE?.put(key, token, { expirationTtl: 600 }) } catch { /* 缓存失败不影响已获 token */ }
   return token
 }
 
@@ -76,9 +81,25 @@ async function loginToken(env: Bindings, url: string, user: string, pass: string
 export function normalizePath(raw: string): string | null {
   const p = raw.trim()
   if (!p.startsWith('/')) return null
-  if (p.split('/').some((seg) => seg === '..')) return null
-  if (p.length > 400) return null
-  return p.replace(/\/{2,}/g, '/')
+  if (p.length > 400 || /[\\\x00-\x1f\x7f]/.test(p)) return null
+  const forbidden = (value: string) => /[\\\x00-\x1f\x7f]/.test(value) ||
+    value.split('/').some((seg) => seg === '..' || seg === '.')
+  if (forbidden(p)) return null
+  // 多次解码校验路径穿越，但保留合法文件名的原始字面值。
+  let decoded = p
+  for (let i = 0; i < 5; i++) {
+    if (!/%[0-9a-f]{2}/i.test(decoded)) break
+    try { const next = decodeURIComponent(decoded); if (forbidden(next)) return null; if (next === decoded) break; decoded = next }
+    catch { return null }
+  }
+  if (/%[0-9a-f]{2}/i.test(decoded)) return null
+  return p.replace(/\/{2,}/g, '/').replace(/\/$/, '') || '/'
+}
+
+export function publicDrivePath(cfg: OpenListConfig, raw: string): string | null {
+  const path = normalizePath(raw)
+  if (!path) return null
+  return cfg.root === '/' ? path : cfg.root + (path === '/' ? '' : path)
 }
 
 async function call<T>(cfg: OpenListConfig, endpoint: string, body: unknown): Promise<T> {
@@ -91,6 +112,7 @@ async function call<T>(cfg: OpenListConfig, endpoint: string, body: unknown): Pr
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15_000),
+    redirect: 'manual',
   })
 
   if (!res.ok) throw new Error(`OpenList 返回 ${res.status}`)
@@ -142,7 +164,11 @@ interface RawGet {
 /** 实时换取下载直链。直链一般 1–2 小时过期，所以不缓存。 */
 export async function getLink(cfg: OpenListConfig, path: string): Promise<string> {
   const d = await call<RawGet>(cfg, '/api/fs/get', { path })
-  if (d.raw_url) return d.raw_url
+  if (d.raw_url) {
+    const u = new URL(d.raw_url)
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) throw new Error('无效下载地址')
+    return u.toString()
+  }
 
   const encoded = path.split('/').map(encodeURIComponent).join('/')
   const sign = d.sign ? `?sign=${encodeURIComponent(d.sign)}` : ''

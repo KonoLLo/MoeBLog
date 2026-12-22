@@ -7,6 +7,7 @@ import {
   b64urlDecode,
   b64urlEncode,
   fetchWithTimeout,
+  readBoundedBody,
   isPublicHost,
   parsePublicHttpUrl,
   safeEqual,
@@ -288,7 +289,9 @@ export async function handleStream(c: Context<Env>) {
   const playlist = isPlaylist(current, ct)
 
   if (playlist) {
-    const text = await upstream.text()
+    let text: string
+    try { text = new TextDecoder().decode(await readBoundedBody(upstream, 2 * 1024 * 1024)) }
+    catch { return c.json({ error: '播放列表过大或响应超时' }, 502) }
     const body = await rewritePlaylist(c.env, c.env.DB, text, current, parsed)
     return new Response(body, {
       headers: {
@@ -306,6 +309,8 @@ export async function handleStream(c: Context<Env>) {
     status: upstream.status,
     headers: {
       'Content-Type': upstream.headers.get('Content-Type') ?? 'video/mp2t',
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'; frame-ancestors 'none'",
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'public, max-age=3600',
       ...(upstream.headers.get('Content-Range') ? { 'Content-Range': upstream.headers.get('Content-Range')! } : {}),

@@ -7,7 +7,7 @@ import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import { patchComicSourceScript } from './sourcePatch'
 import {
   CONFIG_SUMMARY_COLUMNS,
-  allowedHostsForSource,
+  sourceProxyOrigins,
   configSummary,
   hasAccountLoginMethod,
   isHostAllowed,
@@ -68,6 +68,7 @@ comic.post('/sign', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式错误' }, 400)
   const base = String(body.base ?? '').trim()
   let referer = String(body.referer ?? '').trim()
   const sourceKey = String(body.sourceKey ?? '').trim()
@@ -81,16 +82,16 @@ comic.post('/sign', async (c) => {
   }
 
   let scope: FetchScope | undefined
-  let ttl = 600
+  const ttl = 600
   if (sourceKey) {
     const row = await c.env.DB.prepare('SELECT id, script FROM comic_sources WHERE source_key = ? AND enabled = 1')
       .bind(sourceKey)
       .first<{ id: number; script: string }>()
     if (!row) return c.json({ error: '书源不可用' }, 403)
-    if (isHostAllowed(base, allowedHostsForSource('comic', { script: patchComicSourceScript(row.script) }))) {
-      scope = { kind: 'comic', id: row.id }
-      ttl = 3600
-    }
+    if (!isHostAllowed(base, sourceProxyOrigins(c.env, 'comic', row.id, { script: patchComicSourceScript(row.script) }))) return c.json({ error: '地址不属于已启用漫画源' }, 403)
+    scope = { kind: 'comic', id: row.id }
+  } else {
+    return c.json({ error: '需要已启用漫画源' }, 403)
   }
 
   const key = await makeFetchKey(c.env, c.env.DB, parsedBase.toString(), referer, ttl, scope)

@@ -2,9 +2,9 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { invalidate } from '../../lib/cache'
-import { listDir, resolveConfig } from './openlist'
+import { listDir, normalizePath, resolveConfig } from './openlist'
 
-const CFG_KEYS = ['openlist_url', 'openlist_token', 'openlist_user', 'openlist_pass']
+const CFG_KEYS = ['openlist_url', 'openlist_token', 'openlist_user', 'openlist_pass', 'openlist_public_root']
 
 export function adminRoutes() {
   const admin = new Hono<{ Bindings: Bindings }>()
@@ -29,6 +29,7 @@ export function adminRoutes() {
 
     return c.json({
       url: dbUrl || envUrl,
+      publicRoot: m.get('openlist_public_root') || '/',
       user: m.get('openlist_user') || '',
       tokenConfigured: !!(dbToken || envToken),
       passConfigured: !!m.get('openlist_pass'),
@@ -39,13 +40,14 @@ export function adminRoutes() {
 
   /** 保存配置。密码和令牌留空表示不改，避免误清空后连不上 */
   admin.put('/config', async (c) => {
-    let body: { url?: unknown; user?: unknown; pass?: unknown; token?: unknown }
+    let body: { url?: unknown; user?: unknown; pass?: unknown; token?: unknown; publicRoot?: unknown }
     try {
       body = await c.req.json()
     } catch {
       return c.json({ error: '请求格式错误' }, 400)
     }
 
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: '请求格式错误' }, 400)
     const url = String(body.url ?? '').trim().replace(/\/+$/, '')
     if (url) {
       try {
@@ -57,6 +59,11 @@ export function adminRoutes() {
     }
 
     const items: [string, string][] = []
+    if (body.publicRoot !== undefined) {
+      const root = normalizePath(String(body.publicRoot))
+      if (!root) return c.json({ error: '公开目录路径无效' }, 400)
+      items.push(['openlist_public_root', root])
+    }
     if (body.url !== undefined) items.push(['openlist_url', url])
     if (body.user !== undefined) items.push(['openlist_user', String(body.user).trim().slice(0, 80)])
     if (body.pass) items.push(['openlist_pass', String(body.pass).slice(0, 200)])
@@ -84,7 +91,7 @@ export function adminRoutes() {
 
     const started = Date.now()
     try {
-      const r = await listDir(cfg, '/')
+      const r = await listDir(cfg, cfg.root)
       return c.json({ ok: true, count: r.files.length, latency: Date.now() - started, provider: r.provider })
     } catch (e) {
       const msg = e instanceof Error ? e.message : '连不上'

@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
-import { getLink, listDir, normalizePath, resolveConfig } from './openlist'
+import { getLink, listDir, normalizePath, publicDrivePath, resolveConfig } from './openlist'
 import { adminRoutes } from './admin'
 
 const drive = new Hono<{ Bindings: Bindings }>()
@@ -23,7 +23,7 @@ drive.get('/list', async (c) => {
   if (!path) return c.json({ error: '路径不合法' }, 400)
 
   try {
-    const r = await listDir(cfg, path, Math.max(1, Math.min(100000, Math.trunc(Number(c.req.query("page"))) || 1)))
+    const r = await listDir(cfg, publicDrivePath(cfg, path)!, Math.max(1, Math.min(100000, Math.trunc(Number(c.req.query("page"))) || 1)))
     return c.json({ path, ...r })
   } catch (e) {
     return c.json({ error: reason(e, '读取失败') }, 502)
@@ -39,7 +39,8 @@ drive.get('/link', async (c) => {
   if (!path || path === '/') return c.json({ error: '路径不合法' }, 400)
 
   try {
-    const url = await getLink(cfg, path)
+    const url = await getLink(cfg, publicDrivePath(cfg, path)!)
+    c.header('Cache-Control', 'private, no-store')
     return c.redirect(url, 302)
   } catch (e) {
     return c.json({ error: reason(e, '取直链失败') }, 502)
@@ -52,7 +53,7 @@ drive.get('/status', async (c) => {
   if (!cfg) return c.json({ configured: false, error })
 
   try {
-    const r = await listDir(cfg, '/')
+    const r = await listDir(cfg, cfg.root)
     return c.json({ configured: true, ok: true, rootCount: r.files.length, provider: r.provider })
   } catch (e) {
     return c.json({ configured: true, ok: false, error: reason(e, '连不上') })

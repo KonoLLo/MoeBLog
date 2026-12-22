@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { activeBackend, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
-import { cacheJson, invalidate, invalidatePrefix } from '../../lib/cache'
+import { invalidate, invalidatePrefix } from '../../lib/cache'
 
 const img = new Hono<{ Bindings: Bindings }>()
 
@@ -132,14 +132,11 @@ img.delete('/:id', requireAdmin(), async (c) => {
   if (!row) return c.json({ error: '图片不存在' }, 404)
 
   const cfg = await loadImgConfig(c.env, c.env.DB)
-  const backend = activeBackend(c.env, cfg)
-  if (backend && backend.name === row.backend) {
-    try {
-      await backend.remove(row.remote_key)
-    } catch {
-      // 后端删失败也继续清索引，否则会留下永远删不掉的记录
-    }
-  }
+  // 历史记录按原后端删除；远端失败时保留索引，避免无记录的孤儿文件。
+  const backend = activeBackend(c.env, { ...cfg, backend: row.backend })
+  if (!backend) return c.json({ error: '原图床后端未配置，请恢复配置后重试' }, 409)
+  try { await backend.remove(row.remote_key) }
+  catch { return c.json({ error: '远端删除失败，图片记录已保留，可重试' }, 502) }
 
   await c.env.DB.batch([
     c.env.DB.prepare('DELETE FROM albums WHERE image_id = ?').bind(id),
@@ -157,12 +154,17 @@ img.get('/r2/*', async (c) => {
   const key = c.req.path.replace(/^\/api\/img\/r2\//, '')
   if (!key || key.includes('..')) return c.json({ error: '路径不合法' }, 400)
 
+  const row = await c.env.DB.prepare("SELECT mime FROM images WHERE backend = 'r2' AND remote_key = ?")
+    .bind(key).first<{ mime: string }>()
+  if (!row || !isAllowedMime(row.mime)) return c.json({ error: '图片不存在' }, 404)
   const obj = await bucket.get(key)
   if (!obj) return c.json({ error: '图片不存在' }, 404)
 
   return new Response(obj.body, {
     headers: {
-      'Content-Type': obj.httpMetadata?.contentType ?? 'application/octet-stream',
+      'Content-Type': row.mime,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "sandbox; default-src 'none'",
       'Cache-Control': 'public, max-age=31536000, immutable',
       ETag: obj.httpEtag,
     },
@@ -172,8 +174,11 @@ img.get('/r2/*', async (c) => {
 /** Telegram 后端的图片读取：按 fileId 缓存转发结果，每个文件一小时只回源一次 */
 img.get('/tg/:fileId', async (c) => {
   const fileId = c.req.param('fileId')
+  const row = await c.env.DB.prepare("SELECT mime FROM images WHERE backend = 'telegram' AND url = ?")
+    .bind('/api/img/tg/' + fileId).first<{ mime: string }>()
+  if (!row || !isAllowedMime(row.mime)) return c.json({ error: '图片不存在' }, 404)
   const cache = caches.default
-  const cacheKey = new Request(`https://moehub-cache.internal/img-tg/${encodeURIComponent(fileId)}`)
+  const cacheKey = new Request(`https://moehub-cache.internal/img-tg-v2/${encodeURIComponent(fileId)}`)
   try {
     const hit = await cache.match(cacheKey)
     if (hit) return hit
@@ -188,6 +193,7 @@ img.get('/tg/:fileId', async (c) => {
   try {
     const r = await fetch(`https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`, {
       signal: AbortSignal.timeout(10_000),
+      redirect: 'manual',
     })
     const d = (await r.json()) as { ok?: boolean; description?: string; result?: { file_path?: string } }
     const path = d.result?.file_path
@@ -197,24 +203,17 @@ img.get('/tg/:fileId', async (c) => {
     // 不能 302 到 api.telegram.org/file/bot<token>/... ：那等于把 Bot Token 发给每个看图的人
     const file = await fetch(`https://api.telegram.org/file/bot${token}/${path}`, {
       signal: AbortSignal.timeout(20_000),
+      redirect: 'manual',
     })
     if (!file.ok) return c.json({ error: `Telegram 返回 ${file.status}` }, 502)
 
     // Telegram 的下载地址恒给 application/octet-stream，照抄过去，站外引用和
     // 直接打开链接会被当成文件下载而不是显示图片
-    const upstream = file.headers.get('Content-Type') || ''
-    // 上传时按文件头嗅探过真实类型，存在库里；file_path 不一定带扩展名，别只靠它
-    const mimeInfo = await cacheJson<{ mime: string | null }>(c.executionCtx, `img-mime:tg:${fileId}`, 86400, async () => {
-      const row = await c.env.DB.prepare('SELECT mime FROM images WHERE url = ?')
-        .bind('/api/img/tg/' + fileId)
-        .first<{ mime: string }>()
-      return { mime: row?.mime ?? null }
-    })
-    const stored = mimeInfo.mime
-
     const response = new Response(file.body, {
       headers: {
-        'Content-Type': stored || (upstream.startsWith('image/') ? upstream : mimeOf(path)),
+        'Content-Type': row.mime,
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'",
         // getFile 给的地址一小时就换，缓存只开一小时，别拿过期地址喂用户
         'Cache-Control': 'public, max-age=3600',
       },
@@ -230,11 +229,6 @@ img.get('/tg/:fileId', async (c) => {
     return c.json({ error: 'Telegram 连不上' }, 502)
   }
 })
-
-function mimeOf(path: string): string {
-  const ext = path.split('.').pop()?.toLowerCase()
-  return { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif' }[ext ?? ''] ?? 'application/octet-stream'
-}
 
 /** 从 GitHub 仓库拉随机图清单，存进 site_config。比在后台手写 URL 数组好维护。 */
 img.post('/cover-sync', requireAdmin(), async (c) => {

@@ -102,6 +102,7 @@ function webdav(cfg: ImgConfig): ImageBackend | null {
         headers: headers({ 'Content-Type': mime }),
         body,
         signal: AbortSignal.timeout(45_000),
+        redirect: 'manual',
       })
       if (!res.ok && res.status !== 201 && res.status !== 204) {
         throw new Error(`WebDAV 上传失败：${res.status}`)
@@ -109,11 +110,13 @@ function webdav(cfg: ImgConfig): ImageBackend | null {
       return { url: `${publicBase}/${key}` }
     },
     async remove(key) {
-      await fetch(`${base}/${key}`, {
+      const res = await fetch(`${base}/${key}`, {
         method: 'DELETE',
         headers: headers(),
         signal: AbortSignal.timeout(20_000),
+        redirect: 'manual',
       })
+      if (!res.ok && res.status !== 404) throw new Error(`WebDAV 删除失败：${res.status}`)
     },
   }
 }
@@ -135,6 +138,7 @@ function telegram(cfg: ImgConfig): ImageBackend | null {
         method: 'POST',
         body: form,
         signal: AbortSignal.timeout(45_000),
+        redirect: 'manual',
       })
       if (!res.ok) throw new Error(`Telegram 上传失败：${res.status}`)
 
