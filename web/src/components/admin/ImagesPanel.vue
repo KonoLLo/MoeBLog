@@ -5,7 +5,9 @@ import { Copy, Images, Loader2, Save, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { RequestScope } from '@/lib/abort'
-import { makeThumbnail, originalOnPreviewError } from '@/lib/imageThumbnail'
+import { originalOnPreviewError } from '@/lib/imageThumbnail'
+import { publicImageUrl } from '../../../../src/lib/imageVariants'
+import { GALLERY_BATCH_LIMIT, uploadGalleryBatch, type GalleryUploadResult } from '@/lib/galleryUpload'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 interface ImgConfig {
@@ -40,6 +42,7 @@ const loading = ref(true)
 const err = ref('')
 const uploading = ref(false)
 const upMsg = ref('')
+const uploadResults=ref<GalleryUploadResult[]>([])
 
 const form = reactive({
   backend: 'webdav',
@@ -134,35 +137,35 @@ async function saveConfig() {
   }
 }
 
-async function upload(file: File | undefined) {
-  if (!file || uploading.value || !canUpload.value) return
-  uploading.value = true
-  upMsg.value = '上传中…'
+async function upload(files: FileList | null | undefined) {
+  if (!files?.length || uploading.value || !canUpload.value) return
+  if(files.length>GALLERY_BATCH_LIMIT){toast(`一次最多选择 ${GALLERY_BATCH_LIMIT} 张图片`,'err');return}
+  const target=uploadBackend.value
+  if(!target)return
+  const telegramPreview=telegramThumb.value
+  const batch=Array.from(files)
+  uploading.value=true
+  uploadResults.value=[]
   try {
-    const fd = new FormData()
-    fd.append('file', file)
-    const target=uploadBackend.value
-    const thumbAllowed=target!=='telegram'||telegramThumb.value
-    if(target)fd.append('backend',target)
-    if(thumbAllowed){const thumb=await makeThumbnail(file);if(thumb){fd.append('thumbnail',thumb,thumb.type==='image/jpeg'?'preview.jpg':'preview.webp');if(target==='telegram')fd.append('telegramThumbnail','1')}}
-    const r = await fetch('/api/img/upload', { method: 'POST', body: fd })
-    const d = await r.json()
-    if (!r.ok) throw new Error(d.error || '上传失败')
-    upMsg.value = ''
-    toast(d.thumbnailWarning||'上传成功',d.thumbnailWarning?'err':'ok')
+    uploadResults.value=await uploadGalleryBatch(batch,target,telegramPreview,(current,total,name)=>{
+      upMsg.value=`正在处理 ${current}/${total}：${name}`
+    })
+    const success=uploadResults.value.filter(r=>r.ok).length
+    const warnings=uploadResults.value.filter(r=>r.warning).length
+    const skipped=uploadResults.value.filter(r=>r.skipped).length
+    const failed=batch.length-success-skipped
+    upMsg.value=`上传完成：成功 ${success} 张${warnings?`（含 ${warnings} 张缩略图警告）`:''}${failed?`，失败 ${failed} 张`:''}${skipped?`，未上传 ${skipped} 张`:''}`
+    toast(upMsg.value,failed||skipped||warnings?'err':'ok')
+    // Refresh once after the batch, including uncertain network results.
     await loadImages([0],true)
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : '上传失败'
-    upMsg.value = msg
-    toast(msg, 'err')
   } finally {
-    uploading.value = false
+    uploading.value=false
   }
 }
 
 function onDrop(e: DragEvent) {
   e.preventDefault()
-  upload(e.dataTransfer?.files?.[0])
+  upload(e.dataTransfer?.files)
 }
 
 async function remove(im:ImgRow){
@@ -384,7 +387,7 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
         </p>
       </section>
 
-      <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div class="mb-4 grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
         <section class="card p-5">
           <h3 class="h-sec mb-4">上传</h3>
           <div class="field"><label>本次上传到</label><SelectMenu v-model="uploadTarget" block :options="uploadOptions" /></div>
@@ -396,20 +399,25 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
           >
             <input
               type="file"
+              multiple
               accept="image/jpeg,image/png,image/webp,image/gif"
               class="hidden"
               :disabled="uploading || !canUpload"
-              @change="(e) => { const input=e.target as HTMLInputElement; upload(input.files?.[0]); input.value='' }"
+              @change="(e) => { const input=e.target as HTMLInputElement; upload(input.files); input.value='' }"
             />
             <Upload class="mb-2 size-6 text-primary" />
-            <div class="text-[14.5px] font-semibold">点击选择图片，或拖到这里</div>
-            <div class="mt-1 text-[12px] text-faint">JPG / PNG / WebP / GIF，单张不超过 10 MB</div>
+            <div class="text-[14.5px] font-semibold">点击选择多张图片，或拖到这里</div>
+            <div class="mt-1 text-[12px] text-faint">JPG / PNG / WebP / GIF，单张不超过 10 MB，每批最多 {{ GALLERY_BATCH_LIMIT }} 张</div>
           </label>
-          <p v-if="upMsg || uploading" class="mt-3 text-[12.5px] text-faint">{{ upMsg }}</p>
+          <p v-if="upMsg || uploading" role="status" class="mt-3 break-words text-[12.5px] text-faint">{{ upMsg }}</p>
+          <ul v-if="uploadResults.some(r=>!r.ok||r.warning)" class="mt-2 max-h-40 space-y-1 overflow-auto text-[12px] text-faint">
+            <template v-for="(result,i) in uploadResults" :key="i">
+              <li v-if="!result.ok||result.warning" class="break-words">{{ result.name }}：{{result.ok?'原图上传成功，'+result.warning:result.message}}</li>
+            </template>
+          </ul>
         </section>
-      </div>
 
-      <section class="card p-5">
+      <section class="card min-w-0 p-5">
         <div class="mb-4 flex items-center justify-between">
           <h3 class="h-sec">图片库</h3>
           <span class="text-[12.5px] text-faint">共 {{ imageTotal }} 张</span>
@@ -437,13 +445,15 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
         <p v-if="imageErr" class="text-err" role="alert">{{ imageErr }}</p>
         <div v-if="imageBusy && !images.length" class="empty">加载中…</div>
         <div v-else-if="!images.length" class="empty">还没有图片</div>
-        <div v-else class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+        <div v-else class="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-4">
           <div
             v-for="im in images"
             :key="im.id"
             class="group relative overflow-hidden rounded-md border border-line bg-surface-2"
           >
-            <img :src="im.thumb_url || im.url" @error="originalOnPreviewError($event,im.url)" :alt="im.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
+            <a :href="publicImageUrl(im.url)||undefined" target="_blank" rel="noopener noreferrer" :aria-label="'查看原图：'+im.name" title="查看原图" class="block">
+              <img :src="im.thumb_url || im.url" @error="originalOnPreviewError($event,im.url)" :alt="im.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
+            </a>
             <span class="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 text-[11px] text-white">{{ backendLabel(im.backend) }}</span>
             <div class="ops absolute inset-x-0 bottom-0 flex gap-1 bg-gradient-to-t from-black/70 to-transparent p-2">
               <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="复制外链" @click="copy(im.url)">
@@ -460,6 +470,7 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
         </div>
         <div class="mt-4 flex items-center justify-center gap-3"><button class="btn btn-soft btn-sm" :disabled="imageBusy || imageCursors.length<=1" @click="imagePage(false)">上一页</button><span class="text-sm text-dim">第 {{ imageCursors.length }} 页</span><button class="btn btn-soft btn-sm" :disabled="imageBusy || imageNext===null" @click="imagePage(true)">下一页</button></div>
       </section>
+      </div>
       <section class="card mt-4 p-5">
         <div class="mb-4 flex items-center justify-between">
           <h3 class="h-sec">相册</h3>
@@ -489,8 +500,8 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
                 :key="a.id"
                 class="group relative aspect-square overflow-hidden rounded-md border border-line bg-surface-2"
               >
+                <a v-if="a.url" :href="publicImageUrl(a.url)||undefined" target="_blank" rel="noopener noreferrer" :aria-label="'查看原图：'+f.name" title="查看原图" class="block h-full w-full">
                 <img
-                  v-if="a.url"
                   :src="a.thumb_url || a.url" @error="originalOnPreviewError($event,a.url)"
                   :alt="f.name"
                   loading="lazy"
@@ -498,6 +509,7 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
                   referrerpolicy="no-referrer"
                   class="h-full w-full object-cover"
                 />
+                </a>
                 <div v-else class="grid h-full place-items-center text-[11px] text-faint">图已删</div>
                 <span v-if="a.backend" class="absolute left-1 top-1 rounded bg-black/65 px-1 text-[10px] text-white">{{ backendLabel(a.backend) }}</span>
                 <button
