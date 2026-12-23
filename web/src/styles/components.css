@@ -648,3 +648,54 @@
   opacity: 0;
   transform: translateY(8px) scale(0.98);
 }
+
+/* Independent backdrop and panel motion. Keep the full viewport mask fixed. */
+.ui-layer-enter-active {
+  transition: opacity var(--dur-normal) var(--ease-out);
+}
+.ui-layer-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.ui-layer-enter-from,
+.ui-layer-leave-to {
+  opacity: 0;
+}
+.ui-layer-enter-active > .ui-layer-panel {
+  transition: transform var(--dur-normal) var(--ease);
+}
+.ui-layer-leave-active > .ui-layer-panel {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.ui-layer-enter-from > .ui-layer-panel,
+.ui-layer-leave-to > .ui-layer-panel {
+  transform: var(--ui-layer-start, translateY(6px) scale(0.98));
+}
+.ui-layer-panel--left { --ui-layer-start: translateX(-100%); }
+.ui-layer-panel--bottom { --ui-layer-start: translateY(100%); }
+
+/* Menus move from their actual anchor instead of shifting the whole layer. */
+.ui-menu-enter-active {
+  transition: opacity var(--dur-normal) var(--ease-out), transform var(--dur-normal) var(--ease);
+}
+.ui-menu-leave-active {
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.ui-menu-enter-active,
+.ui-menu-leave-active { transform-origin: top center; }
+.ui-menu-enter-from,
+.ui-menu-leave-to {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+}
+.ui-menu-enter-active[data-placement='up'],
+.ui-menu-leave-active[data-placement='up'] { transform-origin: bottom center; }
+.ui-menu-enter-from[data-placement='up'],
+.ui-menu-leave-to[data-placement='up'] { transform: translateY(4px) scale(0.98); }
+@media (prefers-reduced-motion: reduce) {
+  .ui-layer-enter-from > .ui-layer-panel,
+  .ui-layer-leave-to > .ui-layer-panel,
+  .ui-menu-enter-from,
+  .ui-menu-leave-to,
+  .ui-menu-enter-from[data-placement='up'],
+  .ui-menu-leave-to[data-placement='up'] { transform: none; }
+}

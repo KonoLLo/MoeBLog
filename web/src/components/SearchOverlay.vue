@@ -34,13 +34,13 @@ watch(
 </script>
 
 <template>
-  <Transition name="pop">
+  <Transition name="ui-layer">
     <div
       v-if="ui.search"
       class="fixed inset-0 z-[60] flex justify-center items-start px-4 bg-black/35 pt-[min(14dvh,96px)] backdrop-blur-[2px]"
       @click="ui.search = false"
     >
-      <div class="w-full min-w-0 max-w-[620px] max-h-[76dvh] overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface shadow-3" @click.stop>
+      <div class="ui-layer-panel w-full min-w-0 max-w-[620px] max-h-[76dvh] overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface shadow-3" @click.stop>
         <form class="flex items-center gap-3 border-b border-line px-4" @submit.prevent="submit">
           <Search class="size-5 shrink-0 text-faint" />
           <input

@@ -368,31 +368,33 @@ onBeforeUnmount(() => {
     </aside>
 
     <!-- 移动端：目录收成浮动按钮 + 抽屉 -->
-    <button v-if="showToc" class="toc-fab" aria-label="打开目录" @click="tocOpen = true">
-      <List class="size-5" />
-    </button>
-    <Transition name="pop">
-      <div v-if="tocOpen" class="toc-mask" @click.self="tocOpen = false">
-        <div class="toc-drawer card">
-          <div class="mb-2 flex items-center justify-between">
-            <h2 class="h-sec"><List class="size-4" />目录</h2>
-            <button class="ico" aria-label="关闭目录" @click="tocOpen = false"><X class="size-4" /></button>
+    <Teleport to="body">
+      <button v-if="showToc" class="toc-fab" aria-label="打开目录" @click="tocOpen = true">
+        <List class="size-5" />
+      </button>
+      <Transition name="ui-layer">
+        <div v-if="tocOpen" class="toc-mask" @click.self="tocOpen = false">
+          <div class="toc-drawer card ui-layer-panel ui-layer-panel--bottom">
+            <div class="mb-2 flex items-center justify-between">
+              <h2 class="h-sec"><List class="size-4" />目录</h2>
+              <button class="ico" aria-label="关闭目录" @click="tocOpen = false"><X class="size-4" /></button>
+            </div>
+            <nav class="toc">
+              <a
+                v-for="t in outline"
+                :key="t.id"
+                :href="'#' + t.id"
+                class="toc-item"
+                :class="t.level === 3 ? 'lv3' : t.level > 3 ? 'lv4' : ''"
+                @click="tocOpen = false"
+              >
+                {{ t.text }}
+              </a>
+            </nav>
           </div>
-          <nav class="toc">
-            <a
-              v-for="t in outline"
-              :key="t.id"
-              :href="'#' + t.id"
-              class="toc-item"
-              :class="t.level === 3 ? 'lv3' : t.level > 3 ? 'lv4' : ''"
-              @click="tocOpen = false"
-            >
-              {{ t.text }}
-            </a>
-          </nav>
         </div>
-      </div>
-    </Transition>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 

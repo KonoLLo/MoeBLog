@@ -286,9 +286,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     </div>
 
     <!-- 窄屏导航抽屉：侧栏在 1024px 以下收起，靠汉堡按钮拉出来 -->
-    <Transition name="pop">
+    <Transition name="ui-layer">
       <div v-if="drawer" class="adm-mask" @click.self="drawer = false">
-        <div class="adm-drawer">
+        <div class="adm-drawer ui-layer-panel ui-layer-panel--left">
           <div class="adm-drawer-head">
             <b class="adm-brand">{{ siteName }}</b>
             <button class="ico" aria-label="关闭菜单" @click="drawer = false"><X class="size-4" /></button>

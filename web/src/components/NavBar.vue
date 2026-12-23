@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
             <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': moreOpen }" />
           </button>
 
-          <Transition name="pop">
+          <Transition name="ui-menu">
             <div
               v-if="moreOpen"
               class="absolute left-1/2 top-[calc(100%+10px)] w-[300px] -translate-x-1/2 float p-2"
@@ -231,7 +231,7 @@ onBeforeUnmount(() => {
     </nav>
 
     <!-- 移动端抽屉 -->
-    <Transition name="pop">
+    <Transition name="ui-menu">
       <div
         v-if="mobileOpen"
         class="mt-2 float p-3 pointer-events-auto min-[1152px]:hidden max-h-[calc(100dvh-var(--nav-height)-var(--nav-top)-24px)] overflow-y-auto overscroll-contain"

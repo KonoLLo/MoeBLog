@@ -160,51 +160,53 @@ onBeforeUnmount(() => {
     <div ref="moreBox" class="g-sentinel" aria-hidden="true"></div>
 
     <!-- 大图预览：顶栏、中间图、底栏三段分开，图片永远不会被按钮和信息压住 -->
-    <Transition name="pop">
-      <div v-if="preview" class="fixed inset-0 z-[80] flex flex-col bg-black/88 backdrop-blur-sm">
-        <div class="flex shrink-0 items-center gap-3 px-4 py-3 text-white sm:px-6">
-          <b class="min-w-0 flex-1 truncate text-[14.5px]">{{ preview.name }}</b>
-          <span class="num shrink-0 text-[12.5px] text-white/60">{{ idx + 1 }} / {{ images.length }}</span>
-          <button class="lb-btn" @click="idx = -1"><X class="size-4" />关闭</button>
-        </div>
+    <Teleport to="body">
+      <Transition name="ui-layer">
+        <div v-if="preview" class="fixed inset-0 z-[80] flex flex-col bg-black/88 backdrop-blur-sm">
+          <div class="flex shrink-0 items-center gap-3 px-4 py-3 text-white sm:px-6">
+            <b class="min-w-0 flex-1 truncate text-[14.5px]">{{ preview.name }}</b>
+            <span class="num shrink-0 text-[12.5px] text-white/60">{{ idx + 1 }} / {{ images.length }}</span>
+            <button class="lb-btn" @click="idx = -1"><X class="size-4" />关闭</button>
+          </div>
 
-        <div
-          class="relative flex min-h-0 flex-1 items-center justify-center px-3 sm:px-16"
-          @click.self="idx = -1"
-        >
-          <button
-            class="lb-arrow left-4 hidden sm:grid"
-            aria-label="上一张"
-            @click="step(-1)"
+          <div
+            class="relative flex min-h-0 flex-1 items-center justify-center px-3 sm:px-16"
+            @click.self="idx = -1"
           >
-            <ChevronLeft class="size-5" />
-          </button>
-          <img
-            :src="preview.url"
-            :alt="preview.name"
-            referrerpolicy="no-referrer"
-            class="max-h-full max-w-full rounded-[var(--radius-image)] object-contain"
-          />
-          <button
-            class="lb-arrow right-4 hidden sm:grid"
-            aria-label="下一张"
-            @click="step(1)"
-          >
-            <ChevronRight class="size-5" />
-          </button>
-        </div>
+            <button
+              class="lb-arrow left-4 hidden sm:grid"
+              aria-label="上一张"
+              @click="step(-1)"
+            >
+              <ChevronLeft class="size-5" />
+            </button>
+            <img
+              :src="preview.url"
+              :alt="preview.name"
+              referrerpolicy="no-referrer"
+              class="max-h-full max-w-full rounded-[var(--radius-image)] object-contain"
+            />
+            <button
+              class="lb-arrow right-4 hidden sm:grid"
+              aria-label="下一张"
+              @click="step(1)"
+            >
+              <ChevronRight class="size-5" />
+            </button>
+          </div>
 
-        <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[12.5px] text-white/70 sm:px-6">
-          <span v-if="preview.name">{{ preview.name }}</span>
-          <span v-if="preview.size">{{ fmtSize(preview.size) }}</span>
-          <span v-if="preview.created_at">{{ fmtDate(preview.created_at) }}</span>
-          <span class="ml-auto flex items-center gap-2 sm:hidden">
-            <button class="lb-btn" aria-label="上一张" @click="step(-1)"><ChevronLeft class="size-4" /></button>
-            <button class="lb-btn" aria-label="下一张" @click="step(1)"><ChevronRight class="size-4" /></button>
-          </span>
+          <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[12.5px] text-white/70 sm:px-6">
+            <span v-if="preview.name">{{ preview.name }}</span>
+            <span v-if="preview.size">{{ fmtSize(preview.size) }}</span>
+            <span v-if="preview.created_at">{{ fmtDate(preview.created_at) }}</span>
+            <span class="ml-auto flex items-center gap-2 sm:hidden">
+              <button class="lb-btn" aria-label="上一张" @click="step(-1)"><ChevronLeft class="size-4" /></button>
+              <button class="lb-btn" aria-label="下一张" @click="step(1)"><ChevronRight class="size-4" /></button>
+            </span>
+          </div>
         </div>
-      </div>
-    </Transition>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 

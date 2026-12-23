@@ -171,12 +171,13 @@ onBeforeUnmount(() => {
   </div>
 
   <Teleport to="body">
-    <Transition name="pop">
+    <Transition name="ui-menu">
       <ul
         v-if="open"
         :id="listId"
         ref="list"
         class="sel-list"
+        :data-placement="pos.up ? 'up' : 'down'"
         role="listbox"
         :aria-label="props.srLabel || '选项'"
         :style="{

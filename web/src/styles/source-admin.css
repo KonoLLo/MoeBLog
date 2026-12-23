@@ -1010,7 +1010,7 @@ html[data-theme="dark"] .adm-src .card {
   background: var(--src-overlay);
   backdrop-filter: blur(3px);
   -webkit-backdrop-filter: blur(3px);
-  animation: src-fade 0.16s ease;
+  animation: src-fade var(--dur-normal) var(--ease-out);
 }
 @keyframes src-fade {
   from {
@@ -1030,7 +1030,7 @@ html[data-theme="dark"] .adm-src .card {
   background: var(--src-paper);
   box-shadow: var(--src-shadow-pop);
   overflow: hidden;
-  animation: src-pop 0.18s ease;
+  animation: src-pop var(--dur-normal) var(--ease);
 }
 .src-modal:focus,
 .src-modal:focus-visible {
@@ -1041,11 +1041,9 @@ html[data-theme="dark"] .adm-src .card {
 }
 @keyframes src-pop {
   from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.992);
+    transform: translateY(6px) scale(0.98);
   }
   to {
-    opacity: 1;
     transform: none;
   }
 }

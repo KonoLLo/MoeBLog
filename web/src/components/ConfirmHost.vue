@@ -26,7 +26,7 @@ function onKey(e: KeyboardEvent) {
 
 <template>
   <Teleport to="body">
-    <Transition name="pop" appear>
+    <Transition name="ui-layer" appear>
       <div
         v-if="confirmState"
         class="fixed inset-0 z-[130] grid place-items-center bg-black/35 p-5 backdrop-blur-[2px]"
@@ -36,7 +36,7 @@ function onKey(e: KeyboardEvent) {
         @keydown="onKey"
         @click.self="answerConfirm(false)"
       >
-        <div class="card w-[min(92vw,420px)] p-6">
+        <div class="ui-layer-panel card w-[min(92vw,420px)] p-6">
           <h3 class="text-[17px] font-bold leading-[24px] text-text">{{ confirmState.title }}</h3>
           <p v-if="confirmState.text" class="mt-2 text-[14px] leading-[22px] text-dim">
             {{ confirmState.text }}

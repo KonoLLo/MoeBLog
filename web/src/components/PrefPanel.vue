@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
     <Transition name="pref-fade">
       <div v-if="ui.pref" class="pref-backdrop" aria-hidden="true" @click="ui.pref = false"></div>
     </Transition>
-    <Transition name="pop">
+    <Transition name="ui-menu">
       <div
         v-if="ui.pref"
         class="pref-panel float"
