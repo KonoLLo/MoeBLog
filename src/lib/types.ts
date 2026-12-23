@@ -9,6 +9,10 @@ export type Bindings = {
   ADMIN_PASSWORD?: string
   /** 登录会话签名密钥 */
   SESSION_SECRET?: string
+  /** Default-off, explicit private book account candidate; deployment-only reviewed registry and distinct AEAD key. */
+  BOOK_PRIVATE_ENABLED?: string
+  BOOK_PRIVATE_PROVIDERS?: string
+  BOOK_PRIVATE_SESSION_KEY?: string
   /** 播放地址签名密钥，上线用 wrangler secret 设置 */
   STREAM_SECRET?: string
   /** 环境变量兜底；后台「AI 接入」填写后以后台配置优先 */
