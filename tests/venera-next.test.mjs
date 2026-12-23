@@ -752,3 +752,37 @@ test('原版旧分类关键字、命名空间搜索与动态分区支持本地�
     ['old',null,'search'],['genre','all','category'],['author:A',null,'search'],['old','p','category']
   ])
 })
+
+test('ordinary static neutral search metadata: complete allowed groups, no getters/coercion, hidden defaults and special/credential scope', async()=>{
+  const rt=runtime()
+  const valid="[{label:'Sort',options:['old-Oldest','*new-Newest']},{label:'Language',type:'multi-select',options:['*en-English','zh-Chinese']},{label:'Language',type:'dropdown',options:['ja-Japanese','ko-Korean']}]"
+  const script=list=>`class Demo extends ComicSource {reads=0; search={optionList:${list},load:(key,options,page)=>({comics:[{id:JSON.stringify(options)}],maxPage:page})}}`
+  const allowed={publicCategoryPresets:true,hasToken:false,hasCookie:false}
+  const load=async(value,flags=allowed)=> (await rt.send({cmd:'load',sources:[{key:'demo',script:value,...flags}]})).loaded[0]
+  const loaded=await load(script(valid))
+  const normal=(await rt.send({cmd:'call',sourceKey:'demo',method:'__searchOptions'})).result
+  assert.deepEqual(loaded.publicSearchOptions,normal)
+  assert.deepEqual(normal.map(g=>g.value),['new','["en"]',null])
+  assert.deepEqual((await rt.send({cmd:'call',sourceKey:'demo',method:'search',args:['q',['old','["zh"]','ja'],2]})).result,{comics:[{id:'["old","[\\"zh\\"]","ja"]'}],maxPage:2})
+  for(const bad of [
+    valid.replace('old-Oldest','0-Oldest'),
+    valid.replace('old-Oldest','vip-Oldest'),
+    valid.replace('old-Oldest','old-Adult'),
+    valid.replace('old-Oldest','old-new'),
+    valid.replace("label:'Sort'","label:'Access'"),
+    valid.replace("label:'Sort'","label:'Sort',default:'secret'"),
+    valid.replace("label:'Sort'","label:'Sort',get default(){throw Error('unread')}"),
+    valid.replace("label:'Sort'","get label(){throw Error('unread')}"),
+    valid.replace("'old-Oldest'","{toString(){throw Error('unread')}}"),
+    valid.replace("label:'Sort'","label:'Sort',showWhen:['anything']"),
+    valid.replace("'old-Oldest'",""),
+  ]) {
+    assert.equal((await load(script(bad))).publicSearchOptions,undefined,bad)
+  }
+  const getter=await load("class Demo extends ComicSource { reads=0; search={get optionList(){throw Error('must not inspect getter')},load(){return []}}}")
+  assert.equal(getter.publicSearchOptions,undefined)
+  for(const flags of [{},{publicCategoryPresets:true},{...allowed,hasToken:true},{...allowed,hasCookie:true}]){
+    assert.equal((await load(script(valid),flags)).publicSearchOptions,undefined)
+  }
+  assert.equal((await load("class Demo extends ComicSource {get search(){throw Error('unread')}}")).publicSearchOptions,undefined)
+})
