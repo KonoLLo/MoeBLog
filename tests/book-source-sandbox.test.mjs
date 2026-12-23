@@ -956,6 +956,21 @@ test('纯文字副文预算、危险字段或内容、无效数据全部失败�
   assert.equal(textSupplement('$.note',JSON.stringify({note:'a'.repeat(16*1024)})).length,16*1024)
 })
 
+test('正文静态交错仅消费已获取文字：首列锚定、空列、拒绝混合和资源属性',()=>{
+  const {mainTextInterleave:read}=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const input='<p class="a">甲<script>隐藏</script></p><p class="a">乙</p><p class="b">一</p><p class="b">二</p><p class="b">尾</p><p class="c">丙</p>'
+  assert.equal(read('.a@text%%.b@text%%.c@text',input),'甲\n一\n丙\n乙\n二')
+  assert.equal(read('.missing@text%%.a@text',input),'甲\n乙')
+  const json=JSON.stringify({a:['甲','乙'],b:['一','二','尾'],c:['丙'],empty:[]})
+  assert.equal(read('$.a[*]%%$.b[*]%%$.c[*]',json),'甲\n一\n丙\n乙\n二')
+  assert.equal(read('$.empty[*]%%$.a[*]',json),'甲\n乙')
+  assert.equal(read('$.a[*]%%$.b[*]',JSON.stringify({a:['原文'],b:[{x:'不是字符串'}]})),'')
+  for(const bad of ['.a@href%%.b@text','.a@html%%.b@text','.a@text%%.b@text||.c@text','$.a[*]%%.b@text','.a@text%%'])assert.equal(read(bad,input),'')
+  for(const legacy of ['.a@text','.a@text||.b@text','<js>java.getStringList("a%%b")</js>','.a[data-x="%%"]@text'])assert.equal(read(legacy,input),undefined)
+  assert.equal(read('$.a[*]%%$.b[*]',JSON.stringify({a:Array(1025).fill('甲'),b:Array(1025).fill('乙')})),'')
+  assert.equal(read('$.a[*]%%$.b[*]',JSON.stringify({a:['甲'.repeat(45000)],b:['乙']})),'')
+})
+
 test('本地LRC只支持有界时间标签与纯文字，不解析地址脚本或标记',()=>{
   const {localTimedLyrics}=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
   const read=note=>localTimedLyrics('$.note',JSON.stringify({note}))
