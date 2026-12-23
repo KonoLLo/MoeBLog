@@ -5,7 +5,7 @@ import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, segment, shapeP
 import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
 import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
-import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_MUSIC_CONFIG_KEYS, sanitizeLive2dModelValue } from '../../lib/site'
+import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_MUSIC_CONFIG_KEYS, readSiteConfig, sanitizeLive2dModelValue } from '../../lib/site'
 import { isMetingConfigKey, sanitizeMetingValue } from '../../lib/metingConfig'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
@@ -281,6 +281,20 @@ export function adminRoutes() {
     const [res] = await c.env.DB.batch([c.env.DB.prepare('DELETE FROM comments WHERE id = ?').bind(id), blogRevisionUpdate(c.env)])
     if (!res.meta.changes) return c.json({ error: '评论不存在' }, 404)
     return c.json({ ok: true })
+  })
+
+  /** 后台音乐设置读取主库，避免公开 KV 的旧配置覆盖刚保存的表单。 */
+  admin.get('/config/music', async (c) => {
+    const keys = ['music_autoplay', 'music_play_mode', 'music_volume', 'music_tracks',
+      'music_api', 'music_server', 'music_type', 'music_id']
+    const stored = await readSiteConfig(c.env.DB, keys)
+    const config: Record<string, string> = {}
+    for (const key of keys) {
+      if (!Object.hasOwn(stored, key)) continue
+      config[key] = isMetingConfigKey(key) ? sanitizeMetingValue(key, stored[key]) ?? '' : stored[key]
+    }
+    c.header('Cache-Control', 'no-store')
+    return c.json(config)
   })
 
   /** 站点配置读写：音乐、看板娘、随机图源、AI 上限都走这里 */

@@ -1,4 +1,5 @@
 import type { QuickJSWASMModule } from 'quickjs-emscripten-core'
+import { LX_SCRIPT_MAX_BYTES, lxUtf8Bytes } from '../../../../src/modules/lxLimits'
 import { lxCatalogRouteUrl } from '../../../../src/modules/lxCatalog'
 
 /** Isolated LX v2 playback subset. No direct network primitive or public relay. */
@@ -13,9 +14,9 @@ export interface LxPlaybackRequest {source:LxProvider;quality:LxQuality|null;mus
 /** Exact preapproved read capabilities, not a generic network bridge. */
 export interface LxApprovedRead {url:string;read:(signal:AbortSignal)=>Promise<{status:200;body:string}>}
 export interface LxPlaybackCapabilities {responses?:readonly LxApprovedRead[];audioUrls?:readonly string[]}
-const SCRIPT_MAX=192*1024, SNAPSHOT_MAX=64*1024, RESPONSE_MAX=32*1024
+const SCRIPT_MAX=LX_SCRIPT_MAX_BYTES, SNAPSHOT_MAX=64*1024, RESPONSE_MAX=32*1024
 const TIME_MAX=5000, VM_SLICE=250, MAX_REQUESTS=4, MAX_STEPS=64
-const bytes=(s:string)=>new TextEncoder().encode(s).length
+const bytes=lxUtf8Bytes
 const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)
 const bounded=(v:unknown,n:number):v is string=>typeof v==='string'&&v.length<=n&&!/[\x00-\x1f\x7f]/.test(v)
 function fail(message:string):never{throw new Error(message)}
