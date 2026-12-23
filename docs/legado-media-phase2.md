@@ -114,3 +114,8 @@
 ## 在线正文静态交错（%%）
 
 原版 Legado [AnalyzeByJSoup.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSoup.kt#L68-L140) 与 [AnalyzeByJSonPath.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSonPath.kt#L74-L168) 支持字符串列表交错；此前 Moe 仅目录列表及 JS 局部选择支持，普通文字正文规则不能正确交错。现在仅已取得 HTTP(S) 正文响应、明确同类纯 CSS 文字（text/ownText/textNodes）或 JSONPath 字符串列，复用现有本地交错引擎，首个非空列锚定长度，空列跳过，最多8列、原128KiB输入输出、2048项、6000节点、50000 JSON遍历预算。删除惰性模板活动/资源节点，拒绝混合组合、非文字属性、非字符串和超预算；沿原替换步骤将结果转义为正文文字，不能新增资源标签。非交错、既有 JS、媒体与原地址解析保持原实现；不增加请求、权限或资源。合成测试及实际 Vue Chrome 验证 HTML/JSON 顺序、尾项忽略、字面标记和既有分页/章节请求计数。没有访问真实供应商或账号。
+
+
+## 在线搜索与发现静态方向（bookList +/-）
+
+固定 Legado [BookList.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/webBook/BookList.kt#L89-L147) 先剥离单个方向符再解析书籍列表，按 [SearchBook.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/data/entities/SearchBook.kt#L65-L67) URL 去重后反向。原 Moe 对搜索和发现的带符号列表漏掉有效结果。仅已获取 HTTP(S) 响应中的明确静态 CSS/JSONPath 列表及静态字段复用目录方向校验；+保留源顺序，-在URL去重后反转一次，拒绝带符号的脚本、变量、动作、正则或不明字段，不启用内部data地址。新增静态列表结果跳过自动详情补封面，用户明确点击普通HTTP(S)书籍时继续沿既有地址及权限行为。无前缀、直达详情、搜索备用字段、聚合、特殊源及请求路由保持；不增加权限、请求或资源。合成HTML/JSON与真实Vue搜索及分类检查方向、去重、拒绝脚本、准确请求数和无自动详情，保留原目录正文验收。

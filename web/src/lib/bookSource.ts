@@ -92,6 +92,8 @@ export interface BookItem {
   url: string
   cover: string
   mediaKind?: BookMediaKind
+  /** Newly supported static signed lists must not trigger automatic detail fetches. */
+  staticListOnly?: true
 }
 
 export interface BookInfo {
@@ -1411,6 +1413,7 @@ async function pickBooks(
   list: any[],
   rules: { name?: string; author?: string; bookUrl?: string; coverUrl?: string },
   baseUrl: string,
+  staticListOnly = false,
 ): Promise<BookItem[]> {
   const books = await Promise.all(
     list.map(async (item) => {
@@ -1420,18 +1423,51 @@ async function pickBooks(
       const author = await pick(row, item, rules.author, baseUrl)
       row.book.metadata.author=author
       const url = abs((await pick(row, item, rules.bookUrl, baseUrl)).trim(), baseUrl)
-      const cover = shencouCover(url, item)
+      const cover = staticListOnly ? undefined : shencouCover(url, item)
       return {
         name,
         author,
         url,
         cover: safeCover(cover ?? abs(await pick(row, item, rules.coverUrl, baseUrl), baseUrl)),
+        ...(staticListOnly?{staticListOnly:true as const}:{}),
         ...(runtimeMediaKind(row.book.type)!=='text'||sourceMediaKind(ctx.src)!=='text'?{mediaKind:runtimeMediaKind(row.book.type)}:{}),
       }
     }),
   )
   // 无链接的占位行不可打开，也不能作为有效结果写入会话缓存。
   return books.filter(b => b.name.trim() && isBookAddress(b.url))
+}
+
+/** Original Legado direction on already fetched ordinary book lists. Signed
+ * rules may previously have matched zero rows, so do not enable executable
+ * row rules along with a newly recognized static list selector. */
+async function pickBookList(ctx:RuleCtx,root:any,rule:string|undefined,fields:{name?:string;author?:string;bookUrl?:string;coverUrl?:string},url:string):Promise<BookItem[]> {
+  if(!/^https?:\/\//i.test(url)||!rule?.trim().match(/^[+-]/))return pickBooks(ctx,await pickList(ctx,root,rule,url),fields,url)
+  const signed=tocDirection(rule)
+  for(const field of Object.values(fields)){
+    if(!field?.trim())continue
+    const clean=field.trim().replace(/^@(?:css|json):\s*/i,'')
+    const invalid=()=>{throw Error('书籍列表方向前缀仅支持静态列表及静态字段规则')}
+    if(clean.length>512||/@(?:js|put|get)\s*:|<\/?js\b|##|\{\{|\}\}|&&|\|\||%%|[<;{}\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/i.test(clean)||isXPathRule(clean))invalid()
+    if(clean.startsWith('$.')||clean.startsWith('$[')){
+      try{jsonPath({},clean,{strict:true})}catch{invalid()}
+      continue
+    }
+    if(/^@json:/i.test(field))invalid()
+    const steps=cssSteps(clean),last=steps.at(-1)||''
+    const attr=READ_ATTRS.has(last)||/^data-[-\w]+$/.test(last)
+    if(attr)steps.pop()
+    else if(steps.length>1||clean.startsWith('@'))invalid()
+    if(steps.length===1&&!steps[0]&&attr)steps.pop()
+    if(steps.length)try{tocDirection('+'+steps.join('@'))}catch{invalid()}
+    else if(!attr)invalid()
+  }
+  const items=await pickBooks(ctx,await pickList(ctx,root,signed.rule,url),fields,url,true)
+  const seen=new Set<string>(),unique=items.filter(item=>{
+    if(!/^https?:\/\//i.test(item.url)||seen.has(item.url))return false
+    seen.add(item.url);return true
+  })
+  return signed.direction==='reverse'?unique.reverse():unique
 }
 
 // 有些站会把精确搜索直接重定向到小说详情。仅识别明确的书籍元数据。
@@ -1528,9 +1564,8 @@ async function searchRaw(
     } catch {
       throw new Error('源站返回的 JSON 解析不了')
     }
-    return pickBooks(
-      ctx,
-      await pickList(ctx, data, bookList, baseUrl),
+    return pickBookList(
+      ctx, data, bookList,
       { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule },
       baseUrl,
     )
@@ -1544,9 +1579,8 @@ async function searchRaw(
     if (text.length <= 512_000) directPages.set(src, { url: direct.url, text, expires: Date.now() + 60_000 })
     return [direct]
   }
-  return pickBooks(
-    ctx,
-    await pickList(ctx, doc, bookList, baseUrl),
+  return pickBookList(
+    ctx, doc, bookList,
     { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule },
     baseUrl,
   )
@@ -1559,7 +1593,8 @@ export async function search(
   opts?: BookFetchOptions,
 ): Promise<BookItem[]> {
   const id = src.sourceId ?? src.bookSourceUrl
-  const cacheKey = `book:search:v2:${id}:${hashText(`${key}|${page}`)}`
+  const signed=(src.ruleSearch?.bookList||src.ruleExplore?.bookList)?.trim().match(/^[+-]/)
+  const cacheKey = `book:search:${signed?'v2:direction':'v2'}:${id}:${hashText(`${key}|${page}${signed?'|'+(src.ruleSearch?.bookList||src.ruleExplore?.bookList):''}`)}`
   if (opts?.fresh) cacheDelete(cacheKey)
   return cached(
     cacheKey,
@@ -1666,18 +1701,16 @@ async function exploreRaw(
     } catch {
       throw new Error('源站返回的 JSON 解析不了')
     }
-    return pickBooks(
-      ctx,
-      await pickList(ctx, data, re.bookList, url),
+    return pickBookList(
+      ctx, data, re.bookList,
       { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl },
       url,
     )
   }
 
   const doc = new DOMParser().parseFromString(text, 'text/html')
-  return pickBooks(
-    ctx,
-    await pickList(ctx, doc, re.bookList, url),
+  return pickBookList(
+    ctx, doc, re.bookList,
     { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl },
     url,
   )
@@ -1691,7 +1724,8 @@ export async function explore(
   opts?: BookFetchOptions,
 ): Promise<BookItem[]> {
   const id = src.sourceId ?? src.bookSourceUrl
-  const cacheKey = `book:explore:${/\b(shencou|wowenku)\.com/i.test(src.bookSourceUrl) ? 'v3' : 'v2'}:${id}:${hashText(categoryUrl)}:${page}`
+  const signed=src.ruleExplore?.bookList?.trim().match(/^[+-]/)
+  const cacheKey = `book:explore:${/\b(shencou|wowenku)\.com/i.test(src.bookSourceUrl) ? 'v3' : 'v2'}${signed?':direction':''}:${id}:${hashText(signed?categoryUrl+'|'+src.ruleExplore?.bookList:categoryUrl)}:${page}`
   if (opts?.fresh) cacheDelete(cacheKey)
   return cached(
     cacheKey,

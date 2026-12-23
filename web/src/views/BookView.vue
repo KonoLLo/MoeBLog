@@ -250,7 +250,7 @@ function fillCovers(){
 /** 列表页完全不提供封面字段时（例如台湾小说网），逐本进详情页按 ruleBookInfo.coverUrl 补封面 */
 async function fillMissingCovers(items: (BookItem & { srcIndex: number })[], signal: AbortSignal) {
   const queue = items.filter((b) => {
-    if (b.cover || !/^https?:\/\//i.test(b.url) || shencouCover(b.url)) return false
+    if (b.staticListOnly || b.cover || !/^https?:\/\//i.test(b.url) || shencouCover(b.url)) return false
     const src = sources.value[b.srcIndex]
     return !!src?.ruleBookInfo?.coverUrl && !src.ruleExplore?.coverUrl && !src.ruleSearch?.coverUrl
   })

@@ -124,14 +124,25 @@ for(const source of sources.filter(s=>/ui-dir/.test(s.source_url))){
   rule.ruleToc=source.source_url.endsWith('dirhtml')?
     {chapterList:'+@css: ul > li',chapterName:'span@text',chapterUrl:'a@href',nextTocUrl:'a.next@href',reverse:true}:
     {chapterList:'-@json: $.chapters[*]',chapterName:'$.name',chapterUrl:'$.url',nextTocUrl:'$.next',reverse:false}
-  rule.ruleContent={content:source.source_url.endsWith('dirhtml')?'.first@text%%.second@text%%.third@text':'$.first[*]%%$.second[*]%%$.third[*]'}
+  const html=source.source_url.endsWith('dirhtml')
+  const fields=html?{name:'span.name@text',author:'span.author@text',bookUrl:'a@href'}:{name:'$.name',author:'$.author',bookUrl:'$.url'}
+  rule.ruleSearch={bookList:html?'+@css: li.book':'-@json: $.items[*]',...fields}
+  rule.ruleExplore={bookList:html?'-@css: li.book':'+@json: $.items[*]',...fields}
+  rule.exploreUrl='方向分类::'+source.source_url+'/discover?page={{page}}'
+  rule.ruleBookInfo.coverUrl='$.cover' // would otherwise cause automatic detail-fetch fallback
+  rule.ruleContent={content:html?'.first@text%%.second@text%%.third@text':'$.first[*]%%$.second[*]%%$.third[*]'}
   source.rule_json=JSON.stringify(rule)
 }
 const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
 function uiDocument(url){
-  const m=/^\/ui-(text|audio|image|volumehtml|volumejson|volumeonly|dirhtml|dirjson)\/(search|book|toc2|toc|chapter|v1c1|v1c2|v2c1|v2c2|d1|d2|d3|protected|slow-lrc|formats\/[a-z0-9-]+)$/.exec(url.pathname)
+  const m=/^\/ui-(text|audio|image|volumehtml|volumejson|volumeonly|dirhtml|dirjson)\/(search|discover|book|toc2|toc|chapter|v1c1|v1c2|v2c1|v2c2|d1|d2|d3|protected|slow-lrc|formats\/[a-z0-9-]+)$/.exec(url.pathname)
   assert.ok(m,'unknown UI fixture address');const [,mode,part]=m,title=uiModes.find(x=>x[0]===mode)[2],prefix='/ui-'+mode+'/'
   uiHits.push([mode,part]);assert.notEqual(part,'protected','VIP chapter must not be resolved')
+  if((part==='search'||part==='discover')&&mode.startsWith('dir')){
+    const items=url.searchParams.get('page')==='1'?[{name:title,author:'合成作者',url:prefix+'book'},{name:title+'乙',author:'合成作者乙',url:prefix+'book-alt'},{name:'不应出现的重复书名',author:'合成作者',url:prefix+'book'},{name:'缺地址',author:'合成作者',url:''}]:[]
+    if(mode==='dirhtml')return '<html><body><ul>'+items.map(row=>'<li class="book"><span class="name">'+row.name+'</span><span class="author">'+row.author+'</span>'+(row.url?'<a href="'+row.url+'">链接</a>':'')+'</li>').join('')+'</ul></body></html>'
+    return {items}
+  }
   if(part==='search')return {items:url.searchParams.get('page')==='1'?[{name:mode==='text'?'wrong title':title,author:mode==='text'?'wrong author':'合成作者',markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',authorMarkup:'<p><b>wrong</b><b>合成作者</b></p>',url:prefix+'book'}]:[]}
   if(part==='book')return {name:mode==='text'?'wrong detail':title,markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',author:'合成作者',intro:'用于浏览器验收的原创内容',toc:prefix+'toc'}
   if(mode.startsWith('dir')){
@@ -392,7 +403,15 @@ try {
     await click('.searchbar button[type=submit]')
     await wait('return [...document.querySelectorAll(".book-results .mcard")].some(e=>e.textContent.includes(arguments[0]))','search '+title,[title])
     if(title==='合成文字书')assert.equal(await js('return [...document.querySelectorAll(".book-results .mcard")].some(e=>e.textContent.includes("合成作者"))'),true,'indexed author in actual card')
-    await click('.book-results .mcard',title)
+    if(title==='合成正向目录书'||title==='合成反向目录书'){
+      const mode=title==='合成正向目录书'?'dirhtml':'dirjson'
+      await delay(150)
+      assert.equal(uiHits.filter(([m,p])=>m===mode&&p==='book').length,0,'signed search must not auto-fetch detail for missing cover')
+      const expected=title==='合成正向目录书'?[title,title+'乙']:[title+'乙',title]
+      assert.deepEqual(await js('return [...document.querySelectorAll(".book-results .mcard .mname")].map(e=>e.textContent.trim())'),expected,'actual signed search order and dedup')
+      console.log('PASS Legado actual Vue signed static search bookList '+title)
+    }
+    await click(title==='合成反向目录书'?'.book-results .mcard:nth-child(2)':'.book-results .mcard',title)
     await wait('return document.querySelector(".book-detail h1")?.textContent.includes(arguments[0])&&!!document.querySelector(arguments[1])','TOC '+title,[title,volumeOnly?'.toc-list h3[data-volume]':'.toc-list button'])
   }
   await openBook('合成文字书')
@@ -406,6 +425,20 @@ try {
   console.log('PASS Legado text-only local subContent appended once on actual Vue reader with no additional fetch')
 
   await click('.rd-back');await wait('return !!document.querySelector(".toc-list button")','back to directory')
+  for(const [mode,title,expected] of [['dirhtml','合成正向目录书',['合成正向目录书乙','合成正向目录书']],['dirjson','合成反向目录书',['合成反向目录书','合成反向目录书乙']]]){
+    await wd(session+'/url','POST',{url:'http://127.0.0.1:4176/read/'})
+    await wait('return !!document.querySelector(".discovery .sel-btn")','signed discovery setup')
+    await click('.discovery .sel-btn');await wait('return !!document.querySelector("[role=option]")','signed discovery menu')
+    await click('[role=option]',title+'源')
+    await wait('return [...document.querySelectorAll(".discovery .ed-heading")].some(e=>e.textContent.includes("方向分类")&&e.textContent.includes(arguments[0]))','signed discovery preview',[title])
+    await click('.discovery .d-nav button','分类')
+    await wait('return document.querySelectorAll(".mcard .mname").length===2','signed category rendered')
+    assert.deepEqual(await js('return [...document.querySelectorAll(".mcard .mname")].map(e=>e.textContent.trim())'),expected,'actual signed category order and dedup')
+    assert.ok(uiHits.some(([m,part])=>m===mode&&part==='discover'))
+    await delay(150)
+    assert.equal(uiHits.filter(([m,p])=>m===mode&&p==='book').length,0,'signed category must not auto-fetch detail for missing cover')
+    console.log('PASS Legado actual Vue signed static discovery bookList '+mode)
+  }
   for(const [mode,title,order,bodyPart] of [
     ['dirhtml','合成正向目录书',['第3章 方向三','第1章 方向一','第2章 方向二'],'d3'],
     ['dirjson','合成反向目录书',['第2章 方向二','第1章 方向一','第3章 方向三'],'d2']
