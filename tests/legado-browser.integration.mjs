@@ -131,11 +131,13 @@ function uiDocument(url){
 const uiMedia=[]
 const fail=[]
 let localAudit
+let coverShellHits=0
 const fixture = {
   name:'isolated-reader-fixtures',
   configureServer(server) {
     server.middlewares.use((req,res,next)=>{
       const u=new URL(req.url,'http://127.0.0.1')
+      if(u.pathname==='/api/cover-list')coverShellHits++
       if(localAudit&&(/^\/(?:api|proxy)\//.test(u.pathname)||req.method!=='GET'))localAudit.push(req.method+' '+u.pathname)
       const send=(body,type,status=200)=>{res.writeHead(status,{'content-type':type,'cache-control':'no-store'});res.end(body)}
       if(u.pathname==='/__browser_acceptance')return send('<!doctype html><meta charset="utf-8"><title>Reader acceptance</title><body></body>','text/html')
@@ -358,12 +360,20 @@ try {
   assert.equal(uiHits.filter(([mode,part])=>mode==='text'&&part==='chapter').length,1,'supplement must not add a chapter request')
   console.log('PASS Legado text-only local subContent appended once on actual Vue reader with no additional fetch')
 
+  const onlineShellBefore=coverShellHits
   await click('.rd-back');await wait('return !!document.querySelector(".toc-list button")','back to directory')
+  for(let i=0;i<20&&coverShellHits===onlineShellBefore;i++)await delay(50)
+  const onlineTextShell=coverShellHits-onlineShellBefore
+  assert.equal(onlineTextShell,1,'legacy public shell cover list fallback on ordinary reader return')
   await openBook('合成图片书')
   assert.equal(await js('return [...document.querySelectorAll(".toc-list button")].find(e=>e.textContent.includes("会员禁用"))?.disabled'),true)
   await click('.toc-list button','第1章')
   await wait('return [...document.querySelectorAll(".b-reader img")].some(i=>i.complete&&i.naturalWidth===1&&i.naturalHeight===1&&i.src.startsWith("blob:"))','actual image reader decode')
+  const onlineImageBefore=coverShellHits
   await click('.rd-back');await wait('return !!document.querySelector(".toc-list button")','image reader back')
+  for(let i=0;i<20&&coverShellHits===onlineImageBefore;i++)await delay(50)
+  const onlineImageShell=coverShellHits-onlineImageBefore
+  assert.equal(onlineImageShell,onlineTextShell,'same legacy shell fallback on image reader return')
   await openBook('合成音频书')
   assert.equal(await js('return [...document.querySelectorAll(".toc-list button")].find(e=>e.textContent.includes("会员禁用"))?.disabled'),true)
   await click('.toc-list button','第1章')
@@ -474,8 +484,11 @@ try {
     await wait('return !document.querySelector(".b-reader .prose.paged")','local scroll mode')
     await click('.rd-action','下一章')
     await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是原创末尾")','local next chapter')
+    assert.deepEqual(localAudit,[],'no API/proxy/POST during the local file selection and active reading')
     await click('.rd-back')
     await wait('return !!document.querySelector(".book-detail .toc-list")','return to local directory')
+    for(let i=0;i<20&&localAudit.length<onlineTextShell;i++)await delay(50)
+    assert.deepEqual(localAudit,Array(onlineTextShell).fill('GET /api/cover-list'),'only the existing site shell return fallback')
     await click('.book-actions button','继续阅读')
     await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是原创末尾")','same-session resume')
     await click('.rd-back');await click('.browse-bar button','关闭本地文件')
@@ -486,12 +499,12 @@ try {
     await wait('return document.querySelector(".b-reader .prose")?.textContent==="唯一替换正文"','no previous content in replacement')
     assert.equal(await js('return JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([k])=>k==="moehub_book_progress"||k==="moe.shelf.book"||k==="moe.shelf.book.pos")))'),storedBefore,'no local book or progress persistence')
     assert.equal(await js('return !JSON.stringify(localStorage).includes("原创本地小说")&&!JSON.stringify(localStorage).includes("唯一替换正文")'),true)
-    assert.deepEqual(localAudit,[],'no API/POST/proxy calls during local file reading')
+    assert.deepEqual(localAudit,Array(2*onlineTextShell).fill('GET /api/cover-list'),'no new API/POST/proxy calls beyond the same existing shell return fallback')
     assert.equal(uiHits.length,beforeHits);assert.equal(uiMedia.length,beforeMedia)
     localAudit=undefined
     await wd(session+'/refresh','POST',{})
     await wait('return !!document.querySelector(".discovery")&&!document.querySelector(".b-reader")&&!document.body.textContent.includes("唯一替换正文")','refresh does not restore file content')
-    console.log('PASS actual local TXT chooser, bounded rejection, literal markup, pagination, scroll, directory/chapters, same-session resume, close/replacement/refresh, zero API/proxy/media requests or file persistence')
+    console.log('PASS actual local TXT chooser, bounded rejection, literal markup, pagination, scroll, directory/chapters, same-session resume, close/replacement/refresh, zero new API/proxy/media requests beyond existing public shell fallback, no file persistence')
   }finally{localAudit=undefined;rmSync(temp,{recursive:true,force:true})}
   result.value.audioFormats=audioFormatResults
   assert.ok(uiMedia.includes('https://media.example.org/ui.png')&&uiMedia.includes('https://media.example.org/ui.wav'))
