@@ -1075,3 +1075,40 @@ test('在线目录显式方向优先且仅一次反转，分页去重、无前�
   }
   assert.equal(requests.length,n);assert.equal(signs,sign)
 })
+
+
+test('搜索与发现静态方向：HTML/JSON原结果顺序，先URL去重再反转，每次仅既有响应，拒绝新增逐行脚本',async()=>{
+  const {abort}=realHost(createHarness()),choice=loadTs('chapterChoice',{'./abort':abort})
+  const selection=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const session=loadTs('sessionCache',{'./abort':abort})
+  const base='https://catalog.example.org',requests=[]
+  const rows=[{name:'丙',url:'/c'},{name:'甲',url:'/a'},{name:'重复甲',url:'/a'},{name:'乙',url:'/b'},{name:'缺URL',url:''},{name:'内部数据',url:'data:;base64,e30=,{"type":"detail"}'}]
+  const pages={
+    '/html':'<html><body><ul>'+rows.map(r=>'<li><span>'+r.name+'</span>'+(r.url?'<a href="'+r.url.replace(/"/g,'&quot;')+'">链接</a>':'')+'</li>').join('')+'</ul></body></html>',
+    '/json':JSON.stringify({items:rows})
+  }
+  const book=loadTs('bookSource',{'./legadoSelection':selection,'./legadoAddress':addresses,'./legadoRules':rules,'./chapterChoice':choice,'./abort':abort,'./sessionCache':session,'./shencouCover':{shencouCover},'./bookSourceSandbox':{evalBookSourceJs:()=>assert.fail('signed rules must not enable scripts')}},{fetch:async(path,init)=>{
+    if(path==='/api/read/sign')return new Response('{"key":"fixture","ttl":600}',{headers:{'content-type':'application/json'}})
+    const url=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'))
+    assert.equal(url.origin,base);assert.ok(Object.hasOwn(pages,url.pathname));requests.push(url.pathname)
+    return new Response(pages[url.pathname],{headers:{'content-type':url.pathname==='/json'?'application/json':'text/html'}})
+  }})
+  for(const [path,list,fields,id] of [['/html','li',{name:'span@text',bookUrl:'a@href'},101],['/json','$.items[*]',{name:'$.name',bookUrl:'$.url'},102]]){
+    for(const [prefix,expected] of [['+',['丙','甲','乙']],['-',['乙','甲','丙']],['',['丙','甲','重复甲','乙','内部数据']]]){
+      const src={sourceId:id,bookSourceUrl:base,searchUrl:base+path,ruleSearch:{bookList:prefix+list,...fields},ruleExplore:{bookList:prefix+list,...fields}}
+      const start=requests.length
+      const found=await book.search(src,'例',1,{fresh:true}),discovered=await book.explore(src,base+path,1,{fresh:true})
+      assert.deepEqual(Array.from(found,b=>b.name),expected)
+      assert.deepEqual(Array.from(discovered,b=>b.name),expected)
+      assert.ok([...found,...discovered].every(b=>b.staticListOnly===(prefix?true:undefined)))
+      assert.deepEqual(requests.slice(start),[path,path])
+    }
+    for(const bad of ['<js>java.ajax("https://unrequested.example.org")</js>','@put:{"x":"a"}','span@text##x##y','@get:{x}']){
+      const src={sourceId:id+20,bookSourceUrl:base,searchUrl:base+path,ruleSearch:{bookList:'+'+list,...fields,name:bad},ruleExplore:{bookList:'+'+list,...fields,name:bad}}
+      const start=requests.length
+      await assert.rejects(book.search(src,'例',1,{fresh:true}),/静态/)
+      await assert.rejects(book.explore(src,base+path,1,{fresh:true}),/静态/)
+      assert.deepEqual(requests.slice(start),[path,path])
+    }
+  }
+})
