@@ -143,6 +143,17 @@ const presetScript = `class PresetFixture extends ComicSource {
     }
   };
 }`.replace('HOST',host)
+
+const neutralScript=presetScript.replace(/}$/, `  search={
+    optionList:[{label:'Sort',options:['*new-Newest','old-Oldest']},
+      {label:'Language',type:'multi-select',options:['*en-English','zh-Chinese']},
+      {label:'Language',type:'dropdown',options:['ja-Japanese','ko-Korean']}],
+    async loadNext(keyword,options,cursor){
+      const query=new URLSearchParams({keyword,filters:JSON.stringify(options),cursor:cursor??''});
+      return JSON.parse((await Network.get('${host}/neutral-search?'+query.toString())).body);
+    }
+  };
+}`)
 const config={site_name:'Venera local fixture',site_slogan:'Synthetic content only',default_hue:'345',
   comic_default:'1',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',
   music_fixed:'false',comments_enabled:'false',hitokoto_api:'/__fixture/hitokoto',hitokoto_fallback_text:'Local fixture'}
@@ -208,6 +219,16 @@ function serveProxy(req,res,u){
     if(q==='author:Fixture')return send(res,{comics:[grouped],next:null})
     assert.equal(q,'fixture');assert.ok(cursor===''||cursor==='second')
     return send(res,cursor===''?{comics:rows1,next:'second'}:{comics:rows2,next:null})
+  }
+
+  if(target.pathname==='/neutral-search'){
+    assert.equal(sourceKey,'fixture')
+    assert.equal(target.searchParams.get('keyword'),'neutral-fixture')
+    const filters=JSON.parse(target.searchParams.get('filters')), cursor=target.searchParams.get('cursor')
+    assert.ok(['','second'].includes(cursor))
+    const label='Neutral '+filters.join('|')+' '+(cursor||'first')
+    const comics=cursor?[comic('neutral-last',label+' last')]:Array.from({length:18},(_,i)=>comic('neutral-'+i,label+' '+i))
+    return send(res,{comics,next:cursor?null:'second'})
   }
   if(target.pathname==='/category'){
     assert.equal(sourceKey,'fixture')
@@ -1316,6 +1337,69 @@ try{
   await noPresetFor('aggregate')
   console.log('PASS static ordinary category preset explicit click, declared compact filters/partial default, page 2/manual change, invalid/default, home request count unchanged, cancellation, credential/special/aggregate unchanged')
 
+
+  // Neutral per-query options are an explicit single-source action only.
+  const neutralRequests=()=>started.filter(x=>x.path==='/neutral-search')
+  const neutralValues=row=>JSON.parse(row.params.filters)
+  const adminVector=['old','["en"]',null], appliedVector=['new','["en","zh"]','ja']
+  sources[0].preferences={search:adminVector}
+  const neutralOpen=async(script=neutralScript)=>{
+    await usePresetFixture(script)
+    await search('neutral-fixture')
+    await wait(textIs('main .mcard','Neutral old|["en"]| first 0'),'admin defaults unchanged')
+  }
+  await neutralOpen()
+  await wait(textIs('main button','搜索选项'),'neutral static choices visible')
+  let neutralBefore=neutralRequests().length
+  await click('main button','搜索选项')
+  await wait(exists('.comic-search-options'),'local options panel')
+  assert.equal(await js('return Array.from(document.querySelectorAll(".comic-search-options button[aria-pressed=true]")).map(e=>e.textContent.trim())').then(x=>JSON.stringify(x)),JSON.stringify(['Oldest','English','不指定']))
+  await click('.comic-search-options button','Newest')
+  await click('.comic-search-options button','Chinese')
+  await click('.comic-search-options button','Japanese')
+  await click('.comic-search-options button','取消')
+  assert.equal(neutralRequests().length,neutralBefore,'opening editing cancel does not search')
+  await click('main button','搜索选项')
+  await wait(exists('.comic-search-options'),'options reopen')
+  assert.equal(await js('return Array.from(document.querySelectorAll(".comic-search-options button[aria-pressed=true]")).map(e=>e.textContent.trim())').then(x=>JSON.stringify(x)),JSON.stringify(['Oldest','English','不指定']))
+  await click('.comic-search-options button','Newest')
+  await click('.comic-search-options button','Chinese')
+  await click('.comic-search-options button','Japanese')
+  await click('.comic-search-options button','应用并搜索')
+  await wait(textIs('main .mcard','Neutral new|["en","zh"]|ja first 0'),'applied single source query')
+  assert.equal(neutralRequests().length,neutralBefore+1,'one explicit query')
+  assert.deepEqual(neutralValues(neutralRequests().at(-1)),appliedVector)
+  await click('main .pager button[aria-label="下一页"]')
+  await wait(textIs('main .mcard','Neutral new|["en","zh"]|ja second last'),'applied cursor page 2')
+  assert.equal(neutralRequests().at(-1).params.cursor,'second')
+  assert.deepEqual(neutralValues(neutralRequests().at(-1)),appliedVector)
+  await click('.browse-bar button','返回首页')
+  await search('neutral-fixture')
+  await wait(textIs('main .mcard','Neutral old|["en"]| first 0'),'back/new query resets options')
+  assert.deepEqual(neutralValues(neutralRequests().at(-1)),adminVector)
+  await click('.browse-bar button','返回首页')
+  await selectSource('全部书源')
+  await search('neutral-fixture')
+  await wait(textIs('main .mcard','Neutral old|["en"]| first 0'),'aggregate uses existing defaults')
+  assert.equal(await js(textIs('main button','搜索选项')),false)
+  for(const variant of ['credential','special','unknown','admin-invalid']){
+    sources[0].has_cookie=variant==='credential'?1:0
+    sources[0].is_special=variant==='special'?1:0
+    sources[0].preferences={search:variant==='admin-invalid'?['unsupported','["en"]',null]:adminVector}
+    const script=variant==='unknown'?neutralScript.replace("'old-Oldest'","'old-Oldest','vip-Access'"):neutralScript
+    await usePresetFixture(script)
+    if(variant==='special'){
+      await fill('.discovery .searchbar input','neutral-fixture')
+      await click('.discovery .searchbar button[type=submit]')
+      await wait(exists('.browse-bar'),'special selection uses existing ordinary search')
+      await pause(300)
+    }else{
+      await search('neutral-fixture')
+      await wait(textIs('main .mcard',variant==='admin-invalid'?'Neutral unsupported|["en"]| first 0':'Neutral old|["en"]| first 0'),'unchanged ordinary/default query')
+    }
+    assert.equal(await js(textIs('main button','搜索选项')),false,variant)
+  }
+  console.log('PASS neutral static single-source search options, admin defaults, cancel/no calls, explicit apply once, exact cursor vector, new query reset, aggregate/credential/special/unknown/invalid hidden')
   assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))

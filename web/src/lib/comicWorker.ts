@@ -11,7 +11,7 @@ export interface WorkerSource {
   hasToken?: boolean
   settings?: Record<string,string|number|boolean>
   hasCookie?: boolean
-  /** Explicit ordinary/public metadata, used only for static category presets. */
+  /** Explicit ordinary/public metadata, used for static category presets and neutral search options. */
   publicCategoryPresets?: true
 }
 
@@ -21,12 +21,20 @@ export interface LoginResult {
   dataKeys?: string[]
 }
 
+export interface PublicSearchGroup {
+  label: string
+  type: 'select' | 'multi-select' | 'dropdown'
+  choices: {value:string;label:string}[]
+  value: string | null
+}
+
 export interface LoadedSource {
   configuredKey?: string
   key: string
   name: string
   version: string
   tagSuggestions?: true
+  publicSearchOptions?: PublicSearchGroup[]
   settings?: Array<{
     key: string
     title: string
