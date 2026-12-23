@@ -54,7 +54,7 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
 <template>
 <section class="discovery">
  <div class="d-head browse-hero card">
-   <div class="d-nav"><h1>{{kind||"漫画"}}</h1>
+   <div class="d-nav"><h1>{{kind||"漫画"}}</h1><small v-if="kind==='小说'" class="text-faint">仅支持无需登录的书源</small>
      <button :class="{active:!library}" @click="library=false">精选</button>
      <button v-if="canBrowse" @click="emit('browse')">分类</button>
      <button :class="{active:library}" @click="library=true"><Bookmark :size="16"/>我的收藏<span v-if="shelf.length">{{shelf.length}}</span></button>

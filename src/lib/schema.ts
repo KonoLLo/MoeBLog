@@ -6,10 +6,8 @@
  * migrations/ 仍然保留，给本地开发和手动部署用，两边内容保持一致。
  */
 
-import { READER_SCHEMA_STATEMENTS, validateReaderDefinitions } from './readerSchema'
 
 const STATEMENTS: string[] = [
-  ...READER_SCHEMA_STATEMENTS,
   /* ---------- 博客 ---------- */
   `CREATE TABLE IF NOT EXISTS posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -115,17 +113,9 @@ const STATEMENTS: string[] = [
     last_checked_at INTEGER,
     last_latency_ms INTEGER,
     headers TEXT,
-    cookie TEXT,
-    token TEXT,
-    account TEXT,
-    password TEXT,
-    refresh_token TEXT,
-    token_expires_at INTEGER,
-    auth_error TEXT,
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_book_sources_enabled ON book_sources(enabled)`,
-  `CREATE INDEX IF NOT EXISTS idx_book_sources_auth ON book_sources(auth_error)`,
   `CREATE TABLE IF NOT EXISTS music_source_data (
     id TEXT PRIMARY KEY,
     script TEXT,
@@ -258,13 +248,6 @@ const NEED_COLUMNS: [string, string, string][] = [
   ['comic_sources', 'sort_order', 'INTEGER'],
   ['book_sources', 'sort_order', 'INTEGER'],
   ['book_sources', 'headers', 'TEXT'],
-  ['book_sources', 'cookie', 'TEXT'],
-  ['book_sources', 'token', 'TEXT'],
-  ['book_sources', 'account', 'TEXT'],
-  ['book_sources', 'password', 'TEXT'],
-  ['book_sources', 'refresh_token', 'TEXT'],
-  ['book_sources', 'token_expires_at', 'INTEGER'],
-  ['book_sources', 'auth_error', 'TEXT'],
   ['video_sites', 'sort_order', 'INTEGER'],
   ['monitor_nodes', 'interval_sec', 'INTEGER NOT NULL DEFAULT 60'],
   ['video_sites', 'is_special', 'INTEGER NOT NULL DEFAULT 0'],
@@ -305,7 +288,6 @@ async function initialize(db: D1Database): Promise<void> {
 async function reconcile(db: D1Database, now: number): Promise<void> {
   // 每个旧表只读一次列名。尚不存在的表直接按最新定义创建。
   const { results } = await db.prepare("SELECT name,sql,type FROM sqlite_master WHERE type IN ('table','index','view','trigger')").all<{ name: string; sql: string|null; type:string }>()
-  validateReaderDefinitions(results)
   const existing = new Set(results.filter(row=>row.type==='table'||row.type==='index').map(row => row.name))
   const tables = [...new Set(NEED_COLUMNS.map(([table]) => table))].filter(table => existing.has(table))
   const columns = new Set<string>()

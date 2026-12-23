@@ -4,19 +4,11 @@ import { getSecret } from '../../lib/secret'
 import {
   applySourceConfig,
   loadSourceConfig,
-  markBookReloginRequired,
-  refreshBookSourceConfig,
+  applyPublicBookHeaders,
+  isPublicBookHeader,
   type SourceKind,
   type SourceSecretColumns,
 } from '../../lib/sourceConfig'
-import {
-  BOOK_AUTH_ERROR_RELOGIN,
-  BOOK_REFRESH_FAILED_CODE,
-  BOOK_REFRESH_FAILED_MESSAGE,
-  BOOK_RELOGIN_CODE,
-  BOOK_RELOGIN_MESSAGE,
-  isBookAuthFailure,
-} from '../../lib/bookAuth'
 import {
   b64urlDecode,
   b64urlEncode,
@@ -59,6 +51,7 @@ export async function makeFetchKey(
   referer: string,
   ttlSec = 3600,
   scope?: FetchScope,
+  purpose?: 'book-public',
 ): Promise<string> {
   const parsedBase = parsePublicHttpUrl(base)
   if (!parsedBase) throw new Error('主地址不合法')
@@ -70,10 +63,11 @@ export async function makeFetchKey(
   base = parsedBase.toString()
   const exp = Math.floor(Date.now() / 1000) + ttlSec
   const scopePart = scope ? `${scope.kind}:${scope.id}` : ''
-  const payload = scope ? `${base}|${referer}|${exp}|${scopePart}` : `${base}|${referer}|${exp}`
+  const payload = (scope ? `${base}|${referer}|${exp}|${scopePart}` : `${base}|${referer}|${exp}`) + (purpose ? `|purpose:${purpose}` : '')
   const sig = await hmacB64(await getSecret(env, db, 'stream'), payload)
   const data: Record<string, unknown> = { b: base, r: referer, e: exp, s: sig }
   if (scope) data.sc = [scope.kind, scope.id]
+  if (purpose) data.p = purpose
   return b64urlEncode(JSON.stringify(data))
 }
 
@@ -81,6 +75,7 @@ export interface FetchKey {
   base: string
   referer: string
   scope: FetchScope | null
+  purpose?: 'book-public'
 }
 
 export async function parseFetchKey(env: Bindings, db: D1Database, key: string): Promise<FetchKey | null> {
@@ -98,14 +93,15 @@ export async function parseFetchKey(env: Bindings, db: D1Database, key: string):
         scope = { kind, id }
       }
     }
-    const payload = scope ? `${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `${o.b}|${referer}|${o.e}`
+    if(o.p !== undefined && o.p !== 'book-public')return null
+    const payload = (scope ? `${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `${o.b}|${referer}|${o.e}`) + (o.p === 'book-public' ? '|purpose:book-public' : '')
     const expect = await hmacB64(await getSecret(env, db, 'stream'), payload)
     if (!safeEqual(expect, o.s)) return null
 
     const base = parsePublicHttpUrl(o.b)
     if (!base) return null
     if (referer && !parseHttpReferer(referer)) return null
-    return { base: o.b, referer, scope }
+    return { base: o.b, referer, scope, ...(o.p === 'book-public' ? {purpose:'book-public' as const} : {}) }
   } catch {
     return null
   }
@@ -253,16 +249,6 @@ function minimalHeaders(headers: Headers): Headers {
   return out
 }
 
-function sourceAuthErrorResponse(code: string, message: string, status: 401 | 502): Response {
-  return new Response(JSON.stringify({ code, error: message, message }), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-    },
-  })
-}
-
 interface UpstreamFetchResult {
   ok: boolean
   upstream?: Response
@@ -340,6 +326,7 @@ export async function handleFetch(c: Context<Env>) {
   const parsed = await parseFetchKey(c.env, c.env.DB, key)
   if (!parsed) return c.json({ error: '密钥无效或已过期' }, 403)
 
+  const publicBook=parsed.purpose==='book-public'||parsed.scope?.kind==='book'
   const target = parsePublicHttpUrl(raw)
   if (!target) {
     const invalid = (() => {
@@ -370,6 +357,7 @@ export async function handleFetch(c: Context<Env>) {
   for (const [k, v] of Object.entries(c.req.header())) {
     const m = k.match(/^x-proxy-(.+)$/i)
     if (!m || !FORWARDABLE.has(m[1].toLowerCase())) continue
+    if(publicBook && !isPublicBookHeader(m[1])) continue
     try {
       baseHeaders.set(m[1].toLowerCase(), v)
     } catch {
@@ -389,56 +377,16 @@ export async function handleFetch(c: Context<Env>) {
     scopeCfg = await loadSourceConfig(c.env, parsed.scope.kind, parsed.scope.id)
   }
 
-  const bookScopeId = parsed.scope?.kind === 'book' ? parsed.scope.id : null
-  let reloginRequired = false
-  let refreshFailure: string | null = null
-  if (bookScopeId !== null && scopeCfg) {
-    const now = Math.floor(Date.now() / 1000)
-    reloginRequired = scopeCfg.auth_error === BOOK_AUTH_ERROR_RELOGIN
-    const expiresAt = typeof scopeCfg.token_expires_at === 'number' ? scopeCfg.token_expires_at : null
-    const expiresSoon = expiresAt !== null && expiresAt <= now + 60
-    if (!reloginRequired && scopeCfg.refresh_token && expiresSoon) {
-      const r = await refreshBookSourceConfig(c.env, bookScopeId, {
-        failedToken: scopeCfg.token ?? null,
-        nowSec: now,
-      })
-      if (r.ok) {
-        scopeCfg = r.row
-      } else if (r.reloginRequired) {
-        reloginRequired = true
-        scopeCfg = {
-          ...scopeCfg,
-          token: null,
-          refresh_token: null,
-          token_expires_at: null,
-          auth_error: BOOK_AUTH_ERROR_RELOGIN,
-        }
-      } else {
-        refreshFailure = r.message || BOOK_REFRESH_FAILED_MESSAGE
-        if (expiresAt !== null && expiresAt <= now) scopeCfg = { ...scopeCfg, token: null }
-      }
-    }
-    if (reloginRequired) scopeCfg = { ...scopeCfg, token: null }
-  }
-
-  const bookAuthManaged =
-    bookScopeId !== null &&
-    !!scopeCfg &&
-    !!(
-      scopeCfg.token ||
-      scopeCfg.refresh_token ||
-      scopeCfg.token_expires_at ||
-      scopeCfg.auth_error ||
-      reloginRequired
-    )
-
   const buildPrepared = (
     cfg: SourceSecretColumns | null,
   ): { headers: Headers; initial: URL; body?: string } | null => {
     const headers = new Headers(baseHeaders)
     let finalUrl = target.toString()
     let finalBody = reqBody
-    if (cfg) {
+    if (publicBook) {
+      if (parsed.scope?.kind==='book' && cfg) applyPublicBookHeaders(headers,cfg.headers)
+      if ([finalUrl,finalBody,...headers.values()].some(value=>value?.includes('__MOE_SRC_'))) return null
+    } else if (cfg) {
       const applied = applySourceConfig({ url: finalUrl, headers, body: finalBody }, cfg)
       finalUrl = applied.url
       finalBody = applied.body
@@ -460,7 +408,7 @@ export async function handleFetch(c: Context<Env>) {
     return { headers, initial, body: finalBody }
   }
 
-  let prepared = buildPrepared(scopeCfg)
+  const prepared = buildPrepared(scopeCfg)
   if (!prepared) {
     return c.json({ error: '地址超出授权范围' }, 403)
   }
@@ -468,9 +416,7 @@ export async function handleFetch(c: Context<Env>) {
   let upstream: Response | null = null
   let cache: Cache | null = null
   let cacheReq: Request | null = null
-  let authRetries = 0
-
-  while (true) {
+  {
     // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
     // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
     cache = method === 'GET' && !noCache && !hasSensitiveHeaders(prepared.headers) ? edgeCache() : null
@@ -521,60 +467,6 @@ export async function handleFetch(c: Context<Env>) {
     }
     upstream = fetched.upstream
 
-    let authFailure = false
-    if (bookAuthManaged && (upstream.status === 401 || upstream.status === 403)) {
-      const buf = await upstream.arrayBuffer()
-      const sample = new TextDecoder().decode(buf.slice(0, 8192))
-      authFailure = isBookAuthFailure(upstream.status, sample)
-      if (!authFailure) {
-        const rebuilt = new Headers()
-        const ct = upstream.headers.get('Content-Type')
-        if (ct) rebuilt.set('Content-Type', ct)
-        upstream = new Response(buf, { status: upstream.status, headers: rebuilt })
-      }
-    }
-    if (!authFailure) break
-
-    if (reloginRequired) {
-      return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
-    }
-    if (refreshFailure) {
-      return sourceAuthErrorResponse(
-        BOOK_REFRESH_FAILED_CODE,
-        refreshFailure || BOOK_REFRESH_FAILED_MESSAGE,
-        502,
-      )
-    }
-    if (authRetries >= 1) {
-      if (bookScopeId !== null) await markBookReloginRequired(c.env, bookScopeId)
-      return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
-    }
-
-    const refreshToken = (scopeCfg?.refresh_token ?? '').trim()
-    if (bookScopeId !== null && scopeCfg && refreshToken) {
-      const r = await refreshBookSourceConfig(c.env, bookScopeId, { failedToken: scopeCfg.token ?? null })
-      if (r.ok) {
-        scopeCfg = r.row
-        authRetries++
-        const nextPrepared = buildPrepared(scopeCfg)
-        if (!nextPrepared) return c.json({ error: '地址超出授权范围' }, 403)
-        prepared = nextPrepared
-        continue
-      }
-      if (r.reloginRequired) {
-        return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
-      }
-      return sourceAuthErrorResponse(
-        BOOK_REFRESH_FAILED_CODE,
-        r.message || BOOK_REFRESH_FAILED_MESSAGE,
-        502,
-      )
-    }
-
-    if (bookScopeId !== null && scopeCfg?.token) {
-      await markBookReloginRequired(c.env, bookScopeId)
-    }
-    return sourceAuthErrorResponse(BOOK_RELOGIN_CODE, BOOK_RELOGIN_MESSAGE, 401)
   }
 
   if (!upstream) return c.json({ error: '源站连不上' }, 502)

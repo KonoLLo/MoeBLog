@@ -343,7 +343,7 @@ async function request(
 }
 
 function errorFromBody(status: number, text: string): Error {
-  if(status===401)return new Error('书源需要登录，请在后台更新登录配置')
+  if(status===401)return new Error('该书源需要登录；本站仅支持无需登录的书源')
   if(status===403&&/just a moment|cf-chl-|challenge-platform/i.test(text))return new Error('源站要求浏览器验证，请换源或前往原站')
   const trimmed = text.trim()
   if (trimmed.startsWith('{')) {
@@ -372,7 +372,7 @@ const runtimes = new WeakMap<BookSource, SourceRuntime>()
 function runtimeOf(src: BookSource): SourceRuntime {
   let rt = runtimes.get(src)
   if (!rt) {
-    rt = { state: { variable: '', loginHeader: '', loginInfo: {} }, books:new Map() }
+    rt = { state: { variable: '' }, books:new Map() }
     runtimes.set(src, rt)
   }
   return rt
@@ -1407,7 +1407,7 @@ const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:
 
 // 同一行的字段可以通过 @put/@get 传值，并行解析的其他行不能覆盖它。
 function rowContext(ctx: RuleCtx): RuleCtx {
-  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,loginInfo:{...ctx.rt.state.loginInfo},sourceValues:{...ctx.rt.state.sourceValues},ruleCache:{...ctx.rt.state.ruleCache}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values},metadata:{...ctx.book?.metadata}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
+  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,sourceValues:{...ctx.rt.state.sourceValues},ruleCache:{...ctx.rt.state.ruleCache}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values},metadata:{...ctx.book?.metadata}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
 }
 
 async function pickBooks(

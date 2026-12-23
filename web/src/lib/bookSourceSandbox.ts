@@ -132,8 +132,6 @@ function commitCache(current:RuleCache|undefined, before:RuleCache, after:RuleCa
 
 export interface SandboxState {
   variable: string
-  loginHeader: string
-  loginInfo: Record<string, string>
   sourceValues?: Record<string,string>
   ruleCache?: RuleCache
 }
@@ -165,7 +163,6 @@ interface SandboxMessage {
   missing?: unknown
   selectionMissing?: unknown
   variable?: unknown
-  loginHeader?: unknown
   sourceValues?: unknown
   ruleCache?: unknown
   book?: unknown
@@ -177,7 +174,6 @@ interface RawResult {
   missing: SandboxNetRequest[]
   selectionMissing: SelectionRequest[]
   variable?: string
-  loginHeader?: string
   sourceValues?: Record<string,string>
   ruleCache?: unknown
   book?: SandboxBookState
@@ -304,7 +300,6 @@ function onWindowMessage(event: MessageEvent): void {
       value: typeof data.value === 'string' ? data.value : String(data.value ?? ''),
       missing,selectionMissing,
       variable: typeof data.variable === 'string' ? data.variable : undefined,
-      loginHeader: typeof data.loginHeader === 'string' ? data.loginHeader : undefined,
       sourceValues: data.sourceValues === undefined ? undefined : boundedValues(data.sourceValues),
       ruleCache:data.ruleCache,
       book: boundedBook(data.book),
@@ -420,15 +415,14 @@ export async function evalBookSourceJs(
   throwIfAborted(signal)
   await ensureFrame()
   throwIfAborted(signal)
-  const state: SandboxState = options?.state ?? { variable: '', loginHeader: '', loginInfo: {} }
+  const state: SandboxState = options?.state ?? { variable: '' }
   const lib = String(options?.lib ?? '')
   const netCache: Record<string, SandboxNetResponse> = {}
   const selectionCache:Record<string,SelectionResult>=Object.create(null)
   // Replay is a provisional computation: publish source/book/chapter state only
   // after no network dependencies remain. A dynamic second POST is unsafe;
   // never retry a distinct side-effecting request across replay rounds.
-  const initial = { variable: state.variable, loginHeader: state.loginHeader,
-    loginInfo: { ...state.loginInfo }, sourceValues: boundedValues(state.sourceValues) }
+  const initial = { variable: state.variable, sourceValues: boundedValues(state.sourceValues) }
   const cacheClock=Date.now()
   const ruleCache=boundedCache(state.ruleCache,cacheClock)
   const book = boundedBook(options?.book)
@@ -481,7 +475,6 @@ export async function evalBookSourceJs(
     if (!missing.length) {
       throwIfAborted(signal)
       if (outcome.variable !== undefined) state.variable = outcome.variable.slice(0,8192)
-      if (outcome.loginHeader !== undefined) state.loginHeader = outcome.loginHeader.slice(0,8192)
       if(outcome.sourceValues!==undefined)state.sourceValues=outcome.sourceValues
       if(outcome.ruleCache!==undefined){
         const next=boundedCache(outcome.ruleCache,cacheClock)

@@ -1111,8 +1111,6 @@
 
     function makeSource(msg) {
       var variable = typeof msg.variable === 'string' ? msg.variable : ''
-      var loginHeader = typeof msg.loginHeader === 'string' ? msg.loginHeader : ''
-      var loginInfo = msg.loginInfo && typeof msg.loginInfo === 'object' ? msg.loginInfo : {}
       var sourceKey = typeof msg.sourceKey === 'string' ? msg.sourceKey : ''
       var sourceHeader = typeof msg.sourceHeader === 'string' ? msg.sourceHeader : ''
       var fields=scopedValues(msg.sourceValues)
@@ -1120,10 +1118,8 @@
         put:fields.put,get:fields.get,snapshot:fields.snapshot,
         getVariable: function () { return variable },
         setVariable: function (v) { variable = toStr(v) },
-        getLoginHeader: function () { return loginHeader },
-        putLoginHeader: function (h) { loginHeader = toStr(h) },
-        removeLoginHeader: function () { loginHeader = '' },
-        getLoginInfoMap: function () { return new HashMap(loginInfo) },
+        getLoginHeader: function () { return '' },
+        getLoginInfoMap: function () { return new HashMap({}) },
         getKey: function () { return sourceKey },
         getHeader: function () { return sourceHeader },
         getSource: function () { return sourceKey },
@@ -1201,7 +1197,6 @@
       if (source) {
         try {
           extra.variable = String(source.getVariable() || '')
-          extra.loginHeader = String(source.getLoginHeader() || '')
           extra.sourceValues=source.snapshot();extra.book=book.snapshot();extra.chapter=chapter.snapshot()
         } catch (_) {}
       }
@@ -1216,7 +1211,6 @@
           value: value,
           missing: activeMissing, selectionMissing:activeSelectionMissing,
           variable: extra.variable,
-          loginHeader: extra.loginHeader,
           sourceValues:extra.sourceValues,book:extra.book,chapter:extra.chapter,ruleCache:ruleCache&&ruleCache.snapshot(),
         })
       }

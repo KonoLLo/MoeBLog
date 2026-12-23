@@ -23,9 +23,6 @@ import ai from './modules/ai'
 import img from './modules/img'
 import comic from './modules/comic'
 import read from './modules/read'
-import {createReaderPrivate} from './modules/reader-private'
-import {createAdminBookAccount} from './modules/admin-book-account'
-import {READER_PRIVATE_COOKIE} from './lib/readerSessions'
 import { handleStream } from './modules/video/proxy'
 import { handleFetch } from './modules/proxy/fetch'
 import extra from './modules/extra'
@@ -243,13 +240,10 @@ app.route('/api/drive', drive)
 app.route('/api/ai', ai)
 app.route('/api/img', img)
 app.route('/api/comic', comic)
-app.route('/api/read/admin/account',createAdminBookAccount())
 app.route('/api/read', read)
-app.route('/api/reader-private',createReaderPrivate({now:async()=>Math.floor(Date.now()/1000),allowTransport:url=>url.protocol==='https:',cookie:READER_PRIVATE_COOKIE}))
 app.route('/api/extra', extra)
 app.route('/api/monitor', monitor)
 app.get('/proxy/stream/:key', handleStream)
-// 书源登录要 POST，只注册 GET 的话登录请求会掉进下面的兜底 404
 app.all('/proxy/fetch', handleFetch)
 
 // 兜底必须放在具体路由之后，否则会抢走已注册接口的匹配

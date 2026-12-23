@@ -9,8 +9,6 @@ import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 import SourceModal from './SourceModal.vue'
-import AdminReaderDemo from './AdminReaderDemo.vue'
-import type { LoginPreview } from '../../../../src/lib/readerLoginPreview'
 
 type FilterKey = 'all' | 'enabled' | 'disabled'
 type ModalTab = 'file' | 'paste'
@@ -27,17 +25,9 @@ interface BookSourceRow {
   token_configured: number
   account_configured: number
   password_configured: number
-  refresh_token_configured?: number
-  token_expires_at?: number | null
-  relogin_required?: number
-  has_account_login?: number
-  login_mode?: "captcha" | "website" | "native" | "https-required" | "none"
-  login_page?: string | null
 }
 
-interface BookSourceDetail extends BookSourceRow {
-  login_preview: LoginPreview
-}
+type BookSourceDetail = BookSourceRow
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
@@ -219,7 +209,7 @@ onMounted(() => {
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">小说源</h1>
-        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。管理书源、登录状态与默认源。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索。</p>
+        <p class="src-lead">导入「阅读」App 格式 JSON 书源，规则驱动，按需导入自己的书源。仅支持无需登录的书源。管理书源与默认源。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索。</p>
         <div class="src-stats" aria-label="小说源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
@@ -232,7 +222,6 @@ onMounted(() => {
       </div>
     </div>
 
-    <AdminReaderDemo />
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载中…
@@ -297,7 +286,6 @@ onMounted(() => {
                   />
                 </th>
                 <th>名称</th>
-                <th>登录方式 / 状态</th>
                 <th>大小</th>
                 <th>启用</th>
                 <th>操作</th>
@@ -319,18 +307,6 @@ onMounted(() => {
                     <strong>{{ s.name }}</strong> <SourceLevelControl :endpoint="BAPI + '/sources/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" />
                     <span class="src-sub">{{ s.source_url }}</span>
                   </span>
-                </td>
-                <td>
-                  <div v-if="s.has_account_login || s.relogin_required || (s.login_mode && s.login_mode !== 'none')" class="src-chips">
-                    <span v-if="s.has_account_login" class="src-pill info">账号登录</span>
-                    <span v-else-if="s.login_mode === 'website'" class="src-pill info">原站网页登录</span>
-                    <span v-else-if="s.login_mode === 'native'" class="src-pill">原生登录待适配</span>
-                    <span v-else-if="s.login_mode === 'https-required'" class="src-pill bad">需 HTTPS 登录</span>
-                    <span v-if="s.login_mode === 'website' || s.login_mode === 'native' || s.login_mode === 'https-required'" class="src-pill">本站未验证</span>
-                    <span v-if="s.relogin_required" class="src-pill bad">需要重新登录</span>
-                    <span v-else-if="s.refresh_token_configured" class="src-pill ok">自动续期已配置</span>
-                  </div>
-                  <span v-else class="src-pill">无需登录</span>
                 </td>
                 <td><span class="src-muted src-num">{{ (s.rule_size / 1024).toFixed(1) }} KB</span></td>
                 <td>
@@ -377,7 +353,7 @@ onMounted(() => {
                 </td>
               </tr>
               <tr v-if="!filtered.length">
-                <td colspan="6" class="src-empty-cell">
+                <td colspan="5" class="src-empty-cell">
                   <div class="src-empty">{{ sources.length ? '没有匹配的书源' : '还没有书源' }}</div>
                 </td>
               </tr>
@@ -451,10 +427,6 @@ onMounted(() => {
       :source-id="configTarget.id"
       :source-name="configTarget.name"
       :initial="configTarget"
-      :book-login-preview="configTarget.login_preview"
-      :captcha-login="!!configTarget.has_account_login"
-      :book-login-mode="configTarget.login_mode"
-      :book-login-page="configTarget.login_page"
       @close="configTarget = null"
       @saved="load"
     />
