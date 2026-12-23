@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { imageVariantSrcset, fallbackImageVariant } from '@/lib/siteConfig'
+import { originalOnPreviewError } from '@/lib/imageThumbnail'
+import { imageVariantSrcset } from '@/lib/siteConfig'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronLeft, ChevronRight, Folder, Loader2, X } from 'lucide-vue-next'
@@ -11,6 +12,7 @@ interface AlbumImage {
   id: number
   name: string
   url: string
+  thumb_url?:string|null
   mime: string
   size: number
   created_at: number
@@ -143,10 +145,10 @@ onBeforeUnmount(() => {
         @click="idx = i"
       >
         <img
-          :src="img.url"
+          :src="imageVariantSrcset(img.url) ? img.url : (img.thumb_url || img.url)"
           :srcset="imageVariantSrcset(img.url)"
           sizes="(max-width: 500px) 90vw, 300px"
-          @error="fallbackImageVariant"
+          @error="originalOnPreviewError($event,img.url)"
           :alt="img.name"
           loading="lazy"
           decoding="async"

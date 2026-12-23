@@ -44,7 +44,7 @@ extra.get('/schedule', async (c) => {
 extra.get('/albums', async (c) => {
   const name = (c.req.query('name') ?? '').trim().slice(0, 24)
   const before = Math.max(0, Math.trunc(Number(c.req.query('before'))) || 0)
-  const cacheKey = `albums:v2:${before}:${name ? 'n:' + encodeURIComponent(name) : '*'}`
+  const cacheKey = `albums:v3:${before}:${name ? 'n:' + encodeURIComponent(name) : '*'}`
   const data = await cached(
     c.env,
     cacheKey,
@@ -55,7 +55,7 @@ extra.get('/albums', async (c) => {
 
       const [images, names] = await c.env.DB.batch([
         c.env.DB.prepare(
-          `SELECT a.id, a.name, i.url, i.mime, i.size, a.created_at
+          `SELECT a.id, a.name, i.url, i.thumb_url, i.mime, i.size, a.created_at
            FROM albums a JOIN images i ON i.id = a.image_id
            ${where} ORDER BY a.id DESC LIMIT 121`,
         ).bind(...binds),
@@ -101,7 +101,7 @@ admin.get('/albums', async (c) => {
   const before=Number(c.req.query('before')??0)
   if(!Number.isSafeInteger(before)||before<0||(!name&&before))return c.json({error:'分页游标无效'},400)
   if(name){
-    const page=c.env.DB.prepare(`SELECT a.id,a.name,a.image_id,i.url,i.mime,i.backend,a.created_at
+    const page=c.env.DB.prepare(`SELECT a.id,a.name,a.image_id,i.url,i.thumb_url,i.mime,i.backend,a.created_at
       FROM albums a LEFT JOIN images i ON i.id=a.image_id
       WHERE a.name=? ${before?'AND a.id < ?':''} ORDER BY a.id DESC LIMIT 25`)
     const {results}=await (before?page.bind(name,before):page.bind(name)).all<{id:number}>()
@@ -111,7 +111,7 @@ admin.get('/albums', async (c) => {
   const {results}=await c.env.DB.prepare(`WITH groups AS (
       SELECT a.name,COUNT(*) AS n,MAX(CASE WHEN i.id IS NOT NULL THEN a.id END) AS cover_id
       FROM albums a LEFT JOIN images i ON i.id=a.image_id GROUP BY a.name
-    ) SELECT g.name,g.n,i.url AS cover FROM groups g
+    ) SELECT g.name,g.n,i.url AS cover,i.thumb_url AS thumb_url FROM groups g
       LEFT JOIN albums a ON a.id=g.cover_id LEFT JOIN images i ON i.id=a.image_id ORDER BY g.name`).all()
   return c.json({folders:results??[]})
 })

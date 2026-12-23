@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { activeBackend, backendFor, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
+import { validThumbnail, MAX_THUMB_BYTES } from '../../lib/imageThumbnail'
 import { cacheJson, invalidate, invalidatePrefix } from '../../lib/cache'
 
 const img = new Hono<{ Bindings: Bindings }>()
@@ -114,29 +115,60 @@ img.post('/upload', requireAdmin(), async (c) => {
 
   const key = makeKey(mime)
 
+  let url:string
+  try { url=(await backend.upload(key,body,mime)).url }
+  catch { return c.json({error:'原图上传失败'},502) }
+  let id:number
   try {
-    const { url } = await backend.upload(key, body, mime)
-    const now = Math.floor(Date.now() / 1000)
-    const res = await c.env.DB.prepare(
+    const res=await c.env.DB.prepare(
       'INSERT INTO images (name, backend, remote_key, url, size, mime, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    )
-      .bind(file.name.slice(0, 120), backend.name, key, url, file.size, mime, now)
-      .run()
-
-    return c.json({ ok: true, id: res.meta.last_row_id, backend: backend.name, url, name: file.name, size: file.size, mime }, 201)
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : '上传失败'
-    return c.json({ error: msg.slice(0, 140) }, 502)
+    ).bind(file.name.slice(0,120),backend.name,key,url,file.size,mime,Math.floor(Date.now()/1000)).run()
+    id=Number(res.meta.last_row_id)
+  }catch{
+    let cleaned=false
+    if(backend.name!=='telegram')try{
+      const indexed=await c.env.DB.prepare('SELECT id FROM images WHERE backend=? AND remote_key=?').bind(backend.name,key).first()
+      if(!indexed){await backend.remove(key);cleaned=true}
+    }catch{/* if commit status is unknown preserve remote object */}
+    return c.json({error:cleaned?'图片索引保存失败，已尝试清理原图':'图片索引保存失败，图床可能仍保留原文件，请勿重复上传'},502)
   }
+  const thumb=form.get('thumbnail') as File|string|null
+  let thumbUrl:string|null=null
+  let thumbnailWarning:string|undefined
+  try{if(thumb&&typeof thumb!=='string'&&(backend.name!=='telegram'||form.get('telegramThumbnail')==='1')){
+    if(thumb.size>0&&thumb.size<=MAX_THUMB_BYTES&&thumb.size<file.size){
+      const data=await thumb.arrayBuffer()
+      const dims=validThumbnail(new Uint8Array(data))
+      if(dims){
+        const thumbKey=makeKey(dims.mime)
+        try{
+          const uploaded=await backend.upload(thumbKey,data,dims.mime)
+          try{
+            const saved=await c.env.DB.prepare('UPDATE images SET thumb_url=?,thumb_remote_key=? WHERE id=?').bind(uploaded.url,thumbKey,id).run()
+            if(saved.meta.changes!==1)throw new Error('image row changed')
+            thumbUrl=uploaded.url
+          }catch{
+            if(backend.name!=='telegram')try{
+              const indexed=await c.env.DB.prepare('SELECT thumb_remote_key FROM images WHERE id=?').bind(id).first<{thumb_remote_key:string|null}>()
+              if(!indexed||indexed.thumb_remote_key!==thumbKey)await backend.remove(thumbKey)
+            }catch{/* unknown commit status: retain remote object */}
+            thumbnailWarning='缩略图索引保存失败，原图已保留；图床可能仍有缩略图文件'
+          }
+        }catch{thumbnailWarning='缩略图上传失败，原图已保留；图床可能仍有缩略图文件'}
+      }else thumbnailWarning='缩略图格式或尺寸不符合要求，原图已保留'
+    }else thumbnailWarning='缩略图大小不符合要求，原图已保留'
+  }
+  }catch{thumbnailWarning='缩略图读取失败，原图已保留'}
+  return c.json({ok:true,id,backend:backend.name,url,name:file.name,size:file.size,mime,thumb_url:thumbUrl,...(thumbnailWarning?{thumbnailWarning}:{})},201)
 })
 
 img.get('/list', requireAdmin(), async (c) => {
   const before=Number(c.req.query('before')??0)
   if(!Number.isSafeInteger(before)||before<0)return c.json({error:'分页游标无效'},400)
   const page=c.env.DB.prepare(
-    `SELECT id, name, backend, url, size, mime, created_at FROM images
+    `SELECT id, name, backend, url, thumb_url, size, mime, created_at FROM images
      ${before?'WHERE id < ?':''} ORDER BY id DESC LIMIT 25`)
-  const {results}=await (before?page.bind(before):page).all<{id:number,name:string,backend:string,url:string,size:number,mime:string,created_at:number}>()
+  const {results}=await (before?page.bind(before):page).all<{id:number,name:string,backend:string,url:string,thumb_url:string|null,size:number,mime:string,created_at:number}>()
   const images=results.slice(0,24)
   const total=c.req.query('count')==='1'?Number((await c.env.DB.prepare('SELECT COUNT(*) AS n FROM images').first<{n:number}>())?.n??0):undefined
   return c.json({images,next:results.length>24?images.at(-1)!.id:null,...(total===undefined?{}:{total})})
@@ -146,9 +178,9 @@ img.delete('/:id', requireAdmin(), async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
 
-  const row = await c.env.DB.prepare('SELECT backend, remote_key, url FROM images WHERE id = ?')
+  const row = await c.env.DB.prepare('SELECT backend, remote_key, url, thumb_url, thumb_remote_key FROM images WHERE id = ?')
     .bind(id)
-    .first<{ backend: string; remote_key: string; url:string }>()
+    .first<{ backend: string; remote_key: string; url:string; thumb_url:string|null; thumb_remote_key:string|null }>()
   if (!row) return c.json({ error: '图片不存在' }, 404)
 
   // Telegram supports index deletion only. For object storage, use the
@@ -161,7 +193,14 @@ img.delete('/:id', requireAdmin(), async (c) => {
     if(row.backend==='r2' && row.url!==`/api/img/r2/${row.remote_key}`)
       return c.json({error:'图片原 R2 地址与记录不一致，未删除'},409)
     if(!backend)return c.json({error:'图片原存储后端未配置，未删除'},503)
-    try { await backend.remove(row.remote_key) }
+    if(row.thumb_url||row.thumb_remote_key){
+      const expected=row.backend==='r2'?`/api/img/r2/${row.thumb_remote_key}`:`${cfg.publicBase||cfg.webdavUrl}/${row.thumb_remote_key}`
+      if(!row.thumb_remote_key||row.thumb_remote_key===row.remote_key||row.thumb_url!==expected)return c.json({error:'缩略图原存储记录不一致，未删除'},409)
+    }
+    try {
+      if(row.thumb_remote_key)await backend.remove(row.thumb_remote_key)
+      await backend.remove(row.remote_key)
+    }
     catch { return c.json({error:'原图床文件删除失败，已保留本站记录'},502) }
   }
 

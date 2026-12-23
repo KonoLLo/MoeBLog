@@ -174,6 +174,8 @@ const STATEMENTS: string[] = [
     url TEXT NOT NULL,
     size INTEGER NOT NULL,
     mime TEXT,
+    thumb_url TEXT,
+    thumb_remote_key TEXT,
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_images_created ON images(created_at DESC)`,
@@ -235,6 +237,8 @@ let readyUntil = 0
 /** 老库升级要补的列：表名、列名、类型 */
 const NEED_COLUMNS: [string, string, string][] = [
   ['posts', 'cover', 'TEXT'],
+  ['images', 'thumb_url', 'TEXT'],
+  ['images', 'thumb_remote_key', 'TEXT'],
   ['comic_sources', 'headers', 'TEXT'],
   // 后台要手动调源的先后；NULL 表示还没排过，查询时按 id 兜底
   ['comic_sources', 'sort_order', 'INTEGER'],
@@ -248,7 +252,7 @@ const NEED_COLUMNS: [string, string, string][] = [
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '5'
+const SCHEMA_VERSION = '6'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 

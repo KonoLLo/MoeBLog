@@ -5,6 +5,7 @@ import { Copy, Images, Loader2, Save, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { RequestScope } from '@/lib/abort'
+import { makeThumbnail, originalOnPreviewError } from '@/lib/imageThumbnail'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 interface ImgConfig {
@@ -28,6 +29,7 @@ interface ImgRow {
   name: string
   backend: string
   url: string
+  thumb_url?:string|null
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -57,6 +59,8 @@ const BACKENDS = [
 ]
 
 const uploadTarget=ref('')
+const uploadBackend=computed(()=>uploadTarget.value||cfg.value?.backend)
+const telegramThumb=ref(false)
 const uploadOptions=computed(()=>[
   {value:'',label:'默认后端'+(cfg.value?.backend?' · '+backendLabel(cfg.value.backend):'（未配置）')},
   ...BACKENDS.filter(b=>cfg.value?.configuredBackends.includes(b.value))
@@ -137,12 +141,15 @@ async function upload(file: File | undefined) {
   try {
     const fd = new FormData()
     fd.append('file', file)
-    if(uploadTarget.value)fd.append('backend',uploadTarget.value)
+    const target=uploadBackend.value
+    const thumbAllowed=target!=='telegram'||telegramThumb.value
+    if(target)fd.append('backend',target)
+    if(thumbAllowed){const thumb=await makeThumbnail(file);if(thumb){fd.append('thumbnail',thumb,'preview.webp');if(target==='telegram')fd.append('telegramThumbnail','1')}}
     const r = await fetch('/api/img/upload', { method: 'POST', body: fd })
     const d = await r.json()
     if (!r.ok) throw new Error(d.error || '上传失败')
     upMsg.value = ''
-    toast('上传成功', 'ok')
+    toast(d.thumbnailWarning||'上传成功',d.thumbnailWarning?'err':'ok')
     await loadImages([0],true)
   } catch (e) {
     const msg = e instanceof Error ? e.message : '上传失败'
@@ -173,8 +180,8 @@ async function remove(im:ImgRow){
 
 /* ---------- 相册：前台「相册」页读的就是这张映射表 ---------- */
 
-interface AlbumRow {id:number;name:string;image_id:number;url:string|null;backend:string|null}
-interface AlbumFolder {name:string;n:number;cover:string|null}
+interface AlbumRow {id:number;name:string;image_id:number;url:string|null;thumb_url?:string|null;backend:string|null}
+interface AlbumFolder {name:string;n:number;cover:string|null;thumb_url?:string|null}
 const folders=ref<AlbumFolder[]>([])
 const albums=ref<AlbumRow[]>([])
 const picking=ref(0)
@@ -381,6 +388,7 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
         <section class="card p-5">
           <h3 class="h-sec mb-4">上传</h3>
           <div class="field"><label>本次上传到</label><SelectMenu v-model="uploadTarget" block :options="uploadOptions" /></div>
+          <label v-if="uploadBackend==='telegram'" class="mb-3 flex items-center gap-2 text-[12px] text-faint"><input v-model="telegramThumb" type="checkbox" />生成独立缩略图（Telegram 多上传一个文件，无法远程删除）</label>
           <label
             class="drop"
             @dragover.prevent
@@ -435,7 +443,7 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
             :key="im.id"
             class="group relative overflow-hidden rounded-md border border-line bg-surface-2"
           >
-            <img :src="im.url" :alt="im.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
+            <img :src="im.thumb_url || im.url" @error="originalOnPreviewError($event,im.url)" :alt="im.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
             <span class="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 text-[11px] text-white">{{ backendLabel(im.backend) }}</span>
             <div class="ops absolute inset-x-0 bottom-0 flex gap-1 bg-gradient-to-t from-black/70 to-transparent p-2">
               <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="复制外链" @click="copy(im.url)">
@@ -468,7 +476,7 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
         <div v-else class="space-y-4">
           <div v-for="f in folders" :key="f.name" class="border-b border-line pb-3">
             <div class="mb-2 flex items-center gap-2">
-              <button class="flex items-center gap-2 text-left" :aria-expanded="activeAlbum===f.name" @click="toggleAlbum(f.name)"><img v-if="f.cover" :src="f.cover" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" class="size-12 rounded object-cover" /><span class="text-[13.5px] font-bold">{{ f.name }}</span><span class="text-[12px] text-faint">{{ f.n }} 张 · {{activeAlbum===f.name?'收起':'展开'}}</span></button>
+              <button class="flex items-center gap-2 text-left" :aria-expanded="activeAlbum===f.name" @click="toggleAlbum(f.name)"><img v-if="f.cover" :src="f.thumb_url || f.cover" @error="originalOnPreviewError($event,f.cover)" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" class="size-12 rounded object-cover" /><span class="text-[13.5px] font-bold">{{ f.name }}</span><span class="text-[12px] text-faint">{{ f.n }} 张 · {{activeAlbum===f.name?'收起':'展开'}}</span></button>
               <button class="btn btn-ghost btn-sm ml-auto text-err" @click="dropAlbum(f.name)">
                 <Trash2 class="size-3.5" />删除相册
               </button>
@@ -483,7 +491,7 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
               >
                 <img
                   v-if="a.url"
-                  :src="a.url"
+                  :src="a.thumb_url || a.url" @error="originalOnPreviewError($event,a.url)"
                   :alt="f.name"
                   loading="lazy"
                   decoding="async"
