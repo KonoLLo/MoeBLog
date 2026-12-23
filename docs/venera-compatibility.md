@@ -111,3 +111,6 @@
 
 ## 平面章节字典的原版 primitive 标题
 原版 Venera v1.6.3 的 [ComicChapters.fromJson](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/models.dart#L348-L372) 对平面目录的非Map值转换为标题；现有 Web 曾丢弃数字/布尔标签导致整部目录空或漏章。仅有限 numeric 与 boolean（如 0、2.5、-3、false、true）按 primitive 转文本，ID仍为精确原字符串（含前导零、长数字字符串）；原字符串、有效 Map/分组及有序数组、缺省/null/显式空目录保持。字典无效条目/非有限数值/嵌套对象标题或普通 accessor 明确拒绝，不调用对象 toString、源自己的 Map entries 或属性 getter；沿用有界目录长度/ID/标题。仍是现有共享 JS Worker，不保证恶意 Proxy trap 的完整隔离；无新增脚本回调、网络、代理、授权、持久数据或资源。合成真实 Chrome 验证普通源数字/混合目录、第二话原ID、实际解码图、跨话及恢复。
+
+## 静态分类跳转的预置筛选
+原版 Venera v1.6.3 的 [PageJumpTarget.jump](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/models.dart#L536-L556) 将现代 category target 的 attributes.options 传入 [CategoryComicsPage](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/pages/category_comics_page.dart#L68-L105)，缺项使用分类声明默认值。原 Web 丢弃该字段。仅已知普通且明确无已配置凭据的源，保留自有静态 fixed/random 同源现代分类目标的有限字符串预设（不调用普通 getter 或源回调；共享运行时仍非恶意 Proxy 的独立隔离）。只在明确点击该分类且仍具相同资格时，用已有 compact 分类筛选 choices 逐索引精确校验，缺项沿用默认；任意无效项整组回到默认并提示，不把未知值传给源。保留已选筛选翻页/手动修改、源切换与取消；自动首页、自动首分类、聚合、特殊/凭据源、动态分类、原 tag 跳转及 #24 viewMore 非空 options 禁用全部不变。不新增源回调、调用次数、网络代理、权限、资源、依赖或持久数据。合成真实 Chrome 对照有无预设的首页请求数、点击/compact选择/缺项、第二页、手调、无效提示及取消边界。

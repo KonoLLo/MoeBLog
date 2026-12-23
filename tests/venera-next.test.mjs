@@ -205,6 +205,34 @@ test('图片 AES-CFB 分段反馈兼容标准实现，支持不完整尾段', as
   assert.throws(()=>api.decryptAesCfb(plain,key,iv,-1),/AES-CFB/)
 })
 
+test('普通静态现代分类仅接收有限自有预设，动态、未知字段、凭据源及getter不扩展',async()=>{
+  const rt=runtime()
+  const script="class Demo extends ComicSource { key='demo'; reads=0; category={parts:["
+  const full=script+"{name:'Static',type:'fixed',categories:["+
+    "{label:'valid',target:{page:'category',attributes:{category:'C',param:'p',options:['new','']}}},"+
+    "{label:'old',target:'category:C@p'},"+
+    "{label:'cross',target:{sourceKey:'other',page:'category',attributes:{category:'C',options:['new']}}},"+
+    "{label:'unknown',target:{page:'category',attributes:{category:'C',options:['new'],extra:true}}},"+
+    "{label:'url',target:{page:'category',attributes:{category:'C',options:['https://bad.invalid']}}},"+
+    "{label:'getter',target:{page:'category',attributes:{category:'C',get options(){throw Error('never')}}}},"+
+    "{label:'array-getter',target:{page:'category',attributes:{category:'C',options:Object.defineProperty([],0,{get(){throw Error('never')}})}}},"+
+    "{label:'huge',target:{page:'category',attributes:{category:'C',options:Array(33).fill('x')}}}]},"+
+    "{name:'Dynamic',type:'dynamic',loader:()=>{this.reads++;return [{label:'dyn',target:{page:'category',attributes:{category:'C',options:['new']}}}]}}]}}"
+  const load=async flags=>{
+    await rt.send({cmd:'load',sources:[{key:'demo',script:full,...flags}]})
+    const result=(await rt.send({cmd:'call',sourceKey:'demo',method:'__categoryParts'})).result
+    assert.equal(rt.sources.get('demo').reads,1,'existing dynamic loader invoked exactly once')
+    return Object.fromEntries(result.parts.flatMap(p=>p.items).map(i=>[i.label,i.categoryPreset]))
+  }
+  const presets=await load({publicCategoryPresets:true,hasToken:false,hasCookie:false})
+  assert.deepEqual(presets.valid,{values:['new','']})
+  for(const name of ['cross','unknown','url','getter','array-getter','huge'])assert.deepEqual(presets[name],{invalid:true})
+  assert.equal(presets.old,undefined);assert.equal(presets.dyn,undefined)
+  for(const flags of [{},{publicCategoryPresets:true},{publicCategoryPresets:true,hasToken:true,hasCookie:false},{publicCategoryPresets:true,hasToken:false,hasCookie:true}]){
+    assert.ok(Object.values(await load(flags)).every(v=>v===undefined))
+  }
+})
+
 test('分类树兼容搜索跳转、动态分区、旧式分组和榜单游标', async () => {
   const rt = runtime()
   const script = `class Demo extends ComicSource {

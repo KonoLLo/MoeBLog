@@ -46,6 +46,7 @@ import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
 import { comicTagSuggestions } from '@/lib/comicTagSuggestions'
+import { mergeCategoryPreset, type CategoryPreset } from '@/lib/comicCategoryPreset'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
 
@@ -60,7 +61,7 @@ interface SourceRow {
   script: string
   has_token?: number | boolean
   has_cookie?: number | boolean
-  is_special?: number
+  is_special?: number | boolean
 }
 interface ProgressItem {
   title: string
@@ -342,6 +343,7 @@ const catCatalog = ref<{src:LoadedSource; parts:CategoryPart[]}[]>([])
 
 interface CategoryItem {
   moreTarget?: ExploreTarget
+  categoryPreset?: CategoryPreset
   exploreJump?: true
   partTitle?:string
   kind?: 'search' | 'ranking'
@@ -637,6 +639,7 @@ let catNextSourcePage = 1
 let catSourceDone = false
 let catPoolItem: CategoryItem | null = null
 let catPoolSource: LoadedSource | null = null
+let catPresetSource: string|null = null
 let catSeq = 0
 
 function resetCatPool() {
@@ -649,7 +652,7 @@ function resetCatPool() {
 }
 
 function catItemKey(item: CategoryItem): string {
-  return JSON.stringify([item.kind, item.category, item.param, item.options, item.partTitle, item.exploreJump])
+  return JSON.stringify([item.kind, item.category, item.param, item.options, item.categoryPreset, item.partTitle, item.exploreJump])
 }
 
 function canExploreMore(src: LoadedSource | null): boolean {
@@ -663,9 +666,23 @@ function openExploreMore(item: CategoryItem) {
   void loadCategory({...item.moreTarget,label:item.label+' · 更多',exploreJump:true})
 }
 
-async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean; retainFilters?: boolean }) {
+function canCategoryPreset(src:LoadedSource) {
+  const id=sourceIds.get(src.key)
+  return srcKey.value===src.key && id!=null && levels.value.get(id)===false &&
+    sourceLoginHints.get(src.key)===false && sources.value.some(s=>s.key===src.key)
+}
+
+async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean; retainFilters?: boolean; explicitPreset?:boolean }) {
   const src = catSource.value
   if (!src) return
+  if (catPresetSource && (catPresetSource!==src.key || !canCategoryPreset(src))) {
+    const wasSame=catPresetSource===src.key
+    catPresetSource=null
+    // If known eligibility changed, never carry a preset into another page
+    // or retained filter request; revert via the existing category entry.
+    if(wasSame && (opts?.keepPool||opts?.retainFilters)){void loadCategory(item,1);return}
+  }
+  if(page===1&&!opts?.retainFilters)catPresetSource=null
   const seq = ++catSeq
   const signal = categoryScope.next()
   if (item.exploreJump) {
@@ -716,6 +733,14 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
       const filters = await callSource<CategoryFilter[]>(src.key, '__categoryOptions', [item.category, item.param], undefined, signal)
       if (seq !== catSeq || signal.aborted) return
       catFilters.value = filters.map(f => ({ ...f }))
+      if(opts?.explicitPreset && item.categoryPreset && !item.exploreJump &&
+         canCategoryPreset(src) && catSource.value?.key===src.key &&
+         catParts.value.some(part=>part.items.includes(item))) {
+        const result=mergeCategoryPreset(catFilters.value,item.categoryPreset)
+        catFilters.value=result.filters
+        if(result.applied)catPresetSource=src.key
+        if(result.rejected)toast('此分类的预置筛选未被当前书源选项确认，使用默认筛选','info')
+      }
     }
     const runPage = (sourcePage: number, fresh: boolean) => {
       const [method, args] = categoryRequest(item, sourcePage, catFilters.value.map(f => f.value))
@@ -906,7 +931,9 @@ async function boot(fresh = false) {
       let firstSource: LoadedSource | undefined
       let firstPrepared: Promise<void> | undefined
       const res = await loadSources(
-        prioritized.map(s => ({ key:s.source_key, script:s.script, settings:s.preferences?.settings, hasToken:!!s.has_token, hasCookie:!!s.has_cookie })),
+        prioritized.map(s => ({ key:s.source_key, script:s.script, settings:s.preferences?.settings, hasToken:!!s.has_token, hasCookie:!!s.has_cookie,
+          ...((s.is_special===0||s.is_special===false) && (s.has_token===0||s.has_token===false) &&
+             (s.has_cookie===0||s.has_cookie===false) ? {publicCategoryPresets:true as const} : {}) })),
         signal,
         source => {
           firstSource = source
@@ -2045,7 +2072,7 @@ onMounted(async () => {
           <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
           <template v-for="(c,i) in part.items" :key="i">
             <button class="chip" :class="{ on: curCat && catItemKey(curCat) === catItemKey(c) }"
-              @click="loadCategory(c)">{{ c.label }}</button>
+              @click="loadCategory(c,1,{explicitPreset:true})">{{ c.label }}</button>
             <button v-if="c.moreTarget && canExploreMore(catSource)" class="chip explore-more"
               @click="openExploreMore(c)">{{ c.label }} · 查看更多</button>
           </template>
