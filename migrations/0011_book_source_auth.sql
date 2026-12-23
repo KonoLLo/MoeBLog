@@ -1,5 +1,4 @@
--- 小说源账号登录：保存 refresh_token、access_token 过期时间和续期失败状态。
-ALTER TABLE book_sources ADD COLUMN refresh_token TEXT;
-ALTER TABLE book_sources ADD COLUMN token_expires_at INTEGER;
-ALTER TABLE book_sources ADD COLUMN auth_error TEXT;
-CREATE INDEX IF NOT EXISTS idx_book_sources_auth ON book_sources(auth_error);
+-- 已退役的外部书源登录/私人阅读功能；保留历史迁移名称供 D1 记录。
+-- 新安装与尚未应用此版本的数据库不再创建相关字段、表或触发器。
+-- 已应用版本的既有数据不在此处清理。
+SELECT 1;
