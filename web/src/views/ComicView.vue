@@ -1165,7 +1165,49 @@ function relatedComics(list: Comic[] | undefined, current: string) {
 interface TagResults {target: CategoryItem; list:Comic[]; page:number; max:number; more:boolean}
 const tagPool=mediaPages<Comic>(x=>String(x.id))
 const tagResults = ref<TagResults | null>(null)
-const related = computed(() => tagResults.value?.list ?? relatedComics(detail.value?.recommend, curComic.value?.comicId ?? '').slice(0,6))
+const recommended = computed(() => relatedComics(detail.value?.recommend, curComic.value?.comicId ?? ''))
+const related = computed(() => tagResults.value?.list ?? recommended.value.slice(0,6))
+// The original detail model supplies its full Related list. Keep the six
+// existing image cards; additional entries are local text-only navigation,
+// never a new cover load, dynamic source callback, or cross-source target.
+const RECOMMEND_PAGE_SIZE=12, RECOMMEND_LIMIT=240, RECOMMEND_SCAN=1024
+const recommendationPage=ref(0)
+const recommendationMore = computed(() => {
+  const ctx=curComic.value
+  const items:{id:string;title:string}[]=[]
+  if(!ctx||!specificEligible.value||!sources.value.some(s=>s.key===ctx.sourceKey))return {items,limited:false}
+  const rows=recommended.value
+  const bound=Math.min(rows.length,6+RECOMMEND_SCAN)
+  const own=(row:Comic,key:string)=>Object.getOwnPropertyDescriptor(toRaw(row),key)
+  for(let i=6;i<bound;i++){
+    const row=rows[i]
+    if(!row||typeof row!=='object')continue
+    const idField=own(row,'id'), sourceField=own(row,'sourceKey'), titleField=own(row,'title')
+    if(!idField||!Object.hasOwn(idField,'value'))continue
+    if(sourceField&&(!Object.hasOwn(sourceField,'value')||sourceField.value!==ctx.sourceKey))continue
+    const id=idField.value
+    if(typeof id!=='string'||!id||id.length>512||id!==id.trim()||id.includes('://')||/[\u0000-\u001f\u007f\\]/.test(id)||/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(id))continue
+    const raw=titleField&&Object.hasOwn(titleField,'value')?titleField.value:null
+    const title=typeof raw==='string'&&raw.length<=512&&raw.trim()&&!/[\u0000-\u001f\u007f]/.test(raw)?raw:id
+    if(items.length>=RECOMMEND_LIMIT)return {items,limited:true}
+    items.push({id,title})
+  }
+  return {items,limited:rows.length>bound}
+})
+const recommendationPages=computed(()=>Math.ceil(recommendationMore.value.items.length/RECOMMEND_PAGE_SIZE))
+const shownRecommendationPage=computed(()=>Math.min(recommendationPage.value,recommendationPages.value))
+const recommendationRows=computed(()=>{
+  const page=shownRecommendationPage.value
+  return page?recommendationMore.value.items.slice((page-1)*RECOMMEND_PAGE_SIZE,page*RECOMMEND_PAGE_SIZE):[]
+})
+function changeRecommendationPage(page:number) {
+  if(!tagResults.value&&Number.isInteger(page)&&page>=1&&page<=recommendationPages.value)recommendationPage.value=page
+}
+function openRecommendation(id:string) {
+  const ctx=curComic.value
+  if(!ctx||tagResults.value||!recommendationRows.value.some(row=>row.id===id))return
+  void openComic(ctx.sourceKey,id)
+}
 const relatedPanel = ref<HTMLElement | null>(null)
 const tagScope = new RequestScope()
 const tagBusy = ref(false)
@@ -1219,7 +1261,7 @@ function restorePosition(position: ReturnType<typeof detailPosition>) {
 }
 let beforeDetail = {top:0, group:0, page:1, chapters:0}
 let beforeReader = {top:0, group:0, page:1, chapters:0}
-const historyStack: {ctx:ReaderContext; info:Comic; chapters:Chapter[]; tags:TagResults|null; position:ReturnType<typeof detailPosition>}[] = []
+const historyStack: {ctx:ReaderContext; info:Comic; chapters:Chapter[]; tags:TagResults|null; recommendationPage:number; position:ReturnType<typeof detailPosition>}[] = []
 
 let openToken = 0
 
@@ -1231,7 +1273,7 @@ async function openComic(sourceKey: string, comicId: string, retry = false) {
   prefetchScope.abort()
   if (!retry && stage.value === 'detail' && detail.value && curComic.value) {
     historyStack.push({ctx:curComic.value, info:detail.value, chapters:episodes.value,
-      tags:tagResults.value, position:detailPosition()})
+      tags:tagResults.value, recommendationPage:recommendationPage.value, position:detailPosition()})
     if (historyStack.length > 12) historyStack.shift()
   } else if (!retry) {
     historyStack.length = 0
@@ -1241,6 +1283,7 @@ async function openComic(sourceKey: string, comicId: string, retry = false) {
     stage.value = 'detail'
   }
   closeTags()
+  recommendationPage.value=0
   window.scrollTo({top:0,behavior:'instant'})
   detail.value = null
   episodes.value = []
@@ -1467,10 +1510,12 @@ function backHome() {
     chapterGroup.value=Math.min(previous.position.group,Math.max(0,directory.value.groups.length-1))
     chapterPage.value=Math.min(previous.position.page||1,Math.max(1,chapterPages.value))
     tagResults.value = previous.tags
+    recommendationPage.value=previous.recommendationPage
     err.value = ''
     restorePosition(previous.position)
     return
   }
+  recommendationPage.value=0
   stage.value = fromStage.value
   if (leavingDetail) restorePosition(beforeDetail)
   fromStage.value = 'home'
@@ -2460,6 +2505,10 @@ onMounted(async () => {
       <div class="c-block-head">
         <h2 class="h-sec">{{ tagResults ? '相关作品 · ' + tagResults.target.label : '相关推荐' }}</h2>
         <button v-if="tagResults" class="chip" @click="closeTags">关闭筛选</button>
+        <button v-else-if="recommendationPages" type="button" class="chip" :aria-expanded="shownRecommendationPage>0"
+          @click="shownRecommendationPage ? recommendationPage=0 : changeRecommendationPage(1)">
+          {{ shownRecommendationPage ? '收起更多推荐' : '更多推荐 · ' + recommendationMore.items.length + (recommendationMore.limited ? '+' : '') }}
+        </button>
       </div>
       <MediaGrid :empty="related.length ? '' : '这个书源没有找到其他相关作品'">
         <MediaCard v-for="item in related" :key="item.id" :title="item.title || item.id"
@@ -2470,6 +2519,15 @@ onMounted(async () => {
           </template>
         </MediaCard>
       </MediaGrid>
+      <div v-if="!tagResults && shownRecommendationPage" class="mt-4">
+        <p class="text-xs text-muted mb-2">更多作品为文字列表，浏览列表不会额外加载封面。</p>
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <button v-for="item in recommendationRows" :key="item.id" type="button" class="c-ep" :title="item.title"
+            @click="openRecommendation(item.id)">{{ item.title }}</button>
+        </div>
+        <PageNav :page="shownRecommendationPage" :pages="recommendationPages" @change="changeRecommendationPage" />
+        <p v-if="recommendationMore.limited" class="text-xs text-muted mt-2">推荐数据较多，仅显示有限的列表。</p>
+      </div>
       <PageNav v-if="tagResults && !tagBusy" :page="tagResults.page" :pages="tagResults.max"
         :has-next="tagResults.more" @change="p => findTag('', '', p)" />
     </section>
