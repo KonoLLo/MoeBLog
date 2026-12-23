@@ -1016,3 +1016,47 @@ test('在线目录分卷：HTML/JSON分页同名卷与重复编号、普通URL�
   const only=await book.toc({sourceId:90,bookSourceType:0,bookSourceUrl:base,ruleToc:jsonRule},base+'/only')
   assert.equal(only.length,1);assert.equal(only.some(choice.isReadableChapter),false)
 })
+
+test('在线目录显式方向优先且仅一次反转，分页去重、无前缀旧排序和分卷组保持',async()=>{
+  const {abort}=realHost(createHarness()),choice=loadTs('chapterChoice',{'./abort':abort})
+  const selection=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const session=loadTs('sessionCache',{'./abort':abort})
+  class BrowserLikeParser {parseFromString(html,type){return new DOMParser().parseFromString(/<html[\s>]/i.test(html)?html:'<html><body>'+html+'</body></html>',type)}}
+  const base='https://catalog.example.org'
+  const rows=[{name:'第3章',url:'/c3'},{name:'第1章',url:'/c1'},{name:'第2章',url:'/c2'}]
+  const rowHtml=(rs,next='')=>'<html><body><ul>'+rs.map(r=>'<li><span>'+r.name+'</span><a href="'+r.url+'">链接</a></li>').join('')+'</ul>'+(next?'<a class="next" href="'+next+'">下一页</a>':'')+'</body></html>'
+  const group=[{name:'同名卷',volume:true},{name:'第2章 二卷乙',url:'/b2'},{name:'第1章 二卷甲',url:'/b1'},{name:'同名卷',volume:true},{name:'第2章 一卷乙',url:'/a2'},{name:'第1章 一卷甲',url:'/a1'}]
+  const pages={
+    '/html':rowHtml(rows.slice(0,2),'/html2'),'/html2':rowHtml(rows.slice(1)),
+    '/json':JSON.stringify({chapters:rows.slice(0,2),next:'/json2'}),'/json2':JSON.stringify({chapters:rows.slice(1)}),
+    '/volume':JSON.stringify({chapters:group}),
+    '/c3':'<html><body><article><p>原创第三章。</p></article></body></html>'
+  }
+  const requests=[]
+  let signs=0
+  const book=loadTs('bookSource',{'./legadoSelection':selection,'./legadoAddress':addresses,'./legadoRules':rules,'./chapterChoice':choice,'./abort':abort,'./sessionCache':session,'./shencouCover':{shencouCover},'./bookSourceSandbox':{evalBookSourceJs:()=>assert.fail('不能执行未知前缀脚本')}},{DOMParser:BrowserLikeParser,fetch:async(path)=>{
+    if(path==='/api/read/sign'){signs++;return new Response('{"key":"fixture","ttl":600}',{headers:{'content-type':'application/json'}})}
+    const url=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'))
+    assert.equal(url.origin,base);assert.ok(Object.hasOwn(pages,url.pathname),'unexpected request '+url.pathname);requests.push(url.pathname)
+    return new Response(pages[url.pathname],{headers:{'content-type':pages[url.pathname].startsWith('{')?'application/json':'text/html'}})
+  }})
+  const html={chapterList:'+li',chapterName:'span@text',chapterUrl:'a@href',nextTocUrl:'a.next@href',reverse:true}
+  const json={chapterList:'-@json: $.chapters[*]',chapterName:'$.name',chapterUrl:'$.url',nextTocUrl:'$.next',reverse:false}
+  const source={sourceId:101,bookSourceType:0,bookSourceUrl:base,ruleToc:html,ruleContent:{content:'article@html'}}
+  const list=await book.toc(source,base+'/html')
+  assert.deepEqual(Array.from(list,c=>c.name),['第3章','第1章','第2章']);assert.deepEqual(requests,['/html','/html2'])
+  const body=await book.chapterContent(source,list[0]);assert.match(body,/原创第三章/);assert.equal(requests.at(-1),'/c3')
+  const before=requests.length
+  const reverse=await book.toc({...source,sourceId:102,ruleToc:json},base+'/json')
+  assert.deepEqual(Array.from(reverse,c=>c.name),['第2章','第1章','第3章']);assert.deepEqual(requests.slice(before),['/json','/json2'])
+  const old=await book.toc({...source,ruleToc:{...html,chapterList:'li'}},base+'/html')
+  assert.deepEqual(Array.from(old,c=>c.name),['第1章','第2章','第3章'],'unprefixed heuristic and legacy cache preserved')
+  const volume=await book.toc({...source,sourceId:103,ruleToc:{...json,isVolume:'$.volume'}},base+'/volume')
+  assert.deepEqual(Array.from(volume,c=>c.name),['同名卷','第1章 一卷甲','第2章 一卷乙','同名卷','第1章 二卷甲','第2章 二卷乙'])
+  assert.deepEqual(Array.from(volume,c=>c.url),['',base+'/a1',base+'/a2','',base+'/b1',base+'/b2'])
+  const n=requests.length,sign=signs
+  for(const chapterList of ['-@js:unknown()','+<js>bad()</js>','++li','-li##.*##']){
+    await assert.rejects(book.toc({...source,ruleToc:{...html,chapterList}},base+'/html'),/目录方向前缀/)
+  }
+  assert.equal(requests.length,n);assert.equal(signs,sign)
+})

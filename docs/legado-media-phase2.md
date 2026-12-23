@@ -106,3 +106,7 @@
 ## 在线目录显式分卷（isVolume）
 
 固定 Legado [BookChapterList.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/webBook/BookChapterList.kt#L230-L283) 将明确分卷且无URL的条目保留为目录标识。MoeBLog 原有HTML/JSON目录过滤会丢弃它们，并在数字章节号重新从1开始时跨卷排序。现仅原有 `isVolume` 规则的明确真值（true/1/yes）且非空标题保留为分卷，标题最多256 UTF-16单元，URL始终为空；仅目录专用有限序号key，不形成网络地址、不会按同名合并。普通缺URL条目继续拒绝；真实普通章依旧按URL去重，重复卷名或章节号但实际不同URL均保留。既有规则执行顺序不变，不新增书源请求能力。含卷目录不再跨卷数字重排；显式原有 `reverse` 时反向分组和组内章节但标题仍组首（原版扁平反向语义的网页分组适配），用户倒序显示同理；无卷旧排序原样，未新增 `+/-` 规则前缀支持。目录/阅读抽屉分卷用非交互标题展示，正文入口拒绝、前后章及预取跨过分卷、进度匹配与正文缓存不接收卷；仅卷时提示没有可读章节。HTML/JSON静态合成分页与实际Vue读取测试验证上述边界，不接触真实来源或账号，不新增代理/签名/依赖/持久化/资源。
+
+## 在线目录静态方向前缀（chapterList +/-）
+
+固定 Legado [BookChapterList.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/webBook/BookChapterList.kt#L48-L61) 先剥离单个方向符再解析目录选择器；[#L118-L137](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/webBook/BookChapterList.kt#L118-L137) 最终方向为 `+` 原顺序、`-` 反向。Moe 原实现把符号交给选择器（普通 `li` 和 `$.chapters[*]` 可返回项目，加 +/- 原返回0）。此阶段只识别明确单字符前缀后的静态 CSS/既有静态阅读链或 JSONPath（512字符/8个CSS步骤；严格JSONPath及惰性空DOM选择器语法检查），拒绝未知JS、正则、XPath、混合、双符号或不明确规则，不为此前无效前缀开启脚本能力。前缀优先于Moe自定义reverse和数字排序，在现有目录分页/地址去重/相邻备用章合并后只做一次方向；分卷沿已有组语义保留卷首、组及组内反向。无前缀旧解析/排序/cache key 原样；明确静态方向单独会话缓存。无新增网络权限/业务请求路径、存储、资源或依赖。合成HTML/JSON及实际Vue验证方向、分页去重、原章正文、无前缀旧路径与带方向分卷；不接触真实源/账户。
