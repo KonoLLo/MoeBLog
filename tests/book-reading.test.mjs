@@ -215,8 +215,8 @@ test('分页跨章回翻落在章末，显式上一章从章首开始，旋转�
   const box = {clientWidth: 360, clientHeight: 550, scrollWidth: 1800, scrollLeft: 0,
     scrollTo({left}) { this.scrollLeft = left }}
   let resize
-  const ctx = {pageBox:{value:box}, chIndex:{value:1}, chapters:{value:['A','B','C']},
-    pageMetrics, pageLeft, read: (...args) => calls.push(args), jumpPage: n => calls.push(n),
+  const ctx = {pageBox:{value:box}, chIndex:{value:2}, chapters:{value:[{name:'A',url:'/a'},{name:'同名卷',url:'',isVolume:true},{name:'B',url:'/b'},{name:'同名卷',url:'',isVolume:true},{name:'C',url:'/c'}]},
+    pageMetrics, pageLeft,nextReadableChapter:choice.nextReadableChapter, read: (ch,...args) => calls.push([ch.name,...args]), jumpPage: n => calls.push(n),
     pageNumber:{value:3}, pageTotal:{value:5}, activeKey:{value:'B'}, rprefs:{pages:true},readerPaged:{value:true},
     watch: (ref, cb) => cb(ref.value, undefined, () => {}), updateReading: () => {},
     ResizeObserver: class { constructor(cb) { resize = cb } observe() {} }}

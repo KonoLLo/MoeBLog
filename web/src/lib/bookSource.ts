@@ -1,6 +1,6 @@
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
-import { pairChapters, loadChapter, readable, type Chapter } from './chapterChoice'
+import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
 import { textSupplement, localTimedLyrics } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
@@ -1836,12 +1836,27 @@ async function chapterFlags(ctx:RuleCtx,root:any,baseUrl:string){
   const mediaKind=runtimeMediaKind(ctx.book.type)
   return {...flags,...(mediaKind!=='text'||sourceMediaKind(ctx.src)!=='text'?{mediaKind}:{})}
 }
+/** Preserve existing rule evaluation order, but a marked volume is metadata only. */
+async function readChapterRow(row:RuleCtx,root:any,name:string,pageUrl:string):Promise<Chapter>{
+  const rawUrl=await pick(row,root,row.src.ruleToc?.chapterUrl,pageUrl)
+  const flags=await chapterFlags(row,root,pageUrl)
+  if(flags.isVolume)return {name:name.trim().slice(0,256),url:'',isVolume:true}
+  return {name,url:chapterAddress(rawUrl,pageUrl),...flags}
+}
+function directoryRow(c:Chapter){return !!c.name&&(c.isVolume||!!c.url)}
+function appendDirectory(out:Chapter[],seen:Set<string>,list:Chapter[]){
+  for(const c of list){
+    if(c.isVolume){if(c.name)out.push({...c,url:'',volumeKey:String(out.length)});continue}
+    if(!c.url||seen.has(c.url))continue
+    seen.add(c.url);out.push(c)
+  }
+}
 async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promise<Chapter[]> {
   const rt = ctx.src.ruleToc || {}
   const items = await pickList(ctx, doc, rt.chapterList, pageUrl)
   // Avoid a sandbox round trip per chapter when the source already supplied canonical links.
   if(/^https:\/\/www\.sudugu\.cc\//.test(pageUrl)&&rt.chapterList==='#list li a'&&
-    rt.chapterName==='@text'&&rt.chapterUrl?.includes('href')&&rt.chapterUrl.includes('data-enc')&&
+    !rt.isVolume&&rt.chapterName==='@text'&&rt.chapterUrl?.includes('href')&&rt.chapterUrl.includes('data-enc')&&
     items.length&&items.every(a=>/^https:\/\/www\.sudugu\.cc\/\d+\/\d+\.html$/.test(a.getAttribute?.('href')||''))){
     return items.map(a=>({name:a.textContent.trim(),url:a.getAttribute('href')})).filter(c=>c.name)
   }
@@ -1849,14 +1864,11 @@ async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promi
     items.map(async (el) => {
       const row = rowContext(ctx)
       const raw = await pick(row, el, rt.chapterName, pageUrl)
-      return {
-        name: /^(?:@?text)?$/i.test(rt.chapterName?.trim() || '') ? chapterLabel(el, raw) : raw,
-        url: chapterAddress(await pick(row, el, rt.chapterUrl, pageUrl), pageUrl),
-        ...await chapterFlags(row,el,pageUrl),
-      }
+      const name=/^(?:@?text)?$/i.test(rt.chapterName?.trim() || '') ? chapterLabel(el, raw) : raw
+      return readChapterRow(row,el,name,pageUrl)
     }),
   )
-  return list.filter((c) => c.name && c.url)
+  return list.filter(directoryRow)
 }
 
 const CHAPTER_NO = /^\s*(?:第\s*([0-9]+)\s*章|([0-9]+))/
@@ -1880,6 +1892,7 @@ async function tocRaw(
    * 靠一个 reverse 开关治不了。章节名里带序号的直接按序号排最稳；
    * 认不出序号的源再退回 reverse 开关。
    */
+  if(list.some(c=>c.isVolume))return src.ruleToc?.reverse?reverseChapterGroups(list):list
   if(list.some(c=>c.mediaKind&&c.mediaKind!=='text'))return src.ruleToc?.reverse?list.slice().reverse():list
   const nums = list.map((c) => chapterNo(c.name))
   const numberedCount = nums.filter((n) => Number.isFinite(n)).length
@@ -1919,7 +1932,7 @@ export async function toc(
     TTL.detail,
     (signal) => tocRaw(src, bookUrl, tocUrl, signal, !!opts?.fresh),
     opts?.signal,
-    (list) => list.length > 0,
+    (list) => list.some(isReadableChapter),
   )
   return chapters.map((chapter,index)=>({...chapter,index}))
 }
@@ -1963,14 +1976,10 @@ async function chaptersOf(
       items.map(async (item) => {
         const row = rowContext(ctx)
         const raw = await pick(row, item, rt.chapterName, pageUrl)
-        return {
-          name: raw,
-          url: chapterAddress(await pick(row, item, rt.chapterUrl, pageUrl), pageUrl),
-          ...await chapterFlags(row,item,pageUrl),
-        }
+        return readChapterRow(row,item,raw,pageUrl)
       }),
     )
-    return { list: list.filter((c) => c.name && c.url), next: await pick(ctx, data, rt.nextTocUrl, pageUrl) }
+    return { list: list.filter(directoryRow), next: await pick(ctx, data, rt.nextTocUrl, pageUrl) }
   }
   const doc = new DOMParser().parseFromString(text, 'text/html')
   const list = await readChapters(ctx, doc, pageUrl)
@@ -2009,7 +2018,7 @@ async function readToc(
       const text=await request(url,bookUrl,{method:body?'POST':'GET',body,headers},src.sourceId,src.bookSourceUrl,signal,fresh)
       const {list}=await chaptersOf(rules,text,url,signal,fresh)
       const before=out.length
-      for(const c of list)if(!unique.has(c.url)){unique.add(c.url);out.push(c)}
+      appendDirectory(out,unique,list)
       if(!rt.catalogUrl.includes('{{offset}}'))break
       const data=JSON.parse(text)
       if(!Array.isArray(data.rows)||out.length===before)throw Error('目录分页异常，请刷新重试')
@@ -2028,7 +2037,7 @@ async function readToc(
   let lastUrl = firstUrl
 
   // 章节这么少，多半是书籍页只放了个入口，真正的目录在另一页
-  if (list.length <= 5 && !isLegadoDataAddress(firstUrl) && !looksLikeJson(text)) {
+  if (list.filter(isReadableChapter).length <= 5 && !isLegadoDataAddress(firstUrl) && !looksLikeJson(text)) {
     const doc = new DOMParser().parseFromString(text, 'text/html')
     const entry = [...doc.querySelectorAll('a')].find((a) => {
       const href = abs(a.getAttribute('href') || '', bookUrl)
@@ -2045,7 +2054,7 @@ async function readToc(
           fresh,
           bookUrl,
         )
-        if (more.list.length > list.length) {
+        if (more.list.filter(isReadableChapter).length > list.filter(isReadableChapter).length) {
           list = more.list
           next = more.next
           lastUrl = entryUrl
@@ -2082,11 +2091,7 @@ async function readToc(
   // 翻页可能把同一话重复带进来，按地址去重
   const uniq: Chapter[] = []
   const urls = new Set<string>()
-  for (const c of list) {
-    if (!c.url || urls.has(c.url)) continue
-    urls.add(c.url)
-    uniq.push(c)
-  }
+  appendDirectory(uniq,urls,list)
   return uniq
 }
 
@@ -2255,6 +2260,7 @@ export async function content(
 
 export async function chapterContent(src: BookSource, chapter: Chapter, opts?: BookFetchOptions) {
   throwIfAborted(opts?.signal)
+  if(!isReadableChapter(chapter))throw Error('分卷标题或空地址不是可阅读章节')
   if(chapter.mediaKind&&chapter.mediaKind!=='text')throw Error('该章节不是文字正文，请使用对应媒体浏览器')
   // 主地址为空时只会缓存备用正文。回看时直接复用，避免重复等待无效地址。
   if (chapter.alternate && !opts?.fresh) {
