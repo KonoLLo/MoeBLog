@@ -16,7 +16,7 @@ const limits=${JSON.stringify(limits)};
 const input=document.querySelector('#files'), panel=document.querySelector('#panel'), status=document.querySelector('#status');
 let generation=0, pending=null, validating=false, selected=[], page=0, url='', timer=0, imageSeq=0;
 let created=0, revoked=0, busyReads=0, maxReads=0, refused=0;
-let syntheticReadDelay=0;
+let syntheticReadDelay=0, syntheticFailNextBlob=false;
 const sig=(b,o,...s)=>s.every((v,i)=>b[o+i]===v);
 const reject=()=>{throw Error('Invalid selected image')};
 function dimensions(w,h){
@@ -26,20 +26,31 @@ function dimensions(w,h){
 function pngInfo(b){
   const view=new DataView(b.buffer,b.byteOffset,b.byteLength);
   if(b.length<45||!sig(b,0,137,80,78,71,13,10,26,10))reject();
-  let p=8, dims, data=false, end=false, count=0;
+  let p=8, dims, data=false, end=false, count=0, finishedData=false;
+  const zlib=[];
   while(p+12<=b.length&&++count<=2048){
     const len=view.getUint32(p), type=String.fromCharCode(...b.subarray(p+4,p+8));
     if(len>b.length-p-12)reject();
     if(!dims){
       if(type!=='IHDR'||len!==13)reject();
       dims=dimensions(view.getUint32(p+8),view.getUint32(p+12));
+      const depth=b[p+16],color=b[p+17];
+      const depths={0:[1,2,4,8,16],2:[8,16],3:[1,2,4,8],4:[8,16],6:[8,16]};
+      if(!depths[color]?.includes(depth)||b[p+18]!==0||b[p+19]!==0||b[p+20]>1)reject();
     }else if(type==='IHDR')reject();
     if(['acTL','fcTL','fdAT'].includes(type))reject();
-    if(type==='IDAT')data=true;
+    if(type==='IDAT'){
+      if(finishedData)reject();
+      data=true;
+      for(let i=0;i<len&&zlib.length<2;i++)zlib.push(b[p+8+i]);
+    }else if(data)finishedData=true;
     p+=len+12;
     if(type==='IEND'){if(len!==0||p!==b.length)reject();end=true;break;}
   }
-  if(!dims||!data||!end)reject();
+  // Basic zlib header only, not exhaustive compressed payload integrity:
+  // browser raster decoders may tolerate certain malformed streams.
+  if(!dims||!data||!end||zlib.length!==2||(zlib[0]&15)!==8||(zlib[0]>>4)>7||
+      (zlib[1]&32)!==0||((zlib[0]<<8)|zlib[1])%31!==0)reject();
   return {...dims,type:'image/png'};
 }
 function jpgInfo(b){
@@ -95,6 +106,9 @@ function show(index){
   };
   img.onerror=fail;
   url=URL.createObjectURL(row.file.slice(0,row.file.size,row.type));created++;
+  // Test-only induced native decode failure: invalidate the actually created
+  // Blob before the img loads. The owned error path must still release it.
+  if(syntheticFailNextBlob){syntheticFailNextBlob=false;URL.revokeObjectURL(url);}
   img.src=url;panel.append(img);status.textContent='正在解码';timer=setTimeout(fail,10000);
 }
 async function drain(){
@@ -138,6 +152,7 @@ update();
 // Test-only counters; no file names, bytes, URLs or identifiers exposed.
 window.evidence=()=>({created,revoked,busyReads,maxReads,refused,selected:selected.length,origin:self.origin,opener:!!opener});
 window.testDelayRead=ms=>{syntheticReadDelay=ms};
+window.testFailBlob=()=>{syntheticFailNextBlob=true};
 window.inspectLimits=()=>{let a=0;for(const fake of [[{size:limits.each+1}],Array.from({length:limits.files+1},()=>({size:1})),Array.from({length:7},()=>({size:limits.each}))]){try{preflight(fake)}catch{a++}}return a;};
 // Test-only intentional CSP probes: all loopback requests must be blocked.
 window.probe=async()=>{
@@ -155,7 +170,7 @@ window.probe=async()=>{
 const style=':root{color-scheme:light dark}body{font:16px system-ui;margin:24px}button,input{min-height:44px}#panel img{max-width:100%;height:auto}'
 const digest=s=>createHash('sha256').update(s).digest('base64')
 const csp=`sandbox allow-scripts; default-src 'none'; script-src 'sha256-${digest(script)}'; style-src 'sha256-${digest(style)}'; connect-src 'none'; img-src blob:; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; worker-src 'none'; media-src 'none'; frame-src 'none'`
-const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local synthetic reader</title><style>${style}</style><input type="file" id="files" accept="image/jpeg,image/png" multiple><p id="status" role="status">未选择图片</p><button id="previous">上一页</button><button id="next">下一页</button><button id="close">退出本机阅读</button><div id="panel"></div><script>${script}</script>`
+const html=`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local synthetic reader</title><link rel="icon" href="data:,"><style>${style}</style><input type="file" id="files" accept="image/jpeg,image/png" multiple><p id="status" role="status">未选择图片</p><button id="previous">上一页</button><button id="next">下一页</button><button id="close">退出本机阅读</button><div id="panel"></div><script>${script}</script>`
 const served=[]
 const server=createServer((req,res)=>{
   served.push(req.url);
@@ -166,7 +181,7 @@ const server=createServer((req,res)=>{
   }
   if(req.url==='/host'){
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
-    res.end('<!doctype html><button id="open">Open isolated doc</button><iframe id="frame" src="/reader"></iframe><script>window.syntheticSecret="host-only";document.querySelector("#open").onclick=()=>{window.child=window.open("/reader","_blank");};</script>');return;
+    res.end('<!doctype html><link rel="icon" href="data:,"><button id="open">Open isolated doc</button><iframe id="frame" src="/reader"></iframe><script>window.syntheticSecret="host-only";document.querySelector("#open").onclick=()=>{window.child=window.open("/reader","_blank");};</script>');return;
   }
   res.writeHead(403);res.end('fixture forbidden');
 })
@@ -254,7 +269,7 @@ try{
   await js('testDelayRead(0)');
   await click('#close');
   assert.equal(await js('return evidence().created===evidence().revoked&&evidence().selected===0&&document.querySelector("#files").files.length===0'),true);
-  for(const invalid of [huge,animated,svg]){
+  for(const invalid of [huge,animated,svg,malformed]){
     await pick([invalid]);
     await wait(()=>js('return document.querySelector("#status").textContent.includes("未打开")'),'reject invalid type/dimensions/animation');
     assert.equal(await js('return evidence().created===evidence().revoked&&evidence().selected===0'),true);
@@ -264,7 +279,7 @@ try{
   for(let i=0;i<9;i++)over.push(await put('budget'+i+'.png',await import('node:fs/promises').then(m=>m.readFile(budget))));
   await pick(over);await wait(()=>js('return document.querySelector("#status").textContent.includes("未打开")'),'aggregate pixel cap');
   assert.equal(await js('return evidence().created===evidence().revoked'),true);
-  await pick([malformed]);await wait(()=>js('return document.querySelector("#status").textContent==="图片无法解码"'),'corrupt raster decode error');
+  await js('testFailBlob()');await pick([one]);await wait(()=>js('return document.querySelector("#status").textContent==="图片无法解码"'),'actual invalidated Blob decode error');
   assert.equal(await js('return evidence().created===evidence().revoked'),true);
   await pick([one]);await page('1/1',2,3);
   const blocked=await sess('/execute/async',{args:[],script:'const done=arguments[arguments.length-1];probe().then(done)'});
@@ -281,8 +296,18 @@ try{
   await wait(()=>js('return !!document.querySelector("#frame")'),'host synthetic shell');
   await pause(350);
   assert.equal(await js('try{return document.querySelector("#frame").contentWindow.document.body.textContent.includes("未选择")}catch{return false}'),false);
+  // Deliberately attempt an opener even without rel=noopener: opaque origin
+  // and the response COOP must prevent access from a same-origin host.
+  await click('#open');
+  await wait(()=>js('return !!window.child&&window.child.closed'),'COOP severs attempted host opener');
+  const handles=await sess('/window/handles');
+  assert.equal(handles.length,2);
+  const original=await sess('/window');
+  await sess('/window',{handle:handles.find(h=>h!==original)});
+  await wait(()=>js('return typeof evidence==="function"'),'separately opened sandbox doc');
+  assert.equal(await js('return evidence().origin==="null"&&!evidence().opener'),true);
   assert.ok(served.every(path=>path==='/reader'||path==='/host'),JSON.stringify(served));
-  console.log('PASS opaque sandbox + exact script/style hashes; genuine intercepted multi-file chooser; local PNG/JPEG actual decode/natural sort; replacement/close/failure revoke; raster/size/pixel rejection; zero forbidden requests, no host frame access, no storage/cookies');
+  console.log('PASS opaque sandbox + exact script/style hashes; genuine intercepted multi-file chooser; local PNG/JPEG actual decode/natural sort; replacement/close/failure revoke; raster/size/pixel rejection; zero forbidden requests, no host frame/opener access, no storage/cookies');
 }finally{
   if(session)await sess('',undefined,'DELETE').catch(()=>{});
   socket?.close();driver?.kill();server.closeAllConnections();await new Promise(ok=>server.close(ok));if(dir)await rm(dir,{recursive:true,force:true});
