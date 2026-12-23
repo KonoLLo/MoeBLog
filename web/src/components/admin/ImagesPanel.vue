@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Copy, Images, Loader2, Save, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { RequestScope } from '@/lib/abort'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 interface ImgConfig {
   configured: boolean
   backend: string | null
   available: string[]
+  configuredBackends: string[]
   config: {
     backend: string
     webdavUrl: string
@@ -24,6 +26,7 @@ interface ImgConfig {
 interface ImgRow {
   id: number
   name: string
+  backend: string
   url: string
 }
 
@@ -53,28 +56,62 @@ const BACKENDS = [
   { value: 'r2', label: 'R2' },
 ]
 
-async function load() {
-  loading.value = true
-  err.value = ''
-  try {
-    const [c, l] = await Promise.all([
-      api<ImgConfig>('/api/img/config'),
-      api<{ images: ImgRow[] }>('/api/img/list'),
-    ])
-    cfg.value = c
-    images.value = l.images
+const uploadTarget=ref('')
+const uploadOptions=computed(()=>[
+  {value:'',label:'默认后端'+(cfg.value?.backend?' · '+backendLabel(cfg.value.backend):'（未配置）')},
+  ...BACKENDS.filter(b=>cfg.value?.configuredBackends.includes(b.value))
+])
+const canUpload=computed(()=>uploadTarget.value?!!cfg.value?.configuredBackends.includes(uploadTarget.value):!!cfg.value?.configured)
+const backendLabel=(name:string)=>BACKENDS.find(b=>b.value===name)?.label??name
 
-    form.backend = c.config.backend || 'webdav'
-    form.webdavUrl = c.config.webdavUrl
-    form.webdavUser = c.config.webdavUser
-    form.publicBase = c.config.publicBase
-    form.tgChat = c.config.tgChat
-  } catch (e: any) {
-    if (e?.status === 401) return emit('unauthorized')
-    err.value = e instanceof Error ? e.message : '加载失败'
-  } finally {
-    loading.value = false
-  }
+const imageCursors=ref<number[]>([0])
+const imageNext=ref<number|null>(null)
+const imageTotal=ref(0)
+const imageBusy=ref(false)
+const imageErr=ref('')
+const imageScope=new RequestScope()
+async function loadImages(cursors=[0],count=false){
+  const signal=imageScope.next()
+  imageBusy.value=true
+  imageErr.value=''
+  try{
+    const q=new URLSearchParams()
+    const before=cursors.at(-1)??0
+    if(before)q.set('before',String(before))
+    if(count)q.set('count','1')
+    const l=await api<{images:ImgRow[];next:number|null;total?:number}>('/api/img/list?'+q,{signal})
+    if(signal.aborted)return
+    images.value=l.images
+    imageNext.value=l.next
+    imageCursors.value=cursors
+    if(typeof l.total==='number')imageTotal.value=l.total
+    picking.value=0
+  }catch(e:any){
+    if(signal.aborted)return
+    if(e?.status===401)return emit('unauthorized')
+    imageErr.value=e instanceof Error?e.message:'加载图片失败'
+  }finally{if(!signal.aborted)imageBusy.value=false}
+}
+async function imagePage(next:boolean){
+  if(imageBusy.value)return
+  if(next&&imageNext.value!==null)await loadImages([...imageCursors.value,imageNext.value])
+  if(!next&&imageCursors.value.length>1)await loadImages(imageCursors.value.slice(0,-1))
+}
+async function loadConfig(){
+    const c=await api<ImgConfig>('/api/img/config')
+    cfg.value=c
+    form.backend=c.config.backend||'webdav'
+    form.webdavUrl=c.config.webdavUrl
+    form.webdavUser=c.config.webdavUser
+    form.publicBase=c.config.publicBase
+    form.tgChat=c.config.tgChat
+    if(uploadTarget.value&&!c.configuredBackends.includes(uploadTarget.value))uploadTarget.value=''
+}
+async function load(){
+  loading.value=true;err.value=''
+  try{await Promise.all([loadConfig(),loadImages([0],true)])}
+  catch(e:any){if(e?.status===401)return emit('unauthorized');err.value=e instanceof Error?e.message:'加载失败'}
+  finally{loading.value=false}
 }
 
 async function saveConfig() {
@@ -85,7 +122,7 @@ async function saveConfig() {
     // 密码和 token 存的是脱敏值，保存后清空输入框
     form.webdavPass = ''
     form.tgToken = ''
-    await load()
+    await loadConfig()
   } catch (e) {
     toast(e instanceof Error ? e.message : '保存失败', 'err')
   } finally {
@@ -94,18 +131,19 @@ async function saveConfig() {
 }
 
 async function upload(file: File | undefined) {
-  if (!file) return
+  if (!file || uploading.value || !canUpload.value) return
   uploading.value = true
   upMsg.value = '上传中…'
   try {
     const fd = new FormData()
     fd.append('file', file)
+    if(uploadTarget.value)fd.append('backend',uploadTarget.value)
     const r = await fetch('/api/img/upload', { method: 'POST', body: fd })
     const d = await r.json()
     if (!r.ok) throw new Error(d.error || '上传失败')
     upMsg.value = ''
     toast('上传成功', 'ok')
-    await load()
+    await loadImages([0],true)
   } catch (e) {
     const msg = e instanceof Error ? e.message : '上传失败'
     upMsg.value = msg
@@ -120,43 +158,75 @@ function onDrop(e: DragEvent) {
   upload(e.dataTransfer?.files?.[0])
 }
 
-async function remove(id: number) {
-  if (!(await confirmDialog({ title: '删除图片', text: '确定删除这张图片？外链会随之失效。', okText: '删除', danger: true }))) return
-  try {
-    await del('/api/img/' + id)
-    toast('已删除', 'ok')
-    await load()
-  } catch (e) {
-    toast(e instanceof Error ? e.message : '删除失败', 'err')
-  }
+async function remove(im:ImgRow){
+  if(imageBusy.value)return
+  if(!(await confirmDialog({title:'删除图片',text:im.backend==='telegram'?'仅删除本站图床和相册索引，Telegram 上的原文件不会删除。':'确定删除这张图片和原图床文件？外链会随之失效。',okText:'删除',danger:true})))return
+  try{
+    const result=await del<{ok:boolean;indexOnly:boolean}>('/api/img/'+im.id)
+    toast(result.indexOnly?'已删除本站索引':'已删除','ok')
+    const oldPage=[...imageCursors.value]
+    await loadImages(oldPage,true)
+    if(!images.value.length&&oldPage.length>1)await loadImages(oldPage.slice(0,-1))
+    await loadAlbums()
+  }catch(e){toast(e instanceof Error?e.message:'删除失败','err')}
 }
 
 /* ---------- 相册：前台「相册」页读的就是这张映射表 ---------- */
 
-interface AlbumRow {
-  id: number
-  name: string
-  image_id: number
-  url: string | null
+interface AlbumRow {id:number;name:string;image_id:number;url:string|null;backend:string|null}
+interface AlbumFolder {name:string;n:number;cover:string|null}
+const folders=ref<AlbumFolder[]>([])
+const albums=ref<AlbumRow[]>([])
+const picking=ref(0)
+const albumName=ref('')
+const albumBusy=ref(false)
+const albumNames=computed(()=>folders.value.map(a=>a.name))
+const albumTotal=computed(()=>folders.value.reduce((n,a)=>n+a.n,0))
+const albumCount=(name:string)=>folders.value.find(f=>f.name===name)?.n??0
+const activeAlbum=ref('')
+const albumCursors=ref<number[]>([0])
+const albumNext=ref<number|null>(null)
+const albumLoading=ref(false)
+const albumErr=ref('')
+const albumScope=new RequestScope()
+async function loadAlbumPage(name:string,cursors=[0]){
+  const signal=albumScope.next()
+  albumLoading.value=true
+  albumErr.value=''
+  try{
+    const q=new URLSearchParams({name})
+    const before=cursors.at(-1)??0
+    if(before)q.set('before',String(before))
+    const d=await api<{items:AlbumRow[];next:number|null}>('/api/extra/admin/albums?'+q,{signal})
+    if(signal.aborted||activeAlbum.value!==name)return
+    albums.value=d.items
+    albumNext.value=d.next
+    albumCursors.value=cursors
+  }catch(e:any){if(!signal.aborted){if(e?.status===401)emit('unauthorized');else albumErr.value=e instanceof Error?e.message:'读取相册失败'}}
+  finally{if(!signal.aborted)albumLoading.value=false}
 }
-
-const albums = ref<AlbumRow[]>([])
-/** 点了哪张图的「加入相册」，非空时在列表上方展开一条归类输入栏 */
-const picking = ref(0)
-const albumName = ref('')
-const albumBusy = ref(false)
-
-const albumNames = computed(() => [...new Set(albums.value.map((a) => a.name))])
-const albumCount = (name: string) => albums.value.filter((a) => a.name === name).length
-
-async function loadAlbums() {
-  try {
-    const d = await api<{ items: AlbumRow[] }>('/api/extra/admin/albums')
-    albums.value = d.items || []
-  } catch (e: any) {
-    if (e?.status === 401) return emit('unauthorized')
-    /* 相册读不到不影响图床本身，前台顶多是空列表 */
-  }
+function toggleAlbum(name:string){
+  if(activeAlbum.value===name){albumScope.abort();activeAlbum.value='';albumLoading.value=false;albums.value=[];return}
+  activeAlbum.value=name
+  albums.value=[]
+  albumCursors.value=[0]
+  albumNext.value=null
+  void loadAlbumPage(name)
+}
+async function albumPage(next:boolean){
+  if(albumLoading.value||!activeAlbum.value)return
+  if(next&&albumNext.value!==null)await loadAlbumPage(activeAlbum.value,[...albumCursors.value,albumNext.value])
+  if(!next&&albumCursors.value.length>1)await loadAlbumPage(activeAlbum.value,albumCursors.value.slice(0,-1))
+}
+async function loadAlbums(){
+  try{
+    const d=await api<{folders:AlbumFolder[]}>('/api/extra/admin/albums')
+    folders.value=d.folders||[]
+    if(activeAlbum.value){
+      if(!albumNames.value.includes(activeAlbum.value))toggleAlbum(activeAlbum.value)
+      else await loadAlbumPage(activeAlbum.value)
+    }
+  }catch(e:any){if(e?.status===401)emit('unauthorized');else albumErr.value=e instanceof Error?e.message:'读取相册失败'}
 }
 
 async function addToAlbum() {
@@ -219,6 +289,7 @@ async function copy(url: string) {
 }
 
 onMounted(() => { load(); loadAlbums() })
+onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
 </script>
 
 <template>
@@ -230,7 +301,7 @@ onMounted(() => { load(); loadAlbums() })
       </div>
       <div class="adm-tools">
         <span v-if="cfg" class="chip" :class="cfg.configured ? 'text-ok' : 'text-warn'">
-          {{ cfg.configured ? '后端：' + cfg.backend : '未配置后端' }}
+          {{ cfg.configured ? '默认：' + cfg.backend : '未配置后端' }}
         </span>
       </div>
     </div>
@@ -246,7 +317,7 @@ onMounted(() => { load(); loadAlbums() })
         <div class="mb-4 flex flex-wrap items-center gap-3">
           <h3 class="h-sec">图床后端</h3>
           <span class="chip" :class="cfg.configured ? 'text-ok' : 'text-warn'">
-            {{ cfg.configured ? '当前：' + cfg.backend : '还没配好' }}
+            {{ cfg.configured ? '默认：' + cfg.backend : '还没配好' }}
           </span>
           <button class="btn btn-sm ml-auto" :disabled="saving" @click="saveConfig">
             <Loader2 v-if="saving" class="size-4 animate-spin" />
@@ -256,7 +327,7 @@ onMounted(() => { load(); loadAlbums() })
         </div>
 
         <div class="field">
-          <label>用哪个后端</label>
+          <label>默认上传后端</label>
           <SelectMenu v-model="form.backend" block :options="BACKENDS" />
         </div>
 
@@ -297,11 +368,11 @@ onMounted(() => { load(); loadAlbums() })
         </div>
 
         <p v-else class="text-[12.5px] leading-relaxed text-faint">
-          R2 要先在 wrangler.toml 里取消绑定那三行的注释并重新部署。只用 WebDAV 或 Telegram 的话不用管它。
+          R2 使用站点已有绑定，切换默认后端不会迁移旧图片。
         </p>
 
         <p class="mt-3 border-t border-line pt-3 text-[12px] leading-relaxed text-faint">
-          可用后端：{{ cfg.available.join('、') }}。R2 是唯一超额会真扣钱的产品。
+          已配置：{{ cfg.configuredBackends.map(backendLabel).join('、') || '无' }}。R2 请注意免费额度。
           首页头图和随机图清单已经移到「站点设置」里，那边是唯一的写入口。
         </p>
       </section>
@@ -309,6 +380,7 @@ onMounted(() => { load(); loadAlbums() })
       <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <section class="card p-5">
           <h3 class="h-sec mb-4">上传</h3>
+          <div class="field"><label>本次上传到</label><SelectMenu v-model="uploadTarget" block :options="uploadOptions" /></div>
           <label
             class="drop"
             @dragover.prevent
@@ -318,7 +390,8 @@ onMounted(() => { load(); loadAlbums() })
               type="file"
               accept="image/jpeg,image/png,image/webp,image/gif"
               class="hidden"
-              @change="(e) => upload((e.target as HTMLInputElement).files?.[0])"
+              :disabled="uploading || !canUpload"
+              @change="(e) => { const input=e.target as HTMLInputElement; upload(input.files?.[0]); input.value='' }"
             />
             <Upload class="mb-2 size-6 text-primary" />
             <div class="text-[14.5px] font-semibold">点击选择图片，或拖到这里</div>
@@ -331,7 +404,7 @@ onMounted(() => { load(); loadAlbums() })
       <section class="card p-5">
         <div class="mb-4 flex items-center justify-between">
           <h3 class="h-sec">图片库</h3>
-          <span class="text-[12.5px] text-faint">{{ images.length }} 张</span>
+          <span class="text-[12.5px] text-faint">共 {{ imageTotal }} 张</span>
         </div>
 
         <div
@@ -353,14 +426,17 @@ onMounted(() => { load(); loadAlbums() })
           <button class="btn btn-ghost btn-sm" @click="picking = 0"><X class="size-3.5" />取消</button>
         </div>
 
-        <div v-if="!images.length" class="empty">还没有图片</div>
+        <p v-if="imageErr" class="text-err" role="alert">{{ imageErr }}</p>
+        <div v-if="imageBusy && !images.length" class="empty">加载中…</div>
+        <div v-else-if="!images.length" class="empty">还没有图片</div>
         <div v-else class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
           <div
             v-for="im in images"
             :key="im.id"
             class="group relative overflow-hidden rounded-md border border-line bg-surface-2"
           >
-            <img :src="im.url" :alt="im.name" loading="lazy" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
+            <img :src="im.url" :alt="im.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
+            <span class="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 text-[11px] text-white">{{ backendLabel(im.backend) }}</span>
             <div class="ops absolute inset-x-0 bottom-0 flex gap-1 bg-gradient-to-t from-black/70 to-transparent p-2">
               <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="复制外链" @click="copy(im.url)">
                 <Copy class="mx-auto size-3.5" />
@@ -368,49 +444,54 @@ onMounted(() => { load(); loadAlbums() })
               <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="加入相册" @click="picking = picking === im.id ? 0 : im.id">
                 <Images class="mx-auto size-3.5" />
               </button>
-              <button class="flex-1 rounded-[var(--r-s)] bg-err py-1 text-[11.5px] font-semibold text-[var(--on-status)] hover:bg-err" @click="remove(im.id)">
+              <button class="flex-1 rounded-[var(--r-s)] bg-err py-1 text-[11.5px] font-semibold text-[var(--on-status)] hover:bg-err" @click="remove(im)">
                 <Trash2 class="mx-auto size-3.5" />
               </button>
             </div>
           </div>
         </div>
+        <div class="mt-4 flex items-center justify-center gap-3"><button class="btn btn-soft btn-sm" :disabled="imageBusy || imageCursors.length<=1" @click="imagePage(false)">上一页</button><span class="text-sm text-dim">第 {{ imageCursors.length }} 页</span><button class="btn btn-soft btn-sm" :disabled="imageBusy || imageNext===null" @click="imagePage(true)">下一页</button></div>
       </section>
       <section class="card mt-4 p-5">
         <div class="mb-4 flex items-center justify-between">
           <h3 class="h-sec">相册</h3>
-          <span class="text-[12.5px] text-faint">{{ albumNames.length }} 个 · {{ albums.length }} 张</span>
+          <span class="text-[12.5px] text-faint">{{ albumNames.length }} 个 · {{ albumTotal }} 张</span>
         </div>
 
-        <div v-if="!albums.length" class="empty !py-8">
+        <p v-if="albumErr" class="text-err" role="alert">{{ albumErr }}</p>
+        <div v-if="!folders.length" class="empty !py-8">
           还没有相册。在上面的图片库里点某张图的
           <Images class="mx-0.5 inline size-3.5 align-[-2px]" />
           就能把它归进相册，前台「相册」页按相册名分组显示。
         </div>
 
         <div v-else class="space-y-4">
-          <div v-for="n in albumNames" :key="n">
+          <div v-for="f in folders" :key="f.name" class="border-b border-line pb-3">
             <div class="mb-2 flex items-center gap-2">
-              <span class="text-[13.5px] font-bold">{{ n }}</span>
-              <span class="text-[12px] text-faint">{{ albumCount(n) }} 张</span>
-              <button class="btn btn-ghost btn-sm ml-auto text-err" @click="dropAlbum(n)">
+              <button class="flex items-center gap-2 text-left" :aria-expanded="activeAlbum===f.name" @click="toggleAlbum(f.name)"><img v-if="f.cover" :src="f.cover" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" class="size-12 rounded object-cover" /><span class="text-[13.5px] font-bold">{{ f.name }}</span><span class="text-[12px] text-faint">{{ f.n }} 张 · {{activeAlbum===f.name?'收起':'展开'}}</span></button>
+              <button class="btn btn-ghost btn-sm ml-auto text-err" @click="dropAlbum(f.name)">
                 <Trash2 class="size-3.5" />删除相册
               </button>
             </div>
+            <template v-if="activeAlbum===f.name">
+            <p v-if="albumLoading && !albums.length" class="text-faint">加载中…</p>
             <div class="grid grid-cols-3 gap-2 sm:grid-cols-6 lg:grid-cols-8">
               <div
-                v-for="a in albums.filter((x) => x.name === n)"
+                v-for="a in albums"
                 :key="a.id"
                 class="group relative aspect-square overflow-hidden rounded-md border border-line bg-surface-2"
               >
                 <img
                   v-if="a.url"
                   :src="a.url"
-                  :alt="n"
+                  :alt="f.name"
                   loading="lazy"
+                  decoding="async"
                   referrerpolicy="no-referrer"
                   class="h-full w-full object-cover"
                 />
                 <div v-else class="grid h-full place-items-center text-[11px] text-faint">图已删</div>
+                <span v-if="a.backend" class="absolute left-1 top-1 rounded bg-black/65 px-1 text-[10px] text-white">{{ backendLabel(a.backend) }}</span>
                 <button
                   class="ops absolute inset-x-0 bottom-0 bg-err py-1 text-[11.5px] font-semibold text-[var(--on-status)]"
                   @click="removeFromAlbum(a)"
@@ -419,6 +500,8 @@ onMounted(() => { load(); loadAlbums() })
                 </button>
               </div>
             </div>
+            <div class="mt-3 flex items-center justify-center gap-3"><button class="btn btn-soft btn-sm" :disabled="albumLoading || albumCursors.length<=1" @click="albumPage(false)">上一页</button><span class="text-sm text-dim">第 {{ albumCursors.length }} 页</span><button class="btn btn-soft btn-sm" :disabled="albumLoading || albumNext===null" @click="albumPage(true)">下一页</button></div>
+            </template>
           </div>
         </div>
       </section>

@@ -3,7 +3,7 @@ import type { Bindings } from '../../lib/types'
 
 /**
  * 图床后端驱动。
- * 驱动列表里故意没有 R2 —— 它是 Cloudflare 免费档里唯一超额会真扣钱的产品。
+ * R2 仅使用已有绑定，注意免费额度。
  * 要加新后端就在这里加一个实现，并在 BACKENDS 里登记。
  */
 export interface ImageBackend {
@@ -182,9 +182,13 @@ const BACKENDS: Record<string, (env: Bindings, cfg: ImgConfig) => ImageBackend |
   r2: (env) => r2(env),
 }
 
+export function backendFor(env: Bindings, cfg: ImgConfig, name: string): ImageBackend | null {
+  if (!Object.hasOwn(BACKENDS, name)) return null
+  return BACKENDS[name](env, cfg)
+}
+
 export function activeBackend(env: Bindings, cfg: ImgConfig): ImageBackend | null {
-  const build = BACKENDS[cfg.backend]
-  return build ? build(env, cfg) : null
+  return backendFor(env, cfg, cfg.backend)
 }
 
 /** 驱动清单给后台展示用 */

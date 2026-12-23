@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
-import { activeBackend, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
+import { activeBackend, backendFor, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
 import { cacheJson, invalidate, invalidatePrefix } from '../../lib/cache'
 
 const img = new Hono<{ Bindings: Bindings }>()
@@ -39,6 +39,7 @@ img.get('/config', requireAdmin(), async (c) => {
     configured: !!b,
     backend: b?.name ?? null,
     available: BACKEND_NAMES,
+    configuredBackends: BACKEND_NAMES.filter(name => !!backendFor(c.env,cfg,name)),
     config: {
       backend: cfg.backend,
       webdavUrl: cfg.webdavUrl,
@@ -63,9 +64,11 @@ img.put('/config', requireAdmin(), async (c) => {
 
   const cfg = await loadImgConfig(c.env, c.env.DB)
   const now = Math.floor(Date.now() / 1000)
+  const selected=String(body.backend ?? cfg.backend).trim().toLowerCase()
+  if(body.backend!==undefined&&!BACKEND_NAMES.includes(selected))return c.json({error:'图床后端无效'},400)
 
   const items: [string, string][] = [
-    ['img_backend', String(body.backend ?? cfg.backend).trim().toLowerCase()],
+    ['img_backend', selected],
     ['img_webdav_url', String(body.webdavUrl ?? cfg.webdavUrl).trim()],
     ['img_webdav_user', String(body.webdavUser ?? cfg.webdavUser).trim()],
     ['img_public_base', String(body.publicBase ?? cfg.publicBase).trim()],
@@ -86,15 +89,17 @@ img.put('/config', requireAdmin(), async (c) => {
 
 img.post('/upload', requireAdmin(), async (c) => {
   const cfg = await loadImgConfig(c.env, c.env.DB)
-  const backend = activeBackend(c.env, cfg)
-  if (!backend) return c.json({ error: '还没有配置图床后端' }, 503)
-
   let form: FormData
   try {
     form = await c.req.formData()
   } catch {
     return c.json({ error: '请求格式错误' }, 400)
   }
+
+  const override=form.get('backend')
+  if(override!==null&&(typeof override!=='string'||!BACKEND_NAMES.includes(override)))return c.json({error:'图床后端无效'},400)
+  const backend=override===null?activeBackend(c.env,cfg):backendFor(c.env,cfg,override)
+  if(!backend)return c.json({error:'所选图床后端尚未配置'},503)
 
   const file = form.get('file') as File | null
   if (!file || typeof file === 'string') return c.json({ error: '没有收到文件' }, 400)
@@ -118,7 +123,7 @@ img.post('/upload', requireAdmin(), async (c) => {
       .bind(file.name.slice(0, 120), backend.name, key, url, file.size, mime, now)
       .run()
 
-    return c.json({ ok: true, id: res.meta.last_row_id, url, name: file.name, size: file.size, mime }, 201)
+    return c.json({ ok: true, id: res.meta.last_row_id, backend: backend.name, url, name: file.name, size: file.size, mime }, 201)
   } catch (e) {
     const msg = e instanceof Error ? e.message : '上传失败'
     return c.json({ error: msg.slice(0, 140) }, 502)
@@ -126,33 +131,38 @@ img.post('/upload', requireAdmin(), async (c) => {
 })
 
 img.get('/list', requireAdmin(), async (c) => {
-  const rawLimit = Number(c.req.query('limit') ?? 60)
-  const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.trunc(rawLimit))) : 60
-  const { results } = await c.env.DB.prepare(
-    'SELECT id, name, backend, url, size, mime, created_at FROM images ORDER BY created_at DESC LIMIT ?',
-  )
-    .bind(limit)
-    .all()
-  return c.json({ images: results ?? [] })
+  const before=Number(c.req.query('before')??0)
+  if(!Number.isSafeInteger(before)||before<0)return c.json({error:'分页游标无效'},400)
+  const page=c.env.DB.prepare(
+    `SELECT id, name, backend, url, size, mime, created_at FROM images
+     ${before?'WHERE id < ?':''} ORDER BY id DESC LIMIT 25`)
+  const {results}=await (before?page.bind(before):page).all<{id:number,name:string,backend:string,url:string,size:number,mime:string,created_at:number}>()
+  const images=results.slice(0,24)
+  const total=c.req.query('count')==='1'?Number((await c.env.DB.prepare('SELECT COUNT(*) AS n FROM images').first<{n:number}>())?.n??0):undefined
+  return c.json({images,next:results.length>24?images.at(-1)!.id:null,...(total===undefined?{}:{total})})
 })
 
 img.delete('/:id', requireAdmin(), async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
 
-  const row = await c.env.DB.prepare('SELECT backend, remote_key FROM images WHERE id = ?')
+  const row = await c.env.DB.prepare('SELECT backend, remote_key, url FROM images WHERE id = ?')
     .bind(id)
-    .first<{ backend: string; remote_key: string }>()
+    .first<{ backend: string; remote_key: string; url:string }>()
   if (!row) return c.json({ error: '图片不存在' }, 404)
 
-  const cfg = await loadImgConfig(c.env, c.env.DB)
-  const backend = activeBackend(c.env, cfg)
-  if (backend && backend.name === row.backend) {
-    try {
-      await backend.remove(row.remote_key)
-    } catch {
-      // 后端删失败也继续清索引，否则会留下永远删不掉的记录
-    }
+  // Telegram supports index deletion only. For object storage, use the
+  // image's original backend, never the current upload default.
+  if(row.backend!=='telegram'){
+    const cfg=await loadImgConfig(c.env,c.env.DB)
+    const backend=backendFor(c.env,cfg,row.backend)
+    if(row.backend==='webdav' && row.url!==`${cfg.publicBase||cfg.webdavUrl}/${row.remote_key}`)
+      return c.json({error:'图片原 WebDAV 地址与现配置不一致，未删除'},409)
+    if(row.backend==='r2' && row.url!==`/api/img/r2/${row.remote_key}`)
+      return c.json({error:'图片原 R2 地址与记录不一致，未删除'},409)
+    if(!backend)return c.json({error:'图片原存储后端未配置，未删除'},503)
+    try { await backend.remove(row.remote_key) }
+    catch { return c.json({error:'原图床文件删除失败，已保留本站记录'},502) }
   }
 
   await c.env.DB.batch([
@@ -160,7 +170,7 @@ img.delete('/:id', requireAdmin(), async (c) => {
     c.env.DB.prepare('DELETE FROM images WHERE id = ?').bind(id),
   ])
   await invalidatePrefix(c.env, 'albums:')
-  return c.json({ ok: true })
+  return c.json({ ok: true, indexOnly: row.backend==='telegram' })
 })
 
 /** R2 后端的图片读取。公开访问，带长期缓存头。 */

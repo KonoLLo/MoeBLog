@@ -95,15 +95,25 @@ admin.post('/albums', async (c) => {
   return c.json({ ok: true }, 201)
 })
 
-/** 后台列相册：要带条目 id，否则没法单独移除某张 */
+/** 后台相册摘要，默认不加载所有图片；指定相册后按稳定条目 ID 翻页。 */
 admin.get('/albums', async (c) => {
-  const { results } = await c.env.DB.prepare(
-    `SELECT a.id, a.name, a.image_id, i.url, i.mime, a.created_at
-     FROM albums a LEFT JOIN images i ON i.id = a.image_id
-     ORDER BY a.name, a.id DESC`,
-  ).all<{ id: number; name: string; image_id: number; url: string | null; mime: string | null; created_at: number }>()
-
-  return c.json({ items: results ?? [] })
+  const name=(c.req.query('name')??'').trim().slice(0,24)
+  const before=Number(c.req.query('before')??0)
+  if(!Number.isSafeInteger(before)||before<0||(!name&&before))return c.json({error:'分页游标无效'},400)
+  if(name){
+    const page=c.env.DB.prepare(`SELECT a.id,a.name,a.image_id,i.url,i.mime,i.backend,a.created_at
+      FROM albums a LEFT JOIN images i ON i.id=a.image_id
+      WHERE a.name=? ${before?'AND a.id < ?':''} ORDER BY a.id DESC LIMIT 25`)
+    const {results}=await (before?page.bind(name,before):page.bind(name)).all<{id:number}>()
+    const items=results.slice(0,24)
+    return c.json({items,next:results.length>24?items.at(-1)!.id:null})
+  }
+  const {results}=await c.env.DB.prepare(`WITH groups AS (
+      SELECT a.name,COUNT(*) AS n,MAX(CASE WHEN i.id IS NOT NULL THEN a.id END) AS cover_id
+      FROM albums a LEFT JOIN images i ON i.id=a.image_id GROUP BY a.name
+    ) SELECT g.name,g.n,i.url AS cover FROM groups g
+      LEFT JOIN albums a ON a.id=g.cover_id LEFT JOIN images i ON i.id=a.image_id ORDER BY g.name`).all()
+  return c.json({folders:results??[]})
 })
 
 /** 整个相册删掉。删单条走 DELETE /albums/:id */
