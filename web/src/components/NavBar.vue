@@ -300,6 +300,11 @@ onBeforeUnmount(() => {
   color: var(--color-text);
   background: color-mix(in oklch, var(--color-primary) 8%, transparent);
 }
+.navitem:active {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  transition-duration: 0ms;
+}
 .navitem.on {
   position: relative;
   color: var(--color-primary);

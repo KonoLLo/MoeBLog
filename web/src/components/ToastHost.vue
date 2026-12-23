@@ -27,17 +27,17 @@ import { toasts } from '@/lib/toast'
 
 <style scoped>
 .toast-enter-active {
-  transition: all 0.32s var(--ease);
+  transition: opacity var(--dur-normal) var(--ease-out), transform var(--dur-normal) var(--ease-out);
 }
 .toast-leave-active {
-  transition: all 0.2s ease;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .toast-enter-from {
   opacity: 0;
-  transform: translateY(16px) scale(0.92);
+  transform: translateY(8px) scale(0.98);
 }
 .toast-leave-to {
   opacity: 0;
-  transform: translateY(-8px) scale(0.96);
+  transform: translateY(-4px) scale(0.99);
 }
 </style>

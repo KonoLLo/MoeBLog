@@ -96,6 +96,10 @@ onBeforeUnmount(() => {
   else decoQuery.removeListener(syncDeco)
 })
 
+function finishPageLeave(_el: Element, done: () => void) {
+  done()
+}
+
 </script>
 
 <template>
@@ -108,7 +112,7 @@ onBeforeUnmount(() => {
 
   <main class="relative z-10 min-h-[60vh]" :class="mainClass">
     <RouterView v-slot="{ Component }">
-      <Transition name="page" mode="out-in">
+      <Transition name="page" @leave="finishPageLeave">
         <component :is="Component" />
       </Transition>
     </RouterView>
