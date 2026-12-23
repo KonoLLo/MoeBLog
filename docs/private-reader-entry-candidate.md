@@ -406,3 +406,84 @@ must explicitly choose a lawful permitted ordinary text work for the
 separate approved isolated verification; no membership body or identity
 recorded or distributed. Media and other non-normal branches are not
 implemented by this change.
+
+## Final schema compatibility: reviewed sibling projection and titleless content
+
+Some normal APIs return ordinary identifiers as separate same-row JSON
+properties rather than already encoded typed carrier objects. A structured
+reference declaration may explicitly describe referenceProjection, a mapping
+from every exact declared reference field to a bounded own-property path in
+the same result row; for example (invented names, not a supplier protocol):
+
+    "search": {
+      "reference":{"type":"detail","fields":{"id":"id-or-integer"}},
+      "referenceProjection":{"id":["bookId"]}
+    }
+    "toc": {
+      "reference":{"type":"chapter","fields":{"id":"id-or-integer"}},
+      "referenceProjection":{"id":["chapterId"]}
+    }
+    "chapter": {
+      "titleFromToc":true,
+      "bookField":"book",
+      "bookFields":{},
+      "chapterField":"chapter",
+      "chapterFields":{"id":"chapter_id"},
+      "textPath":["content"]
+    }
+
+Merge into the corresponding exact approved private operation. The existing
+idPath is omitted only when referenceProjection is explicitly declared.
+Normal row requirements run **before** projection. Only declared bounded
+ordinary fields are copied, with strict type validation; no extra fields,
+raw results, source scripts or URL/credentials retained or forwarded.
+Existing ID and typed carrier paths are unchanged.
+
+A chapter with no title in the body response may explicitly use
+titleFromToc:true instead of titlePath. Only its prior authorized TOC title
+(max 256 characters, control-character checks) is included in the
+authenticated encrypted chapter handle tied to the same grant, reader,
+book, source, profile, version and expiry; no client title field accepted.
+The titleless body still requires its validated text projection.
+Only chapter.bookFields may explicitly be an empty mapping or strict subset
+of the complete reviewed structured book reference if the provider's normal
+chapter request does not need all book fields. The full authorized book
+reference remains bound in the handle and checked before requesting;
+detail/TOC field mapping remains complete. When both book and chapter
+references carry ordinary source/category IDs, optional
+toc.referenceMatchesBook (e.g. {"source":"source","category":"category"})
+checks matching declared field types and exact values on every TOC result
+and again before reading. Mismatch rejects rather than guessing a route.
+
+Prefer one fixed ordinary source/category per reviewed private profile if
+the normal contract provides that scope. A static short Unicode
+letter/digit/underscore/hyphen label (≤32) can be declared as an ordinary
+literal or exact marker; ASCII constants retain their earlier syntax.
+Only an expressly declared structured reference field of tag-id type may also carry a provider result's short ordinary Unicode source label with the same letter/digit/underscore/hyphen 1..32 constraint. It is projected on the server from an authorized result and can be bound to the matching prior book scope via referenceMatchesBook; scalar/default ASCII references remain unchanged. This is not permission for arbitrary labels, scripts or URLs. For a confirmed original category/tab
+default only, optional-equals on a final tab/category marker may accept
+absent/null/empty, otherwise it must equal the explicitly configured value.
+Source markers and error/URL/other environment or type markers cannot use
+optional-equals. Known extra URL fields are neither used nor forwarded;
+configure an empty URL predicate only for a reviewed non-normal branch.
+
+If an explicitly approved normal content response does not have a success
+code, success:{"kind":"schema-only"} may replace exact equality only in
+that content operation. It still requires HTTP 200, bounded valid JSON,
+an explicitly reviewed error marker requirement (e.g. msg, message, error
+must be absent/null/empty) plus the operation's other ordinary branch
+requirements and a nonempty valid expected list/title/text structure.
+Missing, empty, malformed or explicit erroneous content fails closed,
+never falls back or retries or guesses a status. URL markers remain
+empty-only and limited to one per requirement group; the explicit error
+marker is separate. Existing exact success predicates and login/status
+verification are completely unchanged.
+
+Actual disposable fixture verifies ordinary sibling numeric IDs with fixed
+source/category labels, original category-default absence, illegal other
+source/category filtering, separate scoped reference mismatch denial,
+titleless chapter with prior title, no book field sent on its chapter
+request, empty/error response denial, another reader/source replay and
+local revoke. No actual protocol, credentials, source script, chapter
+or deployment in repository. Remains a narrow approved normal text
+candidate, not support for arbitrary dynamic source JS, local WebView or
+protected media.

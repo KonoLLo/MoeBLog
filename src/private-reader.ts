@@ -169,7 +169,7 @@ export function createPrivateReader(allowTransport=defaultTransport){
    const resource=await openPrivateResource(reg.key,reader,profile,grant,p.get('handle'));if(!resource)return failure(c)
    if(op==='chapter'){
     if(resource.kind!=='chapter')return failure(c)
-    input={operation:'chapter',bookId:resource.bookId,chapterId:resource.chapterId};tocPage=resource.tocPage
+    input={operation:'chapter',bookId:resource.bookId,chapterId:resource.chapterId,...(resource.tocTitle!==undefined?{tocTitle:resource.tocTitle}:{})};tocPage=resource.tocPage
    }else if(op==='search-page'){
     if(resource.kind!=='search-page'||!spec.search.pagination)return failure(c)
     input={operation:'search',query:resource.query,choices:resource.choices,page:resource.page}
@@ -191,7 +191,7 @@ export function createPrivateReader(allowTransport=defaultTransport){
   }else if(result.operation==='detail'&&input.operation==='detail'){
    title=result.title;body='<p>'+esc(result.summary)+'</p>'+action(href+'toc','打开目录',hidden('handle',await mint({kind:'book',bookId:input.bookId})))
   }else if(result.operation==='toc'&&input.operation==='toc'){
-   title='章节目录';for(const item of result.items)body+=action(href+'chapter',item.title,hidden('handle',await mint({kind:'chapter',bookId:input.bookId,chapterId:item.id,...(result.page!==undefined?{tocPage:result.page}:{})})))
+   title='章节目录';for(const item of result.items)body+=action(href+'chapter',item.title,hidden('handle',await mint({kind:'chapter',bookId:input.bookId,chapterId:item.id,...(spec.chapter.titleFromToc?{tocTitle:item.title}:{}),...(result.page!==undefined?{tocPage:result.page}:{})})))
    if(result.nextPage!==undefined)body+=action(href+'toc-page','下一页目录',hidden('handle',await mint({kind:'toc-page',bookId:input.bookId,page:result.nextPage})))
   }else if(result.operation==='chapter'&&input.operation==='chapter'){
    title=result.title;body='<article>'+result.text.split(/\r?\n/).map(text=>'<p>'+esc(text)+'</p>').join('')+'</article>'+(tocPage!==undefined?action(href+'toc-page','返回本页目录',hidden('handle',await mint({kind:'toc-page',bookId:input.bookId,page:tocPage}))):action(href+'toc','返回目录',hidden('handle',await mint({kind:'book',bookId:input.bookId}))))

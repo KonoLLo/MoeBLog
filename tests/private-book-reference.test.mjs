@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {build} from 'esbuild'
 const bundle=await build({entryPoints:['src/lib/privateBookReference.ts'],bundle:true,write:false,format:'esm',platform:'neutral',target:'es2022'})
-const {projectReference,validReferenceSpec,validReferenceFields,putReference}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))
+const {projectReference,validReferenceSpec,validReferenceFields,putReference,validReferenceProjection,projectRowReference,validReferenceMatch,referencesMatch}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))
 import {decodeLegadoDataAddress} from '../web/src/lib/legadoAddress.ts'
 const spec={type:'detail',fields:{id:'id',edition:'integer',preview:'boolean'}}
 const value={id:'book_123',edition:2,preview:false}
@@ -61,7 +61,7 @@ test('reviewed registry rejects unknown options, dangerous mapped field and cros
   x=>x.chapter.chapterFields.id='headers',
   x=>x.detail.bookField='Cookie',
   x=>x.search.url='https://example.com',
-  x=>x.search.reference.fields.extra='id',
+  x=>{x.search.reference.fields.extra='id';x.detail.bookFields={id:'item_id',edition:'edition',preview:'preview'}},
   x=>x.chapter.path='/login'
  ]){const next=structuredClone(valid);change(next);assert.equal(parse(next),null)}
 })
@@ -79,4 +79,40 @@ test('explicit scalar and structured ordinary numeric IDs preserve JSON number t
  assert.equal(putReference(body,id,undefined,'book',undefined,kind),true)
  assert.deepEqual(body,{book:id})
  function packForId(v){return 'data:;base64,'+Buffer.from(JSON.stringify(v)).toString('base64')+',{"type":"detail"}'}
+})
+
+test('reviewed sibling projection copies only exact declared own-properties, with scoped chapter and optional chapter partial map',()=>{
+ const book={type:'detail',fields:{id:'id-or-integer',source:'id',category:'id'}}
+ const chapter={type:'chapter',fields:{id:'id-or-integer',source:'id',category:'id'}}
+ const fields={id:['ordinaryBookId'],source:['ordinarySource'],category:['ordinaryCategory']}
+ const row={ordinaryBookId:98765432,ordinarySource:'catalog',ordinaryCategory:'text',title:'not copied',other:'not copied'}
+ assert.ok(validReferenceProjection(fields,book))
+ assert.deepEqual(projectRowReference(row,book,fields),{id:98765432,source:'catalog',category:'text'})
+ assert.equal(projectRowReference({...row,ordinarySource:'https://example.com'},book,fields),null)
+ assert.equal(projectRowReference({...row,ordinarySource:'样本'},book,fields),null,'non-ASCII reference remains rejected')
+ assert.equal(projectRowReference({ordinaryBookId:98765432,ordinarySource:'catalog'},book,fields),null)
+ for(const invalid of [{...fields,extra:['other']},{id:['ordinaryBookId'],source:['ordinarySource']},{...fields,id:['token']},{...fields,id:['__proto__']},{...fields,id:['http://example.com']}])assert.equal(validReferenceProjection(invalid,book),false)
+ const ref=projectRowReference(row,book,fields),ch={id:'chapter',source:'catalog',category:'text'}
+ const match={source:'source',category:'category'}
+ assert.ok(validReferenceMatch(match,chapter,book));assert.ok(referencesMatch(ch,ref,match))
+ assert.equal(referencesMatch({...ch,source:'other'},ref,match),false)
+ assert.equal(referencesMatch({...ch,category:'other'},ref,match),false)
+ assert.equal(validReferenceMatch({source:'id'},chapter,book),false)
+ const body={}
+ assert.equal(validReferenceFields({},book),false)
+ assert.equal(validReferenceFields({},book,true),true)
+ assert.ok(putReference(body,ref,book,'book',{},undefined,true));assert.deepEqual(body,{})
+ assert.ok(putReference(body,ref,book,'book',{id:'book_id'},undefined,true));assert.deepEqual(body,{book_id:98765432})
+})
+
+test('explicit server-projected tag-id allows short Unicode ordinary source labels only, never broadens ASCII IDs',()=>{
+ const book={type:'detail',fields:{id:'id-or-integer',source:'tag-id'}}
+ const chapter={type:'chapter',fields:{id:'id-or-integer',source:'tag-id'}}
+ const projection={id:['bookId'],source:['source']}
+ assert.deepEqual(projectRowReference({bookId:123,source:'样本书源'},book,projection),{id:123,source:'样本书源'})
+ for(const rejected of ['样本 书源','样本。','https://example.com','字'.repeat(33),'🙂','token:secret','样本\n'])assert.equal(projectRowReference({bookId:123,source:rejected},book,projection),null)
+ assert.equal(projectReference('样本书源'),null)
+ const fixed={id:123,source:'样本书源'},match={source:'source'}
+ assert.ok(validReferenceMatch(match,chapter,book));assert.ok(referencesMatch({id:321,source:'样本书源'},fixed,match))
+ assert.equal(referencesMatch({id:321,source:'其他'},fixed,match),false)
 })

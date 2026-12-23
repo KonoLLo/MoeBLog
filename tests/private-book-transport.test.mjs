@@ -5,7 +5,7 @@ const compile=async path=>{
  const bundle=await build({entryPoints:[path],bundle:true,write:false,format:'esm',platform:'neutral',target:'es2022'})
  return import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'))
 }
-const {validTransport,prepareTransport,validRequirements,ordinaryBranch}=await compile('src/lib/privateBookTransport.ts')
+const {validTransport,prepareTransport,validRequirements,ordinaryBranch,hasSchemaErrorRequirement}=await compile('src/lib/privateBookTransport.ts')
 test('reviewed GET/query+POST/JSON and old POST preserve fixed binding, no raw URL or injected query',()=>{
  const fields=[{name:'key',primitive:true},{name:'page',primitive:true}]
  const get={method:'GET',queryFields:['key','page'],queryLiterals:{format:'text',note:'',criteria:'{"type":"","enabled":false}'}}
@@ -72,4 +72,40 @@ test('real reviewed registry rejects unsafe query/body declarations and branch p
   x=>x.detail.rowRequirements=[{path:['kind'],kind:'empty'}],x=>x.chapter.requirements=[{path:['kind'],kind:'execute'}],
   x=>{x.search.reference={type:'detail',fields:{id:'id'}};x.detail.request.queryFields=['book']},x=>{x.search.reference={type:'detail',fields:{id:'id'}};x.search.idKind='string-or-integer'}
  ]){const bad=structuredClone(spec);mutate(bad);assert.equal(parse(bad),null)}
+})
+
+test('reviewed short Unicode static labels and explicit schema-only markers do not broaden arbitrary inputs',()=>{
+ const req={method:'GET',queryFields:['key'],queryLiterals:{source:'样本',category:'小说'}}
+ const prepared=prepareTransport(req,{key:'正常书名'})
+ assert.deepEqual(Object.fromEntries(prepared.query),{source:'样本',category:'小说',key:'正常书名'})
+ for(const invalid of ['中文 空格','网址：https://example.com','中文。','字'.repeat(33),'🙂'])assert.equal(validTransport({...req,queryLiterals:{source:invalid}},[{name:'key',primitive:true}]),false)
+ const requirements=[{path:['externalUrl'],kind:'empty'},{path:['msg'],kind:'empty'}]
+ assert.ok(validRequirements(requirements));assert.ok(hasSchemaErrorRequirement(requirements))
+ assert.equal(hasSchemaErrorRequirement([{path:['externalUrl'],kind:'empty'}]),false)
+ assert.ok(ordinaryBranch({msg:'',externalUrl:null},requirements))
+ assert.equal(ordinaryBranch({msg:'非空消息'},requirements),false)
+ assert.ok(hasSchemaErrorRequirement([{path:['message'],kind:'empty'}]))
+ assert.equal(validRequirements([{path:['externalUrl'],kind:'empty'},{path:['href'],kind:'empty'}]),false)
+ assert.ok(validRequirements([{path:['category'],kind:'equals',value:'小说'}]))
+ const optional=[{path:['category'],kind:'optional-equals',value:'小说'}]
+ assert.ok(validRequirements(optional))
+ for(const value of [{},{category:null},{category:''},{category:'小说'}])assert.ok(ordinaryBranch(value,optional))
+ assert.equal(ordinaryBranch({category:'其他'},optional),false)
+ for(const name of ['source','url','msg','error','device','environment','kind','type'])assert.equal(validRequirements([{path:[name],kind:'optional-equals',value:'小说'}]),false)
+ assert.equal(hasSchemaErrorRequirement([{path:['tab'],kind:'optional-equals',value:'小说'}]),false)
+
+})
+test('schema-only content registration requires explicit reviewed error marker and no default changes; exact registry title/projection constraints',async()=>{
+ const {privateContentRegistry}=await compile('src/lib/privateBookContent.ts')
+ const profile={sourceId:1,protocol:{loginPath:'/login',statusPath:'/account'}}
+ const success={kind:'schema-only'},requirements=[{path:['error'],kind:'empty'}],reference={type:'detail',fields:{id:'id-or-integer',source:'id'}},chapterRef={type:'chapter',fields:{id:'id-or-integer',source:'id'}}
+ const spec={sourceId:1,
+ search:{path:'/search',success,requirements,queryField:'key',listPath:['data'],titlePath:['name'],reference,referenceProjection:{id:['bookId'],source:['source']}},
+ detail:{path:'/detail',success,requirements,bookField:'book',bookFields:{id:'id',source:'source'},titlePath:['name'],summaryPath:['summary']},
+ toc:{path:'/toc',success,requirements,bookField:'book',bookFields:{id:'id',source:'source'},listPath:['data'],reference:chapterRef,referenceProjection:{id:['chapterId'],source:['source']},referenceMatchesBook:{source:'source'},titlePath:['name']},
+ chapter:{path:'/chapter',success,requirements,bookField:'book',bookFields:{},chapterField:'chapter',chapterFields:{id:'id',source:'source'},titleFromToc:true,textPath:['content']}}
+ const parse=x=>privateContentRegistry(JSON.stringify([x]),[profile]);assert.ok(parse(spec))
+ for(const change of [x=>delete x.chapter.requirements,x=>x.chapter.requirements=[{path:['externalUrl'],kind:'empty'}],x=>x.chapter.titlePath=['title'],x=>x.chapter.titleFromToc=false,x=>delete x.chapter.titleFromToc,x=>x.search.idPath=['id'],x=>x.search.referenceProjection.id=['token'],x=>x.search.referenceProjection={id:['bookId']},x=>x.detail.bookFields={},x=>x.toc.bookFields={id:'id'},x=>x.chapter.bookFields={unknown:'x'},x=>x.toc.referenceMatchesBook={source:'id'}]){
+  const bad=structuredClone(spec);change(bad);assert.equal(parse(bad),null)
+ }
 })
