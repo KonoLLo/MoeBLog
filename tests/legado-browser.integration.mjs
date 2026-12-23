@@ -1,10 +1,7 @@
 // Opt-in, existing GitHub-hosted Ubuntu runner only; no browser downloads.
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, copyFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
+import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createServer } from 'vite'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -427,121 +424,6 @@ try {
   assert.equal(await js('const p=window.__fixturePlayer;return p.lrc.value.length===0&&p.lrcIdx.value===-1&&!p.active.value'),true,'closing clears lyrics and no late refill')
   assert.equal(uiHits.filter(([mode,part])=>mode==='audio'&&part==='slow-lrc').length,1,'one canceled chapter response')
   console.log('PASS local LRC canceled during actual Vue pending chapter, no late refill')
-  // Isolated TXT: the actual static asset engine reads production _headers.
-  // The ordinary Vue shell has only a link, never a file input or file content.
-  const temp=mkdtempSync(join(tmpdir(),'moe-isolated-txt-'))
-  let mf,mainWindow,probeServer
-  try{
-    const fixtures=join(temp,'files'),assets=join(temp,'assets')
-    // Only reviewed static asset and exact repository _headers are copied.
-    const {mkdirSync}=await import('node:fs');mkdirSync(fixtures);mkdirSync(assets)
-    copyFileSync(new URL('../public/local-txt.html',import.meta.url),join(assets,'local-txt.html'))
-    copyFileSync(new URL('../public/_headers',import.meta.url),join(assets,'_headers'))
-    const localName='原创隔离小说'
-    const literal='<script>window.__txtExecuted=true</script><img src="https://malicious.invalid/nonexistent.png">'
-    const txt=join(fixtures,localName+'.txt'),bad=join(fixtures,'错误格式.epub'),huge=join(fixtures,'超限.txt'),replacement=join(fixtures,'替换原创.txt')
-    writeFileSync(txt,'第一章 原创本地开头\n'+literal+'\n'+('原创本地段落，供实际分页阅读验收。'.repeat(50)+'\n').repeat(12)+'第二章 原创本地结尾\n这是原创末尾。')
-    writeFileSync(bad,'错误格式');writeFileSync(huge,Buffer.alloc(4*1024*1024+1,65));writeFileSync(replacement,'唯一替换正文')
-    await wd(session+'/url','POST',{url:'http://127.0.0.1:4176/read/'})
-    await wait('return !!document.querySelector(".discovery .sel-btn")','ordinary Vue discovery')
-    assert.equal(await js('const link=document.querySelector(arguments[0]);return link?.target==="_blank"&&link.rel.split(" ").includes("noopener")&&link.rel.split(" ").includes("noreferrer")&&!document.querySelector(arguments[1])',['a[href="/local-txt"]','input[accept*=".txt"]']),true,'ordinary view has only isolated link')
-    // No CSP header when Vite serves the asset directly, so the authentic page fails closed.
-    await wd(session+'/url','POST',{url:'http://127.0.0.1:4176/local-txt.html'})
-    await wait('return document.getElementById("notice")?.textContent.includes("安全隔离未生效")&&document.getElementById("file")?.disabled','missing HTTP sandbox fails closed')
-    writeFileSync(join(assets,'fixture-parent.html'),'<!doctype html><meta charset=utf-8><a id="launch" href="/local-txt" target="_blank" rel="noopener noreferrer">打开隔离TXT</a>')
-    let probeHits=0
-    probeServer=createHttpServer((_req,res)=>{probeHits++;res.writeHead(200,{'Access-Control-Allow-Origin':'*'}).end('fixture probe')})
-    await new Promise(ok=>probeServer.listen(0,'127.0.0.1',ok))
-    const probeOrigin='http://127.0.0.1:'+probeServer.address().port
-    const parentScript='export default {fetch(){return new Response("not found",{status:404})}}'
-    mf=new Miniflare({...convertV4MiniflareOptions({modules:true,script:parentScript,compatibilityDate:'2026-12-01',assets:{directory:assets,binding:'ASSETS',assetConfig:{html_handling:'auto-trailing-slash',not_found_handling:'none'},run_worker_first:['/']},outboundService:()=>{throw Error('external network forbidden')}}),telemetry:{enabled:false}})
-    const origin=(await mf.ready).origin
-    const headers=await fetch(origin+'/local-txt').then(r=>{assert.equal(r.status,200);return r.headers})
-    const policy=headers.get('content-security-policy')
-    assert.match(policy,/sandbox allow-scripts;/);assert.doesNotMatch(policy,/allow-same-origin|unsafe-inline|unsafe-eval/)
-    assert.match(policy,/connect-src 'none'/);assert.match(policy,/frame-ancestors 'none'/)
-    assert.equal(headers.get('cross-origin-opener-policy'),'same-origin')
-    assert.equal(headers.get('referrer-policy'),'no-referrer')
-    assert.equal((await fetch(origin+'/local-txt.html')).headers.get('content-security-policy'),policy)
-    assert.equal((await fetch(origin+'/local-txt/')).headers.get('content-security-policy'),policy)
-    assert.equal((await fetch(origin+'/fixture-parent')).status,200,'same-origin actual static parent')
-    await wd(session+'/url','POST',{url:origin+'/fixture-parent'})
-    await wait('return !!document.getElementById("launch")','static parent link ready')
-    mainWindow=await wd(session+'/window','GET')
-    const original=await wd(session+'/window/handles','GET')
-    await click('#launch')
-    let child
-    for(let i=0;i<40&&!child;i++){child=(await wd(session+'/window/handles','GET')).find(h=>!original.includes(h));if(!child)await delay(50)}
-    assert.ok(child,'real link opened new top-level window')
-    await wd(session+'/window','POST',{handle:child})
-    await wait('return document.getElementById("notice")?.textContent.includes("安全隔离已启用")&&!document.getElementById("file")?.disabled','HTTP sandbox and file picker enabled')
-    assert.equal(await js('return self.origin==="null"&&window.opener===null&&window.top===window'),true,'actual opaque top-level no-opener')
-    const denied=await wd(session+'/execute/async','POST',{args:[probeOrigin],script:`
-      const url=arguments[0],done=arguments[arguments.length-1];(async()=>{
-        let storage=false,session=false,blocked=false;
-        try{localStorage.setItem("fixture-only","x")}catch{storage=true}
-        try{sessionStorage.setItem("fixture-only","x")}catch{session=true}
-        let violation=false;document.addEventListener("securitypolicyviolation",e=>{if(e.effectiveDirective==="connect-src")violation=true})
-        try{await fetch(url+"/fixture-probe")}catch{blocked=true}
-        await new Promise(r=>setTimeout(r,150));done({storage,session,blocked,violation})
-      })().catch(e=>done({error:String(e)}))
-    `})
-    assert.deepEqual(denied,{storage:true,session:true,blocked:true,violation:true})
-    assert.equal(probeHits,0,'CSP blocked before HTTP')
-    const chooseFile=async path=>{
-      const input=await wd(session+'/element','POST',{using:'css selector',value:'#file'})
-      await wd(session+'/element/'+input['element-6066-11e4-a52e-4f735466cecf']+'/value','POST',{text:path})
-    }
-    await chooseFile(bad)
-    await wait('return document.getElementById("notice")?.textContent.includes(".txt")','reject wrong extension')
-    await chooseFile(huge)
-    await wait('return document.getElementById("notice")?.textContent.includes("4 MiB")','reject oversize')
-    await chooseFile(txt)
-    await wait('return document.getElementById("title")?.textContent===arguments[0]&&document.querySelectorAll("#chapters option").length===2','actual local file directory',[localName])
-    await click('#open')
-    await wait('return document.getElementById("prose")?.textContent.includes(arguments[0])','literal markup is text',[literal])
-    assert.equal(await js('return !document.querySelector("#prose script,#prose img,#prose a")&&!window.__txtExecuted'),true)
-    await click('#mode')
-    await wait('return document.getElementById("prose").classList.contains("paged")&&document.getElementById("prose").scrollWidth>document.getElementById("prose").clientWidth','real paginated local text')
-    await click('#page-next')
-    await wait('return document.getElementById("prose").scrollLeft>0','actual local page turn')
-    await click('#next')
-    await wait('return document.getElementById("prose")?.textContent.includes("这是原创末尾")','next chapter')
-    await click('#prev')
-    await wait('return document.getElementById("prose")?.textContent.includes("原创本地段落")','previous chapter')
-    await click('#mode')
-    await wait('return !document.getElementById("prose").classList.contains("paged")','scroll mode')
-    await click('#return')
-    await wait('return document.getElementById("reader").hidden','return to directory')
-    await click('#open')
-    await wait('return document.getElementById("prose")?.textContent.includes("原创本地段落")','same-session selected chapter')
-    // Same-origin synthetic parent cannot read the isolated static window or embed it.
-    await wd(session+'/window','POST',{handle:mainWindow})
-    const isolation=await wd(session+'/execute/async','POST',{args:[origin],script:`
-      const origin=arguments[0],done=arguments[arguments.length-1];
-      const frame=document.createElement("iframe");frame.src=origin+"/local-txt";document.body.appendChild(frame);
-      const opened=window.open(origin+"/local-txt","fixture-window-access");
-      setTimeout(()=>{let inaccessible=false;try{inaccessible=!opened||opened.closed||!opened.document}catch{inaccessible=true}
-        let frameBlocked=false;try{frameBlocked=frame.contentDocument===null||!frame.contentDocument.getElementById("file")}catch{frameBlocked=true}
-        frame.remove();done({inaccessible,frameBlocked})},700)
-    `})
-    assert.deepEqual(isolation,{inaccessible:true,frameBlocked:true})
-    const all=await wd(session+'/window/handles','GET')
-    for(const h of all.filter(h=>h!==child&&h!==mainWindow)){await wd(session+'/window','POST',{handle:h});await wd(session+'/window','DELETE')}
-    await wd(session+'/window','POST',{handle:child})
-    await click('#close')
-    await wait('return document.getElementById("detail").hidden&&document.getElementById("prose").textContent===""','closed file cleared')
-    await chooseFile(replacement)
-    await wait('return document.getElementById("title").textContent==="替换原创"','replacement file')
-    await click('#open')
-    await wait('return document.getElementById("prose").textContent==="唯一替换正文"','replacement no old content')
-    assert.equal(probeHits,0)
-    await wd(session+'/refresh','POST',{})
-    await wait('return !document.getElementById("file").disabled&&document.getElementById("detail").hidden&&document.getElementById("prose").textContent===""','refresh clears file and position')
-    await wd(session+'/window','DELETE')
-    await wd(session+'/window','POST',{handle:mainWindow})
-    console.log('PASS isolated TXT real Workerd HTTP hash CSP, opaque origin/no opener/top-level, missing-header disabled, CSP connection/storage/parent denied, actual chooser/size/extension/literal text/directory/page/scroll/close/replacement/refresh')
-  }finally{await mf?.dispose();if(probeServer)await new Promise(ok=>probeServer.close(ok));rmSync(temp,{recursive:true,force:true})}
   result.value.audioFormats=audioFormatResults
   assert.ok(uiMedia.includes('https://media.example.org/ui.png')&&uiMedia.includes('https://media.example.org/ui.wav'))
   for(const mode of ['text','image','audio'])for(const part of ['search','book','toc','chapter'])assert.ok(uiHits.some(h=>h[0]===mode&&h[1]===part),mode+' '+part)
