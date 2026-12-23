@@ -1600,16 +1600,84 @@ const GAPS = [
 const page=ref(0)
 const readingKey=ref('')
 const auto=ref(false)
+const autoPageSeconds=ref(5)
 let scrollTimer:number|undefined
 const strip = ref<HTMLElement | null>(null)
 let pendingOffset: {index:number; fraction:number} | null = null
 let autoFrame = 0
+let autoPageTimer:number|undefined
+let autoPageElapsed=0
+let autoPageLast=0
+let autoPageWasReady=false
+function resetAutoPageClock() {
+  autoPageElapsed=0
+  autoPageWasReady=false
+  autoPageLast=performance.now()
+}
 function stopAuto() {
   auto.value = false
   cancelAnimationFrame(autoFrame)
+  clearTimeout(autoPageTimer)
+  autoPageTimer=undefined
+  resetAutoPageClock()
+}
+// Auto-turn must not skip unread long, zoomed or failed images. Reuse the
+// conservative existing viewport-fit contract on every visible spread image.
+function autoVisibleSpread() {
+  if(document.hidden||setOpen.value||tocOpen.value||loadingEp.value||err.value||rprefs.zoom!==100)return false
+  const viewport=window.visualViewport,root=document.scrollingElement,container=strip.value?.parentElement
+  if(!viewport||!root||!container||!images.value.length)return false
+  const end=spreadEnd(page.value,images.value.length,rprefs.pages,singleCover.value)
+  if(end<=page.value)return false
+  for(let i=page.value;i<end;i++){
+    const image=strip.value?.querySelector<HTMLImageElement>('[data-image-index="'+i+'"] img')
+    if(!decodedReaderPages.has(i)||!image?.complete||!image.naturalWidth||!image.naturalHeight||
+      !verticalPageFits({width:viewport.width,height:viewport.height,scale:viewport.scale,
+        offsetLeft:viewport.offsetLeft,offsetTop:viewport.offsetTop,scrollWidth:root.scrollWidth,
+        scrollHeight:root.scrollHeight,scrollLeft:root.scrollLeft,scrollTop:root.scrollTop,
+        image:image.getBoundingClientRect(),container:container.getBoundingClientRect()}))return false
+  }
+  return true
+}
+function scheduleAutoPage() {
+  clearTimeout(autoPageTimer)
+  autoPageTimer=undefined
+  resetAutoPageClock()
+  // Do not wake the timer while hidden or either reader drawer is open.
+  if(auto.value&&rprefs.pages&&!document.hidden&&!setOpen.value&&!tocOpen.value)
+    autoPageTimer=window.setTimeout(tickAutoPage,250)
+}
+function tickAutoPage() {
+  autoPageTimer=undefined
+  if(!auto.value||stage.value!=='reader'||!rprefs.pages||err.value)return stopAuto()
+  if(document.hidden||setOpen.value||tocOpen.value)return resetAutoPageClock()
+  const next=adjacentSpread(page.value,images.value.length,rprefs.pages,1,singleCover.value)
+  // Stop at the final spread. Do not use the manual cross-chapter path.
+  if(!loadingEp.value&&next>=images.value.length)return stopAuto()
+  const now=performance.now(),dt=Math.max(0,Math.min(500,now-autoPageLast))
+  autoPageLast=now
+  if(autoVisibleSpread()){
+    if(autoPageWasReady)autoPageElapsed+=dt
+    autoPageWasReady=true
+    const interval=autoPageSeconds.value
+    if(Number.isInteger(interval)&&interval>=1&&interval<=20&&autoPageElapsed>=interval*1000){
+      autoPageElapsed=0
+      goPage(1,true)
+      autoPageWasReady=false
+      if(adjacentSpread(page.value,images.value.length,rprefs.pages,1,singleCover.value)>=images.value.length)return stopAuto()
+    }
+  }else {autoPageElapsed=0;autoPageWasReady=false}
+  if(auto.value)autoPageTimer=window.setTimeout(tickAutoPage,250)
 }
 function toggleAuto() {
   if (auto.value) return stopAuto()
+  if(rprefs.pages){
+    if(stage.value!=='reader'||loadingEp.value||err.value||!images.value.length||
+      adjacentSpread(page.value,images.value.length,rprefs.pages,1,singleCover.value)>=images.value.length)return
+    auto.value=true
+    scheduleAutoPage()
+    return
+  }
   pendingOffset = null
   auto.value = true
   let last = performance.now(), carry = 0
@@ -1728,9 +1796,13 @@ function swipeEnd(e:TouchEvent) {
   }
 }
 
-function goPage(delta:number) {
+function goPage(delta:number,automatic=false) {
+  if(!automatic&&rprefs.pages&&auto.value)stopAuto()
   const next=adjacentSpread(page.value,images.value.length,rprefs.pages,delta,singleCover.value)
-  if(next<0||next>=images.value.length)return stepEpisode(delta, delta < 0)
+  if(next<0||next>=images.value.length){
+    if(automatic)return stopAuto()
+    return stepEpisode(delta, delta < 0)
+  }
   clearCoverTransition()
   page.value=next
   positionReader()
@@ -1764,6 +1836,7 @@ async function layout(n:number){
 }
 function toggleSingleCover() {
   if (rprefs.pages !== 2 || loadingEp.value || err.value || !images.value.length) return
+  stopAuto()
   // Freeze the currently mounted, successfully decoded images through the
   // user-initiated regrouping. Their unchanged keys retain the actual img/Blob.
   // Repeated toggles use the original logical image anchor, never drift.
@@ -1776,6 +1849,7 @@ function toggleSingleCover() {
   page.value = spreadStart(anchor,images.value.length,rprefs.pages,singleCover.value)
 }
 function readerVisibility() {
+  if(auto.value&&rprefs.pages)scheduleAutoPage()
   if (document.hidden) saveImagePosition()
   else if (stage.value === 'reader') maybePrepareNext()
 }
@@ -1848,6 +1922,7 @@ const progressPct = computed(() => {
   return Math.min(100, Math.max(0, (page.value / Math.max(1, len - 1)) * 100))
 })
 const setOpen = ref(false)
+watch([setOpen,tocOpen,autoPageSeconds],()=>{if(auto.value&&rprefs.pages)scheduleAutoPage()},{flush:'sync'})
 const verticalRequested = computed(() => verticalSinglePage.value && rprefs.pages===1 && rprefs.zoom===100 &&
   stage.value==='reader' && !loadingEp.value && !err.value && !setOpen.value && !tocOpen.value &&
   decodedReaderPages.has(page.value))
@@ -2542,6 +2617,16 @@ onMounted(async () => {
               <button v-if="rprefs.pages" class="c-chip" @click="rprefs.rtl = !rprefs.rtl; savePrefs('rtl')">{{ rprefs.rtl ? '从右到左' : '从左到右' }}</button>
               <button v-else class="c-chip" @click="toggleAuto(); setOpen = false">{{ auto ? '停止滚动' : '自动滚动' }}</button>
             </div>
+            <div v-if="rprefs.pages" class="c-set-row">
+              <span class="c-set-label">自动翻页</span>
+              <button class="c-chip" type="button" :disabled="!auto && (loadingEp || !!err || !images.length || spreadEnd(page,images.length,rprefs.pages,singleCover)>=images.length)"
+                @click="toggleAuto(); setOpen = false">{{ auto ? '停止翻页' : '开始翻页' }}</button>
+            </div>
+            <label v-if="rprefs.pages" class="c-set-row">
+              <span class="c-set-label">翻页间隔 {{ autoPageSeconds }} 秒</span>
+              <input type="range" aria-label="自动翻页间隔（秒）" min="1" max="20" step="1" v-model.number="autoPageSeconds" />
+            </label>
+            <p v-if="rprefs.pages" class="c-set-hint">仅在整页图片可视且已加载时翻页；放大、长图、后台及菜单打开时暂停，本话末尾停止。</p>
             <div v-if="rprefs.pages === 1" class="c-set-row">
               <span class="c-set-label">单页竖向翻页</span>
               <button class="c-chip" type="button" role="switch" aria-label="单页竖向翻页"
