@@ -13,8 +13,8 @@ const bundle=await build({entryPoints:['tests/fixtures/browser-login-lab/worker.
 const production=await build({entryPoints:['src/index.ts'],bundle:true,write:false,metafile:true,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
 assert.ok(!Object.keys(production.metafile.inputs).some(path=>path.includes('browser-login-lab')),'lab must never enter production graph')
 const secret='fixture-only-high-entropy-unrelated-lab-secret'
-test('isolated Workerd D1: actual admin + independent reader, atomic one-shot, nonce-bound consent, close; zero external traffic',async t=>{
- const mf=new Miniflare({...convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-01',d1Databases:{DB:'lab-fixture'},bindings:{LAB_ENABLED:'yes',ADMIN_PASSWORD:secret,SESSION_SECRET:'fixture-only-unrelated-long-session-secret'},outboundService:()=>assert.fail('external network prohibited')}),telemetry:{enabled:false}})
+for(const mode of ['closed','null','history','connection-end','wrong-id','invalid-time','error'])test('isolated Workerd D1: atomic one-shot, nonce-bound consent and close '+mode,async t=>{
+ const mf=new Miniflare({...convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-01',d1Databases:{DB:'lab-fixture'},bindings:{LAB_ENABLED:'yes',FIXTURE_CLOSE_MODE:mode,ADMIN_PASSWORD:secret,SESSION_SECRET:'fixture-only-unrelated-long-session-secret'},outboundService:()=>assert.fail('external network prohibited')}),telemetry:{enabled:false}})
  t.after(()=>mf.dispose())
  const db=await mf.getD1Database('DB')
  // Execute each complete schema statement; no real DB or resources.
@@ -52,12 +52,29 @@ test('isolated Workerd D1: actual admin + independent reader, atomic one-shot, n
  const independent=admin+'; '+second.headers.get('Set-Cookie').split(';')[0]
  assert.deepEqual(await (await req('/lab/status','GET',independent)).json(),{phase:'unavailable',approved:false})
  assert.equal((await req('/lab/close','POST',independent)).status,409)
- assert.equal((await req('/lab/close','POST',both)).status,200)
+ const immediate=mode==='closed'||mode==='null'
+ const eventual=immediate||mode==='history'
+ const first=await req('/lab/close','POST',both)
+ assert.equal(first.status,immediate?200:409)
+ assert.deepEqual(await first.json(),{closed:immediate,checkDashboard:true})
+ const before=await observation();assert.equal(before.closes,1);assert.equal(before.checks,mode==='closed'?0:1)
+ assert.equal((await req('/lab/close','POST',independent)).status,409)
+ assert.equal((await observation()).checks,before.checks)
+ const confirmations=await Promise.all([req('/lab/close','POST',both),req('/lab/close','POST',both)])
+ const results=await Promise.all(confirmations.map(async result=>({status:result.status,...await result.json()})))
+ assert.equal(results.some(result=>result.closed),eventual)
+ for(const result of results){assert.equal(result.status,result.closed?200:409);assert.equal(result.checkDashboard,true)}
+ if(immediate)assert.ok(results.every(result=>result.closed))
+ const after=await observation();assert.equal(after.closes,1);assert.equal(after.checks,immediate?before.checks:2)
+ // Subsequent confirmations never call the service again, even if unknown.
+ assert.equal((await req('/lab/close','POST',both)).status,eventual?200:409)
+ assert.equal((await observation()).checks,after.checks)
+ assert.equal((await observation()).closes,1)
  assert.equal((await observation()).created,false)
  assert.equal((await req('/lab/start','POST',both)).status,409)
  assert.equal((await observation()).attempts,1)
  const persisted=await db.prepare('SELECT * FROM browser_login_lab').first()
- assert.equal(persisted.reserved_seconds,120);assert.equal(persisted.phase,'closed');assert.equal(persisted.approved,1)
+ assert.equal(persisted.reserved_seconds,120);assert.equal(persisted.phase,eventual?'closed':'unknown');assert.equal(persisted.approved,1)
  assert.equal(persisted.nonce_hash.length,64)
  assert.notEqual(persisted.nonce_hash,path.split('/').pop())
 })

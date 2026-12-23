@@ -16,6 +16,24 @@ export interface LabBrowser {
  closeSession(id:string):Promise<unknown>
  getSession(id:string):Promise<unknown|null>
 }
+// Cloudflare documents closeSession status "closing"/"closed" and
+// getSession details including sessionId and endTime (not connectionEndTime).
+// Unknown schema, malformed timestamps and other IDs fail closed.
+const record=(value:unknown):Record<string,unknown>|null=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:null
+const timestamp=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0
+function endedSession(value:unknown,id:string):boolean{
+ if(value===null)return true // documented nonexistent session
+ const result=record(value)
+ return !!result&&result.sessionId===id&&timestamp(result.endTime)&&
+  (result.startTime===undefined||(timestamp(result.startTime)&&result.endTime>=result.startTime))
+}
+async function confirmClosed(browser:LabBrowser,id:string):Promise<boolean>{
+ try{return endedSession(await browser.getSession(id),id)}catch{return false}
+}
+async function requestClose(browser:LabBrowser,id:string):Promise<boolean>{
+ try{if(record(await browser.closeSession(id))?.status==='closed')return true}catch{/* status can still establish closure */}
+ return confirmClosed(browser,id)
+}
 type Row={reader_session:string;nonce_hash:string;deadline:number;browser_id:string|null;phase:string;approved:number}
 const epoch="COALESCE((SELECT value FROM site_config WHERE key='session_epoch'),'0')"
 const liveReader=`EXISTS(SELECT 1 FROM personal_reader_session s JOIN personal_reader_owner o ON o.owner_id=s.owner_id AND o.slot=1 AND o.enabled=1 WHERE s.session_id=browser_login_lab.reader_session AND s.epoch=${epoch} AND s.expires_at>?)`
@@ -51,7 +69,7 @@ export class BrowserLease {
    // Acquisition may have succeeded without returning ID. Permanently
    // block additional starts; dashboard must check and end any orphan.
    let phase='unknown'
-   if(id){try{await this.browser.closeSession(id);if(await this.browser.getSession(id)===null)phase='closed'}catch{/* unknown */}}
+   if(id&&await requestClose(this.browser,id))phase='closed'
    await this.db.prepare("UPDATE browser_login_lab SET browser_id=?,phase=? WHERE slot=1").bind(id??null,phase).run()
    return false
   }
@@ -72,15 +90,20 @@ export class BrowserLease {
  }
  async close(reader:string){
   const row=await this.row()
-  if(!row||row.reader_session!==reader||!row.browser_id||!['open','closing','unknown'].includes(row.phase))return false
-  await this.db.prepare("UPDATE browser_login_lab SET phase='closing' WHERE slot=1 AND reader_session=?").bind(reader).run()
-  try{
-   await this.browser.closeSession(row.browser_id)
-   // Null is the documented nonexistent session. Anything else is
-   // uncertain, even if accepted by closeSession. Dashboard verifies.
-   if(await this.browser.getSession(row.browser_id)!==null)return false
-   await this.db.prepare("UPDATE browser_login_lab SET phase='closed' WHERE slot=1 AND reader_session=?").bind(reader).run()
-   return true
-  }catch{return false}
+  if(!row||row.reader_session!==reader||!row.browser_id)return false
+  if(row.phase==='closed')return true
+  if(row.phase!=='open'&&row.phase!=='closing')return false
+  // One initial close request, plus at most one separately authorized
+  // confirmation of that same browser. Both atomically claimed; no retries
+  // of closeSession, no polling loop, no acquisition, no slot reclamation.
+  const initial=row.phase==='open',next=initial?'closing':'unknown'
+  const claimed=await this.db.prepare("UPDATE browser_login_lab SET phase=? WHERE slot=1 AND reader_session=? AND browser_id=? AND phase=?").bind(next,reader,row.browser_id,row.phase).run()
+  if(claimed.meta.changes!==1)return false
+  const closed=initial?await requestClose(this.browser,row.browser_id):await confirmClosed(this.browser,row.browser_id)
+  if(!closed)return false
+  const saved=await this.db.prepare("UPDATE browser_login_lab SET phase='closed' WHERE slot=1 AND reader_session=? AND browser_id=? AND phase IN ('closing','unknown')").bind(reader,row.browser_id).run()
+  if(saved.meta.changes===1)return true
+  const latest=await this.row()
+  return latest?.reader_session===reader&&latest.browser_id===row.browser_id&&latest.phase==='closed'
  }
 }

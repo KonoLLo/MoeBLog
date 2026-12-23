@@ -39,7 +39,7 @@ authentication or proof that a reading source permits web/cloud access.
 5. In the ordinary lab browser check result `approved:true` on the originating
    reader, then close immediately. Stop within 90 seconds regardless of
    success. Confirm actual browser termination in Dashboard/history (the
-   app reports closed only on explicit nonexistent-session response).
+   app reports closed only on the documented explicit closure evidence below).
    If close is uncertain, end it in Dashboard and verify no active session.
    Disable LAB_ENABLED promptly; remove temporary secret/resources once
    root verifies no active browser and confirms cleanup. Never retry this
@@ -92,3 +92,33 @@ esbuild version: `node experiments/browser-login-lab/build-dashboard.mjs
 map; it wraps exactly the bundled default fetch handler. The Workerd/D1 test
 exercises this variant itself. This is compatibility for the isolated editor,
 not a relaxation of any authorization or deployment boundary.
+
+### Closure response reconciliation (offline candidate follow-up)
+
+In the supervised actual run, the confirmed consent worked and the first
+application close returned uncertain, while Dashboard Live View stopped and
+no active session remained. The operator checked only the non-sensitive D1
+columns: phase=closing, approved=1, reserved_seconds=120. Dashboard Runs showed
+one Worker-method record starting 02:45:31 UTC, with end time and duration
+not yet populated at the time of inspection. LAB_ENABLED was restored to no
+and the two temporary lab secrets were deleted. Raw binding responses were
+intentionally not retained, so the exact reason for the earlier false result
+cannot be proven. The following change is validated offline, not deployed
+or tested against another live browser.
+
+The documented native binding and official API schemas distinguish
+`closeSession` status `closing` from `closed`, and `getSession` details may
+include an end time even when the browser has already terminated. The app now
+accepts only explicit closed status, null (nonexistent session), or matching
+sessionId with a valid positive endTime (and consistent startTime if present).
+A connection end time alone, different ID, malformed timestamp or exception
+is not confirmation. The initial owner close is claimed atomically and calls
+closeSession once. If still uncertain, the same original reader may explicitly
+POST close once more to query the existing browser's details only. This is
+bounded by existing phase transitions; further attempts never call Browser
+Run. If still uncertain, Dashboard verification/manual cleanup is mandatory.
+The lab slot stays permanently consumed in every outcome. No real second
+browser/session is needed to test this offline change.
+
+Official schemas: https://developers.cloudflare.com/api/browser-run/devtools/browser/methods/delete/
+and https://developers.cloudflare.com/api/browser-run/devtools/session/methods/get/
