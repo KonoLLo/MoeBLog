@@ -1,5 +1,5 @@
-/** Real application candidate. This gated surface is exclusively for fixed
- * normal login/status/logout. It never reads books or invokes public signer. */
+/** Administrator-only reviewed login, account status, logout and fixed
+ * reading operations. Never invokes the public signer or source scripts. */
 import {Hono,type Context} from 'hono'
 import type {Bindings} from '../../lib/types'
 import {requireAdmin,isAdmin} from '../../lib/auth'
@@ -27,14 +27,16 @@ async function json(c:Context<Env>,keys:string[]){
 function navigation(c:Context<Env>,user=false){
  return c.req.header('Sec-Fetch-Mode')==='navigate'&&c.req.header('Sec-Fetch-Dest')==='document'&&(!user||c.req.header('Sec-Fetch-User')==='?1')
 }
+// Fixed local reader chrome, pinned in CSP; source text cannot supply CSS.
+const accountStyle='html{color-scheme:light dark;font-family:system-ui,-apple-system,sans-serif}body{margin:0;color:#172033;background:#f4f5f7}main{box-sizing:border-box;max-width:46rem;margin:0 auto;padding:clamp(16px,4vw,32px);min-height:100vh;background:#fff}h1{font-size:1.5rem;line-height:1.3;margin:0 0 1rem}p,article{line-height:1.8;overflow-wrap:anywhere}form{margin:.7rem 0}label{display:block;margin:.4rem 0}input,select,button,a{font:inherit}input:not([type=hidden]):not([type=checkbox]),select{box-sizing:border-box;width:100%;min-height:44px;padding:.5rem;border:1px solid #8c96a7;border-radius:8px;background:transparent;color:inherit}button,a{display:inline-block;box-sizing:border-box;min-height:44px;padding:.6rem .85rem;border-radius:8px;color:#1558b0;background:transparent}button{border:1px solid #8c96a7}a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #1462cf;outline-offset:2px}article{font-size:1.05rem}article p{margin:.8em 0}nav{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:1rem 0}nav form{margin:0}@media(prefers-color-scheme:dark){body{color:#edf0f7;background:#151923}main{background:#1d2431}a,button{color:#a8ceff;border-color:#78879d}}'
 function cleanPage(c:Context<Env>,title:string,body:string,initial=false,status:200|403=200){
- c.header('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'")
+ c.header('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; style-src 'sha256-1asQ+ES9dPgl26T8mnalINY7d6LQlwWXyOZlRZ8+N7E='")
  c.header('Cross-Origin-Opener-Policy','noopener-allow-popups')
  c.header('X-Frame-Options','DENY')
  // Form navigation must retain the real same-origin Origin header.
  // No cross-origin referrer or resources; result uses no-referrer.
  c.header('Referrer-Policy',initial?'same-origin':'no-referrer')
- return c.html('<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+title+'</title><main><h1>'+title+'</h1>'+body+'</main></html>',status)
+ return c.html('<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+title+'</title><style>'+accountStyle+'</style><main><h1>'+title+'</h1>'+body+'</main></html>',status)
 }
 async function credentialForm(c:Context<Env>){
  if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(c.req.header('Content-Type')||'')||Number(c.req.header('Content-Length')||0)>4096)return null
@@ -48,6 +50,9 @@ async function credentialForm(c:Context<Env>){
 }
 const esc=(v:string)=>v.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')
 const action=(url:string,label:string,fields='')=>'<form method="post" action="'+esc(url)+'">'+fields+'<button>'+esc(label)+'</button></form>'
+const accountPath=(id:number)=>'/api/read/admin/account/'+id
+const accountLink=(id:number,path:string,label:string)=>'<a href="'+accountPath(id)+path+'">'+esc(label)+'</a>'
+const accountNav=(id:number,reading=false)=>'<nav>'+accountLink(id,'/login-result','账号状态')+(reading?accountLink(id,'/parse','返回书源阅读'):'')+'</nav>'
 const hidden=(key:string,value:string)=>'<input type="hidden" name="'+esc(key)+'" value="'+esc(value)+'">'
 async function form(c:Context<Env>,keys:string[]){
  if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(c.req.header('Content-Type')||'')||Number(c.req.header('Content-Length')||0)>4096)return null
@@ -100,10 +105,10 @@ export function createAdminBookAccount(){
   if(c.env.BOOK_ADMIN_ENABLED!=='yes')return {state:'disabled'} as const
   const id=sourceId(c.req.param('id'));if(id===null)return {state:'unsupported'} as const
   const selected=await adminBookKey(c.env)
-  if(!selected)return {state:'unavailable'} as const
+  if(!selected)return {state:'unavailable',reason:'key-required'} as const
   const {material,key}=selected
   const providers=await reviewedPrivateBookProviders(c.env.BOOK_PRIVATE_PROVIDERS,material,'admin-book-v1:'+ (c.env.BOOK_PRIVATE_CONTENT_PROVIDERS??''))
-  if(!key||!providers)return {state:'unavailable'} as const
+  if(!key||!providers)return {state:'unavailable',reason:'login-config'} as const
   const provider=providers.find(x=>x.sourceId===id)
   if(!provider)return {state:'unconfigured'} as const
   const eligible=await privateBookSourceEligibility(c.env.DB,provider)
@@ -113,20 +118,22 @@ export function createAdminBookAccount(){
   const identity:AdminBookIdentity=Object.freeze({epoch:initial})
   const trusted=async()=>await epoch(c)===initial&&await isAdmin(c)&&await epoch(c)===initial
   await initializeAdminBookSchema(c.env.DB,trusted)
-  const specs=privateContentRegistry(c.env.BOOK_PRIVATE_CONTENT_PROVIDERS,providers)
-  return {state:'context',destination:provider.protocol.origin,provider,identity,store:new AdminBookStore(c.env.DB,key),trusted,key,spec:specs?.find(s=>s.sourceId===id)} as const
+  const rawContent=c.env.BOOK_PRIVATE_CONTENT_PROVIDERS
+  const specs=privateContentRegistry(rawContent,providers),spec=specs?.find(s=>s.sourceId===id)
+  const parseState=spec?'available':rawContent?.trim()&&!specs?'invalid-config':'not-configured'
+  return {state:'context',destination:provider.protocol.origin,provider,identity,store:new AdminBookStore(c.env.DB,key),trusted,key,spec,parseState} as const
  }
  app.get('/:id/status',async c=>{
   const x=await context(c)
   if(x.state!=='context')return c.json(x)
-  return c.json({destination:x.destination,canParse:!!x.spec,...await x.store.status(x.identity,x.provider,now())})
+  return c.json({destination:x.destination,canParse:!!x.spec,parseState:x.parseState,...await x.store.status(x.identity,x.provider,now())})
  })
  app.get('/:id/login-page',async c=>{
   if(!navigation(c,true))return c.json({state:'rejected'},403)
   const x=await context(c)
   if(x.state!=='context')return cleanPage(c,'书源账号登录尚不可用','<p>请返回后台确认已审核配置与管理员账号。</p>')
   const status=await x.store.status(x.identity,x.provider,now())
-  if(!['ready','expired','invalid'].includes(status.state))return cleanPage(c,'书源账号登录尚不可用','<p>已有会话或操作正在进行，请返回后台核实状态。</p>')
+  if(!['ready','expired','invalid'].includes(status.state))return cleanPage(c,'书源账号登录尚不可用','<p>已有会话或操作正在进行。</p>'+accountNav(x.provider.sourceId))
   // Read only the bounded static login declaration. Any dynamic code,
   // unsupported controls, arbitrary labels and source defaults are ignored.
   // All actual input names and the action below remain server-owned.
@@ -165,8 +172,27 @@ export function createAdminBookAccount(){
  app.get('/:id/login-result',async c=>{
   if(!navigation(c))return c.json({state:'rejected'},403)
   const x=await context(c)
-  const status=x.state==='context'?await x.store.status(x.identity,x.provider,now()):{state:x.state}
-  return cleanPage(c,status.state==='verified'?'账号状态已验证':'未确认账号状态',status.state==='verified'?'<p>已验证普通账号状态，服务器只保留短期加密会话。可在后台执行已审核正常文字解析。请关闭本页，在后台检查或退出。</p>':'<p>未确认正常账号状态或管理员会话已失效，请关闭本页并查看后台状态。不会自动重试。</p>')
+  if(x.state!=='context')return cleanPage(c,'书源账号暂不可用','<p>请返回小说源设置检查功能开关、会话密钥及已审核登录配置。不会自动重试。</p>',false,403)
+  const status=await x.store.status(x.identity,x.provider,now())
+  if(!await x.trusted())return c.json({state:'rejected'},403)
+  const id=x.provider.sourceId
+  let title='书源账号状态',body=''
+  if(status.state==='verified'){
+   title='账号状态已验证'
+   const remaining=Math.max(0,Math.ceil(((status.expiresAt??now())-now())/60))
+   body='<p>已正常验证账号。本站只保留短期加密会话，约剩余 '+remaining+' 分钟；不代表源站持续授权。</p>'+
+    (x.spec?'<nav>'+accountLink(id,'/parse','继续认证书源阅读')+'</nav>':'<p>账号已验证，但本站尚无可用的已审核普通文字阅读配置；暂不可解析正文。不会执行原生源脚本。</p>')
+  }else if(status.state==='pending'){
+   body='<p>正在验证或等待状态确认。可以检查状态或在本站退出，不会自动重试。</p>'
+  }else{
+   body='<p>本站暂无有效账号会话。可使用审核后的正常登录协议重新登录。</p><nav>'+accountLink(id,'/login-page','登录书源账号')+'</nav>'
+  }
+  body+='<nav>'+accountLink(id,'/login-result','检查本站状态')
+  if(status.state==='verified'||status.state==='pending')body+=action(accountPath(id)+'/revoke','退出此书源（本站）',hidden('confirm','yes'))
+  body+='</nav><p>此操作只撤销本站书源会话，不保证源站远程注销。</p><p>可返回原来的后台标签页，普通公开阅读不受影响。</p>'
+  // Same-site top-level form needs a real Origin; this fixed result path
+  // contains neither credentials nor query parameters.
+  return cleanPage(c,title,body,true)
  })
  app.post('/:id/verify',async c=>{
   const x=await context(c)
@@ -178,21 +204,24 @@ export function createAdminBookAccount(){
   let verified=false
   try{verified=!!claimed.token&&await recheckPrivateBookAccount(x.provider.protocol,claimed.token,current)}catch{/* no private exception or log */}
   const finished=await x.store.finishCheck(x.identity,x.provider,claimed.attempt,verified&&await x.trusted(),now())
-  return c.json(finished?{destination:x.destination,canParse:!!x.spec,...await x.store.status(x.identity,x.provider,now())}:{state:'invalid',destination:x.destination},finished?200:409)
+  return c.json(finished?{destination:x.destination,canParse:!!x.spec,parseState:x.parseState,...await x.store.status(x.identity,x.provider,now())}:{state:'invalid',destination:x.destination},finished?200:409)
  })
  app.post('/:id/revoke',async c=>{
   const x=await context(c)
   if(x.state!=='context')return c.json(x,403)
-  if(!await json(c,[]))return c.json({state:'rejected'},400)
+  const pageForm=/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(c.req.header('Content-Type')||'')
+  if(pageForm){
+   if(!navigation(c,true)||(await form(c,['confirm']))?.get('confirm')!=='yes')return c.json({state:'rejected'},403)
+  }else if(!await json(c,[]))return c.json({state:'rejected'},400)
   if(!await x.store.revoke(x.identity,x.provider,now())||!await x.trusted())return c.json({state:'invalid'},409)
-  return c.json({state:'ready',destination:x.destination})
+  return pageForm?c.redirect(accountPath(x.provider.sourceId)+'/login-result',303):c.json({state:'ready',destination:x.destination})
  })
  app.get('/:id/parse',async c=>{
   if(!navigation(c,true))return c.json({state:'rejected'},403)
   const x=await context(c)
   if(x.state!=='context'||!x.spec||!await x.store.readGrant(x.identity,x.provider,now())||!await x.trusted())return cleanPage(c,'认证书源不可用','<p>请先在后台登录并审核正常文字解析配置。</p>',false,403)
   const options=(x.spec.search.options??[]).map((option,i)=>'<label>'+esc(option.label)+' <select name="o'+i+'">'+option.choices.map((entry,j)=>'<option value="'+j+'">'+esc(entry.label)+'</option>').join('')+'</select></label>').join('')
-  return cleanPage(c,'认证书源解析',action('/api/read/admin/account/'+x.provider.sourceId+'/read/search','搜索','<label>书名 <input name="query" type="text" required maxlength="100"></label>'+options),true)
+  return cleanPage(c,'认证书源阅读',accountNav(x.provider.sourceId)+action('/api/read/admin/account/'+x.provider.sourceId+'/read/search','搜索','<label>书名 <input name="query" type="text" required maxlength="100"></label>'+options),true)
  })
  app.post('/:id/read/:operation',async c=>{
   const reject=()=>c.json({state:'unavailable'},403)
@@ -249,9 +278,9 @@ export function createAdminBookAccount(){
   if((result.operation==='search'||result.operation==='toc')&&result.unavailable)body+='<p>有 '+result.unavailable+' 条不符合已审核普通文字条件，未开放阅读；不会读取外部网页或媒体。</p>'
   if((result.operation==='search'||result.operation==='toc')&&result.page!==undefined)body='<p>当前页码：'+result.page+'</p>'+body+(result.limited?'<p>已达本次审核分页上限，剩余内容尚未读取。</p>':'')
   if(!await current())return diagnose('authorization')
-  return cleanPage(c,esc(title),body+'<p><a href="/api/read/admin/account/'+id+'/parse">返回书源解析</a></p>',true)
+  return cleanPage(c,esc(title),accountNav(id,true)+body+accountNav(id,true),true)
  })
  // Do not use the outer logging handler for private-provider or vault errors.
- app.onError((_error,c)=>c.json({state:'unavailable'},503))
+ app.onError((_error,c)=>c.json({state:'unavailable',reason:'local-session'},503))
  return app
 }
