@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
-import { identity, mediaUrl, directMediaUrl, type Song } from './tracks'
+import { identity, mediaUrl, directMediaUrl, metingMediaUrl, type Song } from './tracks'
 import { readChapterPosition, saveAudiobookProgress } from './progress'
 import { isLxCatalogEntry, legacyDirectUrl, resolveLxCatalogEntry } from './lx/playback'
 import { loadLxSources,loadLxBundle } from './lx/client'
@@ -430,12 +430,12 @@ export async function fetchMetingPlaylist(cfg: SiteConfig): Promise<Song[]> {
     const publicUrl = (v: unknown) => typeof v === 'string' && v.startsWith('https://') ? mediaUrl(v) : ''
     for (const row of rows.slice(0, 200)) {
       if (!row || typeof row !== 'object' || Array.isArray(row)) continue
-      const audio = publicUrl(row.url)
-      if (!audio || (typeof location!=='undefined' && new URL(audio).origin===location.origin)) continue
+      const audio = metingMediaUrl(row.url)
+      if (!audio) continue
       const lyric = field(row.lrc, 16384)
       list.push({ name: field(row.title || row.name, 256) || '未知歌曲', artist: field(row.author || row.artist, 256) || '未知',
         url: audio, pic: publicUrl(row.pic || row.cover), lrc: lyric.startsWith('https://') ? publicUrl(lyric) : lyric.startsWith('[') ? lyric : '',
-        duration: knownDuration(row.duration ?? row.interval) || undefined, anonymousMedia:true })
+        duration: knownDuration(row.duration ?? row.interval) || undefined, anonymousMedia:true, metingMedia:true })
     }
     return list
   } catch { return [] } finally { clearTimeout(timer) }
@@ -489,6 +489,14 @@ export function markLrc(t: number) {
   }
 }
 
+function playbackDirectUrl(song:Song):string{
+  if(song.metingMedia)return metingMediaUrl(song.url)
+  if(song.anonymousMedia){
+    const url=legacyDirectUrl(song.url)
+    return url&&!(typeof location!=='undefined'&&new URL(url).origin===location.origin)?url:''
+  }
+  return directMediaUrl(song.url)
+}
 export function show(idx: number, autoplay: boolean, loadMedia = true) {
   const s = list.value[idx]
   if (!s) return
@@ -509,15 +517,14 @@ export function show(idx: number, autoplay: boolean, loadMedia = true) {
   lastSavedSecond = -1
   if (loadMedia) {
     if (audio.value) {
-      if(s.anonymousMedia){
-        const url=legacyDirectUrl(s.url)
-        if(!url||(typeof location!=='undefined'&&new URL(url).origin===location.origin)){
-          audio.value.pause();audio.value.removeAttribute('src');audio.value.load();errText.value='LX 音频需使用独立的公开 HTTPS 音频域名';return
-        }
-        audio.value.crossOrigin='anonymous'
-      }else audio.value.removeAttribute('crossorigin')
-      const url=directMediaUrl(s.url)
-      if(!url){audio.value.pause();audio.value.removeAttribute('src');audio.value.load();errText.value='音频直连地址无效';return}
+      const url = playbackDirectUrl(s)
+      if(!url){
+        audio.value.pause();audio.value.removeAttribute('src');audio.value.load()
+        errText.value=s.metingMedia?'Meting 音频地址不受支持或需要授权':s.anonymousMedia?'LX 音频需使用独立的公开 HTTPS 音频域名':'音频直连地址无效'
+        return
+      }
+      if(s.anonymousMedia||s.metingMedia)audio.value.crossOrigin='anonymous'
+      else audio.value.removeAttribute('crossorigin')
       loadedSong = s
       audio.value.src = url
       /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
@@ -539,6 +546,10 @@ export function onAudioError() {
   if (!list.value.length || !active.value || resolving.value || !audio.value.error) return
   if (current.value?.entries) {
     void resolveTrack(current.value, sourceIndex.value + 1, audio.value.currentTime)
+    return
+  }
+  if(current.value?.metingMedia){
+    errText.value='Meting 音频播放失败，请确认播放地址公开可用且允许浏览器访问'
     return
   }
   if (failCount < 2) {
@@ -833,7 +844,7 @@ export async function start() {
       // Only a selected, explicitly configured direct track with unknown duration
       // needs a metadata hint. Dynamic LX/Legado never resolve in the background.
       const song=list.value[initial]
-      if(song&&!song.entries&&!dur.value){const url=directMediaUrl(song.url);if(url){audio.value.preload='metadata';if(song.anonymousMedia)audio.value.crossOrigin='anonymous';else audio.value.removeAttribute('crossorigin');loadedSong=song;audio.value.src=url;audio.value.load()}}
+      if(song&&!song.entries&&!dur.value){const url=playbackDirectUrl(song);if(url){audio.value.preload='metadata';if(song.anonymousMedia||song.metingMedia)audio.value.crossOrigin='anonymous';else audio.value.removeAttribute('crossorigin');loadedSong=song;audio.value.src=url;audio.value.load()}}
     }
   } catch {
     if (!active.value) errText.value = '音乐加载失败'
