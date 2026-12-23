@@ -147,9 +147,9 @@ test('real Chrome private reader clean host-only UI: actual login and search/det
   const click=async sel=>call('/element/'+await el(sel)+'/click',{})
   const fill=async(sel,text)=>call('/element/'+await el(sel)+'/value',{text})
   const wait=async text=>{for(let i=0;i<100;i++){if(await js('return document.body?.textContent.includes('+JSON.stringify(text)+')'))return;await pause(100)}throw Error('missing private UI '+text)}
-  await call('/url',{url:f.root+'/'});await fill('input[name=password]',adminPassword);await click('form button');for(let i=0;i<100;i++){if(await js('return !!document.querySelector("form[action$=/enable],form[action$=/open]")'))break;await pause(100)}
-  if(await js('return !!document.querySelector("form[action$=/enable]")')){await click('form[action$=/enable] button');await wait('开启独立个人会话')}
-  await click('form[action$=/open] button');await wait('本人私有阅读')
+  await call('/url',{url:f.root+'/'});await fill('input[name=password]',adminPassword);await click('form button');for(let i=0;i<100;i++){if(await js("return !!document.querySelector('form[action$=\"/enable\"],form[action$=\"/open\"]')"))break;await pause(100)}
+  if(await js("return !!document.querySelector('form[action$=\"/enable\"]')")){await click('form[action$="/enable"] button');await wait('开启独立个人会话')}
+  await click('form[action$="/open"] button');await wait('本人私有阅读')
   return {call,js,click,fill,wait,version:s.capabilities.browserVersion}
  }
  const a=await browser(),b=await browser()
