@@ -12,6 +12,13 @@ export const SITE_DEFAULTS = {
   maintenance_message: '站点正在维护升级，请稍后再来。',
 } as const
 
+/** Historical MusicFree/Meting values remain in D1 but are no longer used or exposed. */
+export const RETIRED_MUSIC_CONFIG_KEYS = [
+  'music_server', 'music_type', 'music_id', 'music_api', 'music_sources', 'music_fixed',
+  'music_order', 'music_kinds', 'music_plugins', 'music_default',
+] as const
+const RETIRED_MUSIC_CONFIG = new Set<string>(RETIRED_MUSIC_CONFIG_KEYS)
+
 export const PUBLIC_SITE_CONFIG_KEYS = [
   'site_name','site_slogan','site_description','site_keywords','site_url','site_logo_url','site_favicon_url',
   'profile_name','profile_bio','profile_url','avatar_url',
@@ -19,8 +26,8 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'status_enable','status_current','status_text_online','status_text_energetic','status_text_emo',
   'status_text_study','status_text_busy','status_text_dnd','status_text_sleep','status_text_away',
   'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
-  'music_server','music_type','music_id','music_fixed','music_autoplay','music_play_mode',
-  'music_volume','music_api','music_tracks','music_sources','music_order','music_kinds','music_plugins','book_default','comic_default','music_default','video_default',
+  'music_autoplay','music_play_mode','music_volume','music_tracks',
+  'book_default','comic_default','video_default',
   'live2d_enabled','live2d_model',
   'ad_filter_code',
   'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls','image_variants',
@@ -179,7 +186,7 @@ function compactCoverUrls(raw: string): string {
 export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(cfg ?? {})) {
-    if (k === 'live2d_base') continue
+    if (k === 'live2d_base' || RETIRED_MUSIC_CONFIG.has(k)) continue
     out[k] =
       k === 'live2d_model'
         ? sanitizeLive2dModelValue(v)
@@ -196,7 +203,7 @@ export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, 
 export async function getPublicSiteConfig(env: Bindings): Promise<Record<string, string>> {
   const keys = [...PUBLIC_SITE_CONFIG_KEYS, 'live2d_base']
   const keysSql = keys.map((k) => `'${k}'`).join(',')
-  return cached<Record<string, string>>(env, 'site-config', 600, async () => {
+  const config = await cached<Record<string, string>>(env, 'site-config', 600, async () => {
     const { results } = await env.DB.prepare(
       `SELECT key, value FROM site_config WHERE key IN (${keysSql})`,
     ).all<{ key: string; value: string }>()
@@ -224,4 +231,12 @@ export async function getPublicSiteConfig(env: Bindings): Promise<Record<string,
     }
     return clean
   })
+  // A previous deployment's cached config may still contain retired values.
+  // Filter at read time rather than mutating historical D1/KV rows.
+  if (RETIRED_MUSIC_CONFIG_KEYS.some(key => Object.hasOwn(config, key))) {
+    const visible = { ...config }
+    for (const key of RETIRED_MUSIC_CONFIG_KEYS) delete visible[key]
+    return visible
+  }
+  return config
 }

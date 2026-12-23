@@ -5,7 +5,7 @@ import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, segment, shapeP
 import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
 import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
-import { PUBLIC_SITE_CONFIG_KEYS, sanitizeLive2dModelValue } from '../../lib/site'
+import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_MUSIC_CONFIG_KEYS, sanitizeLive2dModelValue } from '../../lib/site'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
 
@@ -24,7 +24,7 @@ const REDACTED_CONFIG_KEYS = new Set([
 ])
 
 const BLOCKED_CONFIG_KEYS = new Set(
-  [...REDACTED_CONFIG_KEYS].filter((key) => key !== 'gemini_key'),
+  [...REDACTED_CONFIG_KEYS].filter((key) => key !== 'gemini_key').concat(RETIRED_MUSIC_CONFIG_KEYS),
 )
 
 const PUBLIC_CONFIG_KEYS = new Set<string>(PUBLIC_SITE_CONFIG_KEYS as readonly string[])
@@ -285,8 +285,9 @@ export function adminRoutes() {
   /** 站点配置读写：音乐、看板娘、随机图源、AI 上限都走这里 */
   admin.get('/config', async (c) => {
     const { results } = await c.env.DB.prepare(
-      "SELECT key, value FROM site_config WHERE key <> 'live2d_base' ORDER BY key",
-    ).all<{ key: string; value: string }>()
+      `SELECT key, value FROM site_config WHERE key <> 'live2d_base'
+       AND key NOT IN (${RETIRED_MUSIC_CONFIG_KEYS.map(() => '?').join(',')}) ORDER BY key`,
+    ).bind(...RETIRED_MUSIC_CONFIG_KEYS).all<{ key: string; value: string }>()
     const config = (results ?? []).map((row) =>
       REDACTED_CONFIG_KEYS.has(row.key)
         ? { ...row, value: row.value ? '********' : '' }

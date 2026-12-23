@@ -100,7 +100,7 @@ onBeforeUnmount(() => {
 
     <div v-if="!configured" class="px-2.5">
       <p class="px-3 text-[13px] leading-relaxed text-faint">
-        还没有配置歌单。在后台「音乐」里填歌单 ID，播放器就会出现在这里。
+        还没有音乐。在后台「音乐源」启用授权 LX 音源，或配置自己的直连歌单。
       </p>
     </div>
 

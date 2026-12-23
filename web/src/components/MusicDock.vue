@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import { ChevronDown, Music, Play, Pause, SkipBack, SkipForward, X, Loader2, Timer } from 'lucide-vue-next'
 import {
   active,
@@ -33,10 +33,6 @@ import {
   setTimer,
   sleepMinutes,
 } from '@/music/player'
-import { musicCatalog } from '../../../src/modules/musicCatalog'
-import { useSiteConfig } from '@/lib/siteConfig'
-const site=useSiteConfig()
-const catalog=computed(()=>musicCatalog(site.value.music_plugins))
 
 const dialog = ref<HTMLDialogElement>()
 const tab = ref('歌词')
@@ -141,7 +137,7 @@ watch(active, (on) => {
               </option>
             </select></label
           >
-          <template v-if="current.entries && !current.entries[0]?.source.startsWith('legado-book:')">
+          <template v-if="current.entries?.[0]?.source.startsWith('lx-catalog/') && current.entries[0]?.item.media?.kind==='lx'">
             <label
               >优先音质
               <select class="inp" v-model="quality" @change="switchSource(sourceIndex)">
@@ -151,14 +147,7 @@ watch(active, (on) => {
                 <option value="super">超高品质</option>
               </select></label
             >
-            <button
-              v-for="(e, i) in current.entries"
-              :key="i"
-              :class="i === sourceIndex && 'text-primary'"
-              @click="switchSource(i)"
-            >
-              {{ catalog.find((p) => p.id === e.source)?.name || e.source }}
-            </button>
+
           </template>
         </div>
         <div class="flex items-center gap-3 text-sm text-dim">

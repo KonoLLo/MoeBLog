@@ -16,7 +16,6 @@ import blog from './modules/blog'
 import rss from './modules/blog/rss'
 import seo from './modules/blog/seo'
 import meta from './modules/meta'
-import music from './modules/music'
 import lxSources from './modules/lxSources'
 import video from './modules/video'
 import drive from './modules/drive'
@@ -236,7 +235,6 @@ app.route('/', rss)
 app.route('/', seo)
 app.route('/api', meta)
 app.route('/api/music/lx', lxSources)
-app.route('/api/music', music)
 app.route('/api/video', video)
 app.route('/api/drive', drive)
 app.route('/api/ai', ai)

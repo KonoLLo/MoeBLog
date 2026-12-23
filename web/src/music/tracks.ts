@@ -34,40 +34,10 @@ export function mediaUrl(value: unknown) {
   }
 }
 
-export function songs(source: string, rows: any[]): Song[] {
-  return rows
-    .filter((t) => t?.id != null && t.title)
-    .map((item) => ({
-      name: String(item.title),
-      artist: String(item.artist || '未知歌手'),
-      url: '',
-      pic: mediaUrl(item.artwork),
-      lrc: '',
-      duration: Number(item.duration) || 0,
-      entries: [{ source, item }],
-    }))
-}
-
-export function mergeTracks(rows: Song[]) {
-  const result: Song[] = []
-  const norm = (v: string) => v.normalize('NFKC').toLowerCase().replace(/\s+/g, '')
-  for (const row of rows) {
-    const other = result.find(
-      (x) =>
-        x.duration &&
-        row.duration &&
-        Math.abs(x.duration - row.duration) <= 3 &&
-        row.artist !== '未知歌手' &&
-        norm(x.artist) === norm(row.artist) &&
-        norm(x.name) === norm(row.name) &&
-        !x.entries?.some((e) => e.source === row.entries?.[0].source),
-    )
-    if (other) {
-      other.entries?.push(...(row.entries || []))
-      other.pic ||= row.pic
-    } else result.push({ ...row, entries: row.entries?.slice() })
-  }
-  return result
+/** Existing site-relative media or a validated public direct URL. No arbitrary scheme. */
+export function directMediaUrl(value:unknown):string{
+  if(typeof value==='string'&&value.startsWith('/')&&!value.startsWith('//')&&!/[\\\s\x00-\x1f\x7f]/.test(value))return value
+  return mediaUrl(value)
 }
 
 export function identity(song: Song) {

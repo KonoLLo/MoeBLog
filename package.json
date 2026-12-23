@@ -17,7 +17,6 @@
     "@fontsource/zcool-kuaile": "^5.3.1",
     "@jitl/quickjs-wasmfile-release-sync": "0.31.0",
     "artplayer": "^5.4.0",
-    "big-integer": "1.6.52",
     "crypto-js": "4.2.0",
     "hls.js": "^1.7.5",
     "hono": "^4.0.0",

@@ -1,18 +1,17 @@
 import { computed, ref, watch } from 'vue'
 import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
-import { identity, mediaUrl, type Song } from './tracks'
+import { identity, mediaUrl, directMediaUrl, type Song } from './tracks'
 import { readChapterPosition, saveAudiobookProgress } from './progress'
-import { callWithSignal } from './client'
 import { isLxCatalogEntry, legacyDirectUrl, resolveLxCatalogEntry } from './lx/playback'
-import { isRateLimitedError, UPSTREAM_LIMIT_MESSAGE } from './errors'
+import { loadLxSources,loadLxBundle } from './lx/client'
+import { lxTrackToSong } from '../../../src/modules/lxCatalog'
 import { clearLegadoAudioQueue, isLegadoAudioEntry, isLegadoAudioSong, resolveLegadoAudioEntry } from './legadoAudioQueue'
 interface LrcLine {
   time: number
   text: string
 }
 
-export const DEFAULT_API = 'https://api.i-meto.com/meting/api?server=:server&type=:type&id=:id&r=:r'
 /** 自定义音源每行一首：歌名|歌手|音频地址|封面（可选）|歌词地址或正文（可选） */
 export const TRACK_SEP = /[|｜]/
 export const MODES = ['list', 'one', 'random'] as const
@@ -201,36 +200,28 @@ async function resolveTrack(song: Song, from: number, position?: number) {
   lrc.value = []
   lrcIdx.value = -1
   const reasons: string[] = []
-  let limited = false
   for (let i = from; i < (song.entries?.length || 0); i++) {
     const entry = song.entries![i]
-    const { source, item } = entry
     const legado = isLegadoAudioEntry(entry)
     const lxCatalog = isLxCatalogEntry(entry)
     let savedDirect = false
     sourceIndex.value = i
     try {
-      let result
-      try {
-        if (legado) result = await resolveLegadoAudioEntry(entry, request.signal)
-        else if (lxCatalog) result = await resolveLxCatalogEntry(entry,quality.value,request.signal)
-        else result = await callWithSignal(request.signal,source,'getMediaSource',item,quality.value)
-      } catch (e) {
-        if(request.signal.aborted||seq!==sequence)return
-        const message = e instanceof Error ? e.message : ''
-        if (!legado && !lxCatalog && /音频档|音质|quality|不支持.*档/i.test(message))
-          result = await callWithSignal(request.signal,source,'getMediaSource',item)
-        else if(!legado&&!lxCatalog&&song.entries?.length===1&&(e as {code?:string}|null)?.code==='disabled'){
-          const url=legacyDirectUrl(song.url)
-          if(!url)throw e
-          savedDirect=true
-          const inline=typeof song.lrc==='string'&&song.lrc.length<=16000&&/^\s*\[(?:\d{1,3}:\d{2}|[a-z]{1,8}:)/i.test(song.lrc)?song.lrc:undefined
-          result={url,...(inline?{rawLrc:inline}:{})}
-        }else throw e
+      let result:{url:string;rawLrc?:string}
+      if(legado)result=await resolveLegadoAudioEntry(entry,request.signal)
+      else if(lxCatalog)result=await resolveLxCatalogEntry(entry,quality.value,request.signal)
+      else{
+        // Retired entries keep their original identity. Only an explicitly
+        // saved, valid direct URL can still play; never resolve or guess one.
+        const url=legacyDirectUrl(song.url)
+        if(i!==0||from!==0||song.entries?.some(e=>isLegadoAudioEntry(e)||isLxCatalogEntry(e))||!url)throw Error('旧音源已停用，收藏记录已保留')
+        savedDirect=true
+        const inline=typeof song.lrc==='string'&&song.lrc.length<=16000&&/^\s*\[(?:\d{1,3}:\d{2}|[a-z]{1,8}:)/i.test(song.lrc)?song.lrc:undefined
+        result={url,...(inline?{rawLrc:inline}:{})}
       }
       if (request.signal.aborted||seq !== sequence) return
       const rawUrl = typeof result?.url === 'string' ? result.url : ''
-      if (result?.cek || result?.kid || /\/drm\/|\.m4s(\?|$)/i.test(rawUrl)) {
+      if (/\/drm\/|\.m4s(\?|$)/i.test(rawUrl)) {
         reasons.push('该音频受 DRM 保护，浏览器无法直接播放')
         continue
       }
@@ -242,9 +233,9 @@ async function resolveTrack(song: Song, from: number, position?: number) {
       if(lxCatalog&&typeof location!=='undefined'&&new URL(url).origin===location.origin)throw Error('LX 音频需使用独立的公开 HTTPS 音频域名')
       resolving.value = false
       if(lxCatalog)a.crossOrigin='anonymous';else a.removeAttribute('crossorigin')
+      loadedSong = song
       a.src = url
       a.load()
-      loadedSong = song
       let start = typeof position === 'number' && Number.isFinite(position) ? Math.max(0, position) : 0
       if (!start && (!legado || position === undefined)) start = readChapterPosition(song)
       lastKnownPosition = start
@@ -271,18 +262,9 @@ async function resolveTrack(song: Song, from: number, position?: number) {
         lrc.value = parseLrc(result.rawLrc)
         markLrc(a.currentTime)
       }
-      if (!legado&&!lxCatalog&&!savedDirect) void callWithSignal(request.signal,source, 'getLyric', item)
-        .then((r) => {
-          if (request.signal.aborted||seq !== sequence || typeof r?.rawLrc !== 'string') return
-          lrcLoadedIdx = cur.value
-          lrc.value = parseLrc(r.rawLrc)
-          markLrc(a.currentTime)
-        })
-        .catch(() => {})
       return
     } catch (e) {
       if (request.signal.aborted||seq !== sequence) return
-      if (isRateLimitedError(e)) limited = true
       const message = e instanceof Error && e.message ? e.message : '暂时无法播放'
       reasons.push(message)
     }
@@ -291,7 +273,7 @@ async function resolveTrack(song: Song, from: number, position?: number) {
   loadedSong = undefined
   resolving.value = false
   const unique = [...new Set(reasons.filter(Boolean))]
-  errText.value = limited ? UPSTREAM_LIMIT_MESSAGE : unique[0] || '暂时没有可用的播放地址，请尝试其他音源'
+  errText.value = unique[0] || '暂时没有可用的播放地址'
   toast(errText.value, 'err')
 }
 export function switchSource(i: number) {
@@ -306,7 +288,7 @@ export const elapsed = ref(0)
 export const progress = computed(() => (dur.value > 0 ? elapsed.value / dur.value : 0))
 export const volPct = computed(() => (muted.value ? 0 : vol.value * 100))
 export const curText = computed(() => fmt(elapsed.value))
-export const durText = computed(() => fmt(dur.value))
+export const durText = computed(() => dur.value>0?fmt(dur.value):'--:--')
 /** 进度条滑块只在 hover 时弹出，位置跟着进度走 */
 export const thumbStyle = computed(() => ({
   /**
@@ -348,12 +330,15 @@ export function parseLrc(raw: string): LrcLine[] {
   return out.sort((a, b) => a.time - b.time)
 }
 
+function knownDuration(value:unknown):number{
+  if(typeof value==='string'){const m=value.match(/^(\d{1,3}):(\d{2})$/);if(m&&Number(m[2])<60)value=Number(m[1])*60+Number(m[2]);else if(/^\d+(?:\.\d+)?$/.test(value))value=Number(value)}
+  return typeof value==='number'&&Number.isFinite(value)&&value>0&&value<=86400?value:0
+}
+
 export const ok = (u: unknown) => typeof u === 'string' && u.length > 0
 
 /**
- * 后台填的固定音源。支持两种写法：JSON 数组（和 Meting 返回同构），
- * 或每行 `歌名|歌手|音频地址|封面|歌词`。固定音源不经过第三方接口，
- * 音频直连地址稳定时优先用它，Meting 只作为兜底。
+ * 保留管理员已有的合法直连列表：JSON 数组或每行歌名|歌手|地址|封面|歌词。
  */
 export function parseTracks(raw?: string): Song[] {
   const text = String(raw || '').trim()
@@ -370,8 +355,9 @@ export function parseTracks(raw?: string): Song[] {
           url: String(x?.url || ''),
           pic: String(x?.pic || x?.cover || ''),
           lrc: String(x?.lrc || ''),
+          ...(knownDuration(x?.duration??x?.interval)?{duration:knownDuration(x?.duration??x?.interval)}:{}),
         }))
-        .filter((x) => ok(x.url))
+        .filter((x) => !!directMediaUrl(x.url))
     } catch {
       return []
     }
@@ -391,29 +377,7 @@ export function parseTracks(raw?: string): Song[] {
         lrc: lrc || '',
       }
     })
-    .filter((x) => ok(x.url))
-}
-
-export async function fetchPlaylist(cfg: SiteConfig) {
-  const tpl = cfg.music_api || DEFAULT_API
-  const url = tpl
-    .replace(':server', encodeURIComponent(cfg.music_server || 'netease'))
-    .replace(':type', encodeURIComponent(cfg.music_type || 'playlist'))
-    .replace(':id', encodeURIComponent(cfg.music_id || ''))
-    .replace(':r', String(Math.random()))
-  const res = await fetch(url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now())
-  if (!res.ok) throw new Error('HTTP ' + res.status)
-  const data = await res.json()
-  if (!Array.isArray(data)) return []
-  return data
-    .map((x: any) => ({
-      name: x.title || x.name || 'Unknown',
-      artist: x.author || x.artist || 'Unknown',
-      url: x.url,
-      pic: x.pic || x.cover || '',
-      lrc: x.lrc || '',
-    }))
-    .filter((x: Song) => ok(x.url))
+    .filter((x) => !!directMediaUrl(x.url))
 }
 
 export async function loadLrc(s: Song, index: number) {
@@ -428,7 +392,9 @@ export async function loadLrc(s: Song, index: number) {
     return
   }
   try {
-    const res = await fetch(s.lrc)
+    const url=directMediaUrl(s.lrc)
+    if(!url)return
+    const res = await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'})
     const text = await res.text()
     if (current.value === s) lrc.value = parseLrc(text)
   } catch {
@@ -465,16 +431,19 @@ export function markLrc(t: number) {
 export function show(idx: number, autoplay: boolean, loadMedia = true) {
   const s = list.value[idx]
   if (!s) return
+  const prior= current.value
+  const priorDuration=prior&&identity(prior)===identity(s)?dur.value:0
   flushMusicProgress()
   loadedSong = undefined
   cur.value = idx
   elapsed.value = 0
   songName.value = s.name
   songArtist.value = s.artist
-  cover.value = ok(s.pic) ? s.pic : ''
-  coverShown.value = false
+  const nextCover=directMediaUrl(s.pic)
+  if(nextCover!==cover.value){cover.value=nextCover;coverShown.value=false}
+  else if(!nextCover)coverShown.value=false
   errText.value = ''
-  dur.value = 0
+  dur.value = knownDuration(s.duration)||priorDuration
   lastKnownPosition = 0
   lastSavedSecond = -1
   if (loadMedia) {
@@ -486,8 +455,10 @@ export function show(idx: number, autoplay: boolean, loadMedia = true) {
         }
         audio.value.crossOrigin='anonymous'
       }else audio.value.removeAttribute('crossorigin')
+      const url=directMediaUrl(s.url)
+      if(!url){audio.value.pause();audio.value.removeAttribute('src');audio.value.load();errText.value='音频直连地址无效';return}
       loadedSong = s
-      audio.value.src = s.url
+      audio.value.src = url
       /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
       audio.value.load()
       if (autoplay) audio.value.play().catch(() => (playing.value = false))
@@ -521,7 +492,7 @@ export function onAudioError() {
 
 export function syncDuration() {
   const a = audio.value
-  if (!a || !Number.isFinite(a.duration)) return
+  if (!a||!loadedSong||loadedSong!==current.value||!Number.isFinite(a.duration)||a.duration<=0) return
   dur.value = a.duration
 }
 
@@ -538,7 +509,7 @@ export function onPlaying() {
 }
 
 /** 有些条目地址是空的，往后顺延最多 5 个 */
-export function play(idx: number, autoplay = true, tries = 0, position?: number) {
+export function play(idx: number, autoplay = true, _tries = 0, position?: number) {
   if (idx < 0 || idx >= list.value.length) return
   abortEntryRequest()
   active.value = true
@@ -547,10 +518,6 @@ export function play(idx: number, autoplay = true, tries = 0, position?: number)
   if (list.value[idx].entries) {
     show(idx, false, false)
     void resolveTrack(list.value[idx], 0, position)
-    return
-  }
-  if (!ok(list.value[idx].url) && tries < 5) {
-    play((idx + 1) % list.value.length, autoplay, tries + 1)
     return
   }
   show(idx, autoplay)
@@ -594,6 +561,8 @@ export function toggle() {
     return
   }
   if (a.paused) {
+    active.value=true
+    if(current.value&&!current.value.entries&&lrcLoadedIdx!==cur.value)void loadLrc(current.value,cur.value)
     a.play()
       .then(() => (playing.value = true))
       .catch(() => (playing.value = false))
@@ -674,11 +643,10 @@ export function holdScroll() {
 
 export function onTimeUpdate() {
   const a = audio.value
-  if (!a || Number.isNaN(a.duration)) return
+  if (!a||!loadedSong||loadedSong!==current.value||!Number.isFinite(a.currentTime)) return
   elapsed.value = a.currentTime
-  dur.value = a.duration
+  if(Number.isFinite(a.duration)&&a.duration>0)dur.value=a.duration
   if (lrc.value.length) markLrc(a.currentTime)
-  if (!loadedSong || loadedSong !== current.value) return
   if (a.ended) {
     if (lastSavedSecond !== 0) {
       lastSavedSecond = 0
@@ -770,17 +738,13 @@ export async function start() {
   applyMusicSettings(cfg)
   started = true
   const tracks = parseTracks(cfg.music_tracks)
-  if (!cfg.music_id && !tracks.length) {
-    if (active.value) return
-    configured.value = false
-    return
-  }
 
   autoplay.value = cfg.music_autoplay === 'true'
   loading.value = true
   try {
-    /** 后台配了固定音源就直接用，不再依赖第三方歌单接口 */
-    station.value = tracks.length ? tracks : await fetchPlaylist(cfg)
+    if(tracks.length)station.value=tracks
+    else{const source=(await loadLxSources()).find(row=>row.enabled);if(active.value)return;if(!source){configured.value=false;return}
+      const bundle=await loadLxBundle(source);station.value=bundle.catalog.tracks.map(t=>lxTrackToSong(source.id,t))}
     if (active.value) return
     list.value = station.value.slice()
     if (!list.value.length) {
@@ -797,6 +761,10 @@ export async function start() {
       play(initial, true)
     } else {
       show(initial, false, false)
+      // Only a selected, explicitly configured direct track with unknown duration
+      // needs a metadata hint. Dynamic LX/Legado never resolve in the background.
+      const song=list.value[initial]
+      if(song&&!song.entries&&!dur.value){const url=directMediaUrl(song.url);if(url){audio.value.preload='metadata';audio.value.removeAttribute('crossorigin');loadedSong=song;audio.value.src=url;audio.value.load()}}
     }
   } catch {
     if (!active.value) errText.value = '音乐加载失败'
