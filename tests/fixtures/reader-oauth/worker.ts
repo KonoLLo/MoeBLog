@@ -6,7 +6,7 @@ import {READER_PRIVATE_COOKIE} from '../../../src/lib/readerSessions'
 import {createReaderPrivate} from '../../../src/modules/reader-private/index'
 import {createReaderOAuthRoutes} from '../../../src/modules/reader-oauth/index'
 import {reviewedReaderRegistry} from '../../../src/lib/readerOAuth'
-type Env=Bindings&{FIXTURE_CLOCK:Fetcher;FIXTURE_PROVIDER_BROWSER:string;FIXTURE_OAUTH_KEY:string;FIXTURE_SECURE:boolean;FIXTURE_UI:Fetcher}
+type Env=Bindings&{FIXTURE_CLOCK:Fetcher;FIXTURE_PROVIDER_BROWSER:string;FIXTURE_OAUTH_KEY:string;FIXTURE_SECURE:boolean;FIXTURE_UI:Fetcher;FIXTURE_TRACE:Fetcher}
 const origin='https://reader.example.org',prefix='/api/reader-private/oauth'
 const registry=reviewedReaderRegistry([{id:'authorized-reader',sourceId:73,clientId:'registered-client',issuer:'https://provider.example.org/',
   authorizeEndpoint:'https://provider.example.org/authorize',tokenEndpoint:'https://provider.example.org/token',
@@ -50,6 +50,7 @@ app.all(prefix+'/*',async c=>{
     if(local.protocol!=='http:'||local.hostname!=='localhost'||!local.port)throw Error('fixture provider invalid')
     out.set('Location',local.origin+target.pathname+target.search)
   }
+  await c.env.FIXTURE_TRACE.fetch('https://fixture-trace.invalid/route',{method:'POST',body:JSON.stringify({path:url.pathname,method:c.req.method,status:response.status,originMatched:c.req.header('Origin')===url.origin,locationOrigin:location?new URL(location,origin).origin:null,locationPath:location?new URL(location,origin).pathname:null})})
   return new Response(response.body,{status:response.status,headers:out})
 })
 app.get('/__fixture/oauth',c=>c.html('<!doctype html><html><meta charset="utf-8"><title>独立 OAuth 授权验收</title><form id="admin"><input id="password" type="password"><button id="login">本站管理员登录</button></form><button id="reader-open">开启私人阅读</button><p id="reader-status"></p><form method="post" action="/api/reader-private/oauth/authorized-reader/start"><button id="oauth-start">前往独立提供方授权</button></form><button id="oauth-status">查看状态</button><button id="oauth-confirm">确认本站授权</button><button id="oauth-read">读取授权章节</button><button id="oauth-exit">退出提供方授权</button><p id="oauth-output"></p><pre id="chapter"></pre><script src="/__fixture/oauth.js"></script></html>'))

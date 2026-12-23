@@ -16,12 +16,12 @@ const ui=await readFile(new URL('./client.js',import.meta.url),'utf8')
 const password='synthetic-oauth-admin-only',prefix='/api/reader-private/oauth/authorized-reader'
 const cookie=r=>r.headers.get('Set-Cookie')?.split(';')[0]
 async function fixture(t,secure=true){
-  let now=30000,unexpected=0;const outbound=[]
+  let now=30000,unexpected=0;const outbound=[],trace=[]
   const provider=await providerFixture()
   const mf=new Miniflare({...convertV4MiniflareOptions({host:'127.0.0.1',port:0,modules:true,script:bundle.outputFiles[0].text,
     compatibilityDate:'2026-12-01',d1Databases:{DB:'isolated-oauth-db'},kvNamespaces:{CACHE:'isolated-oauth-cache'},
     bindings:{ADMIN_PASSWORD:password,SESSION_SECRET:'synthetic-oauth-admin-secret',STREAM_SECRET:'synthetic-oauth-stream-secret',FIXTURE_OAUTH_KEY:randomBytes(32).toString('base64url'),FIXTURE_PROVIDER_BROWSER:provider.origin,FIXTURE_SECURE:secure},
-    serviceBindings:{ASSETS:async()=>new Response('',{status:404}),FIXTURE_CLOCK:async()=>new Response(String(now)),FIXTURE_UI:async()=>new Response(ui,{headers:{'Content-Type':'text/javascript;charset=utf-8'}})},
+    serviceBindings:{ASSETS:async()=>new Response('',{status:404}),FIXTURE_CLOCK:async()=>new Response(String(now)),FIXTURE_UI:async()=>new Response(ui,{headers:{'Content-Type':'text/javascript;charset=utf-8'}}),FIXTURE_TRACE:async r=>{trace.push(await r.json());return new Response('ok')}},
     outboundService:async r=>{
       const u=new URL(r.url)
       outbound.push({path:u.pathname,cookie:!!r.headers.get('Cookie'),referer:!!r.headers.get('Referer'),cacheNoStore:r.headers.get('Cache-Control')==='no-store'})
@@ -49,7 +49,7 @@ async function fixture(t,secure=true){
     return admin+'; '+cookie(response)
   }
   const authorize=async reader=>{
-    const response=await req(prefix+'/start',{},reader)
+    const response=await mf.dispatchFetch(root+prefix+'/start',{method:'POST',headers:{Origin:root,'Content-Type':'application/x-www-form-urlencoded',Cookie:reader},body:'',redirect:'manual'})
     assert.equal(response.status,303)
     const association=cookie(response)
     assert.match(response.headers.get('Set-Cookie'),/HttpOnly/)
@@ -64,7 +64,7 @@ async function fixture(t,secure=true){
     const callback=new URL(result.headers.get('Location'));assert.equal(callback.origin,root)
     return {association,callback:callback.pathname+callback.search,state:callback.searchParams.get('state')}
   }
-  return {mf,root,db,req,open,authorize,provider,outbound,advance:s=>{now+=s}}
+  return {mf,root,db,req,open,authorize,provider,outbound,trace,advance:s=>{now+=s}}
 }
 
 test('真实 Workerd OAuth候选：D1一次性state与浏览器/session绑定，回站激活、私有章、加密token、撤销/过期/epoch',async t=>{
@@ -133,12 +133,12 @@ test('真实双Chrome：跨独立provider consent/redirect、回调验证、原 
   t.after(async()=>{for(const session of sessions)await wd('/session/'+session,undefined,'DELETE').catch(()=>{})})
   let ready=false;for(let i=0;i<60;i++){try{if((await wd('/status')).ready){ready=true;break}}catch{}await pause(100)}assert.ok(ready)
   async function browser(){
-    const s=await wd('/session',{capabilities:{alwaysMatch:{browserName:'chrome',pageLoadStrategy:'eager',timeouts:{pageLoad:20000,script:10000,implicit:0},'goog:chromeOptions':{args:['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-component-update','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1;localhost','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost']}}}})
+    const s=await wd('/session',{capabilities:{alwaysMatch:{browserName:'chrome',pageLoadStrategy:'eager',timeouts:{pageLoad:20000,script:10000,implicit:0},'goog:chromeOptions':{args:['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-component-update','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1;localhost','--host-resolver-rules=MAP localhost 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']}}}})
     const session=s.sessionId;sessions.push(session)
     const call=(p,body)=>wd('/session/'+session+p,body),js=script=>call('/execute/sync',{script,args:[]})
     const elem=async selector=>(await call('/element',{using:'css selector',value:selector}))['element-6066-11e4-a52e-4f735466cecf']
     const click=async selector=>call('/element/'+await elem(selector)+'/click',{})
-    const wait=async(script,label)=>{for(let i=0;i<100;i++){if(await js(script))return;await pause(100)}throw Error('missing OAuth browser state '+label)}
+    const wait=async(script,label)=>{for(let i=0;i<100;i++){if(await js(script))return;await pause(100)}throw Error('missing OAuth browser state '+label+' '+JSON.stringify({page:await js('return {origin:location.origin,path:location.pathname,consent:!!document.querySelector("#approve"),unavailable:document.body?.textContent?.includes("private OAuth unavailable"),errorPage:!!document.querySelector("#main-frame-error")}'),calls:f.provider.calls,routeTrace:f.trace}))}
     const text=(sel,value)=>wait('return document.querySelector('+JSON.stringify(sel)+')?.textContent.includes('+JSON.stringify(value)+')',value)
     await call('/url',{url:f.root+'/__fixture/oauth'});await call('/element/'+await elem('#password')+'/value',{text:password});await click('#login');await text('#reader-status','管理员已登录')
     await click('#reader-open');await text('#reader-status','私人会话已开启')
