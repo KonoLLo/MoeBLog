@@ -786,3 +786,37 @@ test('ordinary static neutral search metadata: complete allowed groups, no gette
   }
   assert.equal((await load("class Demo extends ComicSource {get search(){throw Error('unread')}}")).publicSearchOptions,undefined)
 })
+
+test('actual v1.6.3 HTML alias spellings and empty sibling boundaries preserve old selectors; fetch statusText remains empty',async()=>{
+  const { DOMParser }=await import('../public/vendor/linkedom-worker.js')
+  const requests=[]
+  const rt=runtime(async (url,init)=>{
+    if(url==='/api/comic/sign')return new Response(JSON.stringify({key:'local'}))
+    const target=new URL(url,'https://local.example').searchParams.get('u')
+    requests.push([target,init.method])
+    return new Response('{"id":"abi"}',{status:200,statusText:'Synthetic status',headers:{'Content-Type':'application/json'}})
+  },{DOMParser})
+  const script=`class Demo extends ComicSource {
+    comic={loadInfo:async id=>{
+      const d=new HtmlDocument('<section><p id="a">A<span>nested</span></p> text <!-- comment --><p id="b">B<b>bold</b></p> tail <p id="c">C</p></section>')
+      const a=d.getElementById('a'),b=d.getElementById('b'),c=d.getElementById('c')
+      const response=await fetch('https://example.org/abi')
+      return {
+        id,title:b.innerHTML,old:b.innerHtml,
+        previous:b.previousElementSibling.text,next:b.nextElementSibling.text,
+        oldPrevious:b.previousSibling.text,oldNext:b.nextSibling.text,
+        empty:[a.previousElementSibling,a.previousSibling,c.nextElementSibling,c.nextSibling],
+        child:b.children[0].text, nodeType:b.nodes[0].type,
+        response:[response.status,response.ok,response.statusText,(await response.json()).id,await response.text()]
+      }
+    }}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const result=(await rt.send({cmd:'call',sourceKey:'demo',method:'loadComicDetails',args:['abi']})).result
+  assert.deepEqual(result,{id:'abi',title:'B<b>bold</b>',old:'B<b>bold</b>',previous:'Anested',next:'C',
+    oldPrevious:'Anested',oldNext:'C',empty:[null,null,null,null],child:'bold',nodeType:'text',
+    response:[200,true,'','abi','{"id":"abi"}']})
+  assert.equal(requests.length,1)
+  assert.equal(requests[0][0],'https://example.org/abi')
+  assert.equal(requests[0][1]??'GET','GET')
+})

@@ -19,6 +19,7 @@ const verifiedPublicPaths=[]
 const imageTimers=new Set()
 const coverHits=new Map()
 const primitiveHits=[]
+const abiImageHits=[]
 const verticalHits=new Map()
 const comic=(id,title)=>({id,title,subTitle:'Synthetic content',description:'Original local fixture'})
 const grouped=comic('grouped','Fixture grouped comic')
@@ -154,6 +155,41 @@ const neutralScript=presetScript.replace(/}$/, `  search={
     }
   };
 }`)
+
+// Original Venera's actual runtime property spellings, not just older docs.
+const htmlAbiScript=`class HtmlAbiFixture extends ComicSource {
+  key='fixture';name='Fixture Venera';version='1.0.1';
+  search={load:async(keyword,options,page)=>{
+    if(keyword!=='html-abi-fixture'||page!==1)throw Error('unexpected search')
+    const response=await fetch('${host}/html-abi-search')
+    if(!response.ok||response.status!==200||response.statusText!=='')throw Error('fetch ABI')
+    const d=new HtmlDocument(await response.text())
+    const t=d.getElementById('title')
+    const prev=t.previousElementSibling, next=t.nextElementSibling
+    if(prev.text!=='before'||prev.previousElementSibling!==null||next.nextElementSibling!==null||
+        t.previousSibling.text!==prev.text||t.nextSibling.text!==next.text||t.innerHtml!==t.innerHTML)throw Error('HTML alias')
+    return {comics:[{id:next.attributes['data-id'],title:t.innerHTML}],maxPage:1}
+  }};
+  comic={
+    loadInfo(id){
+      if(id!=='html-abi')throw Error('unexpected ID')
+      const d=new HtmlDocument('<section><h1 id="title">ABI fixture detail</h1> text <!-- gap --> <a data-id="ep-a">Chapter A</a> <!-- gap --> <a data-id="ep-b">Chapter B</a></section>')
+      const title=d.getElementById('title')
+      const a=title.nextElementSibling,b=a.nextElementSibling
+      if(b.previousElementSibling.text!==a.innerHTML||b.nextElementSibling!==null||
+         title.innerHTML!==title.innerHtml||title.nextSibling.attributes['data-id']!==a.attributes['data-id'])throw Error('detail ABI')
+      return {id,title:title.innerHTML,chapters:{[a.attributes['data-id']]:a.innerHTML,[b.attributes['data-id']]:b.innerHTML}}
+    },
+    loadEp(id,ep){
+      if(id!=='html-abi'||!['ep-a','ep-b'].includes(ep))throw Error('unexpected chapter')
+      const d=new HtmlDocument('<section><p id="start">Start</p> text <!-- gap --> <img src="/__fixture/direct.png?abi='+ep+'"/> <p>End</p></section>')
+      const image=d.getElementById('start').nextElementSibling
+      if(image.previousElementSibling.innerHTML!=='Start'||image.nextElementSibling.innerHTML!=='End'||
+         image.previousSibling.innerHtml!=='Start')throw Error('image ABI')
+      return {images:[image.attributes.src]}
+    }
+  }
+}`
 const config={site_name:'Venera local fixture',site_slogan:'Synthetic content only',default_hue:'345',
   comic_default:'1',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',
   music_fixed:'false',comments_enabled:'false',hitokoto_api:'/__fixture/hitokoto',hitokoto_fallback_text:'Local fixture'}
@@ -221,6 +257,10 @@ function serveProxy(req,res,u){
     return send(res,cursor===''?{comics:rows1,next:'second'}:{comics:rows2,next:null})
   }
 
+  if(target.pathname==='/html-abi-search'){
+    assert.equal(sourceKey,'fixture')
+    return send(res,'<section><p>before</p> text <!-- gap --> <h1 id="title">ABI fixture result</h1> text <a data-id="html-abi">after</a></section>','text/html')
+  }
   if(target.pathname==='/neutral-search'){
     assert.equal(sourceKey,'fixture')
     assert.ok(['neutral-fixture','neutral-again','neutral-aggregate'].includes(target.searchParams.get('keyword')))
@@ -294,6 +334,8 @@ const server=createServer(async(req,res)=>{
     if(u.pathname==='/__fixture/hitokoto')return send(res,{hitokoto:'Local fixture'})
     if(u.pathname==='/__fixture/direct.png'){
       directHits++
+      const abi=u.searchParams.get('abi')
+      if(abi!==null)abiImageHits.push(abi)
       const primitive=u.searchParams.get('primitive')
       if(primitive!==null)primitiveHits.push(primitive)
       const cover=u.searchParams.get('cover')
@@ -1418,6 +1460,26 @@ try{
     assert.equal(await js(textIs('main button','搜索选项')),false,variant)
   }
   console.log('PASS neutral static single-source search options, admin defaults, cancel/no calls, explicit apply once, exact cursor vector, new query reset, aggregate/credential/special/unknown/invalid hidden')
+
+  // Test the real injected module Worker with HTML parsing actually used to
+  // return search result, detail, original chapter IDs, and decoded image.
+  sources[0].script=htmlAbiScript
+  sources[0].has_cookie=0;sources[0].has_token=0;sources[0].is_special=0
+  delete sources[0].preferences
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'HTML ABI fixture ready')
+  const beforeAbi=started.filter(x=>x.path==='/html-abi-search').length
+  await search('html-abi-fixture')
+  await click('main .mcard','ABI fixture result')
+  await wait(textIs('.c-info h1','ABI fixture detail'),'original DOM ABI detail')
+  await click('.c-chapters button','正序')
+  assert.deepEqual(await js('return Array.from(document.querySelectorAll(".c-ep")).map(x=>x.title)'),['Chapter A','Chapter B'])
+  await click('.c-ep','Chapter B')
+  await wait(textIs('.rd-top','Chapter B'),'chapter B from original sibling API')
+  await wait('return Array.from(document.querySelectorAll(".c-reader img")).some(img=>img.complete&&img.naturalWidth===4&&img.naturalHeight===2&&img.currentSrc.includes("abi=ep-b"))','actual decoded ABI PNG')
+  assert.ok(abiImageHits.includes('ep-b'),'preserved original chapter ID reached image request')
+  assert.equal(started.filter(x=>x.path==='/html-abi-search').length,beforeAbi+1,'ordinary existing fetch path exactly once')
+  console.log('PASS original HTML innerHTML/element sibling aliases and empty boundaries, old aliases, fetch empty statusText, real search/detail/chapter and decoded PNG')
   assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))

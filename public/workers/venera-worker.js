@@ -487,6 +487,10 @@ class HtmlElement {
   get innerHtml() {
     return this.el.innerHTML
   }
+  // Actual Venera 1.6.3 init.js uses browser-style casing; retain old aliases.
+  get innerHTML() {
+    return this.el.innerHTML
+  }
   get classNames() {
     return [...this.el.classList]
   }
@@ -501,6 +505,14 @@ class HtmlElement {
     return e ? new HtmlElement(e) : null
   }
   get nextSibling() {
+    const e = this.el.nextElementSibling
+    return e ? new HtmlElement(e) : null
+  }
+  get previousElementSibling() {
+    const e = this.el.previousElementSibling
+    return e ? new HtmlElement(e) : null
+  }
+  get nextElementSibling() {
     const e = this.el.nextElementSibling
     return e ? new HtmlElement(e) : null
   }
@@ -1299,6 +1311,7 @@ function makeGlobalFetch(net) {
     return {
       status: r.status,
       ok: r.status >= 200 && r.status < 300,
+      statusText: '', // Original Venera fetch exposes an empty status text.
       headers: r.headers,
       text,
       json: async () => JSON.parse(await text()),
