@@ -29,6 +29,10 @@ export interface SiteConfig {
   hitokoto_api?: string
   hitokoto_fallback_text?: string
   hitokoto_fallback_source?: string
+  music_api?: string
+  music_server?: string
+  music_type?: string
+  music_id?: string
   music_autoplay?: string
   music_play_mode?: string
   music_volume?: string

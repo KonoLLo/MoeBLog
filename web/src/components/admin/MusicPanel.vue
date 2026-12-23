@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Upload, Trash2, Play, Music2, Save } from 'lucide-vue-next'
+import SourceModal from './SourceModal.vue'
 import { api, put, post, del } from '@/lib/api'
 import { refreshSiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
@@ -8,9 +10,11 @@ import { enqueue } from '@/music/player'
 import { lxCatalogRouteUrl } from '../../../../src/modules/lxCatalog'
 const emit=defineEmits<{unauthorized:[]}>()
 const autoplay=ref(false),playMode=ref('list'),volume=ref('0.7'),tracks=ref(''),saving=ref(false),settingsLoaded=ref(false)
+const metingApi=ref(''),metingServer=ref('netease'),metingType=ref('playlist'),metingId=ref('')
+const importOpen=ref(false)
 const modes=[{v:'list',n:'列表循环'},{v:'one',n:'单曲循环'},{v:'random',n:'随机播放'}]
-async function loadSettings(){try{const cfg=await api<Record<string,string>>('/api/site-config');autoplay.value=cfg.music_autoplay==='true';playMode.value=modes.some(m=>m.v===cfg.music_play_mode)?cfg.music_play_mode:'list';volume.value=cfg.music_volume||'0.7';tracks.value=cfg.music_tracks||'';settingsLoaded.value=true}catch(e){toast(e instanceof Error?e.message:'播放器设置加载失败','err')}}
-async function saveSettings(){if(saving.value||!settingsLoaded.value)return;saving.value=true;try{const n=Number(volume.value);await put('/api/blog/admin/config',{values:{music_autoplay:String(autoplay.value),music_play_mode:playMode.value,music_volume:String(Number.isFinite(n)?Math.max(0,Math.min(1,n)):0.7),music_tracks:tracks.value}});await refreshSiteConfig();toast('已保存，刷新页面生效','ok')}catch(e){if((e as {status?:number})?.status===401)emit('unauthorized');else toast(e instanceof Error?e.message:'保存失败','err')}finally{saving.value=false}}
+async function loadSettings(){try{const cfg=await api<Record<string,string>>('/api/site-config');autoplay.value=cfg.music_autoplay==='true';playMode.value=modes.some(m=>m.v===cfg.music_play_mode)?cfg.music_play_mode:'list';volume.value=cfg.music_volume||'0.7';tracks.value=cfg.music_tracks||'';metingApi.value=cfg.music_api||'';metingServer.value=cfg.music_server||'netease';metingType.value=cfg.music_type||'playlist';metingId.value=cfg.music_id||'';settingsLoaded.value=true}catch(e){toast(e instanceof Error?e.message:'播放器设置加载失败','err')}}
+async function saveSettings(){if(saving.value||!settingsLoaded.value)return;saving.value=true;try{const n=Number(volume.value);await put('/api/blog/admin/config',{values:{music_autoplay:String(autoplay.value),music_play_mode:playMode.value,music_volume:String(Number.isFinite(n)?Math.max(0,Math.min(1,n)):0.7),music_tracks:tracks.value,music_api:metingApi.value.trim(),music_server:metingServer.value,music_type:metingType.value,music_id:metingId.value.trim()}});await refreshSiteConfig();toast('已保存，刷新页面生效','ok')}catch(e){if((e as {status?:number})?.status===401)emit('unauthorized');else toast(e instanceof Error?e.message:'保存失败','err')}finally{saving.value=false}}
 
 // Authorized LX import and explicit test/approval.
 const lxSources=ref<LxSummary[]>([])
@@ -20,6 +24,7 @@ const lxBusy=ref(false),lxMessage=ref(''),lxSelected=ref<LxBundle>(),lxTestTrack
 const lxTested=ref(''),lxHeard=ref(false)
 let lxRequest:AbortController|undefined
 const lxKey=(row:LxSummary)=>`${row.id}:${row.scriptHash}:${row.catalogHash}`
+const enabledCount=computed(()=>lxSources.value.filter(s=>s.enabled).length)
 const lxDynamic=computed(()=>lxSelected.value?.catalog.tracks.filter(t=>t.media.kind==='lx')||[])
 function lxPick(event:Event,script:boolean){
   const input=event.target as HTMLInputElement
@@ -42,7 +47,7 @@ function lxImport(){void lxAction(async signal=>{
   const approvedRoutes=lxRoutes.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
   if(approvedRoutes.length>4||approvedRoutes.some(u=>lxCatalogRouteUrl(u)!==u||u.length>512))throw Error('仅支持最多4个已审核的完整公开 HTTPS GET 地址')
   await post(lxListPath(true),{id:lxId.value.trim(),name:lxName.value.trim(),script:await script.text(),catalog:await catalog.text(),approvedRoutes,confirm:true},{signal})
-  lxMessage.value='已导入并保持停用，请选择曲目进行显式测试';lxConsent.value=false;lxScript.value=lxCatalogFile.value=undefined
+  lxMessage.value='已导入并保持停用，请选择曲目进行显式测试';lxConsent.value=false;lxScript.value=lxCatalogFile.value=undefined;importOpen.value=false
   await lxLoad(signal)
 })}
 function lxChoose(row:LxSummary){void lxAction(async signal=>{
@@ -73,49 +78,84 @@ onMounted(()=>{void loadSettings();void lxLoad()})
 onBeforeUnmount(()=>lxRequest?.abort())
 </script>
 <template>
-  <div class="adm-src space-y-4">
-    <div class="src-head"><div class="src-head-copy"><h1 class="src-title">LX Music 音乐源</h1><p class="src-lead">导入、试听、启用自己的授权音乐清单。</p></div></div>
-      <section class="card src-card space-y-3" aria-labelledby="lx-sources-title">
-        <h2 id="lx-sources-title" class="h-sec">LX Music 自定义源</h2>
-        <p class="text-sm text-dim">仅支持自行拥有或获授权公开的 HTTPS 音频，需配套 JSON 清单。只执行经审核的 musicUrl；不支持账号、令牌、设备签名、自动更新、HTTP 地址或服务端跨域代理。</p>
-        <details class="space-y-3">
-          <summary class="cursor-pointer font-semibold">导入 LX 脚本与清单</summary>
-          <div class="grid gap-2 sm:grid-cols-2">
-            <label>音源标识<input v-model="lxId" class="inp" maxlength="48" placeholder="英文小写、数字、短横线" /></label>
-            <label>显示名称<input v-model="lxName" class="inp" maxlength="64" /></label>
-            <label>本地 JS（≤192 KiB）<input type="file" accept=".js,text/javascript" @change="lxPick($event,true)" /><small v-if="lxScript">{{lxScript.name}}</small></label>
-            <label>配套 JSON（≤256 KiB）<input type="file" accept=".json,application/json" @change="lxPick($event,false)" /><small v-if="lxCatalogFile">{{lxCatalogFile.name}}</small></label>
-          </div>
-          <label>已审核的完整 HTTPS GET 地址（每行一个，最多4个）<textarea v-model="lxRoutes" class="inp" rows="3" /></label>
-          <p class="text-xs text-faint">清单格式：version:1，tracks / playlists；每首包含 id、name、singer、media。LX 曲目 media 为 kind:lx、provider、trackId、audioUrls（已授权的具体音频地址）；直连曲目 kind:direct、url。无需公网请求的脚本可不填写 GET 地址。</p>
-          <label class="flex gap-2 text-sm"><input v-model="lxConsent" type="checkbox" />我已确认脚本与音频有公开使用授权、无账号或秘密，并审核请求地址。</label>
-          <button class="btn" :disabled="lxBusy||!lxConsent||!lxScript||!lxCatalogFile" @click="lxImport">导入（默认停用）</button>
-        </details>
-        <div v-for="row in lxSources" :key="row.id" class="flex flex-wrap items-center gap-2 border-t border-line pt-2">
-          <span class="min-w-0 flex-1 truncate">{{row.name}} · {{row.enabled?'已启用':'停用'}}</span>
-          <button class="btn btn-sm btn-soft" :disabled="lxBusy" @click="lxChoose(row)">选择测试曲目</button>
-          <button class="btn btn-sm" :disabled="lxBusy||(!row.enabled&&(lxTested!==lxKey(row)||!lxHeard))" @click="lxToggle(row)">{{row.enabled?'停用':'启用'}}</button>
-          <button class="btn btn-sm btn-ghost" :disabled="lxBusy" @click="lxRemove(row)">移除</button>
+  <div class="adm-src">
+    <div class="src-head">
+      <div class="src-head-copy">
+        <p class="src-eyebrow">Content Sources · 内容源</p>
+        <h1 class="src-title">音乐源</h1>
+        <p class="src-lead">管理 LX Music 音源与首页播放器。仅导入有公开播放授权的音频。</p>
+        <div class="src-stats">
+          <span class="src-stat"><b>{{ lxSources.length }}</b> 个音源</span>
+          <span class="src-stat"><i class="src-dot ok"></i><b>{{ enabledCount }}</b> 个已启用</span>
         </div>
-        <div v-if="lxSelected" class="space-y-2 border-t border-line pt-3">
-          <p class="font-semibold">测试：{{lxSelected.source.name}}</p>
-          <select v-model="lxTestTrack" class="inp" aria-label="LX 测试曲目" @change="lxTested='';lxHeard=false"><option v-for="track in lxDynamic" :key="track.id" :value="track.id">{{track.name}} · {{track.singer}}</option></select>
-          <select v-model="lxQuality" class="inp" aria-label="LX 音质" @change="lxTested='';lxHeard=false"><option value="standard">128k</option><option value="high">320k</option><option value="super">flac</option></select>
-          <button class="btn" :disabled="lxBusy||!lxTestTrack" @click="lxTest">测试并试听</button>
-          <label v-if="lxTested===lxKey(lxSelected.source)" class="flex gap-2 text-sm"><input v-model="lxHeard" type="checkbox" />我已实际试听，此版本可启用</label>
-        </div>
-        <p v-if="lxMessage||lxBusy" class="text-sm text-dim" role="status">{{lxBusy?'处理中…':lxMessage}}</p>
-      </section>
-    <section class="card src-card space-y-3">
-      <h2 class="h-sec">共享播放器设置</h2>
-      <div class="grid gap-3 sm:grid-cols-2">
-        <label class="field">播放模式<select v-model="playMode" class="inp"><option v-for="m in modes" :key="m.v" :value="m.v">{{m.n}}</option></select></label>
-        <label class="field">默认音量<input v-model="volume" class="inp" type="number" min="0" max="1" step="0.05" /></label>
       </div>
-      <label class="flex gap-2 text-sm"><input v-model="autoplay" type="checkbox" />自动播放</label>
-      <label class="field">已有公开直连歌单（可选）<textarea v-model="tracks" class="inp" rows="5" placeholder="歌名|歌手|音频地址|封面|歌词" /></label>
-      <p class="text-xs text-faint">保留已有合法直连音频，支持原 JSON 列表或每行一首；不再调用旧音乐歌单接口。</p>
-      <button class="btn" :disabled="saving||!settingsLoaded" @click="saveSettings">保存播放器设置</button>
+      <div class="src-head-actions"><button type="button" class="btn src-primary" @click="importOpen=true"><Upload class="size-4" />导入源</button></div>
+    </div>
+    <section class="card src-card" aria-labelledby="lx-sources-title">
+      <div class="src-card-head">
+        <div class="src-card-title"><h2 id="lx-sources-title">LX Music 音源列表</h2><span class="src-card-meta">{{lxSources.length}} 个音源</span></div>
+      </div>
+      <div v-if="lxSources.length" class="src-scroll" role="region" aria-label="LX 音源列表" tabindex="0">
+        <table class="tbl">
+          <thead><tr><th>名称</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="row in lxSources" :key="row.id">
+            <td><span class="src-name"><strong>{{row.name}}</strong><span class="src-sub src-mono">{{row.id}}</span></span></td>
+            <td><span class="src-pill" :class="row.enabled?'ok':'warn'">{{row.enabled?'已启用':'停用'}}</span></td>
+            <td><div class="src-row-actions">
+              <button type="button" class="src-btn accent" :disabled="lxBusy" @click="lxChoose(row)"><Play class="size-3.5"/>试听</button>
+              <button type="button" class="src-btn" :disabled="lxBusy||(!row.enabled&&(lxTested!==lxKey(row)||!lxHeard))" @click="lxToggle(row)">{{row.enabled?'停用':'启用'}}</button>
+              <button type="button" class="src-btn danger" :disabled="lxBusy" @click="lxRemove(row)"><Trash2 class="size-3.5"/>移除</button>
+            </div></td>
+          </tr></tbody>
+        </table>
+      </div>
+      <div v-else class="p-8 text-center text-sm text-dim"><Music2 class="mx-auto mb-2 size-6 text-faint"/>暂无音源，点击上方导入源。</div>
+      <div v-if="lxSelected" class="space-y-3 border-t border-line p-4 sm:p-5">
+        <h3 class="font-semibold">试听 · {{lxSelected.source.name}}</h3>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="field">曲目<select v-model="lxTestTrack" class="inp" @change="lxTested='';lxHeard=false"><option v-for="track in lxDynamic" :key="track.id" :value="track.id">{{track.name}} · {{track.singer}}</option></select></label>
+          <label class="field">音质<select v-model="lxQuality" class="inp" @change="lxTested='';lxHeard=false"><option value="standard">128k</option><option value="high">320k</option><option value="super">flac</option></select></label>
+        </div>
+        <button type="button" class="btn src-primary" :disabled="lxBusy||!lxTestTrack" @click="lxTest"><Play class="size-4"/>测试并试听</button>
+        <label v-if="lxTested===lxKey(lxSelected.source)" class="flex min-h-11 items-center gap-2 text-sm"><input v-model="lxHeard" class="src-check" type="checkbox" />我已实际试听，此版本可启用</label>
+      </div>
+      <p v-if="lxMessage||lxBusy" class="border-t border-line px-5 py-3 text-sm text-dim" role="status">{{lxBusy?'处理中…':lxMessage}}</p>
     </section>
+    <section class="card src-card">
+      <div class="src-card-head"><div class="src-card-title"><h2>首页播放器</h2><span class="src-card-meta">直连 · Meting · LX</span></div><button type="button" class="btn src-primary" :disabled="saving||!settingsLoaded" @click="saveSettings"><Save class="size-4"/>保存设置</button></div>
+      <div class="space-y-5 px-4 pb-5 sm:px-5">
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="field">播放模式<select v-model="playMode" class="inp"><option v-for="m in modes" :key="m.v" :value="m.v">{{m.n}}</option></select></label>
+          <label class="field">默认音量<input v-model="volume" class="inp" type="number" min="0" max="1" step="0.05" /></label>
+        </div>
+        <label class="flex min-h-11 items-center gap-2 text-sm"><input v-model="autoplay" class="src-check" type="checkbox" />自动播放</label>
+        <div class="space-y-3 border-t border-line pt-4">
+          <div><h3 class="font-semibold">Meting 歌单</h3><p class="mt-1 text-sm text-dim">仅使用您配置的、允许公开使用并支持浏览器跨域访问的 HTTPS 接口，留空即关闭。</p></div>
+          <label class="field">Meting API<input v-model="metingApi" class="inp" maxlength="1024" placeholder="https://example.com/api?server=:server&amp;type=:type&amp;id=:id" /></label>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <label class="field">平台<select v-model="metingServer" class="inp"><option value="netease">网易云</option><option value="tencent">QQ 音乐</option><option value="kugou">酷狗</option><option value="xiami">虾米</option></select></label>
+            <label class="field">类型<select v-model="metingType" class="inp"><option value="playlist">歌单</option><option value="song">单曲</option><option value="album">专辑</option><option value="artist">歌手</option></select></label>
+            <label class="field">ID<input v-model="metingId" class="inp" maxlength="96" placeholder="歌单或曲目 ID"/></label>
+          </div>
+        </div>
+        <div class="space-y-2 border-t border-line pt-4">
+          <label class="field">公开直连歌单（可选）<textarea v-model="tracks" class="ta" rows="4" placeholder="歌名|歌手|音频地址|封面|歌词" /></label>
+          <p class="text-xs text-faint">支持 JSON 列表或每行一首；首页优先直连歌单，其次 Meting，最后已启用 LX 音源。</p>
+        </div>
+      </div>
+    </section>
+    <SourceModal v-if="importOpen" title="导入音乐源" description="导入 LX JS 与配套 JSON 清单，默认停用。" :busy="lxBusy" @close="importOpen=false" @submit="lxImport">
+      <div class="src-form-row">
+        <label class="field">音源标识<input v-model="lxId" class="inp" maxlength="48" placeholder="英文小写、数字、短横线" required /></label>
+        <label class="field">显示名称<input v-model="lxName" class="inp" maxlength="64" required /></label>
+      </div>
+      <label class="field">LX JS（≤192 KiB）<input class="inp file:mr-3 file:rounded-md file:border-0 file:bg-transparent file:font-semibold" type="file" accept=".js,text/javascript" @change="lxPick($event,true)" /><small v-if="lxScript">{{lxScript.name}}</small></label>
+      <label class="field">配套 JSON（≤256 KiB）<input class="inp file:mr-3 file:rounded-md file:border-0 file:bg-transparent file:font-semibold" type="file" accept=".json,application/json" @change="lxPick($event,false)" /><small v-if="lxCatalogFile">{{lxCatalogFile.name}}</small></label>
+      <label class="field">审核过的公开 HTTPS GET 地址（可选）<textarea v-model="lxRoutes" class="ta" rows="3" placeholder="每行一个，最多 4 个" /></label>
+      <p class="src-modal-note">仅执行经审核的 musicUrl。脚本和清单须有授权，不支持账户、令牌、设备签名或服务端代理。</p>
+      <label class="flex min-h-11 items-center gap-2 text-sm"><input v-model="lxConsent" class="src-check" type="checkbox" />我已确认脚本和音频授权及请求地址。</label>
+      <p v-if="lxMessage" role="status" class="text-sm text-dim">{{lxMessage}}</p>
+      <template #footer><button type="button" class="btn btn-ghost" :disabled="lxBusy" @click="importOpen=false">取消</button><span class="src-spacer"></span><button type="submit" class="btn src-primary" :disabled="lxBusy||!lxConsent||!lxScript||!lxCatalogFile"><Upload class="size-4"/>导入（默认停用）</button></template>
+    </SourceModal>
   </div>
 </template>

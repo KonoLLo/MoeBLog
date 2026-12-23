@@ -5,6 +5,7 @@ import { identity, mediaUrl, directMediaUrl, type Song } from './tracks'
 import { readChapterPosition, saveAudiobookProgress } from './progress'
 import { isLxCatalogEntry, legacyDirectUrl, resolveLxCatalogEntry } from './lx/playback'
 import { loadLxSources,loadLxBundle } from './lx/client'
+import { sanitizeMetingValue } from '../../../src/lib/metingConfig'
 import { lxTrackToSong } from '../../../src/modules/lxCatalog'
 import { clearLegadoAudioQueue, isLegadoAudioEntry, isLegadoAudioSong, resolveLegadoAudioEntry } from './legadoAudioQueue'
 interface LrcLine {
@@ -380,6 +381,66 @@ export function parseTracks(raw?: string): Song[] {
     .filter((x) => !!directMediaUrl(x.url))
 }
 
+/** Optional owner-configured Meting metadata; never use an implicit service. */
+export function metingRequestUrl(cfg: SiteConfig): string {
+  const raw = sanitizeMetingValue('music_api', cfg.music_api || '')
+  const server = sanitizeMetingValue('music_server', cfg.music_server || 'netease')
+  const type = sanitizeMetingValue('music_type', cfg.music_type || 'playlist')
+  const id = sanitizeMetingValue('music_id', cfg.music_id || '')
+  if (!raw || !server || !type || id === null) return ''
+  try {
+    const url = new URL(raw)
+    const values = { server, type, id, r: String(Math.random()) }
+    for (const key of ['server','type','id','r'] as const) {
+      const value = url.searchParams.get(key)
+      if (key === 'r' && value === null) continue
+      if (value === ':' + key || value === null) {
+        if (!values[key]) return ''
+        url.searchParams.set(key, values[key])
+      }
+    }
+    return url.href
+  } catch { return '' }
+}
+
+export async function fetchMetingPlaylist(cfg: SiteConfig): Promise<Song[]> {
+  const url = metingRequestUrl(cfg)
+  if (!url) return []
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 6000)
+  try {
+    const response = await fetch(url, { mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: controller.signal })
+    if (!response.ok || !response.body) return []
+    const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', { fatal: true })
+    let bytes = 0, json = ''
+    try {
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        bytes += chunk.value.byteLength
+        if (bytes > 512 * 1024) { await reader.cancel(); return [] }
+        json += decoder.decode(chunk.value, {stream:true})
+      }
+      json += decoder.decode()
+    } finally { reader.releaseLock() }
+    const rows: unknown = JSON.parse(json)
+    if (!Array.isArray(rows)) return []
+    const list: Song[] = []
+    const field = (v: unknown, max: number) => typeof v === 'string' && v.length <= max ? v : ''
+    const publicUrl = (v: unknown) => typeof v === 'string' && v.startsWith('https://') ? mediaUrl(v) : ''
+    for (const row of rows.slice(0, 200)) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+      const audio = publicUrl(row.url)
+      if (!audio || (typeof location!=='undefined' && new URL(audio).origin===location.origin)) continue
+      const lyric = field(row.lrc, 16384)
+      list.push({ name: field(row.title || row.name, 256) || '未知歌曲', artist: field(row.author || row.artist, 256) || '未知',
+        url: audio, pic: publicUrl(row.pic || row.cover), lrc: lyric.startsWith('https://') ? publicUrl(lyric) : lyric.startsWith('[') ? lyric : '',
+        duration: knownDuration(row.duration ?? row.interval) || undefined, anonymousMedia:true })
+    }
+    return list
+  } catch { return [] } finally { clearTimeout(timer) }
+}
+
 export async function loadLrc(s: Song, index: number) {
   lrcLoadedIdx = index
   lrc.value = []
@@ -743,8 +804,16 @@ export async function start() {
   loading.value = true
   try {
     if(tracks.length)station.value=tracks
-    else{const source=(await loadLxSources()).find(row=>row.enabled);if(active.value)return;if(!source){configured.value=false;return}
-      const bundle=await loadLxBundle(source);station.value=bundle.catalog.tracks.map(t=>lxTrackToSong(source.id,t))}
+    else {
+      const meting = await fetchMetingPlaylist(cfg)
+      if (active.value) return
+      if (meting.length) station.value = meting
+      else {
+        const source=(await loadLxSources()).find(row=>row.enabled);if(active.value)return;if(!source){configured.value=false;return}
+        const bundle=await loadLxBundle(source);if(active.value)return
+        station.value=bundle.catalog.tracks.map(t=>lxTrackToSong(source.id,t))
+      }
+    }
     if (active.value) return
     list.value = station.value.slice()
     if (!list.value.length) {
@@ -764,7 +833,7 @@ export async function start() {
       // Only a selected, explicitly configured direct track with unknown duration
       // needs a metadata hint. Dynamic LX/Legado never resolve in the background.
       const song=list.value[initial]
-      if(song&&!song.entries&&!dur.value){const url=directMediaUrl(song.url);if(url){audio.value.preload='metadata';audio.value.removeAttribute('crossorigin');loadedSong=song;audio.value.src=url;audio.value.load()}}
+      if(song&&!song.entries&&!dur.value){const url=directMediaUrl(song.url);if(url){audio.value.preload='metadata';if(song.anonymousMedia)audio.value.crossOrigin='anonymous';else audio.value.removeAttribute('crossorigin');loadedSong=song;audio.value.src=url;audio.value.load()}}
     }
   } catch {
     if (!active.value) errText.value = '音乐加载失败'

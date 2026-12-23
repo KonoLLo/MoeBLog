@@ -6,6 +6,7 @@ import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
 import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
 import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_MUSIC_CONFIG_KEYS, sanitizeLive2dModelValue } from '../../lib/site'
+import { isMetingConfigKey, sanitizeMetingValue } from '../../lib/metingConfig'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
 
@@ -291,7 +292,9 @@ export function adminRoutes() {
     const config = (results ?? []).map((row) =>
       REDACTED_CONFIG_KEYS.has(row.key)
         ? { ...row, value: row.value ? '********' : '' }
-        : row,
+        : isMetingConfigKey(row.key)
+          ? { ...row, value: sanitizeMetingValue(row.key, row.value) ?? '' }
+          : row,
     )
     return c.json({ config })
   })
@@ -316,11 +319,14 @@ export function adminRoutes() {
     if (bad) return c.json({ error: '键名不合法：' + bad[0] }, 400)
     const blocked = entries.find(([k]) => BLOCKED_CONFIG_KEYS.has(k))
     if (blocked) return c.json({ error: '不允许通过此接口修改配置项：' + blocked[0] }, 400)
+    if (entries.some(([key, value]) => isMetingConfigKey(key) && sanitizeMetingValue(key, value) === null))
+      return c.json({ error: 'Meting 配置无效，仅支持已授权公开 HTTPS 地址及标准参数' }, 400)
 
     const now = Math.floor(Date.now() / 1000)
     const stmts = entries.map(([k, v]) => {
       let value = typeof v === 'string' ? v.slice(0, 20_000) : JSON.stringify(v ?? '')
       if (k === 'live2d_model') value = sanitizeLive2dModelValue(value)
+      if (isMetingConfigKey(k)) value = sanitizeMetingValue(k, v)!
       return c.env.DB.prepare(
         `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
@@ -353,6 +359,11 @@ export function adminRoutes() {
     let value =
       typeof body.value === 'string' ? body.value.slice(0, 20_000) : JSON.stringify(body.value ?? '')
     if (key === 'live2d_model') value = sanitizeLive2dModelValue(value)
+    if (isMetingConfigKey(key)) {
+      const safe = sanitizeMetingValue(key, body.value)
+      if (safe === null) return c.json({ error: 'Meting 配置无效，仅支持已授权公开 HTTPS 地址及标准参数' }, 400)
+      value = safe
+    }
 
     await c.env.DB.prepare(
       `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)

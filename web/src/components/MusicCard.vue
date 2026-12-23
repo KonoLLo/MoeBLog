@@ -100,7 +100,7 @@ onBeforeUnmount(() => {
 
     <div v-if="!configured" class="px-2.5">
       <p class="px-3 text-[13px] leading-relaxed text-faint">
-        还没有音乐。在后台「音乐源」启用授权 LX 音源，或配置自己的直连歌单。
+        还没有音乐。在后台「音乐源」启用授权 LX 音源，或配置直连歌单 / Meting。
       </p>
     </div>
 

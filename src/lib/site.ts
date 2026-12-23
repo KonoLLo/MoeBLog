@@ -1,6 +1,7 @@
 import type { Bindings } from './types'
 import { cached } from './cache'
 import { compactImageVariants } from './imageVariants'
+import { isMetingConfigKey, sanitizeMetingValue } from './metingConfig'
 
 export const SITE_DEFAULTS = {
   posts_per_page: 10,
@@ -12,9 +13,9 @@ export const SITE_DEFAULTS = {
   maintenance_message: '站点正在维护升级，请稍后再来。',
 } as const
 
-/** Historical MusicFree/Meting values remain in D1 but are no longer used or exposed. */
+/** Historical MusicFree values remain in D1 but are no longer used or exposed. */
 export const RETIRED_MUSIC_CONFIG_KEYS = [
-  'music_server', 'music_type', 'music_id', 'music_api', 'music_sources', 'music_fixed',
+  'music_sources', 'music_fixed',
   'music_order', 'music_kinds', 'music_plugins', 'music_default',
 ] as const
 const RETIRED_MUSIC_CONFIG = new Set<string>(RETIRED_MUSIC_CONFIG_KEYS)
@@ -27,6 +28,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'status_text_study','status_text_busy','status_text_dnd','status_text_sleep','status_text_away',
   'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
   'music_autoplay','music_play_mode','music_volume','music_tracks',
+  'music_api','music_server','music_type','music_id',
   'book_default','comic_default','video_default',
   'live2d_enabled','live2d_model',
   'ad_filter_code',
@@ -187,6 +189,11 @@ export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, 
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(cfg ?? {})) {
     if (k === 'live2d_base' || RETIRED_MUSIC_CONFIG.has(k)) continue
+    if (isMetingConfigKey(k)) {
+      const safe = sanitizeMetingValue(k, v)
+      if (safe !== null) out[k] = safe
+      continue
+    }
     out[k] =
       k === 'live2d_model'
         ? sanitizeLive2dModelValue(v)
@@ -233,9 +240,16 @@ export async function getPublicSiteConfig(env: Bindings): Promise<Record<string,
   })
   // A previous deployment's cached config may still contain retired values.
   // Filter at read time rather than mutating historical D1/KV rows.
-  if (RETIRED_MUSIC_CONFIG_KEYS.some(key => Object.hasOwn(config, key))) {
+  if (Object.keys(config).some(key => RETIRED_MUSIC_CONFIG.has(key) || isMetingConfigKey(key))) {
     const visible = { ...config }
-    for (const key of RETIRED_MUSIC_CONFIG_KEYS) delete visible[key]
+    for (const key of Object.keys(visible)) {
+      if (RETIRED_MUSIC_CONFIG.has(key)) delete visible[key]
+      else if (isMetingConfigKey(key)) {
+        const safe = sanitizeMetingValue(key, visible[key])
+        if (safe === null) delete visible[key]
+        else visible[key] = safe
+      }
+    }
     return visible
   }
   return config
