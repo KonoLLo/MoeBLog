@@ -601,28 +601,23 @@ onMounted(load)
 
 <template>
   <div class="site-settings">
-    <div class="adm-head">
-      <div>
-        <h2>站点设置</h2>
-        <p>按分组管理站点信息、首页外观、内容评论、代码注入与外部集成</p>
+    <div class="st-toolbar">
+      <div class="adm-head">
+        <div>
+          <h2>站点设置</h2>
+          <p>按分组管理站点信息、首页外观、内容评论、代码注入与外部集成</p>
+        </div>
+        <div class="adm-tools">
+          <span class="st-status" :class="{ dirty: dirtyCount > 0 }" data-testid="settings-status">{{ saveHint }}</span>
+          <button class="btn btn-sm" type="button" :disabled="saving" data-testid="settings-save-top" @click="save">
+            <Loader2 v-if="saving" class="size-4 animate-spin" />
+            <Save v-else class="size-4" />
+            保存
+          </button>
+        </div>
       </div>
-      <div class="adm-tools">
-        <span class="st-status" :class="{ dirty: dirtyCount > 0 }" data-testid="settings-status">{{ saveHint }}</span>
-        <button class="btn btn-sm" type="button" :disabled="saving" data-testid="settings-save-top" @click="save">
-          <Loader2 v-if="saving" class="size-4 animate-spin" />
-          <Save v-else class="size-4" />
-          保存
-        </button>
-      </div>
-    </div>
 
-    <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
-      <Loader2 class="size-5 animate-spin" />加载中…
-    </div>
-    <div v-else-if="err" class="card empty">{{ err }}</div>
-
-    <template v-else>
-      <div class="st-tabs-wrap">
+      <div v-if="!loading && !err" class="st-tabs-wrap">
         <div ref="tabListEl" class="st-tabs" role="tablist" aria-label="站点设置分组">
           <button
             v-for="(tab, i) in TABS"
@@ -644,7 +639,14 @@ onMounted(load)
           </button>
         </div>
       </div>
+    </div>
 
+    <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
+      <Loader2 class="size-5 animate-spin" />加载中…
+    </div>
+    <div v-else-if="err" class="card empty">{{ err }}</div>
+
+    <template v-else>
       <!-- 基本设置 -->
       <div
         v-if="activeTab === 'basic'"
@@ -1430,28 +1432,22 @@ onMounted(load)
         </section>
       </div>
 
-      <div class="st-savebar">
-        <span class="st-status" :class="{ dirty: dirtyCount > 0 }">{{ saveHint }}</span>
-        <button class="btn btn-sm" type="button" :disabled="saving" data-testid="settings-save-bottom" @click="save">
-          <Loader2 v-if="saving" class="size-4 animate-spin" />
-          <Save v-else class="size-4" />
-          保存设置
-        </button>
-      </div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.st-tabs-wrap {
+.st-toolbar {
   position: sticky;
   top: 56px;
   z-index: 5;
+  display: flow-root;
+  background: var(--color-page);
+}
+.st-tabs-wrap {
   margin: 0 -2px 16px;
   padding: 6px 2px;
   border-bottom: 1px solid var(--color-border);
-  background: color-mix(in oklch, var(--color-page) 92%, transparent);
-  backdrop-filter: blur(10px);
 }
 .st-tabs {
   display: flex;
@@ -1527,18 +1523,6 @@ onMounted(load)
   color: var(--color-primary);
   font-weight: 600;
 }
-.st-savebar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-surface);
-}
 
 .nav-editor {
   display: flex;
@@ -1595,7 +1579,6 @@ onMounted(load)
 
 @media (max-width: 760px) {
   .st-tabs-wrap {
-    top: 56px;
     margin-inline: -6px;
     padding-inline: 6px;
   }
