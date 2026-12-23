@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
 import { put } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -7,305 +7,74 @@ import SourceModal from './SourceModal.vue'
 
 interface ConfigFlags {
   headers_configured: number | boolean
-  cookie_configured?: number | boolean
-  token_configured?: number | boolean
-  account_configured?: number | boolean
-  password_configured?: number | boolean
 }
-
-interface LoginOutcome {
-  savedToken: boolean
-  savedCookie: boolean
-}
-
-type Field = 'headers' | 'cookie' | 'token' | 'account' | 'password'
-
-interface FieldDef {
-  key: Field
-  label: string
-  placeholder: string
-  multiline?: boolean
-  secret?: boolean
-  hint?: string
-}
-
-const FIELDS: FieldDef[] = [
-  {
-    key: 'headers',
-    label: '请求头（JSON）',
-    placeholder: '{"User-Agent":"...","X-Custom":"..."}',
-    multiline: true,
-    hint: 'JSON 对象，会随该源的代理请求注入；同名的书源动态请求头会被这里覆盖',
-  },
-  {
-    key: 'cookie',
-    label: 'Cookie',
-    placeholder: 'name=value; other=value',
-    multiline: true,
-    hint: '多项用分号分隔，注入时会与书源自带的 Cookie 合并',
-  },
-  {
-    key: 'token',
-    label: 'Token',
-    placeholder: '粘贴 Token 或 Authorization 值',
-    hint: '未带 scheme 时按 Bearer 注入；书源脚本里的 Token 占位符会替换成它',
-  },
-  { key: 'account', label: '账号', placeholder: '账号 / 邮箱', secret: true },
-  { key: 'password', label: '密码', placeholder: '密码', secret: true },
-]
-
 const props = defineProps<{
   apiBase: string
   sourceId: number
   sourceName: string
-  definition?:string
   initial: ConfigFlags
-  supportsLogin?: boolean
-  hasAccountLogin?: boolean
-  login?: (account: string, password: string) => Promise<LoginOutcome>
 }>()
-
 const emit = defineEmits<{ close: []; saved: [] }>()
-
-const flags = reactive<Record<Field, boolean>>({
-  headers: !!props.initial.headers_configured,
-  cookie: !!props.initial.cookie_configured,
-  token: !!props.initial.token_configured,
-  account: !!props.initial.account_configured,
-  password: !!props.initial.password_configured,
-})
-
-const form = reactive<Record<Field, string>>({
-  headers: '',
-  cookie: '',
-  token: '',
-  account: '',
-  password: '',
-})
-
-const visibilityFields = computed(() =>
-  props.apiBase==='/api/read/admin' ? FIELDS.filter(f=>f.key==='headers') : FIELDS,
-)
-
+const configured = ref(!!props.initial.headers_configured)
+const headers = ref('')
 const saving = ref(false)
-const clearing = ref<Field | null>(null)
-const loggingIn = ref(false)
-const busy = computed(() => saving.value || loggingIn.value || clearing.value !== null)
+const clearing = ref(false)
+const busy = computed(() => saving.value || clearing.value)
 const errMsg = ref('')
-// Links are read from source metadata; no source JavaScript runs in the admin page.
-const loginPage=computed(()=>{
-  if(props.apiBase==='/api/read/admin')return ''
-  const raw=props.definition||''
-  try{
-    const config=raw.trim().startsWith('{')?JSON.parse(raw):null
-    const link=config?.loginUrl||raw.match(/loginWithWebview\s*[:=]\s*\{[^}]*?\burl\s*:\s*["'](https:\/\/[^"']+)["']/i)?.[1]
-    if(!link||/^(?:@js:|<js>)/i.test(link))return ''
-    const url=new URL(link,config?.bookSourceUrl)
-    return url.protocol==='https:'&&!url.username&&!url.password?url.href:''
-  }catch{return ''}
-})
-const canLogin = computed(() => props.apiBase!=='/api/read/admin' && !!(props.supportsLogin && props.hasAccountLogin && props.login))
-function placeholderOf(f: FieldDef) {
-  return flags[f.key] ? '已配置，留空不修改；填写则覆盖' : f.placeholder
-}
-
-function applyConfig(cfg: ConfigFlags) {
-  flags.headers = !!cfg.headers_configured
-  flags.cookie = !!cfg.cookie_configured
-  flags.token = !!cfg.token_configured
-  flags.account = !!cfg.account_configured
-  flags.password = !!cfg.password_configured
-}
-
-function buildPayload(): Record<string, string> | null {
-  const payload: Record<string, string> = {}
-  for (const f of visibilityFields.value) {
-    const raw = form[f.key]
-    const val = f.key === 'password' ? raw : raw.trim()
-    if (!val) continue
-    if (f.key === 'headers') {
-      try {
-        const parsed = JSON.parse(val)
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          errMsg.value = '请求头必须是 JSON 对象，例如 {"User-Agent":"..."}'
-          return null
-        }
-      } catch {
-        errMsg.value = '请求头必须是合法的 JSON 对象，例如 {"User-Agent":"..."}'
-        return null
-      }
-    }
-    payload[f.key] = val
-  }
-  return payload
-}
-
-async function saveConfig(payload: Record<string, string>) {
-  const r = await put<{ ok: true; config: ConfigFlags }>(`${props.apiBase}/sources/${props.sourceId}/config`, payload)
-  applyConfig(r.config)
-  for (const k of Object.keys(payload) as Field[]) form[k] = ''
+async function update(value: string | null) {
+  const r = await put<{ ok:true; config:ConfigFlags }>(`${props.apiBase}/sources/${props.sourceId}/config`, {headers:value})
+  configured.value = !!r.config.headers_configured
+  headers.value = ''
   emit('saved')
 }
-
 async function save() {
   if (busy.value) return
   errMsg.value = ''
-  const payload = buildPayload()
-  if (!payload) return
-  if (!Object.keys(payload).length) {
-    toast('没有需要保存的修改', 'info')
+  const value = headers.value.trim()
+  if (!value) { toast('没有需要保存的修改', 'info'); return }
+  try {
+    const parsed = JSON.parse(value)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error()
+  } catch {
+    errMsg.value = '请求头必须是合法的 JSON 对象，例如 {"User-Agent":"..."}'
     return
   }
   saving.value = true
-  try {
-    await saveConfig(payload)
-    toast('配置已保存', 'ok')
-  } catch (e) {
-    errMsg.value = e instanceof Error ? e.message : '保存失败'
-    toast(errMsg.value, 'err')
-  } finally {
-    saving.value = false
-  }
+  try { await update(value); toast('配置已保存', 'ok') }
+  catch (e) { errMsg.value = e instanceof Error ? e.message : '保存失败'; toast(errMsg.value, 'err') }
+  finally { saving.value = false }
 }
-
-async function clearField(field: Field) {
+async function clear() {
   if (busy.value) return
   errMsg.value = ''
-  clearing.value = field
-  try {
-    const r = await put<{ ok: true; config: ConfigFlags }>(`${props.apiBase}/sources/${props.sourceId}/config`, {
-      [field]: null,
-    })
-    applyConfig(r.config)
-    form[field] = ''
-    emit('saved')
-    toast('已清除', 'ok')
-  } catch (e) {
-    errMsg.value = e instanceof Error ? e.message : '清除失败'
-    toast(errMsg.value, 'err')
-  } finally {
-    clearing.value = null
-  }
+  clearing.value = true
+  try { await update(null); toast('已清除', 'ok') }
+  catch (e) { errMsg.value = e instanceof Error ? e.message : '清除失败'; toast(errMsg.value, 'err') }
+  finally { clearing.value = false }
 }
-
-async function saveAndLogin() {
-  if (busy.value || !props.login) return
-  errMsg.value = ''
-  const account = form.account.trim()
-  const password = form.password
-  if (!account || !password) {
-    errMsg.value = '请先填写账号和密码；已保存的凭据不会回显，登录时需要重新输入'
-    return
-  }
-  const payload = buildPayload()
-  if (!payload) return
-  loggingIn.value = true
-  try {
-    await saveConfig(payload)
-    try {
-      const out = await props.login(account, password)
-      form.password = ''
-      if (out.savedToken) flags.token = true
-      if (out.savedCookie) flags.cookie = true
-      if (out.savedToken || out.savedCookie) {
-        const what = [out.savedToken ? 'Token' : '', out.savedCookie ? 'Cookie' : ''].filter(Boolean).join(' 和 ')
-        toast(`登录成功，已保存 ${what}`, 'ok')
-        emit('saved')
-      } else {
-        errMsg.value = '登录已执行，但书源没有返回 Token 或 Cookie，请手动填写 Token / Cookie'
-        toast(errMsg.value, 'info')
-      }
-    } catch (e) {
-      form.password = ''
-      errMsg.value = e instanceof Error ? e.message : '登录失败'
-      toast(errMsg.value, 'err')
-    }
-  } catch (e) {
-    errMsg.value = e instanceof Error ? e.message : '保存配置失败'
-    toast(errMsg.value, 'err')
-  } finally {
-    loggingIn.value = false
-  }
-}
-
 </script>
 
 <template>
   <SourceModal
     :title="sourceName + ' · 配置'"
-    description="配置保存在服务端，代理请求源站时注入。敏感字段不会回显，留空表示不修改。"
+    description="公开请求头配置保存在服务端；留空表示不修改。"
     :busy="busy"
     @close="emit('close')"
     @submit="save"
   >
-    <p v-if="loginPage" class="src-cfg-login">
-      <a class="btn btn-soft btn-sm" :href="loginPage" target="_blank" rel="noopener noreferrer">前往源站登录</a>
-      <span>登录后可在下方保存该源的 Cookie 或令牌，本站无法自动读取其他网站的登录信息。</span>
-    </p>
-
-    <p v-if="apiBase==='/api/read/admin'" class="src-hint">仅支持无需登录的书源。仅配置公开、非认证请求头。</p>
+    <p class="src-hint">仅支持无需登录的内容源。只配置公开请求偏好，如 User-Agent、Accept、Referer。</p>
     <div class="src-cfg-list">
-      <div v-for="f in visibilityFields" :key="f.key" class="field">
+      <div class="field">
         <div class="src-cfg-label">
-          <label :for="'src-cfg-' + f.key">{{ f.label }}</label>
-          <span class="src-pill" :class="{ ok: flags[f.key], dot: flags[f.key] }">
-            {{ flags[f.key] ? '已配置' : '未配置' }}
-          </span>
-          <button
-            v-if="flags[f.key]"
-            type="button"
-            class="src-btn danger src-cfg-clear"
-            :disabled="busy"
-            @click="clearField(f.key)"
-          >
-            <Loader2 v-if="clearing === f.key" class="size-3.5 animate-spin" />
-            清除
+          <label for="src-cfg-headers">请求头（JSON）</label>
+          <span class="src-pill" :class="{ok:configured,dot:configured}">{{ configured ? '已配置' : '未配置' }}</span>
+          <button v-if="configured" type="button" class="src-btn danger src-cfg-clear" :disabled="busy" @click="clear">
+            <Loader2 v-if="clearing" class="size-3.5 animate-spin" />清除
           </button>
         </div>
-        <textarea
-          v-if="f.multiline"
-          :id="'src-cfg-' + f.key"
-          v-model="form[f.key]"
-          class="ta src-cfg-ta"
-          :placeholder="apiBase==='/api/read/admin' && f.key==='headers' ? '{&quot;User-Agent&quot;:&quot;...&quot;}' : placeholderOf(f)"
-          autocomplete="off"
-          spellcheck="false"
-        ></textarea>
-        <input
-          v-else
-          :id="'src-cfg-' + f.key"
-          v-model="form[f.key]"
-          :type="f.secret ? 'password' : 'text'"
-          class="inp"
-          :placeholder="placeholderOf(f)"
-          autocomplete="new-password"
-          spellcheck="false"
-        />
-        <p v-if="f.hint" class="src-hint">{{ apiBase==='/api/read/admin' ? '只支持公开请求偏好，如 User-Agent、Accept、Referer。' : f.hint }}</p>
+        <textarea id="src-cfg-headers" v-model="headers" class="ta src-cfg-ta" :placeholder="configured ? '已配置，留空不修改；填写则覆盖' : '{&quot;User-Agent&quot;:&quot;...&quot;}'" autocomplete="off" spellcheck="false"></textarea>
       </div>
     </div>
-
-    <section v-if="canLogin" class="src-cfg-panel">
-      <div class="src-cfg-panel-head">
-        <b>账号密码登录</b>
-        <span class="src-pill">源脚本 account.login</span>
-      </div>
-      <p class="src-cfg-desc">
-        填写上面的账号和密码后点击登录：浏览器 Worker 会用源脚本登录一次，换到的 Token/Cookie
-        自动保存到服务端，之后访客通过代理使用，不会拿到凭据。
-      </p>
-      <div class="src-cfg-actions">
-        <button
-          type="button"
-          class="btn"
-          :disabled="busy || !form.account.trim() || !form.password"
-          @click="saveAndLogin"
-        >
-          <Loader2 v-if="loggingIn" class="size-3.5 animate-spin" />
-          {{ loggingIn ? '登录中…' : '保存并登录' }}
-        </button>
-      </div>
-    </section>
 
     <p v-if="errMsg" class="src-cfg-err" role="alert">{{ errMsg }}</p>
 

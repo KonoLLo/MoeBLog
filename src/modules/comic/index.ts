@@ -7,12 +7,11 @@ import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import { patchComicSourceScript } from './sourcePatch'
 import {
-  CONFIG_SUMMARY_COLUMNS,
+  BOOK_PUBLIC_CONFIG_SUMMARY_COLUMNS,
   allowedHostsForSource,
-  configSummary,
-  hasAccountLoginMethod,
+  bookPublicConfigSummary,
   isHostAllowed,
-  parseConfigUpdate,
+  parseBookPublicConfigUpdate,
   invalidateSourceConfig,
   type ConfigField,
 } from '../../lib/sourceConfig'
@@ -21,8 +20,7 @@ const comic = new Hono<{ Bindings: Bindings }>()
 
 /**
  * 启用的书源：连脚本一起给前端，前端在 Web Worker 里执行。
- * 这里只下发非敏感信息；Cookie/Token/账号密码保存在服务端，由代理层注入。
- * has_token 只告诉 Worker 用占位符填充书源运行时的 token 状态，不会返回真实凭据。
+ * 仅支持无需登录的公开书源；旧登录字段不再读取。
  */
 function parseOptions(raw:unknown) {
   if(typeof raw!=='string') return {}
@@ -33,12 +31,11 @@ comic.get('/sources', async (c) => {
   // 脚本正文很大（整批上百 KB），每进一次漫画页就重读 D1 并重新序列化不划算，
   // 所以整份结果进 KV；后台任何写操作都会清掉这个键，不会读到旧源。
   // 键名带版本，避免升级后读到旧缓存里曾经含有的账号密码。
-  const sources = await cached(c.env, 'comic-sources-v4', 3600, async () => {
+  const sources = await cached(c.env, 'comic-sources-public-v5', 3600, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT id, name, source_key, script, image_mode, is_special,
         (SELECT value FROM site_config WHERE key = 'comic_options:' || comic_sources.id) AS options_json,
-        CASE WHEN token IS NOT NULL AND TRIM(token) <> '' THEN 1 ELSE 0 END AS has_token,
-        CASE WHEN cookie IS NOT NULL AND TRIM(cookie) <> '' THEN 1 ELSE 0 END AS has_cookie
+        0 AS has_token, 0 AS has_cookie
        FROM comic_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id`,
     ).all()
     return results ?? []
@@ -100,7 +97,7 @@ comic.post('/sign', async (c) => {
     }
   }
 
-  const key = await makeFetchKey(c.env, c.env.DB, parsedBase.toString(), referer, ttl, scope)
+  const key = await makeFetchKey(c.env, c.env.DB, parsedBase.toString(), referer, ttl, scope, 'comic-public')
   return c.json({ key, ttl })
 })
 
@@ -112,13 +109,13 @@ admin.use('*', requireAdmin())
  */
 admin.use('*', async (c, next) => {
   await next()
-  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources-v4')
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'comic-sources-public-v5')
 })
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT id, name, source_key, enabled, image_mode, is_special, length(script) AS script_size,
-      ${CONFIG_SUMMARY_COLUMNS}, last_checked_at, last_latency_ms
+      ${BOOK_PUBLIC_CONFIG_SUMMARY_COLUMNS}, last_checked_at, last_latency_ms
      FROM comic_sources ORDER BY COALESCE(sort_order, id), id`,
   ).all()
   return c.json({ sources: results ?? [] })
@@ -158,10 +155,10 @@ admin.put('/sources/:id/config', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
-  const parsed = parseConfigUpdate(body)
+  const parsed = parseBookPublicConfigUpdate(body)
   if (!parsed.ok) return c.json({ error: parsed.error }, 400)
 
-  const cur = await c.env.DB.prepare('SELECT headers, cookie, token, account, password FROM comic_sources WHERE id = ?')
+  const cur = await c.env.DB.prepare('SELECT headers FROM comic_sources WHERE id = ?')
     .bind(id)
     .first<Record<ConfigField, string | null>>()
   if (!cur) return c.json({ error: '书源不存在' }, 404)
@@ -178,42 +175,7 @@ admin.put('/sources/:id/config', async (c) => {
 
   const next = { ...cur }
   for (const [field, value] of entries) next[field] = value
-  return c.json({ ok: true, config: configSummary(next) })
-})
-
-/** 书源 account.login 登录成功后，Worker 把换到的 Token/Cookie 存回服务端 */
-admin.post('/sources/:id/login-result', async (c) => {
-  const id = Number(c.req.param('id'))
-  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-
-  let body: { token?: unknown; cookie?: unknown }
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-
-  const parsed = parseConfigUpdate({ token: body.token, cookie: body.cookie })
-  if (!parsed.ok) return c.json({ error: parsed.error }, 400)
-
-  const cur = await c.env.DB.prepare('SELECT id FROM comic_sources WHERE id = ?').bind(id).first()
-  if (!cur) return c.json({ error: '书源不存在' }, 404)
-
-  const entries = (Object.entries(parsed.update) as [ConfigField, string | null][]).filter(
-    ([field, value]) => field === 'token' || field === 'cookie',
-  )
-  if (entries.length) {
-    const sets = entries.map(([field]) => `${field} = ?`).join(', ')
-    await c.env.DB.prepare(`UPDATE comic_sources SET ${sets} WHERE id = ?`)
-      .bind(...entries.map(([, value]) => value), id)
-      .run()
-    await invalidateSourceConfig(c.env, 'comic', id)
-  }
-  return c.json({
-    ok: true,
-    savedToken: entries.some(([field, value]) => field === 'token' && !!value),
-    savedCookie: entries.some(([field, value]) => field === 'cookie' && !!value),
-  })
+  return c.json({ ok: true, config: bookPublicConfigSummary(next) })
 })
 
 /** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
@@ -260,35 +222,12 @@ admin.post('/sources/batch', async (c) => {
   return c.json({ ok: true, count: ids.length })
 })
 
-/** 设置书源登录账号。两个都传空就是退出登录 */
-admin.put('/sources/:id/credentials', async (c) => {
-  const id = Number(c.req.param('id'))
-  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-
-  let body: { account?: unknown; password?: unknown }
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-
-  const account = String(body.account ?? '').trim().slice(0, 120)
-  const password = String(body.password ?? '').slice(0, 200)
-
-  const res = await c.env.DB.prepare('UPDATE comic_sources SET account = ?, password = ? WHERE id = ?')
-    .bind(account || null, password || null, id)
-    .run()
-  if (!res.meta.changes) return c.json({ error: '书源不存在' }, 404)
-  await invalidateSourceConfig(c.env, 'comic', id)
-  return c.json({ ok: true })
-})
-
 admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
   const row = await c.env.DB.prepare(
     `SELECT id, name, source_key, script, enabled, image_mode, is_special,
-     (SELECT value FROM site_config WHERE key = 'comic_options:' || comic_sources.id) AS options_json, ${CONFIG_SUMMARY_COLUMNS}
+     (SELECT value FROM site_config WHERE key = 'comic_options:' || comic_sources.id) AS options_json, ${BOOK_PUBLIC_CONFIG_SUMMARY_COLUMNS}
      FROM comic_sources WHERE id = ?`,
   )
     .bind(id)
@@ -298,7 +237,6 @@ admin.get('/sources/:id', async (c) => {
     source: {
       ...row,
       preferences:parseOptions(row.options_json),
-      has_account_login: hasAccountLoginMethod(String(row.script ?? '')) ? 1 : 0,
     },
   })
 })

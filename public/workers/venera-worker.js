@@ -9,8 +9,6 @@ import { digestBytes, hmacBytes } from '/vendor/venera-digest-4.2.0.js'
 const rawFetch = self.fetch.bind(self)
 // Public proxy/sign requests must never carry the browser's site session.
 const nativeFetch = (input, init = {}) => rawFetch(input, { ...init, credentials: 'omit' })
-// The validated same-origin admin save endpoint is the sole credentialed host request.
-const saveLoginResult = (input, init = {}) => rawFetch(input, { ...init, credentials: 'include', redirect: 'error' })
 const respond = self.postMessage.bind(self)
 // 仅宿主模块可创建固定地址的计算线程，漫画源仍看不到 Worker 构造函数。
 const ComputeWorker = self.Worker
@@ -1204,7 +1202,7 @@ class ComicSource {
   version = ''
   url = ''
 
-  // 仅表示服务端已配置凭据，过期与否由源站请求决定。
+  // 保留源脚本运行期的兼容状态；宿主不执行账号登录或注入凭据。
   get isLogged() {
     return storeOf(this).logged === true
   }
@@ -1905,13 +1903,10 @@ async function handleMessage(msg, callSignal) {
             const meta = instanceMeta.get(inst)
             const net = meta.net
             meta.publicCategoryPresets = s.publicCategoryPresets === true && s.hasToken === false && s.hasCookie === false
-            storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
+            storeOf(inst).logged = false
             let settings = []
             // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
             try { settings = sourceSettings(inst, s.settings) } catch {}
-            // 客户端不拿真实 token，只注入占位符让依赖「已登录」状态的书源继续工作，
-            // 真正的 token 在服务端代理转发时替换进去。
-            if (s.hasToken) inst.saveData('token', '__MOE_SRC_TOKEN__')
             await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
             checkGeneration()
             if (inst.key !== key) throw new Error('漫画源初始化时修改了标识')
@@ -1930,143 +1925,11 @@ async function handleMessage(msg, callSignal) {
           }
         }
         checkGeneration()
-        reply({ id: msg.id, ok: true, loaded, failed, loginErrors: [] })
+        reply({ id: msg.id, ok: true, loaded, failed })
       } finally {
         callSignal?.removeEventListener('abort', canceled)
         if (callSignal?.aborted) canceled()
       }
-      return
-    }
-
-    if (msg.cmd === 'login') {
-      const sourceKey = String(msg.sourceKey || '')
-      const script = String(msg.script || '')
-      // Admin login uses the configured key, not the script's public key/alias.
-      // Prefer the explicitly passed script, isolated from the reader's instance.
-      let inst = script ? null : [...sources.values()].find(s => instanceMeta.get(s)?.key === sourceKey)
-      if (!inst) {
-        if (!script) throw new Error('书源未加载：' + sourceKey)
-        inst = loadSource(sourceKey, script)
-        // A standalone admin login must not publish a source into the enabled reader set.
-        const net = instanceMeta.get(inst).net
-        await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
-      }
-      const meta = instanceMeta.get(inst)
-      if (!meta) throw new Error('书源网络未初始化')
-
-      await meta.net.runWithContext('', callSignal, async () => {
-        // 清掉加载时注入的占位 token，避免被误当成本次登录换到的真实 token
-        const data = storeOf(inst).data
-        for (const [k, v] of [...data.entries()]) {
-          if (typeof v === 'string' && /^__MOE_SRC_[A-Z]+__$/.test(v)) data.delete(k)
-        }
-
-        const loginFn = inst.account && typeof inst.account.login === 'function' ? inst.account.login : null
-        if (!loginFn) throw new Error('这个书源不支持账号密码登录')
-        const account = String(msg.account ?? '')
-        const password = String(msg.password ?? '')
-        if (!account || !password) throw new Error('请填写账号和密码')
-
-        const ret = await loginFn.call(inst.account, account, password)
-
-        const isUsable = (v) => typeof v === 'string' && v.trim() !== '' && !/^__MOE_SRC_[A-Z]+__$/.test(v.trim())
-        let token = ''
-        const priority = ['token', 'access_token', 'accessToken', 'auth_token', 'authToken']
-        for (const k of priority) {
-          const v = data.get(k)
-          if (isUsable(v)) {
-            token = v.trim()
-            break
-          }
-        }
-        if (!token) {
-          for (const [k, v] of data.entries()) {
-            if (/token/i.test(k) && isUsable(v)) {
-              token = v.trim()
-              break
-            }
-          }
-        }
-        if (!token && ret && typeof ret === 'object') {
-          for (const k of priority) {
-            if (isUsable(ret[k])) {
-              token = String(ret[k]).trim()
-              break
-            }
-          }
-          if (!token) {
-            for (const [k, v] of Object.entries(ret)) {
-              if (/token/i.test(k) && isUsable(v)) {
-                token = String(v).trim()
-                break
-              }
-            }
-          }
-        }
-        if (!token && isUsable(ret) && !/^(ok|success|true|done|登录成功|登陆成功)$/i.test(ret.trim())) {
-          token = ret.trim()
-        }
-
-        let cookie = meta.net.cookieHeader('')
-        if (!cookie) {
-          for (const k of ['cookie', 'cookies', 'cookieHeader']) {
-            const v = data.get(k)
-            if (isUsable(v)) {
-              cookie = v.trim()
-              break
-            }
-          }
-        }
-        if (!cookie && ret && typeof ret === 'object' && isUsable(ret.cookie)) cookie = ret.cookie.trim()
-
-        const body = {}
-        if (token) body.token = token
-        if (cookie) body.cookie = cookie
-
-        let savedToken = false
-        let savedCookie = false
-        if (Object.keys(body).length) {
-          let saveUrl = ''
-          try {
-            const u = new URL(String(msg.saveUrl ?? ''), self.location.origin)
-            if (
-              u.origin === self.location.origin &&
-              !u.username &&
-              !u.password &&
-              !u.search &&
-              !u.hash &&
-              /^\/api\/comic\/admin\/sources\/\d+\/login-result$/.test(u.pathname)
-            ) {
-              saveUrl = u.href
-            }
-          } catch {
-            saveUrl = ''
-          }
-          if (!saveUrl) throw new Error('保存登录结果的地址无效')
-          const r = await saveLoginResult(saveUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          })
-          let resp = null
-          try {
-            resp = await r.json()
-          } catch {
-            /* 非 JSON 响应下面按状态码报错 */
-          }
-          if (!r.ok) throw new Error(resp?.error || `保存登录结果失败（${r.status}）`)
-          savedToken = !!resp?.savedToken
-          savedCookie = !!resp?.savedCookie
-          if (savedToken || savedCookie) storeOf(inst).logged = true
-        }
-        reply({
-          id: msg.id,
-          ok: true,
-          savedToken,
-          savedCookie,
-          dataKeys: [...data.keys()].map(String).slice(0, 20),
-        })
-      })
       return
     }
 
@@ -2343,7 +2206,6 @@ self.onmessage = async (e) => {
   const call = { id: msg.id, controller, cmd: msg.cmd }
   if (msg.id != null) activeCalls.set(msg.id, call)
   // Changing the enabled source snapshot cancels queued/running reader work.
-  // Admin login is isolated and must not be interrupted by a reader reload.
   if (msg.cmd === 'load') {
     for (const other of activeCalls.values()) {
       if (other === call || (other.cmd !== 'call' && other.cmd !== 'load') || other.controller.signal.aborted) continue

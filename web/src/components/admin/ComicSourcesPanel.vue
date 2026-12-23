@@ -7,7 +7,6 @@ import { ChevronDown, ChevronUp, Download, Loader2, Search, Settings2, Trash2, U
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
-import { loginSource } from '@/lib/comicWorker'
 import ComicSourceOptions from './ComicSourceOptions.vue'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 
@@ -27,15 +26,10 @@ interface ComicSourceRow {
   enabled: number
   is_special: number
   headers_configured: number
-  cookie_configured: number
-  token_configured: number
-  account_configured: number
-  password_configured: number
 }
 
 interface ComicSourceDetail extends ComicSourceRow {
   script: string
-  has_account_login: number
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -239,19 +233,6 @@ async function openConfig(s: ComicSourceRow) {
   }
 }
 
-const configLogin = computed(() => {
-  const s = configTarget.value
-  if (!s) return undefined
-  return (account: string, password: string) =>
-    loginSource(
-      s.source_key,
-      s.script,
-      account,
-      password,
-      `${location.origin}${CAPI}/sources/${s.id}/login-result`,
-    )
-})
-
 onMounted(() => {
   load()
   window.addEventListener('keydown', onKey)
@@ -265,7 +246,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div class="src-head-copy">
         <p class="src-eyebrow">Content Sources · 内容源</p>
         <h1 class="src-title">漫画源</h1>
-        <p class="src-lead">Venera .js 书源，脚本在浏览器 Web Worker 沙箱里运行。管理书源、图片策略与默认源。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索。</p>
+        <p class="src-lead">Venera .js 书源，脚本在浏览器 Web Worker 沙箱里运行。仅支持无需登录的漫画源。管理书源、图片策略与默认源。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索。</p>
         <div class="src-stats" aria-label="漫画源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
@@ -534,10 +515,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       :source-id="configTarget.id"
       :source-name="configTarget.name"
       :initial="configTarget"
-      :definition="configTarget.script"
-      :supports-login="true"
-      :has-account-login="!!configTarget.has_account_login"
-      :login="configLogin"
       @close="configTarget = null"
       @saved="load"
     />

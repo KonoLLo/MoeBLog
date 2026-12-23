@@ -94,11 +94,7 @@ const STATEMENTS: string[] = [
     sort_order INTEGER,
     last_checked_at INTEGER,
     last_latency_ms INTEGER,
-    account TEXT,
-    password TEXT,
     headers TEXT,
-    cookie TEXT,
-    token TEXT,
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_comic_sources_enabled ON comic_sources(enabled)`,
@@ -239,11 +235,7 @@ let readyUntil = 0
 /** 老库升级要补的列：表名、列名、类型 */
 const NEED_COLUMNS: [string, string, string][] = [
   ['posts', 'cover', 'TEXT'],
-  ['comic_sources', 'account', 'TEXT'],
-  ['comic_sources', 'password', 'TEXT'],
   ['comic_sources', 'headers', 'TEXT'],
-  ['comic_sources', 'cookie', 'TEXT'],
-  ['comic_sources', 'token', 'TEXT'],
   // 后台要手动调源的先后；NULL 表示还没排过，查询时按 id 兜底
   ['comic_sources', 'sort_order', 'INTEGER'],
   ['book_sources', 'sort_order', 'INTEGER'],

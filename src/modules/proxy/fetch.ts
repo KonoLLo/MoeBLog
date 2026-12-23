@@ -2,7 +2,6 @@ import type { Context } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { getSecret } from '../../lib/secret'
 import {
-  applySourceConfig,
   loadSourceConfig,
   applyPublicBookHeaders,
   isPublicBookHeader,
@@ -51,7 +50,7 @@ export async function makeFetchKey(
   referer: string,
   ttlSec = 3600,
   scope?: FetchScope,
-  purpose?: 'book-public',
+  purpose?: 'book-public' | 'comic-public',
 ): Promise<string> {
   const parsedBase = parsePublicHttpUrl(base)
   if (!parsedBase) throw new Error('主地址不合法')
@@ -75,7 +74,7 @@ export interface FetchKey {
   base: string
   referer: string
   scope: FetchScope | null
-  purpose?: 'book-public'
+  purpose?: 'book-public' | 'comic-public'
 }
 
 export async function parseFetchKey(env: Bindings, db: D1Database, key: string): Promise<FetchKey | null> {
@@ -93,15 +92,15 @@ export async function parseFetchKey(env: Bindings, db: D1Database, key: string):
         scope = { kind, id }
       }
     }
-    if(o.p !== undefined && o.p !== 'book-public')return null
-    const payload = (scope ? `${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `${o.b}|${referer}|${o.e}`) + (o.p === 'book-public' ? '|purpose:book-public' : '')
+    if(o.p !== undefined && o.p !== 'book-public' && o.p !== 'comic-public')return null
+    const payload = (scope ? `${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `${o.b}|${referer}|${o.e}`) + (o.p === 'book-public' || o.p === 'comic-public' ? '|purpose:' + o.p : '')
     const expect = await hmacB64(await getSecret(env, db, 'stream'), payload)
     if (!safeEqual(expect, o.s)) return null
 
     const base = parsePublicHttpUrl(o.b)
     if (!base) return null
     if (referer && !parseHttpReferer(referer)) return null
-    return { base: o.b, referer, scope, ...(o.p === 'book-public' ? {purpose:'book-public' as const} : {}) }
+    return { base: o.b, referer, scope, ...(o.p === 'book-public' || o.p === 'comic-public' ? {purpose:o.p as 'book-public' | 'comic-public'} : {}) }
   } catch {
     return null
   }
@@ -193,9 +192,11 @@ function edgeCache(): Cache | null {
   }
 }
 
-function cacheKeyFor(url: string, referer: string): Request | null {
+function cacheKeyFor(url: string, referer: string, anonymousComic = false): Request | null {
   try {
     const q = new URLSearchParams({ u: url })
+    // Do not read old shared cache entries after retiring comic credentials.
+    if (anonymousComic) q.set('mode', 'comic-public-v1')
     if (referer) q.set('r', referer)
     return new Request(`https://edge-proxy.invalid/fetch?${q.toString()}`, { method: 'GET' })
   } catch {
@@ -327,6 +328,7 @@ export async function handleFetch(c: Context<Env>) {
   if (!parsed) return c.json({ error: '密钥无效或已过期' }, 403)
 
   const publicBook=parsed.purpose==='book-public'||parsed.scope?.kind==='book'
+  const publicComic=parsed.purpose==='comic-public'||parsed.scope?.kind==='comic'
   const target = parsePublicHttpUrl(raw)
   if (!target) {
     const invalid = (() => {
@@ -357,7 +359,7 @@ export async function handleFetch(c: Context<Env>) {
   for (const [k, v] of Object.entries(c.req.header())) {
     const m = k.match(/^x-proxy-(.+)$/i)
     if (!m || !FORWARDABLE.has(m[1].toLowerCase())) continue
-    if(publicBook && !isPublicBookHeader(m[1])) continue
+    if((publicBook||publicComic) && !isPublicBookHeader(m[1])) continue
     try {
       baseHeaders.set(m[1].toLowerCase(), v)
     } catch {
@@ -381,15 +383,11 @@ export async function handleFetch(c: Context<Env>) {
     cfg: SourceSecretColumns | null,
   ): { headers: Headers; initial: URL; body?: string } | null => {
     const headers = new Headers(baseHeaders)
-    let finalUrl = target.toString()
-    let finalBody = reqBody
-    if (publicBook) {
-      if (parsed.scope?.kind==='book' && cfg) applyPublicBookHeaders(headers,cfg.headers)
+    const finalUrl = target.toString()
+    const finalBody = reqBody
+    if (publicBook || publicComic) {
+      if (parsed.scope && cfg) applyPublicBookHeaders(headers,cfg.headers)
       if ([finalUrl,finalBody,...headers.values()].some(value=>value?.includes('__MOE_SRC_'))) return null
-    } else if (cfg) {
-      const applied = applySourceConfig({ url: finalUrl, headers, body: finalBody }, cfg)
-      finalUrl = applied.url
-      finalBody = applied.body
     }
     const initial = parsePublicHttpUrl(finalUrl)
     if (!initial || !sameHost(initial, base)) return null
@@ -420,7 +418,7 @@ export async function handleFetch(c: Context<Env>) {
     // 边缘缓存按目标地址（+稳定的 Referer）作键，不把带过期时间的签名参数算进去。
     // 带认证/Cookie 等凭证的请求不进共享缓存，避免串号或泄露私有内容。
     cache = method === 'GET' && !noCache && !hasSensitiveHeaders(prepared.headers) ? edgeCache() : null
-    cacheReq = cache ? cacheKeyFor(prepared.initial.toString(), parsed.referer) : null
+    cacheReq = cache ? cacheKeyFor(prepared.initial.toString(), parsed.referer, publicComic) : null
     if (cache && cacheReq) {
       try {
         const hit = await cache.match(cacheReq)

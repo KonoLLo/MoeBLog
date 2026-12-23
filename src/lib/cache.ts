@@ -212,6 +212,7 @@ export async function clearCaches(env: Bindings): Promise<string[]> {
     'site-config',
     'blog-meta:v2',
     'comic-sources-v4',
+    'comic-sources-public-v5',
     'read-sources-public-v3',
     'proxy-rules',
     'openlist-token',

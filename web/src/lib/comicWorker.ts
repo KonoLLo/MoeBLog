@@ -7,18 +7,12 @@ import { cacheDelete, cached, TTL } from '@/lib/sessionCache'
 export interface WorkerSource {
   key: string
   script: string
-  /** 服务端已保存 token 时，Worker 只注入占位符，真实值由代理注入 */
+  /** 旧缓存兼容标记，仅用于限制公开静态功能，不用于登录或注入凭据 */
   hasToken?: boolean
   settings?: Record<string,string|number|boolean>
   hasCookie?: boolean
   /** Explicit ordinary/public metadata, used for static category presets and neutral search options. */
   publicCategoryPresets?: true
-}
-
-export interface LoginResult {
-  savedToken: boolean
-  savedCookie: boolean
-  dataKeys?: string[]
 }
 
 export interface PublicSearchGroup {
@@ -80,7 +74,6 @@ let reloadPromise: Promise<unknown> | null = null
 export interface LoadedSourcesResult {
   loaded: LoadedSource[]
   failed: { key: string; error: string }[]
-  loginErrors?: { key: string; error: string }[]
 }
 
 interface PendingCall {
@@ -95,7 +88,6 @@ const pending = new Map<number, PendingCall>()
 const rawPending = new Map<string, SharedEntry>()
 
 const LOAD_TIMEOUT = 45_000
-const LOGIN_TIMEOUT = 45_000
 const CALL_TIMEOUT = 25_000
 const IMAGE_TIMEOUT = 45_000
 
@@ -321,22 +313,6 @@ export async function loadSources(input: WorkerSource[], signal?: AbortSignal, f
     lastLoadResult = res
   }
   return res
-}
-
-/** 用源脚本的 account.login 登录一次，把换到的 Token/Cookie 交给服务端保存 */
-export async function loginSource(
-  sourceKey: string,
-  script: string,
-  account: string,
-  password: string,
-  saveUrl: string,
-): Promise<LoginResult> {
-  const res = await send<LoginResult>(
-    { cmd: 'login', sourceKey, script, account, password, saveUrl },
-    LOGIN_TIMEOUT,
-    '登录超时',
-  )
-  return { savedToken: !!res.savedToken, savedCookie: !!res.savedCookie, dataKeys: res.dataKeys }
 }
 
 /** 这个源正文图 / 封面要不要走 Worker 图片管线（有 onImageLoad / onThumbnailLoad 的才要） */
