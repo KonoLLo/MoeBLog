@@ -1,7 +1,9 @@
 // Opt-in, existing GitHub-hosted Ubuntu runner only; no browser downloads.
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { createServer } from 'vite'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -128,11 +130,13 @@ function uiDocument(url){
 }
 const uiMedia=[]
 const fail=[]
+let localAudit
 const fixture = {
   name:'isolated-reader-fixtures',
   configureServer(server) {
     server.middlewares.use((req,res,next)=>{
       const u=new URL(req.url,'http://127.0.0.1')
+      if(localAudit&&(/^\/(?:api|proxy)\//.test(u.pathname)||req.method!=='GET'))localAudit.push(req.method+' '+u.pathname)
       const send=(body,type,status=200)=>{res.writeHead(status,{'content-type':type,'cache-control':'no-store'});res.end(body)}
       if(u.pathname==='/__browser_acceptance')return send('<!doctype html><meta charset="utf-8"><title>Reader acceptance</title><body></body>','text/html')
       const apiFixture={'/api/site-config':uiConfig,'/api/auth/me':{admin:false},'/api/read/sources':{sources},'/api/read/source-levels':{sources:sources.map(({id,is_special})=>({id,is_special}))},'/api/cover-list':{covers:[]}}
@@ -424,6 +428,71 @@ try {
   assert.equal(await js('const p=window.__fixturePlayer;return p.lrc.value.length===0&&p.lrcIdx.value===-1&&!p.active.value'),true,'closing clears lyrics and no late refill')
   assert.equal(uiHits.filter(([mode,part])=>mode==='audio'&&part==='slow-lrc').length,1,'one canceled chapter response')
   console.log('PASS local LRC canceled during actual Vue pending chapter, no late refill')
+  // Real browser file chooser with original local files only. No browser API mocking.
+  const temp=mkdtempSync(join(tmpdir(),'moe-local-txt-fixture-'))
+  try{
+    const localName='原创本地小说'
+    const literal='<script>window.__txtExecuted=true</script><img src="https://malicious.invalid/nonexistent.png">'
+    const txt=join(temp,localName+'.txt'),bad=join(temp,'错误格式.epub'),huge=join(temp,'超限.txt'),replacement=join(temp,'替换原创.txt')
+    writeFileSync(txt,'第一章 原创本地开头\n'+literal+'\n'+('原创本地段落，供实际分页阅读验收。'.repeat(50)+'\n').repeat(12)+'第二章 原创本地结尾\n这是原创末尾。')
+    writeFileSync(bad,'错误格式');writeFileSync(huge,Buffer.alloc(4*1024*1024+1,65));writeFileSync(replacement,'唯一替换正文')
+    await wd(session+'/url','POST',{url:'http://127.0.0.1:4176/read/'})
+    await wait('return !!document.querySelector(".discovery .sel-btn")','normal discovery before local import')
+    await delay(400)
+    localAudit=[]
+    const beforeHits=uiHits.length,beforeMedia=uiMedia.length
+    const storedBefore=await js('return JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([k])=>k==="moehub_book_progress"||k==="moe.shelf.book"||k==="moe.shelf.book.pos")))')
+    const chooseFile=async path=>{
+      const input=await wd(session+'/element','POST',{using:'css selector',value:'input[aria-label="选择本地 TXT 文件"]'})
+      await wd(session+'/element/'+input['element-6066-11e4-a52e-4f735466cecf']+'/value','POST',{text:path})
+    }
+    await chooseFile(bad)
+    await wait('return [...document.querySelectorAll("[role=alert]")].some(e=>e.textContent.includes(".txt"))','reject wrong extension')
+    await chooseFile(huge)
+    await wait('return [...document.querySelectorAll("[role=alert]")].some(e=>e.textContent.includes("4 MiB"))','reject oversize')
+    await chooseFile(txt)
+    await wait('return document.querySelector(".book-detail h1")?.textContent.includes(arguments[0])&&document.querySelectorAll(".toc-list button").length===2','actual local file directory',[localName])
+    assert.equal(await js('return !document.querySelector(".book-detail").textContent.includes("加入书架")'),true)
+    await click('.toc-list button','第一章')
+    await wait('return document.querySelector(".b-reader .prose")?.textContent.includes(arguments[0])','literal markup rendered as text',[literal])
+    assert.equal(await js('return !document.querySelector(".b-reader .prose script,.b-reader .prose img,.b-reader .prose a")&&!window.__txtExecuted'),true)
+    await click('.rd-top-btn[aria-label=阅读设置]')
+    assert.equal(await js('return !document.querySelector(".b-set-drawer").textContent.includes("保存本章")'),true)
+    if(await js('return !document.querySelector(".b-reader .prose.paged")'))await click('.b-set-chip','切为分页')
+    await click('.rd-drawer-close')
+    await wait('return !!document.querySelector(".b-reader .prose.paged")&&Number(document.querySelector(".rd-page .total")?.textContent.slice(1))>1','real local paginated chapter')
+    await wd(session+'/actions','POST',{actions:[{type:'key',id:'local-keyboard',actions:[{type:'keyDown',value:'\uE014'},{type:'keyUp',value:'\uE014'}]}]})
+    await wait('return Number(document.querySelector(".rd-page b")?.textContent)>1','local keyboard page turn')
+    await click('.rd-action','目录')
+    await click('.b-toc-item','第二章')
+    await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是原创末尾")','local directory chapter switch')
+    await click('.rd-action','上一章')
+    await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("原创本地段落")','local previous chapter')
+    await click('.rd-top-btn[aria-label=阅读设置]')
+    await click('.b-set-chip','切为滚动')
+    await click('.rd-drawer-close')
+    await wait('return !document.querySelector(".b-reader .prose.paged")','local scroll mode')
+    await click('.rd-action','下一章')
+    await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是原创末尾")','local next chapter')
+    await click('.rd-back')
+    await wait('return !!document.querySelector(".book-detail .toc-list")','return to local directory')
+    await click('.book-actions button','继续阅读')
+    await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是原创末尾")','same-session resume')
+    await click('.rd-back');await click('.browse-bar button','关闭本地文件')
+    await wait('return !!document.querySelector("input[aria-label=\"选择本地 TXT 文件\"]")&&!document.body.textContent.includes("这是原创末尾")','local file closed')
+    await chooseFile(replacement)
+    await wait('return document.querySelector(".book-detail h1")?.textContent.includes("替换原创")','replacement local file')
+    await click('.toc-list button','第 1 节')
+    await wait('return document.querySelector(".b-reader .prose")?.textContent==="唯一替换正文"','no previous content in replacement')
+    assert.equal(await js('return JSON.stringify(Object.fromEntries(Object.entries(localStorage).filter(([k])=>k==="moehub_book_progress"||k==="moe.shelf.book"||k==="moe.shelf.book.pos")))'),storedBefore,'no local book or progress persistence')
+    assert.equal(await js('return !JSON.stringify(localStorage).includes("原创本地小说")&&!JSON.stringify(localStorage).includes("唯一替换正文")'),true)
+    assert.deepEqual(localAudit,[],'no API/POST/proxy calls during local file reading')
+    assert.equal(uiHits.length,beforeHits);assert.equal(uiMedia.length,beforeMedia)
+    localAudit=undefined
+    await wd(session+'/refresh','POST',{})
+    await wait('return !!document.querySelector(".discovery")&&!document.querySelector(".b-reader")&&!document.body.textContent.includes("唯一替换正文")','refresh does not restore file content')
+    console.log('PASS actual local TXT chooser, bounded rejection, literal markup, pagination, scroll, directory/chapters, same-session resume, close/replacement/refresh, zero API/proxy/media requests or file persistence')
+  }finally{localAudit=undefined;rmSync(temp,{recursive:true,force:true})}
   result.value.audioFormats=audioFormatResults
   assert.ok(uiMedia.includes('https://media.example.org/ui.png')&&uiMedia.includes('https://media.example.org/ui.wav'))
   for(const mode of ['text','image','audio'])for(const part of ['search','book','toc','chapter'])assert.ok(uiHits.some(h=>h[0]===mode&&h[1]===part),mode+' '+part)
