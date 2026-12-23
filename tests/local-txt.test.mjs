@@ -27,3 +27,15 @@ test('本地TXT拒不支持格式、空/二进制/无效编码、大小与章节
     ['x.txt',utf8(Array.from({length:2049},(_,i)=>'第'+(i+1)+'章 标题\n正文').join('\n'))]
   ])assert.throws(()=>parseLocalTxt(name,bytes))
 })
+
+test('独立静态TXT发布物与锁定构建、HTTP hash CSP精确一致',async()=>{
+  const {generateLocalTxt}=await import('../scripts/build-local-txt.mjs')
+  const {readFile}=await import('node:fs/promises')
+  const {html,block,policy}=await generateLocalTxt()
+  assert.equal(await readFile(new URL('../public/local-txt.html',import.meta.url),'utf8'),html)
+  assert.ok((await readFile(new URL('../public/_headers',import.meta.url),'utf8')).includes(block))
+  assert.match(policy,/sandbox allow-scripts;/)
+  assert.doesNotMatch(policy,/allow-same-origin|unsafe-inline|unsafe-eval/)
+  assert.match(policy,/connect-src 'none'/)
+  assert.match(html,/<input id="file"[^>]+disabled>/)
+})

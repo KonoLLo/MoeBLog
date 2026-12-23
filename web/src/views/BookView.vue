@@ -50,7 +50,6 @@ import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type Sour
 import { prepareLegadoAudioQueue, legadoAlbumIdentity, legadoChapterIdentity } from '@/music/legadoAudioQueue'
 import { readAlbumProgress } from '@/music/progress'
 import { enqueue } from '@/music/player'
-import { parseLocalTxt, localTxtHtml, type LocalTxtBook, type TxtEncoding } from '@/lib/localTxt'
 
 interface SourceRow {
   id: number
@@ -74,27 +73,9 @@ const RSET_KEY = 'moehub_read_prefs'
 
 type Stage = 'home' | 'browse' | 'section' | 'detail' | 'reader' | 'results'
 const stage = ref<Stage>('home')
-const localTxt=ref<LocalTxtBook>()
-const localEncoding=ref<TxtEncoding>('auto')
-const localLoading=ref(false)
-const localError=ref('')
-const localInput=ref<HTMLInputElement>()
-const localRecent=ref<Chapter|null>(null)
-const localPositions=new Map<string,number>()
-let localOpenSeq=0
-let localHomeError=''
-let localFileReader:FileReader|undefined
-function cancelLocalOpen(){
-  localOpenSeq++
-  if(localFileReader?.readyState===FileReader.LOADING)localFileReader.abort()
-  localFileReader=undefined
-  localLoading.value=false
-}
-
 
 // 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
 watch(stage, (s) => {
-  if(s!=='home'){cancelLocalOpen();localError.value=''}
   if (s !== 'detail') { legadoAudioScope.abort(); preparingAudio.value=false }
   immersive.value = s === 'reader'
   if (s !== 'reader') {
@@ -119,8 +100,6 @@ const legadoAudioScope = new RequestScope()
 const prefetchScope = new NextChapter<string>(TTL.content)
 
 onBeforeUnmount(() => {
-  cancelLocalOpen()
-  clearLocalTxt()
   bootScope.abort()
   pickScope.abort()
   sectionsScope.abort()
@@ -171,7 +150,7 @@ const book = ref<{ url: string; name: string; mediaKind?: BookMediaKind } | null
 const info = ref<BookInfo | null>(null)
 const infoLoading = ref(false)
 const coverBroken = ref(false)
-const bookCover = computed(() => localTxt.value ? undefined : shencouCover(book.value?.url || '') || info.value?.cover)
+const bookCover = computed(() => shencouCover(book.value?.url || '') || info.value?.cover)
 const chapters = ref<Chapter[]>([])
 const curChapter = ref<Chapter | null>(null)
 const preparingAudio = ref(false)
@@ -314,7 +293,7 @@ async function texts(action:'list'|'save'|'remove'|'clear',item?:SavedEntry|Save
   try {
     if(action==='clear' && !await confirmDialog({title:'清除本地正文',text:'删除所有已保存的章节？',okText:'清除',danger:true}))return
     if(action==='save'){
-      if(localTxt.value||!html.value||!activeKey.value)return
+      if(!html.value||!activeKey.value)return
       item={key:activeKey.value,title:book.value?.name+' · '+curChapter.value?.name,html:html.value,at:Date.now()}
       if(html.value.length>500000 || (saved.value.length>=40&&!saved.value.some(x=>x.key===item?.key)))return toast('单章过大或已达 40 章，请先清理','err')
     }
@@ -354,13 +333,12 @@ function recordPosition() {
   } else {
     showTop.value = scrollY > innerHeight
   }
-  if(localTxt.value){localPositions.set(activeKey.value,ratio);return}
   if (shelf.positions.value[activeKey.value] !== ratio) shelf.remember(activeKey.value, ratio)
 }
 
 function updateReading() {
   recordPosition()
-  if(isImageReader.value||localTxt.value)return
+  if(isImageReader.value)return
   const box = pageBox.value
   if (prepared || !box || !curChapter.value || !activeKey.value || stage.value !== 'reader') return
   const screens = readerPaged.value ? pageTotal.value : document.documentElement.scrollHeight / Math.max(1, innerHeight)
@@ -1343,12 +1321,10 @@ const kindTags = computed(() =>
 )
 
 function retryToc() {
-  if(localTxt.value)return
   if (book.value) void openBook(srcIndex.value, book.value.url, book.value.name, true)
 }
 
 async function openBook(idx: number, bookUrl: string, title: string, fresh = false, mediaKind?: BookMediaKind) {
-  cancelLocalOpen();clearLocalTxt()
   legadoAudioScope.abort()
   preparingAudio.value = false
   audioRecent.value = null
@@ -1421,7 +1397,6 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
 // The type of the actual item/episode takes precedence over the source's default.
 // A mixed-source audiobook must never fall through to the HTML text reader.
 function chapterKind(chapter?: Chapter): BookMediaKind {
-  if(localTxt.value)return 'text'
   return chapter?.mediaKind || info.value?.mediaKind || book.value?.mediaKind ||
     (curSource.value ? sourceMediaKind(curSource.value) : 'text')
 }
@@ -1484,87 +1459,9 @@ async function playLegadoChapter(chapter: Chapter, restart = false) {
   }
 }
 
-function clearLocalTxt(){
-  if(!localTxt.value)return
-  localTxt.value=undefined
-  localRecent.value=null
-  localPositions.clear()
-  curChapter.value=null
-  chapters.value=[]
-  html.value=''
-  activeKey.value=''
-  tocQuery.value=''
-  showSet.value=false;showToc.value=false
-}
-function releaseLocalOnPageHide(){
-  if(localTxt.value){backHome()}
-  else cancelLocalOpen()
-}
-onMounted(()=>window.addEventListener('pagehide',releaseLocalOnPageHide))
-onBeforeUnmount(()=>window.removeEventListener('pagehide',releaseLocalOnPageHide))
-
-async function openLocalTxt(event:Event){
-  const input=event.target as HTMLInputElement
-  const file=input.files?.[0]
-  input.value=''
-  if(!file||stage.value!=='home')return
-  cancelLocalOpen()
-  const seq=localOpenSeq
-  const encoding=localEncoding.value
-  localLoading.value=true;localError.value=''
-  try{
-    if(!/\.txt$/i.test(file.name))throw Error('请选择 .txt 纯文本文件')
-    if(!file.size||file.size>4*1024*1024)throw Error('TXT 文件为空或超过 4 MiB')
-    const pending=new Promise<ArrayBuffer>((ok,fail)=>{
-      const reader=new FileReader()
-      localFileReader=reader
-      reader.onerror=()=>fail(Error('无法读取 TXT'))
-      reader.onabort=()=>fail(Error('已取消打开 TXT'))
-      reader.onload=()=>reader.result instanceof ArrayBuffer?ok(reader.result):fail(Error('无法读取 TXT'))
-      reader.readAsArrayBuffer(file)
-    })
-    const buffer=await pending
-    if(seq!==localOpenSeq||stage.value!=='home')return
-    const parsed=parseLocalTxt(file.name,new Uint8Array(buffer),encoding)
-    if(seq!==localOpenSeq||stage.value!=='home')return
-    // Stop pre-existing ordinary source work; local text never goes through it.
-    localHomeError=err.value||(booting.value||loadingSections.value?'书源加载已暂停，可重新加载或搜索':'')
-    bootScope.abort();pickScope.abort();sectionsScope.abort();searchScope.abort()
-    stopPageRequests();readingSeqReset();detailSeq++;sectionSeq++;catSeq++;sectionsSeq++;searchSeq++
-    booting.value=false;loadingSections.value=false;loadingSection.value=false;loadingCat.value=false;searching.value=false
-    infoLoading.value=false;loadingChapter.value=false
-    clearLocalTxt()
-    localTxt.value=parsed
-    book.value=null;info.value=null;html.value='';imagePages.value=[];activeKey.value=''
-    chapters.value=parsed.chapters.map((c,i)=>({name:c.name,url:'local-txt:'+i,index:i,mediaKind:'text'}))
-    curChapter.value=null;localRecent.value=null;tocQuery.value='';tocPage.value=1
-    err.value='';fromStage.value='home';stage.value='detail'
-    window.scrollTo({top:0,behavior:'instant'})
-  }catch(e){if(seq===localOpenSeq&&stage.value==='home')localError.value=e instanceof Error?e.message:'无法读取 TXT'}
-  finally{if(seq===localOpenSeq){if(localFileReader?.readyState===FileReader.LOADING)localFileReader.abort();localFileReader=undefined;localLoading.value=false}}
-}
-
-async function readLocalTxt(chapter:Chapter,resume:boolean,fromEnd:boolean){
-  const current=localTxt.value
-  const index=chapters.value.findIndex(c=>c===chapter)
-  if(!current||index<0||!current.chapters[index])return
-  clearTimeout(scrollTimer);recordPosition();readerScope.abort();prefetchScope.abort()
-  const seq=++readSeq
-  activeKey.value='';html.value='';err.value='';showSet.value=false;showToc.value=false;chromeVisible.value=true
-  curChapter.value=chapter;localRecent.value=chapter;loadingChapter.value=true;stage.value='reader'
-  html.value=localTxtHtml(current.chapters[index])
-  activeKey.value=chapter.url
-  loadingChapter.value=false
-  await nextTick()
-  if(seq!==readSeq||localTxt.value!==current||stage.value!=='reader')return
-  restorePosition(fromEnd?1:resume?localPositions.get(chapter.url)??0:0)
-  updateReading()
-}
-
 let readSeq = 0
 
 async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) {
-  if(localTxt.value){await readLocalTxt(chapter,resume,fromEnd);return}
   const kind = chapterKind(chapter)
   if (kind === 'audio') { await playLegadoChapter(chapter); return }
   if(kind==='image'&&!imageAllowed(chapter)){toast('该章节不是可直接阅读的普通图片','err');return}
@@ -1638,7 +1535,6 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
 
 /** 只预取一章，快速翻页时接手还没完成的任务。 */
 function prefetchNext(chapter: Chapter) {
-  if(localTxt.value)return
   const src = curSource.value
   if (!src) return
   const index = chapters.value.findIndex((item) => item.url === chapter.url)
@@ -1653,7 +1549,6 @@ function prefetchNext(chapter: Chapter) {
 
 /** 目录页的「继续阅读」：优先匹配章节地址，旧记录仅在标题唯一时恢复 */
 const recentChapter = computed(() => {
-  if(localTxt.value)return localRecent.value
   if (isAudioBook.value) return audioRecent.value
   if(isImageBook.value)return imageRecent.value
   const b = book.value
@@ -1723,10 +1618,6 @@ function findOtherEdition() {
 }
 
 function backHome() {
-  const homeError=localTxt.value?localHomeError:''
-  localHomeError=''
-  cancelLocalOpen();localError.value=''
-  clearLocalTxt()
   detailSeq += 1
   sectionSeq += 1
   catSeq += 1
@@ -1741,12 +1632,11 @@ function backHome() {
   chapters.value = []
   html.value = ''
   imagePages.value=[];imageRecent.value=null;imagePositions.clear()
-  err.value = homeError
+  err.value = ''
 }
 
 /** 详情页返回：回搜索/分类结果或分区页，保留原来的列表状态 */
 function backFromBook() {
-  if(localTxt.value){backHome();return}
   detailSeq += 1
   detailScope.abort()
   readerScope.abort()
@@ -1839,15 +1729,11 @@ onMounted(() => {
 <template>
   <!-- ===== 首页 ===== -->
   <template v-if="stage==='home'">
-  <section class="card p-3 mb-3 flex flex-wrap items-center gap-2" aria-label="本地 TXT 阅读">
-    <button type="button" class="btn btn-soft" @click="localInput?.click()">打开本地 TXT</button>
-    <input ref="localInput" type="file" accept=".txt,text/plain" hidden @change="openLocalTxt" aria-label="选择本地 TXT 文件">
-    <label class="text-sm text-dim">编码 <select v-model="localEncoding" class="inp" aria-label="TXT 编码"><option value="auto">UTF-8 / UTF-16 BOM</option><option value="gb18030">GB18030</option></select></label>
-    <small class="text-dim">仅本次阅读 · 不上传 · 最大 4 MiB</small>
-    <span v-if="localLoading" role="status" class="text-sm">正在打开…</span>
-    <p v-if="localError" role="alert" class="text-sm text-dim w-full">{{localError}}</p>
-  </section>
-  <Discovery kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
+    <section class="card p-3 mb-3 flex flex-wrap items-center gap-2" aria-label="本地 TXT 阅读">
+      <a href="/local-txt" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="btn btn-soft">打开本地 TXT（独立窗口）</a>
+      <small class="text-dim">独立阅读工具 · 仅本次阅读 · 最大 4 MiB</small>
+    </section>
+    <Discovery kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
   </template>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
@@ -2014,8 +1900,7 @@ onMounted(() => {
 
   <!-- ===== 目录 ===== -->
   <div v-else-if="stage === 'detail'" class="book-detail space-y-5">
-    <BrowseBar v-if="localTxt" back-label="关闭本地文件" @back="backHome" />
-    <DetailActions v-else :origin="fromStage" unit="书架" :ready="!!book && !!chapters.length"
+    <DetailActions :origin="fromStage" unit="书架" :ready="!!book && !!chapters.length"
       :saved="!!book && shelf.contains(sourceKey,book.url)" @back="backFromBook"
       @toggle="book && shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex),cover:bookCover})" />
     <section class="card p-6">
@@ -2032,12 +1917,12 @@ onMounted(() => {
           />
         </div>
         <div class="min-w-0 flex-1">
-          <h1 class="text-[20px] font-extrabold">{{ localTxt?.title || info?.name || book?.name }}</h1>
+          <h1 class="text-[20px] font-extrabold">{{ info?.name || book?.name }}</h1>
           <p class="mt-1 text-[13px] text-faint">
             <span v-if="info?.author" class="block">{{ info.author }}</span>
-            {{ localTxt ? '本地 TXT（仅本次阅读）' : curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} {{isAudioBook ? '集' : '章'}}
+            {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} {{isAudioBook ? '集' : '章'}}
           </p>
-          <div v-if="!localTxt && kindTags.length" class="mt-2 flex flex-wrap gap-1.5">
+          <div v-if="kindTags.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="t in kindTags" :key="t" class="chip">{{ t }}</span>
           </div>
           <p v-if="info?.lastChapter || info?.updateTime || info?.wordCount" class="mt-2 text-[12.5px] text-faint">
@@ -2121,8 +2006,8 @@ onMounted(() => {
         <button class="rd-back" aria-label="返回目录" @click="backToDetail">
           <ArrowLeft />返回
         </button>
-        <div class="rd-top-title" :title="[localTxt?.title || book?.name, curChapter?.name].filter(Boolean).join(' · ')">
-          {{ localTxt?.title || book?.name }}<template v-if="curChapter?.name"><span class="sep">·</span>{{ curChapter.name }}</template>
+        <div class="rd-top-title" :title="[book?.name, curChapter?.name].filter(Boolean).join(' · ')">
+          {{ book?.name }}<template v-if="curChapter?.name"><span class="sep">·</span>{{ curChapter.name }}</template>
         </div>
         <div class="rd-top-right">
           <button v-if="!readerPaged && showTop" class="rd-top-textbtn" @click="scrollTop">回到顶部</button>
@@ -2239,7 +2124,7 @@ onMounted(() => {
             <div class="b-set-group">
               <button class="b-set-chip" :class="{ on: rprefs.pages }" @click="rprefs.pages = !rprefs.pages; savePrefs()">{{ rprefs.pages ? '切为滚动' : '切为分页' }}</button>
               <button class="b-set-chip" :class="{ on: rprefs.serif }" @click="rprefs.serif = !rprefs.serif; savePrefs()">{{ rprefs.serif ? '默认字体' : '宋体' }}</button>
-              <button v-if="!localTxt" class="b-set-chip" @click="texts('save')">保存本章</button>
+              <button class="b-set-chip" @click="texts('save')">保存本章</button>
             </div>
             <p v-if="rprefs.pages" class="b-set-hint">轻点两侧或左右滑动翻页 · 轻点中间显隐工具栏</p>
             <div v-if="rprefs.pages && pageTotal > 1" class="b-set-row">
