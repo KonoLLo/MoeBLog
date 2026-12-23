@@ -34,3 +34,5 @@ jobs:
         run: node tests/hig-browser.integration.mjs
       - name: Isolated Venera real-browser acceptance
         run: node tests/venera-browser.integration.mjs
+      - name: TEST ONLY opaque local comic prototype (never merge branch)
+        run: node tests/local-comic-opaque-prototype.integration.mjs
