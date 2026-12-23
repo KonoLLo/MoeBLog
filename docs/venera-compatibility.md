@@ -108,3 +108,6 @@
 纯几何/手势及真实 Chrome 合成短图/长图验收覆盖fit、上下点滑键、长图实际纵滚、缩放/viewport变化、会话开关默认和双页RTL。以精确提交 CI 为准。此原型不声称原版PhotoView或真实iOS WebKit全等价。
 
 - 每作品独立阅读设置（原版 [ReaderSettings](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/pages/settings/reader.dart) / [appdata](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/appdata.dart)）：Web 默认沿用原全局设置，只有已知普通且明确无已配置 token/Cookie 的源可手动启用当前作品独立设置；仅此浏览器按 source+comic 的 SHA-256 摘要查询（不是匿名保障），存储至多 50 条、32 KiB，只保存明确修改的既有阅读 UI 字段（未修改字段沿用全局；此前会话选项仍不写全局持久存储）。不保存原始 ID、标题、URL、凭据、图片或访问记录；不读取特殊/未知/凭据源对应设置，不迁移原书架或阅读进度，不增加请求。清除后本次阅读排版不变，下次从详情进入正文恢复全局。超额、损坏、拒绝存储有明确反馈，不声称同步/完整原生设备设置。
+
+## 平面章节字典的原版 primitive 标题
+原版 Venera v1.6.3 的 [ComicChapters.fromJson](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/models.dart#L348-L372) 对平面目录的非Map值转换为标题；现有 Web 曾丢弃数字/布尔标签导致整部目录空或漏章。仅有限 numeric 与 boolean（如 0、2.5、-3、false、true）按 primitive 转文本，ID仍为精确原字符串（含前导零、长数字字符串）；原字符串、有效 Map/分组及有序数组、缺省/null/显式空目录保持。字典无效条目/非有限数值/嵌套对象标题或普通 accessor 明确拒绝，不调用对象 toString、源自己的 Map entries 或属性 getter；沿用有界目录长度/ID/标题。仍是现有共享 JS Worker，不保证恶意 Proxy trap 的完整隔离；无新增脚本回调、网络、代理、授权、持久数据或资源。合成真实 Chrome 验证普通源数字/混合目录、第二话原ID、实际解码图、跨话及恢复。
