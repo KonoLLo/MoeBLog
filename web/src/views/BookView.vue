@@ -1728,13 +1728,7 @@ onMounted(() => {
 
 <template>
   <!-- ===== 首页 ===== -->
-  <template v-if="stage==='home'">
-    <section class="card p-3 mb-3 flex flex-wrap items-center gap-2" aria-label="本地 TXT 阅读">
-      <a href="/local-txt" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="btn btn-soft">打开本地 TXT（独立窗口）</a>
-      <small class="text-dim">独立阅读工具 · 仅本次阅读 · 最大 4 MiB</small>
-    </section>
-    <Discovery kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
-  </template>
+  <Discovery v-if="stage==='home'" kind="小说" :snapshot-kind="bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || sectionsErr" @retry="boot()" :canBrowse="!!categories.length" :shelf="displayShelf" @browse="openBrowseCat(0)" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
   <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">

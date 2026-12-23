@@ -56,24 +56,3 @@
 
 /monitor/agent.sh
   Cache-Control: public, max-age=300, stale-while-revalidate=3600
-
-# BEGIN local TXT isolation (generated; do not edit hashes)
-/local-txt
-  Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'sha256-jg1bVwU1+6brb3lwhzXw4ajI96QORAPQSv1cjEgg1LA='; style-src 'sha256-V5QTCIs70J0XmXgLxETsmtQLV9MbFi+m2InwBjJuzmY='; connect-src 'none'; img-src 'none'; media-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
-  Cross-Origin-Opener-Policy: same-origin
-  Referrer-Policy: no-referrer
-  X-Content-Type-Options: nosniff
-  Cache-Control: no-store
-/local-txt.html
-  Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'sha256-jg1bVwU1+6brb3lwhzXw4ajI96QORAPQSv1cjEgg1LA='; style-src 'sha256-V5QTCIs70J0XmXgLxETsmtQLV9MbFi+m2InwBjJuzmY='; connect-src 'none'; img-src 'none'; media-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
-  Cross-Origin-Opener-Policy: same-origin
-  Referrer-Policy: no-referrer
-  X-Content-Type-Options: nosniff
-  Cache-Control: no-store
-/local-txt/
-  Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'sha256-jg1bVwU1+6brb3lwhzXw4ajI96QORAPQSv1cjEgg1LA='; style-src 'sha256-V5QTCIs70J0XmXgLxETsmtQLV9MbFi+m2InwBjJuzmY='; connect-src 'none'; img-src 'none'; media-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
-  Cross-Origin-Opener-Policy: same-origin
-  Referrer-Policy: no-referrer
-  X-Content-Type-Options: nosniff
-  Cache-Control: no-store
-# END local TXT isolation
