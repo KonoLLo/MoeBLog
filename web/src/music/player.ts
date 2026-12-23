@@ -3,7 +3,8 @@ import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
 import { identity, mediaUrl, type Song } from './tracks'
 import { readChapterPosition, saveAudiobookProgress } from './progress'
-import { call } from './client'
+import { callWithSignal } from './client'
+import { isLxCatalogEntry, legacyDirectUrl, resolveLxCatalogEntry } from './lx/playback'
 import { isRateLimitedError, UPSTREAM_LIMIT_MESSAGE } from './errors'
 import { clearLegadoAudioQueue, isLegadoAudioEntry, isLegadoAudioSong, resolveLegadoAudioEntry } from './legadoAudioQueue'
 interface LrcLine {
@@ -87,10 +88,10 @@ export const sourceIndex = ref(0)
 export const favorites = ref(readLibrary('favorites'))
 let sequence = 0
 let loadedSong: Song | undefined
-let legadoRequest: AbortController | undefined
-function abortLegadoRequest() {
-  legadoRequest?.abort()
-  legadoRequest = undefined
+let entryRequest: AbortController | undefined
+function abortEntryRequest() {
+  entryRequest?.abort()
+  entryRequest = undefined
 }
 let ignorePause = false
 let lastKnownPosition = 0
@@ -162,7 +163,7 @@ export function flushMusicProgress() {
 }
 
 export function stop() {
-  abortLegadoRequest()
+  abortEntryRequest()
   clearLegadoAudioQueue()
   flushMusicProgress()
   clearInterval(clock)
@@ -184,9 +185,11 @@ export function stop() {
   lastSavedSecond = -1
 }
 async function resolveTrack(song: Song, from: number, position?: number) {
-  abortLegadoRequest()
+  abortEntryRequest()
   flushMusicProgress()
   const seq = ++sequence
+  const request = new AbortController()
+  entryRequest = request
   const a = audio.value
   errText.value = ''
   ignorePause = true
@@ -203,23 +206,29 @@ async function resolveTrack(song: Song, from: number, position?: number) {
     const entry = song.entries![i]
     const { source, item } = entry
     const legado = isLegadoAudioEntry(entry)
+    const lxCatalog = isLxCatalogEntry(entry)
+    let savedDirect = false
     sourceIndex.value = i
     try {
       let result
       try {
-        if (legado) {
-          const request = new AbortController()
-          legadoRequest = request
-          result = await resolveLegadoAudioEntry(entry, request.signal)
-          if (legadoRequest === request) legadoRequest = undefined
-        } else result = await call(source, 'getMediaSource', item, quality.value)
+        if (legado) result = await resolveLegadoAudioEntry(entry, request.signal)
+        else if (lxCatalog) result = await resolveLxCatalogEntry(entry,quality.value,request.signal)
+        else result = await callWithSignal(request.signal,source,'getMediaSource',item,quality.value)
       } catch (e) {
+        if(request.signal.aborted||seq!==sequence)return
         const message = e instanceof Error ? e.message : ''
-        if (!legado && /音频档|音质|quality|不支持.*档/i.test(message))
-          result = await call(source, 'getMediaSource', item)
-        else throw e
+        if (!legado && !lxCatalog && /音频档|音质|quality|不支持.*档/i.test(message))
+          result = await callWithSignal(request.signal,source,'getMediaSource',item)
+        else if(!legado&&!lxCatalog&&song.entries?.length===1&&(e as {code?:string}|null)?.code==='disabled'){
+          const url=legacyDirectUrl(song.url)
+          if(!url)throw e
+          savedDirect=true
+          const inline=typeof song.lrc==='string'&&song.lrc.length<=16000&&/^\s*\[(?:\d{1,3}:\d{2}|[a-z]{1,8}:)/i.test(song.lrc)?song.lrc:undefined
+          result={url,...(inline?{rawLrc:inline}:{})}
+        }else throw e
       }
-      if (seq !== sequence) return
+      if (request.signal.aborted||seq !== sequence) return
       const rawUrl = typeof result?.url === 'string' ? result.url : ''
       if (result?.cek || result?.kid || /\/drm\/|\.m4s(\?|$)/i.test(rawUrl)) {
         reasons.push('该音频受 DRM 保护，浏览器无法直接播放')
@@ -230,7 +239,9 @@ async function resolveTrack(song: Song, from: number, position?: number) {
         reasons.push(rawUrl ? '该播放地址不受支持' : '暂时没有可用的播放地址')
         continue
       }
+      if(lxCatalog&&typeof location!=='undefined'&&new URL(url).origin===location.origin)throw Error('LX 音频需使用独立的公开 HTTPS 音频域名')
       resolving.value = false
+      if(lxCatalog)a.crossOrigin='anonymous';else a.removeAttribute('crossorigin')
       a.src = url
       a.load()
       loadedSong = song
@@ -255,14 +266,14 @@ async function resolveTrack(song: Song, from: number, position?: number) {
       }
       if (start > 0 && a.readyState < 1) a.addEventListener('loadedmetadata', begin, { once: true })
       else begin()
-      if (legado && typeof result?.rawLrc === 'string') {
+      if ((legado||lxCatalog||savedDirect) && typeof result?.rawLrc === 'string') {
         lrcLoadedIdx = cur.value
         lrc.value = parseLrc(result.rawLrc)
         markLrc(a.currentTime)
       }
-      if (!legado) void call(source, 'getLyric', item)
+      if (!legado&&!lxCatalog&&!savedDirect) void callWithSignal(request.signal,source, 'getLyric', item)
         .then((r) => {
-          if (seq !== sequence || typeof r?.rawLrc !== 'string') return
+          if (request.signal.aborted||seq !== sequence || typeof r?.rawLrc !== 'string') return
           lrcLoadedIdx = cur.value
           lrc.value = parseLrc(r.rawLrc)
           markLrc(a.currentTime)
@@ -270,7 +281,7 @@ async function resolveTrack(song: Song, from: number, position?: number) {
         .catch(() => {})
       return
     } catch (e) {
-      if (seq !== sequence) return
+      if (request.signal.aborted||seq !== sequence) return
       if (isRateLimitedError(e)) limited = true
       const message = e instanceof Error && e.message ? e.message : '暂时无法播放'
       reasons.push(message)
@@ -468,6 +479,13 @@ export function show(idx: number, autoplay: boolean, loadMedia = true) {
   lastSavedSecond = -1
   if (loadMedia) {
     if (audio.value) {
+      if(s.anonymousMedia){
+        const url=legacyDirectUrl(s.url)
+        if(!url||(typeof location!=='undefined'&&new URL(url).origin===location.origin)){
+          audio.value.pause();audio.value.removeAttribute('src');audio.value.load();errText.value='LX 音频需使用独立的公开 HTTPS 音频域名';return
+        }
+        audio.value.crossOrigin='anonymous'
+      }else audio.value.removeAttribute('crossorigin')
       loadedSong = s
       audio.value.src = s.url
       /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
@@ -522,7 +540,7 @@ export function onPlaying() {
 /** 有些条目地址是空的，往后顺延最多 5 个 */
 export function play(idx: number, autoplay = true, tries = 0, position?: number) {
   if (idx < 0 || idx >= list.value.length) return
-  abortLegadoRequest()
+  abortEntryRequest()
   active.value = true
   resolving.value = false
   ++sequence

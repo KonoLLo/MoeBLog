@@ -16,6 +16,8 @@ import { sourceKinds, ALL_SOURCES, MUSIC_SOURCE_KEY, musicSourceOptions, pickMus
 import { findAudiobookChapter, readAlbumProgress, type AudiobookProgress } from '@/music/progress'
 import SearchBar from '@/components/SearchBar.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
+import { lxTrackToSong, searchLxCatalog } from '../../../src/modules/lxCatalog'
+import { loadLxSources,loadLxBundle,type LxBundle,type LxSummary } from '@/music/lx/client'
 import { musicCatalog, type Plugin } from '../../../src/modules/musicCatalog'
 import { call, callWithSignal } from '@/music/client'
 import { identity, songs, mergeTracks, mediaUrl, type Song } from '@/music/tracks'
@@ -70,7 +72,7 @@ type AlbumOptions = {
   keepStack?: boolean
 }
 
-const tabs = ['推荐', '榜单', '听书', '收藏']
+const tabs = ['推荐', '榜单', 'LX 音乐', '听书', '收藏']
 const tab = ref('推荐')
 const query = ref('')
 const results = ref<Song[]>([])
@@ -151,8 +153,32 @@ function stopSearch() {
   pending.value = 0
   retryHint.value = '已停止搜索，保留已加载结果'
 }
+const lxSources=ref<LxSummary[]>([]),lxSource=ref(''),lxBundle=ref<LxBundle>(),lxPlaylist=ref('')
+const lxOptions=computed(()=>lxSources.value.map(row=>({value:row.id,label:row.name})))
+function lxRows(){
+  const bundle=lxBundle.value;if(!bundle){results.value=[];return}
+  const q=query.value.trim().slice(0,200),catalog=bundle.catalog
+  const playlist=catalog.playlists.find(p=>p.id===lxPlaylist.value)
+  // Already-loaded bounded manifest: search locally, no provider/network query.
+  const filtered=playlist?{...catalog,tracks:playlist.trackIds.map(id=>catalog.tracks.find(t=>t.id===id)!).filter(Boolean)}:catalog
+  const first=searchLxCatalog(filtered,q,1,30), tracks=[...first.items]
+  for(let p=2;p<=Math.ceil(first.total/30);p++)tracks.push(...searchLxCatalog(filtered,q,p,30).items)
+  results.value=tracks.map(t=>lxTrackToSong(bundle.source.id,t))
+  rowPage.value=1;title.value=q;error.value='';errorCode.value=''
+}
+async function loadLx(refresh:boolean){
+  const n=reset();pending.value=1;const signal=searchSignal()
+  try{
+    if(refresh){lxSources.value=await loadLxSources(false,signal);if(n!==seq||signal.aborted)return;if(!lxSources.value.some(s=>s.id===lxSource.value))lxSource.value=lxSources.value[0]?.id||''}
+    const source=lxSources.value.find(s=>s.id===lxSource.value)
+    if(!source){lxBundle.value=undefined;return}
+    const bundle=await loadLxBundle(source,false,signal);if(n!==seq||signal.aborted)return
+    lxBundle.value=bundle;lxPlaylist.value='';lxRows()
+  }catch(e){if(n===seq&&!signal.aborted){error.value=e instanceof Error?e.message:'LX 清单加载失败';errorCode.value='failed'}}finally{if(n===seq)pending.value=0}
+}
+function switchLx(value:string|number){const next=String(value);if(next===lxSource.value)return;lxSource.value=next;lxBundle.value=undefined;void loadLx(false)}
 const catalog = ref<Plugin[]>([])
-const artist = (id: string) => catalog.value.find((p) => p.id === id)?.name || id
+const artist = (id: string) => id.startsWith('lx-catalog/')?(lxSources.value.find(s=>s.id===id.slice(11))?.name||'LX 音乐'):(catalog.value.find((p) => p.id === id)?.name || id)
 const same = (song: Song) => active.value && current.value && identity(current.value) === identity(song)
 function play(i: number) {
   const song = displayRows.value[i]
@@ -297,6 +323,7 @@ function reset() {
   return seq
 }
 function emptyMessage() {
+  if(tab.value==='LX 音乐')return lxSources.value.length?'没有匹配的 LX 曲目':'暂无已启用的授权 LX 清单'
   if (tab.value === '听书')
     return title.value ? '没有搜到相关的有声书，试试其他关键词' : '暂无听书内容，试试搜索书名或切换音源'
   if (tab.value === '收藏') return '点击歌曲旁的爱心，收藏到本机'
@@ -413,6 +440,7 @@ function expand(id: string) {
 }
 async function open(name: string) {
   tab.value = name
+  if(name==='LX 音乐'){query.value='';await loadLx(true);return}
   if (name === '收藏') chosen.value = -1
   if (name === '听书') query.value = ''
   const n = reset()
@@ -512,6 +540,7 @@ async function showRows(target: number) {
   window.scrollTo(0, 0)
 }
 async function search() {
+  if(tab.value==='LX 音乐'){if(!pending.value)lxRows();return}
   const q = query.value.trim()
   const book = tab.value === '听书'
   if (!q) return
@@ -1193,6 +1222,7 @@ async function boot() {
 }
 function retry() {
   if (bootFailed.value) return void boot()
+  if(tab.value==='LX 音乐')return void loadLx(true)
   if (!canRetry.value) return
   if (detail.value) {
     if (albumMode.value === 'albums' && albumTiles.value.length && albumMore.value)
@@ -1216,6 +1246,7 @@ function retry() {
 const canRetry = computed(() => {
   if (!error.value) return false
   if (bootFailed.value) return true
+  if(tab.value==='LX 音乐')return errorCode.value==='failed'
   if (errorCode.value === 'no_sources' || errorCode.value === 'unsupported' || errorCode.value === 'empty')
     return false
   if (!sources.value.length) return false
@@ -1249,7 +1280,7 @@ onUnmounted(() => {
   <div v-else class="music flex flex-col gap-7">
     <BrowseHero
       title="音乐"
-      description="导入自己的 MusicFree 音源，切换音源可查看对应的推荐、榜单与听书；收藏、歌单和播放进度保存在本机。"
+      description="切换授权 LX 清单或现有音乐源；收藏、歌单和播放进度保存在本机。"
     >
       <template #form>
         <SearchBar
@@ -1258,8 +1289,9 @@ onUnmounted(() => {
           :placeholder="tab === '听书' ? '搜索有声书、评书…' : '搜索歌曲、歌手…'"
           @submit="search"
         >
+          <SelectMenu v-if="tab==='LX 音乐'&&lxOptions.length" :model-value="lxSource" :options="lxOptions" sr-label="LX 音源" @update:model-value="switchLx" />
           <SelectMenu
-            v-if="sourceOptions.length"
+            v-else-if="tab!=='LX 音乐'&&sourceOptions.length"
             :model-value="source"
             :options="sourceOptions"
             sr-label="音源"
@@ -1282,7 +1314,11 @@ onUnmounted(() => {
         </nav>
       </template>
     </BrowseHero>
-    <p v-if="sourceNotice" class="text-dim text-sm" role="status">{{ sourceNotice }}</p>
+    <div v-if="tab==='LX 音乐'&&lxBundle" class="flex flex-wrap items-center gap-2 text-sm">
+      <label>歌单 <select v-model="lxPlaylist" class="inp" @change="lxRows"><option value="">全部曲目</option><option v-for="item in lxBundle.catalog.playlists" :key="item.id" :value="item.id">{{item.name}}</option></select></label>
+      <span class="text-dim">仅播放已审核清单中的音频，脚本不支持额外网络或账号能力。</span>
+    </div>
+    <p v-if="sourceNotice&&tab!=='LX 音乐'" class="text-dim text-sm" role="status">{{ sourceNotice }}</p>
       <section v-if="tab==='收藏' && savedBooks.length && chosen===-1">
         <h2 class="h-sec mb-4">收藏的有声书 · {{ savedBooks.length }}</h2>
         <MediaGrid>

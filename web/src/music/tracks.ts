@@ -9,6 +9,8 @@ export interface Song {
   lrc: string
   entries?: Entry[]
   duration?: number
+  /** Explicit reviewed public LX audio preview, never attach cross-origin credentials. */
+  anonymousMedia?:boolean
 }
 
 export function mediaUrl(value: unknown) {
