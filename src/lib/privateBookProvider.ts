@@ -86,7 +86,7 @@ const b64url=(bytes:Uint8Array)=>btoa(String.fromCharCode(...bytes)).replace(/\+
 const hash=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,'0')).join('')
 /** Private deployment-only registry. Neither imported rule metadata nor client
  * request can define any destination, credential field or cookie name. */
-export async function reviewedPrivateBookProviders(raw:unknown,keyMaterial:string):Promise<ReviewedPrivateBookProvider[]|null>{
+export async function reviewedPrivateBookProviders(raw:unknown,keyMaterial:string,scope=''):Promise<ReviewedPrivateBookProvider[]|null>{
  if(typeof raw!=='string'||raw.length>16384)return null
  try{
   const list:unknown=JSON.parse(raw)
@@ -97,7 +97,7 @@ export async function reviewedPrivateBookProviders(raw:unknown,keyMaterial:strin
    const protocol=parseProvider(JSON.stringify(item.protocol));if(!protocol)return null
    // Key rotation or any exact protocol/registration change invalidates
    // previous sealed grants; neither fingerprint nor registry leaves server.
-   const fingerprint=await hash(JSON.stringify(['moe-private-book-profile-v1',item.sourceId,item.sourceUrl,protocol,await hash(keyMaterial)]))
+   const fingerprint=await hash(JSON.stringify(['moe-private-book-profile-v1',item.sourceId,item.sourceUrl,protocol,await hash(keyMaterial),...(scope?[await hash(scope)]:[])]))
    providers.push({sourceId:item.sourceId,sourceUrl:item.sourceUrl,protocol,fingerprint})
    seen.add(item.sourceId)
   }

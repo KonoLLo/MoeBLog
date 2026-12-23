@@ -1,0 +1,105 @@
+/** Narrow reviewed normal JSON text-reading adapter. No URL from source
+ * rules or clients, no arbitrary HTTP method, no HTML execution or media. */
+import {validPrivateBookToken,type ReviewedPrivateBookProvider} from './privateBookProvider'
+type Check={path:string[];equals:string|number|boolean}
+type Common={path:string;success:Check}
+type Search=Common&{queryField:string;listPath:string[];idPath:string[];titlePath:string[]}
+type Detail=Common&{bookField:string;titlePath:string[];summaryPath:string[]}
+type Toc=Common&{bookField:string;listPath:string[];idPath:string[];titlePath:string[]}
+type Chapter=Common&{bookField:string;chapterField:string;titlePath:string[];textPath:string[]}
+export type PrivateContentSpec={sourceId:number;search:Search;detail:Detail;toc:Toc;chapter:Chapter}
+export type PrivateReadInput={operation:'search';query:string}|{operation:'detail'|'toc';bookId:string}|{operation:'chapter';bookId:string;chapterId:string}
+export type PrivateReadResult={operation:'search'|'toc';items:{id:string;title:string}[]}|{operation:'detail';title:string;summary:string}|{operation:'chapter';title:string;text:string}
+const plain=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype
+const own=(o:Record<string,unknown>,key:string)=>Object.prototype.hasOwnProperty.call(o,key)
+const exact=(o:unknown,keys:string[]):o is Record<string,unknown>=>plain(o)&&Object.keys(o).length===keys.length&&keys.every(k=>own(o,k))
+const name=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(x)&&!['__proto__','constructor','prototype'].includes(x)
+const path=(x:unknown):x is string[]=>Array.isArray(x)&&x.length>=1&&x.length<=5&&x.every(name)
+const route=(x:unknown):x is string=>typeof x==='string'&&x.length<=200&&/^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*\/?$/.test(x)&&x.split('/').every(v=>v!=='.'&&v!=='..')
+const check=(x:unknown)=>exact(x,['path','equals'])&&path(x.path)&&(typeof x.equals==='boolean'||typeof x.equals==='number'&&Number.isFinite(x.equals)||typeof x.equals==='string'&&x.equals.length<=64)
+export const validOpaqueBookId=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x)
+export const validPrivateQuery=(x:unknown):x is string=>typeof x==='string'&&x.trim().length>0&&x.length<=100&&!/[\x00-\x1f\x7f]/.test(x)&&new TextEncoder().encode(x).length<=300
+const responseText=(v:unknown,max:number):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)
+function op(o:unknown,fields:string[],paths:string[]){
+ return exact(o,['path','success',...fields,...paths])&&route(o.path)&&check(o.success)&&fields.every(k=>name(o[k]))&&paths.every(k=>path(o[k]))&&new Set(fields.map(k=>o[k])).size===fields.length
+}
+export function privateContentRegistry(raw:unknown,profiles:ReviewedPrivateBookProvider[]):PrivateContentSpec[]|null{
+ if(typeof raw!=='string'||raw.length>16384)return null
+ try{
+  const list:unknown=JSON.parse(raw);if(!Array.isArray(list)||list.length>4)return null
+  const seen=new Set<number>(),result:PrivateContentSpec[]=[]
+  for(const item of list){
+   if(!exact(item,['sourceId','search','detail','toc','chapter'])||typeof item.sourceId!=='number'||!Number.isSafeInteger(item.sourceId)||item.sourceId<1||seen.has(item.sourceId))return null
+   const profile=profiles.find(p=>p.sourceId===item.sourceId);if(!profile)return null
+   if(!op(item.search,['queryField'],['listPath','idPath','titlePath'])||!op(item.detail,['bookField'],['titlePath','summaryPath'])||
+      !op(item.toc,['bookField'],['listPath','idPath','titlePath'])||!op(item.chapter,['bookField','chapterField'],['titlePath','textPath']))return null
+   const spec=item as unknown as PrivateContentSpec
+   const routes=[profile.protocol.loginPath,profile.protocol.statusPath,spec.search.path,spec.detail.path,spec.toc.path,spec.chapter.path]
+   if(new Set(routes).size!==6)return null
+   seen.add(spec.sourceId);result.push(spec)
+  }
+  return result
+ }catch{return null}
+}
+function get(value:unknown,keys:string[]):unknown{
+ for(const k of keys){if(!plain(value)||!own(value,k))return undefined;value=value[k]}
+ return value
+}
+function bounded(v:unknown,depth=0,budget={nodes:0}):boolean{
+ if(++budget.nodes>1024||depth>8)return false
+ if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return true
+ if(typeof v==='string')return v.length<=32768
+ if(Array.isArray(v))return v.length<=100&&v.every(x=>bounded(x,depth+1,budget))
+ return plain(v)&&Object.keys(v).length<=64&&Object.entries(v).every(([k,x])=>k.length<=64&&!['__proto__','constructor','prototype'].includes(k)&&bounded(x,depth+1,budget))
+}
+async function readResponse(response:Response):Promise<Record<string,unknown>|null>{
+ const LIMIT=65536
+ if(response.status!==200||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type')||'')||Number(response.headers.get('Content-Length')||0)>LIMIT){await response.body?.cancel();return null}
+ const reader=response.body?.getReader();if(!reader)return null
+ let size=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:false})
+ try{while(true){const r=await reader.read();if(r.done)break;size+=r.value.byteLength;if(size>LIMIT){await reader.cancel();return null}text+=decoder.decode(r.value,{stream:true})}text+=decoder.decode()}
+ finally{reader.releaseLock()}
+ const result:unknown=JSON.parse(text)
+ return plain(result)&&bounded(result)?result:null
+}
+function list(value:unknown,spec:Search|Toc,max:number){
+ const values=get(value,spec.listPath);if(!Array.isArray(values)||values.length>max)return null
+ const items:{id:string;title:string}[]=[],seen=new Set<string>()
+ for(const v of values){
+  const id=get(v,spec.idPath),title=get(v,spec.titlePath)
+  if(!validOpaqueBookId(id)||!responseText(title,256)||seen.has(id))return null
+  seen.add(id);items.push({id,title})
+ }
+ return items
+}
+/** Explicit approved operation only. Caller must mint/recognize ID handles
+ * from the previously validated provider responses and verify current grant. */
+export async function readPrivateBookOperation(profile:ReviewedPrivateBookProvider,spec:PrivateContentSpec,input:PrivateReadInput,token:string,stillCurrent:()=>Promise<boolean>):Promise<PrivateReadResult|null>{
+ if(spec.sourceId!==profile.sourceId||!validPrivateBookToken(token))return null
+ const op=spec[input.operation],body:Record<string,string>={}
+ if(input.operation==='search'){if(!validPrivateQuery(input.query))return null;body[spec.search.queryField]=input.query}
+ else{
+  if(!validOpaqueBookId(input.bookId))return null
+  if(input.operation==='detail')body[spec.detail.bookField]=input.bookId
+  else if(input.operation==='toc')body[spec.toc.bookField]=input.bookId
+  else if(input.operation==='chapter'){if(!validOpaqueBookId(input.chapterId))return null;body[spec.chapter.bookField]=input.bookId;body[spec.chapter.chapterField]=input.chapterId}
+ }
+ if(!await stillCurrent())return null
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000)
+ try{
+  const p=profile.protocol,cookie=p.tokenCookie+'='+token+(p.emptyCookie?'; '+p.emptyCookie+'=':'')
+  const response=await fetch(p.origin+op.path,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json',Cookie:cookie,'Cache-Control':'no-store, no-cache'},body:JSON.stringify(body),redirect:'manual',signal:controller.signal,cf:{cacheTtl:0}})
+  const value=await readResponse(response)
+  if(!value||get(value,op.success.path)!==op.success.equals||!await stillCurrent())return null
+  if(input.operation==='search'||input.operation==='toc'){
+   const items=list(value,input.operation==='search'?spec.search:spec.toc,input.operation==='search'?30:100)
+   return items?{operation:input.operation,items}:null
+  }
+  if(input.operation==='detail'){
+   const title=get(value,spec.detail.titlePath),summary=get(value,spec.detail.summaryPath)
+   return responseText(title,256)&&typeof summary==='string'&&summary.length<=4096&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(summary)?{operation:'detail',title,summary}:null
+  }
+  const title=get(value,spec.chapter.titlePath),text=get(value,spec.chapter.textPath)
+  return responseText(title,256)&&responseText(text,32768)?{operation:'chapter',title,text}:null
+ }catch{return null}finally{clearTimeout(timer)}
+}

@@ -67,6 +67,7 @@ async function unseal(key:CryptoKey,r:TrustedReaderIdentity,p:ReviewedPrivateBoo
 }
 /** No public read or generic token access. Only explicit fixed-route operations
  * use this store; record claims are CAS'd against live reader and source. */
+export type PrivateReadGrant={id:string;version:number;expiresAt:number;token:string}
 export class PrivateBookStore{
  constructor(private db:D1Database,private key:CryptoKey){}
  private row(r:TrustedReaderIdentity,p:ReviewedPrivateBookProvider,t:number){return this.db.prepare(`SELECT * FROM personal_reader_book_session WHERE session_id=? AND source_id=? AND ${live}`).bind(...keys(r,p),...lifeArgs(r,p,t)).first<Row>()}
@@ -120,6 +121,22 @@ export class PrivateBookStore{
   // Preserve the original cooldown even if the normal provider rejects.
   await this.db.prepare(`UPDATE personal_reader_book_session SET phase='invalid',token_box=NULL,version=version+1 WHERE session_id=? AND source_id=? AND attempt_id=? AND version=? AND profile_hash=? AND phase=? AND ${live}`)
    .bind(...keys(r,p),a.id,a.version,p.fingerprint,a.phase,...lifeArgs(r,p,t)).run()
+ }
+ /** Internal capability for fixed operations in the separate trusted entry.
+  * Never put the token in a response, profile, source rule or public proxy. */
+ async readGrant(r:TrustedReaderIdentity,p:ReviewedPrivateBookProvider,t:number):Promise<PrivateReadGrant|null>{
+  const row=await this.row(r,p,t)
+  if(!row||row.phase!=='verified'||row.profile_hash!==p.fingerprint||row.expires_at<=t||!row.token_box)return null
+  const a:Attempt={id:row.attempt_id,version:row.version,expiresAt:row.expires_at,phase:'checking'}
+  const token=await unseal(this.key,r,p,a,row.token_box)
+  if(!token)return null
+  return {id:a.id,version:a.version,expiresAt:a.expiresAt,token}
+ }
+ async stillRead(r:TrustedReaderIdentity,p:ReviewedPrivateBookProvider,g:PrivateReadGrant,t:number){
+  return !!await this.db.prepare(`SELECT 1 FROM personal_reader_book_session WHERE session_id=? AND source_id=? AND attempt_id=? AND version=? AND profile_hash=? AND phase='verified' AND expires_at=? AND expires_at>? AND ${live}`).bind(...keys(r,p),g.id,g.version,p.fingerprint,g.expiresAt,t,...lifeArgs(r,p,t)).first()
+ }
+ async invalidateRead(r:TrustedReaderIdentity,p:ReviewedPrivateBookProvider,g:PrivateReadGrant,t:number){
+  await this.db.prepare(`UPDATE personal_reader_book_session SET phase='invalid',token_box=NULL,version=version+1 WHERE session_id=? AND source_id=? AND attempt_id=? AND version=? AND profile_hash=? AND phase='verified' AND expires_at=? AND ${live}`).bind(...keys(r,p),g.id,g.version,p.fingerprint,g.expiresAt,...lifeArgs(r,p,t)).run()
  }
  async revoke(r:TrustedReaderIdentity,p:ReviewedPrivateBookProvider,t:number){
   await this.db.prepare(`DELETE FROM personal_reader_book_session WHERE session_id=? AND source_id=? AND ${readerLive}`).bind(...keys(r,p),r.sessionId,r.readerId,r.sessionExpiresAt,t,t).run()

@@ -260,3 +260,5 @@ test('正式入口本地 v4 D1→v5，默认关闭、HTTPS独立本人阅读、�
 })
 
 import "./fixtures/private-book-account/acceptance.mjs"
+
+import "./fixtures/private-reader/acceptance.mjs"

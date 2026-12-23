@@ -43,7 +43,7 @@ async function credentialForm(c:Context<Env>){
  return p
  }catch{return null}finally{r.releaseLock()}
 }
-export function createPrivateBookAccount(){
+export function createPrivateBookAccount(options:{admin?:(c:Context<Env>)=>Promise<boolean>;readerCookie?:string;registryScope?:(env:Bindings)=>string}={}){
  const app=new Hono<Env>()
  app.use('*',async(c,next)=>{
   c.header('Cache-Control','private, no-store');c.header('X-Content-Type-Options','nosniff');c.header('Referrer-Policy','no-referrer')
@@ -51,12 +51,14 @@ export function createPrivateBookAccount(){
   if(url.protocol!=='https:'||url.search||url.hash||c.req.method==='POST'&&c.req.header('Origin')!==url.origin)return c.json({state:'rejected'},403)
   await next()
  })
- app.use('*',requireAdmin())
+ const admin=options.admin??isAdmin
+ if(options.admin)app.use('*',async(c,next)=>{if(!await admin(c))return c.json({state:'rejected'},401);await next()})
+ else app.use('*',requireAdmin())
  async function context(c:Context<Env>){
   if(c.env.BOOK_PRIVATE_ENABLED!=='yes')return {state:'disabled'} as const
   const id=sourceId(c.req.param('id'));if(id===null)return {state:'unsupported'} as const
   const key=await importPrivateBookKey(c.env.BOOK_PRIVATE_SESSION_KEY)
-  const providers=await reviewedPrivateBookProviders(c.env.BOOK_PRIVATE_PROVIDERS,c.env.BOOK_PRIVATE_SESSION_KEY??'')
+  const providers=await reviewedPrivateBookProviders(c.env.BOOK_PRIVATE_PROVIDERS,c.env.BOOK_PRIVATE_SESSION_KEY??'',options.registryScope?.(c.env)??'')
   if(!key||!providers)return {state:'unavailable'} as const
   const provider=providers.find(x=>x.sourceId===id)
   if(!provider)return {state:'unconfigured'} as const
@@ -65,7 +67,7 @@ export function createPrivateBookAccount(){
   if(eligible!=='eligible')return {state:eligible} as const
   const destination=provider.protocol.origin
   if(!await readerEnabled(c.env.DB))return {state:'reader-disabled',destination} as const
-  const sessions=new ReaderSessions(c.env.DB,()=>isAdmin(c)),cookie=getCookie(c,READER_PRIVATE_COOKIE.name)
+  const sessions=new ReaderSessions(c.env.DB,()=>admin(c)),cookie=getCookie(c,options.readerCookie??READER_PRIVATE_COOKIE.name)
   const reader=await sessions.verify(cookie)
   if(!reader)return {state:'reader-required',destination} as const
   const store=new PrivateBookStore(c.env.DB,key)
