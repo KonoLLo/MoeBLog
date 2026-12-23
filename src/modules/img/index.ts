@@ -78,11 +78,9 @@ img.put('/config', requireAdmin(), async (c) => {
   if (body.webdavPass) items.push(['img_webdav_pass', String(body.webdavPass)])
   if (body.tgToken) items.push(['img_tg_token', String(body.tgToken)])
 
-  for (const [k, v] of items) {
-    await c.env.DB.prepare('INSERT OR REPLACE INTO site_config (key, value, updated_at) VALUES (?, ?, ?)')
-      .bind(k, v, now)
-      .run()
-  }
+  await c.env.DB.batch(items.map(([k, v]) =>
+    c.env.DB.prepare('INSERT OR REPLACE INTO site_config (key, value, updated_at) VALUES (?, ?, ?)').bind(k, v, now),
+  ))
   await invalidate(c.env, 'img-config')
 
   return c.json({ ok: true })

@@ -91,7 +91,7 @@ export function adminRoutes() {
     if (ids.length > 100) return c.json({ error: '一次最多排 100 个' }, 400)
 
     await c.env.DB.batch(
-      ids.map((id, i) => c.env.DB.prepare('UPDATE video_sites SET sort_order = ? WHERE id = ?').bind(i, id)),
+      ids.map((id, i) => c.env.DB.prepare('UPDATE video_sites SET sort_order = ? WHERE id = ? AND sort_order IS NOT ?').bind(i, id, i)),
     )
     return c.json({ ok: true })
   })
