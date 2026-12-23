@@ -120,3 +120,9 @@
 原版 v1.6.3 的 search.optionList 支持 select、multi-select（JSON 字符串数组）、dropdown（未选为 null）。此补充仅在当前明确开启的普通无 Token/Cookie 源、静态自有 optionList 且所有选项组和显示名/值均能对应有限中性语言、排序白名单时允许前台临时选择。未知组、数值/不透明值、取值器、动态字段、不一致的标签/值、未声明默认值或后台默认向量不合格时整源不发布该选项面板，不改变已有搜索。标签不能证明未知脚本的行为，本功能不是额外的恶意脚本隔离或授权；不开放隐含访问、付费、成人等选项，不增加代理或源站请求权限。
 
 搜索结果页打开、修改、取消均无源回调或额外请求，仅显式「应用并搜索」重新执行已有搜索，后续页码/游标使用同一向量；返回首页/换源/新查询复位，不写本地存储、数据库或配置。后台默认和聚合原样。不承诺全量 Venera 搜索选项兼容。
+
+### 原版 HTML / fetch 实际 ABI
+
+以固定原版 1.6.3 的 [assets/init.js](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/assets/init.js#L776-L866) 实际接口为准：补充 HtmlElement.innerHTML、previousElementSibling、nextElementSibling 三个只读属性，保留既有旧拼写 innerHtml、previousSibling、nextSibling。兄弟节点仍只包含元素，跨文本/注释并在边界返回 null；HTML 不执行脚本，不扩展现有解析接口。原版 fetch 的 statusText 字段为恒定空字符串，保持原有响应及网络/认证路径不变。
+
+离线测试使用实际同源 vendored parser，检查两套拼写、内嵌 HTML、文本/注释、空兄弟边界、普通请求及返回状态；真实 Chrome 本地合成源通过上述属性实际提取搜索、详情、目录和合法 PNG 图址。无新增权限、网络调用、依赖、服务端资源或真实业务流量。验收以具体提交 CI 为准。
