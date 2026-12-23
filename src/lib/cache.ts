@@ -18,7 +18,8 @@ const MEM_FRESH_MS = 15_000
 const MEM_STALE_MS = 120_000
 
 function remember(key: string, value: unknown, ttlSec: number): void {
-  if (memCache.size >= MAX_MEM_ENTRIES && !memCache.has(key)) memCache.clear()
+  memCache.delete(key)
+  if (memCache.size >= MAX_MEM_ENTRIES) memCache.delete(memCache.keys().next().value!)
   const now = Date.now()
   const ttlMs = Math.max(0, ttlSec * 1000)
   memCache.set(key, {

@@ -1,6 +1,6 @@
 import { createApp, type Directive } from 'vue'
 import App from './App.vue'
-import { router } from './router'
+import { preloadRoute, router } from './router'
 import { applyPrefs, applySiteDefaults } from './lib/prefs'
 import { loadSiteConfig } from './lib/siteConfig'
 import { attachOverlayScroll } from './lib/overlayScroll'
@@ -12,6 +12,7 @@ router.beforeEach(async to => {
   if (!mediaRoutes.has(String(to.name))) return
   mediaStyles ??= Promise.all([import('./styles/polish.css'), import('./styles/edition.css')])
     .catch(error => { mediaStyles = undefined; console.warn('媒体页样式加载失败', error) })
+  void preloadRoute(to.matched.at(-1)?.path ?? to.path)
   await mediaStyles
 })
 router.afterEach((to, _from, failure) => {
