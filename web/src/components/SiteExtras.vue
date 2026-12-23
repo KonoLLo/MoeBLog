@@ -16,7 +16,8 @@ let initToken = 0
 let controller: Live2dController | null = null
 
 function compactLayout() {
-  return ['video', 'read', 'comic'].includes(String(route.name))
+  // Article lists and the article reader also need unobstructed content.
+  return ['blog', 'post', 'video', 'read', 'comic'].includes(String(route.name))
 }
 
 function isSuppressed(): boolean {

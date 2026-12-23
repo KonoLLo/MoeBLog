@@ -10,6 +10,12 @@ const store = new Map<string, CacheEntry>()
 const inflight = new Map<string, SharedEntry>()
 
 function prune() {
+  if (store.size <= MAX_ENTRIES) return
+  const now = Date.now()
+  // Expired entries should not displace still-useful results.
+  for (const [key, entry] of store) {
+    if (entry.exp <= now) store.delete(key)
+  }
   while (store.size > MAX_ENTRIES) {
     const oldest = store.keys().next().value
     if (oldest === undefined) break
@@ -24,6 +30,9 @@ export function cacheGet<T>(key: string): T | undefined {
     store.delete(key)
     return undefined
   }
+  // Touch without extending the TTL: keep frequently used results in memory.
+  store.delete(key)
+  store.set(key, hit)
   return hit.value as T
 }
 
@@ -36,16 +45,22 @@ export function cacheSet<T>(key: string, value: T, ttlMs: number): void {
 
 export function cacheDelete(key: string): void {
   store.delete(key)
+  // Let existing waiters finish, but fresh requests must start a new task.
+  inflight.delete(key)
 }
 
 export function cacheDeletePrefix(prefix: string): void {
-  for (const key of [...store.keys()]) {
+  for (const key of store.keys()) {
     if (key.startsWith(prefix)) store.delete(key)
+  }
+  for (const key of inflight.keys()) {
+    if (key.startsWith(prefix)) inflight.delete(key)
   }
 }
 
 export function cacheClear(): void {
   store.clear()
+  inflight.clear()
 }
 
 export function cacheResolved<T>(key: string, value: T, ttlMs: number): Promise<T> {
@@ -73,7 +88,13 @@ export function cached<T>(
     key,
     async (sharedSignal) => {
       const value = await loader(sharedSignal)
-      if (shouldCache ? shouldCache(value) : value !== undefined) cacheSet(key, value, ttlMs)
+      // An older request may finish after a refresh or after all waiters cancel.
+      // Only the currently registered task may write its result to the cache.
+      if (inflight.get(key)?.controller.signal === sharedSignal &&
+          !sharedSignal.aborted &&
+          (shouldCache ? shouldCache(value) : value !== undefined)) {
+        cacheSet(key, value, ttlMs)
+      }
       return value
     },
     signal,

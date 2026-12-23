@@ -309,9 +309,12 @@ export function onAudioError() {
     show((cur.value + 1) % list.value.length, true)
     return
   }
+  const wasPlaying = playRequested
   playRequested = false
   remainingFallbacks = 0
-  errText.value = 'Meting 音频播放失败，请检查音源或选择其他歌曲'
+  errText.value = wasPlaying
+    ? '音频播放失败，请检查公开音源或选择其他歌曲'
+    : '音频预加载失败，可以手动重试或选择其他歌曲'
 }
 export function syncDuration() {
   const a = audio.value
@@ -470,7 +473,7 @@ export async function start(){
     const songs=await fetchMetingPlaylist(cfg,controller.signal)
     if(controller.signal.aborted||homeRequest!==controller)return
     list.value=songs
-    if(!songs.length){configured.value=false;return}
+    if(!songs.length){configured.value=false;errText.value='歌单暂无可用歌曲，请检查 Meting API 配置或稍后重试';return}
     const initial=mode.value==='random'?Math.floor(Math.random()*songs.length):0
     if(autoplay.value){play(initial);return}
     show(initial,false,false)

@@ -102,7 +102,7 @@ onBeforeUnmount(() => {
 
     <div v-if="!configured" class="px-2.5">
       <p class="px-3 text-[13px] leading-relaxed text-faint">
-        暂无音乐。在后台「首页播放器」配置公开 Meting 歌单。
+        {{ errText || '暂无音乐。在后台「首页设置」配置公开 Meting 歌单。' }}
       </p>
     </div>
 
@@ -120,6 +120,7 @@ onBeforeUnmount(() => {
         </svg>
       </template>
 
+      <p v-if="errText" role="status" class="mb-2 px-3 text-xs leading-relaxed text-dim">{{ errText }}</p>
       <div class="mb-2 flex items-center gap-2 px-3">
         <!-- 封面：播放时整圈转，没图时留一枚主色音符打底 -->
         <div
@@ -144,7 +145,7 @@ onBeforeUnmount(() => {
               class="min-w-0 flex-1 truncate text-[15px] font-bold leading-tight text-text"
               :title="songName"
             >
-              {{ errText || songName }}
+              {{ songName }}
             </h3>
             <button
               class="shrink-0 p-0.5 pr-2 text-faint transition-colors hover:text-primary active:scale-95"

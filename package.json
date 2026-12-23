@@ -11,7 +11,9 @@
     "deploy": "vite build && wrangler deploy",
     "db:local": "wrangler d1 migrations apply DB --local",
     "db:remote": "wrangler d1 migrations apply DB --remote",
-    "typecheck": "tsc --noEmit && vue-tsc -p web/tsconfig.json --noEmit"
+    "typecheck": "tsc --noEmit && vue-tsc -p web/tsconfig.json --noEmit",
+    "test": "node --test scripts/session-cache.test.mjs scripts/core-helpers.test.mjs scripts/worker-helpers.test.mjs",
+    "test:cache": "node --test scripts/session-cache.test.mjs"
   },
   "dependencies": {
     "@fontsource/zcool-kuaile": "^5.3.1",

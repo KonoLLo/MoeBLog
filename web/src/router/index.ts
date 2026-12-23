@@ -211,8 +211,8 @@ function applyDocumentMeta(to: RouteLocationNormalized, updateTitle = true) {
 }
 
 router.afterEach((to, _from, failure) => {
-  applyDocumentMeta(to)
   if (failure) return
+  applyDocumentMeta(to)
   try {
     sessionStorage.removeItem('moe_boot_reload')
   } catch {

@@ -14,6 +14,7 @@ import {
   LayoutGrid,
 } from 'lucide-vue-next'
 import { parseNavMenu, type NavItem } from '@/lib/nav'
+import { clickDisclosure, type DisclosureState } from '@/lib/navDisclosure'
 import { preloadAstralAssets } from '@/lib/astralAssets'
 import { preloadRoute } from '@/router'
 import { isTavernConfigured, warmTavernOrigin } from '@/lib/tavern'
@@ -46,8 +47,11 @@ const navMore = computed(() => menu.value.more)
 const showTavern = computed(() => isTavernConfigured())
 
 const q = ref('')
-const moreOpen = ref(false)
+const moreState = ref<DisclosureState>('closed')
+const moreOpen = computed(() => moreState.value !== 'closed')
 const mobileOpen = ref(false)
+const moreWrap = ref<HTMLElement>()
+const moreButton = ref<HTMLButtonElement>()
 let closeTimer: number | undefined
 
 const inMore = computed(() => navMore.value.some((m) => m.to === route.path))
@@ -61,11 +65,27 @@ function navProps(n: NavItem) {
 
 function openMore() {
   clearTimeout(closeTimer)
-  moreOpen.value = true
+  if (!moreOpen.value) moreState.value = 'hover'
+}
+function hideMore() {
+  clearTimeout(closeTimer)
+  moreState.value = 'closed'
+}
+function toggleMore(event: MouseEvent) {
+  clearTimeout(closeTimer)
+  moreState.value = clickDisclosure(moreState.value, event.detail > 0)
 }
 function closeMore() {
   // 留一点延迟：鼠标从按钮滑到菜单中间有间隙，立刻关掉就点不到了
-  closeTimer = window.setTimeout(() => (moreOpen.value = false), 160)
+  clearTimeout(closeTimer)
+  closeTimer = window.setTimeout(hideMore, 160)
+}
+function outsideMore(event: PointerEvent) {
+  if (moreOpen.value && event.target instanceof Node && !moreWrap.value?.contains(event.target)) hideMore()
+}
+function escapeMore() {
+  hideMore()
+  moreButton.value?.focus()
 }
 
 function submitSearch() {
@@ -85,14 +105,18 @@ function onKeydown(e: KeyboardEvent) {
 watch(
   () => route.fullPath,
   () => {
-    moreOpen.value = false
+    hideMore()
     mobileOpen.value = false
   },
 )
 
-onMounted(() => addEventListener('keydown', onKeydown))
+onMounted(() => {
+  addEventListener('keydown', onKeydown)
+  addEventListener('pointerdown', outsideMore)
+})
 onBeforeUnmount(() => {
   removeEventListener('keydown', onKeydown)
+  removeEventListener('pointerdown', outsideMore)
   clearTimeout(closeTimer)
 })
 </script>
@@ -138,8 +162,8 @@ onBeforeUnmount(() => {
           {{ n.label }}
         </component>
 
-        <div v-if="navMore.length" class="relative" @mouseenter="openMore" @mouseleave="closeMore">
-          <button class="navitem" :aria-expanded="moreOpen" :class="{ on: inMore || moreOpen }" @click="moreOpen = !moreOpen">
+        <div v-if="navMore.length" ref="moreWrap" class="relative" @mouseenter="openMore" @mouseleave="closeMore" @keydown.esc.stop="escapeMore">
+          <button ref="moreButton" class="navitem" :aria-expanded="moreOpen" :class="{ on: inMore || moreOpen }" @click="toggleMore">
             <LayoutGrid class="size-4" />
             更多
             <ChevronDown class="size-3.5 transition-transform duration-200" :class="{ 'rotate-180': moreOpen }" />
