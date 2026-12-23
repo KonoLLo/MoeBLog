@@ -196,6 +196,7 @@ export function createPrivateReader(allowTransport=defaultTransport){
   }else if(result.operation==='chapter'&&input.operation==='chapter'){
    title=result.title;body='<article>'+result.text.split(/\r?\n/).map(text=>'<p>'+esc(text)+'</p>').join('')+'</article>'+(tocPage!==undefined?action(href+'toc-page','返回本页目录',hidden('handle',await mint({kind:'toc-page',bookId:input.bookId,page:tocPage}))):action(href+'toc','返回目录',hidden('handle',await mint({kind:'book',bookId:input.bookId}))))
   }else return failure(c)
+  if((result.operation==='search'||result.operation==='toc')&&result.unavailable)body+='<p>有 '+result.unavailable+' 条不符合已审核普通文字条件，未开放阅读；不会读取外部网页或媒体。</p>'
   if((result.operation==='search'||result.operation==='toc')&&result.page!==undefined)body='<p>当前页码：'+result.page+'</p>'+body+(result.limited?'<p>已达本次审核分页上限，剩余内容尚未读取。</p>':'')
   if(!await current())return failure(c)
   return page(c,title,body+'<p><a href="'+portal+'">返回个人书源</a></p>'+action(prefix+'/exit','退出个人阅读'))

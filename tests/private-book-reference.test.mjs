@@ -65,3 +65,18 @@ test('reviewed registry rejects unknown options, dangerous mapped field and cros
   x=>x.chapter.path='/login'
  ]){const next=structuredClone(valid);change(next);assert.equal(parse(next),null)}
 })
+
+test('explicit scalar and structured ordinary numeric IDs preserve JSON number type; legacy default stays string only',()=>{
+ const kind='string-or-integer',id=9007199254740991
+ assert.equal(projectReference(id),null)
+ assert.equal(projectReference(id,undefined,kind),id)
+ assert.equal(projectReference('book_1',undefined,kind),'book_1')
+ for(const malformed of [-1,1.5,9007199254740992,Infinity,true,null])assert.equal(projectReference(malformed,undefined,kind),null)
+ const ref={type:'detail',fields:{id:'id-or-integer',edition:'integer'}}
+ assert.deepEqual(projectReference(packForId({id:123456789,edition:2}),ref),{id:123456789,edition:2})
+ assert.deepEqual(projectReference({id:'abc',edition:2},ref),{id:'abc',edition:2})
+ const body={}
+ assert.equal(putReference(body,id,undefined,'book',undefined,kind),true)
+ assert.deepEqual(body,{book:id})
+ function packForId(v){return 'data:;base64,'+Buffer.from(JSON.stringify(v)).toString('base64')+',{"type":"detail"}'}
+})

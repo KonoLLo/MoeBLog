@@ -71,7 +71,7 @@ profiles; sourceId must match reviewed auth profile). This is an
               "bookField":"book","chapterField":"chapter","titlePath":["title"],"textPath":["text"]}
 }]
 ```
-Exact static POST JSON operations only. Reviewed auth provider's same
+Original default operations use exact static POST JSON. The optional reviewed request shape below also permits fixed GET query and POST query plus JSON. Reviewed auth provider's same
 canonical HTTPS origin, four distinct fixed paths also distinct from login
 and status; strict ASCII fields/path segments and bounded own-property
 JSON path selectors, no arbitrary URL, user headers, redirect or dynamic
@@ -317,3 +317,92 @@ protected content, and does not verify any actual source. Actual test
 fixture uses nested JSON search and directory selection plus paragraph
 projection, keeps decoy legacy paths unused, reads body from the same
 response and proves exactly the existing one request per operation.
+
+## Final reviewed normal transport shape and explicit branch requirements
+
+A provider whose approved normal text operations use different HTTP shapes
+may explicitly declare a request object on search, detail, TOC or chapter.
+Default without it remains the original fixed POST JSON. The new finite
+contract supports only the reviewed same canonical HTTPS origin and distinct
+fixed operation path, GET with encoded query (no body), POST with fixed query
+plus JSON body, or POST JSON body alone. No URL/template from client, source
+script or remote response; no arbitrary method, header, cookie, device,
+environment, sync/progress/write action or redirect. The sealed account
+cookie is applied internally by the existing private grant only, never
+transferred into the declaration, query/body, client or public source proxy.
+
+Illustrative fictional operation additions (not any actual source):
+
+    "search": {
+      "request": {
+        "method":"GET",
+        "queryFields":["query","category","page"],
+        "queryLiterals":{"mode":"text"}
+      },
+      "rowRequirements":[
+        {"path":["kind"],"kind":"equals","value":"text"},
+        {"path":["externalUrl"],"kind":"empty"}
+      ]
+    }
+    "detail": {
+      "request": {
+        "method":"POST",
+        "queryFields":["edition"],
+        "queryLiterals":{"mode":"text"},
+        "bodyLiterals":{"format":"text","note":""}
+      },
+      "requirements":[
+        {"path":["kind"],"kind":"equals","value":"text"},
+        {"path":["externalUrl"],"kind":"empty"}
+      ]
+    }
+
+Merge with the already reviewed operation's existing request field mapping,
+reference schemas, pagination and response projection. Every named query
+field must be a primitive that the existing approved mapping produces;
+GET requires all derived fields in the query, never a nested reference.
+POST leaves unmoved fields in JSON. Query encoding uses URLSearchParams on the
+fixed endpoint, not interpolation. Optional fixed non-secret literal
+fields are bounded ASCII identifiers/text (≤64, including an explicitly
+reviewed original empty string), small integers (±65535) or boolean; JSON body can also contain an explicitly approved null literal (query cannot), or a canonical JSON string up to 512 characters containing a flat object or array of ≤8 ordinary primitive/empty values, with non-sensitive field names. Such a JSON string is sent as a string, not executed or interpreted as an extra request; no nested values, duplicate fields, arbitrary text or URL.
+field names are bounded and reject sensitive/identity/network/write
+controls. No collisions or overriding derived fields, at most 16 total
+fields, at most 12 derived query fields, encoded query ≤2048 and body
+≤4096 bytes under the new explicit transport. Do not disguise credentials
+or device values as ordinary literals. Keyword may be an ordinary user
+search string, not a URL to navigate.
+
+Optional reviewed ordinary-branch requirements apply to the already
+returned response before selecting any metadata or text. At most four unique exact own-property marker paths per group, each either exact approved primitive equality or absent/null/empty-string. At most one empty-marker predicate per group; URL/URI/href/link-like markers are allowed only for this empty-marker test, never compared to or forwarded as a URL. Malformed intermediate JSON does
+not count as absent. If an operation-level predicate fails, stop and
+invalidate current local grant; do not follow a returned URL, use WebView,
+fall back to a different branch or automatically retry. A search or
+directory list may additionally declare row requirements: rows failing
+the ordinary-text predicate are not projected, not shown, and receive
+no resource handle; the UI reports the count not opened. Normal rows
+retain order, pagination remains explicit, and these checks never
+authorize otherwise unsupported content. The registration must cover all
+known normal-versus-external/HTML/media branches; it is not a generic
+detector for unknown supplier rules.
+
+If a result supplies ordinary scalar numeric IDs, explicitly set search/toc idKind to string-or-integer (default remains ASCII string ID). Nonnegative JS safe integers retain JSON number type; ordinary ASCII IDs retain string type. This is exclusive of a structured reference; the latter can instead declare id-or-integer for an individual reviewed field. Reject fractional/negative/out-of-range IDs and do not coerce strings to numbers. If there is no explicit provider continuation marker, do not register pagination: a reviewed fixed page 0 or 1 literal can request just the initial screen, no next-page handle or guessed continuation.\n\nThe existing actual private entry fixture covers GET search with encoded
+query and finite selection, POST detail and TOC with fixed query plus
+JSON, POST plain JSON chapter with approved literals, conditional rejection
+of mixed HTML/media rows and whole external detail branch. Same
+already-reviewed private grant, isolated browser, response projection,
+bounded paging and revocation checks. No extra request, non-normal
+synchronization/write operation, external HTML or provider-specific script,
+no new resource/binding/migration. Free limit and actual Worker CPU still
+require review on eventual approved real deployment.
+
+**Real integration gate:** these declarations are the supported normal
+text adapter contract, not a full dynamic Legado JS migration. An actual
+provider's authorized exact routes, field/value mapping, ordinary branch
+markers, response format and finite paging must match; register only in the
+confidential private deployment, never publish private source parameters or
+scripts and never enable ordinary public proxy for member credentials.
+Do not guess or force a device/WebView/authorization branch. Actual user
+must explicitly choose a lawful permitted ordinary text work for the
+separate approved isolated verification; no membership body or identity
+recorded or distributed. Media and other non-normal branches are not
+implemented by this change.

@@ -1,18 +1,19 @@
 /** Narrow reviewed normal JSON text-reading adapter. No URL from source
  * rules or clients, no arbitrary HTTP method, no HTML execution or media. */
 import {validPrivateBookToken,type ReviewedPrivateBookProvider} from './privateBookProvider'
-import {validReferenceSpec,validReferenceFields,projectReference,putReference,safeReferenceField,type PrivateReference,type ReferenceSpec,type ReferenceFields} from './privateBookReference'
+import {validReferenceSpec,validReferenceFields,projectReference,putReference,safeReferenceField,type PrivateReference,type ReferenceSpec,type ReferenceFields,type ScalarReferenceKind} from './privateBookReference'
 import {validSearchOptions,validPagination,pageNumber,searchChoiceValues,pageOutcome,type SearchOption,type PrivatePagination} from './privateBookPagination'
 import {normalizePrivateJsonPath,privateJsonPath} from './legadoJsonPath'
+import {validTransport,prepareTransport,validRequirements,ordinaryBranch,type TransportSpec,type BranchRequirement} from './privateBookTransport'
 type Check={path:string[];equals:string|number|boolean}
-type Common={path:string;success:Check}
-type Search=Common&{queryField:string;listPath:string[];idPath:string[];titlePath:string[];reference?:ReferenceSpec;listSelector?:string;options?:SearchOption[];pagination?:PrivatePagination}
+type Common={path:string;success:Check;request?:TransportSpec;requirements?:BranchRequirement[]}
+type Search=Common&{queryField:string;listPath:string[];idPath:string[];titlePath:string[];reference?:ReferenceSpec;idKind?:ScalarReferenceKind;listSelector?:string;rowRequirements?:BranchRequirement[];options?:SearchOption[];pagination?:PrivatePagination}
 type Detail=Common&{bookField:string;titlePath:string[];summaryPath:string[];bookFields?:ReferenceFields}
-type Toc=Common&{bookField:string;listPath:string[];idPath:string[];titlePath:string[];reference?:ReferenceSpec;listSelector?:string;bookFields?:ReferenceFields;pagination?:PrivatePagination}
+type Toc=Common&{bookField:string;listPath:string[];idPath:string[];titlePath:string[];reference?:ReferenceSpec;idKind?:ScalarReferenceKind;listSelector?:string;rowRequirements?:BranchRequirement[];bookFields?:ReferenceFields;pagination?:PrivatePagination}
 type Chapter=Common&{bookField:string;chapterField:string;titlePath:string[];textPath:string[];textSelector?:string;bookFields?:ReferenceFields;chapterFields?:ReferenceFields}
 export type PrivateContentSpec={sourceId:number;search:Search;detail:Detail;toc:Toc;chapter:Chapter}
 export type PrivateReadInput={operation:'search';query:string;choices?:number[];page?:number}|{operation:'detail';bookId:PrivateReference}|{operation:'toc';bookId:PrivateReference;page?:number}|{operation:'chapter';bookId:PrivateReference;chapterId:PrivateReference}
-export type PrivateReadResult={operation:'search'|'toc';items:{id:PrivateReference;title:string}[];page?:number;nextPage?:number;limited?:true}|{operation:'detail';title:string;summary:string}|{operation:'chapter';title:string;text:string}
+export type PrivateReadResult={operation:'search'|'toc';items:{id:PrivateReference;title:string}[];page?:number;nextPage?:number;limited?:true;unavailable?:number}|{operation:'detail';title:string;summary:string}|{operation:'chapter';title:string;text:string}
 const plain=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype
 const own=(o:Record<string,unknown>,key:string)=>Object.prototype.hasOwnProperty.call(o,key)
 const exact=(o:unknown,keys:string[]):o is Record<string,unknown>=>plain(o)&&Object.keys(o).length===keys.length&&keys.every(k=>own(o,k))
@@ -23,7 +24,7 @@ const check=(x:unknown)=>exact(x,['path','equals'])&&path(x.path)&&(typeof x.equ
 export const validPrivateQuery=(x:unknown):x is string=>typeof x==='string'&&x.trim().length>0&&x.length<=100&&!/[\x00-\x1f\x7f]/.test(x)&&new TextEncoder().encode(x).length<=300
 const responseText=(v:unknown,max:number):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)
 function op(o:unknown,fields:string[],paths:string[],optional:string[]=[]){
- const keys=['path','success',...fields,...paths]
+ const keys=['path','success',...fields,...paths];optional=[...optional,'request','requirements']
  return plain(o)&&keys.every(k=>own(o,k))&&Object.keys(o).every(k=>keys.includes(k)||optional.includes(k))&&route(o.path)&&check(o.success)&&fields.every(k=>name(o[k]))&&paths.every(k=>path(o[k]))&&new Set(fields.map(k=>o[k])).size===fields.length
 }
 export function privateContentRegistry(raw:unknown,profiles:ReviewedPrivateBookProvider[]):PrivateContentSpec[]|null{
@@ -34,11 +35,12 @@ export function privateContentRegistry(raw:unknown,profiles:ReviewedPrivateBookP
   for(const item of list){
    if(!exact(item,['sourceId','search','detail','toc','chapter'])||typeof item.sourceId!=='number'||!Number.isSafeInteger(item.sourceId)||item.sourceId<1||seen.has(item.sourceId))return null
    const profile=profiles.find(p=>p.sourceId===item.sourceId);if(!profile)return null
-   if(!op(item.search,['queryField'],['listPath','idPath','titlePath'],['reference','options','pagination','listSelector'])||!op(item.detail,['bookField'],['titlePath','summaryPath'],['bookFields'])||
-      !op(item.toc,['bookField'],['listPath','idPath','titlePath'],['reference','bookFields','pagination','listSelector'])||!op(item.chapter,['bookField','chapterField'],['titlePath','textPath'],['bookFields','chapterFields','textSelector']))return null
+   if(!op(item.search,['queryField'],['listPath','idPath','titlePath'],['reference','idKind','options','pagination','listSelector','rowRequirements'])||!op(item.detail,['bookField'],['titlePath','summaryPath'],['bookFields'])||
+      !op(item.toc,['bookField'],['listPath','idPath','titlePath'],['reference','idKind','bookFields','pagination','listSelector','rowRequirements'])||!op(item.chapter,['bookField','chapterField'],['titlePath','textPath'],['bookFields','chapterFields','textSelector']))return null
    const spec=item as unknown as PrivateContentSpec
    const book=spec.search.reference,chapter=spec.toc.reference
    if(book!==undefined&&!validReferenceSpec(book)||chapter!==undefined&&!validReferenceSpec(chapter))return null
+   for(const rows of [spec.search,spec.toc])if(rows.idKind!==undefined&&(rows.idKind!=='string-or-integer'||rows.reference!==undefined))return null
    for(const target of [spec.detail,spec.toc,spec.chapter]){
     if(target.bookFields!==undefined&&!validReferenceFields(target.bookFields,book))return null
     if(book&&!target.bookFields&&!safeReferenceField(target.bookField))return null
@@ -54,6 +56,18 @@ export function privateContentRegistry(raw:unknown,profiles:ReviewedPrivateBookP
    if(spec.toc.pagination)tocFields.push(spec.toc.pagination.field)
    if(new Set(searchFields).size!==searchFields.length||new Set(tocFields).size!==tocFields.length)return null
    for(const selector of [spec.search.listSelector,spec.toc.listSelector,spec.chapter.textSelector])if(selector!==undefined&&!normalizePrivateJsonPath(selector))return null
+   const referenceFields=(name:string,mapping:ReferenceFields|undefined,ref:ReferenceSpec|undefined)=>mapping?Object.values(mapping).map(name=>({name,primitive:true})):[{name,primitive:!ref}]
+   const derived={
+    search:searchFields.map(name=>({name,primitive:true})),
+    detail:referenceFields(spec.detail.bookField,spec.detail.bookFields,book),
+    toc:[...referenceFields(spec.toc.bookField,spec.toc.bookFields,book),...(spec.toc.pagination?[{name:spec.toc.pagination.field,primitive:true}]:[])],
+    chapter:[...referenceFields(spec.chapter.bookField,spec.chapter.bookFields,book),...referenceFields(spec.chapter.chapterField,spec.chapter.chapterFields,chapter)],
+   }
+   for(const operation of ['search','detail','toc','chapter'] as const){
+    const op=spec[operation]
+    if(op.request!==undefined&&!validTransport(op.request,derived[operation])||op.requirements!==undefined&&!validRequirements(op.requirements))return null
+   }
+   for(const rows of [spec.search.rowRequirements,spec.toc.rowRequirements])if(rows!==undefined&&!validRequirements(rows))return null
    const routes=[profile.protocol.loginPath,profile.protocol.statusPath,spec.search.path,spec.detail.path,spec.toc.path,spec.chapter.path]
    if(new Set(routes).size!==6)return null
    seen.add(spec.sourceId);result.push(spec)
@@ -84,13 +98,14 @@ async function readResponse(response:Response):Promise<Record<string,unknown>|nu
 }
 function list(value:unknown,spec:Search|Toc,max:number,budget:{remaining:number}){
  const values=spec.listSelector===undefined?get(value,spec.listPath):privateJsonPath(value,spec.listSelector,budget);if(!Array.isArray(values)||values.length>max)return null
- const items:{id:PrivateReference;title:string}[]=[],seen=new Set<string>()
+ const items:{id:PrivateReference;title:string}[]=[],seen=new Set<string>();let unavailable=0
  for(const v of values){
-  const id=projectReference(get(v,spec.idPath),spec.reference),title=get(v,spec.titlePath)
+  if(!ordinaryBranch(v,spec.rowRequirements)){unavailable++;continue}
+  const id=projectReference(get(v,spec.idPath),spec.reference,spec.idKind),title=get(v,spec.titlePath)
   if(id===null||!responseText(title,256)||seen.has(JSON.stringify(id)))return null
   seen.add(JSON.stringify(id));items.push({id,title})
  }
- return items
+ return {items,total:values.length,unavailable}
 }
 /** Explicit approved operation only. Caller must mint/recognize ID handles
  * from the previously validated provider responses and verify current grant. */
@@ -107,26 +122,28 @@ export async function readPrivateBookOperation(profile:ReviewedPrivateBookProvid
  }
  else{
   const op=spec[input.operation]
-  if(!putReference(body,input.bookId,spec.search.reference,op.bookField,op.bookFields))return null
+  if(!putReference(body,input.bookId,spec.search.reference,op.bookField,op.bookFields,spec.search.idKind))return null
   if(input.operation==='toc'){
    const n=pageNumber(spec.toc.pagination,input.page);if(n===null)return null
    page=n;if(spec.toc.pagination&&n!==undefined)body[spec.toc.pagination.field]=n
   }
-  if(input.operation==='chapter'&&!putReference(body,input.chapterId,spec.toc.reference,spec.chapter.chapterField,spec.chapter.chapterFields))return null
+  if(input.operation==='chapter'&&!putReference(body,input.chapterId,spec.toc.reference,spec.chapter.chapterField,spec.chapter.chapterFields,spec.toc.idKind))return null
  }
- if(!await stillCurrent())return null
+ const transport=prepareTransport(op.request,body);if(!transport||!await stillCurrent())return null
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000)
  try{
   const p=profile.protocol,cookie=p.tokenCookie+'='+token+(p.emptyCookie?'; '+p.emptyCookie+'=':'')
-  const response=await fetch(p.origin+op.path,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json',Cookie:cookie,'Cache-Control':'no-store, no-cache'},body:JSON.stringify(body),redirect:'manual',signal:controller.signal,cf:{cacheTtl:0}})
+  const endpoint=new URL(p.origin+op.path);endpoint.search=transport.query.toString()
+  if(endpoint.origin!==p.origin||endpoint.pathname!==op.path)return null
+  const response=await fetch(endpoint.href,{method:transport.method,headers:{...(transport.json!==undefined?{'Content-Type':'application/json'}:{}),Accept:'application/json',Cookie:cookie,'Cache-Control':'no-store, no-cache'},...(transport.json!==undefined?{body:transport.json}:{}),redirect:'manual',signal:controller.signal,cf:{cacheTtl:0}})
   const value=await readResponse(response)
-  if(!value||get(value,op.success.path)!==op.success.equals||!await stillCurrent())return null
+  if(!value||get(value,op.success.path)!==op.success.equals||!ordinaryBranch(value,op.requirements)||!await stillCurrent())return null
   const projectionBudget={remaining:4096}
   if(input.operation==='search'||input.operation==='toc'){
    const items=list(value,input.operation==='search'?spec.search:spec.toc,input.operation==='search'?30:100,projectionBudget)
    const pagination=input.operation==='search'?spec.search.pagination:spec.toc.pagination
-   const outcome=items&&pageOutcome(pagination,page,pagination?get(value,pagination.hasMorePath):undefined,items.length)
-   return items&&outcome?{operation:input.operation,items,...outcome}:null
+   const outcome=items&&pageOutcome(pagination,page,pagination?get(value,pagination.hasMorePath):undefined,items.total)
+   return items&&outcome?{operation:input.operation,items:items.items,...(items.unavailable?{unavailable:items.unavailable}:{}),...outcome}:null
   }
   if(input.operation==='detail'){
    const title=get(value,spec.detail.titlePath),summary=get(value,spec.detail.summaryPath)
