@@ -277,3 +277,43 @@ activation performed. Tests use the actual entry and existing synthetic
 origin: fixed choice/paging payload, two visible search and TOC pages,
 reading second-page chapter and explicit return; cap/invalid marker,
 cross-source/reader/expiry and raw page or unknown option refusal.
+
+## Opt-in shared static JSONPath projection
+
+The existing public Legado JSONPath parser/evaluator is shared by both
+entries. Public mode preserves its original semantics, budgets,
+recursion/filter support and fallback; no server credentials or new
+network operations are introduced. The **private** mode only evaluates
+a narrow, explicitly reviewed subset on the one already-authorized
+bounded JSON response. For example, add these optional properties to
+the existing declarations:
+
+    "search": {"listSelector":"@Json:$.payload.rows[*]"}
+    "toc": {"listSelector":"$.payload.rows[1:3]"}
+    "chapter": {"textSelector":"$.payload.paragraphs[*].text"}
+
+All existing exact operation paths, response success checks, idPath,
+title field path, pagination markers and original list/text paths remain
+required; optional selectors replace only local list/text projection
+when declared. No fallback to another path or remote request on failure.
+Selectors may use the static $ or @Json: root, own safe property
+names, bounded positive/negative array indices, wildcard on arrays,
+limited union or slice. Maximum 256 characters, 12 tokens, 16 union
+members, numeric bounds ±100, shared traversal budget of 4096 for the
+already bounded response. No JSONPath recursive traversal/filter,
+dynamic expression, arbitrary regex, HTML/JS, URL, sensitive property,
+prototype access, object wildcard or string character/array length
+pseudo-field in private mode. Missing required field or explicit
+out-of-range index, wrong node type, invalid shape or budget exhaustion
+fails closed; an actual empty wildcard/slice array may be empty.
+
+Selected list must still be an array of valid authorized result rows,
+with fixed ID/title projection and existing limits. Chapter text is a
+single nonempty valid string or up to 100 ordered strings joined with
+newlines; total existing limit 32768 characters, escaped by private HTML.
+Never interprets response text as executable markup, links or media. This
+does not support original source JavaScript, arbitrary CSS/XPath or
+protected content, and does not verify any actual source. Actual test
+fixture uses nested JSON search and directory selection plus paragraph
+projection, keeps decoy legacy paths unused, reads body from the same
+response and proves exactly the existing one request per operation.

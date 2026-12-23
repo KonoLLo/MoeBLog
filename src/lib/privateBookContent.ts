@@ -3,12 +3,13 @@
 import {validPrivateBookToken,type ReviewedPrivateBookProvider} from './privateBookProvider'
 import {validReferenceSpec,validReferenceFields,projectReference,putReference,safeReferenceField,type PrivateReference,type ReferenceSpec,type ReferenceFields} from './privateBookReference'
 import {validSearchOptions,validPagination,pageNumber,searchChoiceValues,pageOutcome,type SearchOption,type PrivatePagination} from './privateBookPagination'
+import {normalizePrivateJsonPath,privateJsonPath} from './legadoJsonPath'
 type Check={path:string[];equals:string|number|boolean}
 type Common={path:string;success:Check}
-type Search=Common&{queryField:string;listPath:string[];idPath:string[];titlePath:string[];reference?:ReferenceSpec;options?:SearchOption[];pagination?:PrivatePagination}
+type Search=Common&{queryField:string;listPath:string[];idPath:string[];titlePath:string[];reference?:ReferenceSpec;listSelector?:string;options?:SearchOption[];pagination?:PrivatePagination}
 type Detail=Common&{bookField:string;titlePath:string[];summaryPath:string[];bookFields?:ReferenceFields}
-type Toc=Common&{bookField:string;listPath:string[];idPath:string[];titlePath:string[];reference?:ReferenceSpec;bookFields?:ReferenceFields;pagination?:PrivatePagination}
-type Chapter=Common&{bookField:string;chapterField:string;titlePath:string[];textPath:string[];bookFields?:ReferenceFields;chapterFields?:ReferenceFields}
+type Toc=Common&{bookField:string;listPath:string[];idPath:string[];titlePath:string[];reference?:ReferenceSpec;listSelector?:string;bookFields?:ReferenceFields;pagination?:PrivatePagination}
+type Chapter=Common&{bookField:string;chapterField:string;titlePath:string[];textPath:string[];textSelector?:string;bookFields?:ReferenceFields;chapterFields?:ReferenceFields}
 export type PrivateContentSpec={sourceId:number;search:Search;detail:Detail;toc:Toc;chapter:Chapter}
 export type PrivateReadInput={operation:'search';query:string;choices?:number[];page?:number}|{operation:'detail';bookId:PrivateReference}|{operation:'toc';bookId:PrivateReference;page?:number}|{operation:'chapter';bookId:PrivateReference;chapterId:PrivateReference}
 export type PrivateReadResult={operation:'search'|'toc';items:{id:PrivateReference;title:string}[];page?:number;nextPage?:number;limited?:true}|{operation:'detail';title:string;summary:string}|{operation:'chapter';title:string;text:string}
@@ -33,8 +34,8 @@ export function privateContentRegistry(raw:unknown,profiles:ReviewedPrivateBookP
   for(const item of list){
    if(!exact(item,['sourceId','search','detail','toc','chapter'])||typeof item.sourceId!=='number'||!Number.isSafeInteger(item.sourceId)||item.sourceId<1||seen.has(item.sourceId))return null
    const profile=profiles.find(p=>p.sourceId===item.sourceId);if(!profile)return null
-   if(!op(item.search,['queryField'],['listPath','idPath','titlePath'],['reference','options','pagination'])||!op(item.detail,['bookField'],['titlePath','summaryPath'],['bookFields'])||
-      !op(item.toc,['bookField'],['listPath','idPath','titlePath'],['reference','bookFields','pagination'])||!op(item.chapter,['bookField','chapterField'],['titlePath','textPath'],['bookFields','chapterFields']))return null
+   if(!op(item.search,['queryField'],['listPath','idPath','titlePath'],['reference','options','pagination','listSelector'])||!op(item.detail,['bookField'],['titlePath','summaryPath'],['bookFields'])||
+      !op(item.toc,['bookField'],['listPath','idPath','titlePath'],['reference','bookFields','pagination','listSelector'])||!op(item.chapter,['bookField','chapterField'],['titlePath','textPath'],['bookFields','chapterFields','textSelector']))return null
    const spec=item as unknown as PrivateContentSpec
    const book=spec.search.reference,chapter=spec.toc.reference
    if(book!==undefined&&!validReferenceSpec(book)||chapter!==undefined&&!validReferenceSpec(chapter))return null
@@ -52,6 +53,7 @@ export function privateContentRegistry(raw:unknown,profiles:ReviewedPrivateBookP
    const tocFields=spec.toc.bookFields?Object.values(spec.toc.bookFields):[spec.toc.bookField]
    if(spec.toc.pagination)tocFields.push(spec.toc.pagination.field)
    if(new Set(searchFields).size!==searchFields.length||new Set(tocFields).size!==tocFields.length)return null
+   for(const selector of [spec.search.listSelector,spec.toc.listSelector,spec.chapter.textSelector])if(selector!==undefined&&!normalizePrivateJsonPath(selector))return null
    const routes=[profile.protocol.loginPath,profile.protocol.statusPath,spec.search.path,spec.detail.path,spec.toc.path,spec.chapter.path]
    if(new Set(routes).size!==6)return null
    seen.add(spec.sourceId);result.push(spec)
@@ -80,8 +82,8 @@ async function readResponse(response:Response):Promise<Record<string,unknown>|nu
  const result:unknown=JSON.parse(text)
  return plain(result)&&bounded(result)?result:null
 }
-function list(value:unknown,spec:Search|Toc,max:number){
- const values=get(value,spec.listPath);if(!Array.isArray(values)||values.length>max)return null
+function list(value:unknown,spec:Search|Toc,max:number,budget:{remaining:number}){
+ const values=spec.listSelector===undefined?get(value,spec.listPath):privateJsonPath(value,spec.listSelector,budget);if(!Array.isArray(values)||values.length>max)return null
  const items:{id:PrivateReference;title:string}[]=[],seen=new Set<string>()
  for(const v of values){
   const id=projectReference(get(v,spec.idPath),spec.reference),title=get(v,spec.titlePath)
@@ -119,8 +121,9 @@ export async function readPrivateBookOperation(profile:ReviewedPrivateBookProvid
   const response=await fetch(p.origin+op.path,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json',Cookie:cookie,'Cache-Control':'no-store, no-cache'},body:JSON.stringify(body),redirect:'manual',signal:controller.signal,cf:{cacheTtl:0}})
   const value=await readResponse(response)
   if(!value||get(value,op.success.path)!==op.success.equals||!await stillCurrent())return null
+  const projectionBudget={remaining:4096}
   if(input.operation==='search'||input.operation==='toc'){
-   const items=list(value,input.operation==='search'?spec.search:spec.toc,input.operation==='search'?30:100)
+   const items=list(value,input.operation==='search'?spec.search:spec.toc,input.operation==='search'?30:100,projectionBudget)
    const pagination=input.operation==='search'?spec.search.pagination:spec.toc.pagination
    const outcome=items&&pageOutcome(pagination,page,pagination?get(value,pagination.hasMorePath):undefined,items.length)
    return items&&outcome?{operation:input.operation,items,...outcome}:null
@@ -129,7 +132,15 @@ export async function readPrivateBookOperation(profile:ReviewedPrivateBookProvid
    const title=get(value,spec.detail.titlePath),summary=get(value,spec.detail.summaryPath)
    return responseText(title,256)&&typeof summary==='string'&&summary.length<=4096&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(summary)?{operation:'detail',title,summary}:null
   }
-  const title=get(value,spec.chapter.titlePath),text=get(value,spec.chapter.textPath)
+  const title=get(value,spec.chapter.titlePath)
+  const selected=spec.chapter.textSelector===undefined?get(value,spec.chapter.textPath):privateJsonPath(value,spec.chapter.textSelector,projectionBudget)
+  let text:unknown=selected
+  if(spec.chapter.textSelector!==undefined&&Array.isArray(selected)){
+   if(!selected.length||selected.length>100||selected.some(v=>typeof v!=='string'||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)))return null
+   const count=selected.reduce((n,v)=>n+v.length,selected.length-1)
+   if(count>32768)return null
+   text=selected.join('\n')
+  }
   return responseText(title,256)&&responseText(text,32768)?{operation:'chapter',title,text}:null
  }catch{return null}finally{clearTimeout(timer)}
 }
