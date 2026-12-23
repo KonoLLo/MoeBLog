@@ -11,6 +11,7 @@ import {spawn} from 'node:child_process'
 import {createHmac} from 'node:crypto'
 import {setTimeout as pause} from 'node:timers/promises'
 const bundle=await build({entryPoints:['tests/fixtures/private-reader/entry.ts'],write:false,bundle:true,format:'esm',platform:'browser',target:'es2022',conditions:['workerd','worker','browser']})
+const sharedBundle=await build({entryPoints:['tests/fixtures/private-reader/shared-entry.ts'],write:false,bundle:true,format:'esm',platform:'browser',target:'es2022',conditions:['workerd','worker','browser']})
 const production=await build({entryPoints:['src/private-reader.ts'],write:false,bundle:true,metafile:true,format:'esm',platform:'browser',target:'es2022',conditions:['workerd','worker','browser']})
 assert.ok(!Object.keys(production.metafile.inputs).some(p=>p.includes('tests/fixtures')||p.endsWith('src/index.ts')||p.includes('/modules/proxy/')))
 const publicBundle=await build({entryPoints:['src/index.ts'],write:false,bundle:true,metafile:true,format:'esm',platform:'browser',target:'es2022',conditions:['workerd','worker','browser']})
@@ -30,12 +31,14 @@ const newer=(await readFile('migrations/0016_private_book_session.sql','utf8')).
 const trigger=newer.indexOf('CREATE TRIGGER')
 const statements=["CREATE TABLE site_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)","CREATE TABLE book_sources(id INTEGER PRIMARY KEY,name TEXT NOT NULL,source_url TEXT NOT NULL,rule_json TEXT NOT NULL,enabled INTEGER NOT NULL,is_special INTEGER NOT NULL,headers TEXT,cookie TEXT,token TEXT,account TEXT,password TEXT,refresh_token TEXT)",...prior.split(';').filter(x=>x.trim()),...newer.slice(0,trigger).split(';').filter(x=>x.trim()),newer.slice(trigger)]
 function headersCookie(r){return r.headers.get('set-cookie')?.split(';')[0]}
-async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false}={}){
+async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,shared=false}={}){
  let calls=[],failChapter=false,redirectChapter=false,limitChapter=false,hold=null,release=null
- const mf=new Miniflare({...convertV4MiniflareOptions({host:'127.0.0.1',port:0,https:true,modules:true,script:(realEntry?production:bundle).outputFiles[0].text,compatibilityDate:'2026-12-01',d1Databases:{DB:'disposable-private-reader'},
+ const mf=new Miniflare({...convertV4MiniflareOptions({host:'127.0.0.1',port:0,https:true,modules:true,script:(shared?sharedBundle:realEntry?production:bundle).outputFiles[0].text,compatibilityDate:'2026-12-01',d1Databases:{DB:'disposable-private-reader'},...(shared?{kvNamespaces:{CACHE:'shared-reader-fixture-kv'},serviceBindings:{ASSETS:async()=>new Response('fixture only')}}:{}),
  bindings:{ADMIN_PASSWORD:adminPassword,SESSION_SECRET:publicAdminSecret,BOOK_PRIVATE_SESSION_KEY:Buffer.alloc(32,81).toString('base64url'),BOOK_PRIVATE_ENABLED:'yes',BOOK_PRIVATE_READER_ENABLED:enabled?'yes':'no',BOOK_PRIVATE_PUBLIC_ORIGIN:publicOrigin,BOOK_PRIVATE_READER_ORIGIN:privateOrigin,BOOK_PRIVATE_READER_ADMIN_SESSION_KEY:privateAdminSecret,BOOK_PRIVATE_PROVIDERS:JSON.stringify(providers),BOOK_PRIVATE_CONTENT_PROVIDERS:JSON.stringify(specs)},
  outboundService:async req=>{
-  const url=new URL(req.url);assert.equal(url.origin,upstream);assert.equal(req.method,'POST')
+  const url=new URL(req.url);assert.equal(url.origin,upstream)
+  if(shared&&url.pathname==='/probe'){assert.equal(req.method,'GET');assert.equal(req.headers.get('Cookie'),null);assert.equal(req.headers.get('Authorization'),null);return Response.json({content:'普通公开合成正文'})}
+  assert.equal(req.method,'POST')
   const body=await req.json();calls.push(url.pathname)
   if(url.pathname==='/login'){assert.deepEqual(body,{user:username,pass:password,emptyA:'',emptyB:''});assert.equal(req.headers.get('Cookie'),'session=');return Response.json({code:0,token})}
   assert.equal(req.headers.get('Cookie'),'session='+token)
@@ -51,8 +54,16 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false}=
   return Response.json({code:0,title:'第一章',text:'原创合成正文。\n<script>不执行</script>'})
  }}),telemetry:{enabled:false}})
  if(!manualCleanup)t.after(()=>mf.dispose());const root=(await mf.ready).origin,db=await mf.getD1Database('DB')
- for(const sql of statements)await db.prepare(sql).run()
- for(const id of [1,2])await db.prepare('INSERT INTO book_sources(id,name,source_url,rule_json,enabled,is_special) VALUES(?,?,?,?,1,1)').bind(id,'合成私有源 '+id,'fixture-key-'+id,'{}').run()
+ const publicRequest=(p,body,ck='')=>mf.dispatchFetch(publicOrigin+p,{method:body===undefined?'GET':'POST',redirect:'manual',headers:{Cookie:ck,...(body===undefined?{}:{Origin:publicOrigin,'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})})
+ if(shared){
+  assert.equal((await publicRequest('/api/read/source-levels')).status,200)
+  assert.equal((await db.prepare("SELECT value FROM site_config WHERE key='_schema_version'").first()).value,'5')
+  for(const sql of statements.slice(2))await db.prepare(sql).run()
+  for(const id of [1,2,3])await db.prepare('INSERT INTO book_sources(id,name,source_url,rule_json,enabled,is_special,created_at) VALUES(?,?,?,?,1,?,1)').bind(id,id===3?'合成普通源':'合成私有源 '+id,'fixture-key-'+id,id===3?JSON.stringify({searchUrl:upstream+'/probe'}):'{}',id===3?0:1).run()
+ }else{
+  for(const sql of statements)await db.prepare(sql).run()
+  for(const id of [1,2])await db.prepare('INSERT INTO book_sources(id,name,source_url,rule_json,enabled,is_special) VALUES(?,?,?,?,1,1)').bind(id,'合成私有源 '+id,'fixture-key-'+id,'{}').run()
+ }
  const request=(p,body,ck='',headers={})=>new Promise((resolve,reject)=>{
   const data=body===undefined?undefined:new URLSearchParams(body).toString()
   const q=httpsRequest(root+p,{method:body===undefined?'GET':'POST',rejectUnauthorized:false,headers:{Cookie:ck,...nav,...(body===undefined?{}:{Origin:root,'Content-Type':'application/x-www-form-urlencoded','Content-Length':Buffer.byteLength(data)}),...headers}},res=>{const chunks=[];res.on('data',x=>chunks.push(x));res.on('end',()=>resolve(new Response(Buffer.concat(chunks),{status:res.statusCode,headers:res.headers})))})
@@ -61,7 +72,7 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false}=
  const adminLogin=async()=>{const signed=await request('/login',{password:adminPassword});assert.equal(signed.status,303,await signed.clone().text());const h=signed.headers.get('set-cookie');assert.match(h,/__Host-moe_private_admin=/);assert.match(h,/Secure/i);assert.match(h,/SameSite=Strict/i);assert.match(h,/HttpOnly/i);assert.doesNotMatch(h,/Domain=/i);return headersCookie(signed)}
  const open=async admin=>{const result=await request(prefix+'/open',{},admin);assert.equal(result.status,303,await result.clone().text());const h=result.headers.get('set-cookie');assert.match(h,/__Host-moe_private_reader=/);assert.doesNotMatch(h,/Domain=/i);return admin+'; '+headersCookie(result)}
  const login=async(ck,id=1)=>{const response=await request(bookLogin(id)+'/login',{username,password,consent:'yes',destination:upstream},ck);assert.equal(response.status,303,await response.clone().text());assert.equal((await request(bookLogin(id)+'/login-result',undefined,ck)).status,200)}
- return {mf,db,root,request,adminLogin,open,login,calls,fail(){failChapter=true},redirect(){redirectChapter=true},limit(){limitChapter=true},hold(){hold=new Promise(r=>{release=r})},release(){release?.();hold=null}}
+ return {mf,db,root,request,publicRequest,adminLogin,open,login,calls,fail(){failChapter=true},redirect(){redirectChapter=true},limit(){limitChapter=true},hold(){hold=new Promise(r=>{release=r})},release(){release?.();hold=null}}
 }
 function handle(html){const m=/name="handle" value="([^"]+)"/.exec(html);assert.ok(m,'opaque handle present');return m[1]}
 test('production entry disabled by default and exact origin only, no ASSETS/public signup or proxy',async t=>{
@@ -110,6 +121,40 @@ test('actual private reader D1: host-only independent auth, normal login, opaque
  const book2=handle(await(await f.request(path(1,'search'),{query:'合成书'},later)).text())
  await f.db.prepare('UPDATE personal_reader_book_session SET expires_at=0 WHERE source_id=1').run()
  const expired=f.calls.length;assert.equal((await f.request(path(1,'detail'),{handle:book2},later)).status,403);assert.equal(f.calls.length,expired)
+})
+test('shared D1: inspection does not revoke, explicit public global close revokes all private and demo grants without changing ordinary sources',async t=>{
+ const f=await makeFixture(t,{shared:true}),pub=f.publicRequest
+ const publicAdmin=await pub('/api/auth/login',{password:adminPassword});assert.equal(publicAdmin.status,200)
+ const pubCookie=headersCookie(publicAdmin)
+ assert.equal((await pub(prefix+'/settings',{enabled:true},pubCookie)).status,200)
+ const publicReader=await pub(prefix+'/open',{},pubCookie);assert.equal(publicReader.status,200)
+ const demo=pubCookie+'; '+headersCookie(publicReader)
+ const begin=await pub(prefix+'/begin',{},demo);assert.equal(begin.status,200)
+ assert.equal((await pub(prefix+'/confirm',{requestId:(await begin.json()).requestId},demo)).status,200)
+ assert.equal((await pub(prefix+'/chapter',undefined,demo)).status,200)
+ const admin=await f.adminLogin(),a=await f.open(admin),b=await f.open(admin)
+ await f.login(a);await f.login(a,2);await f.login(b)
+ const snapshot=async()=>await Promise.all(['personal_reader_session','personal_reader_authorization','personal_reader_book_session'].map(async table=>(await f.db.prepare('SELECT COUNT(*) AS n FROM '+table).first()).n))
+ assert.deepEqual(await snapshot(),[3,1,3])
+ const ordinary=await(await pub('/api/read/sources')).json()
+ assert.ok(JSON.stringify(ordinary).includes('合成普通源'))
+ const publicRead=async()=>{const sign=await pub('/api/read/sign',{base:upstream,sourceId:3});assert.equal(sign.status,200);const {key}=await sign.json();const r=await pub('/proxy/fetch?k='+encodeURIComponent(key)+'&u='+encodeURIComponent(upstream+'/probe'));assert.equal(r.status,200);assert.deepEqual(await r.json(),{content:'普通公开合成正文'})}
+ await publicRead()
+ const before=f.calls.length
+ // Reading settings (including after UI folding/reopening) is read-only.
+ for(let i=0;i<2;i++)assert.deepEqual(await(await pub(prefix+'/settings',undefined,pubCookie)).json(),{enabled:true})
+ assert.deepEqual(await snapshot(),[3,1,3]);assert.equal(f.calls.length,before)
+ assert.equal((await f.request(path(1,'search'),{query:'合成书'},a)).status,200)
+ assert.equal((await f.request(path(1,'search'),{query:'合成书'},b)).status,200)
+ assert.equal((await pub(prefix+'/settings',{enabled:false},pubCookie)).status,200)
+ assert.deepEqual(await snapshot(),[0,0,0])
+ const count=f.calls.length
+ for(const [ck,src] of [[a,1],[a,2],[b,1]])assert.equal((await f.request(path(src,'search'),{query:'合成书'},ck)).status,403)
+ assert.equal((await pub(prefix+'/chapter',undefined,demo)).status,403)
+ assert.equal(f.calls.length,count)
+ assert.deepEqual(await(await pub('/api/read/sources')).json(),ordinary)
+ await publicRead()
+ assert.deepEqual(await(await pub(prefix+'/settings',undefined,pubCookie)).json(),{enabled:false})
 })
 for(const revoke of ['source-change','reader-exit','local-revoke'])test('private chapter in flight cannot render after '+revoke,async t=>{
  const f=await makeFixture(t),admin=await f.adminLogin();await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)

@@ -114,7 +114,9 @@ outside application storage guarantees.
   chapters, title 256 characters, summary 4096, chapter text 32768
   characters. Oversized/malformed results fail closed, no silent partial
   chapter. Longer works/pagination/media need separate approved adapter
-  semantics. Content in response is never executed or persisted.
+  semantics. In particular, this does not establish long-novel support: a TOC
+  above 100 chapters or a response over 64 KiB requires an authorized,
+  separately validated pagination contract, not silent truncation or guessed URLs. Content in response is never executed or persisted.
 
 ## Quota and rollback
 
@@ -150,3 +152,11 @@ direct IDs, explicit revoke/source change during in-flight response, denied/
 rate-limited/redirected content request with no retry, plain escaped text and
 no real network. No installation of actual provider or domain, no real
 source contract/credential/content verification.
+
+The ordinary administration personal-reading setting is global, not an
+example switch: disabling it revokes every independent reader session and
+both owned-demo and private-book grants by FK cascade, including private
+origin sessions on the same D1. Folding the ordinary example or its panel
+only changes local Vue visibility, without a settings mutation or revoke.
+Global disable explicitly warns and requires a separate confirmation; it
+does not remotely log out from a provider or affect ordinary public reading.
