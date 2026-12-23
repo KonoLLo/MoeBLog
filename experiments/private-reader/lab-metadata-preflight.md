@@ -55,3 +55,25 @@ Official documentation:
 - [List deployments (one named Worker)](https://developers.cloudflare.com/api/workers/deployments/methods/list/)
 - [Get version metadata](https://developers.cloudflare.com/api/workers/versions/methods/get/)
 - [GitHub manual workflow dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+
+### Disabled observability response shape
+
+One actual authorized read-only preflight stopped at the earlier combined
+`worker-logging` category. It did not mutate any settings. The exact failing
+subfield is unknown because the raw API response was not captured.
+
+The official Get Worker 200 example includes `logs.destinations: []` and
+`traces.destinations: []` even when disabled, together with latent
+`persist: true` and `invocation_logs: true` preferences. The earlier generic
+recursive array rejection would falsely reject that documented example.
+Verify only the documented explicit shape: an empty destination array is
+valid only under logs or traces; nonempty destinations, enabled logs,
+traces, issues or observability, malformed/unknown fields all reject.
+Omitted optional observability/child `enabled` fields are accepted only
+because their documented default is false, and `issues: null` is documented.
+Top-level `logpush: false`, `tail_consumers: []`, and observability object
+remain mandatory; if missing, the owner must confirm in Dashboard before
+any separate review. Diagnostics are fixed categories (missing, enabled,
+malformed, nonempty destination), never raw settings or identities.
+No automatic retries. Offline tests cover the entire documented disabled
+example and active/malformed/missing/unknown negative cases.
