@@ -1,0 +1,30 @@
+name: Isolated lab metadata preflight (read-only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: isolated-moeblog-login-lab
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.repository == 'KonoLLo/MoeBLog' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: moeblog-login-lab
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify reviewed workflow source
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Offline fake HTTP checks (no token)
+        run: node --test tests/lab-metadata-preflight.test.mjs
+      - name: Read only fixed existing lab metadata
+        env:
+          CLOUDFLARE_LAB_API_TOKEN: ${{ secrets.CLOUDFLARE_LAB_API_TOKEN }}
+          CLOUDFLARE_LAB_ACCOUNT_ID: ${{ vars.CLOUDFLARE_LAB_ACCOUNT_ID }}
+        run: node experiments/private-reader/lab-metadata-preflight.mjs
