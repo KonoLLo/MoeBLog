@@ -35,6 +35,7 @@ import { exploreTarget, type ExploreTarget } from '@/lib/comicExploreTarget'
 import { publicImageUrl } from '@/lib/legadoAddress'
 import { stripOffset, swipeStep, nearChapterEnd, spreadStart, spreadEnd, adjacentSpread, coverRetainedIndices, verticalPageFits, verticalSwipeStep } from '@/lib/comicReading'
 import { ComicPageCache } from '@/lib/comicPageCache'
+import { comicSpecificKey, getComicSpecific, setComicSpecific, type ComicSpecificField, type ComicSpecificValues, type ComicSpecificPatch } from '@/lib/comicSpecificPrefs'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
@@ -153,6 +154,13 @@ const tapToTurnPages = ref(true)
 const singleCover = ref(false)
 const verticalSinglePage = ref(false)
 const verticalFit = ref(false)
+const specificKey = ref<string|null>(null)
+const specificMode = ref<'global'|'specific'|'untilExit'>('global')
+let specificPrepared = false
+const specificEligible = computed(() => {
+  const ctx=curComic.value, id=ctx&&sourceIds.get(ctx.sourceKey)
+  return !!ctx&&id!=null&&levels.value.get(id)===false&&sourceLoginHints.get(ctx.sourceKey)===false
+})
 const coverAnchor = ref<number | null>(null)
 const coverRetained = ref<number[]>([])
 function clearCoverTransition() {
@@ -1182,6 +1190,8 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex
   const ctx = curComic.value
   if (!ctx) return
   if(previewIndex!==undefined&&(!canJumpPreview.value||!Number.isSafeInteger(previewIndex)||previewIndex<0))return
+  const entering = stage.value !== 'reader'||!specificPrepared
+  if(entering)specificPrepared=false
   const seq = ++readerSeq
   const signal = readerScope.next()
   loadingEp.value = true
@@ -1196,6 +1206,12 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex
   chromeVisible.value = true
   err.value = ''
   try {
+    if (entering) {
+      const key=await comicSpecificKey(ctx.sourceKey,ctx.comicId,specificEligible.value,specificEligible.value)
+      if(seq!==readerSeq||signal.aborted)return
+      applyReaderSpecific(specificEligible.value?key:null)
+      specificPrepared=true
+    }
     const [r, pipelineReady] = await Promise.all([
       prefetchScope.take(episodeKey(ctx, ep), signal, (active) => fetchEpisode(ctx, ep, active)),
       imagePipelineFor(ctx.sourceKey, signal),
@@ -1358,6 +1374,9 @@ function backHome() {
 watch(stage, (s) => {
   immersive.value = s === 'reader'
   if (s !== 'reader') {
+    specificPrepared=false
+    specificKey.value=null
+    specificMode.value='global'
     pageCache.clear()
     readerScope.abort()
     prefetchScope.abort()
@@ -1405,6 +1424,7 @@ function pickEpisode(e: Chapter) {
   void openReader(e)
 }
 function openSettings() {
+  if(!specificPrepared)return
   tocOpen.value = false
   setOpen.value = true
 }
@@ -1625,7 +1645,7 @@ async function layout(n:number){
   clearCoverTransition()
   page.value = spreadStart(anchor, images.value.length, n, singleCover.value)
   rprefs.pages=n
-  savePrefs()
+  savePrefs('pages')
   await nextTick()
   positionReader()
 }
@@ -1639,6 +1659,7 @@ function toggleSingleCover() {
     pages.value.filter(p=>decodedReaderPages.has(p.i)).map(p=>p.i))
   coverAnchor.value = anchor
   singleCover.value = !singleCover.value
+  savePrefs('singleCover')
   page.value = spreadStart(anchor,images.value.length,rprefs.pages,singleCover.value)
 }
 function readerVisibility() {
@@ -1786,15 +1807,67 @@ watch([setOpen, tocOpen], ([settingsOpen, toc], _, cleanup) => {
   cleanup(() => { root.style.overflow = previous })
 })
 
+// Keep the existing global persisted fields and session-only controls
+// separate from any explicitly chosen work-specific patch.
+const globalReader = {...rprefs,immersivePageNumber:true,tapToTurnPages:true,singleCover:false,verticalSinglePage:false}
+function currentReader():ComicSpecificValues {
+  return {...rprefs,immersivePageNumber:immersivePageNumber.value,tapToTurnPages:tapToTurnPages.value,
+    singleCover:singleCover.value,verticalSinglePage:verticalSinglePage.value}
+}
+function applyReaderSpecific(key:string|null) {
+  let patch:ComicSpecificPatch|undefined
+  specificKey.value=key
+  specificMode.value='global'
+  if(key){
+    try { patch=getComicSpecific(localStorage,key) }
+    catch { specificKey.value=null; toast('本机作品设置无法读取，已使用全局设置','err') }
+  }
+  if(patch!==undefined)specificMode.value='specific'
+  const next={...globalReader,...patch}
+  Object.assign(rprefs,{pages:next.pages,rtl:next.rtl,zoom:next.zoom,width:next.width,gap:next.gap,autoHide:next.autoHide})
+  immersivePageNumber.value=next.immersivePageNumber
+  tapToTurnPages.value=next.tapToTurnPages
+  singleCover.value=next.singleCover
+  verticalSinglePage.value=next.verticalSinglePage
+}
+function enableSpecific() {
+  const key=specificKey.value
+  if(!specificEligible.value||!key||specificMode.value!=='global')return
+  try { setComicSpecific(localStorage,key,{}); specificMode.value='specific' }
+  catch { toast('本机作品设置保存失败，仍使用全局设置','err') }
+}
+function clearSpecific() {
+  const key=specificKey.value
+  if(!specificEligible.value||!key||specificMode.value!=='specific')return
+  try { setComicSpecific(localStorage,key,null); specificMode.value='untilExit' }
+  catch { toast('未能清除本机作品设置，请重试','err') }
+}
 function loadPrefs() {
   try {
-    Object.assign(rprefs, JSON.parse(localStorage.getItem(PREF_KEY) || '{}'))
-  } catch {
-    /* 用默认值 */
-  }
+    const value=JSON.parse(localStorage.getItem(PREF_KEY)||'{}')
+    // Preserve the existing numeric widths and all valid legacy global settings.
+    if(value&&typeof value==='object'&&!Array.isArray(value)){
+      for(const field of ['pages','zoom','width','gap'] as const)
+        if(typeof value[field]==='number'&&Number.isFinite(value[field]))rprefs[field]=value[field]
+      for(const field of ['rtl','autoHide'] as const)
+        if(typeof value[field]==='boolean')rprefs[field]=value[field]
+    }
+  } catch { /* use defaults */ }
+  Object.assign(globalReader,rprefs)
 }
-function savePrefs() {
-  try { localStorage.setItem(PREF_KEY, JSON.stringify(rprefs)) } catch { /* 仅本次生效 */ }
+function savePrefs(field:ComicSpecificField) {
+  if(!specificPrepared)return
+  const current=currentReader()
+  if(specificMode.value==='untilExit')return
+  if(specificMode.value==='specific'){
+    if(!specificEligible.value||!specificKey.value)return
+    try { setComicSpecific(localStorage,specificKey.value!,{[field]:current[field]}) }
+    catch { toast('本机作品设置未保存，仅本次阅读生效','err') }
+    return
+  }
+  Object.assign(globalReader,{[field]:current[field]})
+  if(field==='pages'||field==='rtl'||field==='zoom'||field==='width'||field==='gap')
+    try { localStorage.setItem(PREF_KEY,JSON.stringify(rprefs)) } catch { /* existing session fallback */ }
 }
 
 function onScroll() {
@@ -2311,6 +2384,13 @@ onMounted(async () => {
             <button class="rd-drawer-close" aria-label="关闭设置" @click="setOpen = false"><X class="size-4" /></button>
           </header>
           <div class="rd-drawer-body c-set-body">
+            <div v-if="specificKey && specificEligible" class="c-set-row">
+              <span class="c-set-label">本作品独立设置</span>
+              <button v-if="specificMode === 'global'" class="c-chip" type="button" @click="enableSpecific">启用</button>
+              <button v-else-if="specificMode === 'specific'" class="c-chip" type="button" @click="clearSpecific">清除并回到全局</button>
+              <span v-else>下次进入生效</span>
+            </div>
+            <p v-if="specificKey && specificEligible" class="c-set-hint">{{ specificMode === 'specific' ? '仅此浏览器保存为本作品修改的设置，其他设置沿用全局。' : specificMode === 'untilExit' ? '当前排版不变，退出正文重新进入后使用全局；此间修改只在本次阅读生效。' : '启用后修改只记录到本作品，不改变全局；仅保存在此浏览器。' }}</p>
             <label v-if="images.length" class="c-set-row">
               <span class="c-set-label">第 {{ seekPreview ?? page + 1 }} / {{ images.length }} 张</span>
               <input type="range" aria-label="跳转到图片" min="1" :max="images.length" :value="seekPreview ?? page + 1"
@@ -2327,13 +2407,13 @@ onMounted(async () => {
             </div>
             <div class="c-set-row">
               <span class="c-set-label">{{ rprefs.pages ? '翻页方向' : '自动阅读' }}</span>
-              <button v-if="rprefs.pages" class="c-chip" @click="rprefs.rtl = !rprefs.rtl; savePrefs()">{{ rprefs.rtl ? '从右到左' : '从左到右' }}</button>
+              <button v-if="rprefs.pages" class="c-chip" @click="rprefs.rtl = !rprefs.rtl; savePrefs('rtl')">{{ rprefs.rtl ? '从右到左' : '从左到右' }}</button>
               <button v-else class="c-chip" @click="toggleAuto(); setOpen = false">{{ auto ? '停止滚动' : '自动滚动' }}</button>
             </div>
             <div v-if="rprefs.pages === 1" class="c-set-row">
               <span class="c-set-label">单页竖向翻页</span>
               <button class="c-chip" type="button" role="switch" aria-label="单页竖向翻页"
-                :aria-checked="verticalSinglePage" @click="verticalSinglePage = !verticalSinglePage">
+                :aria-checked="verticalSinglePage" @click="verticalSinglePage = !verticalSinglePage; savePrefs('verticalSinglePage')">
                 {{ verticalSinglePage ? '开启' : '关闭' }}
               </button>
             </div>
@@ -2347,20 +2427,20 @@ onMounted(async () => {
             <div v-if="rprefs.pages" class="c-set-row">
               <span class="c-set-label">轻点两侧翻页</span>
               <button class="c-chip" type="button" role="switch" aria-label="轻点两侧翻页"
-                :aria-checked="tapToTurnPages" @click="tapToTurnPages = !tapToTurnPages">
+                :aria-checked="tapToTurnPages" @click="tapToTurnPages = !tapToTurnPages; savePrefs('tapToTurnPages')">
                 {{ tapToTurnPages ? '开启' : '关闭' }}
               </button>
             </div>
             <div class="c-set-row">
               <span class="c-set-label">沉浸时显示页码</span>
               <button class="c-chip" type="button" role="switch" aria-label="沉浸时显示页码"
-                :aria-checked="immersivePageNumber" @click="immersivePageNumber = !immersivePageNumber">
+                :aria-checked="immersivePageNumber" @click="immersivePageNumber = !immersivePageNumber; savePrefs('immersivePageNumber')">
                 {{ immersivePageNumber ? '开启' : '关闭' }}
               </button>
             </div>
             <div class="c-set-row">
               <label class="c-set-label" for="comic-zoom">缩放 {{ rprefs.zoom }}%</label>
-              <input id="comic-zoom" type="range" min="100" max="250" step="10" v-model.number="rprefs.zoom" @change="savePrefs">
+              <input id="comic-zoom" type="range" min="100" max="250" step="10" v-model.number="rprefs.zoom" @change="savePrefs('zoom')">
             </div>
             <div class="c-set-row">
               <span class="c-set-label">图片宽度</span>
@@ -2369,7 +2449,7 @@ onMounted(async () => {
                   v-for="w in WIDTHS"
                   :key="w.v"
                   :class="{ on: rprefs.width === w.v }"
-                  @click="((rprefs.width = w.v), savePrefs())"
+                  @click="((rprefs.width = w.v), savePrefs('width'))"
                 >
                   {{ w.name }}
                 </button>
@@ -2382,7 +2462,7 @@ onMounted(async () => {
                   v-for="g in GAPS"
                   :key="g.v"
                   :class="{ on: rprefs.gap === g.v }"
-                  @click="((rprefs.gap = g.v), savePrefs())"
+                  @click="((rprefs.gap = g.v), savePrefs('gap'))"
                 >
                   {{ g.name }}
                 </button>

@@ -106,3 +106,5 @@
 原版 v1.6.3 Gallery (Top to Bottom) 有独立竖轴分页；这里仅在单页模式显式开启会话级“单页竖向翻页”、100%未缩放且当前图真实解码后完整落在可视viewport、分页容器及整个阅读页均无溢出时启用上下点按、竖滑和Up/Down。默认旧横向；只观察当前容器/图和viewport，页面/尺寸/选项变化立即撤销fit判定，触摸和键盘输入再核实实际几何；无法确认fit、缺少视觉viewport/ResizeObserver、长图、放大或pinch时保留旧横向分页和浏览器原生纵向滚动，不强制缩小长图。防误触开关仍有效，RTL只影响原横向模式；单双页分组、封面、图片懒加载/预取/缓存、阅读位置及持久偏好不改，无新增资源、请求或依赖。横向连续模式仍未实现。
 
 纯几何/手势及真实 Chrome 合成短图/长图验收覆盖fit、上下点滑键、长图实际纵滚、缩放/viewport变化、会话开关默认和双页RTL。以精确提交 CI 为准。此原型不声称原版PhotoView或真实iOS WebKit全等价。
+
+- 每作品独立阅读设置（原版 [ReaderSettings](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/pages/settings/reader.dart) / [appdata](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/appdata.dart)）：Web 默认沿用原全局设置，只有已知普通且明确无已配置 token/Cookie 的源可手动启用当前作品独立设置；仅此浏览器按 source+comic 的 SHA-256 摘要查询（不是匿名保障），存储至多 50 条、32 KiB，只保存明确修改的既有阅读 UI 字段（未修改字段沿用全局；此前会话选项仍不写全局持久存储）。不保存原始 ID、标题、URL、凭据、图片或访问记录；不读取特殊/未知/凭据源对应设置，不迁移原书架或阅读进度，不增加请求。清除后本次阅读排版不变，下次从详情进入正文恢复全局。超额、损坏、拒绝存储有明确反馈，不声称同步/完整原生设备设置。
