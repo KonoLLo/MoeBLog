@@ -181,3 +181,59 @@ test('不相邻的重复游标终止，回退页游标变化后不复用过时�
   await cursorPage('changed',4,load)
   assert.deepEqual(calls,[null,'a','old','a','new','new-next'])
 })
+
+test('原版游标只接受有限原始字符串，畸形游标保留当前漫画且不得发出后页调用', async()=>{
+  const values=[0,1,false,true,[],{},new String('wrapped'),'x'.repeat(8193),Symbol('private')]
+  let invoked=0
+  for (let i=0;i<values.length;i++) {
+    const load=async token=>{assert.equal(token,null);invoked++;return {comics:[{id:'current'}],next:values[i]}}
+    const key='invalid-'+i
+    const result=await cursorPage(key,1,load)
+    assert.equal(result.comics[0].id,'current')
+    assert.equal(result.maxPage,1)
+    assert.equal((await cursorPage(key,2,load)).comics.length,0)
+  }
+  assert.equal(invoked,values.length)
+  let accesses=0
+  const load=async()=>({comics:[{id:'safe'}],get next(){accesses++;throw Error('private')}})
+  assert.equal((await cursorPage('accessor',1,load)).maxPage,1)
+  assert.equal((await cursorPage('accessor',2,load)).comics.length,0)
+  assert.equal(accesses,0)
+})
+
+test('合法不透明游标不修剪、转换或截断，显式第一页更新链',async()=>{
+  const opaque='  %/页😊'+ 'x'.repeat(8192-7)
+  assert.equal(opaque.length,8192)
+  const calls=[]
+  let invalid=false
+  const load=async token=>{calls.push(token);return {comics:[{id:'valid'}],next:token===null?(invalid?{bad:true}:opaque):null}}
+  assert.equal((await cursorPage('opaque',1,load)).maxPage,null)
+  assert.equal((await cursorPage('opaque',2,load)).maxPage,2)
+  assert.equal(calls[1],opaque)
+  invalid=true
+  assert.equal((await cursorPage('opaque',1,load)).maxPage,1)
+  assert.equal((await cursorPage('opaque',2,load)).comics.length,0)
+  invalid=false
+  assert.equal((await cursorPage('opaque',1,load)).maxPage,null)
+  assert.equal((await cursorPage('opaque',2,load)).maxPage,2)
+  assert.deepEqual(calls,[null,opaque,null,null,opaque])
+})
+
+test('重载中间页的畸形游标立即淘汰后链，旧后页不能再次调用',async()=>{
+  const calls=[]
+  let changed=false
+  const load=async token=>{
+    calls.push(token)
+    return {comics:[{id:'row'}],next:token===null?'one':token==='one'?(changed?Object.create(null):'two'):'three'}
+  }
+  await cursorPage('invalid-reload',1,load)
+  await cursorPage('invalid-reload',2,load)
+  await cursorPage('invalid-reload',3,load)
+  changed=true
+  const current=await cursorPage('invalid-reload',2,load)
+  assert.equal(current.maxPage,2)
+  assert.equal(current.comics[0].id,'row')
+  assert.equal((await cursorPage('invalid-reload',3,load)).comics.length,0)
+  assert.equal((await cursorPage('invalid-reload',4,load)).maxPage,2)
+  assert.deepEqual(calls,[null,'one','two','one'])
+})

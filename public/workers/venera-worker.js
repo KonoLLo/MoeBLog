@@ -1005,6 +1005,12 @@ function sourceImageModes(src) {
 }
 
 const MAX_IMAGE_ATTEMPTS = 8
+const imageConfigFailures = new WeakSet()
+function failedImageConfig() {
+  const error = new Error('图片加载配置失败，请点击重试。')
+  imageConfigFailures.add(error)
+  return error
+}
 
 async function loadImageBytes(src, url, comicId, epId, isThumb, signal, noCache = false, referer = '') {
   const net = instanceMeta.get(src)?.net
@@ -1014,9 +1020,11 @@ async function loadImageBytes(src, url, comicId, epId, isThumb, signal, noCache 
     let cfg
     try {
       cfg = await (isThumb ? src.comic?.onThumbnailLoad?.(url) : src.comic?.onImageLoad?.(url, comicId, epId))
-    } catch (err) {
+    } catch {
       signal?.throwIfAborted()
-      if (err?.name === 'AbortError') throw err
+      // A known failing primary configuration is not permission to request
+      // an unconfigured original URL. Do not expose the source error.
+      throw failedImageConfig()
     }
     const baseHeaders = { ...(src.imageHeaders || {}), ...(cfg?.headers || {}) }
     if (noCache) baseHeaders['cache-time'] = 'no'
@@ -1410,6 +1418,16 @@ const randomDouble = (min, max) => Math.random() * (max - min) + min
 /** 书源的 explore 返回值有三种写法，统一成 { comics } 或 { parts } */
 // 游标只存在当前 Worker 内存中，不持久化请求令牌。
 const cursorPages = new Map()
+const cursorNextDescriptor = Object.getOwnPropertyDescriptor, cursorHasOwn = Object.hasOwn
+// Native Venera uses String? next. Preserve opaque strings exactly; malformed
+// fields stop the chain without losing valid results or invoking a converter.
+function cursorNext(result) {
+  if (result == null || typeof result !== 'object') return null
+  const descriptor = cursorNextDescriptor(result, 'next')
+  if (!descriptor || !cursorHasOwn(descriptor, 'value')) return null
+  const value = descriptor.value
+  return typeof value === 'string' && value.length > 0 && value.length <= 8192 ? value : null
+}
 async function cursorPage(key, page, load, signal) {
   if (!Number.isSafeInteger(page) || page < 1) throw Error('页码无效')
   let state=cursorPages.get(key)
@@ -1429,9 +1447,9 @@ async function cursorPage(key, page, load, signal) {
     if(i>1 && token==null) return {comics:[],maxPage:i-1}
     const result=await load(token)
     signal?.throwIfAborted()
-    const next=result?.next
+    const next=cursorNext(result)
     // A cursor may cycle through several tokens, not merely repeat the adjacent one.
-    const more=next!=null && next!=='' && ![...pages].some(([n,t])=>n<=i && t===next)
+    const more=next!==null && ![...pages].some(([n,t])=>n<=i && t===next)
     const nextToken=more?next:null
     // Reloading an earlier page can change its cursor. Do not reuse subsequent
     // page tokens from the superseded chain.
@@ -1472,6 +1490,71 @@ const chapterKeys = Object.keys, chapterNames = Object.getOwnPropertyNames, chap
 const chapterProto = Object.getPrototypeOf, chapterOwn = Object.hasOwn
 const chapterMapEntries = Map.prototype.entries, chapterMapNext = Object.getPrototypeOf(new Map().entries()).next
 const chapterApply = Reflect.apply, chapterFinite = Number.isFinite
+// Old Venera singlePageWithMultiPart returns a map of named comic arrays.
+// Support a genuine JS Map as well as the pre-existing object route. Only
+// own scalar data is projected to the original Comic list metadata.
+function legacyExploreMap(value) {
+  let iterator
+  try { iterator=chapterApply(chapterMapEntries,value,[]) } catch { return null }
+  const invalid=()=>{throw Error('书源返回的单页探索分区格式无效或超限')}
+  const parts=[]
+  let totalRows=0, totalChars=0
+  const text=(v,max)=>{
+    if(typeof v!=='string'||v.length>max||(totalChars+=v.length)>4*1024*1024)invalid()
+    return v
+  }
+  const own=(o,k)=>{
+    const d=chapterDescriptor(o,k)
+    if(d&&!chapterOwn(d,'value'))invalid()
+    return d?.value
+  }
+  function arrayData(input,max){
+    if(!Array.isArray(input))invalid()
+    const length=own(input,'length')
+    if(!Number.isSafeInteger(length)||length<0||length>max)invalid()
+    const rows=[]
+    for(let i=0;i<length;i++){
+      const d=chapterDescriptor(input,i)
+      if(!d||!chapterOwn(d,'value'))invalid()
+      rows.push(d.value)
+    }
+    return rows
+  }
+  function comicData(row){
+    if(!row || typeof row!=='object'||Array.isArray(row))invalid()
+    const id=text(own(row,'id'),8192), title=text(own(row,'title'),4096)
+    if(!id.trim())invalid()
+    const comic={id,title}
+    for(const [k,max] of [['cover',8192],['subtitle',4096],['subTitle',4096],['description',32768],['language',128]]){
+      const v=own(row,k)
+      if(v!=null)comic[k]=text(v,max)
+    }
+    const tags=own(row,'tags')
+    if(tags!=null)comic.tags=arrayData(tags,256).map(t=>text(t,1024))
+    const pages=own(row,'maxPage')
+    if(pages!=null){
+      if(!Number.isSafeInteger(pages)||pages<0)invalid()
+      comic.maxPage=pages
+    }
+    const stars=own(row,'stars')
+    if(stars!=null){
+      if(!chapterFinite(stars)||stars<0||stars>5)invalid()
+      comic.stars=stars
+    }
+    return comic
+  }
+  for(;;){
+    const item=chapterApply(chapterMapNext,iterator,[])
+    if(item.done)return {parts,maxPage:1}
+    if(parts.length>=128)invalid()
+    const [key,value]=item.value
+    const title=text(key,512)
+    if(!title.trim())invalid()
+    const rows=arrayData(value,2048)
+    if((totalRows+=rows.length)>8192)invalid()
+    parts.push({title,comics:rows.map(comicData)})
+  }
+}
 function chaptersToEpisodes(chapters) {
   if (chapters == null) return []
   if (Array.isArray(chapters)) {
@@ -1987,7 +2070,10 @@ async function handleMessage(msg, callSignal) {
         // must not reload the same feed on attempts to advance beyond page 1.
         if(singlePage){
           if(typeof item.load !== 'function') throw Error('单页探索没有 load 方法')
-          const result=pageNumber===1 ? normalizeExplore(await item.load()) : null
+          const raw=pageNumber===1 ? await item.load() : null
+          const result=pageNumber===1
+            ? (item.type==='singlePageWithMultiPart'?legacyExploreMap(raw):null)??normalizeExplore(raw)
+            : null
           reply({id:msg.id,ok:true,result:{...(result??{parts:[]}),maxPage:1}})
           return
         }
@@ -2201,7 +2287,9 @@ async function handleMessage(msg, callSignal) {
     throw new Error('未知指令')
   } catch (err) {
     if (!callSignal?.aborted) {
-      reply({ id: msg.id, ok: false, error: String(err?.message ?? err) })
+      if (msg.method==='__loadImage' && imageConfigFailures.has(err)) {
+        reply({id:msg.id,ok:false,error:'图片加载配置失败，请点击重试。',errorCode:'IMAGE_CONFIG_FAILED'})
+      } else reply({ id: msg.id, ok: false, error: String(err?.message ?? err) })
     }
   }
 }
