@@ -165,34 +165,51 @@ let session
 async function wd(path,body,method=body===undefined?'GET':'POST'){
   const res=await fetch(endpoint+path,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(20000)})
   const {value}=await res.json()
-  if(!res.ok||value?.error)throw Error(value?.message||'WebDriver '+res.status)
+  if(!res.ok||value?.error)throw Object.assign(Error(value?.message||'WebDriver '+res.status),{wdCode:value?.error})
   return value
 }
 const sess=(path,body,method)=>wd('/session/'+session+path,body,method)
 const js=(script,args=[])=>sess('/execute/sync',{script,args})
 const cdp=(cmd,params)=>sess('/goog/cdp/execute',{cmd,params})
-async function wait(script,description){
-  for(let i=0;i<60;i++){if(await js(script))return;await pause(150)}
+async function wait(script,description,args=[]){
+  for(let i=0;i<60;i++){if(await js(script,args))return;await pause(150)}
   throw Error('Timed out: '+description)
 }
 const exists=sel=>'return !!document.querySelector('+JSON.stringify(sel)+')'
 const visible=sel=>'return Array.from(document.querySelectorAll('+JSON.stringify(sel)+')).some(e=>e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0)'
 const textIs=(sel,t)=>'return Array.from(document.querySelectorAll('+JSON.stringify(sel)+')).some(e=>e.textContent.includes('+JSON.stringify(t)+'))'
-async function click(sel,match){
-  const element=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height&&(!arguments[1]||e.textContent.includes(arguments[1])))||null',[sel,match??''])
-  assert.ok(element,'visible click target '+sel+' '+(match??''))
-  const path='/element/'+element['element-6066-11e4-a52e-4f735466cecf']+'/click'
+const retryableElementError=e=>['stale element reference','element click intercepted','element not interactable'].includes(e?.wdCode)
+const elementId=element=>element['element-6066-11e4-a52e-4f735466cecf']
+const visibleTarget=(sel,match='')=>js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.isConnected&&e.getBoundingClientRect().width&&e.getBoundingClientRect().height&&(!arguments[1]||e.textContent.includes(arguments[1])))||null',[sel,match])
+// A Vue leave transition can detach the prior DOM node. Never retry a cached
+// WebDriver element ID; look up the same visible selector afresh on each retry.
+async function withFreshTarget(sel,match,action){
   for(let i=0;i<8;i++){
-    try{await sess(path,{});return}catch(e){
-      if(i===7||!/not interactable|click intercepted/i.test(e.message))throw Error(sel+': '+e.message)
+    try{
+      const element=await visibleTarget(sel,match)
+      if(!element&&i>0&&i<7){await pause(100);continue}
+      assert.ok(element,'visible target '+sel+' '+match)
+      return await action(element)
+    }catch(e){
+      if(i===7||!retryableElementError(e))throw Error(sel+': '+e.message)
       await pause(100)
     }
   }
 }
+async function click(sel,match){
+  await withFreshTarget(sel,match??'',element=>sess('/element/'+elementId(element)+'/click',{}))
+}
 async function fill(sel,value){
-  const element=await js('return Array.from(document.querySelectorAll(arguments[0])).find(e=>e.getBoundingClientRect().width&&e.getBoundingClientRect().height)||null',[sel])
-  assert.ok(element,'visible input '+sel)
-  await sess('/element/'+element['element-6066-11e4-a52e-4f735466cecf']+'/value',{text:value})
+  await withFreshTarget(sel,'',async element=>{
+    const old=await js('return arguments[0].value',[element])
+    if(old!==value){
+      // If an interrupted key action left a partial value, do not append a
+      // second copy of the query on retry.
+      if(old)await sess('/element/'+elementId(element)+'/clear',{})
+      await sess('/element/'+elementId(element)+'/value',{text:value})
+    }
+    assert.equal(await js('return arguments[0].isConnected&&arguments[0].value===arguments[1]',[element,value]),true,'input received exact text')
+  })
 }
 async function goto(path,sel){
   await sess('/url',{url:root+path});await wait(exists(sel),path+' '+sel)
@@ -254,12 +271,19 @@ try{
     await check(mode+' navigation and blog search',async()=>{
       await goto('/','.site-nav');await wait(exists('.home .entry'),'article loaded')
       if(mode==='phone'){
-        await click('button[aria-label="菜单"]');await wait('return document.querySelector("button[aria-label=菜单]").getAttribute("aria-expanded")==="true"','expanded menu')
+        const drawerInput='.site-nav > div input[placeholder="搜索文章…"]'
+        const overlayInput='input[placeholder="搜索文章…"]:not(.site-nav input)'
         await click('button[aria-label="菜单"]')
+        await wait('return document.querySelector("button[aria-label=菜单]")?.getAttribute("aria-expanded")==="true"&&!!document.querySelector(arguments[0])','expanded menu',[drawerInput])
+        await click('button[aria-label="菜单"]')
+        // Both departing drawer and new overlay have the same placeholder.
+        // Require actual removal, not just aria-expanded changing at leave start.
+        await wait('return document.querySelector("button[aria-label=菜单]")?.getAttribute("aria-expanded")==="false"&&!document.querySelector(arguments[0])','closed and removed mobile menu',[drawerInput])
         await click('button[aria-label="搜索"]')
-        await wait(visible('input[placeholder="搜索文章…"]'),'overlay search')
-        await fill('input[placeholder="搜索文章…"]','fixture')
-        await js('document.activeElement.form.requestSubmit()')
+        await wait(visible(overlayInput),'overlay search')
+        await wait('return document.activeElement===document.querySelector(arguments[0])','actual focused overlay input',[overlayInput])
+        await fill(overlayInput,'fixture')
+        assert.equal(await js('const input=document.querySelector(arguments[0]);if(!input?.isConnected||input.value!=="fixture"||!input.form)return false;input.form.requestSubmit();return true',[overlayInput]),true,'submit exact overlay search')
       }else{
         await click('.site-nav a[href="/video/"]')
         await wait('return location.pathname==="/video/"','video navigation')
