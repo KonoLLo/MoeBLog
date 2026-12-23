@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Activity,
   ArrowDown,
@@ -56,6 +56,7 @@ const now = ref(Math.floor(Date.now() / 1000))
 const active = ref<Node | null>(null)
 const records = ref<Rec[]>([])
 const loadingRec = ref(false)
+const recordsErr = ref('')
 
 const METRICS = [
   { id: 'cpu', label: 'CPU', unit: '%' },
@@ -137,6 +138,7 @@ async function loadNodes() {
   } finally {
     if (!signal.aborted) loading.value = false
   }
+  return signal
 }
 
 async function loadRecords() {
@@ -144,11 +146,15 @@ async function loadRecords() {
   if (!n) return
   const signal = recordsScope.next()
   loadingRec.value = true
+  recordsErr.value = ''
   try {
     const d = await api<{ records: Rec[] }>(`/api/monitor/records?id=${n.id}&hours=${hours.value}`, { signal })
     if (!signal.aborted) records.value = d.records
-  } catch {
-    if (!signal.aborted) records.value = []
+  } catch (e) {
+    if (!signal.aborted) {
+      records.value = []
+      recordsErr.value = e instanceof Error ? e.message : '读取趋势失败'
+    }
   } finally {
     if (!signal.aborted) loadingRec.value = false
   }
@@ -161,16 +167,18 @@ function open(n: Node) {
 // 节点列表会创建新对象，只有采样时间或查询范围变化才需要更新图表。
 let lastLongRefresh = 0
 watch([() => active.value?.id, () => active.value?.last_seen, hours], ([id, , range], [previousId, , previousRange]) => {
-  if (!id) { recordsScope.abort(); records.value = []; return }
+  if (!id) { recordsScope.abort(); records.value = []; recordsErr.value = ''; return }
   // 七天查询较重，只在切换时立即读；持续观看时最多每15分钟一次。
   if (range === 168 && id === previousId && range === previousRange && Date.now() - lastLongRefresh < 900_000) return
   if (range === 168) lastLongRefresh = Date.now()
   void loadRecords()
 })
 async function manualRefresh() {
+  const previousRecords = recordsScope.signal
   if (hours.value === 168 && active.value) lastLongRefresh = Date.now()
-  await loadNodes()
-  if (active.value) await loadRecords()
+  const signal = await loadNodes()
+  await nextTick()
+  if (signal && !signal.aborted && active.value && recordsScope.signal === previousRecords) await loadRecords()
 }
 
 function syncPolling() {
@@ -307,6 +315,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="loadingRec" class="skel h-[140px]"></div>
+      <div v-else-if="recordsErr" class="empty" role="alert">{{ recordsErr }}</div>
       <template v-else>
         <Sparkline :values="series" :max="isPercent ? 100 : undefined" />
         <p class="mt-2 text-[12.5px] text-faint">
