@@ -1,6 +1,6 @@
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
-import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, type Chapter } from './chapterChoice'
+import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
 import { textSupplement, localTimedLyrics, mainTextInterleave, mainTextAll, textOnlyLayout } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
@@ -25,6 +25,8 @@ export interface BookFetchOptions {
   /** Internal reader context; not a network destination. */
   bookUrl?: string
   chapter?: Pick<Chapter, 'name' | 'index'>
+  /** Existing directory URLs only: stop before fetching the next chapter. */
+  nextChapterUrls?: readonly string[]
 }
 
 export interface BookSource {
@@ -2223,6 +2225,7 @@ async function contentRaw(
   meta?: { polluted?: boolean },
   bookUrl?:string,
   chapter?:Pick<Chapter,'name'|'index'>,
+  nextChapterUrls?:readonly string[],
 ): Promise<string> {
   throwIfAborted(signal)
   const ctx = ctxOf(src, { signal, fresh,bookUrl })
@@ -2240,6 +2243,7 @@ async function contentRaw(
   const headers = await resolveHeaders(src, signal)
   const parts: string[] = []
   const seen = new Set<string>()
+  const boundary=new Set(chapterBoundaryUrls(nextChapterUrls))
   let url = chapterUrl
   let polluted = false
   let supplement = ''
@@ -2299,6 +2303,9 @@ async function contentRaw(
     if (html && pollutedBookText(html)) polluted = true
     if (html) parts.push(html)
     url = next ? abs(next, baseUrl) : ''
+    // Legado stops nextContentUrl when it points to the next directory
+    // chapter, not another page of this chapter. Never request the boundary.
+    if(url&&boundary.has(plainChapterBoundary(url)))break
   }
 
   throwIfAborted(signal)
@@ -2316,8 +2323,11 @@ async function contentRaw(
   return out+plain
 }
 
-function contentKey(src: BookSource, url: string) {
-  return JSON.stringify([src.ruleContent?.subContent?'book:content:v2:sub':'book:content:v2', src.sourceId ?? src.bookSourceUrl, url])
+function contentKey(src: BookSource, url: string, nextChapterUrls?:readonly string[]) {
+  const boundary=src.ruleContent?.nextContentUrl?chapterBoundaryUrls(nextChapterUrls):[]
+  // Previous entries may contain merged following chapters. When a boundary
+  // is known, isolate both cache and in-flight work under its exact identity.
+  return JSON.stringify([src.ruleContent?.subContent?'book:content:v2:sub':'book:content:v2', src.sourceId ?? src.bookSourceUrl, url,...(boundary.length?['boundary-v1',boundary]:[])])
 }
 
 interface CachedChapter {
@@ -2340,14 +2350,14 @@ export async function content(
   opts?: BookFetchOptions,
 ): Promise<string> {
   if(sourceMediaKind(src)!=='text')throw Error('该书源不是文字正文类型')
-  const cacheKey = contentKey(src, chapterUrl)
+  const cacheKey = contentKey(src, chapterUrl,opts?.nextChapterUrls)
   if (opts?.fresh) cacheDelete(cacheKey)
   const result = await cached<CachedChapter>(
     cacheKey,
     TTL.content,
     async (signal) => {
       const meta = { polluted: false }
-      const html = await contentRaw(src, chapterUrl, signal, !!opts?.fresh, meta,opts?.bookUrl,opts?.chapter)
+      const html = await contentRaw(src, chapterUrl, signal, !!opts?.fresh, meta,opts?.bookUrl,opts?.chapter,opts?.nextChapterUrls)
       return { html, polluted: !!meta.polluted }
     },
     opts?.signal,
@@ -2366,8 +2376,8 @@ export async function chapterContent(src: BookSource, chapter: Chapter, opts?: B
   if(chapter.mediaKind&&chapter.mediaKind!=='text')throw Error('该章节不是文字正文，请使用对应媒体浏览器')
   // 主地址为空时只会缓存备用正文。回看时直接复用，避免重复等待无效地址。
   if (chapter.alternate && !opts?.fresh) {
-    const hit = cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.url))) ??
-      cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.alternate)))
+    const hit = cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.url,opts?.nextChapterUrls))) ??
+      cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.alternate,opts?.nextChapterUrls)))
     if (hit) return hit
   }
   return loadChapter(chapter, url => content(src, url, {...opts,bookUrl:chapter.bookUrl,chapter}), opts?.signal)

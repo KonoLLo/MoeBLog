@@ -4,7 +4,7 @@ import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
 const sectionPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
 const searchPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
 
-import { chapterUrls, chapterKey, isReadableChapter, nextReadableChapter, reverseChapterGroups, findChapter, readable } from '@/lib/chapterChoice'
+import { chapterUrls, chapterKey, isReadableChapter, nextReadableChapter, nextChapterBoundary, chapterPrefetchKey, reverseChapterGroups, findChapter, readable } from '@/lib/chapterChoice'
 import { measure, firstValid, within, problem } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
@@ -1507,6 +1507,7 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
     }
     const keys = chapterUrls(chapter).map(posKey)
     const key = keys[0]
+    const nextChapterUrls=src.ruleContent?.nextContentUrl?nextChapterBoundary(chapters.value,chapter):[]
     const positionKey = keys.find(k => shelf.positions.value[k] != null)
     const offset = fromEnd ? 1 : resume && positionKey ? bounded(shelf.positions.value[positionKey]) : 0
     const savedKey = keys.find(k => saved.value.some(x => x.key === k))
@@ -1515,7 +1516,7 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
     const stored = local ? sanitize(local.html) : ''
     if (fresh || readable(stored)) prefetchScope.abort()
     const text = readable(stored) ? stored : await prefetchScope.take(
-      key, signal, active => chapterContent(src, chapter, { signal: active, fresh }),
+      chapterPrefetchKey(key,nextChapterUrls), signal, active => chapterContent(src, chapter, { signal: active, fresh, nextChapterUrls }),
     )
     if (seq !== readSeq || signal.aborted) return
     if (!readable(text)) throw new Error('书源未返回有效正文，请重试或返回目录换源。')
@@ -1543,8 +1544,9 @@ function prefetchNext(chapter: Chapter) {
   const index = chapters.value.findIndex((item) => item.url === chapter.url)
   const next = nextReadableChapter(chapters.value,index,1)
   if (!next || next.url === chapter.url || chapterUrls(next).some(url => saved.value.some(x => x.key === posKey(url)))) return
-  prefetchScope.prepare(posKey(next.url), async signal => {
-    const text = await chapterContent(src, next, { signal })
+  const nextChapterUrls=src.ruleContent?.nextContentUrl?nextChapterBoundary(chapters.value,next):[]
+  prefetchScope.prepare(chapterPrefetchKey(posKey(next.url),nextChapterUrls), async signal => {
+    const text = await chapterContent(src, next, { signal, nextChapterUrls })
     if (!readable(text)) throw new Error('预取正文为空')
     return text
   })

@@ -73,6 +73,44 @@ export function nextReadableChapter(list:Chapter[],from:number,dir:-1|1):Chapter
   return undefined
 }
 
+/** Ordinary chapter boundary comparison only. URL options/data/credentials
+ * are deliberately not interpreted; this value can never be a fetch target.
+ * Preserve exact origin/path/query and ignore the browser-only fragment. */
+export function plainChapterBoundary(raw: string): string {
+  if(typeof raw!=='string'||!raw||raw.length>4096||/[\x00-\x20\x7f\\]/.test(raw)||/,\s*\{/.test(raw))return ''
+  try {
+    const url=new URL(raw)
+    if(!/^https?:$/.test(url.protocol)||url.username||url.password)return ''
+    url.hash=''
+    return url.href
+  } catch { return '' }
+}
+export function chapterBoundaryUrls(raw: readonly string[] | undefined): string[] {
+  return [...new Set((raw??[]).slice(0,2).map(plainChapterBoundary).filter(Boolean))].sort()
+}
+/** Next known resolved chapter, excluding directory-only volume headings.
+ * The alternate belongs to the same known next chapter. */
+export function nextChapterBoundary(list: Chapter[], chapter: Chapter): string[] {
+  // Prefer a unique exact directory object; a detached chapter can match
+  // by URL only when that URL occurs once. Never guess an ambiguous row.
+  let exact=-1,exactCount=0,matched=-1,matchCount=0
+  for(let i=0;i<list.length;i++){
+    const item=list[i]
+    if(!isReadableChapter(item)||item.url!==chapter.url)continue
+    matched=i;matchCount++
+    if(item===chapter){exact=i;exactCount++}
+  }
+  const index=exactCount===1?exact:matchCount===1?matched:-1
+  if(index<0)return []
+  const next=nextReadableChapter(list,index,1)
+  return next?chapterBoundaryUrls(chapterUrls(next)):[]
+}
+/** Memory-only prefetch identity; don't reuse text resolved under a changed
+ * boundary (e.g. directory refresh). The reading-position key stays intact. */
+export function chapterPrefetchKey(key:string,boundary:readonly string[]):string{
+  return boundary.length?JSON.stringify([key,boundary]):key
+}
+
 export function readable(html: string) {
   return !!html.replace(/<[^>]*>|&(?:nbsp|#160|#xa0);|[\s\u200b\ufeff]/gi, '') ||
     /<img\b[^>]*\bsrc=["'][^"']+["']/i.test(html)
