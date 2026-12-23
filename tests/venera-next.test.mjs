@@ -3,6 +3,9 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { chapterDirectory, chapterGroupPages } from '../web/src/lib/comicChapterDirectory.ts'
+
+import { comicMapTagEntries } from '../web/src/lib/comicMapTags.ts'
 import { digestBytes, hmacBytes } from '../public/vendor/venera-digest-4.2.0.js'
 
 const file = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8')
@@ -345,10 +348,12 @@ test('详情保留标签分组与旧数组，相关推荐排除自身、重复�
   const view=file('web/src/views/ComicView.vue')
   const code=view.slice(view.indexOf('function groupedTags'),view.indexOf('interface TagResults'))
   const {groupedTags,relatedComics}=vm.runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022})+
-    ';({groupedTags,relatedComics})',{computed:()=>null})
+    ';({groupedTags,relatedComics})',{computed:()=>null,comicMapTagEntries})
   assert.deepEqual(structuredClone(groupedTags({author:['A','A'],题材:['B',null],empty:[]})),[
     {namespace:'author',title:'作者',labels:['A']},{namespace:'题材',title:'题材',labels:['B']}])
   assert.deepEqual(structuredClone(groupedTags(['A','B']))[0].labels,['A','B'])
+  assert.deepEqual(structuredClone(groupedTags(new Map([['author',['A','A']],['genre',['B']]]))),[{namespace:'author',title:'作者',labels:['A']},{namespace:'genre',title:'题材',labels:['B']}])
+  assert.equal(groupedTags(new Map([['__proto__',['text']]]))[0].title,'__proto__')
   assert.deepEqual(relatedComics([{id:'a'},null,{}, {id:'b'},{id:'b'}],'a'),[{id:'b'}])
 })
 
@@ -356,19 +361,22 @@ test('详情返回恢复书目、标签和目录位置，再返回恢复原列�
   const view=file('web/src/views/ComicView.vue')
   const code=view.slice(view.indexOf('function detailPosition'),view.indexOf('let openToken'))+
     view.slice(view.indexOf('function backHome()'),view.indexOf('// 正文页收起'))
-  const state = {chapterPage:{value:1},stage:{value:'detail'},fromStage:{value:'results'},curComic:{},detail:{},episodes:{},
+  const state = {chapterPage:{value:1},chapterGroup:{value:0},stage:{value:'detail'},fromStage:{value:'results'},curComic:{},detail:{},episodes:{value:[]},
+    directory:{get value(){return chapterDirectory(state.episodes.value)}},
+    chapterPages:{get value(){return chapterGroupPages(state.directory.value,state.chapterGroup.value,18)}},
     tagResults:{},err:{},images:{},stopContentRequests(){},closeTags(){state.tagResults.value=null},
     nextTick:fn=>Promise.resolve().then(fn),document:{querySelector:()=>list},window:{scrollTo:({top})=>offset=top}}
   let offset=0
   const list={scrollTop:0}
   const back=vm.runInNewContext(ts.transpile(code,{target:ts.ScriptTarget.ES2022})+
-    ';beforeDetail={top:345,chapters:0};historyStack.push({ctx:{comicId:"A"},info:{title:"A"},chapters:[{}],tags:{page:2},position:{top:800,chapters:56,page:3}});backHome',state)
+    ';beforeDetail={top:345,group:0,page:1,chapters:0};historyStack.push({ctx:{comicId:"A"},info:{title:"A"},chapters:[{group:"A"},...Array.from({length:40},(_,i)=>({group:"B",id:String(i)}))],tags:{page:2},position:{top:800,chapters:56,group:1,page:3}});backHome',state)
   back()
   await Promise.resolve()
   assert.equal(state.detail.value.title,'A')
   assert.equal(state.tagResults.value.page,2)
   assert.equal(offset,800)
   assert.equal(list.scrollTop,56)
+  assert.equal(state.chapterGroup.value,1)
   assert.equal(state.chapterPage.value,3)
   back()
   await Promise.resolve()
@@ -819,4 +827,78 @@ test('actual v1.6.3 HTML alias spellings and empty sibling boundaries preserve o
   assert.equal(requests.length,1)
   assert.equal(requests[0][0],'https://example.org/abi')
   assert.equal(requests[0][1]??'GET','GET')
+})
+
+test('an explicit failed image-config hook must not fall through to a raw image request; user can retry', async()=>{
+  const requests=[]
+  const rt=runtime(async(url,init)=>{
+    requests.push(url)
+    if(url==='/api/comic/sign')return new Response(JSON.stringify({key:'fixture'}))
+    return new Response(Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0]),{headers:{'Content-Type':'image/png'}})
+  })
+  const script=`class Demo extends ComicSource {
+    calls=0;thumbCalls=0;
+    comic={onImageLoad:()=>{if(++this.calls===1)throw Error('private-hook-detail');return {}},
+      onThumbnailLoad:()=>{this.thumbCalls++;throw Error('private-thumbnail-detail')}}
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=(id,thumb=false)=>rt.dispatch({id,cmd:'call',sourceKey:'demo',method:'__loadImage',args:['https://example.org/ordinary.png','c','e',thumb]})
+  await call(80)
+  assert.deepEqual(rt.messages.find(x=>x.id===80),{id:80,ok:false,error:'图片加载配置失败，请点击重试。',errorCode:'IMAGE_CONFIG_FAILED'})
+  assert.equal(requests.length,0,'failed config never requests original image')
+  await call(81,true)
+  assert.deepEqual(rt.messages.find(x=>x.id===81),{id:81,ok:false,error:'图片加载配置失败，请点击重试。',errorCode:'IMAGE_CONFIG_FAILED'})
+  assert.equal(requests.length,0)
+  assert.equal(rt.sources.get('demo').calls,1,'failed thumbnail config does not invoke a full-image hook')
+  await call(82)
+  assert.equal(rt.messages.find(x=>x.id===82).ok,true,'explicit retry can obtain known config')
+  assert.equal(requests.length,2,'one existing sign/fetch on successful config')
+})
+
+test('old single-page exploration native Map returns bounded ordered ordinary blocks, no more-page calls',async()=>{
+  const rt=runtime()
+  const script=`class Demo extends ComicSource {
+    calls=0;explore=[{type:'singlePageWithMultiPart',load:()=>{
+      this.calls++;
+      return new Map([['First',[new Comic({id:'a',title:'A',subTitle:'A sub',cover:'https://example.org/a.png'})]],['Second',[{id:'b',title:'B',cover:'https://example.org/b.png'}]]])
+    }}]
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const call=async page=>(await rt.send({cmd:'call',sourceKey:'demo',method:'__loadExplore',args:[0,page]})).result
+  const result=await call(1)
+  assert.deepEqual(result.parts.map(p=>[p.title,p.comics.map(c=>[c.id,c.title])]),[['First',[['a','A']]],['Second',[['b','B']]]])
+  assert.equal(result.maxPage,1);assert.equal(result.parts[0].comics[0].subTitle,'A sub')
+  assert.deepEqual(await call(2),{parts:[],maxPage:1})
+  assert.equal(rt.sources.get('demo').calls,1)
+})
+
+test('legacy explore Map accepts only bounded own comic data with native iteration; rejects unsafe shapes without invoking accessors',async()=>{
+  const rt=runtime()
+  const script=`class Demo extends ComicSource {
+    touched=0;
+    explore=[
+      {type:'singlePageWithMultiPart',load:()=>{
+        const row={id:'valid',title:'Visible',cover:'https://example.org/img.png',get unrelated(){this.touched++;throw Error('not metadata')}}
+        Object.defineProperty(row,'__proto__',{value:{polluted:true},enumerable:true})
+        const map=new Map([['__proto__',[row]],['Second',[]]])
+        Object.defineProperty(map,'entries',{get(){throw Error('source iterator must not run')}})
+        return map
+      }},
+      {type:'singlePageWithMultiPart',load:()=>new Map([[1,[{id:'a',title:'A'}]]])},
+      {type:'singlePageWithMultiPart',load:()=>new Map([['Wrong',[{get id(){throw Error('private getter')},title:'A'}]]])},
+      {type:'singlePageWithMultiPart',load:()=>new Map([['Wrong',[{id:'x',title:'A',tags:['ok',{}]}]]])},
+      {type:'singlePageWithMultiPart',load:()=>new Map([['Wrong',Array(2049).fill({id:'x',title:'A'})]])},
+      {type:'singlePageWithMultiPart',load:()=>new Map(Array.from({length:129},(_,i)=>['g'+i,[]]))},
+      {type:'singlePageWithMultiPart',load:()=>new Map([['Wrong',Object.defineProperty([],0,{get(){throw Error('private getter')}})]])},
+    ]
+  }`
+  await rt.send({cmd:'load',sources:[{key:'demo',script}]})
+  const valid=(await rt.send({cmd:'call',sourceKey:'demo',method:'__loadExplore',args:[0,1]})).result
+  assert.deepEqual(valid,{parts:[{title:'__proto__',comics:[{id:'valid',title:'Visible',cover:'https://example.org/img.png'}]},{title:'Second',comics:[]}],maxPage:1})
+  assert.equal(Object.prototype.polluted,undefined)
+  for(let index=1;index<=6;index++){
+    const id=100+index
+    await rt.dispatch({id,cmd:'call',sourceKey:'demo',method:'__loadExplore',args:[index,1]})
+    assert.deepEqual(rt.messages.find(x=>x.id===id),{id,ok:false,error:'书源返回的单页探索分区格式无效或超限'})
+  }
 })

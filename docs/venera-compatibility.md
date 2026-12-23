@@ -126,3 +126,21 @@
 以固定原版 1.6.3 的 [assets/init.js](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/assets/init.js#L776-L866) 实际接口为准：补充 HtmlElement.innerHTML、previousElementSibling、nextElementSibling 三个只读属性，保留既有旧拼写 innerHtml、previousSibling、nextSibling。兄弟节点仍只包含元素，跨文本/注释并在边界返回 null；HTML 不执行脚本，不扩展现有解析接口。原版 fetch 的 statusText 字段为恒定空字符串，保持原有响应及网络/认证路径不变。
 
 离线测试使用实际同源 vendored parser，检查两套拼写、内嵌 HTML、文本/注释、空兄弟边界、普通请求及返回状态；真实 Chrome 本地合成源通过上述属性实际提取搜索、详情、目录和合法 PNG 图址。无新增权限、网络调用、依赖、服务端资源或真实业务流量。验收以具体提交 CI 为准。
+
+### 分卷目录与阅读定位（独立阶段）
+
+对照原版 1.6.3 [详情分卷目录](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/pages/comic_details_page/chapters.dart#L161-L299) 和 [阅读器分卷目录](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/pages/reader/chapters.dart#L84-L179)，现有已解析分卷漫画可在详情选择卷、按组内正倒序和分页浏览；正文目录按当前卷及当前章所在页打开。组选择/分页不改变源顺序、不重新调用源，正文上一/下一话依旧在原全局目录顺序跨卷，实际 loadEp ID 不变。跨卷重复 ID 仍使用原有组区分的本地阅读记录键，不新增持久字段、网络资源或第三方脚本能力。混合目录中的未分卷话可选中「未分卷」，原顺序保留；普通单卷/无卷目录可照常浏览。
+
+目录索引只存原章节位置，组内每页最多18条；分卷选择每次最多80个选项，更多卷可通过分卷列表分页跳转，避免展开全章/全卷 DOM。真实Chrome本地合成两卷20/22话、重复 ID、组内倒序和页码、跨卷读图、TOC/current、返回和重新进入恢复、混合目录跨组及现有无卷场景。无真实漫画源、账户或外部业务网络，以精确 CI 验收为准。
+
+### 原版图加载配置错误与静态 Map 数据（独立阶段）
+
+原版 1.6.3 [parser.dart](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/parser.dart#L1016-L1044) 的图片配置回调异常不等同成功获得默认配置。目前显式主配置回调一旦抛出（且当前请求不是取消），Worker 返回固定脱敏错误标志，不向原URL发签名/请求、不走备用推测；Venera 图片组件保持既有点击重试入口、确定配置失败不自动重试（包括已失败预载图转到当前页）。普通HTTP失败、取消、现有正常图配置及小说公开图片路线不变，不新增源调用、代理或权限。
+
+原版旧 singlePageWithMultiPart 的命名分区映射若为真正 JS Map，可安全读取原顺序键和数组（最多128分区、8192条，单分区2048条、总字符串4 MiB），投影原 Comic 的有限纯数据字段，拒未知形状、访问器/对象隐式转换、越界。不把分区名作为对象属性，不复制源自定义函数/任意字段或额外权限；既有普通字典和单页末页行为保持。原版详情 Map<string,string[]> 标签也按结构化克隆后的数据数组解析（128组、4096标签、单组256，受限长度和总量），Vue 文本渲染复用现有显式同源标签路径，未加新回调或自动搜索。
+
+离线合成前测复现配置异常仍成功请求原字节、Map 分区丢失与 Map 标签空列表；后测覆盖合法/非法量、原始顺序、对象键与 getter、脱敏、现有显式重试。真实 Chrome 合成验收覆盖实际Map发现/详情/标签、单页调用计数、失败无签名/图片请求/自动重试、预载转当前页和明确用户重试合法PNG解码。无真实业务源或账号测试；以精确 CI 为准。
+
+### 原版游标分页契约（搜索、探索及排行）
+
+固定 Venera 1.6.3 的 [parser.dart](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/parser.dart#L596-L629) 使用 `String? next`。既有游标路径只接受自己的非空原始字符串数据字段（最多 8192 UTF-16 单元），保留字符和空格，不转换对象或触发其属性 getter。缺省、null、空字符串、非字符串、访问器和超限值均终止后续分页，保留本页漫画；不传回畸形 token、不新增请求、不在错误中输出 token。近期 100 页已留存链内循环终止、反向重载变更时淘汰旧后续 token、64 个查询条件缓存上限、显式第一页重建及有限回填规则仍保留；不声称检测已淘汰历史中的任意长度循环。合成真 Chrome 与回归测试覆盖完整 Unicode/空格、畸形值不发后页、重新第一页、当前漫画保留及循环终止。无新网络权限、依赖或资源。
