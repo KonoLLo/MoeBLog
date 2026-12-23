@@ -19,6 +19,7 @@ async function action(path:string,body:unknown={}){
   <section class="space-y-2" aria-label="书源账号登录">
     <button type="button" class="btn btn-soft btn-sm" id="private-book-account-open" :disabled="busy" @click="shown?shown=false:open()">{{ shown?'收起书源账号':'书源账号登录' }}</button>
     <div v-if="shown" class="card p-3 space-y-2">
+      <p class="src-hint">书源 ID：{{sourceId}}</p>
       <p role="status" id="private-book-account-status">{{ labels[status.state] || '状态未确认' }}</p>
       <p class="src-hint">仅管理员本人、审核后的固定协议。会话不进入公开代理或聚合搜索，认证解析仅供后台管理员，普通前台不使用账号。</p>
       <p v-if="status.destination" class="src-hint">正常登录目标：{{status.destination}}</p>

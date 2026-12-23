@@ -4,11 +4,12 @@ import {Hono,type Context} from 'hono'
 import type {Bindings} from '../../lib/types'
 import {requireAdmin,isAdmin} from '../../lib/auth'
 import {privateBookSourceEligibility} from '../../lib/privateBookStore'
-import {assertAdminBookSchema,AdminBookStore,type AdminBookIdentity} from '../../lib/adminBookStore'
+import {adminBookKey} from '../../lib/adminBookKey'
+import {initializeAdminBookSchema,AdminBookStore,type AdminBookIdentity} from '../../lib/adminBookStore'
 import {privateContentRegistry,readPrivateBookOperation,validPrivateQuery,type PrivateReadInput,type PrivateReadFailure} from '../../lib/privateBookContent'
 import {searchChoiceValues} from '../../lib/privateBookPagination'
 import {mintAdminBookResource,openAdminBookResource} from '../../lib/adminBookHandles'
-import {importPrivateBookKey,reviewedPrivateBookProviders,validCredential,loginPrivateBookAccount,recheckPrivateBookAccount} from '../../lib/privateBookProvider'
+import {reviewedPrivateBookProviders,validCredential,loginPrivateBookAccount,recheckPrivateBookAccount} from '../../lib/privateBookProvider'
 type Env={Bindings:Bindings}
 const now=()=>Math.floor(Date.now()/1000)
 const sourceId=(raw:string|undefined)=>raw&&/^[1-9][0-9]{0,15}$/.test(raw)&&Number.isSafeInteger(Number(raw))?Number(raw):null
@@ -97,20 +98,20 @@ export function createAdminBookAccount(){
  async function context(c:Context<Env>){
   if(c.env.BOOK_ADMIN_ENABLED!=='yes')return {state:'disabled'} as const
   const id=sourceId(c.req.param('id'));if(id===null)return {state:'unsupported'} as const
-  const material=c.env.BOOK_ADMIN_SESSION_KEY
-  if(!material||[c.env.SESSION_SECRET,c.env.STREAM_SECRET,c.env.BOOK_PRIVATE_SESSION_KEY,c.env.BOOK_PRIVATE_READER_ADMIN_SESSION_KEY].includes(material))return {state:'unavailable'} as const
-  const key=await importPrivateBookKey(material)
+  const selected=await adminBookKey(c.env)
+  if(!selected)return {state:'unavailable'} as const
+  const {material,key}=selected
   const providers=await reviewedPrivateBookProviders(c.env.BOOK_PRIVATE_PROVIDERS,material,'admin-book-v1:'+ (c.env.BOOK_PRIVATE_CONTENT_PROVIDERS??''))
   if(!key||!providers)return {state:'unavailable'} as const
   const provider=providers.find(x=>x.sourceId===id)
   if(!provider)return {state:'unconfigured'} as const
-  await assertAdminBookSchema(c.env.DB)
   const eligible=await privateBookSourceEligibility(c.env.DB,provider)
   if(eligible!=='eligible')return {state:eligible} as const
   const initial=await epoch(c)
   if(initial===null||!await isAdmin(c)||await epoch(c)!==initial)return {state:'unavailable'} as const
   const identity:AdminBookIdentity=Object.freeze({epoch:initial})
   const trusted=async()=>await epoch(c)===initial&&await isAdmin(c)&&await epoch(c)===initial
+  await initializeAdminBookSchema(c.env.DB,trusted)
   const specs=privateContentRegistry(c.env.BOOK_PRIVATE_CONTENT_PROVIDERS,providers)
   return {state:'context',destination:provider.protocol.origin,provider,identity,store:new AdminBookStore(c.env.DB,key),trusted,key,spec:specs?.find(s=>s.sourceId===id)} as const
  }

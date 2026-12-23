@@ -1,8 +1,8 @@
 import {validPrivateBookToken,type ReviewedPrivateBookProvider} from './privateBookProvider'
 export type AdminBookIdentity=Readonly<{epoch:string}>
-/** Explicit candidate migration only. Ordinary runtime schema v5 and public
- * readers do not instantiate or query these objects. Apply 0017 before
- * enabling the reviewed provider registry. */
+/** Exact additive migration 0017. Public requests never inspect or create these
+ * objects. An enabled, freshly authenticated administrator operation may
+ * initialize them only after validating the existing v5 schema. */
 const blank= ['headers','cookie','token','account','password','refresh_token'].map(k=>`COALESCE(TRIM(${k}),'')=''`).join(' AND ')
 const oldBlank=['headers','cookie','token','account','password','refresh_token'].map(k=>`COALESCE(TRIM(OLD.${k}),'')=''`).join(' AND ')
 export const ADMIN_BOOK_SCHEMA=[
@@ -27,12 +27,48 @@ export const ADMIN_BOOK_SCHEMA=[
  `CREATE TRIGGER IF NOT EXISTS admin_book_epoch_update AFTER UPDATE OF value ON site_config WHEN NEW.key='session_epoch' AND OLD.value<>NEW.value BEGIN DELETE FROM admin_book_session; END`,
  `CREATE TRIGGER IF NOT EXISTS admin_book_epoch_insert AFTER INSERT ON site_config WHEN NEW.key='session_epoch' BEGIN DELETE FROM admin_book_session; END`,
 ] as const
-const normal=(s:string)=>s.toLowerCase().replace(/\bif\s+not\s+exists\b/g,'').replace(/\s+/g,'').replace(/;$/,'')
-export async function assertAdminBookSchema(db:D1Database){
- const expected=new Map(ADMIN_BOOK_SCHEMA.map(s=>[s.match(/IF NOT EXISTS (\w+)/)![1],normal(s)]))
- const {results}=await db.prepare('SELECT name,sql FROM sqlite_master WHERE name IN (?,?,?,?,?,?)').bind(...expected.keys()).all<{name:string;sql:string|null}>()
+// Preserve SQL string literals: changing an epoch key or phase literal's
+// case/whitespace is drift, not a formatting-only difference.
+const normal=(s:string)=>s.split(/('(?:''|[^'])*')/g).map((part,i)=>i%2?part:part.toLowerCase().replace(/\bif\s+not\s+exists\b/g,'').replace(/\s+/g,'')).join('').replace(/;$/,'')
+const expectedSchema=new Map(ADMIN_BOOK_SCHEMA.map(sql=>[sql.match(/IF NOT EXISTS (\w+)/)![1],normal(sql)]))
+async function inspectAdminBookSchema(db:D1Database){
+ const {results}=await db.prepare('SELECT name,sql FROM sqlite_master WHERE name IN (?,?,?,?,?,?)').bind(...expectedSchema.keys()).all<{name:string;sql:string|null}>()
+ if(!results.length)return 'absent'
  const actual=new Map(results.map(r=>[r.name,r.sql]))
- for(const [name,sql] of expected){const found=actual.get(name);if(!found||normal(found)!==sql)throw Error('private book unavailable')}
+ for(const [name,sql] of expectedSchema){const found=actual.get(name);if(!found||normal(found)!==sql)throw Error('admin book schema unavailable')}
+ return 'current'
+}
+export async function assertAdminBookSchema(db:D1Database){
+ if(await inspectAdminBookSchema(db)!=='current')throw Error('admin book schema unavailable')
+}
+type Column={name:string;type:string;notnull:number;pk:number}
+const hasColumn=(rows:Column[],name:string,type:string,pk=0,notNull=false)=>rows.some(r=>r.name===name&&r.type.toUpperCase()===type&&r.pk===pk&&(!notNull||r.notnull===1))
+async function assertBaseV5(db:D1Database){
+ const version=await db.prepare("SELECT value FROM site_config WHERE key='_schema_version'").first<{value:string}>()
+ if(version?.value!=='5')throw Error('admin book base schema unavailable')
+ const base=await db.prepare("SELECT name,type FROM sqlite_master WHERE name IN ('book_sources','site_config')").all<{name:string;type:string}>()
+ if(base.results.length!==2||base.results.some(row=>row.type!=='table'))throw Error('admin book base schema unavailable')
+ const shape=await db.batch<Column>([
+  db.prepare("SELECT name,type,[notnull],pk FROM pragma_table_info('book_sources')"),
+  db.prepare("SELECT name,type,[notnull],pk FROM pragma_table_info('site_config')"),
+ ])
+ const [book,config]=shape.map(result=>result.results)
+ if(!hasColumn(book,'id','INTEGER',1)||!hasColumn(book,'source_url','TEXT',0,true)||!hasColumn(book,'rule_json','TEXT',0,true)||
+   !hasColumn(book,'enabled','INTEGER',0,true)||!hasColumn(book,'is_special','INTEGER',0,true)||
+   !['headers','cookie','token','account','password','refresh_token'].every(name=>hasColumn(book,name,'TEXT'))||
+   !hasColumn(config,'key','TEXT',1)||!hasColumn(config,'value','TEXT',0,true)||!hasColumn(config,'updated_at','INTEGER',0,true))throw Error('admin book base schema unavailable')
+}
+// Caller checks enabled, reviewed registry and source eligibility before entry.
+// Re-confirm authorization before the fixed six-DDL atomic batch and after
+// validating the completed schema. Partial/drifted definitions never get repaired.
+export async function initializeAdminBookSchema(db:D1Database,stillAuthorized:()=>Promise<boolean>){
+ if(!await stillAuthorized())throw Error('admin book authorization unavailable')
+ if(await inspectAdminBookSchema(db)==='current')return
+ await assertBaseV5(db)
+ if(!await stillAuthorized())throw Error('admin book authorization unavailable')
+ await db.batch(ADMIN_BOOK_SCHEMA.map(sql=>db.prepare(sql)))
+ await assertAdminBookSchema(db)
+ if(!await stillAuthorized())throw Error('admin book authorization unavailable')
 }
 const epoch="COALESCE((SELECT value FROM site_config WHERE key='session_epoch'),'0')"
 const adminLive=`${epoch}=?`
