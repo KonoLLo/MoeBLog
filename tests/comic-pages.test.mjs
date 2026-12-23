@@ -217,7 +217,7 @@ test('沉浸页码仅在当前有效解码页隐藏控件时显示；双页范�
   scope.decodedReaderPages.clear();scope.decodedReaderPages.add(0);assert.equal(badge.value,true)
   scope.singleCover.value=false;assert.equal(badge.value,false)
   scope.images.value=[];assert.equal(badge.value,false)
-  const savePrefs=source.slice(source.indexOf('function savePrefs()'),source.indexOf('function onScroll()'))
+  const savePrefs=source.slice(source.indexOf('function savePrefs(field:'),source.indexOf('function onScroll()'))
   assert.doesNotMatch(savePrefs,/immersivePageNumber/)
 })
 
@@ -241,6 +241,6 @@ test('侧点翻页会话开关保留旧默认、关闭只显隐而不改变方�
   scope.setOpen.value=true;click(0);assert.equal(scope.chromeVisible.value,false)
   scope.setOpen.value=false;scope.rprefs.pages=0;click(1);assert.equal(scope.chromeVisible.value,false)
   click(0);assert.equal(scope.chromeVisible.value,true)
-  const savePrefs=source.slice(source.indexOf('function savePrefs()'),source.indexOf('function onScroll()'))
+  const savePrefs=source.slice(source.indexOf('function savePrefs(field:'),source.indexOf('function onScroll()'))
   assert.doesNotMatch(savePrefs,/tapToTurnPages/)
 })

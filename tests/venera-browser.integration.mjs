@@ -64,12 +64,13 @@ const fixtureScript=`class Fixture extends ComicSource {
 }`
 const directScript=`class Direct extends ComicSource {
   key='direct'; name='Fixture Direct'; version='1.0.0'
-  search={load:keyword=>({comics:keyword==="vertical-fixture"?[{id:"vertical",title:"Fixture vertical single"}]:keyword==="cover-fixture"?[{id:"cover",title:"Fixture cover spreads"}]:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
+  search={load:keyword=>({comics:keyword==="specific-fixture"?[{id:"grouped",title:"Fixture same ID direct"}]:keyword==="vertical-fixture"?[{id:"vertical",title:"Fixture vertical single"}]:keyword==="cover-fixture"?[{id:"cover",title:"Fixture cover spreads"}]:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
   comic={
-    loadInfo:id=>id==='vertical'?{id,title:'Fixture vertical single',chapters:{'vertical-ep':'Vertical chapter'}}:id==='cover'?{id,title:'Fixture cover spreads',chapters:{'even':'Even cover chapter','odd':'Odd cover chapter'}}:id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
+    loadInfo:id=>id==='grouped'?{id,title:'Fixture same ID direct',chapters:{'specific1':'Specific chapter one','specific2':'Specific chapter two'}}:id==='vertical'?{id,title:'Fixture vertical single',chapters:{'vertical-ep':'Vertical chapter'}}:id==='cover'?{id,title:'Fixture cover spreads',chapters:{'even':'Even cover chapter','odd':'Odd cover chapter'}}:id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
     // Static preview must never call this dynamic API (fixture server rejects it).
     loadThumbnails:()=>Network.get('${host}/forbidden-preview'),
     loadEp:(id,ep)=>{
+      if(id==='grouped'&&['specific1','specific2'].includes(ep))return {images:[0,1,2,3,4].map(i=>'/__fixture/direct.png?specific='+ep+'-'+i)}
       if(id==='vertical'){
         if(ep!=='vertical-ep')throw Error('Wrong vertical chapter')
         return {images:Array.from({length:5},(_,i)=>'/__fixture/direct.png?vertical='+i)}
@@ -1086,6 +1087,96 @@ try{
   assert.equal(await js(exists('.c-pages img')),false)
   await backToResults('Fixture no images')
   console.log('PASS no immersive badge for empty chapter or pipeline error')
+  // Work-specific settings are opt-in and scoped even when two sources share an ID.
+  // Reload sets existing fixture global prefs, not the new independent local patch.
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'work-specific reload ready')
+  await selectSource('Fixture Direct')
+  await search('specific-fixture')
+  await detail('Fixture same ID direct')
+  await click('.c-ep','Specific chapter one')
+  await waitDecodedIndices([0,1])
+  const profileStorage='moe.comic.reader.overrides.v1'
+  const globalBefore=await js('return localStorage.getItem("moehub_comic_prefs")')
+  await click('.rd-top-btn','')
+  await wait(textIs('.c-set .c-chip','启用'),'default global, explicitly opt in')
+  assert.equal(await js('return localStorage.getItem(arguments[0])',[profileStorage]),null)
+  await pause(300)
+  const hitsBeforeEnable=directHits, signedBeforeEnable=started.length
+  await click('.c-set .c-chip','启用')
+  assert.deepEqual(JSON.parse(await js('return localStorage.getItem(arguments[0])',[profileStorage])).map(r=>r.patch),[{}])
+  assert.equal(directHits,hitsBeforeEnable);assert.equal(started.length,signedBeforeEnable)
+  await click('.c-set .c-seg button','双页')
+  await click('.c-set .c-chip','从左到右')
+  await click('.c-set [aria-label="轻点两侧翻页"]','开启')
+  const savedWork=JSON.parse(await js('return localStorage.getItem(arguments[0])',[profileStorage]))
+  assert.equal(savedWork.length,1);assert.match(savedWork[0].key,/^[a-f0-9]{64}$/)
+  assert.deepEqual(savedWork[0].patch,{pages:2,rtl:true,tapToTurnPages:false})
+  assert.equal(await js('return localStorage.getItem("moehub_comic_prefs")'),globalBefore)
+  await click('.c-set button[aria-label="关闭设置"]')
+  await waitDecodedIndices([0,1])
+  await click('.rd-bottom button','下一话')
+  await wait(textIs('.rd-top','Specific chapter two'),'new chapter with scoped preference')
+  assert.equal(await js('return getComputedStyle(document.querySelector(".c-pages")).flexDirection'),'row-reverse')
+  await backToResults('Fixture same ID direct')
+  await click('.browse-bar button','返回首页')
+  await selectSource('Fixture Venera')
+  await search('fixture')
+  await detail('Fixture grouped comic')
+  await click('.c-ep','Chapter one')
+  await wait(exists('.c-pages img'),'same comic ID from other source')
+  await click('.rd-top-btn','')
+  await wait(textIs('.c-set .c-chip','启用'),'same ID other source uses global')
+  assert.equal(await js('return document.querySelector(".c-seg button.on").textContent'),'条漫')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await backToResults('Fixture grouped comic')
+  // Fresh reload retains profile while nonoverridden global fields follow the
+  // original existing stored defaults. Clearing does not reconstruct images.
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'second reload ready')
+  await selectSource('Fixture Direct')
+  await search('specific-fixture')
+  await detail('Fixture same ID direct')
+  await click('.c-ep','Specific chapter one')
+  await waitDecodedIndices([0,1])
+  await click('.rd-top-btn','')
+  await wait(textIs('.c-set .c-chip','清除并回到全局'),'restored work-specific profile')
+  assert.equal(await js('return document.querySelector(".c-seg button.on").textContent'),'双页')
+  assert.equal(await js('return document.querySelector("[aria-label=轻点两侧翻页]").getAttribute("aria-checked")'),'false')
+  assert.equal(await js('return document.querySelector("#comic-zoom").value'),'100')
+  await pause(300)
+  const clearBefore=directHits
+  await click('.c-set .c-chip','清除并回到全局')
+  assert.equal(await js('return document.querySelector(".c-seg button.on").textContent'),'双页','clear keeps current layout')
+  assert.equal(directHits,clearBefore,'clear must not reconstruct resident images')
+  assert.deepEqual(JSON.parse(await js('return localStorage.getItem(arguments[0])',[profileStorage])),[])
+  await click('.c-set button[aria-label="关闭设置"]')
+  await click('.rd-back')
+  await click('.c-ep','Specific chapter one')
+  await wait(exists('.c-pages img'),'re-entry after clear')
+  await click('.rd-top-btn','')
+  await wait(textIs('.c-set .c-chip','启用'),'work now follows global')
+  assert.equal(await js('return document.querySelector(".c-seg button.on").textContent'),'条漫')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await backToResults('Fixture same ID direct')
+  // Mark the local direct fixture as credential-configured (no actual secrets).
+  // Observe the exact storage key; normal progress/other storage may still work.
+  sources[1].has_cookie=1
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'credential metadata reload ready')
+  await selectSource('Fixture Direct')
+  await search('specific-fixture')
+  await detail('Fixture same ID direct')
+  await js(`window.profileTouches=0;for(const method of ['getItem','setItem']){const original=Storage.prototype[method];Storage.prototype[method]=function(key,...args){if(key==='moe.comic.reader.overrides.v1')window.profileTouches++;return original.call(this,key,...args)}}`)
+  await click('.c-ep','Specific chapter one')
+  await wait(exists('.c-pages img'),'credential fixture remains readable by existing path')
+  await click('.rd-top-btn','')
+  assert.equal(await js('return document.querySelector(".c-set-body").textContent.includes("本作品独立设置")'),false)
+  assert.equal(await js('return window.profileTouches'),0,'credential-scoped source must not touch profile storage')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await backToResults('Fixture same ID direct')
+  sources[1].has_cookie=0
+  console.log('PASS work-specific opt-in digest, same ID different source, explicit patch, cross chapter, reload/clear, no extra requests, credential source no storage')
   assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))
