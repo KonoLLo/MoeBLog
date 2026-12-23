@@ -223,7 +223,7 @@ function serveProxy(req,res,u){
 
   if(target.pathname==='/neutral-search'){
     assert.equal(sourceKey,'fixture')
-    assert.equal(target.searchParams.get('keyword'),'neutral-fixture')
+    assert.ok(['neutral-fixture','neutral-again','neutral-aggregate'].includes(target.searchParams.get('keyword')))
     const filters=JSON.parse(target.searchParams.get('filters')), cursor=target.searchParams.get('cursor')
     assert.ok(['','second'].includes(cursor))
     const label='Neutral '+filters.join('|')+' '+(cursor||'first')
@@ -1373,14 +1373,26 @@ try{
   await wait(textIs('main .mcard','Neutral new|["en","zh"]|ja second last'),'applied cursor page 2')
   assert.equal(neutralRequests().at(-1).params.cursor,'second')
   assert.deepEqual(neutralValues(neutralRequests().at(-1)),appliedVector)
+  // Existing callSource cache uses method + full argument vector + revision.
+  // Returning to the same keyword should reuse the original default result.
   await click('.browse-bar button','返回首页')
+  const beforeCached=neutralRequests().length
   await search('neutral-fixture')
   await wait(textIs('main .mcard','Neutral old|["en"]| first 0'),'back/new query resets options')
+  assert.equal(neutralRequests().length,beforeCached,'same default query reuses existing two-minute cache')
+  // A different keyword proves the actual newly transmitted vector, rather
+  // than accidentally inspecting an earlier applied cursor request.
+  await click('.browse-bar button','返回首页')
+  await search('neutral-again')
+  await wait(textIs('main .mcard','Neutral old|["en"]| first 0'),'new keyword uses default vector')
+  assert.equal(neutralRequests().at(-1).params.keyword,'neutral-again')
   assert.deepEqual(neutralValues(neutralRequests().at(-1)),adminVector)
   await click('.browse-bar button','返回首页')
   await selectSource('全部书源')
-  await search('neutral-fixture')
+  await search('neutral-aggregate')
   await wait(textIs('main .mcard','Neutral old|["en"]| first 0'),'aggregate uses existing defaults')
+  assert.equal(neutralRequests().at(-1).params.keyword,'neutral-aggregate')
+  assert.deepEqual(neutralValues(neutralRequests().at(-1)),adminVector)
   assert.equal(await js(textIs('main button','搜索选项')),false)
   for(const variant of ['credential','special','unknown','admin-invalid']){
     sources[0].has_cookie=variant==='credential'?1:0

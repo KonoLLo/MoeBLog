@@ -188,10 +188,11 @@ function boundItems(items:unknown[]):unknown[] {
   if(items.length>MAX_ITEMS)throw Error('书源 JS 选择结果超出数量预算')
   return items
 }
-export function selectLocal(request:SelectionRequest):SelectionResult {
+export function selectLocal(request:SelectionRequest, plainInterleave=false):SelectionResult {
   const req=validateSelection(request)
   const rule=req.rule.trim()
   if(!isRuleSafe(rule))throw Error('书源 JS 选择器仅支持纯规则，不执行脚本或正则')
+  if(plainInterleave&&(req.kind!=='texts'||req.isUrl||!interleaveColumns(rule)))throw Error('正文交错仅支持静态文字列')
   const input=req.input.trim()
   let json:unknown,hasJson=false
   if(input.startsWith('{')||input.startsWith('[')){
@@ -258,6 +259,7 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
       if(!hasJson)return {kind:'values',items:[]}
       const result=clean==='$'?json:jsonPath(json,clean,strictColumn?{strict:true,budget:interleaveBudget}:undefined)
       const list=Array.isArray(result)?result:result===''?[]:[result]
+      if(plainInterleave&&list.some(value=>typeof value!=='string'))throw Error('正文交错仅支持字符串')
       return {kind:'values',items:boundItems(list)}
     }
     if(!hasJson&&/^@?text$/.test(clean)&&!input.startsWith('<')){
@@ -268,11 +270,15 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
       if(json&&typeof json==='object'&&!Array.isArray(json)&&Object.hasOwn(json,clean))return {kind:'values',items:[(json as Record<string,unknown>)[clean]]}
       return {kind:'values',items:[]}
     }
-    html??=inertRoot(req.input)
+    if(!html){
+      html=inertRoot(req.input)
+      if(plainInterleave)html.querySelectorAll('script,style,iframe,object,embed,link,meta,noscript,template,svg,math,img,picture,source,video,audio,[hidden]').forEach(el=>el.remove())
+    }
     const steps=attrSteps(clean)
     if(strictColumn&&steps.some(step=>!step))throw Error('书源 JS 交错列表 CSS 规则无效')
     const last=steps.at(-1)??''
     const attr=req.kind==='texts'&&(steps.length>1||ATTRS.has(last))?steps.pop()||'text':'text'
+    if(plainInterleave&&(!['text','ownText','textNodes'].includes(attr)||!steps.length||steps.length>8))throw Error('正文交错仅支持文字属性')
     if(req.kind==='texts'&&(!/^[a-zA-Z][-\w:.]*$/.test(attr)||strictColumn&&!ATTRS.has(attr)&&!/^data-[-\w]+$/.test(attr)))throw Error('书源 JS 选择器属性无效')
     let els:Element[]=[]
     if(!steps.some(x=>x))els=Array.from(html.children)
@@ -321,6 +327,18 @@ export function selectLocal(request:SelectionRequest):SelectionResult {
   }
   if(new TextEncoder().encode(JSON.stringify(selected)).length>MAX_OUTPUT)throw Error('书源 JS 选择结果超出大小预算')
   return selected
+}
+
+/** Static text-only main-content interleave on a response already fetched by
+ * the ordinary reader. Undefined leaves the legacy path untouched; empty
+ * denotes a rejected/empty explicit static interleave, never a new URL rule. */
+export function mainTextInterleave(rule:string|undefined,input:string):string|undefined {
+  if(!rule?.includes('%%')||!isRuleSafe(rule.trim()))return undefined
+  try{
+    if(!interleaveColumns(rule.trim()))return undefined
+    const result=selectLocal({kind:'texts',rule,input,baseUrl:'',isUrl:false},true)
+    return result.items.join('\n')
+  }catch{return ''}
 }
 
 /** Bounded local text subContent, separate from any executable source rule. */

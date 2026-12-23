@@ -2,7 +2,7 @@ import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
-import { textSupplement, localTimedLyrics } from './legadoSelection'
+import { textSupplement, localTimedLyrics, mainTextInterleave } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
@@ -2209,6 +2209,7 @@ async function contentRaw(
   let url = chapterUrl
   let polluted = false
   let supplement = ''
+  let plainInterleave = false
 
   for (let page = 0; url && page < MAX_CONTENT_PAGES; page++) {
     throwIfAborted(signal)
@@ -2229,6 +2230,8 @@ async function contentRaw(
     let html = ''
     let next = ''
     const baseUrl = url
+    const interleaved=rc.content?.includes('%%')&&/^https?:\/\//i.test(url)?mainTextInterleave(rc.content,text):undefined
+    if(interleaved!==undefined)plainInterleave=true
     if (isLegadoDataAddress(url)) {
       html=await pick(ctx,text,rc.content,baseUrl,true)
       next=await pick(ctx,text,rc.nextContentUrl,baseUrl)
@@ -2239,11 +2242,11 @@ async function contentRaw(
       } catch {
         data = text
       }
-      html = await pick(ctx, data, rc.content, baseUrl, true)
+      html = interleaved ?? await pick(ctx, data, rc.content, baseUrl, true)
       next = await pick(ctx, data, rc.nextContentUrl, baseUrl)
     } else {
       const doc = new DOMParser().parseFromString(text, 'text/html')
-      html = await pick(ctx, doc, rc.content, baseUrl, true)
+      html = interleaved ?? await pick(ctx, doc, rc.content, baseUrl, true)
       next = await pick(ctx, doc, rc.nextContentUrl, baseUrl)
     }
     if (html && pollutedBookText(html)) polluted = true
@@ -2252,7 +2255,10 @@ async function contentRaw(
   }
 
   throwIfAborted(signal)
-  const out = sanitize(paragraphs(purify(parts.join('\n'), rc.replaceRegex)))
+  const joined=purify(parts.join('\n'), rc.replaceRegex)
+  // Newly supported pure text cannot become image/link markup, even after
+  // applying the reader's existing replacement rule.
+  const out = sanitize(paragraphs(plainInterleave?joined.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'):joined))
   if (pollutedBookText(out)) polluted = true
   if (meta) meta.polluted = polluted
   if (polluted) throw new Error(POLLUTED_BOOK_ERROR)

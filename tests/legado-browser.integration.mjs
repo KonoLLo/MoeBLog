@@ -124,7 +124,7 @@ for(const source of sources.filter(s=>/ui-dir/.test(s.source_url))){
   rule.ruleToc=source.source_url.endsWith('dirhtml')?
     {chapterList:'+@css: ul > li',chapterName:'span@text',chapterUrl:'a@href',nextTocUrl:'a.next@href',reverse:true}:
     {chapterList:'-@json: $.chapters[*]',chapterName:'$.name',chapterUrl:'$.url',nextTocUrl:'$.next',reverse:false}
-  rule.ruleContent={content:'$.content'}
+  rule.ruleContent={content:source.source_url.endsWith('dirhtml')?'.first@text%%.second@text%%.third@text':'$.first[*]%%$.second[*]%%$.third[*]'}
   source.rule_json=JSON.stringify(rule)
 }
 const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
@@ -143,7 +143,11 @@ function uiDocument(url){
       return {chapters:rows,next}
     }
     assert.ok(/^d[123]$/.test(part),'only real chapter body')
-    return {content:('方向实际正文'+part.slice(1)+'，原创长篇验收文字。'.repeat(25)+'\n').repeat(45)}
+    const first=['方向实际正文'+part.slice(1)+'，原创长篇验收文字。'.repeat(25*45),'正文交错甲二']
+    const second=['正文交错乙一','正文交错乙二','不应出现的普通交错尾项']
+    const third=['正文交错丙一 <i id=never-injected>纯文字</i>']
+    if(mode==='dirhtml')return '<html><body>'+Object.entries({first,second,third}).flatMap(([cls,lines])=>lines.map(line=>'<p class="'+cls+'">'+line.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</p>')).join('')+'</body></html>'
+    return {first,second,third}
   }
   if(mode.startsWith('volume')){
     const row=(name,url,volume=false)=>({name,url,volume})
@@ -412,6 +416,8 @@ try {
     assert.deepEqual(await js('return [...document.querySelectorAll(".toc-list button")].map(e=>e.textContent.trim())'),order,'explicit source direction wins numeric sort and legacy reverse')
     await click('.toc-list button',order[0])
     await wait('return document.querySelector(".b-reader .prose")?.textContent.includes(arguments[0])','actual directed chapter body',['方向实际正文'+bodyPart.slice(1)])
+    assert.equal(await js('const t=document.querySelector(".b-reader .prose").textContent;const words=["方向实际正文","正文交错乙一","正文交错丙一","正文交错甲二","正文交错乙二"];return words.every((word,i)=>t.includes(word)&&(!i||t.indexOf(words[i-1])<t.indexOf(word)))&&!t.includes("不应出现的普通交错尾项")&&t.includes("<i id=never-injected>纯文字</i>")&&!document.querySelector(".b-reader .prose #never-injected")'),true,'actual static text interleave order, anchor and literal markup')
+    console.log('PASS Legado '+mode+' static ordinary main text %% interleave with first-column anchor')
     const hits=uiHits.slice(start).filter(([m])=>m===mode).map(([,p])=>p)
     for(const part of ['toc','toc2',bodyPart])assert.equal(hits.filter(p=>p===part).length,1,'existing request count '+mode+' '+part)
     await click('.rd-back')

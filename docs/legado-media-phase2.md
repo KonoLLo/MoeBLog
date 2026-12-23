@@ -110,3 +110,7 @@
 ## 在线目录静态方向前缀（chapterList +/-）
 
 固定 Legado [BookChapterList.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/webBook/BookChapterList.kt#L48-L61) 先剥离单个方向符再解析目录选择器；[#L118-L137](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/webBook/BookChapterList.kt#L118-L137) 最终方向为 `+` 原顺序、`-` 反向。Moe 原实现把符号交给选择器（普通 `li` 和 `$.chapters[*]` 可返回项目，加 +/- 原返回0）。此阶段只识别明确单字符前缀后的静态 CSS/既有静态阅读链或 JSONPath（512字符/8个CSS步骤；严格JSONPath及惰性空DOM选择器语法检查），拒绝未知JS、正则、XPath、混合、双符号或不明确规则，不为此前无效前缀开启脚本能力。前缀优先于Moe自定义reverse和数字排序，在现有目录分页/地址去重/相邻备用章合并后只做一次方向；分卷沿已有组语义保留卷首、组及组内反向。无前缀旧解析/排序/cache key 原样；明确静态方向单独会话缓存。无新增网络权限/业务请求路径、存储、资源或依赖。合成HTML/JSON及实际Vue验证方向、分页去重、原章正文、无前缀旧路径与带方向分卷；不接触真实源/账户。
+
+## 在线正文静态交错（%%）
+
+原版 Legado [AnalyzeByJSoup.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSoup.kt#L68-L140) 与 [AnalyzeByJSonPath.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSonPath.kt#L74-L168) 支持字符串列表交错；此前 Moe 仅目录列表及 JS 局部选择支持，普通文字正文规则不能正确交错。现在仅已取得 HTTP(S) 正文响应、明确同类纯 CSS 文字（text/ownText/textNodes）或 JSONPath 字符串列，复用现有本地交错引擎，首个非空列锚定长度，空列跳过，最多8列、原128KiB输入输出、2048项、6000节点、50000 JSON遍历预算。删除惰性模板活动/资源节点，拒绝混合组合、非文字属性、非字符串和超预算；沿原替换步骤将结果转义为正文文字，不能新增资源标签。非交错、既有 JS、媒体与原地址解析保持原实现；不增加请求、权限或资源。合成测试及实际 Vue Chrome 验证 HTML/JSON 顺序、尾项忽略、字面标记和既有分页/章节请求计数。没有访问真实供应商或账号。
