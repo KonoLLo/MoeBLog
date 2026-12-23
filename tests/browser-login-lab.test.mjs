@@ -2,10 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
+import { buildDashboardWorker } from '../experiments/browser-login-lab/build-dashboard.mjs'
 import { Miniflare,convertV4MiniflareOptions } from 'miniflare'
 const ORIGIN='https://login-lab.hidekk.cn'
 const schema=await readFile('experiments/browser-login-lab/schema.sql','utf8')
-const bundle=await build({entryPoints:['tests/fixtures/browser-login-lab/worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
+const dashboard=await buildDashboardWorker()
+assert.match(dashboard,/export default \{async fetch\(request,env,ctx\)/)
+assert.doesNotMatch(dashboard,/sourceMappingURL=/)
+const bundle=await build({entryPoints:['tests/fixtures/browser-login-lab/worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022',plugins:[{name:'exact-dashboard-variant',setup(b){b.onResolve({filter:/src\/experiments\/browser-login-lab\/index$/},()=>({path:'dashboard-worker',namespace:'generated'}));b.onLoad({filter:/.*/,namespace:'generated'},()=>({contents:dashboard,loader:'js'}))}}]})
 const production=await build({entryPoints:['src/index.ts'],bundle:true,write:false,metafile:true,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
 assert.ok(!Object.keys(production.metafile.inputs).some(path=>path.includes('browser-login-lab')),'lab must never enter production graph')
 const secret='fixture-only-high-entropy-unrelated-lab-secret'

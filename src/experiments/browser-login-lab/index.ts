@@ -70,4 +70,5 @@ app.post('/lab/close',async c=>{
  return c.json({closed,checkDashboard:true},closed?200:409)
 })
 app.onError((_e,c)=>c.text('Experiment unavailable; do not retry, inspect Dashboard',503))
-export default app
+// Explicit module-worker handler; no implicit Hono instance export.
+export default {async fetch(request:Request,env:LabEnv,ctx:ExecutionContext){return app.fetch(request,env,ctx)}}

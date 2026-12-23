@@ -84,3 +84,11 @@ authentication or proof that a reading source permits web/cloud access.
   https://developers.cloudflare.com/browser-run/features/session-recording/
   https://developers.cloudflare.com/browser-run/limits/
   https://developers.cloudflare.com/browser-run/pricing/
+
+For a Dashboard editor that cannot recognize the normal Wrangler default-export
+alias, generate the standalone explicit literal handler using the locked
+esbuild version: `node experiments/browser-login-lab/build-dashboard.mjs
+/path/to/new-worker.js`. The generated file has no external imports or source
+map; it wraps exactly the bundled default fetch handler. The Workerd/D1 test
+exercises this variant itself. This is compatibility for the isolated editor,
+not a relaxation of any authorization or deployment boundary.
