@@ -79,7 +79,7 @@ ai.post('/generate', requireAdmin(), async (c) => {
 /** 后台「测试」按钮：发一条最短提示，确认密钥和模型能用。不占每日额度（没走 charge）。 */
 ai.post('/test', requireAdmin(), async (c) => {
   try {
-    const text = await generate(c.env, '只回复两个字：正常', { temperature: 0, maxTokens: 8 })
+    const text = await generate(c.env, '只回复两个字：正常', { temperature: 0, maxTokens: 256, connectionTest: true })
     return c.json({ echo: text.slice(0, 40) })
   } catch (e) {
     const msg = e instanceof Error ? e.message : '调用失败'
