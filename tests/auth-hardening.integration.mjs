@@ -9,6 +9,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 const bundle=await build({entryPoints:['src/index.ts'],bundle:true,metafile:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
 assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('tests/fixtures/')||path.endsWith('src/lib/readerLoginSchema.ts')||path.endsWith('web/src/lib/readerLoginForm.ts')), 'provider fixtures and generic browser form must not enter production worker graph')
 assert.ok(Object.keys(bundle.metafile.inputs).some(path=>path.endsWith('src/modules/reader-private/index.ts')),'reviewed default-off route must be mounted')
+assert.ok(!Object.keys(bundle.metafile.inputs).some(path=>path.includes('readerOAuth')||path.includes('modules/reader-oauth')),'OAuth candidate must not enter production graph before approval')
 const run=(bindings,outboundService=async()=>{assert.fail('auth fixture must never make external requests')})=>new Miniflare({...convertV4MiniflareOptions({
   modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-12-01',
   d1Databases:{DB:'isolated-auth-db'},kvNamespaces:{CACHE:'isolated-auth-cache'},
@@ -258,3 +259,7 @@ test('正式入口本地 v4 D1→v5，默认关闭、HTTPS独立本人阅读、�
   assert.deepEqual(await(await req('/api/read/sources')).json(),publicBefore)
   assert.deepEqual(await db.prepare('SELECT * FROM book_sources WHERE id=42').first(),source)
 })
+
+// Unmounted standard OAuth candidate: isolated Workerd and independent local
+// provider/browser validation, never a production resource or source account.
+import "./fixtures/reader-oauth/acceptance.mjs"

@@ -45,7 +45,9 @@ export function reviewedReaderRegistry(registrations:readonly ReviewedReaderProv
     if(redirect.pathname!=='/api/reader-private/oauth/callback/'+entry.id)throw Error('invalid reviewed OAuth callback')
     // The issuer and every endpoint are explicit literals in the reviewed
     // registry; never use supplied discovery documents or redirects.
-    for(const raw of [entry.authorizeEndpoint,entry.tokenEndpoint,entry.identityEndpoint,entry.contentEndpoint,entry.revokeEndpoint].filter((x):x is string=>x!==undefined))endpoint(raw)
+    for(const raw of [entry.authorizeEndpoint,entry.tokenEndpoint,entry.identityEndpoint,entry.contentEndpoint,entry.revokeEndpoint].filter((x):x is string=>x!==undefined)){
+      if(endpoint(raw).origin===redirect.origin)throw Error('invalid reviewed OAuth endpoint')
+    }
     if(issuer.origin===redirect.origin)throw Error('OAuth provider must be independent of the client')
     const registration=Object.freeze({...entry,scopes:Object.freeze([...entry.scopes])})
     reviewed.add(registration)
@@ -118,7 +120,7 @@ async function withResponse<T>(fetcher:Fetcher,url:string,init:RequestInit,consu
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000)
   try {
     const headers=new Headers(init.headers);headers.set('Cache-Control','no-store')
-    const response=await fetcher(url,{...init,headers,redirect:'error',signal:controller.signal,cf:{cacheEverything:false,cacheTtl:0}})
+    const response=await fetcher(url,{...init,headers,redirect:'manual',signal:controller.signal,cf:{cacheEverything:false,cacheTtl:0}})
     return await consume(response)
   }catch{throw Error('OAuth provider request unavailable')}
   finally{clearTimeout(timer)}
@@ -142,10 +144,12 @@ export class ReaderOAuthClient {
        this.provider.scopes.some(scope=>!received.includes(scope)))throw Error('OAuth grant invalid')
     // This initial implementation never stores refresh tokens. Identity comes
     // from the fixed authenticated resource API, not unverified JWT claims.
-    const identity=await withResponse(this.send,this.provider.identityEndpoint,
-      {method:'GET',headers:{Authorization:'Bearer '+token.access_token,Accept:'application/json'}},r=>jsonResponse(r,16*1024))
-    if(typeof identity.sub!=='string'||!subjectPattern.test(identity.sub))throw Error('OAuth provider identity unavailable')
-    return Object.freeze({accessToken:token.access_token,subject:identity.sub,expiresAt:now+token.expires_in})
+    try{
+      const identity=await withResponse(this.send,this.provider.identityEndpoint,
+        {method:'GET',headers:{Authorization:'Bearer '+token.access_token,Accept:'application/json'}},r=>jsonResponse(r,16*1024))
+      if(typeof identity.sub!=='string'||!subjectPattern.test(identity.sub))throw Error('OAuth provider identity unavailable')
+      return Object.freeze({accessToken:token.access_token,subject:identity.sub,expiresAt:now+token.expires_in})
+    }catch{await this.revokeAccessToken(token.access_token);throw Error('OAuth provider identity unavailable')}
   }
   async chapter(grant:OAuthAccessGrant,chapterId:string,now:number):Promise<Readonly<{title:string;content:string}>>{
     if(!validToken(grant.accessToken)||!subjectPattern.test(grant.subject)||!chapterPattern.test(chapterId)||
@@ -159,10 +163,11 @@ export class ReaderOAuthClient {
        typeof data.content!=='string'||!data.content.trim()||text.encode(data.content).length>MAX_RESPONSE)throw Error('OAuth chapter unavailable')
     return Object.freeze({title:data.title,content:data.content})
   }
-  async revoke(grant:OAuthAccessGrant):Promise<boolean>{
-    if(!this.provider.revokeEndpoint||!validToken(grant.accessToken))return false
+  async revoke(grant:OAuthAccessGrant):Promise<boolean>{return this.revokeAccessToken(grant.accessToken)}
+  private async revokeAccessToken(accessToken:string):Promise<boolean>{
+    if(!this.provider.revokeEndpoint||!validToken(accessToken))return false
     try{return await withResponse(this.send,this.provider.revokeEndpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-      body:new URLSearchParams({token:grant.accessToken,token_type_hint:'access_token',client_id:this.provider.clientId}).toString()},async r=>{
+      body:new URLSearchParams({token:accessToken,token_type_hint:'access_token',client_id:this.provider.clientId}).toString()},async r=>{
        await r.body?.cancel().catch(()=>{});return r.ok&&!r.redirected
       })}catch{return false}
   }

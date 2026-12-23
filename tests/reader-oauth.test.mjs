@@ -18,13 +18,14 @@ const reviewedSpec={
 const provider=()=>reviewedReaderRegistry([reviewedSpec]).get(reviewedSpec.id)
 const digest=s=>createHash('sha256').update(s).digest('base64url')
 
-test('production registry empty; only explicit immutable fixed HTTPS registration, separate callback and bounded scopes',()=>{
+test('production registry empty; only explicit immutable fixed HTTPS registration, separate callback and bounded scopes',async()=>{
+  assert.equal(await s256('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'),'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM')
   assert.deepEqual(REVIEWED_READER_PROVIDERS,[])
   assert.deepEqual(reviewedReaderRegistry().list(),[])
   assert.throws(()=>new ReaderOAuthClient(reviewedSpec),/not registered/)
   for(const override of [{tokenEndpoint:'http://provider.example.org/token'},{identityEndpoint:'https://127.0.0.1/me'},
     {contentEndpoint:'https://provider.example.org/chapter?url=https://elsewhere.example.org'},{authorizeEndpoint:'https://user:secret@provider.example.org/authorize'},
-    {revokeEndpoint:'https://provider.example.org/revoke#arbitrary'},{redirectUri:'https://reader.example.org/unreviewed'}, {scopes:['a b']}]){
+    {revokeEndpoint:'https://provider.example.org/revoke#arbitrary'},{contentEndpoint:'https://reader.example.org/read'},{redirectUri:'https://reader.example.org/unreviewed'}, {scopes:['a b']}]){
     assert.throws(()=>reviewedReaderRegistry([{...reviewedSpec,...override}]),/invalid/)
   }
   assert.throws(()=>reviewedReaderRegistry([reviewedSpec,{...reviewedSpec,id:'same-source'}]))
@@ -78,7 +79,7 @@ test('OAuth code+PKCE with independent actual HTTP authorization/resource servic
       const u=new URL(raw)
       assert.equal(u.origin,'https://provider.example.org')
       assert.ok(['/token','/me','/chapter','/revoke'].includes(u.pathname))
-      assert.equal(init.redirect,'error');assert.equal(new Headers(init.headers).get('Cache-Control'),'no-store');assert.equal(init.cf.cacheTtl,0)
+      assert.equal(init.redirect,'manual');assert.equal(new Headers(init.headers).get('Cache-Control'),'no-store');assert.equal(init.cf.cacheTtl,0)
       return fetch(local+u.pathname+u.search,init)
     }
     const a=await makeOAuthAttempt(p)
