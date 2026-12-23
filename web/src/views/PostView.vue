@@ -350,7 +350,7 @@ onBeforeUnmount(() => {
 
     <!-- 右栏：目录浮动栏 + 站点统计（桌面端） -->
     <aside class="side">
-      <section v-if="showToc" class="card p-5">
+      <section v-if="showToc" class="card p-5 toc-card">
         <h2 class="h-sec mb-3"><List class="size-4" />目录</h2>
         <nav class="toc">
           <a
@@ -404,12 +404,46 @@ onBeforeUnmount(() => {
   column-gap: 28px;
   align-items: start;
 }
-/* 和首页同理：侧栏不做滚动容器、不吸顶，跟着页面一起滚。
-   目录本身有 46vh 的上限，那是真需要内部滚动的盒子，保留 */
+/* 右栏延伸到正文行底部，目录自身吸顶；统计卡片仍随文档滚动。 */
 .side {
   display: flex;
   flex-direction: column;
+  align-self: stretch;
+  min-width: 0;
   gap: 20px;
+}
+@media (min-width: 1181px) {
+  .post-layout {
+    --post-toc-top: calc(var(--nav-top) + var(--nav-height) + 20px);
+    --post-toc-bottom: max(20px, env(safe-area-inset-bottom, 0px));
+  }
+  .toc-card {
+    position: sticky;
+    top: var(--post-toc-top);
+    z-index: 1;
+    /* 热门/统计滚过时不透出文字，包含透明壁纸模式。 */
+    background: var(--color-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    box-sizing: border-box;
+    min-width: 0;
+    max-height: calc(100vh - var(--post-toc-top) - var(--post-toc-bottom));
+    max-height: calc(100dvh - var(--post-toc-top) - var(--post-toc-bottom));
+  }
+  .toc-card > h2 {
+    flex-shrink: 0;
+  }
+  .toc-card > .toc {
+    min-height: 0;
+    max-height: none;
+    overflow-wrap: anywhere;
+  }
+  .article :deep(.prose :is(h1, h2, h3, h4)) {
+    scroll-margin-top: var(--post-toc-top);
+  }
 }
 @media (max-width: 1180px) {
   .post-layout {
