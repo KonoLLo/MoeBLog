@@ -1276,7 +1276,12 @@ try{
   await click('main .pager button[aria-label="下一页"]')
   await wait(textIs('main .mcard','Preset new|all 2 last'),'preset page 2 preserves values')
   assert.ok(presetRequests().some(r=>r.params.page==='2'&&JSON.stringify(presetFilters(r))==='["new","all"]'))
+  // Page navigation can still be scrolling while its results update. Wait
+  // for the actual language control and teleported option, then re-locate.
+  await js('const e=Array.from(document.querySelectorAll("main .sel-btn")).find(e=>e.textContent.includes("All languages"));e?.scrollIntoView({block:"center",behavior:"instant"})')
+  await wait('const e=Array.from(document.querySelectorAll("main .sel-btn")).find(e=>e.textContent.includes("All languages"));if(!e)return false;const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))','language filter actual click target')
   await click('main .sel-btn','All languages')
+  await wait('return Array.from(document.querySelectorAll(".sel-item")).some(e=>e.textContent.includes("Chinese")&&e.getBoundingClientRect().width&&e.getBoundingClientRect().height)','language menu visible')
   await click('.sel-item','Chinese')
   await wait(textIs('main .mcard','Preset new|zh 1 0'),'manual declared option starts new pool')
   assert.ok(presetRequests().some(r=>JSON.stringify(presetFilters(r))==='["new","zh"]'))
