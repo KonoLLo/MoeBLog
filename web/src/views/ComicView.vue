@@ -1170,7 +1170,7 @@ const related = computed(() => tagResults.value?.list ?? recommended.value.slice
 // The original detail model supplies its full Related list. Keep the six
 // existing image cards; additional entries are local text-only navigation,
 // never a new cover load, dynamic source callback, or cross-source target.
-const RECOMMEND_PAGE_SIZE=12, RECOMMEND_LIMIT=240, RECOMMEND_SCAN=1024
+const RECOMMEND_PAGE_SIZE=6, RECOMMEND_LIMIT=240, RECOMMEND_SCAN=1024
 const recommendationPage=ref(0)
 const recommendationMore = computed(() => {
   const ctx=curComic.value
@@ -2507,9 +2507,10 @@ onMounted(async () => {
         <button v-if="tagResults" class="chip" @click="closeTags">关闭筛选</button>
         <button v-else-if="recommendationPages" type="button" class="chip" :aria-expanded="shownRecommendationPage>0"
           @click="shownRecommendationPage ? recommendationPage=0 : changeRecommendationPage(1)">
-          {{ shownRecommendationPage ? '收起更多推荐' : '更多推荐 · ' + recommendationMore.items.length + (recommendationMore.limited ? '+' : '') }}
+          {{ shownRecommendationPage ? '返回首组推荐' : '更多推荐 · ' + recommendationMore.items.length + (recommendationMore.limited ? '+' : '') }}
         </button>
       </div>
+      <div v-show="!!tagResults || !shownRecommendationPage">
       <MediaGrid :empty="related.length ? '' : '这个书源没有找到其他相关作品'">
         <MediaCard v-for="item in related" :key="item.id" :title="item.title || item.id"
           :sub="item.subTitle" :cover="item.cover" @click="curComic && openComic(curComic.sourceKey,item.id)">
@@ -2519,6 +2520,7 @@ onMounted(async () => {
           </template>
         </MediaCard>
       </MediaGrid>
+      </div>
       <div v-if="!tagResults && shownRecommendationPage" class="mt-4">
         <p class="text-xs text-muted mb-2">更多作品为文字列表，浏览列表不会额外加载封面。</p>
         <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
