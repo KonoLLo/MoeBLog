@@ -177,6 +177,7 @@ const chromeVisible = ref(true)
 // Session only: never included in the existing persisted reader preferences.
 const immersivePageNumber = ref(true)
 const tapToTurnPages = ref(true)
+const reverseTapToTurnPages = ref(false)
 const singleCover = ref(false)
 const verticalSinglePage = ref(false)
 const verticalFit = ref(false)
@@ -1756,7 +1757,7 @@ function comicTap(event: MouseEvent) {
   if (zone === null) return
   if (rprefs.pages && zone) {
     if (rprefs.zoom !== 100) return
-    if (tapToTurnPages.value) goPage(zone * (vertical ? 1 : rprefs.rtl ? -1 : 1))
+    if (tapToTurnPages.value) goPage(zone * (vertical ? 1 : rprefs.rtl ? -1 : 1) * (reverseTapToTurnPages.value ? -1 : 1))
     else chromeVisible.value = !chromeVisible.value
     return
   }
@@ -1997,9 +1998,9 @@ watch([setOpen, tocOpen], ([settingsOpen, toc], _, cleanup) => {
 
 // Keep the existing global persisted fields and session-only controls
 // separate from any explicitly chosen work-specific patch.
-const globalReader = {...rprefs,immersivePageNumber:true,tapToTurnPages:true,singleCover:false,verticalSinglePage:false}
+const globalReader = {...rprefs,immersivePageNumber:true,tapToTurnPages:true,reverseTapToTurnPages:false,singleCover:false,verticalSinglePage:false}
 function currentReader():ComicSpecificValues {
-  return {...rprefs,immersivePageNumber:immersivePageNumber.value,tapToTurnPages:tapToTurnPages.value,
+  return {...rprefs,immersivePageNumber:immersivePageNumber.value,tapToTurnPages:tapToTurnPages.value,reverseTapToTurnPages:reverseTapToTurnPages.value,
     singleCover:singleCover.value,verticalSinglePage:verticalSinglePage.value}
 }
 function applyReaderSpecific(key:string|null) {
@@ -2015,6 +2016,7 @@ function applyReaderSpecific(key:string|null) {
   Object.assign(rprefs,{pages:next.pages,rtl:next.rtl,zoom:next.zoom,width:next.width,gap:next.gap,autoHide:next.autoHide})
   immersivePageNumber.value=next.immersivePageNumber
   tapToTurnPages.value=next.tapToTurnPages
+  reverseTapToTurnPages.value=next.reverseTapToTurnPages
   singleCover.value=next.singleCover
   verticalSinglePage.value=next.verticalSinglePage
 }
@@ -2646,6 +2648,13 @@ onMounted(async () => {
               <button class="c-chip" type="button" role="switch" aria-label="轻点两侧翻页"
                 :aria-checked="tapToTurnPages" @click="tapToTurnPages = !tapToTurnPages; savePrefs('tapToTurnPages')">
                 {{ tapToTurnPages ? '开启' : '关闭' }}
+              </button>
+            </div>
+            <div v-if="rprefs.pages && tapToTurnPages" class="c-set-row">
+              <span class="c-set-label">反向轻点翻页</span>
+              <button class="c-chip" type="button" role="switch" aria-label="反向轻点翻页"
+                :aria-checked="reverseTapToTurnPages" @click="reverseTapToTurnPages = !reverseTapToTurnPages; savePrefs('reverseTapToTurnPages')">
+                {{ reverseTapToTurnPages ? '开启' : '关闭' }}
               </button>
             </div>
             <div class="c-set-row">
