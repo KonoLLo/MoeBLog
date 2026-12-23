@@ -18,6 +18,7 @@ let specialFixture=false, activeImages=0,maxActiveImages=0,heldFirst=null,direct
 const verifiedPublicPaths=[]
 const imageTimers=new Set()
 const coverHits=new Map()
+const primitiveHits=[]
 const verticalHits=new Map()
 const comic=(id,title)=>({id,title,subTitle:'Synthetic content',description:'Original local fixture'})
 const grouped=comic('grouped','Fixture grouped comic')
@@ -64,12 +65,17 @@ const fixtureScript=`class Fixture extends ComicSource {
 }`
 const directScript=`class Direct extends ComicSource {
   key='direct'; name='Fixture Direct'; version='1.0.0'
-  search={load:keyword=>({comics:keyword==="specific-fixture"?[{id:"grouped",title:"Fixture same ID direct"}]:keyword==="vertical-fixture"?[{id:"vertical",title:"Fixture vertical single"}]:keyword==="cover-fixture"?[{id:"cover",title:"Fixture cover spreads"}]:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
+  search={load:keyword=>({comics:keyword==="primitive-fixture"?[{id:"numeric",title:"Fixture numeric chapters"},{id:"primitive",title:"Fixture mixed primitive chapters"}]:keyword==="specific-fixture"?[{id:"grouped",title:"Fixture same ID direct"}]:keyword==="vertical-fixture"?[{id:"vertical",title:"Fixture vertical single"}]:keyword==="cover-fixture"?[{id:"cover",title:"Fixture cover spreads"}]:keyword==="empty-fixture"?[{id:"empty-images",title:"Fixture no images"}]:keyword==="long-fixture"?[{id:"long",title:"Fixture long chapter"}]:[${JSON.stringify(direct)},${JSON.stringify(preview)}],maxPage:1})}
   comic={
-    loadInfo:id=>id==='grouped'?{id,title:'Fixture same ID direct',chapters:{'specific1':'Specific chapter one','specific2':'Specific chapter two'}}:id==='vertical'?{id,title:'Fixture vertical single',chapters:{'vertical-ep':'Vertical chapter'}}:id==='cover'?{id,title:'Fixture cover spreads',chapters:{'even':'Even cover chapter','odd':'Odd cover chapter'}}:id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
+    loadInfo:id=>id==='numeric'?{id,title:'Fixture numeric chapters',chapters:{'0001':0,'0002':2.5,'90071992547409931':-3}}:id==='primitive'?{id,title:'Fixture mixed primitive chapters',chapters:{'flag-a':'Start','flag-b':false,'flag-c':true,'flag-d':4}}:id==='grouped'?{id,title:'Fixture same ID direct',chapters:{'specific1':'Specific chapter one','specific2':'Specific chapter two'}}:id==='vertical'?{id,title:'Fixture vertical single',chapters:{'vertical-ep':'Vertical chapter'}}:id==='cover'?{id,title:'Fixture cover spreads',chapters:{'even':'Even cover chapter','odd':'Odd cover chapter'}}:id==='empty-images'?{id,title:'Fixture no images',chapters:{'empty-ep':'Empty chapter'}}:id==='long'?{id,title:'Fixture long chapter',chapters:{'long-ep':'Long chapter'}}:id==='preview'?{id,title:'Fixture public preview',thumbnails:${JSON.stringify(previewThumbnails)}}:{id:'direct',title:'Fixture direct comic',chapters:{'direct-ep':'Direct chapter'}},
     // Static preview must never call this dynamic API (fixture server rejects it).
     loadThumbnails:()=>Network.get('${host}/forbidden-preview'),
     loadEp:(id,ep)=>{
+      if(id==='numeric'||id==='primitive'){
+        const ids=id==='numeric'?['0001','0002','90071992547409931']:['flag-a','flag-b','flag-c','flag-d']
+        if(typeof ep!=='string'||!ids.includes(ep))throw Error('Primitive chapter ID modified')
+        return {images:['/__fixture/direct.png?primitive='+encodeURIComponent(ep)]}
+      }
       if(id==='grouped'&&['specific1','specific2'].includes(ep))return {images:[0,1,2,3,4].map(i=>'/__fixture/direct.png?specific='+ep+'-'+i)}
       if(id==='vertical'){
         if(ep!=='vertical-ep')throw Error('Wrong vertical chapter')
@@ -234,6 +240,8 @@ const server=createServer(async(req,res)=>{
     if(u.pathname==='/__fixture/hitokoto')return send(res,{hitokoto:'Local fixture'})
     if(u.pathname==='/__fixture/direct.png'){
       directHits++
+      const primitive=u.searchParams.get('primitive')
+      if(primitive!==null)primitiveHits.push(primitive)
       const cover=u.searchParams.get('cover')
       if(cover!==null)coverHits.set(cover,(coverHits.get(cover)||0)+1)
       const vertical=u.searchParams.get('vertical')
@@ -1087,6 +1095,37 @@ try{
   assert.equal(await js(exists('.c-pages img')),false)
   await backToResults('Fixture no images')
   console.log('PASS no immersive badge for empty chapter or pipeline error')
+  // Actual registered ordinary source with native scalar chapter labels.
+  await click('.browse-bar button','返回首页')
+  await search('primitive-fixture')
+  await detail('Fixture numeric chapters')
+  await click('.c-chapters button','正序')
+  assert.deepEqual(await js('return Array.from(document.querySelectorAll(".c-ep")).map(x=>x.title)'),['0','2.5','-3'])
+  await click('.c-ep','2.5')
+  await decodeImages([[4,2]],'direct')
+  assert.ok(primitiveHits.includes('0002'),'exact original leading-zero ID reached loadEp')
+  await click('.rd-bottom button','下一话')
+  await wait(textIs('.rd-top','-3'),'cross chapter numeric title')
+  await decodeImages([[4,2]],'direct')
+  assert.ok(primitiveHits.includes('90071992547409931'),'long numeric-looking string ID unchanged')
+  await click('.rd-back')
+  await wait(textIs('.c-info h1','Fixture numeric chapters'),'return numeric directory')
+  await click('.c-info button','继续阅读')
+  await wait(textIs('.rd-top','-3'),'resume exact numeric chapter')
+  await decodeImages([[4,2]],'direct')
+  await backToResults('Fixture numeric chapters')
+  await detail('Fixture mixed primitive chapters')
+  assert.deepEqual(await js('return Array.from(document.querySelectorAll(".c-ep")).map(x=>x.title)'),['Start','false','true','4'])
+  await click('.c-ep','false')
+  await decodeImages([[4,2]],'direct')
+  assert.ok(primitiveHits.includes('flag-b'),'false title remains selectable')
+  await click('.rd-bottom button','下一话')
+  await wait(textIs('.rd-top','true'),'true chapter next')
+  await decodeImages([[4,2]],'direct')
+  assert.ok(primitiveHits.includes('flag-c'))
+  await backToResults('Fixture mixed primitive chapters')
+  console.log('PASS actual ordinary Venera scalar chapter labels 0/decimal/negative/false/true, preserved string IDs, click second/cross chapter/resume, decoded images')
+
   // Work-specific settings are opt-in and scoped even when two sources share an ID.
   // Reload sets existing fixture global prefs, not the new independent local patch.
   await sess('/url',{url:root+'/comic/'})
