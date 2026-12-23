@@ -430,7 +430,7 @@ try {
   // Isolated TXT: the actual static asset engine reads production _headers.
   // The ordinary Vue shell has only a link, never a file input or file content.
   const temp=mkdtempSync(join(tmpdir(),'moe-isolated-txt-'))
-  let mf,mainWindow
+  let mf,mainWindow,probeServer
   try{
     const fixtures=join(temp,'files'),assets=join(temp,'assets')
     // Only reviewed static asset and exact repository _headers are copied.
@@ -448,7 +448,12 @@ try {
     // No CSP header when Vite serves the asset directly, so the authentic page fails closed.
     await wd(session+'/url','POST',{url:'http://127.0.0.1:4176/local-txt.html'})
     await wait('return document.getElementById("notice")?.textContent.includes("安全隔离未生效")&&document.getElementById("file")?.disabled','missing HTTP sandbox fails closed')
-    const parentScript=`let probes=0; export default {fetch(request){const p=new URL(request.url).pathname;if(p==="/fixture-probe"){probes++;return new Response("probe")}if(p==="/fixture-count")return new Response(String(probes));if(p==="/fixture-parent")return new Response('<!doctype html><meta charset=utf-8><a id="launch" href="/local-txt" target="_blank" rel="noopener noreferrer">打开隔离TXT</a>',{headers:{"Content-Type":"text/html"}});return new Response("not found",{status:404})}}`
+    writeFileSync(join(assets,'fixture-parent.html'),'<!doctype html><meta charset=utf-8><a id="launch" href="/local-txt" target="_blank" rel="noopener noreferrer">打开隔离TXT</a>')
+    let probeHits=0
+    probeServer=createHttpServer((_req,res)=>{probeHits++;res.writeHead(200,{'Access-Control-Allow-Origin':'*'}).end('fixture probe')})
+    await new Promise(ok=>probeServer.listen(0,'127.0.0.1',ok))
+    const probeOrigin='http://127.0.0.1:'+probeServer.address().port
+    const parentScript='export default {fetch(){return new Response("not found",{status:404})}}'
     mf=new Miniflare({...convertV4MiniflareOptions({modules:true,script:parentScript,compatibilityDate:'2026-12-01',assets:{directory:assets,binding:'ASSETS',assetConfig:{html_handling:'auto-trailing-slash',not_found_handling:'none'},run_worker_first:['/']},outboundService:()=>{throw Error('external network forbidden')}}),telemetry:{enabled:false}})
     const origin=(await mf.ready).origin
     const headers=await fetch(origin+'/local-txt').then(r=>{assert.equal(r.status,200);return r.headers})
@@ -459,7 +464,9 @@ try {
     assert.equal(headers.get('referrer-policy'),'no-referrer')
     assert.equal((await fetch(origin+'/local-txt.html')).headers.get('content-security-policy'),policy)
     assert.equal((await fetch(origin+'/local-txt/')).headers.get('content-security-policy'),policy)
+    assert.equal((await fetch(origin+'/fixture-parent')).status,200,'same-origin actual static parent')
     await wd(session+'/url','POST',{url:origin+'/fixture-parent'})
+    await wait('return !!document.getElementById("launch")','static parent link ready')
     mainWindow=await wd(session+'/window','GET')
     const original=await wd(session+'/window/handles','GET')
     await click('#launch')
@@ -469,7 +476,7 @@ try {
     await wd(session+'/window','POST',{handle:child})
     await wait('return document.getElementById("notice")?.textContent.includes("安全隔离已启用")&&!document.getElementById("file")?.disabled','HTTP sandbox and file picker enabled')
     assert.equal(await js('return self.origin==="null"&&window.opener===null&&window.top===window'),true,'actual opaque top-level no-opener')
-    const denied=await wd(session+'/execute/async','POST',{args:[origin],script:`
+    const denied=await wd(session+'/execute/async','POST',{args:[probeOrigin],script:`
       const url=arguments[0],done=arguments[arguments.length-1];(async()=>{
         let storage=false,session=false,blocked=false;
         try{localStorage.setItem("fixture-only","x")}catch{storage=true}
@@ -480,7 +487,7 @@ try {
       })().catch(e=>done({error:String(e)}))
     `})
     assert.deepEqual(denied,{storage:true,session:true,blocked:true,violation:true})
-    assert.equal(await fetch(origin+'/fixture-count').then(r=>r.text()),'0','CSP blocked before HTTP')
+    assert.equal(probeHits,0,'CSP blocked before HTTP')
     const chooseFile=async path=>{
       const input=await wd(session+'/element','POST',{using:'css selector',value:'#file'})
       await wd(session+'/element/'+input['element-6066-11e4-a52e-4f735466cecf']+'/value','POST',{text:path})
@@ -528,13 +535,13 @@ try {
     await wait('return document.getElementById("title").textContent==="替换原创"','replacement file')
     await click('#open')
     await wait('return document.getElementById("prose").textContent==="唯一替换正文"','replacement no old content')
-    assert.equal(await fetch(origin+'/fixture-count').then(r=>r.text()),'0')
+    assert.equal(probeHits,0)
     await wd(session+'/refresh','POST',{})
     await wait('return !document.getElementById("file").disabled&&document.getElementById("detail").hidden&&document.getElementById("prose").textContent===""','refresh clears file and position')
     await wd(session+'/window','DELETE')
     await wd(session+'/window','POST',{handle:mainWindow})
     console.log('PASS isolated TXT real Workerd HTTP hash CSP, opaque origin/no opener/top-level, missing-header disabled, CSP connection/storage/parent denied, actual chooser/size/extension/literal text/directory/page/scroll/close/replacement/refresh')
-  }finally{await mf?.dispose();rmSync(temp,{recursive:true,force:true})}
+  }finally{await mf?.dispose();if(probeServer)await new Promise(ok=>probeServer.close(ok));rmSync(temp,{recursive:true,force:true})}
   result.value.audioFormats=audioFormatResults
   assert.ok(uiMedia.includes('https://media.example.org/ui.png')&&uiMedia.includes('https://media.example.org/ui.wav'))
   for(const mode of ['text','image','audio'])for(const part of ['search','book','toc','chapter'])assert.ok(uiHits.some(h=>h[0]===mode&&h[1]===part),mode+' '+part)
