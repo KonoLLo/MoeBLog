@@ -1455,7 +1455,7 @@ function normalizeExplore(out) {
 // Keep dictionary inspection on native, captured operations (not source
 // objects' getters/iterators or conversion methods). This is not a separate
 // malicious-script sandbox: JS Proxy traps remain a shared-runtime limitation.
-const chapterKeys = Object.keys, chapterDescriptor = Object.getOwnPropertyDescriptor
+const chapterKeys = Object.keys, chapterNames = Object.getOwnPropertyNames, chapterDescriptor = Object.getOwnPropertyDescriptor
 const chapterProto = Object.getPrototypeOf, chapterOwn = Object.hasOwn
 const chapterMapEntries = Map.prototype.entries, chapterMapNext = Object.getPrototypeOf(new Map().entries()).next
 const chapterApply = Reflect.apply, chapterFinite = Number.isFinite
@@ -1588,6 +1588,83 @@ function staticCategoryPreset(part, cats, item, target, attrs) {
   } catch { return {} }
 }
 
+// A deliberately narrow, static public subset of Venera search.optionList.
+// Both the value and displayed label must identify the same neutral choice.
+// No arbitrary source option labels, numeric IDs, accessors or callbacks.
+const publicSearchLanguage = [
+  ['all','all languages','全部','全部语言','全部語言','不限'],
+  ['en','english','英语','英語','英文'],
+  ['zh','chinese','中文','汉语','漢語'],
+  ['ja','japanese','日语','日語','日文'],
+  ['ko','korean','韩语','韓語','韩文','韓文'],
+  ['fr','french','法语','法語'], ['de','german','德语','德語'],
+  ['es','spanish','西班牙语','西班牙語'], ['pt','portuguese','葡萄牙语','葡萄牙語'],
+]
+const publicSearchOrder = [
+  ['new','newest','latest','最新'], ['old','oldest','最旧','最舊','最早'],
+  ['popular','popularity','人气','人氣','热门','熱門'],
+  ['relevance','相关度','相關度'], ['title','name','名称','名稱','标题','標題'],
+]
+function staticPublicSearchOptions(src) {
+  try {
+    if (!instanceMeta.get(src)?.publicCategoryPresets || storeOf(src).logged) return undefined
+    const own = (o,k) => chapterDescriptor(o,k)?.value
+    const dataArray = (array,max) => {
+      if (!Array.isArray(array)) throw Error('not array')
+      const n=own(array,'length')
+      if (!Number.isSafeInteger(n) || n<0 || n>max) throw Error('length')
+      const values=[]
+      for(let i=0;i<n;i++) {
+        const d=chapterDescriptor(array,i)
+        if(!d || !chapterOwn(d,'value')) throw Error('missing data')
+        values.push(d.value)
+      }
+      return values
+    }
+    const search=own(src,'search')
+    if (!search || typeof search!=='object') return undefined
+    const list=dataArray(own(search,'optionList'),4)
+    if (!list.length) return undefined
+    return list.map(group=>{
+      if(!group || typeof group!=='object' || chapterProto(group)!==Object.prototype ||
+         !chapterNames(group).every(k=>['label','type','options','default'].includes(k)&&chapterOwn(chapterDescriptor(group,k),'value'))) throw Error('group')
+      const label=own(group,'label'), kind=own(group,'type')??'select'
+      if(typeof label!=='string' || label.length>32 || !['select','multi-select','dropdown'].includes(kind)) throw Error('label')
+      const l=label.toLowerCase()
+      const table=['language','lang','语言','語言','语种','語種'].includes(l)?publicSearchLanguage:
+        ['sort','order','排序','顺序','順序','sort by','order by'].includes(l)?publicSearchOrder:null
+      if(!table) throw Error('unknown group')
+      const raw=dataArray(own(group,'options'),16), choices=[], stars=[]
+      if(!raw.length) throw Error('empty group')
+      for(const r of raw) {
+        if(typeof r!=='string'||!r.length||r.length>64) throw Error('choice')
+        const {value,label:text}=parseChoice(r)
+        if(!value||choices.some(c=>c.value===value)||
+          !table.some(aliases=>aliases.includes(value.toLowerCase())&&aliases.includes(text.toLowerCase()))) throw Error('unknown choice')
+        choices.push({value,label:text})
+        if(r.startsWith('*')) stars.push(value)
+      }
+      const declared=v=>typeof v==='string'&&choices.some(c=>c.value===v)
+      const def=own(group,'default')
+      let value
+      if(kind==='multi-select') {
+        let selected=def??stars
+        if(typeof selected==='string') {
+          try{selected=JSON.parse(selected)}catch{selected=[selected]}
+        }
+        selected=dataArray(selected,16)
+        if(!selected.every(declared)||new Set(selected).size!==selected.length) throw Error('default')
+        value=JSON.stringify(selected)
+      } else {
+        if(stars.length>1) throw Error('default')
+        value=def??stars[0]??(kind==='dropdown'?null:choices[0].value)
+        if(!(value===null&&kind==='dropdown')&&!declared(value)) throw Error('default')
+      }
+      return {label,type:kind,choices,value}
+    })
+  } catch { return undefined }
+}
+
 function parseChoice(raw) {
   const text = String(raw).replace(/^\*/, '')
   const i = text.indexOf('-')
@@ -1712,7 +1789,8 @@ async function handleMessage(msg, callSignal) {
             checkGeneration()
             if (inst.key !== key) throw new Error('漫画源初始化时修改了标识')
             validateSourceVersion(inst)
-            const result = { configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings, ...(sourceTagSuggestions(inst) ? { tagSuggestions: true } : {}) }
+            const publicSearchOptions = staticPublicSearchOptions(inst)
+            const result = { ...(publicSearchOptions ? {publicSearchOptions} : {}), configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings, ...(sourceTagSuggestions(inst) ? { tagSuggestions: true } : {}) }
             sources.set(key, inst)
             loaded.push(result)
             // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。

@@ -114,3 +114,9 @@
 
 ## 静态分类跳转的预置筛选
 原版 Venera v1.6.3 的 [PageJumpTarget.jump](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/models.dart#L536-L556) 将现代 category target 的 attributes.options 传入 [CategoryComicsPage](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/pages/category_comics_page.dart#L68-L105)，缺项使用分类声明默认值。原 Web 丢弃该字段。仅已知普通且明确无已配置凭据的源，保留自有静态 fixed/random 同源现代分类目标的有限字符串预设（不调用普通 getter 或源回调；共享运行时仍非恶意 Proxy 的独立隔离）。只在明确点击该分类且仍具相同资格时，用已有 compact 分类筛选 choices 逐索引精确校验，缺项沿用默认；任意无效项整组回到默认并提示，不把未知值传给源。保留已选筛选翻页/手动修改、源切换与取消；自动首页、自动首分类、聚合、特殊/凭据源、动态分类、原 tag 跳转及 #24 viewMore 非空 options 禁用全部不变。不新增源回调、调用次数、网络代理、权限、资源、依赖或持久数据。合成真实 Chrome 对照有无预设的首页请求数、点击/compact选择/缺项、第二页、手调、无效提示及取消边界。
+
+### 静态中性单源搜索选项（有限兼容）
+
+原版 v1.6.3 的 search.optionList 支持 select、multi-select（JSON 字符串数组）、dropdown（未选为 null）。此补充仅在当前明确开启的普通无 Token/Cookie 源、静态自有 optionList 且所有选项组和显示名/值均能对应有限中性语言、排序白名单时允许前台临时选择。未知组、数值/不透明值、取值器、动态字段、不一致的标签/值、未声明默认值或后台默认向量不合格时整源不发布该选项面板，不改变已有搜索。标签不能证明未知脚本的行为，本功能不是额外的恶意脚本隔离或授权；不开放隐含访问、付费、成人等选项，不增加代理或源站请求权限。
+
+搜索结果页打开、修改、取消均无源回调或额外请求，仅显式「应用并搜索」重新执行已有搜索，后续页码/游标使用同一向量；返回首页/换源/新查询复位，不写本地存储、数据库或配置。后台默认和聚合原样。不承诺全量 Venera 搜索选项兼容。
