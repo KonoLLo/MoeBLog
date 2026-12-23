@@ -69,10 +69,10 @@ const newer=(await readFile('migrations/0016_private_book_session.sql','utf8')).
 const trigger=newer.indexOf('CREATE TRIGGER')
 const statements=["CREATE TABLE site_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)","CREATE TABLE book_sources(id INTEGER PRIMARY KEY,name TEXT NOT NULL,source_url TEXT NOT NULL,rule_json TEXT NOT NULL,enabled INTEGER NOT NULL,is_special INTEGER NOT NULL,headers TEXT,cookie TEXT,token TEXT,account TEXT,password TEXT,refresh_token TEXT)",...prior.split(';').filter(x=>x.trim()),...newer.slice(0,trigger).split(';').filter(x=>x.trim()),newer.slice(trigger)]
 function headersCookie(r){return r.headers.get('set-cookie')?.split(';')[0]}
-async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,shared=false,structured=false,badReference=false,paged=false,badPage=false,projected=false,badProjection=false,transported=false,blockedDetail=false,numeric=false,siblings=false,scopeMatch=false,mismatched=false,schemaError=false,emptySiblings=false,diagnosticMode=''}={}){
+async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,shared=false,structured=false,badReference=false,paged=false,badPage=false,projected=false,badProjection=false,transported=false,blockedDetail=false,numeric=false,siblings=false,scopeMatch=false,mismatched=false,schemaError=false,emptySiblings=false,largeLists=false,largeDetail=false,largeChapter=false,selectorBudget=false,diagnosticMode=''}={}){
  let calls=[],failChapter=false,redirectChapter=false,limitChapter=false,hold=null,release=null,diagnostic=diagnosticMode
  const mf=new Miniflare({...convertV4MiniflareOptions({host:'127.0.0.1',port:0,https:true,modules:true,script:(shared?sharedBundle:realEntry?production:bundle).outputFiles[0].text,compatibilityDate:'2026-12-01',d1Databases:{DB:'disposable-private-reader'},...(shared?{kvNamespaces:{CACHE:'shared-reader-fixture-kv'},serviceBindings:{ASSETS:async()=>new Response('fixture only')}}:{}),
- bindings:{ADMIN_PASSWORD:adminPassword,SESSION_SECRET:publicAdminSecret,BOOK_PRIVATE_SESSION_KEY:Buffer.alloc(32,81).toString('base64url'),BOOK_PRIVATE_ENABLED:'yes',BOOK_PRIVATE_READER_ENABLED:enabled?'yes':'no',BOOK_PRIVATE_PUBLIC_ORIGIN:publicOrigin,BOOK_PRIVATE_READER_ORIGIN:privateOrigin,BOOK_PRIVATE_READER_ADMIN_SESSION_KEY:privateAdminSecret,BOOK_PRIVATE_PROVIDERS:JSON.stringify(providers),BOOK_PRIVATE_CONTENT_PROVIDERS:JSON.stringify(siblings?siblingRegistry(scopeMatch):numeric?numericSpecs:transported?transportSpecs:projected?projectedSpecs:paged?pagedSpecs:structured?structuredSpecs:specs)},
+ bindings:{ADMIN_PASSWORD:adminPassword,SESSION_SECRET:publicAdminSecret,BOOK_PRIVATE_SESSION_KEY:Buffer.alloc(32,81).toString('base64url'),BOOK_PRIVATE_ENABLED:'yes',BOOK_PRIVATE_READER_ENABLED:enabled?'yes':'no',BOOK_PRIVATE_PUBLIC_ORIGIN:publicOrigin,BOOK_PRIVATE_READER_ORIGIN:privateOrigin,BOOK_PRIVATE_READER_ADMIN_SESSION_KEY:privateAdminSecret,BOOK_PRIVATE_PROVIDERS:JSON.stringify(providers),BOOK_PRIVATE_CONTENT_PROVIDERS:JSON.stringify(selectorBudget?siblingRegistry(scopeMatch).map(spec=>({...spec,search:{...spec.search,listSelector:'$.data[*].rows[*].rows[*]'}})):siblings?siblingRegistry(scopeMatch):numeric?numericSpecs:transported?transportSpecs:projected?projectedSpecs:paged?pagedSpecs:structured?structuredSpecs:specs)},
  outboundService:async req=>{
   const url=new URL(req.url);assert.equal(url.origin,upstream)
   if(shared&&url.pathname==='/probe'){assert.equal(req.method,'GET');assert.equal(req.headers.get('Cookie'),null);assert.equal(req.headers.get('Authorization'),null);return Response.json({content:'普通公开合成正文'})}
@@ -92,8 +92,13 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,s
    if(diagnostic==='forbidden'||diagnostic==='rate-limit'||diagnostic==='upstream-status')return new Response(decoy,{status:diagnostic==='forbidden'?403:diagnostic==='rate-limit'?429:500})
    if(diagnostic==='response-mime')return new Response(decoy,{headers:{'Content-Type':'text/html'}})
    if(diagnostic==='response-json')return new Response(decoy,{headers:{'Content-Type':'application/json'}})
-   if(diagnostic==='response-limit')return new Response(JSON.stringify({data:[],other:'x'.repeat(65536)}),{headers:{'Content-Type':'application/json'}})
-   if(diagnostic==='declared-limit')return new Response('{}',{headers:{'Content-Type':'application/json','Content-Length':'65537'}})
+   if(diagnostic==='byte-limit')return new Response(JSON.stringify({data:[],other:'x'.repeat(262144)}),{headers:{'Content-Type':'application/json'}})
+   if(diagnostic==='declared-limit')return new Response('{}',{headers:{'Content-Type':'application/json','Content-Length':'262145'}})
+   if(diagnostic==='structure-limit')return Response.json({data:[row],extra:Array.from({length:130},()=>Object.fromEntries(Array.from({length:64},(_,i)=>['k'+i,0])))})
+   if(diagnostic==='array-limit')return Response.json({data:Array.from({length:257},()=>row)})
+   if(diagnostic==='result-limit')return Response.json({data:Array.from({length:31},(_,i)=>({...row,bookId:i+1}))})
+   if(diagnostic==='selector-limit')return Response.json({data:Array.from({length:8},()=>({rows:Array.from({length:16},()=>({rows:Array.from({length:16},()=>row.bookId)}))}))})
+   if(diagnostic==='unsafe-key')return new Response('{"data":[],"spare":{"__proto__":{}}}',{headers:{'Content-Type':'application/json'}})
    if(diagnostic==='network')throw Error(decoy)
    if(diagnostic==='timeout'){await pause(11000);return Response.json({data:[row]})}
    if(diagnostic==='success-marker')return Response.json({code:1,items:[],other:decoy})
@@ -110,15 +115,16 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,s
    const source='样本',category=scopeMatch?'text':'小说'
    if(url.pathname==='/search'){
     assert.deepEqual(query,{key:'合成书',source:scopeMatch?'全部':source,category,page:'1'})
+    if(largeLists)return Response.json({data:[...Array.from({length:96},(_,i)=>({bookId:i+1,name:'不允许的来源',source,category,kind:'html',externalUrl:'https://forbidden.example.com/path',ignoredSummary:'S'.repeat(850),tags:Array.from({length:12},()=>({label:'never-include',count:1}))})),{bookId:123456789,name:'真实形状合成书',source,category,kind:'text',ignoredSummary:'never-include'+ 'X'.repeat(40000)}]})
     return Response.json({data:emptySiblings?[]:[{bookId:123456789,name:'真实形状合成书',source,...(scopeMatch?{category}:{}),kind:'text',unrelated:'never-include'},...(!scopeMatch?[{bookId:314159,name:'不允许的来源',source:'错误',category,kind:'text'},{bookId:271828,name:'不允许的类别',source,category:'错误',kind:'text'}]:[])]})
    }
-   if(url.pathname==='/detail'){assert.deepEqual(query,{settings:'{}'});assert.deepEqual(body,{book_id:123456789,source,category});return Response.json({title:'真实形状合成书',summary:'合成简介'})}
+   if(url.pathname==='/detail'){assert.deepEqual(query,{settings:'{}'});assert.deepEqual(body,{book_id:123456789,source,category});return Response.json({title:'真实形状合成书',summary:'合成简介',...(largeDetail?{unused:'x'.repeat(65536)}:{})})}
    if(url.pathname==='/toc'){
     assert.deepEqual(query,{settings:'{"detail":""}'});assert.deepEqual(body,{book_id:123456789,source,category})
-    return Response.json({data:[{chapterId:987654321,name:'目录中的真实标题',source:mismatched==='source'?'other':source,...(scopeMatch?{category:mismatched==='category'?'other':category}:{}),kind:'text',externalUrl:null}]})
+    return Response.json({data:[...(largeLists?Array.from({length:120},(_,i)=>({chapterId:i+1,name:'不允许的媒体条目',source,category,kind:'audio',ignoredSummary:'Y'.repeat(550),tags:Array.from({length:8},()=>({label:'never-include'}))})):[]),{chapterId:987654321,name:'目录中的真实标题',source:mismatched==='source'?'other':source,...(scopeMatch?{category:mismatched==='category'?'other':category}:{}),kind:'text',externalUrl:null}]})
    }
    assert.equal(url.pathname,'/chapter');assert.deepEqual(query,{});assert.deepEqual(body,{chapter_id:987654321,source,category,note:''});assert.equal(Object.hasOwn(body,'book_id'),false)
-   return Response.json(schemaError?{error:'normal synthetic error',content:'不可显示的内容'}:{content:'真实形状合成正文。<script>字面</script>'})
+   return Response.json(schemaError?{error:'normal synthetic error',content:'不可显示的内容'}:{content:'真实形状合成正文。<script>字面</script>',...(largeChapter?{unused:'x'.repeat(65536)}:{})})
   }
   if(numeric){
    if(url.pathname==='/search'){assert.deepEqual(query,{key:'合成书',page:'1',criteria:'[]'});return Response.json({code:0,items:[{id:123456789,title:'数字书号'}]})}
@@ -354,11 +360,12 @@ test('schema-only content response with empty expected list fails closed and nev
 const diagnosticRedactions=/fixture-diagnostic-do-not-render|forbidden\.example\.com|fixture-only-cookie-token|fixture-member-password|合成书/
 for(const [mode,expected] of [
  ['forbidden','forbidden'],['rate-limit','rate-limit'],['upstream-status','upstream-status'],
- ['response-mime','response-mime'],['response-json','response-json'],['response-limit','response-limit'],['declared-limit','response-limit'],
+ ['response-mime','response-mime'],['response-json','response-json'],['byte-limit','response-byte-limit'],['declared-limit','response-byte-limit'],
+ ['structure-limit','response-structure-limit'],['array-limit','response-structure-limit'],['result-limit','response-result-limit'],['selector-limit','response-selector-limit'],['unsafe-key','response-shape'],
  ['response-shape','response-shape'],['error-marker','error-marker'],['ordinary-marker','ordinary-marker'],
  ['empty-list','empty-list'],['filtered-list','filtered-list'],['response-reference','response-reference'],['response-fields','response-fields']
 ])test('private diagnostic fixed '+expected+' for isolated '+mode+', no response echo, one call and revoked grant',async t=>{
- const f=await makeFixture(t,{siblings:true,scopeMatch:true,diagnosticMode:mode}),admin=await f.adminLogin()
+ const f=await makeFixture(t,{siblings:true,scopeMatch:true,diagnosticMode:mode,selectorBudget:mode==='selector-limit'}),admin=await f.adminLogin()
  await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)
  const denied=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(denied.status,403)
  assert.match(denied.headers.get('Cache-Control'),/no-store/)
@@ -367,6 +374,30 @@ for(const [mode,expected] of [
  assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
  const second=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(second.status,403);assert.doesNotMatch(await second.text(),/data-private-diagnostic/)
  assert.deepEqual(f.calls,['/login','/account','/search'])
+})
+test('large bounded search and TOC project only ordinary results without extra calls',async t=>{
+ const f=await makeFixture(t,{siblings:true,scopeMatch:true,largeLists:true}),admin=await f.adminLogin()
+ await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)
+ const start=process.cpuUsage(),memory=process.memoryUsage(),wall=performance.now()
+ const search=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(search.status,200)
+ const found=await search.text();assert.match(found,/真实形状合成书/);assert.match(found,/96 条不符合已审核普通文字条件/);assert.doesNotMatch(found,/never-include|不允许的来源|forbidden.example.com/)
+ const detail=await f.request(path(1,'detail'),{handle:actionHandle(found,'detail')},a);assert.equal(detail.status,200)
+ const toc=await f.request(path(1,'toc'),{handle:actionHandle(await detail.text(),'toc')},a);assert.equal(toc.status,200)
+ const directory=await toc.text();assert.match(directory,/目录中的真实标题/);assert.match(directory,/120 条不符合已审核普通文字条件/);assert.doesNotMatch(directory,/never-include|不允许的媒体条目/)
+ const chapter=await f.request(path(1,'chapter'),{handle:actionHandle(directory,'chapter')},a);assert.equal(chapter.status,200);assert.match(await chapter.text(),/真实形状合成正文/)
+ assert.deepEqual(f.calls,['/login','/account','/search','/detail','/toc','/chapter'])
+ const cpu=process.cpuUsage(start);console.log('Local synthetic test harness aggregate, NOT Worker CPU: elapsed ms',Math.round(performance.now()-wall),'Node user+sys ms',Math.round((cpu.user+cpu.system)/1000),'Node heap delta KiB',Math.round((process.memoryUsage().heapUsed-memory.heapUsed)/1024))
+})
+for(const largeDetail of [true,false])test('detail/chapter byte budget stays 64 KiB: '+(largeDetail?'detail':'chapter'),async t=>{
+ const f=await makeFixture(t,{siblings:true,scopeMatch:true,largeDetail,largeChapter:!largeDetail}),admin=await f.adminLogin()
+ await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)
+ const search=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(search.status,200)
+ const detail=await f.request(path(1,'detail'),{handle:actionHandle(await search.text(),'detail')},a)
+ let failure=detail
+ if(!largeDetail){assert.equal(detail.status,200);const toc=await f.request(path(1,'toc'),{handle:actionHandle(await detail.text(),'toc')},a);assert.equal(toc.status,200);failure=await f.request(path(1,'chapter'),{handle:actionHandle(await toc.text(),'chapter')},a)}
+ assert.equal(failure.status,403);assert.match(await failure.text(),/data-private-diagnostic="response-byte-limit"/)
+ assert.deepEqual(f.calls,largeDetail?['/login','/account','/search','/detail']:['/login','/account','/search','/detail','/toc','/chapter'])
+ assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
 })
 test('private diagnostic actual fixed request timeout does not render delayed response or retry',{timeout:20000},async t=>{
  const f=await makeFixture(t,{siblings:true,scopeMatch:true,diagnosticMode:'timeout'}),admin=await f.adminLogin()
@@ -448,7 +479,7 @@ for(const mode of ['denial','redirect','rate-limit'])test('remote '+mode+' inval
  const count=f.calls.length;assert.equal((await f.request(path(1,'chapter'),{handle:chapter},a)).status,403);assert.equal(f.calls.length,count)
 })
 test('real Chrome private reader clean host-only UI: actual login and search/detail/toc/chapter, independent browser isolation',{timeout:120000,skip:process.env.GITHUB_ACTIONS!=='true'&&process.env.MOE_ACCOUNT_CHROME!=='1'},async t=>{
- const f=await makeFixture(t,{manualCleanup:true,siblings:true,scopeMatch:true}),port=9528,driver=spawn('chromedriver',['--port='+port,'--allowed-ips=127.0.0.1'],{stdio:'ignore'}),endpoint='http://127.0.0.1:'+port,ids=[]
+ const f=await makeFixture(t,{manualCleanup:true,siblings:true,scopeMatch:true,largeLists:true}),port=9528,driver=spawn('chromedriver',['--port='+port,'--allowed-ips=127.0.0.1'],{stdio:'ignore'}),endpoint='http://127.0.0.1:'+port,ids=[]
  let publicServer
  async function wd(p,body,method=body===undefined?'GET':'POST',timeout=30000){const r=await fetch(endpoint+p,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});const {value}=await r.json();if(!r.ok||value?.error)throw Error('WebDriver failure '+(value?.error||r.status));return value}
  t.after(async()=>{try{await Promise.all(ids.map(id=>wd('/session/'+id,undefined,'DELETE',3000).catch(()=>{})))}finally{driver.kill();if(publicServer){publicServer.closeAllConnections();await new Promise(resolve=>publicServer.close(resolve))}await f.mf.dispose()}})
@@ -475,8 +506,8 @@ test('real Chrome private reader clean host-only UI: actual login and search/det
  await a.wait('本人书源登录');assert.equal(await a.js('return window.opener===null&&!document.querySelector("script")'),true)
  await a.fill('input[name=username]',username);await a.fill('input[name=password]',password);await a.click('input[name=consent]');await a.click('form button');await a.wait('账号状态已验证');console.log('private reader Chrome: normal synthetic account state verified')
  await a.call('/window',{handle:old});await a.call('/url',{url:f.root+portal});await a.wait('搜索');await a.fill('form[action$="/1/search"] input[name=query]','合成书');await a.click('form[action$="/1/search"] button');await a.wait('真实形状合成书')
- assert.equal(await a.js('return !document.body.textContent.includes("不允许的来源")&&!document.body.textContent.includes("不允许的类别")&&!document.body.textContent.includes("123456789")'),true)
- await a.click('form[action$="/1/detail"] button');await a.wait('合成简介');await a.click('form[action$="/1/toc"] button');await a.wait('目录中的真实标题');await a.click('form[action$="/1/chapter"] button');await a.wait('真实形状合成正文')
+ assert.equal(await a.js('return !document.body.textContent.includes("不允许的来源")&&!document.body.textContent.includes("不允许的类别")&&!document.body.textContent.includes("123456789")&&document.body.textContent.includes("96 条不符合已审核普通文字条件")&&!document.body.textContent.includes("never-include")'),true)
+ await a.click('form[action$="/1/detail"] button');await a.wait('合成简介');await a.click('form[action$="/1/toc"] button');await a.wait('目录中的真实标题');assert.equal(await a.js('return document.body.textContent.includes("120 条不符合已审核普通文字条件")&&!document.body.textContent.includes("never-include")'),true);await a.click('form[action$="/1/chapter"] button');await a.wait('真实形状合成正文')
  assert.equal(await a.js('return !document.querySelector("script")&&document.querySelector("article").textContent.includes("<script>字面</script>")&&document.querySelector("h1").textContent==="目录中的真实标题"'),true)
  assert.equal(await b.js('return !document.querySelector("article")&&!document.querySelector("input[name=query]")'),true)
  assert.deepEqual(f.calls,['/login','/account','/search','/detail','/toc','/chapter'])
@@ -497,5 +528,5 @@ test('real Chrome private reader clean host-only UI: actual login and search/det
  assert.deepEqual(f.calls,['/login','/account','/search','/detail','/toc','/chapter','/search'])
  await a.call('/url',{url:f.root+portal});await a.wait('invalid')
  assert.equal(await b.js('return !document.querySelector("[data-private-diagnostic]")&&!document.querySelector("input[name=query]")'),true)
- console.log('PASS actual private reader clean entry, sibling/titleless text and fixed filtered-list diagnostic without raw response; independent Chrome browser; Chrome',a.version)
+ console.log('PASS actual private reader clean entry, bounded large sibling/titleless text and fixed filtered-list diagnostic without raw response; independent Chrome browser; Chrome',a.version)
 })

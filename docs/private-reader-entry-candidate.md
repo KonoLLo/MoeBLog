@@ -110,10 +110,10 @@ outside application storage guarantees.
   immediately and invalidate that grant; no retries, no device or token
   fallback. Logout or source change during a request prevents rendering
   late content even if upstream returned it.
-- Bound response 64 KiB, finite JSON tree, maximum 30 search results or 100
+- Bound list response 256 KiB (search/TOC only), detail/chapter 64 KiB, finite JSON tree, maximum 30 search results or 100
   chapters, title 256 characters, summary 4096, chapter text 32768
   characters. Oversized/malformed results fail closed, no silent partial
-  chapter. Longer works/media need separate approved adapter semantics. Each TOC page remains limited to 100 chapters and 64 KiB. Long novels require an authorized explicit pagination contract as outlined below, not silent truncation or guessed URLs. Content in response is never executed or persisted.
+  chapter. Longer works/media need separate approved adapter semantics. Each TOC page remains limited to 100 accepted chapters, 256 candidate rows and 256 KiB. Long novels require an authorized explicit pagination contract as outlined below, not silent truncation or guessed URLs. Content in response is never executed or persisted.
 
 ## Quota and rollback
 
@@ -214,7 +214,7 @@ Compatibility matrix:
 - Dynamic original JS, source/book/chapter arbitrary state, arbitrary rule
   network callbacks, arbitrary/mutated endpoints, cookies/header/login state
   exposure, protected media or device identities: not supported.
-- Continuous dynamic/automatic pagination: not supported; the limited explicit page-number contract below is opt-in. Existing per-page search <=30, TOC <=100, response <=64 KiB, text <=32768 chars. A numeric reference is only a declared identifier; it does not authorize page scanning or implicit continuation.
+- Continuous dynamic/automatic pagination: not supported; the limited explicit page-number contract below is opt-in. Existing per-page search <=30, TOC <=100, search/TOC response <=256 KiB, detail/chapter <=64 KiB, text <=32768 chars. A numeric reference is only a declared identifier; it does not authorize page scanning or implicit continuation.
 - Actual supplier support requires permission and reviewed normal protocol and
   field mapping; this candidate alone proves no particular provider works.
 
@@ -267,8 +267,7 @@ client, no arbitrary navigation. Scoped chapter handles preserve the actual
 TOC page for an explicit return action. A user may deliberately revisit a
 valid page within the same current grant; no hidden requests.
 
-Existing limits apply per page (search 30 results, TOC 100 chapters, 64 KiB
-response, 32768-character chapter). No automatic full-TOC scan or arbitrary
+Per-page bounds remain 30 accepted search results and 100 accepted TOC entries, with at most 256 candidate list rows and 256 KiB response for each (64 KiB detail/chapter response and 32768-character chapter). No automatic full-TOC scan or arbitrary
 cursor-based pagination; a separately authorized protocol needs separately
 reviewed semantics if it differs. This enables only supported page-number
 contracts; still not a promise of reading arbitrary long novels or true
@@ -537,3 +536,50 @@ opens the actual fixed failure page after a successful synthetic read,
 observes the approved fixed class on the formerly authorized operation and invalid account status, with an
 independent browser denied access. No actual source was contacted by this
 diagnostic development.
+
+## Bounded private search/TOC response compatibility
+
+A separate authorized isolated diagnostic run confirmed normal account
+verification, then one ordinary text search failed with the earlier combined
+size/parse-budget diagnosis. No details, TOC, chapter, content, raw response or
+identity were retained, and no retry was attempted. The precise limit hit is
+unknown: the previous class included bytes, tree depth/nodes, string/array/key
+bounds, list counts and selector traversal. This candidate is not proof that
+the actual response fits the new bounds.
+
+Only reviewed private search and TOC responses now have a 256 KiB UTF-8 byte
+cap (both declared and actual stream bytes). They are parsed once; the
+complete tree is checked with at most 8192 nodes, depth 8, arrays <=256, at most
+64 keys per object and 64 characters per key. Dangerous prototype keys and
+invalid types are rejected even in unused fields. Aggregate byte bounds
+replace the per-string limit in these two list operations, rather than
+allowing unrelated synopsis/cover/tag strings to fail projection by themselves.
+Only the previously reviewed predicates, ordinary reference projection, and
+short text title are used; title/reference/field/scope/selector constraints
+are unchanged. No unused field is evaluated, copied to displays or handles,
+logged or persisted.
+
+The list projection still accepts at most 256 candidate rows. Apply the
+reviewed ordinary branch filter before the final 30/100 accepted-row cap,
+preserving upstream order and exact filtered count; excess accepted results
+are rejected, not silently truncated. Explicit success empty results and
+schema-only empty/filtered error semantics remain unchanged; no guessed
+pagination or automatic follow-up requests. The 4096 selector traversal
+budget is unchanged. Detail/chapter response byte, node and string limits,
+login/status, account verification, all existing authorization and invalidation
+rules, and ordinary public sources remain unchanged. Four fixed owner+reader
+gated diagnostic captions distinguish byte, structure, candidate/accepted
+result-count and selector limits. No raw source data, indices, values or
+response detail is displayed; no new network, cache, resource or schema.
+
+Synthetic Workerd test sends 97 search rows (96 filtered) and 121 TOC rows
+(120 filtered), with sizeable nested unused text/metadata; one approved result
+and chapter proceed through the genuine private portal with exactly one call
+per operation. Explicit byte, node/array, accepted-count, selector-budget,
+dangerous-key, old detail/chapter-byte-bound and unauthorized cases reject
+without retry. The actual isolated Chrome fixture uses the same large
+responses. Node harness aggregate wall time/CPU and heap delta are measured
+for local regression context only: this includes HTTPS client, fixture
+upstream, D1 and subprocess orchestration, not the Cloudflare Worker isolate.
+No claim of fitting the production 10 ms Free CPU limit; real isolate CPU and
+memory remain unmeasured.

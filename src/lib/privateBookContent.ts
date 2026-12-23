@@ -94,7 +94,7 @@ function get(value:unknown,keys:string[]):unknown{
  * returned or persisted. Failure and invalidation semantics stay unchanged. */
 export type PrivateReadFailure=
  |'request'|'authorization'|'forbidden'|'rate-limit'|'upstream-status'|'network'|'timeout'
- |'response-mime'|'response-json'|'response-limit'|'response-shape'|'success-marker'|'error-marker'|'ordinary-marker'
+ |'response-mime'|'response-json'|'response-byte-limit'|'response-structure-limit'|'response-result-limit'|'response-selector-limit'|'response-shape'|'success-marker'|'error-marker'|'ordinary-marker'
  |'empty-list'|'filtered-list'|'response-fields'|'request-reference'|'response-reference'|'reference-scope'|'pagination'
 type Failure={ok:false;reason:PrivateReadFailure}
 type Success<T>={ok:true;value:T}
@@ -102,38 +102,41 @@ type Outcome<T>=Success<T>|Failure
 const failed=(reason:PrivateReadFailure):Failure=>({ok:false,reason})
 const passed=<T>(value:T):Success<T>=>({ok:true,value})
 
-function boundedFailure(v:unknown,depth=0,budget={nodes:0}):'response-limit'|'response-shape'|null{
- if(++budget.nodes>1024||depth>8)return 'response-limit'
+// List responses frequently carry large unused descriptions, covers and tags.
+// The byte cap bounds aggregate text; only approved fields are projected.
+const LIST_RESPONSE_BYTES=256*1024,LIST_MAX_NODES=8192,LIST_MAX_ROWS=256
+function boundedFailure(v:unknown,listResponse:boolean,depth=0,budget={nodes:0}):'response-structure-limit'|'response-shape'|null{
+ if(++budget.nodes>(listResponse?LIST_MAX_NODES:1024)||depth>8)return 'response-structure-limit'
  if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return null
- if(typeof v==='string')return v.length<=32768?null:'response-limit'
+ if(typeof v==='string')return (listResponse||v.length<=32768)?null:'response-structure-limit'
  if(Array.isArray(v)){
-  if(v.length>100)return 'response-limit'
-  for(const x of v){const failure=boundedFailure(x,depth+1,budget);if(failure)return failure}
+  if(v.length>(listResponse?LIST_MAX_ROWS:100))return 'response-structure-limit'
+  for(const x of v){const failure=boundedFailure(x,listResponse,depth+1,budget);if(failure)return failure}
   return null
  }
  if(!plain(v))return 'response-shape'
  const keys=Object.keys(v)
- if(keys.length>64)return 'response-limit'
+ if(keys.length>64)return 'response-structure-limit'
  for(const k of keys){
-  if(k.length>64)return 'response-limit'
+  if(k.length>64)return 'response-structure-limit'
   if(['__proto__','constructor','prototype'].includes(k))return 'response-shape'
-  const failure=boundedFailure(v[k],depth+1,budget);if(failure)return failure
+  const failure=boundedFailure(v[k],listResponse,depth+1,budget);if(failure)return failure
  }
  return null
 }
-async function readResponse(response:Response):Promise<Outcome<Record<string,unknown>>>{
- const LIMIT=65536
+async function readResponse(response:Response,listResponse:boolean):Promise<Outcome<Record<string,unknown>>>{
+ const LIMIT=listResponse?LIST_RESPONSE_BYTES:65536
  const reason=response.status!==200
   ?response.status===403?'forbidden':response.status===429?'rate-limit':'upstream-status'
   :!/^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type')||'')?'response-mime'
-  :Number(response.headers.get('Content-Length')||0)>LIMIT?'response-limit':null
+  :Number(response.headers.get('Content-Length')||0)>LIMIT?'response-byte-limit':null
  if(reason){try{await response.body?.cancel()}catch{/* No response detail or retry. */}return failed(reason)}
  const reader=response.body?.getReader();if(!reader)return failed('response-json')
  let size=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:false})
  try{
   while(true){
    const r=await reader.read();if(r.done)break
-   size+=r.value.byteLength;if(size>LIMIT){try{await reader.cancel()}catch{/* Already rejected. */}return failed('response-limit')}
+   size+=r.value.byteLength;if(size>LIMIT){try{await reader.cancel()}catch{/* Already rejected. */}return failed('response-byte-limit')}
    try{text+=decoder.decode(r.value,{stream:true})}catch{return failed('response-json')}
   }
   try{text+=decoder.decode()}catch{return failed('response-json')}
@@ -141,20 +144,21 @@ async function readResponse(response:Response):Promise<Outcome<Record<string,unk
  let result:unknown
  try{result=JSON.parse(text)}catch{return failed('response-json')}
  if(!plain(result))return failed('response-shape')
- const invalid=boundedFailure(result)
+ const invalid=boundedFailure(result,listResponse)
  return invalid?failed(invalid):passed(result)
 }
 type PrivateList={items:{id:PrivateReference;title:string}[];total:number;unavailable:number}
 function list(value:unknown,spec:Search|Toc,max:number,budget:{remaining:number}):Outcome<PrivateList>{
  const values=spec.listSelector===undefined?get(value,spec.listPath):privateJsonPath(value,spec.listSelector,budget)
  if(!Array.isArray(values))return failed('response-shape')
- if(values.length>max)return failed('response-limit')
+ if(values.length>LIST_MAX_ROWS)return failed('response-result-limit')
  const items:{id:PrivateReference;title:string}[]=[],seen=new Set<string>();let unavailable=0
  for(const v of values){
   if(!ordinaryBranch(v,spec.rowRequirements)){unavailable++;continue}
   const id=spec.referenceProjection&&spec.reference?projectRowReference(v,spec.reference,spec.referenceProjection):projectReference(get(v,spec.idPath!),spec.reference,spec.idKind),title=get(v,spec.titlePath)
   if(id===null||seen.has(JSON.stringify(id)))return failed('response-reference')
   if(!responseText(title,256))return failed('response-fields')
+  if(items.length>=max)return failed('response-result-limit')
   seen.add(JSON.stringify(id));items.push({id,title})
  }
  return passed({items,total:values.length,unavailable})
@@ -196,7 +200,7 @@ export async function readPrivateBookOperation(profile:ReviewedPrivateBookProvid
   if(endpoint.origin!==p.origin||endpoint.pathname!==op.path)return failed('request')
   stage='network'
   const response=await fetch(endpoint.href,{method:transport.method,headers:{...(transport.json!==undefined?{'Content-Type':'application/json'}:{}),Accept:'application/json',Cookie:cookie,'Cache-Control':'no-store, no-cache'},...(transport.json!==undefined?{body:transport.json}:{}),redirect:'manual',signal:controller.signal,cf:{cacheTtl:0}})
-  const checked=await readResponse(response);if(!checked.ok)return checked
+  const checked=await readResponse(response,input.operation==='search'||input.operation==='toc');if(!checked.ok)return checked
   const value=checked.value
   if(!('kind' in op.success)&&get(value,op.success.path)!==op.success.equals)return failed('success-marker')
   const branch=ordinaryBranchFailure(value,op.requirements);if(branch)return failed(branch)
@@ -220,15 +224,15 @@ export async function readPrivateBookOperation(profile:ReviewedPrivateBookProvid
   const selected=spec.chapter.textSelector===undefined?get(value,spec.chapter.textPath):privateJsonPath(value,spec.chapter.textSelector,projectionBudget)
   let text:unknown=selected
   if(spec.chapter.textSelector!==undefined&&Array.isArray(selected)){
-   if(selected.length>100)return failed('response-limit')
+   if(selected.length>100)return failed('response-result-limit')
    if(!selected.length||selected.some(v=>typeof v!=='string'||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)))return failed('response-fields')
    const count=selected.reduce((n,v)=>n+v.length,selected.length-1)
-   if(count>32768)return failed('response-limit')
+   if(count>32768)return failed('response-structure-limit')
    text=selected.join('\n')
   }
   return responseText(title,256)&&responseText(text,32768)?passed({operation:'chapter',title,text}):failed('response-fields')
  }catch{
   if(controller.signal.aborted)return failed('timeout')
-  return failed(stage==='projection'?(projectionBudget.remaining<0?'response-limit':'response-shape'):stage)
+  return failed(stage==='projection'?(projectionBudget.remaining<0?'response-selector-limit':'response-shape'):stage)
  }finally{clearTimeout(timer)}
 }
