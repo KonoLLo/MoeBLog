@@ -50,7 +50,7 @@ export interface Comic {
   thumbnails?: unknown
   subTitle?: string
   cover?: string
-  tags?: string[] | Record<string, string[]>
+  tags?: string[] | Record<string, string[]> | Map<string,string[]>
   recommend?: Comic[]
   description?: string
 }
@@ -62,6 +62,11 @@ export interface Chapter {
   group?: string
   single?: boolean
 }
+
+class VeneraImageConfigFailure extends Error {
+  constructor(){super('图片加载配置失败，请点击重试。')}
+}
+export const isVeneraImageConfigFailure=(error:unknown)=>error instanceof VeneraImageConfigFailure
 
 let worker: Worker | null = null
 let seq = 0
@@ -125,7 +130,7 @@ function ensureWorker(): Worker {
     window.clearTimeout(p.timer)
     p.cleanup()
     if (e.data.ok) p.resolve(e.data)
-    else p.reject(new Error(e.data.error || '书源执行失败'))
+    else p.reject(e.data.errorCode==='IMAGE_CONFIG_FAILED'?new VeneraImageConfigFailure():new Error(e.data.error || '书源执行失败'))
   }
   w.onerror = (e) => {
     if (worker === w) failWorker(e.message || '书源 Worker 崩了')

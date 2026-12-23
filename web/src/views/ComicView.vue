@@ -47,6 +47,7 @@ import SearchBar from '@/components/SearchBar.vue'
 import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
 import { comicTagSuggestions } from '@/lib/comicTagSuggestions'
 import { validatePublicSearch, selectedPublicSearchValues } from '@/lib/comicPublicSearch'
+import { comicMapTagEntries } from '@/lib/comicMapTags'
 import { mergeCategoryPreset, type CategoryPreset } from '@/lib/comicCategoryPreset'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
@@ -1118,12 +1119,12 @@ function gotoSearchPage(page: number) {
 }
 
 function groupedTags(tags: Comic['tags']) {
-  const entries = Array.isArray(tags) ? [['', tags] as const] : Object.entries(tags ?? {})
+  const entries = comicMapTagEntries(tags)??(Array.isArray(tags) ? [['', tags] as const] : Object.entries(tags ?? {}))
   return entries.flatMap(([namespace, values]) => {
     if (!Array.isArray(values)) return []
     const labels = [...new Set(values.filter(v => typeof v === 'string' && v.trim()))]
     const names: Record<string,string> = { author:'作者', authors:'作者', artist:'画师', artists:'画师', genre:'题材', genres:'题材', tags:'标签' }
-    return labels.length ? [{ namespace, title:names[namespace.toLowerCase()] ?? namespace, labels }] : []
+    return labels.length ? [{ namespace, title:Object.hasOwn(names,namespace.toLowerCase())?names[namespace.toLowerCase()]:namespace, labels }] : []
   })
 }
 const tagGroups = computed(() => groupedTags(detail.value?.tags))

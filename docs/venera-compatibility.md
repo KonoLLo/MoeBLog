@@ -126,3 +126,11 @@
 以固定原版 1.6.3 的 [assets/init.js](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/assets/init.js#L776-L866) 实际接口为准：补充 HtmlElement.innerHTML、previousElementSibling、nextElementSibling 三个只读属性，保留既有旧拼写 innerHtml、previousSibling、nextSibling。兄弟节点仍只包含元素，跨文本/注释并在边界返回 null；HTML 不执行脚本，不扩展现有解析接口。原版 fetch 的 statusText 字段为恒定空字符串，保持原有响应及网络/认证路径不变。
 
 离线测试使用实际同源 vendored parser，检查两套拼写、内嵌 HTML、文本/注释、空兄弟边界、普通请求及返回状态；真实 Chrome 本地合成源通过上述属性实际提取搜索、详情、目录和合法 PNG 图址。无新增权限、网络调用、依赖、服务端资源或真实业务流量。验收以具体提交 CI 为准。
+
+### 原版图加载配置错误与静态 Map 数据（独立阶段）
+
+原版 1.6.3 [parser.dart](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/parser.dart#L1016-L1044) 的图片配置回调异常不等同成功获得默认配置。目前显式主配置回调一旦抛出（且当前请求不是取消），Worker 返回固定脱敏错误标志，不向原URL发签名/请求、不走备用推测；Venera 图片组件保持既有点击重试入口、确定配置失败不自动重试（包括已失败预载图转到当前页）。普通HTTP失败、取消、现有正常图配置及小说公开图片路线不变，不新增源调用、代理或权限。
+
+原版旧 singlePageWithMultiPart 的命名分区映射若为真正 JS Map，可安全读取原顺序键和数组（最多128分区、8192条，单分区2048条、总字符串4 MiB），投影原 Comic 的有限纯数据字段，拒未知形状、访问器/对象隐式转换、越界。不把分区名作为对象属性，不复制源自定义函数/任意字段或额外权限；既有普通字典和单页末页行为保持。原版详情 Map<string,string[]> 标签也按结构化克隆后的数据数组解析（128组、4096标签、单组256，受限长度和总量），Vue 文本渲染复用现有显式同源标签路径，未加新回调或自动搜索。
+
+离线合成前测复现配置异常仍成功请求原字节、Map 分区丢失与 Map 标签空列表；后测覆盖合法/非法量、原始顺序、对象键与 getter、脱敏、现有显式重试。真实 Chrome 合成验收覆盖实际Map发现/详情/标签、单页调用计数、失败无签名/图片请求/自动重试、预载转当前页和明确用户重试合法PNG解码。无真实业务源或账号测试；以精确 CI 为准。

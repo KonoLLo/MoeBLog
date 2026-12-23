@@ -190,6 +190,27 @@ const htmlAbiScript=`class HtmlAbiFixture extends ComicSource {
     }
   }
 }`
+
+const mapHookScript=`class MapHookFixture extends ComicSource {
+  key='fixture';name='Fixture Venera';version='1.0.1';
+  attempts=new Map();
+  explore=[{title:'Original Map discovery',type:'singlePageWithMultiPart',load:async()=>{
+    const rows=JSON.parse((await Network.get('${host}/map-catalog')).body)
+    return new Map(rows.map(([name,comics])=>[name,comics.map(c=>new Comic(c))]))
+  }}];
+  search={load:keyword=>({comics:[{id:'map-related',title:'Map related '+keyword}],maxPage:1})};
+  comic={
+    loadInfo:id=>({id,title:id==='map-hook'?'Map hook comic':'Map other comic',
+      tags:new Map([['author',['Fixture Author','Fixture Author']],['genre',['Adventure']],['__proto__',['literal tag']]]),
+      chapters:{one:'Map chapter one',two:'Map chapter two'}}),
+    loadEp:(id,ep)=>({images:ep==='one'?['${host}/map-hook-image/one.png']:['${host}/map-hook-image/normal.png','${host}/map-hook-image/ahead.png']}),
+    onImageLoad:url=>{
+      const count=(this.attempts.get(url)||0)+1;this.attempts.set(url,count)
+      if(count===1&&(url.endsWith('/one.png')||url.endsWith('/ahead.png')))throw Error('private-hook-fixture-detail')
+      return {}
+    }
+  }
+}`
 const config={site_name:'Venera local fixture',site_slogan:'Synthetic content only',default_hue:'345',
   comic_default:'1',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',
   music_fixed:'false',comments_enabled:'false',hitokoto_api:'/__fixture/hitokoto',hitokoto_fallback_text:'Local fixture'}
@@ -257,6 +278,14 @@ function serveProxy(req,res,u){
     return send(res,cursor===''?{comics:rows1,next:'second'}:{comics:rows2,next:null})
   }
 
+  if(target.pathname==='/map-catalog'){
+    assert.equal(sourceKey,'fixture')
+    return send(res,[['Map First',[comic('map-other','Map other comic')]],['Map Second',[comic('map-hook','Map hook comic')]]])
+  }
+  if(/^\/map-hook-image\/(one|normal|ahead)\.png$/.test(target.pathname)){
+    assert.equal(sourceKey,'fixture')
+    return send(res,target.pathname.endsWith('/ahead.png')?png2:png1,'image/png')
+  }
   if(target.pathname==='/html-abi-search'){
     assert.equal(sourceKey,'fixture')
     return send(res,'<section><p>before</p> text <!-- gap --> <h1 id="title">ABI fixture result</h1> text <a data-id="html-abi">after</a></section>','text/html')
@@ -1480,6 +1509,54 @@ try{
   assert.ok(abiImageHits.includes('ep-b'),'preserved original chapter ID reached image request')
   assert.equal(started.filter(x=>x.path==='/html-abi-search').length,beforeAbi+1,'ordinary existing fetch path exactly once')
   console.log('PASS original HTML innerHTML/element sibling aliases and empty boundaries, old aliases, fetch empty statusText, real search/detail/chapter and decoded PNG')
+
+  // Original single-page Map discovery and detail Map tags, with actual
+  // primary image hook failure never falling through to original bytes.
+  sources[0].script=mapHookScript
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'native Map source ready')
+  await wait(textIs('.discovery button','分类'),'native Map catalog available')
+  await click('.discovery button','分类')
+  await wait(textIs('.category-group button','Map First'),'native Map first group')
+  await wait(textIs('.category-group button','Map Second'),'native Map second group')
+  assert.equal(started.filter(x=>x.path==='/map-catalog').length,1,'single page provider called once')
+  await click('.category-group button','Map Second')
+  await wait(textIs('main .mcard','Map hook comic'),'second Map section content')
+  assert.equal(await js(textIs('main .mcard','Map other comic')),false)
+  assert.equal(started.filter(x=>x.path==='/map-catalog').length,1,'Map section uses existing single-page cache')
+  await detail('Map hook comic')
+  assert.deepEqual(await js('return Array.from(document.querySelectorAll(".c-info-tags")).map(g=>[g.querySelector("span").textContent.trim(),Array.from(g.querySelectorAll("button")).map(b=>b.textContent.trim())])'),
+    [['作者',['Fixture Author']],['题材',['Adventure']],['__proto__',['literal tag']]])
+  await click('.c-info-tags button','Adventure')
+  await wait(textIs('main .mcard','Map related Adventure'),'Map tag uses existing explicit same-source search')
+  const hookRequests=()=>started.filter(x=>x.path.startsWith('/map-hook-image/'))
+  const beforeHook=hookRequests().length, beforeSign=signed.size
+  await click('.c-ep','Map chapter one')
+  await wait(textIs('.c-pages button','图片加载配置失败'),'definite config failure shown without private error')
+  assert.equal(await js('return document.body.textContent.includes("private-hook-fixture-detail")'),false)
+  await pause(2200)
+  assert.equal(hookRequests().length,beforeHook,'failed hook does not request original bytes or retry automatically')
+  assert.equal(signed.size,beforeSign,'failed hook does not request signature')
+  assert.equal(await js(textIs('.c-pages button','图片加载配置失败')),true)
+  await click('.c-pages button','点击重试')
+  await decodeImages([[2,3]])
+  assert.deepEqual(hookRequests().slice(beforeHook).map(x=>x.path),['/map-hook-image/one.png'],'only explicit retry requests valid image')
+  await click('.rd-top-btn','')
+  await click('.c-set .c-seg button','单页')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await click('.rd-bottom button','下一话')
+  await wait(textIs('.rd-top-title','Map chapter two'),'chapter with prefetched config failure')
+  await wait(`return !!document.querySelector('.c-pages [data-image-index="0"] img.opacity-100')?.naturalWidth`,'first page decoded')
+  await wait(textIs('.c-pages [data-image-index="1"] button','图片加载配置失败'),'ahead image has known terminal config failure')
+  await realArrowRight()
+  await wait('return document.querySelector(".rd-page b")?.textContent==="2"','promote broken ahead image')
+  await pause(2200)
+  assert.equal(hookRequests().filter(x=>x.path==='/map-hook-image/ahead.png').length,0,'becoming visible must not retry failed hook')
+  assert.equal(await js(textIs('.c-pages [data-image-index="1"] button','图片加载配置失败')),true)
+  await click('.c-pages [data-image-index="1"] button','点击重试')
+  await wait(`return document.querySelector('.c-pages [data-image-index="1"] img.opacity-100')?.naturalWidth===3`,'explicit promoted-page retry decoded')
+  assert.equal(hookRequests().filter(x=>x.path==='/map-hook-image/ahead.png').length,1)
+  console.log('PASS native Map single-page discovery groups and cache, Map detail tags actual explicit same-source search, failed primary image config no sign/raw bytes/auto retry including ahead promotion, explicit retry decodes PNG')
   assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))
