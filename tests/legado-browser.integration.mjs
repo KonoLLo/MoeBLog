@@ -479,7 +479,7 @@ try {
     await click('.book-actions button','继续阅读')
     await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("这是原创末尾")','same-session resume')
     await click('.rd-back');await click('.browse-bar button','关闭本地文件')
-    await wait('return !!document.querySelector("input[aria-label=\"选择本地 TXT 文件\"]")&&!document.body.textContent.includes("这是原创末尾")','local file closed')
+    await wait('return !!document.querySelector(arguments[0])&&!document.body.textContent.includes("这是原创末尾")','local file closed',['input[aria-label="选择本地 TXT 文件"]'])
     await chooseFile(replacement)
     await wait('return document.querySelector(".book-detail h1")?.textContent.includes("替换原创")','replacement local file')
     await click('.toc-list button','第 1 节')
