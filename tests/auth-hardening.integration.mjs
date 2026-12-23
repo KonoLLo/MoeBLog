@@ -258,3 +258,7 @@ test('正式入口本地 v4 D1→v5，默认关闭、HTTPS独立本人阅读、�
   assert.deepEqual(await(await req('/api/read/sources')).json(),publicBefore)
   assert.deepEqual(await db.prepare('SELECT * FROM book_sources WHERE id=42').first(),source)
 })
+
+import "./fixtures/private-book-account/acceptance.mjs"
+
+import "./fixtures/private-reader/acceptance.mjs"

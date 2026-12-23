@@ -3,7 +3,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff } from 'lucide-vue-next'
 import { post } from '@/lib/api'
 import { fetchPublicBookImage } from '@/lib/publicBookImage'
-import { loadImage } from '@/lib/comicWorker'
+import { loadImage, isVeneraImageConfigFailure } from '@/lib/comicWorker'
 import { acquireImageSlot,imageTiming,imageMargin } from '@/lib/imageQueue'
 import { isAbortError } from '@/lib/abort'
 import type { ComicPageCache } from '@/lib/comicPageCache'
@@ -153,6 +153,7 @@ function abortCurrent() {
   releaseSlot()
 }
 
+const terminalConfigFailure=ref(false)
 function resetState() {
   token += 1
   clearRetryTimer()
@@ -163,9 +164,10 @@ function resetState() {
   real.value = ''
   usingProxy = false
   attempt = 0
+  terminalConfigFailure.value=false
 }
 
-function scheduleRetry(current: number) {
+function scheduleRetry(current: number, configFailed=false) {
   if (current !== token) return
   lastProxy = ''
   if (decoding&&!props.publicOnly) props.pageCache?.take(props.src)
@@ -173,8 +175,11 @@ function scheduleRetry(current: number) {
   dropBlob()
   real.value = ''
   imageTiming(0,true)
+  // A definite primary configuration failure waits for explicit Retry,
+  // even if an ahead image becomes visible; ordinary HTTP behavior is unchanged.
+  terminalConfigFailure.value=configFailed
   // 后台页不反复消耗流量，翻到这一页再按正常策略重试。
-  if (props.publicOnly || props.ahead || attempt >= MAX_AUTO_RETRIES) {
+  if (configFailed || props.publicOnly || props.ahead || attempt >= MAX_AUTO_RETRIES) {
     broken.value = true
     return
   }
@@ -247,7 +252,7 @@ function start(keepAttempt = false) {
           })
           .catch((err) => {
             if (current !== token || ctrl.signal.aborted) return
-            scheduleRetry(current)
+            scheduleRetry(current,isVeneraImageConfigFailure(err))
           })
       } else {
         usingProxy = !!lastProxy
@@ -283,7 +288,7 @@ watch(
 
 watch(() => props.ahead, ahead => {
   if (ahead || !props.paged) return
-  if (broken.value) start()
+  if (broken.value&&!terminalConfigFailure.value) start()
   else if (loaded.value) emit('ready')
 })
 
@@ -464,7 +469,7 @@ function onLoad(event: Event) {
       @click="retryNow"
     >
       <ImageOff class="size-6" />
-      <span>{{ props.publicOnly ? '公开图片未加载或加载失败' : '图片加载失败' }}</span>
+      <span>{{ props.publicOnly ? '公开图片未加载或加载失败' : terminalConfigFailure ? '图片加载配置失败' : '图片加载失败' }}</span>
       <span class="text-[11.5px] underline underline-offset-2">点击重试</span>
     </button>
   </div>

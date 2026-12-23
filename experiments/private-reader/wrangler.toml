@@ -1,0 +1,14 @@
+# Candidate template only. Do not deploy or assign a route/domain before
+# explicit owner approval of isolation, resources, provider scope and DB.
+name = "moeblog-private-reader-candidate"
+main = "../../src/private-reader.ts"
+compatibility_date = "2026-12-18"
+workers_dev = false
+preview_urls = false
+[observability]
+enabled = false
+[vars]
+BOOK_PRIVATE_ENABLED = "no"
+BOOK_PRIVATE_READER_ENABLED = "no"
+# Future approved operator must bind only the existing reviewed D1,
+# set separate secrets and exact private/public origins. No ASSETS/KV.

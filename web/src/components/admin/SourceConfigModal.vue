@@ -5,6 +5,7 @@ import { post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import SourceModal from './SourceModal.vue'
 import BookLoginPreview from './BookLoginPreview.vue'
+import BookPrivateAccount from './BookPrivateAccount.vue'
 import type { LoginPreview } from '../../../../src/lib/readerLoginPreview'
 
 interface ConfigFlags {
@@ -366,16 +367,18 @@ function onCaptchaEnter() {
     </p>
 
     <p v-if="bookLoginMode === 'native'" class="src-cfg-warn" role="status">
-      此书源包含阅读 App 的原生登录规则，当前尚无对应网页登录适配。
+      此书源包含阅读 App 的原生登录规则，本站不会执行该原生登录。
       保存配置不会自动执行该登录脚本。请勿通过填写账号密码尝试执行未适配的登录。
     </p>
     <p v-else-if="bookLoginMode === 'https-required'" class="src-cfg-warn" role="status">
       该书源需要合法 HTTPS 地址才能登录或续期，避免明文传输账号和令牌。
     </p>
     <p v-if="unverifiedBookLogin" class="src-cfg-warn" role="status">
-      本站未验证登录：保存配置仅保存字段，不代表登录成功或已获得授权。请勿将个人网站会话复制到共享书源。
+      旧代理配置：本站未验证登录，保存配置仅保存字段，不代表登录成功或已获得授权。请勿将个人网站会话复制到共享书源。
     </p>
     <BookLoginPreview v-if="bookLoginPreview" :preview="bookLoginPreview" />
+    <BookPrivateAccount v-if="apiBase==='/api/read/admin'" :source-id="sourceId" />
+    <p v-if="apiBase==='/api/read/admin'" class="src-hint">下方为旧代理配置；个人账号仅在独立登录页填写，不复制个人会话到这里。</p>
     <div class="src-cfg-list">
       <div v-for="f in visibilityFields" :key="f.key" class="field">
         <div class="src-cfg-label">

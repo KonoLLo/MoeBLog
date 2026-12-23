@@ -229,7 +229,7 @@ onMounted(() => {
       </div>
       <div class="src-head-actions">
         <DefaultSource kind="book" :items="sources" />
-        <button id="personal-reader-toggle" type="button" class="btn btn-soft" :aria-expanded="showPersonalReader" @click="showPersonalReader=!showPersonalReader">个人阅读授权示例</button>
+        <button id="personal-reader-toggle" type="button" class="btn btn-soft" :aria-expanded="showPersonalReader" @click="showPersonalReader=!showPersonalReader">个人阅读设置</button>
         <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
       </div>
     </div>

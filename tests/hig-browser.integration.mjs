@@ -51,7 +51,7 @@ const adminBookLoginFixtures=[
   ['website','原站网页样本','https://fixture.invalid/login'],
   ['native','原生登录样本',null],
   ['https-required','需 HTTPS 样本',null],
-].map(([mode,name,page],i)=>({id:i+10,name,source_url:'https://fixture.invalid',rule_size:64,enabled:1,is_special:0,headers_configured:0,cookie_configured:0,token_configured:mode==='website'?1:0,account_configured:0,password_configured:0,refresh_token_configured:0,relogin_required:0,has_account_login:0,login_mode:mode,login_page:page,rule_json:'{}'}))
+].map(([mode,name,page],i)=>({id:i+10,name,source_url:'https://fixture.invalid',rule_size:64,enabled:1,is_special:mode==='native'?1:0,headers_configured:0,cookie_configured:0,token_configured:mode==='website'?1:0,account_configured:0,password_configured:0,refresh_token_configured:0,relogin_required:0,has_account_login:0,login_mode:mode,login_page:page,rule_json:'{}'}))
 const config = {site_name:'视觉验收',site_slogan:'合成数据',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'1'}
 const video={siteId:1,siteName:'本地视频源',vodId:'fixture',name:'视觉验收视频',pic:null,remarks:'两集',year:'2026',category:'合成短片'}
 const comicTitle='视觉验收漫画'
@@ -97,6 +97,7 @@ const api = p => {
   if (p === '/api/video/detail') return {detail:{...video,content:'视觉验收使用的合成简介。',sources:[{name:'本地合成线路',episodes:[{name:'第一集',url:root+'/fixture.wav'},{name:'第二集',url:root+'/fixture.wav'}]}],proxy:''}}
   if (p === '/api/comic/sources') return {sources:[{id:1,source_key:'visualfixture',name:'本地漫画源',script:comicScript(),is_special:0}]}
   if (p === '/api/video/admin/rules') return {rules:[]}
+  if (p === '/api/reader-private/book-sessions/11/status') return {state:'ready',destination:'https://fixture-provider.example.com'}
   if (p === '/api/read/admin/sources') return {sources:adminBookLoginFixtures.map(({rule_json,...row})=>row)}
   if (/^\/api\/read\/admin\/sources\/1[012]\/config-summary$/.test(p)) {
     const {rule_json,...row}=adminBookLoginFixtures.find(row=>row.id===Number(p.split('/').at(-2)))
@@ -428,20 +429,36 @@ try{
           assert.equal(await js('return document.documentElement.dataset.theme'),theme)
           await layout('admin '+name)
           if(name==='小说源'&&mode==='desktop'&&theme==='light'){
-            await click('#personal-reader-toggle','个人阅读授权示例')
+            await click('#personal-reader-toggle','个人阅读设置')
             await wait(visible('#enable-reader-demo'),'default-off reader demo')
             assert.equal(await js('return !document.querySelector(".reader-private-demo")'),true)
-            await click('#enable-reader-demo','开启本站原创授权示例')
+            await click('#enable-reader-demo','开启个人阅读功能')
             await wait(visible('#enter-reader-demo'),'reader demo enabled')
-            await click('#enter-reader-demo','进入个人阅读')
+            await click('#enter-reader-demo','展开原创授权示例')
             await wait(textIs('.reader-private-demo','本站原创授权阅读示例'),'actual Vue reader entry')
             assert.equal(await js(textIs('.reader-private-demo','不是外部书源')),true)
-            await click('#disable-reader-demo','关闭并撤销个人阅读会话')
+            await click('#enter-reader-demo','收起原创授权示例')
+            await wait('return !document.querySelector(".reader-private-demo")','collapse example')
+            assert.deepEqual(readerDemoChanges,[true])
+            await click('#personal-reader-toggle','个人阅读设置')
+            await wait('return !document.querySelector("#enter-reader-demo")','collapse settings')
+            assert.deepEqual(readerDemoChanges,[true])
+            await click('#personal-reader-toggle','个人阅读设置')
+            await wait(visible('#enter-reader-demo'),'settings still enabled')
+            await click('#disable-reader-demo','关闭个人阅读功能…')
+            await wait(textIs('#reader-disable-warning','所有浏览器'),'explicit global revocation warning')
+            assert.equal(await js(textIs('#reader-disable-warning','不会影响公开阅读')),true)
+            assert.deepEqual(readerDemoChanges,[true])
+            await click('#cancel-disable-reader','取消')
+            await wait('return !document.querySelector("#reader-disable-warning")','cancel global revocation')
+            assert.deepEqual(readerDemoChanges,[true])
+            await click('#disable-reader-demo','关闭个人阅读功能…')
+            await click('#confirm-disable-reader','确认关闭并撤销所有私人授权')
             await wait(visible('#enable-reader-demo'),'reader demo disabled again')
             assert.equal(await js('return !document.querySelector(".reader-private-demo")'),true)
             assert.deepEqual(readerDemoChanges,[true,false])
-            await click('#personal-reader-toggle','个人阅读授权示例')
-            console.log('PASS explicit admin reader feature defaults off, opens own-content reader, closes and revokes through isolated mock settings')
+            await click('#personal-reader-toggle','个人阅读设置')
+            console.log('PASS actual Vue: settings and owned demo fold without mutation; global revocation requires explicit confirmation')
 
             for(const [index,label] of ['原站网页登录','原生登录待适配','需 HTTPS 登录'].entries()){
               const row='.adm-src tbody tr:nth-child('+(index+1)+')'
@@ -460,6 +477,12 @@ try{
                 assert.equal(await js(`return (()=>{const preview=document.querySelector('.book-login-preview');const controls=[...preview.querySelectorAll('input,select,button')];return controls.length===5&&controls.every(x=>x.disabled&&!x.name)&&!preview.querySelector('a,form')&&[...preview.querySelectorAll('input[type=text],input[type=password]')].every(x=>x.value==='')&&!preview.querySelector('input[type=checkbox]').checked&&preview.querySelector('select').selectedIndex===0&&preview.querySelector('button').type==='button'})()`),true,'preview controls are inert, blank, unnamed, and no links/forms')
                 assert.equal(await js(textIs('.book-login-preview','选项 2')),true)
                 console.log('PASS admin book login structural preview: disabled blank controls, placeholder options, no form values or external navigation')
+                await click('#private-book-account-open','个人书源账号（私有）')
+                await wait(visible('#private-book-login-page'),'private book clean login link')
+                assert.equal(await js(`return (()=>{const a=document.querySelector('#private-book-login-page');const p=a.closest('section');return a.getAttribute('href')==='/api/reader-private/book-sessions/11/login-page'&&a.target==='_blank'&&a.rel.includes('noopener')&&a.rel.includes('noreferrer')&&!p.querySelector('input,textarea,form')})()`),true)
+                assert.equal(await js(textIs('#private-book-account-status','尚未登录')),true)
+                console.log('PASS real Vue private book account modal links only to a fresh clean credential document, no SPA credentials')
+
               }
               if(index===2)assert.equal(await js(textIs('.book-login-preview','无法预览')),true,'unsupported static preview')
 

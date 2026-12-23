@@ -190,6 +190,36 @@ const htmlAbiScript=`class HtmlAbiFixture extends ComicSource {
     }
   }
 }`
+
+const groupedDirectoryScript=`class GroupedDirectoryFixture extends ComicSource {
+  key='fixture';name='Fixture Venera';version='1.0.1';
+  search={load:keyword=>({comics:keyword==='group-volume-fixture'?[{id:'group-volumes',title:'Fixture volume directory'}]:[{id:'mixed-volumes',title:'Fixture mixed volumes'}],maxPage:1})};
+  comic={
+    async loadInfo(id){return JSON.parse((await Network.get('${host}/group-directory?comic='+encodeURIComponent(id))).body)},
+    async loadEp(id,ep){return JSON.parse((await Network.get('${host}/group-episode?comic='+encodeURIComponent(id)+'&ep='+encodeURIComponent(ep))).body)}
+  }
+}`
+
+const mapHookScript=`class MapHookFixture extends ComicSource {
+  key='fixture';name='Fixture Venera';version='1.0.1';
+  attempts=new Map();
+  explore=[{title:'Original Map discovery',type:'singlePageWithMultiPart',load:async()=>{
+    const rows=JSON.parse((await Network.get('${host}/map-catalog')).body)
+    return new Map(rows.map(([name,comics])=>[name,comics.map(c=>new Comic(c))]))
+  }}];
+  search={load:keyword=>({comics:[{id:'map-related',title:'Map related '+keyword}],maxPage:1})};
+  comic={
+    loadInfo:id=>({id,title:id==='map-hook'?'Map hook comic':'Map other comic',
+      tags:new Map([['author',['Fixture Author','Fixture Author']],['genre',['Adventure']],['__proto__',['literal tag']]]),
+      chapters:{one:'Map chapter one',two:'Map chapter two'}}),
+    loadEp:(id,ep)=>({images:ep==='one'?['${host}/map-hook-image/one.png']:['${host}/map-hook-image/normal.png','${host}/map-hook-image/ahead.png']}),
+    onImageLoad:url=>{
+      const count=(this.attempts.get(url)||0)+1;this.attempts.set(url,count)
+      if(count===1&&(url.endsWith('/one.png')||url.endsWith('/ahead.png')))throw Error('private-hook-fixture-detail')
+      return {}
+    }
+  }
+}`
 const config={site_name:'Venera local fixture',site_slogan:'Synthetic content only',default_hue:'345',
   comic_default:'1',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',
   music_fixed:'false',comments_enabled:'false',hitokoto_api:'/__fixture/hitokoto',hitokoto_fallback_text:'Local fixture'}
@@ -250,6 +280,14 @@ function serveProxy(req,res,u){
       const next=cursor===''?'a':cursor==='a'?'b':'a'
       return send(res,{comics:[comic('cycle-'+(cursor||'start'),'Cycle '+cursor)],next})
     }
+    if(q==='malformed-cursor'){
+      assert.equal(cursor,'','malformed next must never be passed back')
+      return send(res,{comics:[comic('malformed-current','Malformed current')],next:{opaque:'not-string'}})
+    }
+    if(q==='opaque-cursor'){
+      assert.ok(['','  %/页😊  '].includes(cursor),'opaque cursor must be preserved exactly')
+      return send(res,{comics:[comic('opaque-current','Opaque current')],next:cursor?null:'  %/页😊  '})
+    }
     if(q==='more-fixture')return send(res,{comics:[comic('more-search','Legacy full search')],next:null})
     if(q==='aggregate')return send(res,{comics:[comic('aggregate','Fixture aggregate comic')],next:null})
     if(q==='author:Fixture')return send(res,{comics:[grouped],next:null})
@@ -257,6 +295,31 @@ function serveProxy(req,res,u){
     return send(res,cursor===''?{comics:rows1,next:'second'}:{comics:rows2,next:null})
   }
 
+  if(target.pathname==='/group-directory'){
+    assert.equal(sourceKey,'fixture')
+    const id=target.searchParams.get('comic')
+    if(id==='group-volumes'){
+      const a=Object.fromEntries(Array.from({length:20},(_,i)=>[i===19?'shared':'a'+(i+1),i===19?'A shared':'A '+(i+1)]))
+      const b=Object.fromEntries(Array.from({length:22},(_,i)=>[i===0?'shared':'b'+(i+1),i===0?'B shared':'B '+(i+1)]))
+      return send(res,{id,title:'Fixture volume directory',chapters:{'Volume A':a,'Volume B':b}})
+    }
+    assert.equal(id,'mixed-volumes')
+    return send(res,{id,title:'Fixture mixed volumes',chapters:{prologue:'Prologue','Volume C':{'c-1':'C one','c-2':'C two'},coda:'Coda'}})
+  }
+  if(target.pathname==='/group-episode'){
+    assert.equal(sourceKey,'fixture')
+    const id=target.searchParams.get('comic'),ep=target.searchParams.get('ep')
+    assert.ok(id==='group-volumes'&&(/^[ab]\d+$/.test(ep)||ep==='shared')||id==='mixed-volumes'&&['prologue','c-1','c-2','coda'].includes(ep))
+    return send(res,{images:['/__fixture/direct.png?group='+encodeURIComponent(ep)]})
+  }
+  if(target.pathname==='/map-catalog'){
+    assert.equal(sourceKey,'fixture')
+    return send(res,[['Map First',[comic('map-other','Map other comic')]],['Map Second',[comic('map-hook','Map hook comic')]]])
+  }
+  if(/^\/map-hook-image\/(one|normal|ahead)\.png$/.test(target.pathname)){
+    assert.equal(sourceKey,'fixture')
+    return send(res,target.pathname.endsWith('/ahead.png')?png2:png1,'image/png')
+  }
   if(target.pathname==='/html-abi-search'){
     assert.equal(sourceKey,'fixture')
     return send(res,'<section><p>before</p> text <!-- gap --> <h1 id="title">ABI fixture result</h1> text <a data-id="html-abi">after</a></section>','text/html')
@@ -564,6 +627,12 @@ try{
         ck(targets.parts[0].viewMore.attributes.param==='all'&&targets.parts[1].viewMore==='search:more-fixture','explore target preserved');
         for(let page=1;page<=3;page++){const result=await call('search','cycle',[],page);ck(result.comics.length===1&&result.maxPage===(page===3?3:null),'cursor page '+page)}
         ck((await call('search','cycle',[],4)).comics.length===0,'cursor terminal');
+        const malformed=await call('search','malformed-cursor',[],1);
+        ck(malformed.comics[0].id==='malformed-current'&&malformed.maxPage===1,'malformed cursor preserves current');
+        ck((await call('search','malformed-cursor',[],2)).comics.length===0,'malformed cursor stops');
+        const opaque=await call('search','opaque-cursor',[],1);
+        ck(opaque.comics[0].id==='opaque-current'&&opaque.maxPage===null,'opaque cursor first');
+        ck((await call('search','opaque-cursor',[],2)).maxPage===2,'opaque cursor terminal');
         ck((await call('__categoryParts')).parts[0].items[0].category==='author:Fixture','legacy category target');
         ck((await call('loadComicDetails','grouped')).title==='Fixture grouped comic','detail');
         const eps=(await call('loadEpisodes','grouped')).episodes;
@@ -1480,7 +1549,164 @@ try{
   assert.ok(abiImageHits.includes('ep-b'),'preserved original chapter ID reached image request')
   assert.equal(started.filter(x=>x.path==='/html-abi-search').length,beforeAbi+1,'ordinary existing fetch path exactly once')
   console.log('PASS original HTML innerHTML/element sibling aliases and empty boundaries, old aliases, fetch empty statusText, real search/detail/chapter and decoded PNG')
-  assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
+
+  // Real group directory navigation projects the existing actual source
+  // chapters; no fetch occurs just to change visible group or page.
+  sources[0].script=groupedDirectoryScript
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'grouped directory fixture ready')
+  await search('group-volume-fixture')
+  await detail('Fixture volume directory')
+  await wait(textIs('.c-directory-groups .sel-btn','Volume A'),'first volume selected')
+  await click('.c-chapters button','正序')
+  const chapterTitles=selector=>js('return Array.from(document.querySelectorAll(arguments[0])).map(e=>e.title)',[selector])
+  assert.deepEqual(await chapterTitles('.c-ep'),Array.from({length:18},(_,i)=>'A '+(i+1)))
+  const directoryCalls=()=>started.filter(x=>x.path==='/group-directory'||x.path==='/group-episode')
+  const beforeGroup=directoryCalls().length
+  assert.equal(started.filter(x=>x.path==='/group-directory'&&x.params.comic==='group-volumes').length,1,'existing detail/episodes share one provider call')
+  await click('.c-chapters .pager button[aria-label="下一页"]')
+  await wait(textIs('.c-ep','A shared'),'volume A second page')
+  assert.deepEqual(await chapterTitles('.c-ep'),['A 19','A shared'])
+  await click('.c-chapters button','倒序')
+  assert.deepEqual((await chapterTitles('.c-ep')).slice(0,2),['A shared','A 19'],'reverse within selected volume only')
+  const pickVolume=async(scope,label)=>{
+    const button=scope+' .sel-btn'
+    await js('document.querySelector(arguments[0])?.scrollIntoView({block:"center",behavior:"instant"})',[button])
+    await wait(`const e=document.querySelector(${JSON.stringify(button)});if(!e)return false;const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))`,'volume selector actual click target')
+    await click(button)
+    await wait(`const e=document.querySelector(${JSON.stringify(button)});const l=document.getElementById(e?.getAttribute("aria-controls"));return e?.getAttribute("aria-expanded")==="true"&&Array.from(l?.querySelectorAll(".sel-item")??[]).some(x=>x.textContent.includes(${JSON.stringify(label)})&&x.getBoundingClientRect().width&&x.getBoundingClientRect().height)`,'volume option visible '+label)
+    await click('.sel-item',label)
+    await wait(textIs(button,label),'selected volume '+label)
+  }
+  await pickVolume('.c-directory-groups','Volume B')
+  assert.deepEqual((await chapterTitles('.c-ep')).slice(0,2),['B 22','B 21'],'same reverse order applied only in B')
+  await click('.c-chapters button','正序')
+  assert.deepEqual((await chapterTitles('.c-ep')).slice(0,2),['B shared','B 2'])
+  await pickVolume('.c-directory-groups','Volume A')
+  await click('.c-chapters .pager button[aria-label="下一页"]')
+  await wait(textIs('.c-ep','A shared'),'volume A terminal page again')
+  assert.equal(directoryCalls().length,beforeGroup,'group/page/order selection does not invoke plugin or fetch')
+  assert.equal(await js('return document.querySelectorAll(".c-ep").length'),2)
+  const groupImage=async(ep)=>wait('return Array.from(document.querySelectorAll(".c-reader img")).some(img=>img.complete&&img.naturalWidth===4&&img.naturalHeight===2&&img.currentSrc.includes('+JSON.stringify('group='+ep)+'))','decoded group image '+ep)
+  const currentProgress=()=>js('return JSON.parse(localStorage.getItem("moehub_comic_progress")||"{}")[JSON.stringify(["fixture","group-volumes"])]?.epKey??null')
+  await click('.c-ep','A shared')
+  await wait(textIs('.rd-top','A shared'),'actual last chapter of first volume')
+  await groupImage('shared')
+  assert.deepEqual(JSON.parse(await currentProgress()),['fixture','group-volumes','shared','Volume A'])
+  await click('.rd-bottom button','下一话')
+  await wait(textIs('.rd-top','B shared'),'next chapter crosses group although IDs equal')
+  await groupImage('shared')
+  assert.deepEqual(JSON.parse(await currentProgress()),['fixture','group-volumes','shared','Volume B'])
+  await click('.rd-bottom button','目录')
+  await wait(textIs('.c-toc-groups .sel-btn','Volume B'),'reader directory defaults to actual current volume')
+  assert.equal(await js('return document.querySelector(".c-toc-item[aria-current=true]").title'),'B shared')
+  assert.equal(await js('return document.querySelectorAll(".c-toc-item").length'),18)
+  // Allow the existing near-end next chapter prefetch to finish before count.
+  await pause(500)
+  const beforeToc=directoryCalls().length
+  await pickVolume('.c-toc-groups','Volume A')
+  await click('.c-toc-pager .pager button[aria-label="下一页"]')
+  assert.deepEqual(await chapterTitles('.c-toc-item'),['A 19','A shared'])
+  assert.equal(await js('return document.querySelector(".c-toc-item[aria-current=true]")===null'),true,'same source ID in another group is not marked current')
+  assert.equal(directoryCalls().length,beforeToc,'reader group and page changes are local only')
+  await click('.c-toc-item','A shared')
+  await wait(textIs('.rd-top','A shared'),'TOC chooses correct group with duplicate ID')
+  await groupImage('shared')
+  await click('.rd-bottom button','目录')
+  await wait(textIs('.c-toc-groups .sel-btn','Volume A'),'TOC reopens actual chosen volume')
+  assert.deepEqual(await chapterTitles('.c-toc-item'),['A 19','A shared'],'TOC current chapter page restored')
+  assert.equal(await js('return document.querySelector(".c-toc-item[aria-current=true]").title'),'A shared')
+  await pickVolume('.c-toc-groups','Volume B')
+  await click('.c-toc-pager .pager button[aria-label="下一页"]')
+  await wait(textIs('.c-toc-item','B 22'),'second volume last page')
+  assert.deepEqual(await chapterTitles('.c-toc-item'),['B 19','B 20','B 21','B 22'])
+  await click('.c-toc-item','B 22')
+  await wait(textIs('.rd-top','B 22'),'exact chosen chapter second volume')
+  await groupImage('b22')
+  await click('.rd-back')
+  await wait(textIs('.c-directory-groups .sel-btn','Volume B'),'detail returns current volume')
+  assert.deepEqual(await chapterTitles('.c-ep'),['B 19','B 20','B 21','B 22'])
+  assert.equal(await js('return document.querySelector(".c-ep.on").title'),'B 22')
+  // Fresh load restores exact group/page using existing persisted chapter key.
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'grouped fixture reload')
+  await search('group-volume-fixture')
+  await detail('Fixture volume directory')
+  await wait(textIs('.c-directory-groups .sel-btn','Volume B'),'previous chapter group restored')
+  assert.equal(await js('return document.querySelector(".c-ep.on").title'),'B 22')
+  await click('.c-info button','继续阅读')
+  await wait(textIs('.rd-top','B 22'),'resume same chapter and group')
+  await groupImage('b22')
+  await backToResults('Fixture volume directory')
+  await click('.browse-bar button','返回首页')
+  await search('mixed-volume-fixture')
+  await detail('Fixture mixed volumes')
+  await wait(textIs('.c-directory-groups .sel-btn','未分卷'),'mixed group ungrouped chapters remain reachable')
+  assert.deepEqual(await chapterTitles('.c-ep'),['Prologue','Coda'])
+  await pickVolume('.c-directory-groups','Volume C')
+  assert.deepEqual(await chapterTitles('.c-ep'),['C one','C two'])
+  await click('.c-ep','C two')
+  await wait(textIs('.rd-top','C two'),'mixed grouped chapter')
+  await groupImage('c-2')
+  await click('.rd-bottom button','下一话')
+  await wait(textIs('.rd-top','Coda'),'mixed canonical order crosses into following ungrouped chapter')
+  await groupImage('coda')
+  console.log('PASS grouped volume local selection/page/reverse, canonical cross-volume order, duplicate ID separate group history, reader TOC current group/page and bounded rows, exact resume, mixed ungrouped chapters and decoded images')
+
+  // Original single-page Map discovery and detail Map tags, with actual
+  // primary image hook failure never falling through to original bytes.
+  sources[0].script=mapHookScript
+  await sess('/url',{url:root+'/comic/'})
+  await wait(textIs('.discovery .sel-btn','Fixture Venera'),'native Map source ready')
+  await wait(textIs('.discovery button','分类'),'native Map catalog available')
+  await click('.discovery button','分类')
+  await wait(textIs('.category-group button','Map First'),'native Map first group')
+  await wait(textIs('.category-group button','Map Second'),'native Map second group')
+  assert.equal(started.filter(x=>x.path==='/map-catalog').length,1,'single page provider called once')
+  await click('.category-group button','Map Second')
+  await wait(textIs('main .mcard','Map hook comic'),'second Map section content')
+  assert.equal(await js(textIs('main .mcard','Map other comic')),false)
+  assert.equal(started.filter(x=>x.path==='/map-catalog').length,1,'Map section uses existing single-page cache')
+  await detail('Map hook comic')
+  assert.deepEqual(await js('return Array.from(document.querySelectorAll(".c-info-tags")).map(g=>[g.querySelector("span").textContent.trim(),Array.from(g.querySelectorAll("button")).map(b=>b.textContent.trim())])'),
+    [['作者',['Fixture Author']],['题材',['Adventure']],['__proto__',['literal tag']]])
+  await click('.c-info-tags button','Adventure')
+  await wait(textIs('main .mcard','Map related Adventure'),'Map tag uses existing explicit same-source search')
+  const hookRequests=()=>started.filter(x=>x.path.startsWith('/map-hook-image/'))
+  const beforeHook=hookRequests().length, beforeSign=signed.size
+  await click('.c-ep','Map chapter one')
+  await wait(textIs('.c-pages button','图片加载配置失败'),'definite config failure shown without private error')
+  assert.equal(await js('return document.body.textContent.includes("private-hook-fixture-detail")'),false)
+  await pause(2200)
+  assert.equal(hookRequests().length,beforeHook,'failed hook does not request original bytes or retry automatically')
+  assert.equal(signed.size,beforeSign,'failed hook does not request signature')
+  assert.equal(await js(textIs('.c-pages button','图片加载配置失败')),true)
+  await click('.c-pages button','点击重试')
+  await decodeImages([[2,3]])
+  assert.deepEqual(hookRequests().slice(beforeHook).map(x=>x.path),['/map-hook-image/one.png'],'only explicit retry requests valid image')
+  await click('.rd-top-btn','')
+  await click('.c-set .c-seg button','单页')
+  await click('.c-set button[aria-label="关闭设置"]')
+  await click('.rd-bottom button','下一话')
+  await wait(textIs('.rd-top-title','Map chapter two'),'chapter with prefetched config failure')
+  await wait(`return !!document.querySelector('.c-pages [data-image-index="0"] img.opacity-100')?.naturalWidth`,'first page decoded')
+  await wait(textIs('.c-pages [data-image-index="1"] button','图片加载配置失败'),'ahead image has known terminal config failure')
+  await realArrowRight()
+  await wait('return document.querySelector(".rd-page b")?.textContent==="2"','promote broken ahead image')
+  await pause(2200)
+  assert.equal(hookRequests().filter(x=>x.path==='/map-hook-image/ahead.png').length,0,'becoming visible must not retry failed hook')
+  assert.equal(await js(textIs('.c-pages [data-image-index="1"] button','图片加载配置失败')),true)
+  await click('.c-pages [data-image-index="1"] button','点击重试')
+  await wait(`return document.querySelector('.c-pages [data-image-index="1"] img.opacity-100')?.naturalWidth===3`,'explicit promoted-page retry decoded')
+  assert.equal(hookRequests().filter(x=>x.path==='/map-hook-image/ahead.png').length,1)
+  console.log('PASS native Map single-page discovery groups and cache, Map detail tags actual explicit same-source search, failed primary image config no sign/raw bytes/auto retry including ahead promotion, explicit retry decodes PNG')
+
+  const rawSearchRequests=started.filter(x=>x.sourceKey==='raw'&&x.path==='/search')
+  assert.deepEqual(rawSearchRequests.filter(x=>x.params.q==='cycle').map(x=>x.params.cursor),['','a','b'])
+  assert.deepEqual(rawSearchRequests.filter(x=>x.params.q==='malformed-cursor').map(x=>x.params.cursor),[''])
+  assert.deepEqual(rawSearchRequests.filter(x=>x.params.q==='opaque-cursor').map(x=>x.params.cursor),['','  %/页😊  '])
+  assert.equal(rawSearchRequests.length,6)
+  console.log('PASS native nullable opaque cursor, valid current results and no malformed/cyclic next requests')
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))
   assert.deepEqual(rejected,[],'unexpected fixture requests')
