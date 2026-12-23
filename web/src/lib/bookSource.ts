@@ -1440,11 +1440,95 @@ async function pickBooks(
   return books.filter(b => b.name.trim() && isBookAddress(b.url))
 }
 
+/** Original Legado JSONPath %% ignores empty lists before choosing its
+ * first-column row count. The ordinary reader previously kept an empty first
+ * list and silently lost every later result. Only an unambiguous bounded
+ * static JSON list with static row fields may recover such newly visible rows. */
+function staticInterleavePath(raw:unknown,field=false):string|undefined {
+  if(typeof raw!=='string'||raw.length>512)return
+  const path=raw.trim().replace(/^@json:\s*/i,'')
+  if(!path||field&&path==='$'||path!=='$'&&!path.startsWith('$.')&&!path.startsWith('$[')||
+    /@(?:js|put|get)\s*:|<\/?js\b|##|\{\{|\}\}|&&|\|\||%%|[<;{}\x00-\x1f\x7f]/i.test(path))return
+  try{jsonPath({},path,{strict:true});return path}catch{return}
+}
+function recoveredJsonInterleave(root:any,rule:string|undefined,fields:readonly (string|undefined)[],url:string):any[]|undefined {
+  if(!plainChapterBoundary(url)||!root||typeof root!=='object'||!Array.isArray(root)&&!isPlainObjectRoot(root)||
+    typeof rule!=='string'||rule.length>2048||!rule.includes('%%')||
+    fields.some(field=>field!==undefined&&field!==''&&!staticInterleavePath(field,true)))return
+  const paths:string[]=[]
+  let rest=rule.trim()
+  for(;;){
+    const pair=combine(rest,true)
+    if(pair&&pair.op!=='%%')return
+    const path=staticInterleavePath(pair?pair.left:rest)
+    if(!path||paths.length>=8)return
+    paths.push(path)
+    if(!pair)break
+    rest=pair.right.trim()
+  }
+  if(paths.length<2)return
+  try{
+    const budget={remaining:50000}
+    const first=jsonPath(root,paths[0],{strict:true,budget})
+    // Nonempty first columns, or a non-list response, follow the old reader.
+    if(first!==''&&(!Array.isArray(first)||first.length))return
+    const active:any[][]=[]
+    let count=0
+    for(const path of paths.slice(1)){
+      const value=jsonPath(root,path,{strict:true,budget})
+      if(value==='')continue
+      if(!Array.isArray(value))return
+      if(!value.length)continue
+      count+=value.length
+      if(count>2048||value.some(row=>!isPlainObjectRoot(row)))return
+      active.push(value)
+    }
+    if(!active.length)return
+    const rows:any[]=[]
+    for(let i=0;i<active[0].length;i++)for(const column of active)if(i<column.length)rows.push(column[i])
+    return rows
+  }catch{return}
+}
+/** Newly restored rows only point to existing ordinary same-origin HTTP(S)
+ * reading targets. Do not introduce dynamic/data/option/credential URLs. */
+function ordinaryInterleaveTarget(target:string,base:string):boolean{
+  return !/(?:,|%2c)(?:%20)*(?:\{|%7b)/i.test(target)&&!!plainChapterBoundary(target)&&!!plainChapterBoundary(base)&&new URL(target).origin===new URL(base).origin
+}
+/** Check raw row metadata before the ordinary address normalizer can escape
+ * or remove a source-specified request option (including WebView metadata). */
+function ordinaryInterleaveRows(rows:any[],urlRule:string|undefined,base:string,volumeRule?:string):any[]{
+  const path=staticInterleavePath(urlRule,true),volume=staticInterleavePath(volumeRule,true)
+  const budget={remaining:50000}
+  try{
+    return rows.filter(row=>{
+      if(volume){
+        const value=jsonPath(row,volume,{strict:true,budget})
+        if((typeof value==='string'||typeof value==='boolean'||typeof value==='number')&&ruleTrue(String(value)))return true
+      }
+      if(!path)return false
+      const value=jsonPath(row,path,{strict:true,budget})
+      if(typeof value!=='string'||value.length>4096)return false
+      const raw=value.trim()
+      if(!raw||/[\x00-\x20\x7f\\]/.test(raw)||/(?:,|%2c)(?:%20)*(?:\{|%7b)/i.test(raw))return false
+      try{return ordinaryInterleaveTarget(new URL(raw,base).href,base)}catch{return false}
+    })
+  }catch{return []}
+}
+
 /** Original Legado direction on already fetched ordinary book lists. Signed
  * rules may previously have matched zero rows, so do not enable executable
  * row rules along with a newly recognized static list selector. */
 async function pickBookList(ctx:RuleCtx,root:any,rule:string|undefined,fields:{name?:string;author?:string;bookUrl?:string;coverUrl?:string},url:string):Promise<BookItem[]> {
-  if(!/^https?:\/\//i.test(url)||!rule?.trim().match(/^[+-]/))return pickBooks(ctx,await pickList(ctx,root,rule,url),fields,url)
+  if(!/^https?:\/\//i.test(url)||!rule?.trim().match(/^[+-]/)){
+    const items=await pickList(ctx,root,rule,url)
+    if(!items.length&&sourceMediaKind(ctx.src)==='text'){
+      const recovered=recoveredJsonInterleave(root,rule,Object.values(fields),url)
+      // No automatic detail/cover request or newly rendered remote cover for
+      // recovered rows; the existing user-selected ordinary detail path stays.
+      if(recovered)return (await pickBooks(ctx,ordinaryInterleaveRows(recovered,fields.bookUrl,url),{...fields,coverUrl:undefined},url,true)).filter(book=>ordinaryInterleaveTarget(book.url,url))
+    }
+    return pickBooks(ctx,items,fields,url)
+  }
   const signed=tocDirection(rule)
   for(const field of Object.values(fields)){
     if(!field?.trim())continue
@@ -2056,7 +2140,13 @@ async function chaptersOf(
     } catch {
       return { list: [], next: '' }
     }
-    const items = await pickList(ctx, data, tocDirection(rt.chapterList).rule, pageUrl)
+    const rule=tocDirection(rt.chapterList).rule
+    // Recovery never starts/extends automatic TOC paging or a dynamic
+    // catalog request; ordinary existing pagination stays unchanged.
+    const original=await pickList(ctx,data,rule,pageUrl)
+    const recovered=!original.length&&sourceMediaKind(src)==='text'&&!rt.nextTocUrl&&!rt.catalogUrl?
+      recoveredJsonInterleave(data,rule,[rt.chapterName,rt.chapterUrl,rt.isVip,rt.isPay,rt.isVolume],pageUrl):undefined
+    const items = recovered?ordinaryInterleaveRows(recovered,rt.chapterUrl,pageUrl,rt.isVolume):original
     const list = await Promise.all(
       items.map(async (item) => {
         const row = rowContext(ctx)
@@ -2064,7 +2154,7 @@ async function chaptersOf(
         return readChapterRow(row,item,raw,pageUrl)
       }),
     )
-    return { list: list.filter(directoryRow), next: await pick(ctx, data, rt.nextTocUrl, pageUrl) }
+    return { list: list.filter(chapter=>directoryRow(chapter)&&(!recovered||chapter.isVolume||ordinaryInterleaveTarget(chapter.url,pageUrl))), next: await pick(ctx, data, rt.nextTocUrl, pageUrl) }
   }
   const doc = new DOMParser().parseFromString(text, 'text/html')
   const list = await readChapters(ctx, doc, pageUrl)
