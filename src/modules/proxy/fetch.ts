@@ -377,6 +377,9 @@ export async function handleFetch(c: Context<Env>) {
   let scopeCfg: SourceSecretColumns | null = null
   if (parsed.scope) {
     scopeCfg = await loadSourceConfig(c.env, parsed.scope.kind, parsed.scope.id)
+    // A previously signed audiobook source is no longer eligible. Comic
+    // and shared text/image parsing continue through their existing routes.
+    if (parsed.scope.kind === 'book' && !scopeCfg) return c.json({ error: '书源不可用' }, 403)
   }
 
   const buildPrepared = (
@@ -424,6 +427,10 @@ export async function handleFetch(c: Context<Env>) {
         const hit = await cache.match(cacheReq)
         if (hit) {
           const hitCt = hit.headers.get('Content-Type') || 'text/html; charset=utf-8'
+          if (publicBook && /^audio\//i.test(hitCt.trim())) {
+            hit.body?.cancel().catch(() => undefined)
+            return c.json({ error: '本站不再支持听书' }, 415)
+          }
           const imageUrl = isImageLikeUrl(prepared.initial.toString())
           let valid = true
           if (/text\/html/i.test(hitCt)) {
@@ -471,6 +478,10 @@ export async function handleFetch(c: Context<Env>) {
 
   const out = new Headers()
   let ct = upstream.headers.get('Content-Type') ?? ''
+  if (publicBook && /^audio\//i.test(ct.trim())) {
+    upstream.body?.cancel().catch(() => undefined)
+    return c.json({ error: '本站不再支持听书' }, 415)
+  }
   let body: BodyInit | null = upstream.body
   let buffered: ArrayBuffer | null = null
   const imageUrl = isImageLikeUrl(prepared.initial.toString())

@@ -1,5 +1,6 @@
 import type { Bindings } from './types'
 import { cached, invalidate } from './cache'
+import { BOOK_NON_AUDIO_SQL } from './bookSourceKind'
 export type SourceKind = 'comic' | 'book'
 
 export interface SourceSecretColumns {
@@ -106,7 +107,7 @@ function parseHeadersColumn(raw: string | null): Record<string, string> {
 }
 
 function sourceConfigCacheKey(kind: SourceKind, id: number): string {
-  return `source-config:public-v3:${kind}:${id}`
+  return `source-config:public-v${kind === 'book' ? 4 : 3}:${kind}:${id}`
 }
 
 /**
@@ -121,7 +122,7 @@ export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: numb
     sourceConfigCacheKey(kind, id),
     3600,
     async () => {
-      const row = await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ?`)
+      const row = await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ?${kind === 'book' ? ' AND enabled = 1 AND ' + BOOK_NON_AUDIO_SQL : ''}`)
         .bind(id)
         .first<SourceSecretColumns>()
       // Cache only filtered public headers, never old account fields.

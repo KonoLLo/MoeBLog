@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { imageVariantSrcset, fallbackImageVariant } from '@/lib/siteConfig'
 /** square：侧栏个人卡用的是方形圆角封面，关于页仍是圆形 */
 const props = defineProps<{ src?: string; square?: boolean }>()
 const shape = () => (props.square ? 'rounded-[14px]' : 'rounded-full')
@@ -10,9 +9,6 @@ const shape = () => (props.square ? 'rounded-[14px]' : 'rounded-full')
   <img
     v-if="src"
     :src="src"
-    :srcset="imageVariantSrcset(src)"
-    :sizes="props.square ? '270px' : '96px'"
-    @error="fallbackImageVariant"
     :class="[shape(), 'object-cover ring-2 ring-primary-line shadow-1']"
     alt=""
     loading="lazy"

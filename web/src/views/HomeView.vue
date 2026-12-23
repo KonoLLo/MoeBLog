@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { imageVariantSrcset, fallbackImageVariant } from '@/lib/siteConfig'
-
 import { preloadRoute } from '@/router'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -110,9 +108,6 @@ onBeforeUnmount(() => loadScope.abort())
             <span v-if="p.cover" class="e-cover">
               <img
                 :src="p.cover"
-                :srcset="imageVariantSrcset(p.cover)"
-                sizes="(max-width: 640px) 90vw, 224px"
-                @error="fallbackImageVariant"
                 :alt="p.title"
                 :loading="index === 0 ? 'eager' : 'lazy'"
                 decoding="async"

@@ -1,18 +1,12 @@
 import { isPublicHost } from '../../../src/lib/net'
 
-export type Entry = { source: string; item: Record<string, any> }
 export interface Song {
   name: string
   artist: string
   url: string
   pic: string
   lrc: string
-  entries?: Entry[]
   duration?: number
-  /** Explicit reviewed public LX audio preview, never attach cross-origin credentials. */
-  anonymousMedia?:boolean
-  /** Explicit public Meting playlist media, distinct from the strict LX catalog. */
-  metingMedia?:boolean
 }
 
 export function mediaUrl(value: unknown) {
@@ -51,15 +45,12 @@ export function metingMediaUrl(value:unknown):string {
     if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash||
       !isPublicHost(url.hostname)||/^\d+(?:\.\d+)*$/.test(url.hostname)||url.hostname.includes(':')||
       (typeof location!=='undefined'&&url.origin===location.origin)||/\/drm\/|\.m4s$/i.test(url.pathname))return ''
-    const ordinary=new Set(['id','songid','trackid','mid','type','format','quality','br','bitrate','rate','v','size','server','platform','ext','filename','file'])
-    for(const [key,val] of url.searchParams){
-      if(!ordinary.has(key.toLowerCase())||!val||val.length>256||!/^[a-z0-9_.-]+$/i.test(val))return ''
-    }
+    // The authorized public playlist supplies an opaque standard media URL.
+    // The browser uses it unchanged; no query values are interpreted.
     return value
   }catch{return ''}
 }
 
 export function identity(song: Song) {
-  const first = song.entries?.[0]
-  return first ? first.source + ':' + first.item.id : song.url
+  return song.url
 }

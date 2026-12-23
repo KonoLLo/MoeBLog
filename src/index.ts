@@ -16,7 +16,6 @@ import blog from './modules/blog'
 import rss from './modules/blog/rss'
 import seo from './modules/blog/seo'
 import meta from './modules/meta'
-import lxSources from './modules/lxSources'
 import video from './modules/video'
 import drive from './modules/drive'
 import ai from './modules/ai'
@@ -234,7 +233,6 @@ app.route('/api/blog', blog)
 app.route('/', rss)
 app.route('/', seo)
 app.route('/api', meta)
-app.route('/api/music/lx', lxSources)
 app.route('/api/video', video)
 app.route('/api/drive', drive)
 app.route('/api/ai', ai)
@@ -256,7 +254,6 @@ const SPA_ROUTES = new Set([
   'blog',
   'blog/post',
   'video',
-  'music',
   'drive',
   'comic',
   'tavern',

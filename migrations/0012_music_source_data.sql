@@ -1,6 +1,3 @@
--- 用户导入的音乐源插件脚本与登录配置。仅保存用户主动导入的数据，不预置任何内置源。
-CREATE TABLE IF NOT EXISTS music_source_data (
-  id TEXT PRIMARY KEY,
-  script TEXT,
-  login TEXT
-);
+-- 已退役的 MusicFree / LX Music 音源功能；保留历史迁移名称供 D1 记录。
+-- 新安装与尚未应用此版本的数据库不再创建相关表；既有数据不在此处清理。
+SELECT 1;

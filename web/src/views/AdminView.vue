@@ -16,7 +16,6 @@ import {
   LogOut,
   Menu,
   MessageSquare,
-  Music,
   PanelLeftClose,
   PanelLeftOpen,
   PenLine,
@@ -36,7 +35,6 @@ import DrivePanel from '@/components/admin/DrivePanel.vue'
 import ImagesPanel from '@/components/admin/ImagesPanel.vue'
 import ComicSourcesPanel from '@/components/admin/ComicSourcesPanel.vue'
 import BookSourcesPanel from '@/components/admin/BookSourcesPanel.vue'
-import MusicPanel from '@/components/admin/MusicPanel.vue'
 import AiPanel from '@/components/admin/AiPanel.vue'
 import MonitorPanel from '@/components/admin/MonitorPanel.vue'
 import SecurityPanel from '@/components/admin/SecurityPanel.vue'
@@ -67,7 +65,6 @@ const MENU: MenuGroup[] = [
       { id: 'vsites', label: '视频源', icon: Film },
       { id: 'csrc', label: '漫画源', icon: Server },
       { id: 'bsrc', label: '小说源', icon: BookOpen },
-      { id: 'music', label: '音乐源', icon: Music },
     ],
   },
   {
@@ -97,7 +94,6 @@ const PANELS: Record<string, any> = {
   img: ImagesPanel,
   csrc: ComicSourcesPanel,
   bsrc: BookSourcesPanel,
-  music: MusicPanel,
   monitor: MonitorPanel,
   security: SecurityPanel,
   site: SiteSettingsPanel,
@@ -120,7 +116,7 @@ const pwd = ref('')
 const logging = ref(false)
 const loginMsg = ref('')
 
-const SOURCE_TABS = ['vsites', 'csrc', 'bsrc', 'music']
+const SOURCE_TABS = ['vsites', 'csrc', 'bsrc']
 const panel = computed(() => PANELS[tab.value])
 const isSourceTab = computed(() => SOURCE_TABS.includes(tab.value))
 const currentLabel = computed(

@@ -4,10 +4,9 @@ import { router } from './router'
 import { applyPrefs, applySiteDefaults } from './lib/prefs'
 import { loadSiteConfig } from './lib/siteConfig'
 import { attachOverlayScroll } from './lib/overlayScroll'
-import { flushMusicProgress } from './music/player'
 import './styles/main.css'
 
-const mediaRoutes = new Set(['read','comic','music','video'])
+const mediaRoutes = new Set(['read','comic','video'])
 let mediaStyles: Promise<unknown> | undefined
 router.beforeEach(async to => {
   if (!mediaRoutes.has(String(to.name))) return
@@ -17,7 +16,6 @@ router.beforeEach(async to => {
 })
 router.afterEach((to, _from, failure) => {
   if (failure) return
-  flushMusicProgress()
   const enabled = mediaRoutes.has(String(to.name))
   document.documentElement.classList.toggle('polish', enabled)
   document.documentElement.classList.toggle('edition', enabled)

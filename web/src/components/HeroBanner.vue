@@ -7,8 +7,6 @@ import { publicAssetUrl } from '@/lib/assets'
 import { whenPageLoaded } from '@/lib/postLoad'
 import {
   SITE_DEFAULTS,
-  imageVariantSrcset,
-  fallbackImageVariant,
   assetDisplayUrl,
   isInternalLink,
   linkUrl,
@@ -51,6 +49,10 @@ function skySources(url:string) {
   if (!isSky(url)) return undefined
   return publicAssetUrl('/deco/hero-sky-mobile.webp') + ' 1200w, ' +
     publicAssetUrl('/deco/hero-sky-hd.webp') + ' 2172w'
+}
+/** Built-in responsive sky images retain the original JPEG fallback. */
+function fallbackSkySource(event: Event): void {
+  (event.target as HTMLImageElement)?.removeAttribute('srcset')
 }
 const covers = ref<string[]>([])
 const loaded = ref<boolean[]>([])
@@ -222,10 +224,10 @@ onBeforeUnmount(() => {
         <img
           v-if="loaded[i]"
           :src="u"
-          :srcset="imageVariantSrcset(u) || skySources(u)"
+          :srcset="skySources(u)"
           sizes="100vw"
           :data-sky="isSky(u) || undefined"
-          @error="fallbackImageVariant"
+          @error="fallbackSkySource"
           alt=""
           referrerpolicy="no-referrer"
           decoding="async"

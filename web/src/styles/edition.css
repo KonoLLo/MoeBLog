@@ -4,7 +4,7 @@ html.edition main{font-family:var(--font-ui)}
 .edition .d-head.browse-hero.card{display:flex;justify-content:space-between;gap:20px}
 .edition .d-nav,.edition .d-nav button,.edition .ed-heading,.edition .ed-heading h2,.edition .ed-heading button,.edition .d-steps{display:flex;align-items:center}
 .edition .d-nav{gap:25px}
-.edition .d-nav h1,.edition .music .browse-hero__title,.edition .byline h1{font-size:var(--type-title);line-height:1.25;font-weight:700;letter-spacing:-.015em}
+.edition .d-nav h1,.edition .byline h1{font-size:var(--type-title);line-height:1.25;font-weight:700;letter-spacing:-.015em}
 .edition .d-nav button{gap:5px;min-height:var(--touch-target);position:relative;color:var(--soft-type);font-weight:550;white-space:nowrap}
 .edition .d-nav button span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
 .edition .d-nav .active,.edition .d-nav button:hover{color:var(--ed-blue)}
@@ -15,7 +15,7 @@ html.edition .browse-hero.card .searchbar{padding:4px;background:var(--tint);bor
 html.edition .browse-hero.card .searchbar:focus-within{border-color:var(--primary);background:var(--surface)}
 html.edition .browse-hero .searchbar>button.btn{border-radius:9px;min-height:var(--touch-target);height:var(--touch-target);padding-inline:20px}
 html.edition .browse-hero .searchbar>button.btn:disabled{background:var(--primary-soft);color:var(--primary);cursor:default}
-html.edition .d-head .searchbar .inp,html.edition .music .searchbar .inp{height:var(--touch-target);min-height:var(--touch-target)}
+html.edition .d-head .searchbar .inp{height:var(--touch-target);min-height:var(--touch-target)}
 .edition :is(.features,.album-rows,.d-grid)>*{min-width:0}
 .edition .album-rows button>span{min-width:0}
 .edition .album-rows small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -51,7 +51,7 @@ html.edition .d-head .searchbar .inp,html.edition .music .searchbar .inp{height:
  .edition .d-head.browse-hero.card{flex-direction:column;align-items:stretch;gap:11px}
  .edition .d-nav{gap:20px}
  .edition .d-head .searchbar{width:100%}
- .edition .d-nav h1,.edition .music .browse-hero__title,.edition .byline h1{font-size:var(--type-title)}
+ .edition .d-nav h1,.edition .byline h1{font-size:var(--type-title)}
  .edition .d-nav button{font-size:14px}
  .edition .discovery{display:flex;flex-direction:column;gap:21px}
  .edition .d-update,.edition .d-library{margin:0}
@@ -90,6 +90,3 @@ html.edition .d-head .searchbar .inp,html.edition .music .searchbar .inp{height:
 
 html.edition #app>main.page{padding-bottom:12px}
 html.edition #app>.ft{margin-top:18px}
-html.edition #app>.dock-space{height:0}
-html.edition #app>.dock-space+.ft{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
-html.edition main>.music{padding-bottom:0}

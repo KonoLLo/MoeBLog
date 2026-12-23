@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
-import { publicSourceLevels, setSourceSpecial } from '../../lib/sourceLevel'
+import { setSourceSpecial } from '../../lib/sourceLevel'
+import { BOOK_NON_AUDIO_SQL, isDedicatedAudioBookSource, isDedicatedAudioBookRule } from '../../lib/bookSourceKind'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
@@ -21,11 +22,11 @@ const read = new Hono<{ Bindings: Bindings }>()
 /** 启用的书源：规则 JSON 一起给前端，前端负责解析 */
 read.get('/sources', async (c) => {
   // 整份规则集进 KV，后台写操作会清键；避免每次进小说页都重读 D1 并序列化
-  const sources = await cached(c.env, 'read-sources-public-v3', 3600, async () => {
+  const sources = await cached(c.env, 'read-sources-public-v4', 3600, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT id, name, source_url,
         CASE WHEN json_valid(rule_json) THEN json_remove(rule_json,'$.loginUi','$.loginUrl','$.loginCheckJs') ELSE rule_json END AS rule_json,
-        is_special FROM book_sources WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id`,
+        is_special FROM book_sources WHERE enabled = 1 AND ${BOOK_NON_AUDIO_SQL} ORDER BY COALESCE(sort_order, id), id`,
     ).all()
     return results ?? []
   })
@@ -37,7 +38,10 @@ read.get('/sources', async (c) => {
 /** 搜索前读取轻量分类，避免浏览器/脚本长缓存影响最新管理员分级。 */
 read.get('/source-levels', async c => {
   c.header('Cache-Control', 'private, no-store')
-  return c.json({ sources: await publicSourceLevels(c.env.DB, 'book_sources') })
+  const { results } = await c.env.DB.prepare(
+    `SELECT id, is_special FROM book_sources WHERE enabled = 1 AND ${BOOK_NON_AUDIO_SQL} ORDER BY id`,
+  ).all<{ id: number; is_special: number }>()
+  return c.json({ sources: results ?? [] })
 })
 
 read.post('/sign', async (c) => {
@@ -65,10 +69,10 @@ read.post('/sign', async (c) => {
   let ttl = 600
   if (Number.isInteger(sourceId) || sourceKey) {
     const row = Number.isInteger(sourceId)
-      ? await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE id = ? AND enabled = 1')
+      ? await c.env.DB.prepare(`SELECT id, source_url, rule_json FROM book_sources WHERE id = ? AND enabled = 1 AND ${BOOK_NON_AUDIO_SQL}`)
           .bind(sourceId)
           .first<{ id: number; source_url: string; rule_json: string }>()
-      : await c.env.DB.prepare('SELECT id, source_url, rule_json FROM book_sources WHERE source_url = ? AND enabled = 1')
+      : await c.env.DB.prepare(`SELECT id, source_url, rule_json FROM book_sources WHERE source_url = ? AND enabled = 1 AND ${BOOK_NON_AUDIO_SQL}`)
           .bind(sourceKey)
           .first<{ id: number; source_url: string; rule_json: string }>()
     if (!row) return c.json({ error: '书源不可用' }, 403)
@@ -88,14 +92,14 @@ admin.use('*', async(c,next)=>{ await next(); c.header('Cache-Control','private,
 /** 写操作后统一清源缓存，挂中间件是为了让以后新增的写接口自动生效 */
 admin.use('*', async (c, next) => {
   await next()
-  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'read-sources-public-v3')
+  if (c.req.method !== 'GET' && c.res.status < 400) await invalidate(c.env, 'read-sources-public-v4')
 })
 
 admin.get('/sources', async (c) => {
   const { results } = await c.env.DB.prepare(
     `SELECT id, name, source_url, enabled, is_special, length(rule_json) AS rule_size,
       ${BOOK_PUBLIC_CONFIG_SUMMARY_COLUMNS}, last_checked_at, last_latency_ms
-     FROM book_sources ORDER BY COALESCE(sort_order, id), id`,
+     FROM book_sources WHERE ${BOOK_NON_AUDIO_SQL} ORDER BY COALESCE(sort_order, id), id`,
   ).all()
   return c.json({ sources: results ?? [] })
 })
@@ -170,12 +174,10 @@ admin.post('/sources/batch', async (c) => {
   const stmts = ids.map((id) =>
     action === 'delete'
       ? c.env.DB.prepare('DELETE FROM book_sources WHERE id = ?').bind(id)
-      : c.env.DB.prepare('UPDATE book_sources SET enabled = ? WHERE id = ?').bind(action === 'enable' ? 1 : 0, id),
+      : c.env.DB.prepare(`UPDATE book_sources SET enabled = ? WHERE id = ?${action === 'enable' ? ' AND ' + BOOK_NON_AUDIO_SQL : ''}`).bind(action === 'enable' ? 1 : 0, id),
   )
   await c.env.DB.batch(stmts)
-  if (action === 'delete') {
-    await Promise.all(ids.map((id) => invalidateSourceConfig(c.env, 'book', id)))
-  }
+  await Promise.all(ids.map((id) => invalidateSourceConfig(c.env, 'book', id)))
   return c.json({ ok: true, count: ids.length })
 })
 
@@ -219,7 +221,7 @@ admin.post('/sources', async (c) => {
   let skipped = 0
 
   for (const raw of list) {
-    if (!raw || typeof raw !== 'object') {
+    if (!raw || typeof raw !== 'object' || isDedicatedAudioBookSource(raw)) {
       skipped++
       continue
     }
@@ -276,10 +278,12 @@ admin.put('/sources/:id', async (c) => {
   const enabled = body.enabled != null ? (body.enabled ? 1 : 0) : cur.enabled
   const rule = body.rule != null ? JSON.stringify(body.rule) : cur.rule_json
   if (!name) return c.json({ error: '名称不能为空' }, 400)
+  if (isDedicatedAudioBookRule(rule)) return c.json({ error: '本站不再支持有声书源' }, 400)
 
   await c.env.DB.prepare('UPDATE book_sources SET name = ?, enabled = ?, rule_json = ? WHERE id = ?')
     .bind(name, enabled, rule, id)
     .run()
+  await invalidateSourceConfig(c.env, 'book', id)
 
   return c.json({ ok: true })
 })

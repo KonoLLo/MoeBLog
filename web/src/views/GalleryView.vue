@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { originalOnPreviewError } from '@/lib/imageThumbnail'
-import { imageVariantSrcset } from '@/lib/siteConfig'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronLeft, ChevronRight, Folder, Loader2, X } from 'lucide-vue-next'
@@ -145,9 +144,7 @@ onBeforeUnmount(() => {
         @click="idx = i"
       >
         <img
-          :src="imageVariantSrcset(img.url) ? img.url : (img.thumb_url || img.url)"
-          :srcset="imageVariantSrcset(img.url)"
-          sizes="(max-width: 500px) 90vw, 300px"
+          :src="img.thumb_url || img.url"
           @error="originalOnPreviewError($event,img.url)"
           :alt="img.name"
           loading="lazy"

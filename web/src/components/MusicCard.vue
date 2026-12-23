@@ -60,6 +60,7 @@ import {
   toggleDrawer,
   holdScroll,
   start,
+  stop,
 } from '@/music/player'
 let unmounted = false
 let io: IntersectionObserver | undefined
@@ -91,16 +92,17 @@ onBeforeUnmount(() => {
   unmounted = true
   io?.disconnect()
   io = undefined
+  stop()
 })
 </script>
 
 <template>
   <section ref="box" @pointerdown="kick" @focusin="kick" class="card card-soft pb-4">
-    <h2 class="h-side"><RouterLink to="/music/">音乐 ›</RouterLink></h2>
+    <h2 class="h-side">音乐</h2>
 
     <div v-if="!configured" class="px-2.5">
       <p class="px-3 text-[13px] leading-relaxed text-faint">
-        还没有音乐。在后台「音乐源」启用授权 LX 音源，或配置直连歌单 / Meting。
+        暂无音乐。在后台「首页播放器」配置公开 Meting 歌单。
       </p>
     </div>
 

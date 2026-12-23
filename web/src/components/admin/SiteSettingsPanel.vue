@@ -215,12 +215,13 @@ const ALL = [
   ...INTEGRATION_FIELDS,
   ...HERO_FIELDS,
   { key: 'hero_carousel_seconds' },
-  { key: 'image_variants' },
   ...VERIFY_FIELDS,
   ...ANALYTICS_FIELDS,
   ...CUSTOM_FIELDS,
   ...MAINT_FIELDS,
 ]
+
+const METING_FIELDS=['music_api','music_server','music_type','music_id','music_autoplay','music_play_mode','music_volume'] as const
 
 const TAB_KEYS: Record<TabId, readonly string[]> = {
   basic: BASIC_FIELDS.map((f) => f.key),
@@ -233,7 +234,7 @@ const TAB_KEYS: Record<TabId, readonly string[]> = {
     ...HITOKOTO.map((f) => f.key),
   ],
   nav: ['nav_menu', ...FOOTER_FIELDS.map((f) => f.key)],
-  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls', 'image_variants'],
+  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls', ...METING_FIELDS],
   appearance: [
     'live2d_enabled',
     'live2d_model',
@@ -343,6 +344,7 @@ function collectValues(): Record<string, string> {
   for (const key of ['image_proxy', 'bangumi_api', 'asset_cdn_base']) {
     values[key] = (form[key] || '').trim()
   }
+  for (const key of METING_FIELDS) values[key]=(form[key]||'').trim()
   return values
 }
 
@@ -477,7 +479,7 @@ async function load() {
   loading.value = true
   err.value = ''
   try {
-    const cfg = await api<Record<string, string>>('/api/site-config', { cache: 'no-store' })
+    const [cfg, music] = await Promise.all([api<Record<string, string>>('/api/site-config', { cache: 'no-store' }),api<Record<string,string>>('/api/blog/admin/config/music',{cache:'no-store'})])
     let coverUrls: string[]
     if (typeof cfg.cover_urls === 'string') {
       coverUrls = siteCoverUrls(cfg.cover_urls, 24)
@@ -486,6 +488,12 @@ async function load() {
       coverUrls = cover.urls || []
     }
     for (const f of ALL) form[f.key] = cfg[f.key] ?? ''
+    for(const key of METING_FIELDS)form[key]=music[key]??''
+    form.music_server ||= 'netease'
+    form.music_type ||= 'playlist'
+    form.music_play_mode ||= 'list'
+    form.music_volume ||= '0.7'
+    form.music_autoplay ||= 'false'
     live2d.value = cfg.live2d_enabled !== 'false'
     modelText.value = live2dModelUrls(cfg.live2d_model).join('\n')
     statusOn.value = cfg.status_enable !== 'false'
@@ -960,16 +968,19 @@ onMounted(load)
           </div>
         </section>
         <section class="card mt-4 p-5">
-          <h3 class="h-sec mb-4">响应式缩略图（可选）</h3>
-          <div class="field">
-            <label for="st-image-variants">原图地址 → 已上传的尺寸版本（JSON）</label>
-            <textarea id="st-image-variants" v-model="form.image_variants" class="ta !min-h-[130px]"
-              maxlength="8000" placeholder='{"https://example.com/original.webp":[{"url":"https://example.com/small.webp","width":448}]}'></textarea>
+          <h3 class="h-sec mb-4">首页 Meting 播放器</h3>
+          <p class="mb-3 text-sm text-dim">仅首页小组件播放。填写您有权使用的公开 HTTPS 接口，留空关闭。</p>
+          <div class="field"><label for="st-meting-api">Meting API</label><input id="st-meting-api" v-model="form.music_api" class="inp" maxlength="1024" placeholder="https://example.com/api?server=:server&amp;type=:type&amp;id=:id"/></div>
+          <div class="grid gap-3 md:grid-cols-3">
+            <div class="field"><label>平台</label><SelectMenu v-model="form.music_server" block :options="[{value:'netease',label:'网易云'},{value:'tencent',label:'QQ 音乐'},{value:'kugou',label:'酷狗'},{value:'xiami',label:'虾米'}]"/></div>
+            <div class="field"><label>类型</label><SelectMenu v-model="form.music_type" block :options="[{value:'playlist',label:'歌单'},{value:'song',label:'单曲'},{value:'album',label:'专辑'},{value:'artist',label:'歌手'}]"/></div>
+            <div class="field"><label for="st-meting-id">ID</label><input id="st-meting-id" v-model="form.music_id" class="inp" maxlength="96"/></div>
           </div>
-          <p class="mt-2 text-[12px] leading-relaxed text-faint">
-            支持首页、文章列表、头像、相册和轮播图。先用现有图床上传等比例缩略图，再填写实际宽度；每个原图最多 4 个尺寸，最多 24 张原图。
-            只填无凭据、无查询参数的公开图片地址。留空或缩略图失效时仍使用原图；相册大图预览始终使用原图。
-          </p>
+          <div class="grid gap-3 md:grid-cols-2">
+            <div class="field"><label>播放模式</label><SelectMenu v-model="form.music_play_mode" block :options="[{value:'list',label:'列表循环'},{value:'one',label:'单曲循环'},{value:'random',label:'随机播放'}]"/></div>
+            <div class="field"><label for="st-meting-volume">默认音量</label><input id="st-meting-volume" v-model="form.music_volume" class="inp" type="number" min="0" max="1" step="0.05"/></div>
+          </div>
+          <label class="flex min-h-11 items-center gap-2 text-sm"><input :checked="form.music_autoplay==='true'" class="adm-cb" type="checkbox" @change="form.music_autoplay=String(($event.target as HTMLInputElement).checked)"/>自动播放</label>
         </section>
       </div>
 

@@ -2,8 +2,8 @@ import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, chapterUrls, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
-import { textSupplement, localTimedLyrics, mainTextInterleave, mainTextAll, textOnlyLayout } from './legadoSelection'
-import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
+import { textSupplement, mainTextInterleave, mainTextAll, textOnlyLayout } from './legadoSelection'
+import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
 
@@ -1678,17 +1678,19 @@ export async function search(
   page = 1,
   opts?: BookFetchOptions,
 ): Promise<BookItem[]> {
+  if(sourceMediaKind(src)==='audio')return []
   const id = src.sourceId ?? src.bookSourceUrl
   const signed=(src.ruleSearch?.bookList||src.ruleExplore?.bookList)?.trim().match(/^[+-]/)
   const cacheKey = `book:search:${signed?'v2:direction':'v2'}:${id}:${hashText(`${key}|${page}${signed?'|'+(src.ruleSearch?.bookList||src.ruleExplore?.bookList):''}`)}`
   if (opts?.fresh) cacheDelete(cacheKey)
-  return cached(
+  const list=await cached(
     cacheKey,
     TTL.search,
     (signal) => searchRaw(src, key, page, signal, !!opts?.fresh),
     opts?.signal,
     (list) => list.length > 0,
   )
+  return list.filter(row=>row.mediaKind!=='audio')
 }
 
 export interface ExploreCategory {
@@ -1809,17 +1811,19 @@ export async function explore(
   page = 1,
   opts?: BookFetchOptions,
 ): Promise<BookItem[]> {
+  if(sourceMediaKind(src)==='audio')return []
   const id = src.sourceId ?? src.bookSourceUrl
   const signed=src.ruleExplore?.bookList?.trim().match(/^[+-]/)
   const cacheKey = `book:explore:${/\b(shencou|wowenku)\.com/i.test(src.bookSourceUrl) ? 'v3' : 'v2'}${signed?':direction':''}:${id}:${hashText(signed?categoryUrl+'|'+src.ruleExplore?.bookList:categoryUrl)}:${page}`
   if (opts?.fresh) cacheDelete(cacheKey)
-  return cached(
+  const list=await cached(
     cacheKey,
     TTL.explore,
     (signal) => exploreRaw(src, categoryUrl, page, signal, !!opts?.fresh),
     opts?.signal,
     (list) => list.length > 0,
   )
+  return list.filter(row=>row.mediaKind!=='audio')
 }
 
 // 详情字段共用预处理结果，避免为每个字段重新运行同一脚本。
@@ -1908,6 +1912,7 @@ export async function bookInfo(
   bookUrl: string,
   opts?: BookFetchOptions,
 ): Promise<BookInfo> {
+  if(sourceMediaKind(src)==='audio')throw Error('不支持听书源')
   const id = src.sourceId ?? src.bookSourceUrl
   const cacheKey = `book:info:${id}:${hashText(bookUrl)}`
   if (opts?.fresh) cacheDelete(cacheKey)
@@ -2091,6 +2096,7 @@ export async function toc(
   tocUrl?: string,
   opts?: BookFetchOptions,
 ): Promise<Chapter[]> {
+  if(sourceMediaKind(src)==='audio')return []
   const id = src.sourceId ?? src.bookSourceUrl
   const parsedDirection=tocDirection(src.ruleToc?.chapterList)
   const directionKey=parsedDirection.direction?JSON.stringify([parsedDirection.direction,parsedDirection.rule]):''
@@ -2103,7 +2109,7 @@ export async function toc(
     opts?.signal,
     (list) => list.some(isReadableChapter),
   )
-  return chapters.map((chapter,index)=>({...chapter,index}))
+  return chapters.map((chapter,index)=>({...chapter,index})).filter(ch=>ch.mediaKind!=='audio')
 }
 
 /** 目录翻页上限：规则写错时别把源站抓爆 */
@@ -2501,7 +2507,7 @@ export function chapterContentTitle(src:BookSource,chapter:Chapter,html:string,n
 export async function chapterContent(src: BookSource, chapter: Chapter, opts?: BookFetchOptions) {
   throwIfAborted(opts?.signal)
   if(!isReadableChapter(chapter))throw Error('分卷标题或空地址不是可阅读章节')
-  if(chapter.mediaKind&&chapter.mediaKind!=='text')throw Error('该章节不是文字正文，请使用对应媒体浏览器')
+  if((chapter.mediaKind??sourceMediaKind(src))!=='text')throw Error('该章节不是文字正文，请使用对应媒体浏览器')
   // 主地址为空时只会缓存备用正文。回看时直接复用，避免重复等待无效地址。
   if (chapter.alternate && !opts?.fresh) {
     const hit = cachedChapterHtml(cacheGet<unknown>(contentKey(src, chapter.url,opts?.nextChapterUrls))) ??
@@ -2512,7 +2518,7 @@ export async function chapterContent(src: BookSource, chapter: Chapter, opts?: B
 }
 
 /** Resolve a rule only for the explicitly selected media chapter. */
-async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOptions|undefined,multiple:boolean,onPayload?:(text:string)=>void):Promise<string>{
+async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOptions|undefined,multiple:boolean):Promise<string>{
   throwIfAborted(opts?.signal)
   const ctx=ctxOf(src,{...opts,bookUrl:chapter.bookUrl})
   ctx.chapter={values:{},title:chapter.name,index:chapter.index}
@@ -2527,22 +2533,9 @@ async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOp
       else root=new DOMParser().parseFromString(payload,'text/html')
     }
     value=await pick(ctx,root,rule,chapter.url,multiple)
-    if(direct===null&&/^https?:\/\//i.test(chapter.url))onPayload?.(payload)
   }
   throwIfAborted(opts?.signal)
   return value.trim()
-}
-
-/** No new credential, redirect or protected-media permission. */
-export async function chapterMediaResource(src: BookSource, chapter: Chapter, opts?: BookFetchOptions): Promise<{kind:'audio';url:string;rawLrc?:string}> {
-  throwIfAborted(opts?.signal)
-  if((chapter.mediaKind??sourceMediaKind(src))!=='audio')throw Error('该章节不是已识别的音频类型')
-  if(chapter.isVip||chapter.isPay||chapter.isVolume)throw Error('会员、付费或分卷章节暂不支持直接播放')
-  let payload=''
-  const url=publicAudioUrl(await chapterMediaValue(src,chapter,opts,false,src.ruleContent?.subContent?text=>{payload=text}:undefined))
-  if(!url)throw Error('未获得可直接播放的公开 HTTPS 音频地址（列表、凭据或受保护媒体暂不支持）')
-  const rawLrc=payload?localTimedLyrics(src.ruleContent?.subContent,payload):''
-  return rawLrc?{kind:'audio',url,rawLrc}:{kind:'audio',url}
 }
 
 /** Strict direct public image pages; return metadata only, no image bytes or

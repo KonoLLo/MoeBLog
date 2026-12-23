@@ -37,23 +37,6 @@ export function isBookAddress(raw: string): boolean {
   if (raw.startsWith('data:')) return isLegadoDataAddress(raw)
   try { const u = new URL(raw); return /^https?:$/.test(u.protocol) && !u.username && !u.password } catch { return false }
 }
-/** Direct public HTTPS audio only. Never accept opaque URL options, protected
- * tokens, DRM segments, a non-public host, or an arbitrary data URI. */
-export function publicAudioUrl(raw: unknown): string | null {
-  if (typeof raw !== 'string' || !raw || raw.length > 4096 || /[\x00-\x20\x7f\\]/.test(raw)) return null
-  try {
-    const u = new URL(raw)
-    if (u.protocol !== 'https:' || u.username || u.password || u.port || u.hash || !isPublicHost(u.hostname) ||
-        !/\.(?:mp3|m4a|m4b|aac|ogg|oga|opus|flac|wav|weba)$/i.test(u.pathname) ||
-        /(?:^|\/)(?:drm|license|pay|vip)(?:\/|$)/i.test(u.pathname)) return null
-    for (const [key, value] of u.searchParams) {
-      if (/token|key|auth|sign|session|password|ticket|cookie|license|drm|credential|secret/i.test(key) ||
-          value.length > 128 || /https?:|__MOE_SRC_/i.test(value)) return null
-    }
-    return u.href
-  } catch { return null }
-}
-
 /** Conservative public raster URL check. Authenticated, signed, SVG, private
  * or opaque resource addresses are never sent to the direct image reader. */
 export function publicImageUrl(raw: unknown): string | null {

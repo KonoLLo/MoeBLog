@@ -1,6 +1,5 @@
 import type { Bindings } from './types'
 import { cached } from './cache'
-import { compactImageVariants } from './imageVariants'
 import { isMetingConfigKey, sanitizeMetingValue } from './metingConfig'
 
 export const SITE_DEFAULTS = {
@@ -13,12 +12,12 @@ export const SITE_DEFAULTS = {
   maintenance_message: '站点正在维护升级，请稍后再来。',
 } as const
 
-/** Historical MusicFree values remain in D1 but are no longer used or exposed. */
-export const RETIRED_MUSIC_CONFIG_KEYS = [
-  'music_sources', 'music_fixed',
-  'music_order', 'music_kinds', 'music_plugins', 'music_default',
+/** Retired music-source, direct-track and manual image mapping values remain in D1, no longer used or exposed. */
+export const RETIRED_SITE_CONFIG_KEYS = [
+  'music_sources', 'music_fixed', 'music_tracks',
+  'music_order', 'music_kinds', 'music_plugins', 'music_default', 'image_variants',
 ] as const
-const RETIRED_MUSIC_CONFIG = new Set<string>(RETIRED_MUSIC_CONFIG_KEYS)
+const RETIRED_SITE_CONFIG = new Set<string>(RETIRED_SITE_CONFIG_KEYS)
 
 export const PUBLIC_SITE_CONFIG_KEYS = [
   'site_name','site_slogan','site_description','site_keywords','site_url','site_logo_url','site_favicon_url',
@@ -27,12 +26,12 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'status_enable','status_current','status_text_online','status_text_energetic','status_text_emo',
   'status_text_study','status_text_busy','status_text_dnd','status_text_sleep','status_text_away',
   'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
-  'music_autoplay','music_play_mode','music_volume','music_tracks',
+  'music_autoplay','music_play_mode','music_volume',
   'music_api','music_server','music_type','music_id',
   'book_default','comic_default','video_default',
   'live2d_enabled','live2d_model',
   'ad_filter_code',
-  'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls','image_variants',
+  'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls',
   'footer_copyright','footer_icp','footer_since',
   'default_hue','default_dark',
   'posts_per_page','rss_enabled','rss_limit','comments_enabled','comment_max_length','comment_author_max_length',
@@ -188,7 +187,7 @@ function compactCoverUrls(raw: string): string {
 export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(cfg ?? {})) {
-    if (k === 'live2d_base' || RETIRED_MUSIC_CONFIG.has(k)) continue
+    if (k === 'live2d_base' || RETIRED_SITE_CONFIG.has(k)) continue
     if (isMetingConfigKey(k)) {
       const safe = sanitizeMetingValue(k, v)
       if (safe !== null) out[k] = safe
@@ -199,9 +198,7 @@ export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, 
         ? sanitizeLive2dModelValue(v)
         : k === 'cover_urls'
           ? compactCoverUrls(v)
-          : k === 'image_variants'
-            ? compactImageVariants(v)
-            : v
+          : v
   }
   return out
 }
@@ -240,10 +237,10 @@ export async function getPublicSiteConfig(env: Bindings): Promise<Record<string,
   })
   // A previous deployment's cached config may still contain retired values.
   // Filter at read time rather than mutating historical D1/KV rows.
-  if (Object.keys(config).some(key => RETIRED_MUSIC_CONFIG.has(key) || isMetingConfigKey(key))) {
+  if (Object.keys(config).some(key => RETIRED_SITE_CONFIG.has(key) || isMetingConfigKey(key))) {
     const visible = { ...config }
     for (const key of Object.keys(visible)) {
-      if (RETIRED_MUSIC_CONFIG.has(key)) delete visible[key]
+      if (RETIRED_SITE_CONFIG.has(key)) delete visible[key]
       else if (isMetingConfigKey(key)) {
         const safe = sanitizeMetingValue(key, visible[key])
         if (safe === null) delete visible[key]

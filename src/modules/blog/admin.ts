@@ -5,7 +5,7 @@ import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, segment, shapeP
 import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
 import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
-import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_MUSIC_CONFIG_KEYS, readSiteConfig, sanitizeLive2dModelValue } from '../../lib/site'
+import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_SITE_CONFIG_KEYS, readSiteConfig, sanitizeLive2dModelValue } from '../../lib/site'
 import { isMetingConfigKey, sanitizeMetingValue } from '../../lib/metingConfig'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
@@ -25,7 +25,7 @@ const REDACTED_CONFIG_KEYS = new Set([
 ])
 
 const BLOCKED_CONFIG_KEYS = new Set(
-  [...REDACTED_CONFIG_KEYS].filter((key) => key !== 'gemini_key').concat(RETIRED_MUSIC_CONFIG_KEYS),
+  [...REDACTED_CONFIG_KEYS].filter((key) => key !== 'gemini_key').concat(RETIRED_SITE_CONFIG_KEYS),
 )
 
 const PUBLIC_CONFIG_KEYS = new Set<string>(PUBLIC_SITE_CONFIG_KEYS as readonly string[])
@@ -285,7 +285,7 @@ export function adminRoutes() {
 
   /** 后台音乐设置读取主库，避免公开 KV 的旧配置覆盖刚保存的表单。 */
   admin.get('/config/music', async (c) => {
-    const keys = ['music_autoplay', 'music_play_mode', 'music_volume', 'music_tracks',
+    const keys = ['music_autoplay', 'music_play_mode', 'music_volume',
       'music_api', 'music_server', 'music_type', 'music_id']
     const stored = await readSiteConfig(c.env.DB, keys)
     const config: Record<string, string> = {}
@@ -301,8 +301,8 @@ export function adminRoutes() {
   admin.get('/config', async (c) => {
     const { results } = await c.env.DB.prepare(
       `SELECT key, value FROM site_config WHERE key <> 'live2d_base'
-       AND key NOT IN (${RETIRED_MUSIC_CONFIG_KEYS.map(() => '?').join(',')}) ORDER BY key`,
-    ).bind(...RETIRED_MUSIC_CONFIG_KEYS).all<{ key: string; value: string }>()
+       AND key NOT IN (${RETIRED_SITE_CONFIG_KEYS.map(() => '?').join(',')}) ORDER BY key`,
+    ).bind(...RETIRED_SITE_CONFIG_KEYS).all<{ key: string; value: string }>()
     const config = (results ?? []).map((row) =>
       REDACTED_CONFIG_KEYS.has(row.key)
         ? { ...row, value: row.value ? '********' : '' }

@@ -21,7 +21,7 @@ import {bookKind} from '@/lib/sourceSnapshot'
 import { shencouCover } from '@/lib/shencouCover'
 import Discovery from '@/components/Discovery.vue'
 import {choose} from '@/lib/discoveryRows'
-import {bookInfo as loadBookInfo,chapterContent,chapterContentTitle,chapterMediaResource,chapterImageResources,sourceMediaKind,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
+import {bookInfo as loadBookInfo,chapterContent,chapterContentTitle,chapterImageResources,sourceMediaKind,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
   type BookInfo,
   type BookItem,
   type BookSource,
@@ -47,9 +47,6 @@ import RecentList from '@/components/RecentList.vue'
 import LazyImage from '@/components/LazyImage.vue'
 
 import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
-import { prepareLegadoAudioQueue, legadoAlbumIdentity, legadoChapterIdentity } from '@/music/legadoAudioQueue'
-import { readAlbumProgress } from '@/music/progress'
-import { enqueue } from '@/music/player'
 
 interface SourceRow {
   id: number
@@ -76,7 +73,6 @@ const stage = ref<Stage>('home')
 
 // 正文页收起站点导航和头图，换全屏阅读；退出阅读态就恢复
 watch(stage, (s) => {
-  if (s !== 'detail') { legadoAudioScope.abort(); preparingAudio.value=false }
   immersive.value = s === 'reader'
   if (s !== 'reader') {
     readerScope.abort()
@@ -95,7 +91,6 @@ const categoryScope = new RequestScope()
 const searchScope = new RequestScope()
 const detailScope = new RequestScope()
 const readerScope = new RequestScope()
-const legadoAudioScope = new RequestScope()
 // 小说预取的是正文，按正文缓存期限移交，避免慢源超过一分钟就被取消重拉。
 const prefetchScope = new NextChapter<string>(TTL.content)
 
@@ -108,7 +103,6 @@ onBeforeUnmount(() => {
   searchScope.abort()
   detailScope.abort()
   readerScope.abort()
-  legadoAudioScope.abort()
   prefetchScope.abort()
   immersive.value = false
   document.body.style.removeProperty('--reader-bg')
@@ -156,8 +150,6 @@ const chapterCount=computed(()=>chapters.value.filter(isReadableChapter).length)
 const curChapter = ref<Chapter | null>(null)
 const chapterTitle = ref('')
 const shownChapterTitle=computed(()=>chapterTitle.value||curChapter.value?.name||'')
-const preparingAudio = ref(false)
-const audioRecent = ref<Chapter | null>(null)
 const html = ref('')
 const imagePages=ref<string[]>([])
 const imageRecent=ref<Chapter|null>(null)
@@ -634,7 +626,7 @@ let pickSeq = 0
 /** 小说书源列表走会话缓存，切页回来不再重复请求和解析 */
 function loadSourceList(signal?: AbortSignal) {
   return cached<BookSource[]>(
-    'book:sources:v2',
+    'book:sources:v3',
     TTL.sources,
     async (runSignal) => {
       const d = await api<{ sources: SourceRow[] }>('/api/read/sources?v=2', { signal: runSignal })
@@ -657,7 +649,7 @@ function loadSourceList(signal?: AbortSignal) {
           sourceId: s.id,
           isSpecial: s.is_special === 1,
         } as BookSource
-      })
+      }).filter(s=>sourceMediaKind(s)!=='audio')
     },
     signal,
     (list) => list.length > 0,
@@ -1329,9 +1321,7 @@ function retryToc() {
 }
 
 async function openBook(idx: number, bookUrl: string, title: string, fresh = false, mediaKind?: BookMediaKind) {
-  legadoAudioScope.abort()
-  preparingAudio.value = false
-  audioRecent.value = null
+  if(mediaKind==='audio'||(sources.value[idx]&&sourceMediaKind(sources.value[idx])==='audio')){toast('不支持听书源','info');return}
   if(book.value?.url!==bookUrl||srcIndex.value!==idx){imageRecent.value=null;imagePositions.clear()}
   imagePages.value=[]
   tocPage.value = 1
@@ -1379,17 +1369,17 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
   try {
     const [bi] = await Promise.all([infoTask, tocTask.then((list) => {
       if (seq !== detailSeq || signal.aborted) return
-      chapters.value = list
+      chapters.value = list.filter(ch=>ch.mediaKind!=='audio')
       const at=recentChapter.value?shownChapters.value.indexOf(recentChapter.value):-1
       tocPage.value=at<0?1:Math.floor(at/tocPageSize)+1
       if (!list.length) err.value = '书源未返回可用章节，请重试或切换书源。'
     })])
     if (seq !== detailSeq || signal.aborted) return
     if (bi) {
+      if(bi.mediaKind==='audio'){chapters.value=[];err.value='不支持听书源';return}
       info.value = bi
       if (bi.name && book.value) book.value = { ...book.value, name: bi.name }
     }
-    if (isAudioBook.value) await restoreLegadoResume(signal)
   } catch (e) {
     if (isAbortError(e) || signal.aborted || seq !== detailSeq) return
     err.value = e instanceof Error ? e.message : '目录加载失败'
@@ -1404,71 +1394,15 @@ function chapterKind(chapter?: Chapter): BookMediaKind {
   return chapter?.mediaKind || info.value?.mediaKind || book.value?.mediaKind ||
     (curSource.value ? sourceMediaKind(curSource.value) : 'text')
 }
-const isAudioBook = computed(() => chapterKind() === 'audio' ||
-  (chapterKind()!=='image'&&chapters.value.some(ch => isReadableChapter(ch)&&chapterKind(ch) === 'audio')))
-function audioAllowed(chapter: Chapter) {
-  return chapterKind(chapter) === 'audio' && !chapter.isVip && !chapter.isPay && !chapter.isVolume && !!chapter.url
-}
 const isImageBook=computed(()=>chapterKind()==='image'||(chapterKind()!=='audio'&&chapters.value.some(ch=>isReadableChapter(ch)&&chapterKind(ch)==='image')))
 function imageAllowed(chapter:Chapter){
   return chapterKind(chapter)==='image'&&!chapter.isVip&&!chapter.isPay&&!chapter.isVolume&&!!chapter.url
 }
-async function restoreLegadoResume(signal: AbortSignal) {
-  const src=curSource.value, b=book.value
-  if (!src?.sourceId || !b) return
-  try {
-    const {source,albumId}=await legadoAlbumIdentity(src.sourceId,b.url)
-    if (signal.aborted) return
-    const last=readAlbumProgress(albumId,undefined,source)
-    const eligible=chapters.value.filter(audioAllowed)
-    if (!last || last.index == null || !eligible[last.index]) return
-    const candidate=eligible[last.index]
-    if (await legadoChapterIdentity(albumId,candidate) === last.chapterId && !signal.aborted) {
-      audioRecent.value=candidate
-      const shown=shownChapters.value.indexOf(candidate)
-      if(shown>=0) tocPage.value=Math.floor(shown/tocPageSize)+1
-    }
-  } catch { /* playback resume is optional; the directory remains usable */ }
-}
-async function playLegadoChapter(chapter: Chapter, restart = false) {
-  if (!audioAllowed(chapter)) { toast('该章节不是已确认可播放的普通音频', 'err'); return }
-  const src = curSource.value, b = book.value
-  if (!src?.sourceId || !b) { toast('书源不可用', 'err'); return }
-  const signal = legadoAudioScope.next()
-  preparingAudio.value = true
-  const rows = chapters.value.filter(audioAllowed)
-  const selected = rows.indexOf(chapter)
-  if (selected < 0) { preparingAudio.value = false; return }
-  try {
-    const queue = await prepareLegadoAudioQueue({
-      sourceId: src.sourceId, albumUrl: b.url, title: b.name, artist: info.value?.author,
-      sourceName: src.bookSourceName || src.name || '阅读有声书源', cover: bookCover.value,
-      chapters: rows,
-    }, selected, async (ch, active) => {
-      // Recheck enabled state when a track starts, rather than retaining access
-      // forever after an administrator has disabled a source. Browsing a special
-      // source explicitly remains allowed; it still never participates in search.
-      const current = await loadSearchLevels('read', active)
-      if (!current.has(src.sourceId!)) throw Error('该书源已停用')
-      return chapterMediaResource(src, {...ch, mediaKind: 'audio'}, {signal: active})
-    }, signal)
-    if (signal.aborted) return
-    audioRecent.value = chapter
-    enqueue(queue.rows, queue.index, restart ? 0 : undefined)
-    if (rows.length > queue.rows.length) toast(`已加入本批 ${queue.rows.length} 集，可返回目录选择其他集`, 'info')
-  } catch (e) {
-    if (!signal.aborted && !isAbortError(e)) toast(e instanceof Error ? e.message : '加载音频失败', 'err')
-  } finally {
-    if (!signal.aborted) preparingAudio.value = false
-  }
-}
-
 let readSeq = 0
 
 async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) {
   if(!isReadableChapter(chapter))return
   const kind = chapterKind(chapter)
-  if (kind === 'audio') { await playLegadoChapter(chapter); return }
   if(kind==='image'&&!imageAllowed(chapter)){toast('该章节不是可直接阅读的普通图片','err');return}
   if (kind !== 'text' && kind!=='image') { toast('此媒体类型暂未接入阅读页', 'err'); return }
   clearTimeout(scrollTimer)
@@ -1560,7 +1494,6 @@ function prefetchNext(chapter: Chapter) {
 
 /** 目录页的「继续阅读」：优先匹配章节地址，旧记录仅在标题唯一时恢复 */
 const recentChapter = computed(() => {
-  if (isAudioBook.value) return audioRecent.value
   if(isImageBook.value)return imageRecent.value
   const b = book.value
   if (!b) return null
@@ -1570,19 +1503,15 @@ const recentChapter = computed(() => {
   return findChapter(chapters.value, rec.chapter, rec.chapterUrl)
 })
 
-function readFirst() {
-  const first = isAudioBook.value ? chapters.value.find(audioAllowed) : isImageBook.value ? chapters.value.find(imageAllowed) : chapters.value.find(ch => chapterKind(ch) === 'text' && isReadableChapter(ch))
-  if (first) {
-    if (chapterKind(first) === 'audio') void playLegadoChapter(first,true)
-    else void read(first)
-  } else toast('暂无可播放或阅读的普通章节', 'err')
+function readFirst(){
+  const first=isImageBook.value?chapters.value.find(imageAllowed):chapters.value.find(ch=>chapterKind(ch)==='text'&&isReadableChapter(ch))
+  if(first)void read(first)
+  else toast('暂无可阅读的普通章节','err')
 }
-
-function resumeBook() {
-  if (recentChapter.value && (!isAudioBook.value || audioAllowed(recentChapter.value))) read(recentChapter.value,true)
+function resumeBook(){
+  if(recentChapter.value)void read(recentChapter.value,true)
   else readFirst()
 }
-
 /** 按目录里的位置走上下章；curChapter 就是 chapters 里的那个对象，indexOf 够用 */
 const chIndex = computed(() => (curChapter.value ? chapters.value.indexOf(curChapter.value) : -1))
 
@@ -1927,7 +1856,7 @@ onMounted(() => {
           <h1 class="text-[20px] font-extrabold">{{ info?.name || book?.name }}</h1>
           <p class="mt-1 text-[13px] text-faint">
             <span v-if="info?.author" class="block">{{ info.author }}</span>
-            {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapterCount }} {{isAudioBook ? '集' : '章'}}
+            {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapterCount }} 章
           </p>
           <div v-if="kindTags.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="t in kindTags" :key="t" class="chip">{{ t }}</span>
@@ -1943,9 +1872,9 @@ onMounted(() => {
         <button class="chip" v-for="b in otherBooks" :key="b.srcIndex+'-'+b.url" @click="changeBook(b)">换至 {{sourceName(b.srcIndex)}}</button>
       </div>
       <div v-if="chapterCount" class="book-actions mt-4 flex gap-2">
-        <button v-if="recentChapter" class="btn" :disabled="preparingAudio" @click="resumeBook">{{ isAudioBook ? '继续听书' : '继续阅读' }}</button>
-        <button class="btn" :class="{ 'btn-soft': recentChapter }" :disabled="preparingAudio" @click="readFirst">
-          {{ preparingAudio ? '准备中…' : isAudioBook ? (recentChapter ? '从头听书' : '开始听书') : (recentChapter ? '从头阅读' : '开始阅读') }}
+        <button v-if="recentChapter" class="btn" @click="resumeBook">继续阅读</button>
+        <button class="btn" :class="{ 'btn-soft': recentChapter }" @click="readFirst">
+          {{recentChapter ? '从头阅读' : '开始阅读'}}
         </button>
       </div>
       <div v-if="info?.intro" class="mt-4 text-[13px] leading-relaxed text-dim">
@@ -1996,10 +1925,10 @@ onMounted(() => {
           :class="{ 'bg-primary-soft text-primary-deep': recentChapter?.url === c.url }"
           class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
           :title="c.name"
-          :disabled="preparingAudio || (chapterKind(c)==='audio' && !audioAllowed(c)) || (chapterKind(c)==='image' && !imageAllowed(c))"
+          :disabled="chapterKind(c)==='audio' || (chapterKind(c)==='image' && !imageAllowed(c))"
           @click="read(c)"
         >
-          {{ chapterKind(c) === 'audio' && audioAllowed(c) ? '▶ ' : '' }}{{ c.name }}
+          {{c.name}}
           </button>
         </template>
       </div>

@@ -1,6 +1,4 @@
 <script setup lang="ts">
-import { imageVariantSrcset, fallbackImageVariant } from '@/lib/siteConfig'
-
 import { preloadRoute } from '@/router'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -265,7 +263,7 @@ onBeforeUnmount(() => {
         class="card cell"
       >
         <span v-if="p.cover" class="c-cover">
-          <img :src="p.cover" :srcset="imageVariantSrcset(p.cover)" sizes="(max-width: 640px) 90vw, (max-width: 1000px) 45vw, 360px" @error="fallbackImageVariant" :alt="p.title" loading="lazy" referrerpolicy="no-referrer" />
+          <img :src="p.cover" :alt="p.title" loading="lazy" referrerpolicy="no-referrer" />
         </span>
         <span v-else class="c-cover c-none"><Calendar class="size-6" /></span>
 
