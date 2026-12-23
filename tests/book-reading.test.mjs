@@ -21,7 +21,7 @@ const modules = {
   './sessionCache': { cacheGet: key => cache.get(key) },
 }
 const book = {}
-runInNewContext(outputText, { exports: book, URL, require: id => modules[id] || {} })
+runInNewContext(outputText, { exports: book, URL, DOMParser, require: id => modules[id] || {} })
 const doc = html => new DOMParser().parseFromString('<html><body>' + html + '</body></html>', 'text/html')
 const base = 'https://example.org/book/list.html'
 
@@ -234,4 +234,16 @@ test('分页跨章回翻落在章末，显式上一章从章首开始，旋转�
   ctx.readerPaged.value=false
   box.clientWidth=500;box.scrollLeft=100;resize()
   assert.equal(box.scrollLeft,100)
+})
+
+test('Legado在线目录方向前缀仅识别明确静态CSS/JSONPath并拒绝歧义或新脚本',async()=>{
+  const html=doc('<ul class="list"><li>A</li><li>B</li></ul>')
+  const data={chapters:[1,2]}
+  for(const [rule,dir,root] of [['+li','forward',html],['-ul > li','reverse',html],['-class.list@tag.li','reverse',html],['+@css: ul li','forward',html],['-$.chapters[*]','reverse',data],['+@json: $.chapters[*]','forward',data]]){
+    const parsed=book.tocDirection(rule)
+    assert.equal(parsed.direction,dir)
+    assert.equal((await book.pickList({},root,parsed.rule,base)).length,2)
+  }
+  for(const bad of ['+','--li','+-li','-@js:java.ajax("https://fixture.invalid")','+<js>unknown()</js>','-li&&a','+li||p','-li##.*##','-@xpath://li','-//li','+@json:bad','-$.items[','+@css:','-class.foo@href','+@css: +li','-li@','-li['])assert.throws(()=>book.tocDirection(bad),/目录方向前缀/)
+  for(const plain of ['li','$.chapters[*]','@js:existingRule()','<js>oldRule()</js>',undefined])assert.deepEqual({...book.tocDirection(plain)},{rule:plain})
 })
