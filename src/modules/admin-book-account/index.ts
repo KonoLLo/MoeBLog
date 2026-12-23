@@ -5,6 +5,7 @@ import type {Bindings} from '../../lib/types'
 import {requireAdmin,isAdmin} from '../../lib/auth'
 import {privateBookSourceEligibility} from '../../lib/privateBookStore'
 import {adminBookKey} from '../../lib/adminBookKey'
+import {LOGIN_PREVIEW_MAX_BYTES,readerCredentialLayout} from '../../lib/readerLoginPreview'
 import {initializeAdminBookSchema,AdminBookStore,type AdminBookIdentity} from '../../lib/adminBookStore'
 import {privateContentRegistry,readPrivateBookOperation,validPrivateQuery,type PrivateReadInput,type PrivateReadFailure} from '../../lib/privateBookContent'
 import {searchChoiceValues} from '../../lib/privateBookPagination'
@@ -126,10 +127,23 @@ export function createAdminBookAccount(){
   if(x.state!=='context')return cleanPage(c,'书源账号登录尚不可用','<p>请返回后台确认已审核配置与管理员账号。</p>')
   const status=await x.store.status(x.identity,x.provider,now())
   if(!['ready','expired','invalid'].includes(status.state))return cleanPage(c,'书源账号登录尚不可用','<p>已有会话或操作正在进行，请返回后台核实状态。</p>')
+  // Read only the bounded static login declaration. Any dynamic code,
+  // unsupported controls, arbitrary labels and source defaults are ignored.
+  // All actual input names and the action below remain server-owned.
+  const declaration=await c.env.DB.prepare(
+   `SELECT CASE WHEN json_valid(rule_json) THEN CASE
+     WHEN length(CAST(json_extract(rule_json,'$.loginUi') AS BLOB))<=?
+     THEN json_extract(rule_json,'$.loginUi') ELSE NULL END ELSE NULL END AS layout
+    FROM book_sources WHERE id=?`
+  ).bind(LOGIN_PREVIEW_MAX_BYTES,x.provider.sourceId).first<{layout:string|null}>()
+  if(!await x.trusted())return c.json({state:'rejected'},403)
+  const fields=readerCredentialLayout(declaration?.layout,declaration?.layout!=null).map(row=>
+   '<p><label>'+row.label+' <input name="'+row.role+'" type="'+(row.role==='password'?'password':'text')+'" maxlength="256" required autocomplete="off"></label></p>'
+  ).join('')
   // This is a separate script-free top-level document, not a Vue component
   // or an iframe of the ordinary site shell. The operator must still trust
   // the same-origin hosting and their browser.
-  return cleanPage(c,'书源账号登录','<p>提交目的：'+x.destination+'。仅正常登录、账号状态检查；不保存密码，不读取正文。</p><form autocomplete="off" method="post" action="/api/read/admin/account/'+x.provider.sourceId+'/login"><input type="hidden" name="destination" value="'+x.destination+'"><p><label>账号 <input name="username" type="text" maxlength="256" required autocomplete="off"></label></p><p><label>密码 <input name="password" type="password" maxlength="256" required autocomplete="off"></label></p><p><label><input name="consent" value="yes" type="checkbox" required> 我确认仅本人账号并向上述目的站点提交</label></p><button>正常登录并验证账号状态</button></form>',true)
+  return cleanPage(c,'书源账号登录','<p>提交目的：'+x.destination+'。仅正常登录、账号状态检查；不保存密码，不读取正文。</p><p>静态登录声明仅影响账号和密码的显示顺序与标签。不会执行源的登录脚本、按钮动作或验证码流程；实际提交仍使用已审核的普通登录协议。</p><form autocomplete="off" method="post" action="/api/read/admin/account/'+x.provider.sourceId+'/login"><input type="hidden" name="destination" value="'+x.destination+'">'+fields+'<p><label><input name="consent" value="yes" type="checkbox" required> 我确认仅本人账号并向上述目的站点提交</label></p><button>正常登录并验证账号状态</button></form>',true)
  })
  app.post('/:id/login',async c=>{
   if(!navigation(c,true))return c.json({state:'rejected'},403)

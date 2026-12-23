@@ -47,3 +47,29 @@ export function summarizeReaderLoginPreview(raw:unknown,present:boolean):LoginPr
   }
   return Object.freeze({kind:'static',rows:Object.freeze(output)})
 }
+
+/** A deliberately small executable-form layout subset, not a login protocol.
+ * Only the source's ordinary two-field declaration order and public labels
+ * may affect our reviewed credential form. Neither field keys, values,
+ * actions, URLs nor native/dynamic behaviours are returned. */
+export type CredentialLayoutRow=Readonly<{role:'username'|'password';label:'账号'|'用户名'|'邮箱'|'密码'}>
+const standardCredentialLayout:readonly CredentialLayoutRow[]=Object.freeze([
+  Object.freeze({role:'username',label:'账号'}),Object.freeze({role:'password',label:'密码'}),
+])
+export function readerCredentialLayout(raw:unknown,present:boolean):readonly CredentialLayoutRow[]{
+  const preview=summarizeReaderLoginPreview(raw,present)
+  if(preview.kind!=='static')return standardCredentialLayout
+  const credentials:CredentialLayoutRow[]=[]
+  for(const row of preview.rows){
+    // Labels and buttons are descriptive only. In particular the source's
+    // button action never becomes an executable submit handler.
+    if(row.type==='label'||row.type==='button')continue
+    if(row.type==='text'&&(row.label==='账号'||row.label==='用户名'||row.label==='邮箱'))
+      credentials.push(Object.freeze({role:'username',label:row.label}))
+    else if(row.type==='password'&&row.label==='密码')
+      credentials.push(Object.freeze({role:'password',label:'密码'}))
+    else return standardCredentialLayout
+  }
+  return credentials.length===2&&new Set(credentials.map(row=>row.role)).size===2?
+    Object.freeze(credentials):standardCredentialLayout
+}
