@@ -337,6 +337,7 @@ interface RowJob {
 interface ExplorePage {
   index: number
   title: string
+  displayTitle?: string
   type: string
 }
 interface SectionRow {
@@ -619,7 +620,7 @@ async function loadCategories() {
       const items: CategoryItem[] = []
       for(const x of list??[]){
         const item:CategoryItem={
-        label: x.title || '全部漫画',
+        label: x.displayTitle || x.title || '全部漫画',
         category: '__explore',
         param: String(x.index),
         }

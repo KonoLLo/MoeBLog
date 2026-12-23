@@ -1761,6 +1761,37 @@ function staticPublicSearchOptions(src) {
   } catch { return undefined }
 }
 
+// Original Venera translates explore tabs and category-filter labels, not
+// underlying targets/values. Only known ordinary credential-free sources
+// with own static string dictionaries may supply display-only translations.
+function staticCatalogLabel(src, text) {
+  if (typeof text !== 'string' || !text || text.length > 512) return text
+  try {
+    if (!instanceMeta.get(src)?.publicCategoryPresets || storeOf(src).logged) return text
+    const record = v => v !== null && typeof v === 'object' &&
+      (chapterProto(v) === Object.prototype || chapterProto(v) === null)
+    const own = (v,k) => chapterDescriptor(v,k)
+    const translation = own(src,'translation')
+    if (!translation || !chapterOwn(translation,'value') || !record(translation.value)) return text
+    const dict = translation.value
+    const locale = APP.locale
+    const region = own(dict,locale)
+    // An existing regional dictionary is authoritative; do not look up its
+    // missing keys in another dictionary. Only absent region falls back.
+    const selected = region ?? own(dict,locale.split('_')[0])
+    if (!selected || !chapterOwn(selected,'value') || !record(selected.value)) return text
+    const leaf = own(selected.value,text)
+    if (!leaf || !chapterOwn(leaf,'value')) return text
+    const label=leaf.value
+    return typeof label === 'string' && label.length <= 512 && label.trim() &&
+      !/[\u0000-\u001f\u007f]/.test(label) ? label : text
+  } catch { return text }
+}
+function staticCatalogFilters(src, filters) {
+  return filters.map(f=>({...f,label:staticCatalogLabel(src,f.label),
+    choices:f.choices.map(c=>({...c,label:staticCatalogLabel(src,c.label)}))}))
+}
+
 function parseChoice(raw) {
   const text = String(raw).replace(/^\*/, '')
   const i = text.indexOf('-')
@@ -2050,11 +2081,11 @@ async function handleMessage(msg, callSignal) {
         reply({
           id: msg.id,
           ok: true,
-          result: list.map((x, i) => ({
-            index: i,
-            title: String(x?.title ?? `分类 ${i + 1}`),
-            type: String(x?.type ?? 'page'),
-          })),
+          result: list.map((x, i) => {
+            const title=String(x?.title ?? `分类 ${i + 1}`)
+            const displayTitle=staticCatalogLabel(src,title)
+            return {index:i,title,type:String(x?.type ?? 'page'),...(displayTitle!==title?{displayTitle}:{})}
+          }),
         })
         return
       }
@@ -2243,7 +2274,7 @@ async function handleMessage(msg, callSignal) {
       if (msg.method === '__categoryOptions') {
         const [category, param] = msg.args ?? []
         const result = await categoryOptions(src.categoryComics, category, param)
-        reply({id:msg.id, ok:true, result})
+        reply({id:msg.id, ok:true, result:staticCatalogFilters(src,result)})
         return
       }
 
