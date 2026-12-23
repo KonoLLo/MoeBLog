@@ -8,7 +8,7 @@ import {measure,within} from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import {useShelf} from '@/lib/readerLocal'
-import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import {
   ArrowLeft,
   ChevronDown,
@@ -47,6 +47,8 @@ import SearchBar from '@/components/SearchBar.vue'
 import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
 import { comicTagSuggestions } from '@/lib/comicTagSuggestions'
 import { validatePublicSearch, selectedPublicSearchValues } from '@/lib/comicPublicSearch'
+import { chapterDirectory, chapterGroupPages, chapterGroupSlice, chapterLocation } from '@/lib/comicChapterDirectory'
+import ComicChapterGroupPicker from '@/components/ComicChapterGroupPicker.vue'
 import { mergeCategoryPreset, type CategoryPreset } from '@/lib/comicCategoryPreset'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/components/RecentList.vue'
@@ -115,17 +117,36 @@ function readingOrder(list:Chapter[]){
   return list
 }
 const chapterPage = ref(1)
+const chapterGroup = ref(0)
+const tocGroup=ref(0)
+const tocPage=ref(1)
+// Episodes are replaced as whole snapshots; avoid reactive subscriptions for
+// every item in a very large directory. Only visible original rows are proxied.
+const directory=computed(()=>chapterDirectory(toRaw(episodes.value)))
 const descending = ref(false)
 try { descending.value = localStorage.getItem('comic.chapter.desc') === '1' } catch {}
-const chapterPages = computed(()=>Math.ceil(episodes.value.length/PAGE_SIZE))
-const chapterSlice = computed(()=>{
-  const start=(chapterPage.value-1)*PAGE_SIZE
-  const end=episodes.value.length-start
-  return descending.value ? episodes.value.slice(Math.max(0,end-PAGE_SIZE),end).reverse()
-    : episodes.value.slice(start,start+PAGE_SIZE)
-})
+const chapterPages = computed(()=>chapterGroupPages(directory.value,chapterGroup.value,PAGE_SIZE))
+const chapterIndices = computed(()=>chapterGroupSlice(directory.value,chapterGroup.value,chapterPage.value,PAGE_SIZE,descending.value))
+const tocPages=computed(()=>chapterGroupPages(directory.value,tocGroup.value,PAGE_SIZE))
+const tocIndices=computed(()=>chapterGroupSlice(directory.value,tocGroup.value,tocPage.value,PAGE_SIZE))
+function selectChapterGroup(group:number){
+  if(group<0||group>=directory.value.groups.length||!Number.isSafeInteger(group))return
+  chapterGroup.value=group
+  chapterPage.value=1
+}
+function selectTocGroup(group:number){
+  if(group<0||group>=directory.value.groups.length||!Number.isSafeInteger(group))return
+  tocGroup.value=group
+  tocPage.value=1
+  void nextTick(()=>{if(tocList.value)tocList.value.scrollTop=0})
+}
+function changeTocPage(page:number){
+  if(!Number.isSafeInteger(page)||page<1||page>tocPages.value)return
+  tocPage.value=page
+  void nextTick(()=>{if(tocList.value)tocList.value.scrollTop=0})
+}
 function changeChapterPage(page:number){
-  if(page<1||page>chapterPages.value)return
+  if(!Number.isSafeInteger(page)||page<1||page>chapterPages.value)return
   chapterPage.value=page
   void nextTick(()=>document.querySelector('.chapter-heading')?.scrollIntoView({block:'start'}))
 }
@@ -135,8 +156,9 @@ function setChapterOrder(reverse:boolean){
   try { localStorage.setItem('comic.chapter.desc',reverse?'1':'0') } catch {}
 }
 function locateEpisode(ep?:Chapter|null){
-  const i=ep?episodes.value.indexOf(ep):-1
-  chapterPage.value=i<0?1:1+Math.floor((descending.value?episodes.value.length-i-1:i)/PAGE_SIZE)
+  const position=chapterLocation(directory.value,ep?episodes.value.indexOf(ep):-1,PAGE_SIZE,descending.value)
+  chapterGroup.value=position.group
+  chapterPage.value=position.page
 }
 const curComic = ref<{ sourceKey: string; comicId: string } | null>(null)
 
@@ -1180,7 +1202,7 @@ async function findTag(namespace:string, tag:string, page=1) {
 }
 
 function detailPosition() {
-  return {top:window.scrollY, page:chapterPage.value, chapters:document.querySelector('.c-eps')?.scrollTop ?? 0}
+  return {top:window.scrollY, group:chapterGroup.value, page:chapterPage.value, chapters:document.querySelector('.c-eps')?.scrollTop ?? 0}
 }
 function restorePosition(position: ReturnType<typeof detailPosition>) {
   const target = stage.value
@@ -1191,8 +1213,8 @@ function restorePosition(position: ReturnType<typeof detailPosition>) {
     window.scrollTo({top:position.top,behavior:'instant'})
   })
 }
-let beforeDetail = {top:0, page:1, chapters:0}
-let beforeReader = {top:0, page:1, chapters:0}
+let beforeDetail = {top:0, group:0, page:1, chapters:0}
+let beforeReader = {top:0, group:0, page:1, chapters:0}
 const historyStack: {ctx:ReaderContext; info:Comic; chapters:Chapter[]; tags:TagResults|null; position:ReturnType<typeof detailPosition>}[] = []
 
 let openToken = 0
@@ -1438,7 +1460,8 @@ function backHome() {
     curComic.value = previous.ctx
     detail.value = previous.info
     episodes.value = previous.chapters
-    chapterPage.value=previous.position.page||1
+    chapterGroup.value=Math.min(previous.position.group,Math.max(0,directory.value.groups.length-1))
+    chapterPage.value=Math.min(previous.position.page||1,Math.max(1,chapterPages.value))
     tagResults.value = previous.tags
     err.value = ''
     restorePosition(previous.position)
@@ -1494,6 +1517,9 @@ function stepEpisode(delta: number, fromEnd=false) {
 
 function openToc() {
   setOpen.value = false
+  const position=chapterLocation(directory.value,epIndex.value,PAGE_SIZE)
+  tocGroup.value=position.group
+  tocPage.value=position.page
   tocOpen.value = true
   void nextTick(() => {
     const root = tocList.value
@@ -1526,7 +1552,8 @@ function backDetail() {
   loadingEp.value = false
   stage.value = 'detail'
   locateEpisode(curEp.value)
-  restorePosition(beforeReader)
+  const sameDirectoryPage=beforeReader.group===chapterGroup.value&&beforeReader.page===chapterPage.value
+  restorePosition({...beforeReader,chapters:sameDirectoryPage?beforeReader.chapters:0})
   images.value = []
   setOpen.value = false
   tocOpen.value = false
@@ -2318,16 +2345,17 @@ onMounted(async () => {
             :class="descending===!!i?'btn-soft':'btn-ghost'" :aria-pressed="descending===!!i" @click="setChapterOrder(!!i)">{{label}}</button>
         </div>
       </div>
+      <ComicChapterGroupPicker class="c-directory-groups mb-3" :groups="directory.groups" :selected="chapterGroup" @change="selectChapterGroup"/>
       <div v-if="episodes.length" class="c-eps">
         <button
-          v-for="e in chapterSlice"
-          :key="episodes.indexOf(e)"
+          v-for="index in chapterIndices"
+          :key="index"
           class="c-ep"
-          :class="{ on: recentEp === e }"
-          :title="e.title"
-          @click="openReader(e)"
+          :class="{ on: recentEp === episodes[index] }"
+          :title="episodes[index].title"
+          @click="openReader(episodes[index])"
         >
-          {{curComic&&shelf.positions.value[episodeKey(curComic,e)]!=null?"✓ ":""}}{{ e.group ? e.group + ' · ' : '' }}{{ e.title || `第 ${episodes.indexOf(e) + 1} 话` }}
+          {{curComic&&shelf.positions.value[episodeKey(curComic,episodes[index])]!=null?"✓ ":""}}{{ episodes[index].group ? episodes[index].group + ' · ' : '' }}{{ episodes[index].title || `第 ${index + 1} 话` }}
         </button>
       </div>
       <div v-else class="empty !py-8">
@@ -2341,7 +2369,7 @@ onMounted(async () => {
           直接阅读
         </button>
       </div>
-      <PageNav :page="chapterPage" :pages="chapterPages" @change="changeChapterPage"/>
+      <PageNav :page="chapterPage" :pages="chapterPages" :jumpable="chapterPages>7" @change="changeChapterPage"/>
     </section>
 
     <ComicPreview v-if="detail && curComic && Array.isArray(detail.thumbnails) && detail.thumbnails.length" :key="curComic.sourceKey+'|'+curComic.comicId"
@@ -2452,25 +2480,27 @@ onMounted(async () => {
             </div>
             <button class="rd-drawer-close" aria-label="关闭目录" @click="tocOpen = false"><X class="size-4" /></button>
           </header>
+          <ComicChapterGroupPicker class="c-toc-groups" :groups="directory.groups" :selected="tocGroup" @change="selectTocGroup"/>
           <div ref="tocList" class="rd-drawer-body c-toc-list">
             <template v-if="episodes.length">
               <button
-                v-for="(e, i) in episodes"
+                v-for="i in tocIndices"
                 :key="i"
                 class="c-toc-item"
-                :class="{ on: e === curEp }"
-                :aria-current="e === curEp ? 'true' : undefined"
-                :title="e.title"
-                @click="pickEpisode(e)"
+                :class="{ on: episodes[i] === curEp }"
+                :aria-current="episodes[i] === curEp ? 'true' : undefined"
+                :title="episodes[i].title"
+                @click="pickEpisode(episodes[i])"
               >
                 <span class="c-toc-name">
-                  <span v-if="curComic && shelf.positions.value[episodeKey(curComic, e)] != null" class="c-toc-saved" aria-label="有阅读进度">✓ </span>{{ e.group ? e.group + ' · ' : '' }}{{ e.title || `第 ${i + 1} 话` }}
+                  <span v-if="curComic && shelf.positions.value[episodeKey(curComic, episodes[i])] != null" class="c-toc-saved" aria-label="有阅读进度">✓ </span>{{ episodes[i].group ? episodes[i].group + ' · ' : '' }}{{ episodes[i].title || `第 ${i + 1} 话` }}
                 </span>
-                <span v-if="e === curEp" class="c-toc-now">当前</span>
+                <span v-if="episodes[i] === curEp" class="c-toc-now">当前</span>
               </button>
             </template>
             <div v-else class="rd-empty">这个书源没有返回章节</div>
           </div>
+          <div v-if="tocPages>1" class="c-toc-pager"><PageNav :page="tocPage" :pages="tocPages" :jumpable="tocPages>7" @change="changeTocPage"/></div>
         </aside>
       </div>
     </Transition>
@@ -2813,6 +2843,9 @@ onMounted(async () => {
   align-items: center;
 }
 
+.c-toc-groups { padding: 8px 10px 0; }
+.c-toc-pager { padding: 4px 8px 12px; }
+.c-toc-pager :deep(.pager){ padding-top:0; }
 .c-toc-list {
   position: relative;
   display: flex;

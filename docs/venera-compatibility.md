@@ -126,3 +126,9 @@
 以固定原版 1.6.3 的 [assets/init.js](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/assets/init.js#L776-L866) 实际接口为准：补充 HtmlElement.innerHTML、previousElementSibling、nextElementSibling 三个只读属性，保留既有旧拼写 innerHtml、previousSibling、nextSibling。兄弟节点仍只包含元素，跨文本/注释并在边界返回 null；HTML 不执行脚本，不扩展现有解析接口。原版 fetch 的 statusText 字段为恒定空字符串，保持原有响应及网络/认证路径不变。
 
 离线测试使用实际同源 vendored parser，检查两套拼写、内嵌 HTML、文本/注释、空兄弟边界、普通请求及返回状态；真实 Chrome 本地合成源通过上述属性实际提取搜索、详情、目录和合法 PNG 图址。无新增权限、网络调用、依赖、服务端资源或真实业务流量。验收以具体提交 CI 为准。
+
+### 分卷目录与阅读定位（独立阶段）
+
+对照原版 1.6.3 [详情分卷目录](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/pages/comic_details_page/chapters.dart#L161-L299) 和 [阅读器分卷目录](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/pages/reader/chapters.dart#L84-L179)，现有已解析分卷漫画可在详情选择卷、按组内正倒序和分页浏览；正文目录按当前卷及当前章所在页打开。组选择/分页不改变源顺序、不重新调用源，正文上一/下一话依旧在原全局目录顺序跨卷，实际 loadEp ID 不变。跨卷重复 ID 仍使用原有组区分的本地阅读记录键，不新增持久字段、网络资源或第三方脚本能力。混合目录中的未分卷话可选中「未分卷」，原顺序保留；普通单卷/无卷目录可照常浏览。
+
+目录索引只存原章节位置，组内每页最多18条；分卷选择每次最多80个选项，更多卷可通过分卷列表分页跳转，避免展开全章/全卷 DOM。真实Chrome本地合成两卷20/22话、重复 ID、组内倒序和页码、跨卷读图、TOC/current、返回和重新进入恢复、混合目录跨组及现有无卷场景。无真实漫画源、账户或外部业务网络，以精确 CI 验收为准。
