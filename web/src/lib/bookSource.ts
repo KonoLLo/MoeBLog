@@ -1851,9 +1851,52 @@ function appendDirectory(out:Chapter[],seen:Set<string>,list:Chapter[]){
     seen.add(c.url);out.push(c)
   }
 }
+/**
+ * Legado prefix signs are directory direction, not part of the selector.
+ * Enable only an explicitly static, unambiguous selector: never turn a
+ * previously invalid signed rule into a new executable script.
+ */
+export function tocDirection(rule:string|undefined):{rule:string|undefined;direction?:'forward'|'reverse'}{
+  if(typeof rule!=='string')return {rule}
+  const text=rule.trim()
+  if(!/^[+-]/.test(text))return {rule}
+  const direction=text[0]==='-'?'reverse':'forward'
+  const body=text.slice(1).trim()
+  const invalid=()=>{throw Error('目录方向前缀仅支持明确的静态 CSS / JSONPath 选择器')}
+  if(!body||body.length>512||/^[+-]/.test(body)||/<\/?js\b|@js\s*:|##|\{\{|\}\}|&&|\|\||%%|[<;{}\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/i.test(body)||isXPathRule(body))return invalid()
+  // JSONPath's existing strict grammar validates without traversing a real response.
+  const json=body.replace(/^@json:\s*/i,'')
+  if(json==='$'||json.startsWith('$.')||json.startsWith('$[')){
+    if(/^@css:/i.test(body))return invalid()
+    try{jsonPath({},json,{strict:true})}catch{return invalid()}
+    return {rule:json,direction}
+  }
+  if(/^@json:/i.test(body))return invalid()
+  const css=body.replace(/^@css:\s*/i,'')
+  if(!css||css.startsWith('@')||css.startsWith('/')||/^[+-]/.test(css))return invalid()
+  const steps=cssSteps(css)
+  if(steps.length>8||steps.some(step=>!step||/^[+-@/$]/.test(step)))return invalid()
+  // Validate normal CSS using an inert empty document, without fetching or
+  // executing content. The existing static Legado shorthand/index grammar is
+  // accepted only as an entire segment, with no attribute extraction/actions.
+  const legacyPattern=/^(children|(?:class|tag|id|text)\.[^.![]+)(?:([.!])(-?\d+(?::-?\d+)*)|\[\s*(!?)([\d,:\s-]*)\])?$/
+  const read=isReadRule(css)
+  if(read&&splitRead(css).path.length!==steps.length)return invalid()
+  try{
+    const empty=new DOMParser().parseFromString('<html><body></body></html>','text/html')
+    for(const step of steps){
+      if(isReadRule(step)){if(!legacyPattern.test(step))return invalid();continue}
+      if(read)return invalid()
+      const selector=step.replace(/:eq\(\s*-?\d+\s*\)$/,'').replace(/:eq\(\s*(\d+)\s*\)/g,(_m,n)=>':nth-child('+(Number(n)+1)+')').replace(/\.-?\d+$/,'')
+      if(!selector)return invalid()
+      empty.querySelectorAll(selector)
+    }
+  }catch{return invalid()}
+  return {rule:css,direction}
+}
 async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promise<Chapter[]> {
   const rt = ctx.src.ruleToc || {}
-  const items = await pickList(ctx, doc, rt.chapterList, pageUrl)
+  const items = await pickList(ctx, doc, tocDirection(rt.chapterList).rule, pageUrl)
   // Avoid a sandbox round trip per chapter when the source already supplied canonical links.
   if(/^https:\/\/www\.sudugu\.cc\//.test(pageUrl)&&rt.chapterList==='#list li a'&&
     !rt.isVolume&&rt.chapterName==='@text'&&rt.chapterUrl?.includes('href')&&rt.chapterUrl.includes('data-enc')&&
@@ -1886,7 +1929,11 @@ async function tocRaw(
   signal?: AbortSignal,
   fresh = false,
 ): Promise<Chapter[]> {
+  const direction=tocDirection(src.ruleToc?.chapterList).direction
   const list = pairChapters((await readToc(src, bookUrl, tocUrl, signal, fresh)).map(c=>({...c,bookUrl,mediaKind:c.mediaKind??sourceMediaKind(src)})))
+  // Explicit original prefix takes precedence over number heuristics and the
+  // Moe-specific reverse flag; perform direction exactly once after remote pages.
+  if(direction)return direction==='reverse'?reverseChapterGroups(list):list
   /**
    * 站点给的目录顺序并不统一：同一个站在不同书上都能一个倒序一个正序，
    * 靠一个 reverse 开关治不了。章节名里带序号的直接按序号排最稳；
@@ -1925,7 +1972,9 @@ export async function toc(
   opts?: BookFetchOptions,
 ): Promise<Chapter[]> {
   const id = src.sourceId ?? src.bookSourceUrl
-  const cacheKey = `book:toc:v2:${id}:${hashText(`${bookUrl}|${tocUrl || ''}`)}`
+  const parsedDirection=tocDirection(src.ruleToc?.chapterList)
+  const directionKey=parsedDirection.direction?JSON.stringify([parsedDirection.direction,parsedDirection.rule]):''
+  const cacheKey = `book:toc:v2:${id}:${hashText(`${bookUrl}|${tocUrl || ''}${directionKey}`)}`
   if (opts?.fresh) cacheDelete(cacheKey)
   const chapters=await cached(
     cacheKey,
@@ -1971,7 +2020,7 @@ async function chaptersOf(
     } catch {
       return { list: [], next: '' }
     }
-    const items = await pickList(ctx, data, rt.chapterList, pageUrl)
+    const items = await pickList(ctx, data, tocDirection(rt.chapterList).rule, pageUrl)
     const list = await Promise.all(
       items.map(async (item) => {
         const row = rowContext(ctx)

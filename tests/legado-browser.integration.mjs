@@ -102,7 +102,7 @@ const audioFixtureDigests={
 for(const f of audioFixtures)assert.equal(createHash('sha256').update(f.bytes).digest('hex'),audioFixtureDigests[f.file])
 const received=[]
 const uiHits=[]
-const uiModes=[['text',0,'合成文字书'],['image',2,'合成图片书'],['audio',1,'合成音频书'],['volumehtml',0,'合成HTML分卷书'],['volumejson',0,'合成JSON分卷书'],['volumeonly',0,'合成仅卷目录书']]
+const uiModes=[['text',0,'合成文字书'],['image',2,'合成图片书'],['audio',1,'合成音频书'],['volumehtml',0,'合成HTML分卷书'],['volumejson',0,'合成JSON分卷书'],['volumeonly',0,'合成仅卷目录书'],['dirhtml',0,'合成正向目录书'],['dirjson',0,'合成反向目录书']]
 const sources=uiModes.map(([mode,type,title],i)=>({id:i+1,name:title+'源',source_url:'https://catalog.example.org/ui-'+mode,is_special:0,rule_json:JSON.stringify({
   bookSourceName:title+'源',bookSourceUrl:'https://catalog.example.org/ui-'+mode,bookSourceType:type,searchUrl:'https://catalog.example.org/ui-'+mode+'/search?q={{key}}&page={{page}}',
   ruleSearch:{bookList:'$.items[*]',name:mode==='text'?'<js>java.getString("class.title.-1@text",result.markup)</js>':'$.name',author:mode==='text'?'<js>java.getString("tag.p@children.1@text",result.authorMarkup)</js>':'$.author',bookUrl:'$.url'},ruleBookInfo:{name:mode==='text'?'<js>java.getString("class.title[1,0]@text",result.markup).split("\\n")[0]</js>':'$.name',author:'$.author',intro:'$.intro',tocUrl:'$.toc'},
@@ -117,19 +117,43 @@ for(const source of sources.filter(s=>/ui-volume/.test(s.source_url))){
   rule.ruleContent={content:'$.content'}
   source.rule_json=JSON.stringify(rule)
 }
+const volumeReverse=sources.find(s=>s.source_url.endsWith('volumejson'))
+{const rule=JSON.parse(volumeReverse.rule_json);rule.ruleToc.chapterList='-$.chapters[*]';rule.ruleToc.reverse=false;volumeReverse.rule_json=JSON.stringify(rule)}
+for(const source of sources.filter(s=>/ui-dir/.test(s.source_url))){
+  const rule=JSON.parse(source.rule_json)
+  rule.ruleToc=source.source_url.endsWith('dirhtml')?
+    {chapterList:'+@css: ul > li',chapterName:'span@text',chapterUrl:'a@href',nextTocUrl:'a.next@href',reverse:true}:
+    {chapterList:'-@json: $.chapters[*]',chapterName:'$.name',chapterUrl:'$.url',nextTocUrl:'$.next',reverse:false}
+  rule.ruleContent={content:'$.content'}
+  source.rule_json=JSON.stringify(rule)
+}
 const uiConfig={site_name:'隔离阅读测试',site_slogan:'合成内容',default_hue:'345',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',music_fixed:'false',comments_enabled:'false',hitokoto_fallback_text:'本地测试',hitokoto_api:'',book_default:'-1'}
 function uiDocument(url){
-  const m=/^\/ui-(text|audio|image|volumehtml|volumejson|volumeonly)\/(search|book|toc2|toc|chapter|v1c1|v1c2|v2c1|v2c2|protected|slow-lrc|formats\/[a-z0-9-]+)$/.exec(url.pathname)
+  const m=/^\/ui-(text|audio|image|volumehtml|volumejson|volumeonly|dirhtml|dirjson)\/(search|book|toc2|toc|chapter|v1c1|v1c2|v2c1|v2c2|d1|d2|d3|protected|slow-lrc|formats\/[a-z0-9-]+)$/.exec(url.pathname)
   assert.ok(m,'unknown UI fixture address');const [,mode,part]=m,title=uiModes.find(x=>x[0]===mode)[2],prefix='/ui-'+mode+'/'
   uiHits.push([mode,part]);assert.notEqual(part,'protected','VIP chapter must not be resolved')
   if(part==='search')return {items:url.searchParams.get('page')==='1'?[{name:mode==='text'?'wrong title':title,author:mode==='text'?'wrong author':'合成作者',markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',authorMarkup:'<p><b>wrong</b><b>合成作者</b></p>',url:prefix+'book'}]:[]}
   if(part==='book')return {name:mode==='text'?'wrong detail':title,markup:'<p class=title>wrong</p><p class=title>'+title+'</p>',author:'合成作者',intro:'用于浏览器验收的原创内容',toc:prefix+'toc'}
+  if(mode.startsWith('dir')){
+    if(part==='toc'||part==='toc2'){
+      const rows=part==='toc'?[{name:'第3章 方向三',url:prefix+'d3'},{name:'第1章 方向一',url:prefix+'d1'}]:
+        [{name:'第1章 方向一',url:prefix+'d1'},{name:'第2章 方向二',url:prefix+'d2'}]
+      const next=part==='toc'?prefix+'toc2':''
+      if(mode==='dirhtml')return '<html><body><ul>'+rows.map(r=>'<li><span>'+r.name+'</span><a href="'+r.url+'">链接</a></li>').join('')+'</ul>'+(next?'<a class="next" href="'+next+'">下一页</a>':'')+'</body></html>'
+      return {chapters:rows,next}
+    }
+    assert.ok(/^d[123]$/.test(part),'only real chapter body')
+    return {content:('方向实际正文'+part.slice(1)+'，原创长篇验收文字。'.repeat(25)+'\n').repeat(45)}
+  }
   if(mode.startsWith('volume')){
     const row=(name,url,volume=false)=>({name,url,volume})
     if(mode==='volumeonly'){assert.equal(part,'toc','only volume directory may be requested');return {chapters:[row('只有卷标题','',true)]}}
     if(part==='toc'||part==='toc2'){
-      const rows=part==='toc'?[row('重复卷名','',true),row('第1章 一卷甲',prefix+'v1c1'),row('第2章 一卷乙',prefix+'v1c2'),row('普通缺URL','')]:
-        [row('第2章 一卷乙',prefix+'v1c2'),row('重复卷名',prefix+'forbidden-volume',true),row('第1章 二卷甲',prefix+'v2c1'),row('第2章 二卷乙',prefix+'v2c2')]
+      const rows=mode==='volumejson'?(part==='toc'?
+        [row('重复卷名','',true),row('第2章 二卷乙',prefix+'v2c2'),row('第1章 二卷甲',prefix+'v2c1'),row('普通缺URL','')]:
+        [row('第1章 二卷甲',prefix+'v2c1'),row('重复卷名',prefix+'forbidden-volume',true),row('第2章 一卷乙',prefix+'v1c2'),row('第1章 一卷甲',prefix+'v1c1')]):
+        (part==='toc'?[row('重复卷名','',true),row('第1章 一卷甲',prefix+'v1c1'),row('第2章 一卷乙',prefix+'v1c2'),row('普通缺URL','')]:
+        [row('第2章 一卷乙',prefix+'v1c2'),row('重复卷名',prefix+'forbidden-volume',true),row('第1章 二卷甲',prefix+'v2c1'),row('第2章 二卷乙',prefix+'v2c2')])
       const next=part==='toc'?prefix+'toc2':''
       if(mode==='volumehtml')return '<html><body><ul>'+rows.map(r=>'<li data-volume="'+r.volume+'"><span>'+r.name+'</span>'+(r.url?'<a href="'+r.url+'">链接</a>':'')+'</li>').join('')+'</ul>'+(next?'<a class="next" href="'+next+'">下一页</a>':'')+'</body></html>'
       return {chapters:rows,next}
@@ -164,7 +188,7 @@ const fixture = {
         let body='';req.on('data',x=>body+=x);req.on('end',()=>{
           try{
             const b=JSON.parse(body);assert.equal(new URL(b.base).origin,'https://catalog.example.org')
-            assert.match(b.sourceKey,/^https:\/\/catalog\.example\.org(?:\/ui-(text|audio|image|volumehtml|volumejson|volumeonly))?$/);send('{"key":"fixture","ttl":600}','application/json')
+            assert.match(b.sourceKey,/^https:\/\/catalog\.example\.org(?:\/ui-(text|audio|image|volumehtml|volumejson|volumeonly|dirhtml|dirjson))?$/);send('{"key":"fixture","ttl":600}','application/json')
           }catch{fail.push('invalid sign request');send('denied','text/plain',403)}
         });return
       }
@@ -378,6 +402,22 @@ try {
   console.log('PASS Legado text-only local subContent appended once on actual Vue reader with no additional fetch')
 
   await click('.rd-back');await wait('return !!document.querySelector(".toc-list button")','back to directory')
+  for(const [mode,title,order,bodyPart] of [
+    ['dirhtml','合成正向目录书',['第3章 方向三','第1章 方向一','第2章 方向二'],'d3'],
+    ['dirjson','合成反向目录书',['第2章 方向二','第1章 方向一','第3章 方向三'],'d2']
+  ]){
+    const start=uiHits.length
+    await openBook(title)
+    await wait('return document.querySelectorAll(".toc-list button").length===3','signed prefix pagination deduplicated')
+    assert.deepEqual(await js('return [...document.querySelectorAll(".toc-list button")].map(e=>e.textContent.trim())'),order,'explicit source direction wins numeric sort and legacy reverse')
+    await click('.toc-list button',order[0])
+    await wait('return document.querySelector(".b-reader .prose")?.textContent.includes(arguments[0])','actual directed chapter body',['方向实际正文'+bodyPart.slice(1)])
+    const hits=uiHits.slice(start).filter(([m])=>m===mode).map(([,p])=>p)
+    for(const part of ['toc','toc2',bodyPart])assert.equal(hits.filter(p=>p===part).length,1,'existing request count '+mode+' '+part)
+    await click('.rd-back')
+    await wait('return !!document.querySelector(".toc-list button")','directed chapter return')
+    console.log('PASS Legado '+mode+' original signed static directory prefix, explicit order, pagination dedup and actual chapter content')
+  }
   for(const [mode,title] of [['volumehtml','合成HTML分卷书'],['volumejson','合成JSON分卷书']]){
     const start=uiHits.length
     await openBook(title)
