@@ -289,23 +289,34 @@ try{
   assert.equal(await js('return evidence().maxReads'),1);
   assert.ok(served.every(path=>path==='/reader'),JSON.stringify(served));
   // A separate hostile same-origin page cannot frame the opaque reader.
-  await cdp('Runtime.enable');
-  await js('window.addEventListener("pagehide",()=>console.log("PROTOTYPE_RELEASE",evidence().created,evidence().revoked,evidence().selected))');
+  // The lifecycle callback itself is directly exercised while the opaque
+  // context is live. COOP navigation can replace that renderer and CDP drops
+  // its console messages, so actual navigation/back is checked independently.
+  await js('window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true}))');
+  assert.equal(await js('return evidence().created===evidence().revoked&&evidence().selected===0'),true);
+  await pick([one]);await page('1/1',2,3);
   await sess('/url',{url:root+'/host'});
-  await wait(()=>events.some(e=>e.method==='Runtime.consoleAPICalled'&&e.params.args[0]?.value==='PROTOTYPE_RELEASE'&&e.params.args[1]?.value===e.params.args[2]?.value&&e.params.args[3]?.value===0),'real pagehide released selected Blob');
   await wait(()=>js('return !!document.querySelector("#frame")'),'host synthetic shell');
   await pause(350);
   assert.equal(await js('try{return document.querySelector("#frame").contentWindow.document.body.textContent.includes("未选择")}catch{return false}'),false);
   // Deliberately attempt an opener even without rel=noopener: opaque origin
   // and the response COOP must prevent access from a same-origin host.
-  await click('#open');
-  await wait(()=>js('return !!window.child&&window.child.closed'),'COOP severs attempted host opener');
+  // Use WebDriver after cross-context navigation, not the now-stale CDP
+  // target socket from the original opaque document.
+  const openerButton=await sess('/element',{using:'css selector',value:'#open'});
+  await sess('/element/'+openerButton['element-6066-11e4-a52e-4f735466cecf']+'/click',{});
+  await wait(async()=>(await sess('/window/handles')).length===2,'actual popup');
   const handles=await sess('/window/handles');
-  assert.equal(handles.length,2);
   const original=await sess('/window');
+  await wait(()=>js('try{return !window.child||window.child.closed||!window.child.document}catch{return true}'),'host cannot access opened opaque reader');
   await sess('/window',{handle:handles.find(h=>h!==original)});
   await wait(()=>js('return typeof evidence==="function"'),'separately opened sandbox doc');
   assert.equal(await js('return evidence().origin==="null"&&!evidence().opener'),true);
+  await sess('/window',undefined,'DELETE');
+  await sess('/window',{handle:original});
+  await sess('/back',{});
+  await wait(()=>js('return typeof evidence==="function"'),'actual navigate back to local reader');
+  assert.equal(await js('return evidence().created===evidence().revoked&&evidence().selected===0&&!document.querySelector("#panel img")'),true,'real back never restores selected files or displayed images');
   assert.ok(served.every(path=>path==='/reader'||path==='/host'),JSON.stringify(served));
   console.log('PASS opaque sandbox + exact script/style hashes; genuine intercepted multi-file chooser; local PNG/JPEG actual decode/natural sort; replacement/close/failure revoke; raster/size/pixel rejection; zero forbidden requests, no host frame/opener access, no storage/cookies');
 }finally{
