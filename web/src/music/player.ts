@@ -2,10 +2,8 @@ import { computed, ref, watch } from 'vue'
 import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { identity, mediaUrl, directMediaUrl, metingMediaUrl, type Song } from './tracks'
 import { sanitizeMetingValue } from '../../../src/lib/metingConfig'
-interface LrcLine {
-  time: number
-  text: string
-}
+import { parseLrc, seekSeconds, sliderRatio, type LrcLine } from './timing'
+export { parseLrc } from './timing'
 
 export const MODES = ['list', 'one', 'random'] as const
 type Mode = (typeof MODES)[number]
@@ -110,34 +108,10 @@ export const thumbStyle = computed(() => ({
 }))
 
 export function fmt(s: number) {
-  if (!s || Number.isNaN(s)) return '0:00'
+  if (!Number.isFinite(s) || s <= 0) return '0:00'
   const m = Math.floor(s / 60)
   const r = Math.floor(s % 60)
   return m + ':' + (r < 10 ? '0' : '') + r
-}
-
-/** 同一行可能有多个时间标签，逐个展开成独立行 */
-export function parseLrc(raw: string): LrcLine[] {
-  if (!raw) return []
-  const out: LrcLine[] = []
-  const re = /\[(\d{2}):(\d{2})\.(\d{2,3})\]/g
-  for (const line of raw.split('\n')) {
-    const marks = [...line.matchAll(re)]
-    if (!marks.length) continue
-    const text = line.replace(re, '').trim()
-    if (!text) continue
-    for (const mk of marks) {
-      const ms = Number.parseInt(mk[3], 10)
-      out.push({
-        time:
-          Number.parseInt(mk[1], 10) * 60 +
-          Number.parseInt(mk[2], 10) +
-          ms / (mk[3].length === 3 ? 1000 : 100),
-        text,
-      })
-    }
-  }
-  return out.sort((a, b) => a.time - b.time)
 }
 
 function knownDuration(value:unknown):number{
@@ -221,16 +195,19 @@ export async function loadLrc(s: Song, index: number) {
     lrc.value = parseLrc(s.lrc)
     return
   }
+  const url = directMediaUrl(s.lrc)
+  if (!url) return
+  const request = new AbortController()
+  lyricRequest = request
   try {
-    const url=directMediaUrl(s.lrc)
-    if(!url)return
-    const request=new AbortController();lyricRequest=request
-    const res = await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:request.signal})
-    if(!res.ok)return
+    const res = await fetch(url, { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: request.signal })
+    if (!res.ok) return
     const text = await res.text()
-    if (!request.signal.aborted&&current.value === s) lrc.value = parseLrc(text)
+    if (lyricRequest === request && !request.signal.aborted && current.value === s) lrc.value = parseLrc(text)
   } catch {
-    if (current.value === s) lrc.value = []
+    if (lyricRequest === request && !request.signal.aborted && current.value === s) lrc.value = []
+  } finally {
+    if (lyricRequest === request) lyricRequest = undefined
   }
 }
 
@@ -375,6 +352,7 @@ export function cycleMode() {
 }
 
 export function setVol(ratio: number) {
+  if (!Number.isFinite(ratio)) return
   vol.value = Math.max(0, Math.min(1, ratio))
   muted.value = false
   if (audio.value) {
@@ -385,12 +363,14 @@ export function setVol(ratio: number) {
 
 export function setProgress(ratio: number) {
   const a = audio.value
-  if (a?.duration) a.currentTime = Math.max(0, Math.min(1, ratio)) * a.duration
+  const time = a ? seekSeconds(a.duration, ratio) : null
+  if (time !== null) a.currentTime = time
 }
 
 export function onBarClick(e: MouseEvent, el: HTMLElement, apply: (r: number) => void) {
   const r = el.getBoundingClientRect()
-  apply((e.clientX - r.left) / r.width)
+  const ratio = sliderRatio(e.clientX, r.left, r.width)
+  if (ratio !== null) apply(ratio)
 }
 
 export function onVolKey(e: KeyboardEvent) {
@@ -406,7 +386,7 @@ export function onVolKey(e: KeyboardEvent) {
 
 export function onProgKey(e: KeyboardEvent) {
   const a = audio.value
-  if (!a?.duration) return
+  if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return
   let r = a.currentTime / a.duration
   if (e.key === 'ArrowRight' || e.key === 'ArrowUp') r += 0.05
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') r -= 0.05

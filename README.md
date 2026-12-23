@@ -74,8 +74,9 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 | `npm run build` | 构建到 `dist/` |
 | `npm run deploy` | 构建并部署 |
 | `npm run typecheck` | 类型检查 |
-| `npm test` | 缓存、导航、翻页、阅读等核心逻辑回归测试 |
+| `npm test` | 缓存、导航、翻页、播放器与离线阅读等核心逻辑回归测试 |
 | `npm run test:cache` | 会话缓存回归测试 |
+| `npm run test:integration` | 隔离的 Worker 请求/SQLite 流程测试（Node 22.13+，不访问网络或生产数据） |
 | `npm run db:local` | 本地数据库迁移 |
 | `npm run db:remote` | 线上数据库迁移 |
 
