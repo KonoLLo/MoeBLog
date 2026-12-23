@@ -1024,7 +1024,7 @@ try{
   await click('.rd-top-btn','')
   await click('.c-set .c-seg button','单页')
   await click('.c-set button[aria-label="关闭设置"]')
-  const waitSingle=n=>wait(`return Number(document.querySelector('.rd-page b').textContent)===${n}&&Array.from(document.querySelectorAll('.c-pages > [data-image-index]')).filter(e=>e.style.display!=='none'&&e.querySelector('img.opacity-100')?.naturalWidth>0).length===1`,'RTL single-page logical position and decoded image')
+  const waitSingle=n=>wait(`return Number(document.querySelector('.rd-page b')?.textContent)===${n}&&Array.from(document.querySelectorAll('.c-pages > [data-image-index]')).filter(e=>e.style.display!=='none'&&e.querySelector('img.opacity-100')?.naturalWidth>0).length===1`,'RTL single-page logical position and decoded image')
   await waitSingle(rtlStart)
   await centerTap(.18)
   await waitSingle(rtlStart+1)
