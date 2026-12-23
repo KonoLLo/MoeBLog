@@ -2,7 +2,7 @@ import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
-import { textSupplement } from './legadoSelection'
+import { textSupplement, localTimedLyrics } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
@@ -2266,7 +2266,7 @@ export async function chapterContent(src: BookSource, chapter: Chapter, opts?: B
 }
 
 /** Resolve a rule only for the explicitly selected media chapter. */
-async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOptions|undefined,multiple:boolean):Promise<string>{
+async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOptions|undefined,multiple:boolean,onPayload?:(text:string)=>void):Promise<string>{
   throwIfAborted(opts?.signal)
   const ctx=ctxOf(src,{...opts,bookUrl:chapter.bookUrl})
   ctx.chapter={values:{},title:chapter.name,index:chapter.index}
@@ -2281,19 +2281,22 @@ async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOp
       else root=new DOMParser().parseFromString(payload,'text/html')
     }
     value=await pick(ctx,root,rule,chapter.url,multiple)
+    if(direct===null&&/^https?:\/\//i.test(chapter.url))onPayload?.(payload)
   }
   throwIfAborted(opts?.signal)
   return value.trim()
 }
 
 /** No new credential, redirect or protected-media permission. */
-export async function chapterMediaResource(src: BookSource, chapter: Chapter, opts?: BookFetchOptions): Promise<{kind:'audio';url:string}> {
+export async function chapterMediaResource(src: BookSource, chapter: Chapter, opts?: BookFetchOptions): Promise<{kind:'audio';url:string;rawLrc?:string}> {
   throwIfAborted(opts?.signal)
   if((chapter.mediaKind??sourceMediaKind(src))!=='audio')throw Error('该章节不是已识别的音频类型')
   if(chapter.isVip||chapter.isPay||chapter.isVolume)throw Error('会员、付费或分卷章节暂不支持直接播放')
-  const url=publicAudioUrl(await chapterMediaValue(src,chapter,opts,false))
+  let payload=''
+  const url=publicAudioUrl(await chapterMediaValue(src,chapter,opts,false,src.ruleContent?.subContent?text=>{payload=text}:undefined))
   if(!url)throw Error('未获得可直接播放的公开 HTTPS 音频地址（列表、凭据或受保护媒体暂不支持）')
-  return {kind:'audio',url}
+  const rawLrc=payload?localTimedLyrics(src.ruleContent?.subContent,payload):''
+  return rawLrc?{kind:'audio',url,rawLrc}:{kind:'audio',url}
 }
 
 /** Strict direct public image pages; return metadata only, no image bytes or
