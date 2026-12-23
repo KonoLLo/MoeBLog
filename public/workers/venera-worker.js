@@ -1410,6 +1410,16 @@ const randomDouble = (min, max) => Math.random() * (max - min) + min
 /** 书源的 explore 返回值有三种写法，统一成 { comics } 或 { parts } */
 // 游标只存在当前 Worker 内存中，不持久化请求令牌。
 const cursorPages = new Map()
+const cursorNextDescriptor = Object.getOwnPropertyDescriptor, cursorHasOwn = Object.hasOwn
+// Native Venera uses String? next. Preserve opaque strings exactly; malformed
+// fields stop the chain without losing valid results or invoking a converter.
+function cursorNext(result) {
+  if (result == null || typeof result !== 'object') return null
+  const descriptor = cursorNextDescriptor(result, 'next')
+  if (!descriptor || !cursorHasOwn(descriptor, 'value')) return null
+  const value = descriptor.value
+  return typeof value === 'string' && value.length > 0 && value.length <= 8192 ? value : null
+}
 async function cursorPage(key, page, load, signal) {
   if (!Number.isSafeInteger(page) || page < 1) throw Error('页码无效')
   let state=cursorPages.get(key)
@@ -1429,9 +1439,9 @@ async function cursorPage(key, page, load, signal) {
     if(i>1 && token==null) return {comics:[],maxPage:i-1}
     const result=await load(token)
     signal?.throwIfAborted()
-    const next=result?.next
+    const next=cursorNext(result)
     // A cursor may cycle through several tokens, not merely repeat the adjacent one.
-    const more=next!=null && next!=='' && ![...pages].some(([n,t])=>n<=i && t===next)
+    const more=next!==null && ![...pages].some(([n,t])=>n<=i && t===next)
     const nextToken=more?next:null
     // Reloading an earlier page can change its cursor. Do not reuse subsequent
     // page tokens from the superseded chain.

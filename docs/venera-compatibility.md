@@ -126,3 +126,7 @@
 以固定原版 1.6.3 的 [assets/init.js](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/assets/init.js#L776-L866) 实际接口为准：补充 HtmlElement.innerHTML、previousElementSibling、nextElementSibling 三个只读属性，保留既有旧拼写 innerHtml、previousSibling、nextSibling。兄弟节点仍只包含元素，跨文本/注释并在边界返回 null；HTML 不执行脚本，不扩展现有解析接口。原版 fetch 的 statusText 字段为恒定空字符串，保持原有响应及网络/认证路径不变。
 
 离线测试使用实际同源 vendored parser，检查两套拼写、内嵌 HTML、文本/注释、空兄弟边界、普通请求及返回状态；真实 Chrome 本地合成源通过上述属性实际提取搜索、详情、目录和合法 PNG 图址。无新增权限、网络调用、依赖、服务端资源或真实业务流量。验收以具体提交 CI 为准。
+
+### 原版游标分页契约（搜索、探索及排行）
+
+固定 Venera 1.6.3 的 [parser.dart](https://github.com/venera-app/venera/blob/a0eba914f4c2a84ac1bc925adec2baabe920b9be/lib/foundation/comic_source/parser.dart#L596-L629) 使用 `String? next`。既有游标路径只接受自己的非空原始字符串数据字段（最多 8192 UTF-16 单元），保留字符和空格，不转换对象或触发其属性 getter。缺省、null、空字符串、非字符串、访问器和超限值均终止后续分页，保留本页漫画；不传回畸形 token、不新增请求、不在错误中输出 token。近期 100 页已留存链内循环终止、反向重载变更时淘汰旧后续 token、64 个查询条件缓存上限、显式第一页重建及有限回填规则仍保留；不声称检测已淘汰历史中的任意长度循环。合成真 Chrome 与回归测试覆盖完整 Unicode/空格、畸形值不发后页、重新第一页、当前漫画保留及循环终止。无新网络权限、依赖或资源。

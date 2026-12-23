@@ -250,6 +250,14 @@ function serveProxy(req,res,u){
       const next=cursor===''?'a':cursor==='a'?'b':'a'
       return send(res,{comics:[comic('cycle-'+(cursor||'start'),'Cycle '+cursor)],next})
     }
+    if(q==='malformed-cursor'){
+      assert.equal(cursor,'','malformed next must never be passed back')
+      return send(res,{comics:[comic('malformed-current','Malformed current')],next:{opaque:'not-string'}})
+    }
+    if(q==='opaque-cursor'){
+      assert.ok(['','  %/页😊  '].includes(cursor),'opaque cursor must be preserved exactly')
+      return send(res,{comics:[comic('opaque-current','Opaque current')],next:cursor?null:'  %/页😊  '})
+    }
     if(q==='more-fixture')return send(res,{comics:[comic('more-search','Legacy full search')],next:null})
     if(q==='aggregate')return send(res,{comics:[comic('aggregate','Fixture aggregate comic')],next:null})
     if(q==='author:Fixture')return send(res,{comics:[grouped],next:null})
@@ -564,6 +572,12 @@ try{
         ck(targets.parts[0].viewMore.attributes.param==='all'&&targets.parts[1].viewMore==='search:more-fixture','explore target preserved');
         for(let page=1;page<=3;page++){const result=await call('search','cycle',[],page);ck(result.comics.length===1&&result.maxPage===(page===3?3:null),'cursor page '+page)}
         ck((await call('search','cycle',[],4)).comics.length===0,'cursor terminal');
+        const malformed=await call('search','malformed-cursor',[],1);
+        ck(malformed.comics[0].id==='malformed-current'&&malformed.maxPage===1,'malformed cursor preserves current');
+        ck((await call('search','malformed-cursor',[],2)).comics.length===0,'malformed cursor stops');
+        const opaque=await call('search','opaque-cursor',[],1);
+        ck(opaque.comics[0].id==='opaque-current'&&opaque.maxPage===null,'opaque cursor first');
+        ck((await call('search','opaque-cursor',[],2)).maxPage===2,'opaque cursor terminal');
         ck((await call('__categoryParts')).parts[0].items[0].category==='author:Fixture','legacy category target');
         ck((await call('loadComicDetails','grouped')).title==='Fixture grouped comic','detail');
         const eps=(await call('loadEpisodes','grouped')).episodes;
@@ -1480,7 +1494,12 @@ try{
   assert.ok(abiImageHits.includes('ep-b'),'preserved original chapter ID reached image request')
   assert.equal(started.filter(x=>x.path==='/html-abi-search').length,beforeAbi+1,'ordinary existing fetch path exactly once')
   console.log('PASS original HTML innerHTML/element sibling aliases and empty boundaries, old aliases, fetch empty statusText, real search/detail/chapter and decoded PNG')
-  assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
+  const rawSearchRequests=started.filter(x=>x.sourceKey==='raw'&&x.path==='/search')
+  assert.deepEqual(rawSearchRequests.filter(x=>x.params.q==='cycle').map(x=>x.params.cursor),['','a','b'])
+  assert.deepEqual(rawSearchRequests.filter(x=>x.params.q==='malformed-cursor').map(x=>x.params.cursor),[''])
+  assert.deepEqual(rawSearchRequests.filter(x=>x.params.q==='opaque-cursor').map(x=>x.params.cursor),['','  %/页😊  '])
+  assert.equal(rawSearchRequests.length,6)
+  console.log('PASS native nullable opaque cursor, valid current results and no malformed/cyclic next requests')
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))
   assert.deepEqual(rejected,[],'unexpected fixture requests')
