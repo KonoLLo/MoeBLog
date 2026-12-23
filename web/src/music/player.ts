@@ -73,6 +73,8 @@ export const drawer = ref<'' | 'lrc' | 'list'>('')
 export const audio = ref(new Audio())
 export const current = computed(() => list.value[cur.value])
 let loadedSong:Song|undefined
+let playRequested = false
+let remainingFallbacks = 0
 let homeRequest:AbortController|undefined
 let lyricRequest:AbortController|undefined
 export function stop(){
@@ -80,6 +82,7 @@ export function stop(){
   lyricRequest?.abort();lyricRequest=undefined
   window.clearTimeout(scrollTimer);userScrolling=false
   started=false;loadedSong=undefined;loading.value=false;playing.value=false
+  playRequested=false;remainingFallbacks=0
   audio.value.pause();audio.value.removeAttribute('src');audio.value.load()
   list.value=[];cur.value=0;dur.value=0;elapsed.value=0
   cover.value='';coverShown.value=false;drawer.value='';lrc.value=[];lrcIdx.value=-1;lrcLoadedIdx=-1
@@ -174,7 +177,7 @@ export async function fetchMetingPlaylist(cfg: SiteConfig, signal?:AbortSignal):
   signal?.addEventListener('abort',cancel,{once:true})
   const timer = setTimeout(cancel, 6000)
   try {
-    const response = await fetch(url, { mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: controller.signal })
+    const response = await fetch(url, { mode: 'cors', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store', signal: controller.signal })
     if (!response.ok || !response.body) return []
     const reader = response.body.getReader(), decoder = new TextDecoder('utf-8', { fatal: true })
     let bytes = 0, json = ''
@@ -296,9 +299,19 @@ export function show(idx: number, autoplay: boolean, loadMedia = true) {
   }
 }
 
-export function onAudioError(){
-  playing.value=false
-  if(list.value.length&&loadedSong&&audio.value.error)errText.value='Meting 音频播放失败，请确认地址公开可用且允许浏览器访问'
+export function onAudioError() {
+  playing.value = false
+  if (!list.value.length || !loadedSong || !audio.value.error) return
+  // Preloading is not permission to start playback. During playback, retain
+  // the original player's bounded next-track behavior for unavailable songs.
+  if (playRequested && remainingFallbacks > 0 && audio.value.error.code !== 1) {
+    remainingFallbacks--
+    show((cur.value + 1) % list.value.length, true)
+    return
+  }
+  playRequested = false
+  remainingFallbacks = 0
+  errText.value = 'Meting 音频播放失败，请检查音源或选择其他歌曲'
 }
 export function syncDuration() {
   const a = audio.value
@@ -310,6 +323,7 @@ export function onPlaying() {
   const song = current.value
   if (!song||loadedSong!==song)return
   playing.value=true
+  remainingFallbacks = Math.min(2, list.value.length - 1)
   errText.value=''
   if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
     navigator.mediaSession.metadata = new MediaMetadata({ title: song.name, artist: song.artist })
@@ -318,6 +332,8 @@ export function onPlaying() {
 
 export function play(idx:number,autoplay=true){
   if(idx<0||idx>=list.value.length)return
+  playRequested=autoplay
+  remainingFallbacks=autoplay ? Math.min(2,list.value.length-1) : 0
   show(idx,autoplay)
 }
 export function next(fromEnd:boolean){
@@ -340,9 +356,11 @@ export function toggle(){
   if(!current.value||!a)return
   if(!a.getAttribute('src')||a.error){play(cur.value);return}
   if(a.paused){
+    playRequested=true
+    remainingFallbacks=Math.min(2,list.value.length-1)
     if(lrcLoadedIdx!==cur.value)void loadLrc(current.value,cur.value)
     void a.play().catch(()=>{playing.value=false})
-  }else{a.pause();playing.value=false}
+  }else{playRequested=false;remainingFallbacks=0;a.pause();playing.value=false}
 }
 export function pickSong(i: number) {
   if (i === cur.value && !audio.value?.paused) toggle()
