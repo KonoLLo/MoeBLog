@@ -22,7 +22,7 @@ function canonicalJsonString(x:unknown):x is string{
   return JSON.stringify(parsed)===x&&(Array.isArray(parsed)?parsed.length<=8&&parsed.every(value):plain(parsed)&&Object.keys(parsed).length<=8&&Object.entries(parsed).every(([k,v])=>literalName(k)&&value(v)))
  }catch{return false}
 }
-const literalMap=(x:unknown,bodyOnly=false):x is Record<string,Atom|null>=>plain(x)&&Object.keys(x).length<=8&&Object.entries(x).every(([k,v])=>literalName(k)&&(literal(v)||bodyOnly&&(v===null||canonicalJsonString(v))))
+const literalMap=(x:unknown,bodyOnly=false):x is Record<string,Atom|null>=>plain(x)&&Object.keys(x).length<=8&&Object.entries(x).every(([k,v])=>literalName(k)&&(literal(v)||canonicalJsonString(v)||bodyOnly&&v===null))
 type DerivedField={name:string;primitive:boolean}
 export function validTransport(x:unknown,derived:DerivedField[]):x is TransportSpec{
  if(!plain(x)||Object.keys(x).some(k=>!['method','queryFields','queryLiterals','bodyLiterals'].includes(k))||!own(x,'method')||!own(x,'queryFields')||(x.method!=='GET'&&x.method!=='POST')||!Array.isArray(x.queryFields)||x.queryFields.length>12||x.queryFields.some(k=>!name(k))||new Set(x.queryFields).size!==x.queryFields.length)return false

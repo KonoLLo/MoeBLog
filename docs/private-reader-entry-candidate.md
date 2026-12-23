@@ -364,7 +364,7 @@ GET requires all derived fields in the query, never a nested reference.
 POST leaves unmoved fields in JSON. Query encoding uses URLSearchParams on the
 fixed endpoint, not interpolation. Optional fixed non-secret literal
 fields are bounded ASCII identifiers/text (≤64, including an explicitly
-reviewed original empty string), small integers (±65535) or boolean; JSON body can also contain an explicitly approved null literal (query cannot), or a canonical JSON string up to 512 characters containing a flat object or array of ≤8 ordinary primitive/empty values, with non-sensitive field names. Such a JSON string is sent as a string, not executed or interpreted as an extra request; no nested values, duplicate fields, arbitrary text or URL.
+reviewed original empty string), small integers (±65535) or boolean; JSON body can also contain an explicitly approved null literal (query cannot); a reviewed static query or JSON-body literal may also be a canonical JSON string up to 512 characters containing a flat object or array of ≤8 ordinary primitive/empty values, with non-sensitive field names. Such a JSON string is sent as a string (query uses URLSearchParams percent encoding), not accepted from the browser or a provider result, executed or interpreted as an extra request; no nested values, duplicate fields, arbitrary text or URL.
 field names are bounded and reject sensitive/identity/network/write
 controls. No collisions or overriding derived fields, at most 16 total
 fields, at most 12 derived query fields, encoded query ≤2048 and body

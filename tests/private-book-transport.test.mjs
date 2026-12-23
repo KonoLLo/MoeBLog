@@ -8,16 +8,16 @@ const compile=async path=>{
 const {validTransport,prepareTransport,validRequirements,ordinaryBranch}=await compile('src/lib/privateBookTransport.ts')
 test('reviewed GET/query+POST/JSON and old POST preserve fixed binding, no raw URL or injected query',()=>{
  const fields=[{name:'key',primitive:true},{name:'page',primitive:true}]
- const get={method:'GET',queryFields:['key','page'],queryLiterals:{format:'text',note:''}}
+ const get={method:'GET',queryFields:['key','page'],queryLiterals:{format:'text',note:'',criteria:'{"type":"","enabled":false}'}}
  assert.ok(validTransport(get,fields))
  const search=prepareTransport(get,{key:'字&format=overwrite?x=https://else.example',page:2})
  assert.equal(search.method,'GET');assert.equal(search.json,undefined)
- assert.deepEqual(Object.fromEntries(search.query),{format:'text',note:'',key:'字&format=overwrite?x=https://else.example',page:'2'})
- assert.equal(search.query.getAll('format').length,1)
- const post={method:'POST',queryFields:['page'],queryLiterals:{mode:'text'},bodyLiterals:{note:'',preview:false,optional:null,settings:'{"field":"","count":0}'}}
+ assert.deepEqual(Object.fromEntries(search.query),{format:'text',note:'',criteria:'{"type":"","enabled":false}',key:'字&format=overwrite?x=https://else.example',page:'2'})
+ assert.equal(search.query.getAll('format').length,1);assert.match(search.query.toString(),/criteria=%7B%22type%22%3A%22%22%2C%22enabled%22%3Afalse%7D/)
+ const post={method:'POST',queryFields:['page'],queryLiterals:{mode:'text',settings:'{}'},bodyLiterals:{note:'',preview:false,optional:null,attributes:'{"field":"","count":0}'}}
  const mixed=prepareTransport(post,{book:{id:'b',edition:2},page:1})
- assert.deepEqual(Object.fromEntries(mixed.query),{mode:'text',page:'1'})
- assert.deepEqual(JSON.parse(mixed.json),{note:'',preview:false,optional:null,settings:'{"field":"","count":0}',book:{id:'b',edition:2}})
+ assert.deepEqual(Object.fromEntries(mixed.query),{mode:'text',settings:'{}',page:'1'})
+ assert.deepEqual(JSON.parse(mixed.json),{note:'',preview:false,optional:null,attributes:'{"field":"","count":0}',book:{id:'b',edition:2}})
  assert.equal(prepareTransport(undefined,{id:'old'}).json,'{"id":"old"}')
  assert.equal(prepareTransport(undefined,{id:'old'}).method,'POST')
 })
@@ -39,9 +39,12 @@ test('reject arbitrary method/query targets, sensitive literals, collisions, non
  assert.equal(prepareTransport(good,{key:'a'.repeat(129),page:2}),null)
  assert.equal(validTransport({method:'POST',queryFields:[],queryLiterals:{note:''},bodyLiterals:{note:''}},fields),false)
  for(const settings of ['{"token":"x"}','{"url":"https://else.example"}','{"nested":{}}','{"dup":1,"dup":2}','{"x":"<js>"}','{"device":""}','[{"field":"x"}]','{ "field":"" }']){
-  assert.equal(validTransport({method:'POST',queryFields:[],bodyLiterals:{settings}},fields),false)
+  assert.equal(validTransport({method:'POST',queryFields:[],bodyLiterals:{settings}},fields),false);assert.equal(validTransport({method:'POST',queryFields:[],queryLiterals:{settings}},fields),false)
  }
- assert.equal(validTransport({method:'POST',queryFields:[],queryLiterals:{settings:'{}'}},fields),false)
+ assert.equal(validTransport({method:'POST',queryFields:[],queryLiterals:{settings:'{}'}},fields),true)
+ const long=JSON.stringify(Array.from({length:7},()=> 'x'.repeat(64)))
+ const many={method:'GET',queryFields:['key','page'],queryLiterals:Object.fromEntries(Array.from({length:6},(_,i)=>['setting'+i,long]))}
+ assert.ok(validTransport(many,fields));assert.equal(prepareTransport(many,{key:'normal',page:1}),null)
 })
 test('explicit ordinary-branch markers reject URL/HTML/media, wrong or malformed response and unsafe rule definitions',()=>{
  const rules=[{path:['kind'],kind:'equals',value:'text'},{path:['flags','externalUrl'],kind:'empty'}]

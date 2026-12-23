@@ -40,15 +40,15 @@ const projectedSpecs=pagedSpecs.map(spec=>({...spec,
 }))
 const ordinary=[{path:['kind'],kind:'equals',value:'text'},{path:['external'],kind:'empty'}]
 const transportSpecs=projectedSpecs.map(spec=>({...spec,
- search:{...spec.search,queryField:'key',listSelector:'$.payload.rows[1:3]',request:{method:'GET',queryFields:['key','category','page'],queryLiterals:{mode:'text'}},requirements:ordinary,rowRequirements:ordinary},
- detail:{...spec.detail,request:{method:'POST',queryFields:['edition'],queryLiterals:{mode:'text'},bodyLiterals:{format:'text',note:''}},requirements:ordinary},
- toc:{...spec.toc,listSelector:'$.payload.rows[1:3]',request:{method:'POST',queryFields:['page'],queryLiterals:{mode:'text'},bodyLiterals:{includeVolumes:false}},requirements:ordinary,rowRequirements:ordinary},
+ search:{...spec.search,queryField:'key',listSelector:'$.payload.rows[1:3]',request:{method:'GET',queryFields:['key','category','page'],queryLiterals:{mode:'text',criteria:'{"kind":""}'}},requirements:ordinary,rowRequirements:ordinary},
+ detail:{...spec.detail,request:{method:'POST',queryFields:['edition'],queryLiterals:{mode:'text',settings:'{"detail":"","count":0}'},bodyLiterals:{format:'text',note:''}},requirements:ordinary},
+ toc:{...spec.toc,listSelector:'$.payload.rows[1:3]',request:{method:'POST',queryFields:['page'],queryLiterals:{mode:'text',settings:'{}'},bodyLiterals:{includeVolumes:false}},requirements:ordinary,rowRequirements:ordinary},
  chapter:{...spec.chapter,request:{method:'POST',queryFields:[],bodyLiterals:{format:'text',note:'',modeFlag:false}},requirements:ordinary}
 }))
 const numericSpecs=specs.map(spec=>({...spec,
- search:{...spec.search,queryField:'key',idKind:'string-or-integer',request:{method:'GET',queryFields:['key'],queryLiterals:{page:1}}},
+ search:{...spec.search,queryField:'key',idKind:'string-or-integer',request:{method:'GET',queryFields:['key'],queryLiterals:{page:1,criteria:'[]'}}},
  detail:{...spec.detail,request:{method:'POST',queryFields:['book'],bodyLiterals:{note:'',attributes:'{"detail":"","count":0}'}}},
- toc:{...spec.toc,idKind:'string-or-integer',request:{method:'POST',queryFields:[],queryLiterals:{page:0},bodyLiterals:{settings:'{}'}}},
+ toc:{...spec.toc,idKind:'string-or-integer',request:{method:'POST',queryFields:[],queryLiterals:{page:0,criteria:'{"enabled":false}'},bodyLiterals:{settings:'{}'}}},
  chapter:{...spec.chapter,request:{method:'POST',queryFields:[],bodyLiterals:{settings:'{"flag":false,"selection":""}',optional:null}}}
 }))
 const prefix='/api/reader-private',portal=prefix+'/portal',path=(id,op)=>prefix+'/reading/'+id+'/'+op,bookLogin=id=>prefix+'/book-sessions/'+id
@@ -76,14 +76,14 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,s
   assert.equal(req.headers.get('Cookie'),'session='+token)
   if(url.pathname==='/account'){assert.deepEqual(body,{});return Response.json({code:0,identity:'fixture-only-identity'})}
   if(numeric){
-   if(url.pathname==='/search'){assert.deepEqual(query,{key:'合成书',page:'1'});return Response.json({code:0,items:[{id:123456789,title:'数字书号'}]})}
+   if(url.pathname==='/search'){assert.deepEqual(query,{key:'合成书',page:'1',criteria:'[]'});return Response.json({code:0,items:[{id:123456789,title:'数字书号'}]})}
    if(url.pathname==='/detail'){assert.deepEqual(query,{book:'123456789'});assert.deepEqual(body,{note:'',attributes:'{"detail":"","count":0}'});return Response.json({code:0,title:'数字书号',summary:'合成简介'})}
-   if(url.pathname==='/toc'){assert.deepEqual(query,{page:'0'});assert.deepEqual(body,{book:123456789,settings:'{}'});return Response.json({code:0,items:[{id:987654321,title:'数字章节'}]})}
+   if(url.pathname==='/toc'){assert.deepEqual(query,{page:'0',criteria:'{"enabled":false}'});assert.deepEqual(body,{book:123456789,settings:'{}'});return Response.json({code:0,items:[{id:987654321,title:'数字章节'}]})}
    if(url.pathname==='/chapter'){assert.deepEqual(query,{});assert.deepEqual(body,{book:123456789,chapter:987654321,settings:'{"flag":false,"selection":""}',optional:null});return Response.json({code:0,title:'数字章节',text:'合法合成正文'})}
   }
   if(url.pathname==='/search'&&paged){
    const page=transported?Number(query.page):body.page
-   if(transported)assert.deepEqual(query,{key:'合成书',category:'fiction',page:String(page),mode:'text'})
+   if(transported)assert.deepEqual(query,{key:'合成书',category:'fiction',page:String(page),mode:'text',criteria:'{"kind":""}'});if(transported)assert.match(url.search,/criteria=%7B%22kind%22%3A%22%22%7D/)
    else assert.deepEqual(body,{query:'合成书',category:'fiction',page})
    assert.ok([1,2].includes(page))
    const row={id:pack({id:'book-'+page,edition:2},'detail'),title:'第'+page+'页合成书',...(transported?{kind:'text',external:''}:{})}
@@ -93,14 +93,14 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,s
   }
   if(url.pathname==='/search'){assert.deepEqual(body,{query:'合成书'});return Response.json({code:0,items:[{id:structured?pack(badReference?{...bookReference,token:'fixture-unsafe'}:bookReference,'detail'):'book-1',title:'合成书'}]})}
   if(url.pathname==='/detail'&&paged){
-   if(transported){assert.deepEqual(query,{edition:'2',mode:'text'});assert.deepEqual(body,{item_id:'book-2',format:'text',note:''})}
+   if(transported){assert.deepEqual(query,{edition:'2',mode:'text',settings:'{"detail":"","count":0}'});assert.match(url.search,/settings=%7B%22detail%22%3A%22%22%2C%22count%22%3A0%7D/);assert.deepEqual(body,{item_id:'book-2',format:'text',note:''})}
    else assert.deepEqual(body,{item_id:'book-2',edition:2})
    return Response.json({code:0,title:'第二页合成书',summary:'合成简介',...(transported?blockedDetail?{kind:'html',external:'https://forbidden.example.com/page'}:{kind:'text',external:null}:{})})
   }
   if(url.pathname==='/detail'){assert.deepEqual(body,structured?{item_id:'book-1',edition:2}:{book:'book-1'});return Response.json({code:0,title:'合成书',summary:'合成简介'})}
   if(url.pathname==='/toc'&&paged){
    const page=transported?Number(query.page):body.page
-   if(transported){assert.deepEqual(query,{page:String(page),mode:'text'});assert.deepEqual(body,{book:{id:'book-2',edition:2},includeVolumes:false})}
+   if(transported){assert.deepEqual(query,{page:String(page),mode:'text',settings:'{}'});assert.match(url.search,/settings=%7B%7D/);assert.deepEqual(body,{book:{id:'book-2',edition:2},includeVolumes:false})}
    else assert.deepEqual(body,{book:{id:'book-2',edition:2},page})
    assert.ok([0,1].includes(page))
    const row={id:{id:'chapter-'+(page+1),sequence:page+1,preview:false},title:'第'+(page+1)+'章',...(transported?{kind:'text'}:{})}
