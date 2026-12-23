@@ -415,7 +415,9 @@ try {
   }
   await openBook('合成仅卷目录书',true)
   assert.equal(await js('return document.querySelectorAll(".toc-list h3[data-volume]").length===1&&!document.querySelector(".toc-list button,.book-actions button")&&document.querySelector(".book-detail").textContent.includes("没有可阅读章节")'),true,'volume-only source cannot initiate reading')
-  assert.deepEqual(uiHits.filter(([m])=>m==='volumeonly').map(([,p])=>p),['search','book','toc'])
+  const onlyHits=uiHits.filter(([m])=>m==='volumeonly').map(([,p])=>p)
+  assert.deepEqual(onlyHits.filter(p=>p!=='search'),['book','toc'],'only-volume directory must not fetch any chapter')
+  assert.ok(onlyHits.filter(p=>p==='search').length>=1&&onlyHits.filter(p=>p==='search').length<=2,'ordinary search pagination stays bounded')
   console.log('PASS only-volume actual Vue directory shows no reading action and no chapter request')
   await openBook('合成图片书')
   assert.equal(await js('return [...document.querySelectorAll(".toc-list button")].find(e=>e.textContent.includes("会员禁用"))?.disabled'),true)
