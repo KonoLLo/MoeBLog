@@ -341,6 +341,74 @@ export function mainTextInterleave(rule:string|undefined,input:string):string|un
   }catch{return ''}
 }
 
+// Text layout only. Generate markup from inert nodes instead of copying
+// outerHTML: no attributes, network-capable elements or active DOM survive.
+const TEXT_LAYOUT_TAGS=new Set(['p','div','span','br','h1','h2','h3','h4','strong','em','blockquote','ul','ol','li'])
+const TEXT_LAYOUT_DROP='script,style,iframe,frame,frameset,object,embed,link,meta,base,noscript,template,svg,math,img,picture,source,video,audio,track,canvas,form,input,button,select,option,textarea,[hidden]'
+function renderTextLayout(nodes:Node[]):string {
+  let visited=0,size=0
+  const chunks:string[]=[]
+  const append=(value:string)=>{
+    size+=value.length
+    if(size>MAX_OUTPUT)throw Error('文字排版超出预算')
+    chunks.push(value)
+  }
+  function visit(node:Node,depth:number){
+    if(++visited>MAX_NODES||depth>64)throw Error('文字排版节点超出预算')
+    if(node.nodeType===3){
+      append((node.textContent??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'))
+      return
+    }
+    if(node.nodeType!==1)return
+    const el=node as Element
+    if(el.matches(TEXT_LAYOUT_DROP))return
+    const name=el.localName.toLowerCase()
+    const tag=name==='b'?'strong':name==='i'?'em':name
+    const keep=TEXT_LAYOUT_TAGS.has(tag)
+    if(keep)append('<'+tag+'>')
+    if(tag==='br')return
+    for(const child of el.childNodes)visit(child,depth+1)
+    if(keep)append('</'+tag+'>')
+  }
+  for(const node of nodes)visit(node,0)
+  const out=chunks.join('')
+  if(new TextEncoder().encode(out).length>MAX_OUTPUT)throw Error('文字排版超出预算')
+  return out
+}
+
+/** Reapply the text-only layout boundary after the existing replace rule. */
+export function textOnlyLayout(input:string):string {
+  if(typeof input!=='string'||input.length>MAX_INPUT||new TextEncoder().encode(input).length>MAX_INPUT)return ''
+  try{return renderTextLayout(Array.from(inertRoot(input).childNodes))}catch{return ''}
+}
+
+/** A narrow static CSS @all subset for already-fetched text chapter pages.
+ * Other existing rules and any JS/regex are not enabled by this helper. */
+export function mainTextAll(rule:string|undefined,input:string):string|undefined {
+  if(!rule?.trim().endsWith('@all')||!isRuleSafe(rule.trim()))return undefined
+  const raw=rule.trim(),clean=raw.replace(/^@css:\s*/i,'')
+  if(raw.length>512||combine(raw,true)||raw.includes('%%')||isXPathRule(raw)||/^@json:/i.test(raw)||!input.trim().startsWith('<')||input.length>MAX_INPUT||new TextEncoder().encode(input).length>MAX_INPUT)return ''
+  try{
+    const steps=attrSteps(clean)
+    if(steps.pop()!=='all'||!steps.length||steps.length>8||steps.some(step=>!step))return ''
+    const root=inertRoot(input)
+    root.querySelectorAll(TEXT_LAYOUT_DROP).forEach(el=>el.remove())
+    let parents:(DocumentFragment|Element)[]=[root],scanned=0
+    for(const step of steps){
+      const selector=css(step),matches:Element[]=[]
+      for(const parent of parents){
+        const found=Array.from(parent.querySelectorAll(selector))
+        scanned+=found.length
+        if(scanned>MAX_NODES||matches.length+found.length>MAX_ITEMS)return ''
+        matches.push(...found)
+      }
+      parents=Array.from(new Set(matches))
+      if(!parents.length)return ''
+    }
+    return renderTextLayout(parents)
+  }catch{return ''}
+}
+
 /** Bounded local text subContent, separate from any executable source rule. */
 export function textSupplement(rule:unknown,input:string):string {
   const LIMIT=16*1024,MAX_LINES=64

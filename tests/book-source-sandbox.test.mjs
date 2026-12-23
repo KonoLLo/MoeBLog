@@ -1112,3 +1112,30 @@ test('搜索与发现静态方向：HTML/JSON原结果顺序，先URL去重再�
     }
   }
 })
+
+
+test('文字正文静态 @all：保留段落强调、拒绝任何属性和活动资源、已有替换后再白名单',async()=>{
+  const selection=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const {mainTextAll:read,textOnlyLayout:finalize}=selection
+  const input='<html><body><div class="body" onclick="evil()"><p id="p">甲 <b>强调</b><i>斜体</i><br>乙</p><p>丙 &amp; &lt;纯文字&gt;</p><a href="https://media.example.org/forbidden-all">链接文字</a><img src="https://media.example.org/forbidden-all.png"><script>不应出现</script><iframe src="https://media.example.org/forbidden-all"></iframe><div hidden>隐藏</div></div></body></html>'
+  const expected='<div><p>甲 <strong>强调</strong><em>斜体</em><br>乙</p><p>丙 &amp; &lt;纯文字&gt;</p>链接文字</div>'
+  assert.equal(read('@css: .body@all',input),expected)
+  assert.equal(read('.body@html',input),undefined)
+  assert.equal(read('<js>result</js>@all',input),undefined)
+  for(const bad of ['.body@all||p@all','.body@all%%p@all','@json: $.data@all','@all','script@all','img@all','.body@[@all'])assert.equal(read(bad,input),'')
+  assert.equal(read('.body@all','{"body":"文字"}'),'')
+  assert.equal(read('.body@all','<div class="body">'+('甲'.repeat(45000))+'</div>'),'')
+  assert.equal(read('.body@all','<div class="body">'+('<span>'.repeat(70))+'甲'+('</span>'.repeat(70))+'</div>'),'')
+  assert.equal(finalize('<p onclick="x()">安全<img src="https://media.example.org/forbidden-all.png"><a href="https://media.example.org/forbidden-all">链接文字</a><strong>强调</strong></p>'),'<p>安全链接文字<strong>强调</strong></p>')
+  const {abort}=realHost(createHarness()),choice=loadTs('chapterChoice',{'./abort':abort}),session=loadTs('sessionCache',{'./abort':abort})
+  const base='https://catalog.example.org',requests=[]
+  const book=loadTs('bookSource',{'./legadoSelection':selection,'./legadoAddress':addresses,'./legadoRules':rules,'./chapterChoice':choice,'./abort':abort,'./sessionCache':session,'./shencouCover':{shencouCover},'./bookSourceSandbox':{evalBookSourceJs:()=>assert.fail('static text @all does not execute scripts')}},{fetch:async(path)=>{
+    if(path==='/api/read/sign')return new Response('{"key":"fixture","ttl":600}',{headers:{'content-type':'application/json'}})
+    const url=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'));assert.equal(url.href,base+'/chapter');requests.push(url.pathname)
+    return new Response(input,{headers:{'content-type':'text/html'}})
+  }})
+  const src={sourceId:181,bookSourceUrl:base,ruleContent:{content:'.body@all',replaceRegex:'##强调##<img src="https://media.example.org/forbidden-all.png">替换后文字'}}
+  const body=await book.chapterContent(src,{name:'合成正文',url:base+'/chapter'})
+  assert.equal(body,expected.replace('强调','替换后文字'))
+  assert.deepEqual(requests,['/chapter'])
+})
