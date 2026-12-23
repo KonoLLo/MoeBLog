@@ -160,3 +160,70 @@ origin sessions on the same D1. Folding the ordinary example or its panel
 only changes local Vue visibility, without a settings mutation or revoke.
 Global disable explicitly warns and requires a separate confirmation; it
 does not remotely log out from a provider or affect ordinary public reading.
+
+## Reviewed structured references (follow-up candidate)
+
+The pre-existing public Legado engine supports inert
+`data:;base64,<base64>,{"type":"detail"}` addresses, locally decoded as hex
+for its JS bridge. The private entry does **not** invoke that script bridge,
+transfer loginInfo/loginHeader, or use the public signer. The shared decoder
+only parses the same inert format and never resolves a network address.
+Default registrations still expect plain ASCII IDs exactly as before.
+
+An optional `reference` declaration on search and TOC enables approved
+structured references from the existing response's idPath. For example
+(this is invented fixture metadata, not any real provider):
+
+```json
+{
+  "search": {"reference":{"type":"detail","fields":{"id":"id","edition":"integer"}}},
+  "detail": {"bookFields":{"id":"item_id","edition":"edition"}},
+  "toc": {"reference":{"type":"chapter","fields":{"id":"id","sequence":"integer","preview":"boolean"}}},
+  "chapter": {"bookFields":{"id":"item_id","edition":"edition"},
+              "chapterFields":{"id":"chapter_id","sequence":"sequence","preview":"preview"}}
+}
+```
+
+Merge these optional properties into the previously specified exact operation
+declarations; all original paths, field names, success checks, JSON selectors
+and static same-origin POST restriction still apply. Both plain JSON object
+and correctly typed base64 carrier of a canonical UTF-8 JSON primitive object
+from approved result rows may be projected. Maximum four fields, ASCII field
+names up to 32, ASCII opaque ID up to 64, integers 0–65535, booleans, 512 decoded
+carrier bytes; exact field set and types, no unknown properties, whitespace in
+IDs, nested objects/arrays, dangerous prototype fields, URL/header/credential/
+device/other sensitive names, alternate carrier options, duplicate encoded
+JSON fields or raw URL. The registry must explicitly review every ordinary
+field and its semantics, not just its spelling; a declared identifier must
+not be a disguised token or authorization value. It never guesses or changes
+upstream flags. Unsupported values fail closed.
+
+Without a field mapping the existing fixed bookField/chapterField receives
+the normalized object as one JSON value. A registry mapping may instead
+flatten exactly those declared keys into fixed non-sensitive JSON field names;
+collisions reject at registration, no arbitrary templates or headers.
+The server preserves the result-derived reference inside the existing
+random-IV encrypted grant-bound resource handle, maximum 2048 characters;
+the browser receives only the opaque handle. This does not create a URL or
+transfer a decrypted reference, cookie, password or rule script to the SPA.
+Every input revalidates the approved schema before the existing fixed request.
+
+Compatibility matrix:
+- Plain ASCII ID and own-property JSON title/text/response extraction: existing.
+- Typed data carrier/flat JSON object of reviewed ordinary primitive identifiers,
+  normalized across search/detail/toc/chapter: candidate supported.
+- Declarative, fixed body mapping of those result-derived parameters: candidate
+  supported; legacy mapping unchanged. One explicit user operation, one request.
+- Dynamic original JS, source/book/chapter arbitrary state, arbitrary rule
+  network callbacks, arbitrary/mutated endpoints, cookies/header/login state
+  exposure, protected media or device identities: not supported.
+- Continuous dynamic pagination: not supported; existing search <=30, TOC <=100,
+  response <=64 KiB, text <=32768 chars. A numeric reference is only a declared
+  identifier; it does not authorize page scanning or implicit continuation.
+- Actual supplier support requires permission and reviewed normal protocol and
+  field mapping; this candidate alone proves no particular provider works.
+
+Actual private entry fixture uses typed carrier for book plus direct structured
+chapter JSON; approved fixed payloads demonstrate flattened and nested mapping.
+Legacy ASCII regression, wrong type/value, unsafe name/URL/nesting/duplicate,
+length, grant isolation, cross-source, revoke and expiry remain fail-closed.
