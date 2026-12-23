@@ -52,14 +52,47 @@ function normalizedBindings(bindings){
  }
  return out.sort((a,b)=>a.name.localeCompare(b.name))
 }
+/** Known documented GET Worker response only: disabled logs/traces may
+ * still carry empty destinations and true latent persistence preferences.
+ * Optional enabled fields default false; required top-level evidence needed. */
+function verifyDisabledLogging(worker){
+ require(own(worker,'logpush'),'worker-logpush-missing')
+ require(typeof worker.logpush==='boolean','worker-logpush-shape')
+ require(worker.logpush===false,'worker-logpush-enabled')
+ require(own(worker,'tail_consumers'),'worker-tail-missing')
+ require(Array.isArray(worker.tail_consumers),'worker-tail-shape')
+ require(worker.tail_consumers.length===0,'worker-tail-nonempty')
+ require(own(worker,'observability'),'worker-observability-missing')
+ const obs=worker.observability
+ const only=(v,keys,code)=>require(object(v)&&Object.keys(v).every(k=>keys.includes(k)),code)
+ const optionalBool=(v,k,code)=>require(!own(v,k)||typeof v[k]==='boolean',code)
+ const sample=(v,code)=>require(!own(v,'head_sampling_rate')||typeof v.head_sampling_rate==='number'&&Number.isFinite(v.head_sampling_rate)&&v.head_sampling_rate>=0&&v.head_sampling_rate<=1,code)
+ const off=(v,shape,enabled)=>{optionalBool(v,'enabled',shape);require(v.enabled!==true,enabled)}
+ only(obs,['enabled','head_sampling_rate','issues','logs','traces','redact_query_string'],'worker-observability-shape')
+ off(obs,'worker-observability-shape','worker-observability-enabled')
+ sample(obs,'worker-observability-shape')
+ optionalBool(obs,'redact_query_string','worker-observability-shape')
+ if(own(obs,'issues')&&obs.issues!==null){
+  only(obs.issues,['enabled'],'worker-issues-shape')
+  off(obs.issues,'worker-issues-shape','worker-issues-enabled')
+ }
+ for(const kind of ['logs','traces'])if(own(obs,kind)){
+  const v=obs[kind],shape='worker-'+kind+'-shape'
+  only(v,['enabled','destinations','head_sampling_rate','persist',kind==='logs'?'invocation_logs':'propagation_policy'],shape)
+  off(v,shape,'worker-'+kind+'-enabled')
+  if(own(v,'destinations')){
+   require(Array.isArray(v.destinations),shape)
+   require(v.destinations.length===0,'worker-'+kind+'-destination')
+  }
+  sample(v,shape);optionalBool(v,'persist',shape)
+  if(kind==='logs')optionalBool(v,'invocation_logs',shape)
+  if(kind==='traces'&&own(v,'propagation_policy'))require([null,'authenticated','accept'].includes(v.propagation_policy),shape)
+ }
+}
 function workerSnapshot(worker,m){
  require(object(worker)&&worker.id===m.workerId&&worker.name===PIN.worker,'worker-identity')
  require(object(worker.subdomain)&&worker.subdomain.enabled===false&&worker.subdomain.previews_enabled===false,'worker-subdomain')
- require(worker.logpush===false&&Array.isArray(worker.tail_consumers)&&worker.tail_consumers.length===0,'worker-logging')
- require(object(worker.observability)&&worker.observability.enabled===false,'worker-logging')
- // Explicit false is required for any nested enabled/logging flag returned.
- const inactive=value=>object(value)?Object.entries(value).every(([k,v])=>k==='enabled'?v===false:inactive(v)):!Array.isArray(value)
- require(inactive(worker.observability),'worker-logging')
+ verifyDisabledLogging(worker)
  const refs=worker.references
  require(object(refs)&&Array.isArray(refs.domains)&&refs.domains.length===1&&refs.domains[0]?.hostname===PIN.host,'worker-domain')
  require(Object.entries(refs).every(([k,v])=>k==='domains'||Array.isArray(v)&&v.length===0),'worker-references')
