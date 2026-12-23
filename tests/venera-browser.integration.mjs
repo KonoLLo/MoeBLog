@@ -1398,16 +1398,22 @@ try{
     sources[0].has_cookie=variant==='credential'?1:0
     sources[0].is_special=variant==='special'?1:0
     sources[0].preferences={search:variant==='admin-invalid'?['unsupported','["en"]',null]:adminVector}
-    const script=variant==='unknown'?neutralScript.replace("'old-Oldest'","'old-Oldest','vip-Access'"):neutralScript
+    const neutralSortOptions="['*new-Newest','old-Oldest']"
+    assert.ok(neutralScript.includes(neutralSortOptions),'actual search optionList needle')
+    const script=variant==='unknown'?neutralScript.replace(neutralSortOptions,"['*new-Newest','old-Oldest','vip-Access']"):neutralScript
+    if(variant==='unknown')assert.ok(script.includes("label:'Sort',options:['*new-Newest','old-Oldest','vip-Access']"),'unknown search choice, not category')
     await usePresetFixture(script)
+    const beforeVariant=neutralRequests().length
     if(variant==='special'){
       await fill('.discovery .searchbar input','neutral-fixture')
       await click('.discovery .searchbar button[type=submit]')
-      await wait(exists('.browse-bar'),'special selection uses existing ordinary search')
-      await pause(300)
+      await wait(textIs('.browse-bar [role=status]','共'),'special selection uses existing ordinary search')
+      assert.equal(neutralRequests().length,beforeVariant,'special source never searched')
     }else{
       await search('neutral-fixture')
       await wait(textIs('main .mcard',variant==='admin-invalid'?'Neutral unsupported|["en"]| first 0':'Neutral old|["en"]| first 0'),'unchanged ordinary/default query')
+      assert.equal(neutralRequests().length,beforeVariant+1,'ordinary fixture uses actual query')
+      assert.deepEqual(neutralValues(neutralRequests().at(-1)),sources[0].preferences.search,variant)
     }
     assert.equal(await js(textIs('main button','搜索选项')),false,variant)
   }
