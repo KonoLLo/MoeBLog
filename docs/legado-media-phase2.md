@@ -119,3 +119,7 @@
 ## 在线搜索与发现静态方向（bookList +/-）
 
 固定 Legado [BookList.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/webBook/BookList.kt#L89-L147) 先剥离单个方向符再解析书籍列表，按 [SearchBook.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/data/entities/SearchBook.kt#L65-L67) URL 去重后反向。原 Moe 对搜索和发现的带符号列表漏掉有效结果。仅已获取 HTTP(S) 响应中的明确静态 CSS/JSONPath 列表及静态字段复用目录方向校验；+保留源顺序，-在URL去重后反转一次，拒绝带符号的脚本、变量、动作、正则或不明字段，不启用内部data地址。新增静态列表结果跳过自动详情补封面，用户明确点击普通HTTP(S)书籍时继续沿既有地址及权限行为。无前缀、直达详情、搜索备用字段、聚合、特殊源及请求路由保持；不增加权限、请求或资源。合成HTML/JSON与真实Vue搜索及分类检查方向、去重、拒绝脚本、准确请求数和无自动详情，保留原目录正文验收。
+
+## 在线文字正文静态 @all 子集
+
+固定原版 [AnalyzeByJSoup.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSoup.kt#L228-L264) `@all` 返回所选节点 outerHTML；此前 Moe 直接当成节点属性，合成 `article@all` 和 `article p@all` 均为空正文。此阶段只对原有HTTP(S)文字正文响应的明确静态 CSS 选择器 `...@all` 提供纯文字排版子集，不复制原始HTML。惰性模板与既有128KiB输入输出、2048匹配、6000节点、8级选择器预算；递归64层，超限完整拒绝。输出限 p/div/span/br/h1–h4/strong/em/blockquote/ul/ol/li，b/i映射strong/em，删除全部属性及活动/资源/表单/隐藏节点，链接只保留纯文字而不链接，未知标签只保留文字结构。既有正文替换后再次静态白名单，禁止替换引入资源，不改变原 `@html`、脚本、媒体、普通地址和分页规则。不额外发请求、不增加授权、依赖或云资源；不宣称原版任意 outerHTML 兼容。合成单元/章节真实调用和真实 Vue Chrome 阅读验证段落、强调、斜体、字面标记、替换、零额外请求与原有读章流程；无真实供应商或账号。

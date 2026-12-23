@@ -114,7 +114,7 @@ for(const source of sources.filter(s=>/ui-volume/.test(s.source_url))){
   rule.ruleToc=source.source_url.endsWith('volumehtml')?
     {chapterList:'li',chapterName:'span@text',chapterUrl:'a@href',isVolume:'data-volume',nextTocUrl:'a.next@href'}:
     {chapterList:'$.chapters[*]',chapterName:'$.name',chapterUrl:'$.url',isVolume:'$.volume',nextTocUrl:'$.next'}
-  rule.ruleContent={content:'$.content'}
+  rule.ruleContent=source.source_url.endsWith('volumehtml')?{content:'@css: .content@all',replaceRegex:'##替换标记##<img src="https://media.example.org/forbidden-all.png"><strong>替换后文字</strong>'}:{content:'$.content'}
   source.rule_json=JSON.stringify(rule)
 }
 const volumeReverse=sources.find(s=>s.source_url.endsWith('volumejson'))
@@ -175,6 +175,7 @@ function uiDocument(url){
     }
     const label={v1c1:'原创一卷第一章',v1c2:'原创一卷第二章',v2c1:'原创二卷第一章',v2c2:'原创二卷第二章'}[part]
     assert.ok(label,'only actual readable chapter may be fetched')
+    if(mode==='volumehtml')return '<html><body><div class="content" onclick="window.__allInjected=true"><p class="discard"><b>文字强调</b><i>文字斜体</i><br>替换标记<a href="https://media.example.org/forbidden-all">链接文字</a> &lt;原始字面量&gt;</p><script>window.__allInjected=true;不应出现的脚本</script><img src="https://media.example.org/forbidden-all.png" onerror="window.__allInjected=true"><iframe src="https://media.example.org/forbidden-all"></iframe><div hidden>不应出现的隐藏内容</div>'+('<p>'+label+'，测试正文。'.repeat(24)+'</p>').repeat(55)+'</div></body></html>'
     return {content:(label+'，测试正文。'.repeat(24)+'\n').repeat(55)}
   }
   if(part==='toc')return {chapters:[{name:mode==='text'?'wrong chapter':'第1章 '+title,markup:'<p>wrong</p><p>第1章 '+title+'</p>',interleaveMarkup:'<p class=prefix>第1章</p><p class=suffix>'+title+'</p><p class=suffix>不应出现的目录尾项</p>',url:prefix+'chapter',vip:false},...(mode==='text'?[]:[{name:'第2章 会员禁用测试',url:prefix+'protected',vip:true}]),...(mode==='audio'?[...audioFixtures.map((f,i)=>({name:'第'+(i+3)+'章 '+f.id,url:prefix+'formats/'+f.id,vip:false})),{name:'缓慢歌词取消测试',url:prefix+'slow-lrc',vip:false}]:[])]}
@@ -466,6 +467,13 @@ try {
     assert.equal(await js('return document.querySelectorAll(".toc-list h3[data-volume]").length===2&&document.querySelectorAll(".toc-list button[data-volume],.toc-list a[data-volume]").length===0&&!document.querySelector(".toc-list").textContent.includes("普通缺URL")'),true,'headings are noninteractive, ordinary missing URL rejected')
     await click('.toc-list button','一卷乙')
     await wait('return document.querySelector(".b-reader .prose")?.textContent.includes("原创一卷第二章")','read actual first volume chapter')
+    if(mode==='volumehtml'){
+      assert.equal(await js('const p=document.querySelector(".b-reader .prose");return p.querySelectorAll("p").length===56&&p.querySelector("strong")?.textContent==="文字强调"&&p.querySelector("em")?.textContent==="文字斜体"&&!!p.querySelector("br")&&p.textContent.includes("替换后文字链接文字 <原始字面量>")&&!p.textContent.includes("不应出现")&&!p.querySelector("img,a,iframe,script,[onclick],[src],[href],[class]")&&!window.__allInjected'),true,'actual @all text-only layout and resource rejection')
+      assert.equal(uiMedia.filter(u=>u.includes("forbidden-all")).length,0,'text @all must not request resources')
+      assert.deepEqual(fail,[],'no blocked resource requests from text @all')
+      assert.equal(uiHits.filter(([m,p])=>m===mode&&p==='v1c2').length,1,'existing text chapter requested once')
+      console.log('PASS Legado actual Vue static @all text layout, literal markup, no active tags or additional requests')
+    }
     await click('.rd-action','目录')
     await wait('return document.querySelectorAll(".b-toc-list h4[data-volume]").length===2&&document.querySelectorAll(".b-toc-list [data-volume] button,.b-toc-list button[data-volume]").length===0','noninteractive volume headings in reader drawer')
     await click('.rd-drawer-close')

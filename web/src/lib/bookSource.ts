@@ -2,7 +2,7 @@ import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
-import { textSupplement, localTimedLyrics, mainTextInterleave } from './legadoSelection'
+import { textSupplement, localTimedLyrics, mainTextInterleave, mainTextAll, textOnlyLayout } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
@@ -2244,6 +2244,7 @@ async function contentRaw(
   let polluted = false
   let supplement = ''
   let plainInterleave = false
+  let staticAll = false
 
   for (let page = 0; url && page < MAX_CONTENT_PAGES; page++) {
     throwIfAborted(signal)
@@ -2266,7 +2267,19 @@ async function contentRaw(
     const baseUrl = url
     const interleaved=rc.content?.includes('%%')&&/^https?:\/\//i.test(url)?mainTextInterleave(rc.content,text):undefined
     if(interleaved!==undefined)plainInterleave=true
-    if (isLegadoDataAddress(url)) {
+    const all=sourceMediaKind(src)==='text'&&runtimeMediaKind(ctx.book.type)==='text'&&rc.content?.trim().endsWith('@all')&&/^https?:\/\//i.test(url)?mainTextAll(rc.content,text):undefined
+    if(all!==undefined){
+      staticAll=true
+      html=all
+      // Without an existing pagination rule, there is no reason to parse
+      // resource-bearing HTML outside the inert text selector.
+      if(rc.nextContentUrl){
+        let root:any
+        if(looksLikeJson(text)){try{root=JSON.parse(text)}catch{root=text}}
+        else root=new DOMParser().parseFromString(text,'text/html')
+        next=await pick(ctx,root,rc.nextContentUrl,baseUrl)
+      }
+    } else if (isLegadoDataAddress(url)) {
       html=await pick(ctx,text,rc.content,baseUrl,true)
       next=await pick(ctx,text,rc.nextContentUrl,baseUrl)
     } else if (looksLikeJson(text)) {
@@ -2292,7 +2305,7 @@ async function contentRaw(
   const joined=purify(parts.join('\n'), rc.replaceRegex)
   // Newly supported pure text cannot become image/link markup, even after
   // applying the reader's existing replacement rule.
-  const out = sanitize(paragraphs(plainInterleave?joined.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'):joined))
+  const out = staticAll?paragraphs(textOnlyLayout(joined)):sanitize(paragraphs(plainInterleave?joined.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'):joined))
   if (pollutedBookText(out)) polluted = true
   if (meta) meta.polluted = polluted
   if (polluted) throw new Error(POLLUTED_BOOK_ERROR)
