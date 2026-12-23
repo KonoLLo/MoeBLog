@@ -102,3 +102,9 @@
 固定原版 [BookContent.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/webBook/BookContent.kt#L62-L178) 从最初章节响应取一次 `subContent`，分页主文之后追加；音频为歌词、视频为弹幕，原版媒体可能获取额外 URL。本阶段仅文字书源/章节，首次已经取得的普通 HTTP(S) 正文响应上执行有限纯 CSS 文本或 JSONPath 字符串/字符串列表选择，16KiB、64行，原局部输入和遍历预算。惰性模板删除活动/资源节点，禁止HTML/资源属性、脚本、正则、未知混合、URL结果、超限或异常；副文不可让主文为空/失败变为成功。仅在原主文净化和替换之后追加转义 `<p>` 文字一次，避免副文引入图片/链接或额外访问。原版全文替换/富HTML副文尚不完全兼容；主文原替换、分页、污染、备用、取消和地址直取优化不变，不为优化分支补取页面。现有会话内存cache、普通规则和媒体接口保留，不新增HTTP/存储/权限/资源、无真实源/会员访问。实际Chrome合成文字阅读验收检查副文顺序、仅一次及请求数。
 
 - 音频 `subContent`：只从已用于解析普通公开直链的既有 HTTP(S) 章节响应提取 CSS/JSON 纯文字同步 LRC，16 KiB/64 行/128 个时间点；不取歌词地址、不执行副文 JS、不保存歌词、不支持会员或受保护媒体。复用 Dock 歌词高亮/跳转，切章及关闭清除。原版额外 URL 歌词、LRC 元数据和其他字幕格式仍不支持。
+
+## 本地 TXT（隔离静态窗口，单文件、仅本次阅读）
+
+原版 Legado [TextFile.kt](https://github.com/LegadoTeam/legado/blob/330e606c4d57e08adc056ff8ab7a4132c784da9a/app/src/main/java/io/legado/app/model/localBook/TextFile.kt#L89-L151) 支持本地编码、目录和分段。本阶段仅用户显式选择的自有单个 .txt：4 MiB、严格 UTF-8/UTF-16 BOM、显式 GB18030；固定短中英标题分章或分段，单段1024 UTF-16单元、单章16 Ki单元/256段、总2048章，超限明确拒绝。正文使用 DOM textContent，不解释 HTML/链接/脚本。独立目录、分页/滚动、上下章、字号/夜间模式和会话位置；无在线源、文件上传、代理、正文缓存或持久化文件名/正文/进度，关闭/刷新/离开释放本地状态。EPUB/ZIP、自动猜测其他编码、自定义正则和永久本地库不支持。
+
+原 #38 同 SPA 阅读器方案撤回：普通页面的 SiteCodeInjector / SiteExtras 可加载自定义代码及分析脚本；删除节点不能撤销已执行脚本。不再让普通 App 读取文件或显示正文，仅显示另开窗口的 `noopener noreferrer` 链接，可直接打开 `/local-txt`。独立静态 HTML 不加载全局 Vue、站点配置或第三方资源。固定 hash 内联脚本与 CSS，HTTP CSP `sandbox allow-scripts` 且无 `allow-same-origin`、默认禁止资源、连接/框架/表单；同时覆盖 Cloudflare 静态 HTML 的规范化地址和重定向变体。初始文件输入为 disabled，只有实际顶层独立、不含 opener 且 `self.origin === "null"`（opaque origin）才启用。缺少 HTTP CSP 的 Vite 预览明确拒绝读取，不可使用 meta sandbox 替代 HTTP。生成器 `node scripts/build-local-txt.mjs` 使用锁定现有 esbuild，自动计算静态文档的 hash 和 headers，单元测试比较实际发布物。正常站点配置和远程书源不改变；无需新增依赖、D1/KV、云资源或额外业务请求。此隔离不代表抵御控制整个托管站的恶意代码或浏览器扩展；推荐直接打开独立地址，未验证真实用户配置或第三方来源。
