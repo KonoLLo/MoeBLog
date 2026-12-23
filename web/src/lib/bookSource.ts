@@ -1,6 +1,6 @@
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
-import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, type Chapter } from './chapterChoice'
+import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, chapterUrls, type Chapter } from './chapterChoice'
 import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
 import { textSupplement, localTimedLyrics, mainTextInterleave, mainTextAll, textOnlyLayout } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicAudioUrl, publicImagePages, type BookMediaKind } from './legadoAddress'
@@ -2205,6 +2205,20 @@ function paragraphs(text: string): string {
 /** 正文翻页上限：一章被站点拆成几十屏时也别无休止地抓 */
 const MAX_CONTENT_PAGES = 20
 
+// Legado's ruleContent.title is metadata from the chapter's first response.
+// Limit this new behavior to the existing bounded, inert CSS/JSON text
+// subset. It never runs source code or requests another page.
+function chapterTitleRule(src:BookSource):string {
+  const raw=src.ruleContent?.title
+  if(typeof raw!=='string'||raw.length>512)return ''
+  const rule=raw.trim()
+  return rule&&!/@js:|<\s*\/?\s*js\s*>|@(?:put|get):|\{\{|##|%%|&&|\|\|/i.test(rule)&&!isXPathRule(rule)?rule:''
+}
+function validChapterTitle(value:unknown):string {
+  if(typeof value!=='string'||!value.trim()||value.length>256||/[<>\x00-\x1f\x7f\u2028-\u202e\u2066-\u2069]/.test(value))return ''
+  return value.trim()
+}
+
 // 只优化整段脚本自行按章节地址请求正文的情况。分页、依赖原文或外部库时仍先取页面。
 function usesChapterAddressOnly(src: BookSource) {
   const rc = src.ruleContent
@@ -2222,7 +2236,7 @@ async function contentRaw(
   chapterUrl: string,
   signal?: AbortSignal,
   fresh = false,
-  meta?: { polluted?: boolean },
+  meta?: { polluted?: boolean; title?:string },
   bookUrl?:string,
   chapter?:Pick<Chapter,'name'|'index'>,
   nextChapterUrls?:readonly string[],
@@ -2260,6 +2274,13 @@ async function contentRaw(
     if (fetched.polluted || pollutedBookRaw(text)) polluted = true
     if(/<title[^>]*>\s*(?:Loading\.{3}|Just a moment\.\.\.)\s*<\/title>/i.test(text))
       throw Error('源站要求浏览器验证，请前往原站阅读或更换书源。')
+    if(page===0&&meta&&!polluted&&/^https?:\/\//i.test(url)){
+      const rule=chapterTitleRule(src)
+      if(rule){
+        const title=validChapterTitle(textSupplement(rule,text))
+        if(title&&!pollutedBookText(title))meta.title=title
+      }
+    }
     // Only the first response already obtained by the ordinary text reader.
     // Do not alter the address-only optimization or fetch any supplemental URL.
     if (page === 0 && rc.subContent && !polluted && /^https?:\/\//i.test(url)) {
@@ -2327,12 +2348,14 @@ function contentKey(src: BookSource, url: string, nextChapterUrls?:readonly stri
   const boundary=src.ruleContent?.nextContentUrl?chapterBoundaryUrls(nextChapterUrls):[]
   // Previous entries may contain merged following chapters. When a boundary
   // is known, isolate both cache and in-flight work under its exact identity.
-  return JSON.stringify([src.ruleContent?.subContent?'book:content:v2:sub':'book:content:v2', src.sourceId ?? src.bookSourceUrl, url,...(boundary.length?['boundary-v1',boundary]:[])])
+  const titleRule=chapterTitleRule(src)
+  return JSON.stringify([src.ruleContent?.subContent?'book:content:v2:sub':'book:content:v2', src.sourceId ?? src.bookSourceUrl, url,...(boundary.length?['boundary-v1',boundary]:[]),...(titleRule?['title-v1',titleRule]:[])])
 }
 
 interface CachedChapter {
   html: string
   polluted: boolean
+  title?:string
 }
 
 function cachedChapterHtml(hit: unknown): string | undefined {
@@ -2356,9 +2379,9 @@ export async function content(
     cacheKey,
     TTL.content,
     async (signal) => {
-      const meta = { polluted: false }
+      const meta:{polluted:boolean;title?:string} = { polluted: false }
       const html = await contentRaw(src, chapterUrl, signal, !!opts?.fresh, meta,opts?.bookUrl,opts?.chapter,opts?.nextChapterUrls)
-      return { html, polluted: !!meta.polluted }
+      return { html, polluted: !!meta.polluted,...(meta.title?{title:meta.title}:{}) }
     },
     opts?.signal,
     (value) => readable(value.html) && !value.polluted && !pollutedBookText(value.html),
@@ -2368,6 +2391,21 @@ export async function content(
     throw new Error(POLLUTED_BOOK_ERROR)
   }
   return result.html
+}
+
+/** Display metadata comes only from a successfully cached body that matches
+ * the body currently shown (including alternate/cache/prefetch paths).
+ * The directory chapter object and its stable reading-position key stay intact. */
+export function chapterContentTitle(src:BookSource,chapter:Chapter,html:string,nextChapterUrls?:readonly string[]):string {
+  if(!chapterTitleRule(src)||!readable(html))return ''
+  for(const url of chapterUrls(chapter)){
+    const hit=cacheGet<CachedChapter>(contentKey(src,url,nextChapterUrls))
+    if(hit&&typeof hit==='object'&&!hit.polluted&&hit.html===html&&readable(hit.html)){
+      const title=validChapterTitle(hit.title)
+      if(title&&!pollutedBookText(title))return title
+    }
+  }
+  return ''
 }
 
 export async function chapterContent(src: BookSource, chapter: Chapter, opts?: BookFetchOptions) {

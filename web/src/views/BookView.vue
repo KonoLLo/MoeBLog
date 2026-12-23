@@ -21,7 +21,7 @@ import {bookKind} from '@/lib/sourceSnapshot'
 import { shencouCover } from '@/lib/shencouCover'
 import Discovery from '@/components/Discovery.vue'
 import {choose} from '@/lib/discoveryRows'
-import {bookInfo as loadBookInfo,chapterContent,chapterMediaResource,chapterImageResources,sourceMediaKind,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
+import {bookInfo as loadBookInfo,chapterContent,chapterContentTitle,chapterMediaResource,chapterImageResources,sourceMediaKind,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
   type BookInfo,
   type BookItem,
   type BookSource,
@@ -154,6 +154,8 @@ const bookCover = computed(() => shencouCover(book.value?.url || '') || info.val
 const chapters = ref<Chapter[]>([])
 const chapterCount=computed(()=>chapters.value.filter(isReadableChapter).length)
 const curChapter = ref<Chapter | null>(null)
+const chapterTitle = ref('')
+const shownChapterTitle=computed(()=>chapterTitle.value||curChapter.value?.name||'')
 const preparingAudio = ref(false)
 const audioRecent = ref<Chapter | null>(null)
 const html = ref('')
@@ -1487,6 +1489,7 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
   showToc.value = false
   chromeVisible.value = true
   curChapter.value = chapter
+  chapterTitle.value=''
   try {
     if(kind==='image'){
       prefetchScope.abort()
@@ -1521,6 +1524,9 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
     if (seq !== readSeq || signal.aborted) return
     if (!readable(text)) throw new Error('书源未返回有效正文，请重试或返回目录换源。')
     html.value = text
+    // Saved local text keeps its directory title; fresh/prefetched bodies
+    // may display the first response's static title without altering identity.
+    chapterTitle.value=readable(stored)?'':chapterContentTitle(src,chapter,text,nextChapterUrls)
     activeKey.value=key
     shelf.remember(key,offset)
     loadingChapter.value=false
@@ -2009,8 +2015,8 @@ onMounted(() => {
         <button class="rd-back" aria-label="返回目录" @click="backToDetail">
           <ArrowLeft />返回
         </button>
-        <div class="rd-top-title" :title="[book?.name, curChapter?.name].filter(Boolean).join(' · ')">
-          {{ book?.name }}<template v-if="curChapter?.name"><span class="sep">·</span>{{ curChapter.name }}</template>
+        <div class="rd-top-title" :title="[book?.name, shownChapterTitle].filter(Boolean).join(' · ')">
+          {{ book?.name }}<template v-if="shownChapterTitle"><span class="sep">·</span>{{ shownChapterTitle }}</template>
         </div>
         <div class="rd-top-right">
           <button v-if="!readerPaged && showTop" class="rd-top-textbtn" @click="scrollTop">回到顶部</button>
