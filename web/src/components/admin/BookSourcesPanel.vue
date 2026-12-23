@@ -42,7 +42,6 @@ interface BookSourceDetail extends BookSourceRow {
 const emit = defineEmits<{ unauthorized: [] }>()
 
 const BAPI = '/api/read/admin'
-const showPersonalReader=ref(false)
 
 const sources = ref<BookSourceRow[]>([])
 const loading = ref(true)
@@ -229,12 +228,11 @@ onMounted(() => {
       </div>
       <div class="src-head-actions">
         <DefaultSource kind="book" :items="sources" />
-        <button id="personal-reader-toggle" type="button" class="btn btn-soft" :aria-expanded="showPersonalReader" @click="showPersonalReader=!showPersonalReader">个人阅读设置</button>
         <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
       </div>
     </div>
 
-    <AdminReaderDemo v-if="showPersonalReader" />
+    <AdminReaderDemo />
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载中…
