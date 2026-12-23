@@ -144,7 +144,7 @@ async function upload(file: File | undefined) {
     const target=uploadBackend.value
     const thumbAllowed=target!=='telegram'||telegramThumb.value
     if(target)fd.append('backend',target)
-    if(thumbAllowed){const thumb=await makeThumbnail(file);if(thumb){fd.append('thumbnail',thumb,'preview.webp');if(target==='telegram')fd.append('telegramThumbnail','1')}}
+    if(thumbAllowed){const thumb=await makeThumbnail(file);if(thumb){fd.append('thumbnail',thumb,thumb.type==='image/jpeg'?'preview.jpg':'preview.webp');if(target==='telegram')fd.append('telegramThumbnail','1')}}
     const r = await fetch('/api/img/upload', { method: 'POST', body: fd })
     const d = await r.json()
     if (!r.ok) throw new Error(d.error || '上传失败')
