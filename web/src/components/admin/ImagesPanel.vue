@@ -77,21 +77,38 @@ const imageTotal=ref(0)
 const imageBusy=ref(false)
 const imageErr=ref('')
 const imageScope=new RequestScope()
+// Keep the query size aligned with the grid's sm / 2xl breakpoints.
+const mediumImages=window.matchMedia('(min-width: 40rem)')
+const wideImages=window.matchMedia('(min-width: 96rem)')
+const currentImageLimit=()=>wideImages.matches?8:mediumImages.matches?6:4
+const imageLimit=ref(currentImageLimit())
+let imageCountDirty=true
+function onImageBreakpoint(){
+  const next=currentImageLimit()
+  if(next===imageLimit.value)return
+  imageLimit.value=next
+  images.value=[]
+  imageCursors.value=[0]
+  imageNext.value=null
+  picking.value=0
+  void loadImages([0])
+}
 async function loadImages(cursors=[0],count=false){
+  if(count)imageCountDirty=true
   const signal=imageScope.next()
   imageBusy.value=true
   imageErr.value=''
   try{
-    const q=new URLSearchParams()
+    const q=new URLSearchParams({limit:String(imageLimit.value)})
     const before=cursors.at(-1)??0
     if(before)q.set('before',String(before))
-    if(count)q.set('count','1')
+    if(imageCountDirty)q.set('count','1')
     const l=await api<{images:ImgRow[];next:number|null;total?:number}>('/api/img/list?'+q,{signal})
     if(signal.aborted)return
     images.value=l.images
     imageNext.value=l.next
     imageCursors.value=cursors
-    if(typeof l.total==='number')imageTotal.value=l.total
+    if(typeof l.total==='number'){imageTotal.value=l.total;imageCountDirty=false}
     picking.value=0
   }catch(e:any){
     if(signal.aborted)return
@@ -175,8 +192,9 @@ async function remove(im:ImgRow){
     const result=await del<{ok:boolean;indexOnly:boolean}>('/api/img/'+im.id)
     toast(result.indexOnly?'已删除本站索引':'已删除','ok')
     const oldPage=[...imageCursors.value]
+    const oldLimit=imageLimit.value
     await loadImages(oldPage,true)
-    if(!images.value.length&&oldPage.length>1)await loadImages(oldPage.slice(0,-1))
+    if(oldLimit===imageLimit.value&&!images.value.length&&oldPage.length>1)await loadImages(oldPage.slice(0,-1))
     await loadAlbums()
   }catch(e){toast(e instanceof Error?e.message:'删除失败','err')}
 }
@@ -298,8 +316,17 @@ async function copy(url: string) {
   }
 }
 
-onMounted(() => { load(); loadAlbums() })
-onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
+onMounted(() => {
+  mediumImages.addEventListener('change',onImageBreakpoint)
+  wideImages.addEventListener('change',onImageBreakpoint)
+  imageLimit.value=currentImageLimit()
+  load();loadAlbums()
+})
+onBeforeUnmount(()=>{
+  mediumImages.removeEventListener('change',onImageBreakpoint)
+  wideImages.removeEventListener('change',onImageBreakpoint)
+  imageScope.abort();albumScope.abort()
+})
 </script>
 
 <template>
@@ -387,13 +414,13 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
         </p>
       </section>
 
-      <div class="mb-4 grid grid-cols-1 items-start gap-4 xl:grid-cols-2">
-        <section class="card p-5">
+      <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2 xl:items-stretch">
+        <section class="card flex min-w-0 flex-col p-5">
           <h3 class="h-sec mb-4">上传</h3>
           <div class="field"><label>本次上传到</label><SelectMenu v-model="uploadTarget" block :options="uploadOptions" /></div>
           <label v-if="uploadBackend==='telegram'" class="mb-3 flex items-center gap-2 text-[12px] text-faint"><input v-model="telegramThumb" type="checkbox" />生成独立缩略图（Telegram 多上传一个文件，无法远程删除）</label>
           <label
-            class="drop"
+            class="drop xl:flex-1"
             @dragover.prevent
             @drop="onDrop"
           >
@@ -417,7 +444,7 @@ onBeforeUnmount(()=>{imageScope.abort();albumScope.abort()})
           </ul>
         </section>
 
-      <section class="card min-w-0 p-5">
+      <section class="card flex min-w-0 flex-col p-5">
         <div class="mb-4 flex items-center justify-between">
           <h3 class="h-sec">图片库</h3>
           <span class="text-[12.5px] text-faint">共 {{ imageTotal }} 张</span>

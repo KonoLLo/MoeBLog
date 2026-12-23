@@ -165,13 +165,15 @@ img.post('/upload', requireAdmin(), async (c) => {
 img.get('/list', requireAdmin(), async (c) => {
   const before=Number(c.req.query('before')??0)
   if(!Number.isSafeInteger(before)||before<0)return c.json({error:'分页游标无效'},400)
+  const limit=Number(c.req.query('limit')??24)
+  if(![4,6,8,24].includes(limit))return c.json({error:'每页数量无效'},400)
   const page=c.env.DB.prepare(
     `SELECT id, name, backend, url, thumb_url, size, mime, created_at FROM images
-     ${before?'WHERE id < ?':''} ORDER BY id DESC LIMIT 25`)
-  const {results}=await (before?page.bind(before):page).all<{id:number,name:string,backend:string,url:string,thumb_url:string|null,size:number,mime:string,created_at:number}>()
-  const images=results.slice(0,24)
+     ${before?'WHERE id < ?':''} ORDER BY id DESC LIMIT ?`)
+  const {results}=await (before?page.bind(before,limit+1):page.bind(limit+1)).all<{id:number,name:string,backend:string,url:string,thumb_url:string|null,size:number,mime:string,created_at:number}>()
+  const images=results.slice(0,limit)
   const total=c.req.query('count')==='1'?Number((await c.env.DB.prepare('SELECT COUNT(*) AS n FROM images').first<{n:number}>())?.n??0):undefined
-  return c.json({images,next:results.length>24?images.at(-1)!.id:null,...(total===undefined?{}:{total})})
+  return c.json({images,next:results.length>limit?images.at(-1)!.id:null,...(total===undefined?{}:{total})})
 })
 
 img.delete('/:id', requireAdmin(), async (c) => {
