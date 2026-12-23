@@ -22,25 +22,15 @@ export function runtimeMediaKind(value: unknown): BookMediaKind {
   return bits === 8 ? 'text' : bits === 32 ? 'audio' : bits === 64 ? 'image' : 'unsupported'
 }
 
-const MAX_BYTES = 24 * 1024
-/** Legado's typed data URI is an inert parameter carrier. No general data URI,
- * file, arbitrary MIME, URL options or remote resource is authorized here. */
+import { decodeLegadoDataCarrier } from '../../../src/lib/legadoDataCarrier.ts'
+
+/** Legacy host Java bridge receives hex; the carrier remains a local value. */
 export function decodeLegadoDataAddress(raw: string): string | null {
-  if (typeof raw !== 'string' || raw.length > Math.ceil(MAX_BYTES * 4 / 3) + 128) return null
-  const match = /^data:;base64,([A-Za-z0-9+/]+={0,2}),\s*(\{[^{}]{1,100}\})\s*$/.exec(raw)
-  if (!match) return null
-  try {
-    const options = JSON.parse(match[2])
-    if (!options || typeof options !== 'object' || Array.isArray(options) ||
-        Object.keys(options).length !== 1 || typeof options.type !== 'string' ||
-        !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(options.type)) return null
-    const decoded = atob(match[1])
-    if (!decoded.length || decoded.length > MAX_BYTES ||
-        btoa(decoded).replace(/=+$/, '') !== match[1].replace(/=+$/, '')) return null
-    let hex = ''
-    for (let i = 0; i < decoded.length; i++) hex += decoded.charCodeAt(i).toString(16).padStart(2, '0')
-    return hex
-  } catch { return null }
+  const carrier=decodeLegadoDataCarrier(raw)
+  if(!carrier)return null
+  let hex=''
+  for(let i=0;i<carrier.bytes.length;i++)hex+=carrier.bytes.charCodeAt(i).toString(16).padStart(2,'0')
+  return hex
 }
 export function isLegadoDataAddress(raw: string) { return decodeLegadoDataAddress(raw) !== null }
 export function isBookAddress(raw: string): boolean {

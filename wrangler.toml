@@ -33,12 +33,11 @@ migrations_dir = "migrations"
 [[kv_namespaces]]
 binding = "CACHE"
 
-# 图床的 R2 后端默认不启用：R2 要绑信用卡，一键部署不该卡在这一步。
-# 代码里没有这个绑定时会自动跳过 R2 驱动，图床走 WebDAV 或 Telegram。
-# 想用就取消下面三行的注释。
-# [[r2_buckets]]
-# binding = "IMG_BUCKET"
-# bucket_name = "moeblog-img"
+# 绑定站点已有的公开图床 R2 桶；不创建/迁移内容，也不改变后台当前选择的存储驱动。
+# 该桶仅用于可公开读取的图床对象；请勿存放私密内容。
+[[r2_buckets]]
+binding = "IMG_BUCKET"
+bucket_name = "hidekk"
 
 [vars]
 # 会话与播放地址的签名密钥。change-me / 未设置时 Worker 会自动生成随机密钥并存进 D1；
