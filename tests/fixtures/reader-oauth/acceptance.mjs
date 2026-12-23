@@ -75,6 +75,11 @@ test('真实 Workerd OAuth候选：D1一次性state与浏览器/session绑定，
   assert.equal((await req(prefix+'/start',{},admin)).status,403)
   assert.equal((await req('/api/reader-private/oauth/unregistered/start',{},a)).status,404)
   assert.equal((await req(prefix+'/start',{url:'https://wrong.example.org'},a)).status,400)
+  for(const supplied of [undefined,'null','https://wrong.example.org']){
+    const headers={'Content-Type':'application/x-www-form-urlencoded',Cookie:a,...(supplied===undefined?{}:{Origin:supplied})}
+    assert.equal((await f.mf.dispatchFetch(f.root+prefix+'/start',{method:'POST',headers,body:'',redirect:'manual'})).status,403)
+  }
+  assert.equal(provider.calls.length,0,'untrusted/null Origin never calls provider')
   assert.equal((await req(prefix+'/chapter/chapter-1',undefined,a)).status,403)
   const first=await f.authorize(a)
   assert.equal((await req(prefix+'/start',{},a)).status,409)
@@ -138,14 +143,24 @@ test('真实双Chrome：跨独立provider consent/redirect、回调验证、原 
     const call=(p,body)=>wd('/session/'+session+p,body),js=script=>call('/execute/sync',{script,args:[]})
     const elem=async selector=>(await call('/element',{using:'css selector',value:selector}))['element-6066-11e4-a52e-4f735466cecf']
     const click=async selector=>call('/element/'+await elem(selector)+'/click',{})
-    const wait=async(script,label)=>{for(let i=0;i<100;i++){if(await js(script))return;await pause(100)}throw Error('missing OAuth browser state '+label+' '+JSON.stringify({page:await js('return {origin:location.origin,path:location.pathname,consent:!!document.querySelector("#approve"),unavailable:document.body?.textContent?.includes("private OAuth unavailable"),errorPage:!!document.querySelector("#main-frame-error")}'),calls:f.provider.calls,routeTrace:f.trace}))}
+    const wait=async(script,label)=>{for(let i=0;i<100;i++){if(await js(script))return;await pause(100)}throw Error('missing OAuth browser state '+label+' '+JSON.stringify({page:await js('return {origin:location.origin,path:location.pathname,consent:!!document.querySelector("#approve"),unavailable:document.body?.textContent?.includes("private OAuth unavailable"),outerDenied:document.body?.textContent?.includes("origin denied"),errorPage:!!document.querySelector("#main-frame-error")}'),calls:f.provider.calls,routeTrace:f.trace}))}
     const text=(sel,value)=>wait('return document.querySelector('+JSON.stringify(sel)+')?.textContent.includes('+JSON.stringify(value)+')',value)
     await call('/url',{url:f.root+'/__fixture/oauth'});await call('/element/'+await elem('#password')+'/value',{text:password});await click('#login');await text('#reader-status','管理员已登录')
     await click('#reader-open');await text('#reader-status','私人会话已开启')
-    return {click,wait,text,js,version:s.capabilities.browserVersion}
+    return {click,wait,text,js,navigate:path=>call('/url',{url:f.root+path}),version:s.capabilities.browserVersion}
   }
   const a=await browser(),b=await browser()
   await a.click('#oauth-read');await a.text('#oauth-output','请求未授权')
+  // The same exact form on a no-referrer initiating page sends an opaque
+  // Origin in Chromium; the strict server gate must refuse it without calling
+  // the provider. The ordinary private initiation page is same-origin only.
+  await a.navigate('/__fixture/oauth-no-referrer')
+  const deniedBefore=f.provider.calls.length
+  await a.click('#oauth-start')
+  await a.wait('return document.body?.textContent.includes("origin denied")','opaque Origin denied')
+  assert.equal(f.provider.calls.length,deniedBefore)
+  assert.ok(f.trace.some(r=>r.path===prefix+'/start'&&r.status===403&&['null','missing'].includes(r.originDisposition)))
+  await a.navigate('/__fixture/oauth')
   await a.click('#oauth-start')
   await a.wait('return location.origin==='+JSON.stringify(f.provider.origin)+'&&!!document.querySelector("#approve")','independent provider consent')
   await a.click('#approve')

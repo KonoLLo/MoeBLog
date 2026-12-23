@@ -23,9 +23,16 @@ function privateApp(secure:boolean){
 const oauthApp=privateApp(false),secureOAuthApp=privateApp(true)
 app.use('*',async(c,next)=>{
   if(new URL(c.req.url).hostname!=='127.0.0.1')return c.text('fixture only',403)
-  if(c.req.method==='POST'&&c.req.header('Origin')!==new URL(c.req.url).origin)return c.json({error:'origin denied'},403)
+  if(c.req.method==='POST'&&c.req.header('Origin')!==new URL(c.req.url).origin){
+    const received=c.req.header('Origin')
+    await c.env.FIXTURE_TRACE.fetch('https://fixture-trace.invalid/route',{method:'POST',body:JSON.stringify({path:new URL(c.req.url).pathname,method:'POST',status:403,originDisposition:received===undefined?'missing':received==='null'?'null':'mismatch'})})
+    return c.json({error:'origin denied'},403)
+  }
   await next();c.header('Cache-Control','private, no-store')
-  c.header('Referrer-Policy','no-referrer')
+  // A no-referrer document makes Chromium's navigation-form Origin null.
+  // Keep the initial private fixture same-origin only, still send no referrer
+  // to the independent provider; callback and all other responses stay no-referrer.
+  c.header('Referrer-Policy',new URL(c.req.url).pathname==='/__fixture/oauth'?'same-origin':'no-referrer')
 })
 app.on(['GET','POST'],'/api/auth/:action',c=>{
   if(c.req.method==='GET'&&c.req.param('action')==='me'||c.req.method==='POST'&&['login','logout'].includes(c.req.param('action')))return production.fetch(c.req.raw,c.env,c.executionCtx)
@@ -53,7 +60,7 @@ app.all(prefix+'/*',async c=>{
   await c.env.FIXTURE_TRACE.fetch('https://fixture-trace.invalid/route',{method:'POST',body:JSON.stringify({path:url.pathname,method:c.req.method,status:response.status,originMatched:c.req.header('Origin')===url.origin,locationOrigin:location?new URL(location,origin).origin:null,locationPath:location?new URL(location,origin).pathname:null})})
   return new Response(response.body,{status:response.status,headers:out})
 })
-app.get('/__fixture/oauth',c=>c.html('<!doctype html><html><meta charset="utf-8"><title>独立 OAuth 授权验收</title><form id="admin"><input id="password" type="password"><button id="login">本站管理员登录</button></form><button id="reader-open">开启私人阅读</button><p id="reader-status"></p><form method="post" action="/api/reader-private/oauth/authorized-reader/start"><button id="oauth-start">前往独立提供方授权</button></form><button id="oauth-status">查看状态</button><button id="oauth-confirm">确认本站授权</button><button id="oauth-read">读取授权章节</button><button id="oauth-exit">退出提供方授权</button><p id="oauth-output"></p><pre id="chapter"></pre><script src="/__fixture/oauth.js"></script></html>'))
+app.on('GET',['/__fixture/oauth','/__fixture/oauth-no-referrer'],c=>c.html('<!doctype html><html><meta charset="utf-8"><title>独立 OAuth 授权验收</title><form id="admin"><input id="password" type="password"><button id="login">本站管理员登录</button></form><button id="reader-open">开启私人阅读</button><p id="reader-status"></p><form method="post" action="/api/reader-private/oauth/authorized-reader/start"><button id="oauth-start">前往独立提供方授权</button></form><button id="oauth-status">查看状态</button><button id="oauth-confirm">确认本站授权</button><button id="oauth-read">读取授权章节</button><button id="oauth-exit">退出提供方授权</button><p id="oauth-output"></p><pre id="chapter"></pre><script src="/__fixture/oauth.js"></script></html>'))
 app.get('/__fixture/oauth.js',c=>c.env.FIXTURE_UI.fetch('https://fixture-ui.invalid/oauth.js'))
 app.route('/api/reader-private',createReaderPrivate({cookie:{...READER_PRIVATE_COOKIE,name:'fixture_oauth_reader',secure:false},allowTransport:url=>url.protocol==='http:'&&url.hostname==='127.0.0.1',now}))
 export default app
