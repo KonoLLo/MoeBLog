@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { acquireImageSlot } from '@/lib/imageQueue'
+import { observeVisibleOnce } from '@/lib/observeVisibleOnce'
 import { isAbortError } from '@/lib/abort'
 import { proxiedImageSrc } from '@/lib/imageProxy'
 
@@ -21,7 +22,7 @@ const real = ref('')
 const loaded = ref(false)
 const broken = ref(false)
 
-let observer: IntersectionObserver | null = null
+let cancelVisibility: (() => void) | null = null
 let visible = false
 let token = 0
 let controller: AbortController | null = null
@@ -94,19 +95,11 @@ function watchVisible() {
   if (!visible) {
     const node = el.value
     if (node && typeof IntersectionObserver !== 'undefined') {
-      if (!observer) {
-        observer = new IntersectionObserver(
-          (entries) => {
-            if (!entries.some((e) => e.isIntersecting)) return
-            visible = true
-            observer?.disconnect()
-            observer = null
-            loadNow()
-          },
-          { rootMargin: props.rootMargin },
-        )
-      }
-      observer.observe(node)
+      cancelVisibility ??= observeVisibleOnce(node, props.rootMargin, () => {
+        cancelVisibility = null
+        visible = true
+        loadNow()
+      })
     } else {
       visible = true
       loadNow()
@@ -125,7 +118,7 @@ watch(
     token += 1
     releaseCurrent()
     if (visible) loadNow()
-    else if (el.value && !observer) watchVisible()
+    else if (el.value && !cancelVisibility) watchVisible()
   },
 )
 
@@ -136,8 +129,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   token += 1
-  observer?.disconnect()
-  observer = null
+  cancelVisibility?.()
+  cancelVisibility = null
   releaseCurrent()
 })
 </script>
