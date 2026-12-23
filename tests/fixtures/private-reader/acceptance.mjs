@@ -30,7 +30,7 @@ const newer=(await readFile('migrations/0016_private_book_session.sql','utf8')).
 const trigger=newer.indexOf('CREATE TRIGGER')
 const statements=["CREATE TABLE site_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)","CREATE TABLE book_sources(id INTEGER PRIMARY KEY,name TEXT NOT NULL,source_url TEXT NOT NULL,rule_json TEXT NOT NULL,enabled INTEGER NOT NULL,is_special INTEGER NOT NULL,headers TEXT,cookie TEXT,token TEXT,account TEXT,password TEXT,refresh_token TEXT)",...prior.split(';').filter(x=>x.trim()),...newer.slice(0,trigger).split(';').filter(x=>x.trim()),newer.slice(trigger)]
 function headersCookie(r){return r.headers.get('set-cookie')?.split(';')[0]}
-async function makeFixture(t,{enabled=true,realEntry=false}={}){
+async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false}={}){
  let calls=[],failChapter=false,redirectChapter=false,limitChapter=false,hold=null,release=null
  const mf=new Miniflare({...convertV4MiniflareOptions({host:'127.0.0.1',port:0,https:true,modules:true,script:(realEntry?production:bundle).outputFiles[0].text,compatibilityDate:'2026-12-01',d1Databases:{DB:'disposable-private-reader'},
  bindings:{ADMIN_PASSWORD:adminPassword,SESSION_SECRET:publicAdminSecret,BOOK_PRIVATE_SESSION_KEY:Buffer.alloc(32,81).toString('base64url'),BOOK_PRIVATE_ENABLED:'yes',BOOK_PRIVATE_READER_ENABLED:enabled?'yes':'no',BOOK_PRIVATE_PUBLIC_ORIGIN:publicOrigin,BOOK_PRIVATE_READER_ORIGIN:privateOrigin,BOOK_PRIVATE_READER_ADMIN_SESSION_KEY:privateAdminSecret,BOOK_PRIVATE_PROVIDERS:JSON.stringify(providers),BOOK_PRIVATE_CONTENT_PROVIDERS:JSON.stringify(specs)},
@@ -50,7 +50,7 @@ async function makeFixture(t,{enabled=true,realEntry=false}={}){
   if(failChapter)return new Response('',{status:403})
   return Response.json({code:0,title:'第一章',text:'原创合成正文。\n<script>不执行</script>'})
  }}),telemetry:{enabled:false}})
- t.after(()=>mf.dispose());const root=(await mf.ready).origin,db=await mf.getD1Database('DB')
+ if(!manualCleanup)t.after(()=>mf.dispose());const root=(await mf.ready).origin,db=await mf.getD1Database('DB')
  for(const sql of statements)await db.prepare(sql).run()
  for(const id of [1,2])await db.prepare('INSERT INTO book_sources(id,name,source_url,rule_json,enabled,is_special) VALUES(?,?,?,?,1,1)').bind(id,'合成私有源 '+id,'fixture-key-'+id,'{}').run()
  const request=(p,body,ck='',headers={})=>new Promise((resolve,reject)=>{
@@ -134,11 +134,11 @@ for(const mode of ['denial','redirect','rate-limit'])test('remote '+mode+' inval
  assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
  const count=f.calls.length;assert.equal((await f.request(path(1,'chapter'),{handle:chapter},a)).status,403);assert.equal(f.calls.length,count)
 })
-test('real Chrome private reader clean host-only UI: actual login and search/detail/toc/chapter, independent browser isolation',{skip:process.env.GITHUB_ACTIONS!=='true'&&process.env.MOE_ACCOUNT_CHROME!=='1'},async t=>{
- const f=await makeFixture(t),port=9528,driver=spawn('chromedriver',['--port='+port,'--allowed-ips=127.0.0.1'],{stdio:'ignore'}),endpoint='http://127.0.0.1:'+port,ids=[]
- t.after(()=>driver.kill())
- async function wd(p,body,method=body===undefined?'GET':'POST'){const r=await fetch(endpoint+p,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000)});const {value}=await r.json();if(!r.ok||value?.error)throw Error('WebDriver failure '+(value?.error||r.status));return value}
- t.after(async()=>{for(const id of ids)await wd('/session/'+id,undefined,'DELETE').catch(()=>{})})
+test('real Chrome private reader clean host-only UI: actual login and search/detail/toc/chapter, independent browser isolation',{timeout:120000,skip:process.env.GITHUB_ACTIONS!=='true'&&process.env.MOE_ACCOUNT_CHROME!=='1'},async t=>{
+ const f=await makeFixture(t,{manualCleanup:true}),port=9528,driver=spawn('chromedriver',['--port='+port,'--allowed-ips=127.0.0.1'],{stdio:'ignore'}),endpoint='http://127.0.0.1:'+port,ids=[]
+ let publicServer
+ async function wd(p,body,method=body===undefined?'GET':'POST',timeout=30000){const r=await fetch(endpoint+p,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});const {value}=await r.json();if(!r.ok||value?.error)throw Error('WebDriver failure '+(value?.error||r.status));return value}
+ t.after(async()=>{try{await Promise.all(ids.map(id=>wd('/session/'+id,undefined,'DELETE',3000).catch(()=>{})))}finally{driver.kill();if(publicServer){publicServer.closeAllConnections();await new Promise(resolve=>publicServer.close(resolve))}await f.mf.dispose()}})
  let ready=false;for(let i=0;i<60;i++){try{if((await wd('/status')).ready){ready=true;break}}catch{}await pause(100)}assert.ok(ready)
  async function browser(){
   const s=await wd('/session',{capabilities:{alwaysMatch:{browserName:'chrome',acceptInsecureCerts:true,pageLoadStrategy:'eager',timeouts:{pageLoad:20000,script:10000,implicit:0},'goog:chromeOptions':{args:['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--no-default-browser-check','--disable-component-update','--proxy-server=http://127.0.0.1:9','--proxy-bypass-list=127.0.0.1;localhost','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1, EXCLUDE localhost']}}}})
@@ -152,20 +152,23 @@ test('real Chrome private reader clean host-only UI: actual login and search/det
   await click('form[action$="/open"] button');await wait('本人私有阅读')
   return {call,js,click,fill,wait,version:s.capabilities.browserVersion}
  }
+ console.log('private reader Chrome: starting independent browsers')
  const a=await browser(),b=await browser()
+ console.log('private reader Chrome: both independent reader sessions ready')
  assert.equal(await b.js('return !document.querySelector("input[name=query]")'),true)
  await a.click('a[href$="/1/login-page"]')
  let handles=[];for(let i=0;i<80;i++){handles=await a.call('/window/handles');if(handles.length===2)break;await pause(100)}
  assert.equal(handles.length,2);const old=await a.call('/window');await a.call('/window',{handle:handles.find(h=>h!==old)})
  await a.wait('本人书源登录');assert.equal(await a.js('return window.opener===null&&!document.querySelector("script")'),true)
- await a.fill('input[name=username]',username);await a.fill('input[name=password]',password);await a.click('input[name=consent]');await a.click('form button');await a.wait('账号状态已验证')
+ await a.fill('input[name=username]',username);await a.fill('input[name=password]',password);await a.click('input[name=consent]');await a.click('form button');await a.wait('账号状态已验证');console.log('private reader Chrome: normal synthetic account state verified')
  await a.call('/window',{handle:old});await a.call('/url',{url:f.root+portal});await a.wait('搜索');await a.fill('form[action$="/1/search"] input[name=query]','合成书');await a.click('form[action$="/1/search"] button');await a.wait('搜索结果')
  await a.click('form[action$="/1/detail"] button');await a.wait('合成简介');await a.click('form[action$="/1/toc"] button');await a.wait('章节目录');await a.click('form[action$="/1/chapter"] button');await a.wait('原创合成正文')
  assert.equal(await a.js('return !document.querySelector("script")&&document.querySelector("article").textContent.includes("<script>不执行</script>")'),true)
  assert.equal(await b.js('return !document.querySelector("article")&&!document.querySelector("input[name=query]")'),true)
  assert.deepEqual(f.calls,['/login','/account','/search','/detail','/toc','/chapter'])
- const publicServer=createServer((_req,res)=>{res.setHeader('Content-Type','text/html');res.end('<!doctype html><p>synthetic public origin</p>')})
- await new Promise(resolve=>publicServer.listen(0,'127.0.0.1',resolve));t.after(()=>publicServer.close())
+ console.log('private reader Chrome: synthetic chapter displayed before cross-origin checks')
+ publicServer=createServer((_req,res)=>{res.setHeader('Content-Type','text/html');res.setHeader('Connection','close');res.end('<!doctype html><p>synthetic public origin</p>')})
+ await new Promise(resolve=>publicServer.listen(0,'127.0.0.1',resolve))
  await a.call('/url',{url:'http://localhost:'+publicServer.address().port})
  const blocked=await a.call('/execute/async',{script:`const done=arguments[0];fetch(${JSON.stringify(f.root+portal)},{credentials:'include'}).then(()=>done(false)).catch(()=>done(true))`,args:[]})
  assert.equal(blocked,true)
