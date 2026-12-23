@@ -11,9 +11,14 @@ export interface Chapter {
   isVip?: boolean
   isPay?: boolean
   isVolume?: boolean
+  /** Directory-only identity, never a network address. */
+  volumeKey?: string
 }
 
+export const isReadableChapter=(ch:Chapter)=>!ch.isVolume&&!!ch.url
+export const chapterKey=(ch:Chapter)=>ch.isVolume?'v:'+String(ch.volumeKey??ch.index??''):'u:'+ch.url
 export function chapterUrls(ch: Chapter) {
+  if(!isReadableChapter(ch))return []
   return ch.alternate ? [ch.url, ch.alternate] : [ch.url]
 }
 
@@ -40,12 +45,32 @@ export function pairChapters(list: Chapter[]) {
 }
 
 export function findChapter(list: Chapter[], name: string, url?: string) {
+  list=list.filter(isReadableChapter)
   if (url) {
     const exact = list.find(item => item.url === url || item.alternate === url)
     if (exact) return exact
   }
   const matches = list.filter(item => item.name.trim() === name.trim())
   return matches.length === 1 ? matches[0] : null
+}
+
+/** Reverse source groups and their readable rows, retaining each heading first. */
+export function reverseChapterGroups(list:Chapter[]):Chapter[]{
+  if(!list.some(c=>c.isVolume))return list.slice().reverse()
+  const groups:Chapter[][]=[]
+  let group:Chapter[]=[]
+  for(const c of list){
+    if(c.isVolume&&group.length){groups.push(group);group=[]}
+    group.push(c)
+  }
+  if(group.length)groups.push(group)
+  return groups.reverse().flatMap(rows=>rows[0]?.isVolume?[rows[0],...rows.slice(1).reverse()]:rows.reverse())
+}
+
+export function nextReadableChapter(list:Chapter[],from:number,dir:-1|1):Chapter|undefined{
+  if(from<0||from>=list.length)return undefined
+  for(let i=from+dir;i>=0&&i<list.length;i+=dir)if(isReadableChapter(list[i]))return list[i]
+  return undefined
 }
 
 export function readable(html: string) {

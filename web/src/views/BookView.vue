@@ -4,7 +4,7 @@ import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
 const sectionPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
 const searchPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
 
-import { chapterUrls, findChapter, readable } from '@/lib/chapterChoice'
+import { chapterUrls, chapterKey, isReadableChapter, nextReadableChapter, reverseChapterGroups, findChapter, readable } from '@/lib/chapterChoice'
 import { measure, firstValid, within, problem } from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
@@ -152,6 +152,7 @@ const infoLoading = ref(false)
 const coverBroken = ref(false)
 const bookCover = computed(() => shencouCover(book.value?.url || '') || info.value?.cover)
 const chapters = ref<Chapter[]>([])
+const chapterCount=computed(()=>chapters.value.filter(isReadableChapter).length)
 const curChapter = ref<Chapter | null>(null)
 const preparingAudio = ref(false)
 const audioRecent = ref<Chapter | null>(null)
@@ -183,8 +184,9 @@ watch([tocQuery, tocDesc], () => { tocPage.value = 1 }, { flush: 'sync' })
  */
 const shownChapters = computed(() => {
   const list = searchChapters(chapters.value, tocQuery.value)
-  return tocDesc.value ? [...list].reverse() : list
+  return tocDesc.value ? reverseChapterGroups(list) : list
 })
+const shownChapterCount=computed(()=>shownChapters.value.filter(isReadableChapter).length)
 const tocPages = computed(() => Math.ceil(shownChapters.value.length / tocPageSize))
 const tocRanges = computed(() => Array.from({ length: tocPages.value }, (_, i) => ({
   value: i + 1,
@@ -293,7 +295,7 @@ async function texts(action:'list'|'save'|'remove'|'clear',item?:SavedEntry|Save
   try {
     if(action==='clear' && !await confirmDialog({title:'清除本地正文',text:'删除所有已保存的章节？',okText:'清除',danger:true}))return
     if(action==='save'){
-      if(!html.value||!activeKey.value)return
+      if(curChapter.value?.isVolume||!html.value||!activeKey.value)return
       item={key:activeKey.value,title:book.value?.name+' · '+curChapter.value?.name,html:html.value,at:Date.now()}
       if(html.value.length>500000 || (saved.value.length>=40&&!saved.value.some(x=>x.key===item?.key)))return toast('单章过大或已达 40 章，请先清理','err')
     }
@@ -314,7 +316,7 @@ function position(box: HTMLElement, paged: boolean) {
 
 function recordPosition() {
   const box = pageBox.value
-  if(!box||stage.value!=='reader')return
+  if(!box||stage.value!=='reader'||curChapter.value?.isVolume)return
   if(isImageReader.value&&imagePages.value.length&&curChapter.value){
     const ratio=position(box,false)
     readRatio.value=ratio;showTop.value=scrollY>innerHeight
@@ -1401,11 +1403,11 @@ function chapterKind(chapter?: Chapter): BookMediaKind {
     (curSource.value ? sourceMediaKind(curSource.value) : 'text')
 }
 const isAudioBook = computed(() => chapterKind() === 'audio' ||
-  (chapterKind()!=='image'&&chapters.value.some(ch => chapterKind(ch) === 'audio')))
+  (chapterKind()!=='image'&&chapters.value.some(ch => isReadableChapter(ch)&&chapterKind(ch) === 'audio')))
 function audioAllowed(chapter: Chapter) {
   return chapterKind(chapter) === 'audio' && !chapter.isVip && !chapter.isPay && !chapter.isVolume && !!chapter.url
 }
-const isImageBook=computed(()=>chapterKind()==='image'||(chapterKind()!=='audio'&&chapters.value.some(ch=>chapterKind(ch)==='image')))
+const isImageBook=computed(()=>chapterKind()==='image'||(chapterKind()!=='audio'&&chapters.value.some(ch=>isReadableChapter(ch)&&chapterKind(ch)==='image')))
 function imageAllowed(chapter:Chapter){
   return chapterKind(chapter)==='image'&&!chapter.isVip&&!chapter.isPay&&!chapter.isVolume&&!!chapter.url
 }
@@ -1462,6 +1464,7 @@ async function playLegadoChapter(chapter: Chapter, restart = false) {
 let readSeq = 0
 
 async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) {
+  if(!isReadableChapter(chapter))return
   const kind = chapterKind(chapter)
   if (kind === 'audio') { await playLegadoChapter(chapter); return }
   if(kind==='image'&&!imageAllowed(chapter)){toast('该章节不是可直接阅读的普通图片','err');return}
@@ -1538,7 +1541,7 @@ function prefetchNext(chapter: Chapter) {
   const src = curSource.value
   if (!src) return
   const index = chapters.value.findIndex((item) => item.url === chapter.url)
-  const next = index >= 0 ? chapters.value[index + 1] : undefined
+  const next = nextReadableChapter(chapters.value,index,1)
   if (!next || next.url === chapter.url || chapterUrls(next).some(url => saved.value.some(x => x.key === posKey(url)))) return
   prefetchScope.prepare(posKey(next.url), async signal => {
     const text = await chapterContent(src, next, { signal })
@@ -1560,7 +1563,7 @@ const recentChapter = computed(() => {
 })
 
 function readFirst() {
-  const first = isAudioBook.value ? chapters.value.find(audioAllowed) : isImageBook.value ? chapters.value.find(imageAllowed) : chapters.value.find(ch => chapterKind(ch) === 'text' && !ch.isVolume)
+  const first = isAudioBook.value ? chapters.value.find(audioAllowed) : isImageBook.value ? chapters.value.find(imageAllowed) : chapters.value.find(ch => chapterKind(ch) === 'text' && isReadableChapter(ch))
   if (first) {
     if (chapterKind(first) === 'audio') void playLegadoChapter(first,true)
     else void read(first)
@@ -1575,10 +1578,11 @@ function resumeBook() {
 /** 按目录里的位置走上下章；curChapter 就是 chapters 里的那个对象，indexOf 够用 */
 const chIndex = computed(() => (curChapter.value ? chapters.value.indexOf(curChapter.value) : -1))
 
+const previousReadable=computed(()=>nextReadableChapter(chapters.value,chIndex.value,-1))
+const nextReadable=computed(()=>nextReadableChapter(chapters.value,chIndex.value,1))
 function stepChapter(delta: number, fromEnd = false) {
-  const i = chIndex.value + delta
-  if (i < 0 || i >= chapters.value.length) return
-  read(chapters.value[i], false, false, fromEnd)
+  const next=nextReadableChapter(chapters.value,chIndex.value,delta<0?-1:1)
+  if(next)read(next,false,false,fromEnd)
 }
 
 function openToc() {
@@ -1593,6 +1597,7 @@ function openToc() {
   })
 }
 function pickChapter(c: Chapter) {
+  if(!isReadableChapter(c))return
   showToc.value = false
   void read(c)
 }
@@ -1682,7 +1687,7 @@ function backToDetail() {
   stage.value = 'detail'
   imagePages.value=[]
   void nextTick(() => {
-    const row = tocStart.value?.querySelectorAll('.toc-list button')[index % tocPageSize]
+    const row = tocStart.value?.querySelectorAll('.toc-list [data-toc-row]')[index % tocPageSize]
     if (stage.value === 'detail' && row) row.scrollIntoView({block: 'center', behavior:'instant'})
   })
 }
@@ -1894,7 +1899,7 @@ onMounted(() => {
 
   <!-- ===== 目录 ===== -->
   <div v-else-if="stage === 'detail'" class="book-detail space-y-5">
-    <DetailActions :origin="fromStage" unit="书架" :ready="!!book && !!chapters.length"
+    <DetailActions :origin="fromStage" unit="书架" :ready="!!book && !!chapterCount"
       :saved="!!book && shelf.contains(sourceKey,book.url)" @back="backFromBook"
       @toggle="book && shelf.toggle({source:sourceKey,id:book.url,title:book.name,sub:sourceName(srcIndex),cover:bookCover})" />
     <section class="card p-6">
@@ -1914,7 +1919,7 @@ onMounted(() => {
           <h1 class="text-[20px] font-extrabold">{{ info?.name || book?.name }}</h1>
           <p class="mt-1 text-[13px] text-faint">
             <span v-if="info?.author" class="block">{{ info.author }}</span>
-            {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapters.length }} {{isAudioBook ? '集' : '章'}}
+            {{ curSource?.bookSourceName || curSource?.name }} · 共 {{ chapterCount }} {{isAudioBook ? '集' : '章'}}
           </p>
           <div v-if="kindTags.length" class="mt-2 flex flex-wrap gap-1.5">
             <span v-for="t in kindTags" :key="t" class="chip">{{ t }}</span>
@@ -1926,10 +1931,10 @@ onMounted(() => {
           </p>
         </div>
       </div>
-      <div v-if="otherBooks.length && chapters.length" class="mt-3 flex flex-wrap gap-2">
+      <div v-if="otherBooks.length && chapterCount" class="mt-3 flex flex-wrap gap-2">
         <button class="chip" v-for="b in otherBooks" :key="b.srcIndex+'-'+b.url" @click="changeBook(b)">换至 {{sourceName(b.srcIndex)}}</button>
       </div>
-      <div v-if="chapters.length" class="book-actions mt-4 flex gap-2">
+      <div v-if="chapterCount" class="book-actions mt-4 flex gap-2">
         <button v-if="recentChapter" class="btn" :disabled="preparingAudio" @click="resumeBook">{{ isAudioBook ? '继续听书' : '继续阅读' }}</button>
         <button class="btn" :class="{ 'btn-soft': recentChapter }" :disabled="preparingAudio" @click="readFirst">
           {{ preparingAudio ? '准备中…' : isAudioBook ? (recentChapter ? '从头听书' : '开始听书') : (recentChapter ? '从头阅读' : '开始阅读') }}
@@ -1960,7 +1965,7 @@ onMounted(() => {
         </div>
         <div v-if="tocQuery.trim()" class="toc-range">
           <span role="status" class="text-[12.5px] text-faint">
-            找到 {{ shownChapters.length }} 章
+            找到 {{ shownChapterCount }} 章
           </span>
           <button v-if="tocQuery" class="text-sm text-primary-deep" @click="tocQuery = ''">清空</button>
         </div>
@@ -1976,19 +1981,21 @@ onMounted(() => {
       <div v-else-if="!chapters.length" class="skel h-40"></div>
       <div v-else-if="!shownChapters.length" class="empty !py-8">没有匹配的章节</div>
       <div v-else class="toc-list grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-        <button
-          v-for="c in visibleChapters"
-          :key="c.url"
+        <template v-for="c in visibleChapters" :key="chapterKey(c)">
+          <h3 v-if="c.isVolume" data-toc-row data-volume class="col-span-full mt-2 px-2 text-[13px] font-semibold text-dim break-words">{{c.name}}</h3>
+          <button v-else data-toc-row
           :aria-current="recentChapter?.url === c.url ? 'true' : undefined"
           :class="{ 'bg-primary-soft text-primary-deep': recentChapter?.url === c.url }"
           class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
           :title="c.name"
-          :disabled="preparingAudio || (chapterKind(c)==='audio' && !audioAllowed(c)) || (chapterKind(c)==='image' && !imageAllowed(c)) || c.isVolume"
+          :disabled="preparingAudio || (chapterKind(c)==='audio' && !audioAllowed(c)) || (chapterKind(c)==='image' && !imageAllowed(c))"
           @click="read(c)"
         >
           {{ chapterKind(c) === 'audio' && audioAllowed(c) ? '▶ ' : '' }}{{ c.name }}
-        </button>
+          </button>
+        </template>
       </div>
+      <p v-if="chapters.length && !chapterCount" role="status" class="text-dim text-sm mt-3">仅有分卷标题，没有可阅读章节。</p>
       <PageNav v-if="tocPages > 1" :page="tocPage" :pages="0" :has-next="tocPage < tocPages" @change="goToTocPage" />
     </section>
   </div>
@@ -2045,13 +2052,13 @@ onMounted(() => {
     <footer class="rd-bottom b-bottom" :inert="!chromeVisible">
       <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
       <div class="rd-actions">
-        <button class="rd-action" :disabled="chIndex <= 0" @click="stepChapter(-1)">
+        <button class="rd-action" :disabled="!previousReadable" @click="stepChapter(-1)">
           <ChevronsLeft /><span>上一章</span>
         </button>
         <button class="rd-action" :class="{ on: showToc }" :aria-expanded="showToc" @click="openToc">
           <LayoutGrid /><span>目录</span>
         </button>
-        <button class="rd-action" :disabled="chIndex < 0 || chIndex >= chapters.length - 1" @click="stepChapter(1)">
+        <button class="rd-action" :disabled="!nextReadable" @click="stepChapter(1)">
           <ChevronsRight /><span>下一章</span>
         </button>
       </div>
@@ -2062,7 +2069,7 @@ onMounted(() => {
         <aside class="rd-drawer left b-toc-drawer" role="dialog" aria-modal="true" aria-label="章节目录">
           <header class="rd-drawer-head">
             <div class="rd-drawer-title">
-              <h3>目录</h3><span>{{ chapters.length }} 章</span>
+              <h3>目录</h3><span>{{ chapterCount }} 章</span>
             </div>
             <button class="rd-drawer-close" aria-label="关闭目录" @click="showToc = false"><X class="size-4" /></button>
           </header>
@@ -2077,7 +2084,7 @@ onMounted(() => {
               </button>
             </div>
             <div class="b-toc-meta">
-              <span role="status">{{ tocQuery.trim() ? `找到 ${shownChapters.length} 章` : `共 ${chapters.length} 章` }}</span>
+              <span role="status">{{ tocQuery.trim() ? `找到 ${shownChapterCount} 章` : `共 ${chapterCount} 章` }}</span>
               <button class="b-toc-sort" :aria-pressed="tocDesc" @click="tocDesc = !tocDesc">{{ tocDesc ? '倒序' : '正序' }}</button>
             </div>
           </div>
@@ -2089,9 +2096,9 @@ onMounted(() => {
             <div v-else-if="!chapters.length" class="rd-empty">正在加载目录…</div>
             <div v-else-if="!shownChapters.length" class="rd-empty">没有匹配的章节</div>
             <template v-else>
-              <button
-                v-for="c in shownChapters"
-                :key="c.url"
+              <template v-for="c in shownChapters" :key="chapterKey(c)">
+                <h4 v-if="c.isVolume" data-volume class="px-4 py-3 font-semibold text-sm break-words">{{c.name}}</h4>
+                <button v-else
                 class="b-toc-item"
                 :class="{ on: curChapter?.url === c.url }"
                 :aria-current="curChapter?.url === c.url ? 'true' : undefined"
@@ -2101,6 +2108,7 @@ onMounted(() => {
                 <span>{{ c.name }}</span>
                 <span v-if="curChapter?.url === c.url" class="b-toc-now">当前</span>
               </button>
+              </template>
             </template>
           </div>
         </aside>

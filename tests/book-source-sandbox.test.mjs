@@ -344,6 +344,7 @@ test('沙箱输出串接 JSONPath、HTML 目录、正文备用字段和详情初
   }
   const toc = await book.chaptersOf(tocSrc, tocHtml, 'https://example.test/info.php?aid=1')
   assert.deepEqual(JSON.parse(JSON.stringify(toc.list)), [
+    { name: '🏷️ > > 【第一卷】 < <', url:'', isVolume:true },
     { name: '序', url: 'https://example.test/c.php?aid=1&cid=2', isVolume:false },
     { name: '后记', url: 'https://example.test/c.php?aid=1&cid=3', isVolume:false },
   ])
@@ -960,4 +961,58 @@ test('本地LRC只支持有界时间标签与纯文字，不解析地址脚本�
   const read=note=>localTimedLyrics('$.note',JSON.stringify({note}))
   assert.equal(read(['[00:00.00][00:01.500] 原创','[00:02.00]结尾']),'[00:00.00][00:01.500] 原创\n[00:02.00]结尾')
   for(const note of ['https://supplement.invalid/lyrics.lrc','[00:60.00]错','[00:01.0]错','[00:01.00]https://supplement.invalid','[00:01.00]/lyrics','[00:01.00]../lyrics.lrc','[00:01.00]<b>字</b>','[00:01.00]javascript:alert(1)','[00:01.00]'.repeat(5)+'字',Array(65).fill('[00:01.00]字'),Array(33).fill('[00:01.00]'.repeat(4)+'字')])assert.equal(read(note),'')
+})
+
+test('在线目录分卷：HTML/JSON分页同名卷与重复编号、普通URL去重、反转和无卷请求',async()=>{
+  const {abort}=realHost(createHarness()),choice=loadTs('chapterChoice',{'./abort':abort})
+  const selection=loadTs('legadoSelection',{'./legadoRules':rules,'./legadoAddress':addresses})
+  const session=loadTs('sessionCache',{'./abort':abort})
+  const base='https://catalog.example.org'
+  const row=(name,url,volume=false)=>({name,url,volume})
+  const first=[row('同名卷','',true),row('第1章 一卷甲','/a1'),row('第2章 一卷乙','/a2'),row('普通无地址',''),row('','',true)]
+  const second=[row('第2章 一卷乙','/a2'),row('同名卷','/forbidden-volume',true),row('第1章 二卷甲','/b1'),row('第2章 二卷乙','/b2')]
+  const html=(rows,next='')=>'<html><body><ul>'+rows.map(r=>'<li data-volume="'+r.volume+'"><span>'+r.name+'</span>'+(r.url?'<a href="'+r.url+'">链接</a>':'')+'</li>').join('')+'</ul>'+(next?'<a class="next" href="'+next+'">下一页</a>':'')+'</body></html>'
+  const pages={
+    '/html':html(first,'/html2'),'/html2':html(second),
+    '/json':JSON.stringify({chapters:first,next:'/json2'}),'/json2':JSON.stringify({chapters:second}),
+    '/only':JSON.stringify({chapters:[row('仅卷标题','',true)]}),
+    '/a2':'<html><body><article><p>原创一卷第二章。</p></article></body></html>',
+    '/b1':'<html><body><article><p>原创二卷第一章。</p></article></body></html>'
+  }
+  const requests=[]
+  let signs=0
+  const book=loadTs('bookSource',{'./legadoSelection':selection,'./legadoAddress':addresses,'./legadoRules':rules,'./chapterChoice':choice,'./abort':abort,'./sessionCache':session,'./shencouCover':{shencouCover},'./bookSourceSandbox':{evalBookSourceJs:()=>assert.fail('静态规则不执行脚本')}},{fetch:async(path,init)=>{
+    if(path==='/api/read/sign'){signs++;return new Response('{"key":"fixture","ttl":600}',{headers:{'content-type':'application/json'}})}
+    const url=new URL(new URL(path,'https://blog.example.org').searchParams.get('u'))
+    assert.equal(url.origin,base);assert.ok(Object.hasOwn(pages,url.pathname),'unexpected request '+url.pathname);requests.push(url.pathname)
+    return new Response(pages[url.pathname],{headers:{'content-type':pages[url.pathname].startsWith('{')?'application/json':'text/html'}})
+  }})
+  const htmlRule={chapterList:'li',chapterName:'span@text',chapterUrl:'a@href',isVolume:'data-volume',nextTocUrl:'a.next@href'}
+  const jsonRule={chapterList:'$.chapters[*]',chapterName:'$.name',chapterUrl:'$.url',isVolume:'$.volume',nextTocUrl:'$.next'}
+  const expected=['同名卷','第1章 一卷甲','第2章 一卷乙','同名卷','第1章 二卷甲','第2章 二卷乙']
+  for(const [path,rule,id] of [['/html',htmlRule,81],['/json',jsonRule,82]]){
+    const src={sourceId:id,bookSourceUrl:base,bookSourceType:0,ruleToc:rule,ruleContent:{content:'article@html'}}
+    const before=requests.length,list=await book.toc(src,base+path)
+    assert.deepEqual(Array.from(list,c=>c.name),expected)
+    assert.deepEqual(requests.slice(before),[path,path+'2'])
+    assert.equal(list[0].url,'');assert.equal(list[3].url,'');assert.notEqual(list[0].volumeKey,list[3].volumeKey)
+    assert.deepEqual(Array.from(list,c=>c.url),['',base+'/a1',base+'/a2','',base+'/b1',base+'/b2'])
+    assert.equal(choice.nextReadableChapter(list,2,1).url,base+'/b1')
+    assert.equal(choice.nextReadableChapter(list,4,-1).url,base+'/a2')
+    assert.equal(choice.findChapter(list,'同名卷'),null)
+    assert.equal(choice.findChapter(list,'第1章 二卷甲',base+'/b1').url,base+'/b1')
+    const reqs=requests.length,sig=signs
+    for(const c of [list[0],list[3],{...list[3],url:base+'/forbidden-volume'}]){
+      assert.deepEqual(Array.from(choice.chapterUrls(c)),[])
+      await assert.rejects(book.chapterContent(src,c),/分卷/)
+    }
+    assert.equal(requests.length,reqs);assert.equal(signs,sig)
+    const reversed=await book.toc({...src,sourceId:id+10,ruleToc:{...rule,reverse:true}},base+path)
+    assert.deepEqual(Array.from(reversed,c=>c.name),['同名卷','第2章 二卷乙','第1章 二卷甲','同名卷','第2章 一卷乙','第1章 一卷甲'])
+    assert.deepEqual(Array.from(reversed,c=>c.url),['',base+'/b2',base+'/b1','',base+'/a2',base+'/a1'])
+    const again=await book.toc(src,base+path)
+    assert.deepEqual(Array.from(again,c=>choice.chapterKey(c)),Array.from(list,c=>choice.chapterKey(c)))
+  }
+  const only=await book.toc({sourceId:90,bookSourceType:0,bookSourceUrl:base,ruleToc:jsonRule},base+'/only')
+  assert.equal(only.length,1);assert.equal(only.some(choice.isReadableChapter),false)
 })
