@@ -57,6 +57,29 @@ test('有序和分组目录保持原顺序与稳定 ID，拒绝重复及混合�
   }
 })
 
+test('章节字典按原版保留安全数字和布尔标题、稳定原ID；坏标签不执行转换或 getter', () => {
+  const rt=runtime()
+  const parse=value=>structuredClone(rt.chaptersToEpisodes(value))
+  assert.deepEqual(parse({'0001':0,'0002':2.5,'90071992547409931':-3}),
+    [{id:'0001',title:'0'},{id:'0002',title:'2.5'},{id:'90071992547409931',title:'-3'}])
+  assert.deepEqual(parse({'a':'文字','b':false,'c':true,'d':4}),
+    [{id:'a',title:'文字'},{id:'b',title:'false'},{id:'c',title:'true'},{id:'d',title:'4'}])
+  assert.deepEqual(parse(new Map([['0002',2],['0001',0]])),[{id:'0002',title:'2'},{id:'0001',title:'0'}])
+  assert.deepEqual(parse(new Map([['卷',new Map([['e1','第一话'],['e2',2]])]])),
+    [{id:'e1',title:'第一话',group:'卷'},{id:'e2',title:'2',group:'卷'}])
+  assert.deepEqual(parse(null),[]);assert.deepEqual(parse({}),[]);assert.deepEqual(parse([]),[])
+  let touched=0
+  const getter={get chapter(){touched++;return 1}},nested={v:{get title(){touched++;return 2}}},object={a:{b:{toString(){touched++;return 'bad'}}}}
+  for(const bad of [{a:NaN},{a:Infinity},{a:-Infinity},{a:1n},{a:undefined},{a:null},{a:()=>1},{a:[1,2]},
+    {a:new Date()}, {a:{b:{}}},getter,nested,object,{a:{toString(){touched++;return 'bad'}}},new Map([[2,1]]),false,0]){
+    assert.throws(()=>parse(bad),/章节字典/)
+  }
+  assert.equal(touched,0)
+  const map=new Map([['zero',0]])
+  Object.defineProperty(map,'entries',{get(){touched++;throw Error('no')}})
+  assert.deepEqual(parse(map),[{id:'zero',title:'0'}]);assert.equal(touched,0)
+})
+
 test('源初始化前恢复有效设置，区分无分章与空目录，并兼容副标题和图片构造函数', async () => {
   const rt = runtime()
   const script = `class Demo extends ComicSource {

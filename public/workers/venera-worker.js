@@ -1452,8 +1452,15 @@ function normalizeExplore(out) {
  * 新版书源把详情和章节都放在 comic.loadInfo 里，章节是 { 章节id: 标题 }，
  * 有分组的会再套一层 { 分组名: { 章节id: 标题 } }。
  */
+// Keep dictionary inspection on native, captured operations (not source
+// objects' getters/iterators or conversion methods). This is not a separate
+// malicious-script sandbox: JS Proxy traps remain a shared-runtime limitation.
+const chapterKeys = Object.keys, chapterDescriptor = Object.getOwnPropertyDescriptor
+const chapterProto = Object.getPrototypeOf, chapterOwn = Object.hasOwn
+const chapterMapEntries = Map.prototype.entries, chapterMapNext = Object.getPrototypeOf(new Map().entries()).next
+const chapterApply = Reflect.apply, chapterFinite = Number.isFinite
 function chaptersToEpisodes(chapters) {
-  if (!chapters) return []
+  if (chapters == null) return []
   if (Array.isArray(chapters)) {
     const episodes = []
     const invalid = () => { throw new Error('书源返回的有序目录格式无效或章节重复') }
@@ -1480,14 +1487,53 @@ function chaptersToEpisodes(chapters) {
     } else append(chapters)
     return episodes
   }
-  // 有的书源给的是 Map，Object.entries 取不到
-  const entries = chapters instanceof Map ? [...chapters.entries()] : Object.entries(chapters)
+  // Venera's flat ComicChapters.fromJson converts primitive values to
+  // titles (e.g. 0, 2.5, false). Never call a returned object's toString or
+  // read an accessored dictionary entry. Maps remain a supported extension.
+  const invalid = () => { throw new Error('书源返回的章节字典格式无效') }
+  const isTitle = value => typeof value === 'string' ||
+    typeof value === 'number' && chapterFinite(value) || typeof value === 'boolean'
+  function titleOf(value) {
+    if (!isTitle(value)) invalid()
+    const title = typeof value === 'string' ? value : `${value}`
+    if (title.length > 65536) invalid()
+    return title
+  }
+  function entriesOf(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
+    // The intrinsic Map iterator avoids invoking a source-owned entries
+    // method and supports cross-realm Map instances in the test harness.
+    let map
+    try { map = chapterApply(chapterMapEntries, value, []) } catch { /* plain dictionary */ }
+    if (map) {
+      const entries = []
+      for (;;) {
+        const item = chapterApply(chapterMapNext, map, [])
+        if (item.done) return entries
+        if (entries.length >= 100000) invalid()
+        entries.push(item.value)
+      }
+    }
+    const proto = chapterProto(value)
+    if (proto !== null && chapterProto(proto) !== null) invalid()
+    const keys = chapterKeys(value)
+    if (keys.length > 100000) invalid()
+    return keys.map(key => {
+      const descriptor = chapterDescriptor(value, key)
+      if (!descriptor || !chapterOwn(descriptor, 'value')) invalid()
+      return [key, descriptor.value]
+    })
+  }
   const out = []
-  for (const [k, v] of entries) {
-    if (typeof v === 'string') out.push({ id: k, title: v })
-    else if (v && typeof v === 'object') {
-      const sub = v instanceof Map ? [...v.entries()] : Object.entries(v)
-      for (const [id, title] of sub) out.push({ id, title: String(title), group: k })
+  function append(id, title, group) {
+    if (typeof id !== 'string' || !id.trim() || id.length > 8192 || out.length >= 100000) invalid()
+    out.push(group === undefined ? {id,title:titleOf(title)} : {id,title:titleOf(title),group})
+  }
+  for (const [key, value] of entriesOf(chapters)) {
+    if (isTitle(value)) append(key,value)
+    else {
+      if (typeof key !== 'string' || !key.trim() || key.length > 65536) invalid()
+      for (const [id, title] of entriesOf(value)) append(id,title,key)
     }
   }
   return out
