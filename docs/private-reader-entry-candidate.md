@@ -487,3 +487,53 @@ local revoke. No actual protocol, credentials, source script, chapter
 or deployment in repository. Remains a narrow approved normal text
 candidate, not support for arbitrary dynamic source JS, local WebView or
 protected media.
+
+## Owner-only finite diagnostic page
+
+One separately owner-authorized isolated real verification of the ordinary
+account workflow confirmed normal third-party login and account-state
+verification, then one ordinary text search was not confirmed and its local
+grant became invalid. No detail, TOC or chapter was accessed. The cause was
+not observable: no raw response, account, URL, query, identifier or
+content was retained. No retry, experiment closed and temporary configuration
+and grants removed. This does not establish a specific failure cause or
+successful real external reading.
+
+This independent diagnostic candidate preserves every original content
+authorization and response-validation rule. The actual private read
+operation returns a request-local finite failure enumeration instead of
+dropping all causes. A failed authorized request still invalidates the
+current grant exactly as before; malformed local form/handle still causes
+no upstream call and does not revoke an otherwise valid grant. No retry,
+new table, persisted status, diagnostic endpoint, logging or extra upstream
+request is added. A verified source grant must have existed at the start of the operation; a request without one sees only the generic failure. Before displaying the diagnostic, reverify both the
+existing independent owner and same reader session. If that cannot be
+confirmed (including exit/expiry/disable), show only the previous generic
+failure page. Anonymous/public requests and login/account error handling
+remain generic.
+
+The page reports only fixed captions: local request/invalid handle,
+authorization not confirmed, coarse upstream HTTP 403 / 429 / other
+non-200, connection or timeout, MIME type, JSON parse failure, response
+size/traversal budget, response shape, success/error/ordinary marker,
+empty schema-only list versus all rows filtered, returned fields or
+reference/scope mismatch, invalid pagination. Captions never include raw
+status detail, exception text, returned field names or values, count of
+private source rows, URL, query, account, cookies, token or response.
+Legacy explicitly successful truly empty list still returns its existing
+successful response with a plain empty-list notice; schema-only mode
+strictly rejects empty or wholly filtered results as before; no relaxation
+of branch filtering. The additional session gate is a local indexed D1
+check on failure only. No diagnostic is stored after navigation.
+
+Actual isolated synthetic Workerd fixtures exercise each response class,
+including 403/429, invalid MIME/JSON, declared/stream size, structural or
+marker mismatch, empty versus all-filtered, identifier/field mismatch,
+request and scope mismatch, real bounded fetch timeout, successful empty
+legacy list and ordinary readable text. Explicit tests ensure grant
+invalidation and exact one request, no response/credential reflection,
+no diagnosis to unauthenticated callers or a revoked reader. Real Chrome
+opens the actual fixed failure page after a successful synthetic read,
+observes the approved fixed class on the formerly authorized operation and invalid account status, with an
+independent browser denied access. No actual source was contacted by this
+diagnostic development.

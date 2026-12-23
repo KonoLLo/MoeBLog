@@ -69,8 +69,8 @@ const newer=(await readFile('migrations/0016_private_book_session.sql','utf8')).
 const trigger=newer.indexOf('CREATE TRIGGER')
 const statements=["CREATE TABLE site_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)","CREATE TABLE book_sources(id INTEGER PRIMARY KEY,name TEXT NOT NULL,source_url TEXT NOT NULL,rule_json TEXT NOT NULL,enabled INTEGER NOT NULL,is_special INTEGER NOT NULL,headers TEXT,cookie TEXT,token TEXT,account TEXT,password TEXT,refresh_token TEXT)",...prior.split(';').filter(x=>x.trim()),...newer.slice(0,trigger).split(';').filter(x=>x.trim()),newer.slice(trigger)]
 function headersCookie(r){return r.headers.get('set-cookie')?.split(';')[0]}
-async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,shared=false,structured=false,badReference=false,paged=false,badPage=false,projected=false,badProjection=false,transported=false,blockedDetail=false,numeric=false,siblings=false,scopeMatch=false,mismatched=false,schemaError=false,emptySiblings=false}={}){
- let calls=[],failChapter=false,redirectChapter=false,limitChapter=false,hold=null,release=null
+async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,shared=false,structured=false,badReference=false,paged=false,badPage=false,projected=false,badProjection=false,transported=false,blockedDetail=false,numeric=false,siblings=false,scopeMatch=false,mismatched=false,schemaError=false,emptySiblings=false,diagnosticMode=''}={}){
+ let calls=[],failChapter=false,redirectChapter=false,limitChapter=false,hold=null,release=null,diagnostic=diagnosticMode
  const mf=new Miniflare({...convertV4MiniflareOptions({host:'127.0.0.1',port:0,https:true,modules:true,script:(shared?sharedBundle:realEntry?production:bundle).outputFiles[0].text,compatibilityDate:'2026-12-01',d1Databases:{DB:'disposable-private-reader'},...(shared?{kvNamespaces:{CACHE:'shared-reader-fixture-kv'},serviceBindings:{ASSETS:async()=>new Response('fixture only')}}:{}),
  bindings:{ADMIN_PASSWORD:adminPassword,SESSION_SECRET:publicAdminSecret,BOOK_PRIVATE_SESSION_KEY:Buffer.alloc(32,81).toString('base64url'),BOOK_PRIVATE_ENABLED:'yes',BOOK_PRIVATE_READER_ENABLED:enabled?'yes':'no',BOOK_PRIVATE_PUBLIC_ORIGIN:publicOrigin,BOOK_PRIVATE_READER_ORIGIN:privateOrigin,BOOK_PRIVATE_READER_ADMIN_SESSION_KEY:privateAdminSecret,BOOK_PRIVATE_PROVIDERS:JSON.stringify(providers),BOOK_PRIVATE_CONTENT_PROVIDERS:JSON.stringify(siblings?siblingRegistry(scopeMatch):numeric?numericSpecs:transported?transportSpecs:projected?projectedSpecs:paged?pagedSpecs:structured?structuredSpecs:specs)},
  outboundService:async req=>{
@@ -86,6 +86,26 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,s
   if(url.pathname==='/login'){assert.deepEqual(body,{user:username,pass:password,emptyA:'',emptyB:''});assert.equal(req.headers.get('Cookie'),'session=');return Response.json({code:0,token})}
   assert.equal(req.headers.get('Cookie'),'session='+token)
   if(url.pathname==='/account'){assert.deepEqual(body,{});return Response.json({code:0,identity:'fixture-only-identity'})}
+  if(url.pathname==='/search'&&diagnostic){
+   const decoy='fixture-diagnostic-do-not-render https://forbidden.example.com/path'
+   const row={bookId:12345,name:'fixture-diagnostic-do-not-render',source:'样本',kind:'text',category:scopeMatch?'text':'小说'}
+   if(diagnostic==='forbidden'||diagnostic==='rate-limit'||diagnostic==='upstream-status')return new Response(decoy,{status:diagnostic==='forbidden'?403:diagnostic==='rate-limit'?429:500})
+   if(diagnostic==='response-mime')return new Response(decoy,{headers:{'Content-Type':'text/html'}})
+   if(diagnostic==='response-json')return new Response(decoy,{headers:{'Content-Type':'application/json'}})
+   if(diagnostic==='response-limit')return new Response(JSON.stringify({data:[],other:'x'.repeat(65536)}),{headers:{'Content-Type':'application/json'}})
+   if(diagnostic==='declared-limit')return new Response('{}',{headers:{'Content-Type':'application/json','Content-Length':'65537'}})
+   if(diagnostic==='network')throw Error(decoy)
+   if(diagnostic==='timeout'){await pause(11000);return Response.json({data:[row]})}
+   if(diagnostic==='success-marker')return Response.json({code:1,items:[],other:decoy})
+   if(diagnostic==='error-marker')return Response.json({error:decoy,data:[row]})
+   if(diagnostic==='ordinary-marker')return Response.json({externalUrl:'https://forbidden.example.com/path',data:[row]})
+   if(diagnostic==='response-shape')return Response.json({data:{wrong:decoy}})
+   if(diagnostic==='empty-list')return Response.json(siblings?{data:[]}:{code:0,items:[]})
+   if(diagnostic==='filtered-list')return Response.json({data:[{...row,kind:'html',externalUrl:'https://forbidden.example.com/path'}]})
+   if(diagnostic==='response-reference')return Response.json({data:[{...row,bookId:'https://forbidden.example.com/path'}]})
+   if(diagnostic==='response-fields')return Response.json({data:[{...row,name:null}]})
+   throw Error('unexpected synthetic diagnostic mode')
+  }
   if(siblings){
    const source='样本',category=scopeMatch?'text':'小说'
    if(url.pathname==='/search'){
@@ -160,7 +180,7 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,s
  const adminLogin=async()=>{const signed=await request('/login',{password:adminPassword});assert.equal(signed.status,303,await signed.clone().text());const h=signed.headers.get('set-cookie');assert.match(h,/__Host-moe_private_admin=/);assert.match(h,/Secure/i);assert.match(h,/SameSite=Strict/i);assert.match(h,/HttpOnly/i);assert.doesNotMatch(h,/Domain=/i);return headersCookie(signed)}
  const open=async admin=>{const result=await request(prefix+'/open',{},admin);assert.equal(result.status,303,await result.clone().text());const h=result.headers.get('set-cookie');assert.match(h,/__Host-moe_private_reader=/);assert.doesNotMatch(h,/Domain=/i);return admin+'; '+headersCookie(result)}
  const login=async(ck,id=1)=>{const response=await request(bookLogin(id)+'/login',{username,password,consent:'yes',destination:upstream},ck);assert.equal(response.status,303,await response.clone().text());assert.equal((await request(bookLogin(id)+'/login-result',undefined,ck)).status,200)}
- return {mf,db,root,request,publicRequest,adminLogin,open,login,calls,fail(){failChapter=true},redirect(){redirectChapter=true},limit(){limitChapter=true},hold(){hold=new Promise(r=>{release=r})},release(){release?.();hold=null}}
+ return {mf,db,root,request,publicRequest,adminLogin,open,login,calls,failSearch(mode){diagnostic=mode},fail(){failChapter=true},redirect(){redirectChapter=true},limit(){limitChapter=true},hold(){hold=new Promise(r=>{release=r})},release(){release?.();hold=null}}
 }
 function actionHandle(html,op){const m=new RegExp('<form method="post" action="[^" ]+/'+op+'"><input type="hidden" name="handle" value="([^"]+)"').exec(html);assert.ok(m,'expected private action '+op);return m[1]}
 function handle(html){const m=/name="handle" value="([^"]+)"/.exec(html);assert.ok(m,'opaque handle present');return m[1]}
@@ -319,7 +339,7 @@ for(const mismatch of ['source','category','error'])test('schema-only sibling pr
  await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)
  const search=await f.request(path(1,'search'),{query:'合成书'},a);const detail=await f.request(path(1,'detail'),{handle:actionHandle(await search.text(),'detail')},a)
  const toc=await f.request(path(1,'toc'),{handle:actionHandle(await detail.text(),'toc')},a)
- if(mismatch!=='error'){assert.equal(toc.status,403);assert.doesNotMatch(await toc.text(),/目录中的真实标题|name="handle"/);assert.equal(f.calls.at(-1),'/toc')}
+ if(mismatch!=='error'){assert.equal(toc.status,403);const html=await toc.text();assert.doesNotMatch(html,/目录中的真实标题|name="handle"/);assert.match(html,/data-private-diagnostic="reference-scope"/);assert.equal(f.calls.at(-1),'/toc')}
  else {const chapter=await f.request(path(1,'chapter'),{handle:actionHandle(await toc.text(),'chapter')},a);assert.equal(chapter.status,403);assert.doesNotMatch(await chapter.text(),/不可显示的内容|normal synthetic error/)}
  assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
 })
@@ -329,6 +349,46 @@ test('schema-only content response with empty expected list fails closed and nev
  const res=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(res.status,403);assert.doesNotMatch(await res.text(),/name="handle"|下一页/)
  assert.deepEqual(f.calls,['/login','/account','/search'])
  assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
+})
+// The diagnostic route must never echo these synthetic sensitive values.
+const diagnosticRedactions=/fixture-diagnostic-do-not-render|forbidden\.example\.com|fixture-only-cookie-token|fixture-member-password|合成书/
+for(const [mode,expected] of [
+ ['forbidden','forbidden'],['rate-limit','rate-limit'],['upstream-status','upstream-status'],
+ ['response-mime','response-mime'],['response-json','response-json'],['response-limit','response-limit'],['declared-limit','response-limit'],
+ ['response-shape','response-shape'],['error-marker','error-marker'],['ordinary-marker','ordinary-marker'],
+ ['empty-list','empty-list'],['filtered-list','filtered-list'],['response-reference','response-reference'],['response-fields','response-fields']
+])test('private diagnostic fixed '+expected+' for isolated '+mode+', no response echo, one call and revoked grant',async t=>{
+ const f=await makeFixture(t,{siblings:true,scopeMatch:true,diagnosticMode:mode}),admin=await f.adminLogin()
+ await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)
+ const denied=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(denied.status,403)
+ assert.match(denied.headers.get('Cache-Control'),/no-store/)
+ const html=await denied.text();assert.match(html,new RegExp('data-private-diagnostic="'+expected+'"'));assert.doesNotMatch(html,diagnosticRedactions)
+ assert.deepEqual(f.calls,['/login','/account','/search'])
+ assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
+ const second=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(second.status,403);assert.doesNotMatch(await second.text(),/data-private-diagnostic/)
+ assert.deepEqual(f.calls,['/login','/account','/search'])
+})
+test('private diagnostic actual fixed request timeout does not render delayed response or retry',{timeout:20000},async t=>{
+ const f=await makeFixture(t,{siblings:true,scopeMatch:true,diagnosticMode:'timeout'}),admin=await f.adminLogin()
+ await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)
+ const response=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(response.status,403)
+ const html=await response.text();assert.match(html,/data-private-diagnostic="timeout"/);assert.doesNotMatch(html,diagnosticRedactions)
+ assert.deepEqual(f.calls,['/login','/account','/search'])
+ assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
+})
+test('legacy explicit success can still return an empty list; rejected malformed local request and unauthenticated caller see only allowed fixed diagnostics',async t=>{
+ const f=await makeFixture(t,{diagnosticMode:'empty-list'}),admin=await f.adminLogin()
+ await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)
+ const noReader=await f.request(path(1,'search'),{query:'合成书'},admin);assert.equal(noReader.status,403);assert.doesNotMatch(await noReader.text(),/data-private-diagnostic/)
+ const noAdmin=await f.request(path(1,'search'),{query:'合成书'});assert.equal(noAdmin.status,403);assert.doesNotMatch(await noAdmin.text(),/data-private-diagnostic/)
+ const bad=await f.request(path(1,'search'),{query:'',url:'https://forbidden.example.com'},a);assert.equal(bad.status,403);const badHtml=await bad.text();assert.match(badHtml,/data-private-diagnostic="request"/);assert.doesNotMatch(badHtml,diagnosticRedactions)
+ const invalidHandle=await f.request(path(1,'chapter'),{handle:'invalid'},a);assert.equal(invalidHandle.status,403);assert.match(await invalidHandle.text(),/data-private-diagnostic="request-reference"/)
+ assert.deepEqual(f.calls,['/login','/account'])
+ const empty=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(empty.status,200);const html=await empty.text();assert.match(html,/符合列表结构的空结果/);assert.doesNotMatch(html,/data-private-diagnostic/)
+ assert.ok((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box)
+ f.failSearch('success-marker');const failed=await f.request(path(1,'search'),{query:'合成书'},a);assert.equal(failed.status,403);assert.match(await failed.text(),/data-private-diagnostic="success-marker"/)
+ assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
+ assert.deepEqual(f.calls,['/login','/account','/search','/search'])
 })
 test('shared D1: inspection does not revoke, explicit public global close revokes all private and demo grants without changing ordinary sources',async t=>{
  const f=await makeFixture(t,{shared:true}),pub=f.publicRequest
@@ -376,7 +436,7 @@ for(const revoke of ['source-change','reader-exit','local-revoke'])test('private
   else if(revoke==='reader-exit')assert.equal((await f.request(prefix+'/exit',{},a)).status,303)
   else assert.equal((await f.request(prefix+'/source/1/revoke',{},a)).status,303)
  }finally{f.release()}
- const result=await pending;assert.equal(result.status,403);assert.doesNotMatch(await result.text(),/原创合成正文/)
+ const result=await pending;assert.equal(result.status,403);const html=await result.text();assert.doesNotMatch(html,/原创合成正文/);if(revoke==='reader-exit')assert.doesNotMatch(html,/data-private-diagnostic/);else assert.match(html,/data-private-diagnostic="authorization"/)
  assert.equal((await f.db.prepare('SELECT COUNT(*) AS n FROM personal_reader_book_session').first()).n,0)
 })
 for(const mode of ['denial','redirect','rate-limit'])test('remote '+mode+' invalidates local private grant and is never followed',async t=>{
@@ -429,5 +489,13 @@ test('real Chrome private reader clean host-only UI: actual login and search/det
  const blockedChapter=await a.call('/execute/async',{script:`const done=arguments[0];fetch(${JSON.stringify(f.root+path(1,'chapter'))},{credentials:'include',method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'handle=invalid'}).then(()=>done(false)).catch(()=>done(true))`,args:[]})
  assert.equal(blockedChapter,true)
  assert.deepEqual(f.calls,['/login','/account','/search','/detail','/toc','/chapter'])
- console.log('PASS actual private reader clean entry, sibling projection and prior TOC title on titleless body, matched Unicode source scope, independent Chrome browser; Chrome',a.version)
+ f.failSearch('filtered-list')
+ await a.call('/url',{url:f.root+portal});await a.wait('搜索')
+ await a.fill('form[action$="/1/search"] input[name=query]','合成书');await a.click('form[action$="/1/search"] button')
+ await a.wait('所有条目均不符合审核筛选条件')
+ assert.equal(await a.js('return document.querySelector("[data-private-diagnostic]").dataset.privateDiagnostic==="filtered-list"&&!document.documentElement.outerHTML.includes("fixture-diagnostic-do-not-render")&&!document.documentElement.outerHTML.includes("forbidden.example.com")&&!document.querySelector("script")'),true)
+ assert.deepEqual(f.calls,['/login','/account','/search','/detail','/toc','/chapter','/search'])
+ await a.call('/url',{url:f.root+portal});await a.wait('invalid')
+ assert.equal(await b.js('return !document.querySelector("[data-private-diagnostic]")&&!document.querySelector("input[name=query]")'),true)
+ console.log('PASS actual private reader clean entry, sibling/titleless text and fixed filtered-list diagnostic without raw response; independent Chrome browser; Chrome',a.version)
 })

@@ -9,7 +9,7 @@ import {ReaderSessions} from './lib/readerSessions'
 import {readerEnabled,setReaderEnabled} from './lib/readerFeature'
 import {assertPrivateBookSchema,privateBookSourceEligibility,PrivateBookStore} from './lib/privateBookStore'
 import {importPrivateBookKey,reviewedPrivateBookProviders,validPublicOrigin,validCredential,recheckPrivateBookAccount} from './lib/privateBookProvider'
-import {privateContentRegistry,readPrivateBookOperation,validPrivateQuery,type PrivateReadInput} from './lib/privateBookContent'
+import {privateContentRegistry,readPrivateBookOperation,validPrivateQuery,type PrivateReadInput,type PrivateReadFailure} from './lib/privateBookContent'
 import {searchChoiceValues} from './lib/privateBookPagination'
 import {mintPrivateResource,openPrivateResource} from './lib/privateBookHandles'
 import {createPrivateBookAccount} from './modules/private-book-account'
@@ -37,6 +37,32 @@ function page(c:Context<Env>,title:string,body:string,status=200){
  return c.html('<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(title)+'</title><style>'+style+'</style><main><h1>'+esc(title)+'</h1>'+body+'</main></html>',status as 200)
 }
 const failure=(c:Context<Env>)=>page(c,'私有阅读未获确认','<p>请返回控制台检查本人会话。不会自动重试。</p><p><a href="'+portal+'">返回个人书源</a></p>',403)
+/** Fixed, nonpersistent categories for an already verified owner/reader.
+ * Never interpolate the operation, provider, URL, upstream body or exception. */
+const diagnosticLabels:Record<PrivateReadFailure,string>={
+ request:'本地请求未通过既定配置校验',
+ authorization:'本人阅读授权已失效或未确认',
+ forbidden:'上游拒绝访问（403 类）',
+ 'rate-limit':'上游限制请求（429 类）',
+ 'upstream-status':'上游未返回正常状态（其他非 200 类）',
+ network:'上游连接或读取未完成',
+ timeout:'请求或读取超时',
+ 'response-mime':'上游返回的内容类型不是预期 JSON',
+ 'response-json':'返回内容无法解析为有效 JSON',
+ 'response-limit':'返回大小或解析预算超出限制',
+ 'response-shape':'返回结构与审核规则不符',
+ 'success-marker':'返回成功条件未通过审核规则',
+ 'error-marker':'返回错误标记未通过审核规则',
+ 'ordinary-marker':'返回正常文字条件未通过审核规则',
+ 'empty-list':'返回了符合列表结构的空结果',
+ 'filtered-list':'返回有记录，但所有条目均不符合审核筛选条件',
+ 'response-fields':'返回的预期显示或正文字段不完整',
+ 'request-reference':'提交的阅读引用已失效或不符合审核规则',
+ 'response-reference':'返回的书籍或章节标识不符合审核规则',
+ 'reference-scope':'章节与已授权书籍的引用范围不匹配',
+ pagination:'返回分页条件不符合审核规则',
+}
+const diagnosticFailure=(c:Context<Env>,reason:PrivateReadFailure)=>page(c,'私有阅读未获确认','<p role="status" data-private-diagnostic="'+esc(reason)+'">定位：'+esc(diagnosticLabels[reason])+'。</p><p>此页仅显示固定失败类别，不保存响应或凭据。不会自动重试。</p><p><a href="'+portal+'">返回个人书源</a></p>',403)
 const privateAdmin=(c:Context<Env>)=>validPrivateReaderAdmin(c.env.DB,c.env.BOOK_PRIVATE_READER_ADMIN_SESSION_KEY??'',getCookie(c,adminCookie))
 const defaultTransport=(url:URL,env:Bindings)=>validPublicOrigin(env.BOOK_PRIVATE_PUBLIC_ORIGIN)&&validPublicOrigin(env.BOOK_PRIVATE_READER_ORIGIN)&&env.BOOK_PRIVATE_PUBLIC_ORIGIN!==env.BOOK_PRIVATE_READER_ORIGIN&&url.origin===env.BOOK_PRIVATE_READER_ORIGIN
 const registryScope=(env:Bindings)=>JSON.stringify(['private-reader-origin-v1',env.BOOK_PRIVATE_READER_ORIGIN,env.BOOK_PRIVATE_CONTENT_PROVIDERS])
@@ -153,36 +179,45 @@ export function createPrivateReader(allowTransport=defaultTransport){
   await assertPrivateBookSchema(c.env.DB)
   const session=sessions(c),cookie=getCookie(c,readerCookie),reader=await session.verify(cookie)
   if(!reader)return failure(c)
+  const diagnose=async(reason:PrivateReadFailure)=>{
+   try{
+    const live=await session.verify(cookie)
+    if(live&&live.sessionId===reader.sessionId&&live.readerId===reader.readerId)return diagnosticFailure(c,reason)
+   }catch{/* No detail if the independent owner/reader check cannot be confirmed. */}
+   return failure(c)
+  }
   const store=new PrivateBookStore(c.env.DB,reg.key),grant=await store.readGrant(reader,profile,now())
   if(!grant)return failure(c)
   const current=async()=>{const live=await session.verify(cookie);return !!live&&live.sessionId===reader.sessionId&&live.readerId===reader.readerId&&await store.stillRead(reader,profile,grant,now())}
-  const p=await form(c,op==='search'?['query',...(spec.search.options??[]).map((_,i)=>'o'+i)]:['handle']);if(!p)return failure(c)
+  const p=await form(c,op==='search'?['query',...(spec.search.options??[]).map((_,i)=>'o'+i)]:['handle']);if(!p)return diagnose('request')
   let input:PrivateReadInput,tocPage:number|undefined
   if(op==='search'){
    const query=p.get('query'),rawChoices=(spec.search.options??[]).map((_,i)=>p.get('o'+i))
-   if(!validPrivateQuery(query)||rawChoices.some(v=>!v||!/^[0-7]$/.test(v)))return failure(c)
+   if(!validPrivateQuery(query)||rawChoices.some(v=>!v||!/^[0-7]$/.test(v)))return diagnose('request')
    const choices=rawChoices.map(Number)
-   if(!searchChoiceValues(spec.search.options,choices))return failure(c)
+   if(!searchChoiceValues(spec.search.options,choices))return diagnose('request')
    input={operation:'search',query,choices}
   }
   else{
-   const resource=await openPrivateResource(reg.key,reader,profile,grant,p.get('handle'));if(!resource)return failure(c)
+   const resource=await openPrivateResource(reg.key,reader,profile,grant,p.get('handle'));if(!resource)return diagnose('request-reference')
    if(op==='chapter'){
-    if(resource.kind!=='chapter')return failure(c)
+    if(resource.kind!=='chapter')return diagnose('request-reference')
     input={operation:'chapter',bookId:resource.bookId,chapterId:resource.chapterId,...(resource.tocTitle!==undefined?{tocTitle:resource.tocTitle}:{})};tocPage=resource.tocPage
    }else if(op==='search-page'){
-    if(resource.kind!=='search-page'||!spec.search.pagination)return failure(c)
+    if(resource.kind!=='search-page'||!spec.search.pagination)return diagnose('request-reference')
     input={operation:'search',query:resource.query,choices:resource.choices,page:resource.page}
    }else if(op==='toc-page'){
-    if(resource.kind!=='toc-page'||!spec.toc.pagination)return failure(c)
+    if(resource.kind!=='toc-page'||!spec.toc.pagination)return diagnose('request-reference')
     input={operation:'toc',bookId:resource.bookId,page:resource.page}
    }else{
-    if(resource.kind!=='book'||(op!=='detail'&&op!=='toc'))return failure(c)
+    if(resource.kind!=='book'||(op!=='detail'&&op!=='toc'))return diagnose('request-reference')
     input=op==='detail'?{operation:'detail',bookId:resource.bookId}:{operation:'toc',bookId:resource.bookId}
    }
   }
-  const result=await readPrivateBookOperation(profile,spec,input,grant.token,current)
-  if(!result||!await current()){await store.invalidateRead(reader,profile,grant,now());return failure(c)}
+  const outcome=await readPrivateBookOperation(profile,spec,input,grant.token,current)
+  if(!outcome.ok){await store.invalidateRead(reader,profile,grant,now());return diagnose(outcome.reason)}
+  if(!await current()){await store.invalidateRead(reader,profile,grant,now());return diagnose('authorization')}
+  const result=outcome.value
   const href=prefix+'/reading/'+id+'/',mint=async(item:Parameters<typeof mintPrivateResource>[4])=>mintPrivateResource(reg.key,reader,profile,grant,item)
   let title='',body=''
   if(result.operation==='search'&&input.operation==='search'){
@@ -196,9 +231,10 @@ export function createPrivateReader(allowTransport=defaultTransport){
   }else if(result.operation==='chapter'&&input.operation==='chapter'){
    title=result.title;body='<article>'+result.text.split(/\r?\n/).map(text=>'<p>'+esc(text)+'</p>').join('')+'</article>'+(tocPage!==undefined?action(href+'toc-page','返回本页目录',hidden('handle',await mint({kind:'toc-page',bookId:input.bookId,page:tocPage}))):action(href+'toc','返回目录',hidden('handle',await mint({kind:'book',bookId:input.bookId}))))
   }else return failure(c)
+  if((result.operation==='search'||result.operation==='toc')&&!result.items.length&&!result.unavailable)body+='<p>返回了符合列表结构的空结果。</p>'
   if((result.operation==='search'||result.operation==='toc')&&result.unavailable)body+='<p>有 '+result.unavailable+' 条不符合已审核普通文字条件，未开放阅读；不会读取外部网页或媒体。</p>'
   if((result.operation==='search'||result.operation==='toc')&&result.page!==undefined)body='<p>当前页码：'+result.page+'</p>'+body+(result.limited?'<p>已达本次审核分页上限，剩余内容尚未读取。</p>':'')
-  if(!await current())return failure(c)
+  if(!await current())return diagnose('authorization')
   return page(c,title,body+'<p><a href="'+portal+'">返回个人书源</a></p>'+action(prefix+'/exit','退出个人阅读'))
  })
  app.notFound(c=>c.text('Private reader unavailable',404))

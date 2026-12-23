@@ -4,7 +4,7 @@ import {validPrivateBookToken,type ReviewedPrivateBookProvider} from './privateB
 import {validReferenceSpec,validReferenceFields,validReferenceProjection,validReferenceMatch,referencesMatch,projectRowReference,projectReference,putReference,safeReferenceField,type PrivateReference,type ReferenceSpec,type ReferenceFields,type ReferenceProjection,type ScalarReferenceKind} from './privateBookReference'
 import {validSearchOptions,validPagination,pageNumber,searchChoiceValues,pageOutcome,type SearchOption,type PrivatePagination} from './privateBookPagination'
 import {normalizePrivateJsonPath,privateJsonPath} from './legadoJsonPath'
-import {validTransport,prepareTransport,validRequirements,ordinaryBranch,hasSchemaErrorRequirement,type TransportSpec,type BranchRequirement} from './privateBookTransport'
+import {validTransport,prepareTransport,validRequirements,ordinaryBranch,ordinaryBranchFailure,hasSchemaErrorRequirement,type TransportSpec,type BranchRequirement} from './privateBookTransport'
 type Check={path:string[];equals:string|number|boolean}|{kind:'schema-only'}
 type Common={path:string;success:Check;request?:TransportSpec;requirements?:BranchRequirement[]}
 type Search=Common&{queryField:string;listPath:string[];idPath?:string[];titlePath:string[];reference?:ReferenceSpec;referenceProjection?:ReferenceProjection;idKind?:ScalarReferenceKind;listSelector?:string;rowRequirements?:BranchRequirement[];options?:SearchOption[];pagination?:PrivatePagination}
@@ -90,91 +90,145 @@ function get(value:unknown,keys:string[]):unknown{
  for(const k of keys){if(!plain(value)||!own(value,k))return undefined;value=value[k]}
  return value
 }
-function bounded(v:unknown,depth=0,budget={nodes:0}):boolean{
- if(++budget.nodes>1024||depth>8)return false
- if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return true
- if(typeof v==='string')return v.length<=32768
- if(Array.isArray(v))return v.length<=100&&v.every(x=>bounded(x,depth+1,budget))
- return plain(v)&&Object.keys(v).length<=64&&Object.entries(v).every(([k,x])=>k.length<=64&&!['__proto__','constructor','prototype'].includes(k)&&bounded(x,depth+1,budget))
+/** Request-local finite diagnostics only. No source data or exceptions are
+ * returned or persisted. Failure and invalidation semantics stay unchanged. */
+export type PrivateReadFailure=
+ |'request'|'authorization'|'forbidden'|'rate-limit'|'upstream-status'|'network'|'timeout'
+ |'response-mime'|'response-json'|'response-limit'|'response-shape'|'success-marker'|'error-marker'|'ordinary-marker'
+ |'empty-list'|'filtered-list'|'response-fields'|'request-reference'|'response-reference'|'reference-scope'|'pagination'
+type Failure={ok:false;reason:PrivateReadFailure}
+type Success<T>={ok:true;value:T}
+type Outcome<T>=Success<T>|Failure
+const failed=(reason:PrivateReadFailure):Failure=>({ok:false,reason})
+const passed=<T>(value:T):Success<T>=>({ok:true,value})
+
+function boundedFailure(v:unknown,depth=0,budget={nodes:0}):'response-limit'|'response-shape'|null{
+ if(++budget.nodes>1024||depth>8)return 'response-limit'
+ if(v===null||typeof v==='boolean'||typeof v==='number'&&Number.isFinite(v))return null
+ if(typeof v==='string')return v.length<=32768?null:'response-limit'
+ if(Array.isArray(v)){
+  if(v.length>100)return 'response-limit'
+  for(const x of v){const failure=boundedFailure(x,depth+1,budget);if(failure)return failure}
+  return null
+ }
+ if(!plain(v))return 'response-shape'
+ const keys=Object.keys(v)
+ if(keys.length>64)return 'response-limit'
+ for(const k of keys){
+  if(k.length>64)return 'response-limit'
+  if(['__proto__','constructor','prototype'].includes(k))return 'response-shape'
+  const failure=boundedFailure(v[k],depth+1,budget);if(failure)return failure
+ }
+ return null
 }
-async function readResponse(response:Response):Promise<Record<string,unknown>|null>{
+async function readResponse(response:Response):Promise<Outcome<Record<string,unknown>>>{
  const LIMIT=65536
- if(response.status!==200||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type')||'')||Number(response.headers.get('Content-Length')||0)>LIMIT){await response.body?.cancel();return null}
- const reader=response.body?.getReader();if(!reader)return null
+ const reason=response.status!==200
+  ?response.status===403?'forbidden':response.status===429?'rate-limit':'upstream-status'
+  :!/^application\/json(?:\s*;|$)/i.test(response.headers.get('Content-Type')||'')?'response-mime'
+  :Number(response.headers.get('Content-Length')||0)>LIMIT?'response-limit':null
+ if(reason){try{await response.body?.cancel()}catch{/* No response detail or retry. */}return failed(reason)}
+ const reader=response.body?.getReader();if(!reader)return failed('response-json')
  let size=0,text='';const decoder=new TextDecoder('utf-8',{fatal:true,ignoreBOM:false})
- try{while(true){const r=await reader.read();if(r.done)break;size+=r.value.byteLength;if(size>LIMIT){await reader.cancel();return null}text+=decoder.decode(r.value,{stream:true})}text+=decoder.decode()}
- finally{reader.releaseLock()}
- const result:unknown=JSON.parse(text)
- return plain(result)&&bounded(result)?result:null
+ try{
+  while(true){
+   const r=await reader.read();if(r.done)break
+   size+=r.value.byteLength;if(size>LIMIT){try{await reader.cancel()}catch{/* Already rejected. */}return failed('response-limit')}
+   try{text+=decoder.decode(r.value,{stream:true})}catch{return failed('response-json')}
+  }
+  try{text+=decoder.decode()}catch{return failed('response-json')}
+ }finally{reader.releaseLock()}
+ let result:unknown
+ try{result=JSON.parse(text)}catch{return failed('response-json')}
+ if(!plain(result))return failed('response-shape')
+ const invalid=boundedFailure(result)
+ return invalid?failed(invalid):passed(result)
 }
-function list(value:unknown,spec:Search|Toc,max:number,budget:{remaining:number}){
- const values=spec.listSelector===undefined?get(value,spec.listPath):privateJsonPath(value,spec.listSelector,budget);if(!Array.isArray(values)||values.length>max)return null
+type PrivateList={items:{id:PrivateReference;title:string}[];total:number;unavailable:number}
+function list(value:unknown,spec:Search|Toc,max:number,budget:{remaining:number}):Outcome<PrivateList>{
+ const values=spec.listSelector===undefined?get(value,spec.listPath):privateJsonPath(value,spec.listSelector,budget)
+ if(!Array.isArray(values))return failed('response-shape')
+ if(values.length>max)return failed('response-limit')
  const items:{id:PrivateReference;title:string}[]=[],seen=new Set<string>();let unavailable=0
  for(const v of values){
   if(!ordinaryBranch(v,spec.rowRequirements)){unavailable++;continue}
   const id=spec.referenceProjection&&spec.reference?projectRowReference(v,spec.reference,spec.referenceProjection):projectReference(get(v,spec.idPath!),spec.reference,spec.idKind),title=get(v,spec.titlePath)
-  if(id===null||!responseText(title,256)||seen.has(JSON.stringify(id)))return null
+  if(id===null||seen.has(JSON.stringify(id)))return failed('response-reference')
+  if(!responseText(title,256))return failed('response-fields')
   seen.add(JSON.stringify(id));items.push({id,title})
  }
- return {items,total:values.length,unavailable}
+ return passed({items,total:values.length,unavailable})
 }
 /** Explicit approved operation only. Caller must mint/recognize ID handles
  * from the previously validated provider responses and verify current grant. */
-export async function readPrivateBookOperation(profile:ReviewedPrivateBookProvider,spec:PrivateContentSpec,input:PrivateReadInput,token:string,stillCurrent:()=>Promise<boolean>):Promise<PrivateReadResult|null>{
- if(spec.sourceId!==profile.sourceId||!validPrivateBookToken(token))return null
+export async function readPrivateBookOperation(profile:ReviewedPrivateBookProvider,spec:PrivateContentSpec,input:PrivateReadInput,token:string,stillCurrent:()=>Promise<boolean>):Promise<Outcome<PrivateReadResult>>{
+ if(spec.sourceId!==profile.sourceId)return failed('request')
+ if(!validPrivateBookToken(token))return failed('authorization')
  const op=spec[input.operation],body:Record<string,PrivateReference|number|boolean>={}
  let page:number|undefined
  if(input.operation==='search'){
-  if(!validPrivateQuery(input.query))return null
+  if(!validPrivateQuery(input.query))return failed('request')
   const choices=searchChoiceValues(spec.search.options,input.choices),n=pageNumber(spec.search.pagination,input.page)
-  if(!choices||n===null)return null
+  if(!choices||n===null)return failed('request')
   page=n;body[spec.search.queryField]=input.query;Object.assign(body,choices)
   if(spec.search.pagination&&n!==undefined)body[spec.search.pagination.field]=n
- }
- else{
+ }else{
   const op=spec[input.operation]
-  if(!putReference(body,input.bookId,spec.search.reference,op.bookField,op.bookFields,spec.search.idKind,input.operation==='chapter'))return null
+  if(!putReference(body,input.bookId,spec.search.reference,op.bookField,op.bookFields,spec.search.idKind,input.operation==='chapter'))return failed('request-reference')
   if(input.operation==='toc'){
-   const n=pageNumber(spec.toc.pagination,input.page);if(n===null)return null
+   const n=pageNumber(spec.toc.pagination,input.page);if(n===null)return failed('request')
    page=n;if(spec.toc.pagination&&n!==undefined)body[spec.toc.pagination.field]=n
   }
   if(input.operation==='chapter'){
-   if(spec.chapter.titleFromToc?!validPrivateTitle(input.tocTitle):input.tocTitle!==undefined)return null
-   if(!referencesMatch(input.chapterId,input.bookId,spec.toc.referenceMatchesBook))return null
-   if(!putReference(body,input.chapterId,spec.toc.reference,spec.chapter.chapterField,spec.chapter.chapterFields,spec.toc.idKind))return null
+   if(spec.chapter.titleFromToc?!validPrivateTitle(input.tocTitle):input.tocTitle!==undefined)return failed('request-reference')
+   if(!referencesMatch(input.chapterId,input.bookId,spec.toc.referenceMatchesBook))return failed('reference-scope')
+   if(!putReference(body,input.chapterId,spec.toc.reference,spec.chapter.chapterField,spec.chapter.chapterFields,spec.toc.idKind))return failed('request-reference')
   }
  }
- const transport=prepareTransport(op.request,body);if(!transport||!await stillCurrent())return null
+ const transport=prepareTransport(op.request,body);if(!transport)return failed('request')
+ if(!await stillCurrent())return failed('authorization')
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),10000)
+ const projectionBudget={remaining:4096}
+ let stage:'request'|'network'|'authorization'|'projection'='request'
  try{
   const p=profile.protocol,cookie=p.tokenCookie+'='+token+(p.emptyCookie?'; '+p.emptyCookie+'=':'')
   const endpoint=new URL(p.origin+op.path);endpoint.search=transport.query.toString()
-  if(endpoint.origin!==p.origin||endpoint.pathname!==op.path)return null
+  if(endpoint.origin!==p.origin||endpoint.pathname!==op.path)return failed('request')
+  stage='network'
   const response=await fetch(endpoint.href,{method:transport.method,headers:{...(transport.json!==undefined?{'Content-Type':'application/json'}:{}),Accept:'application/json',Cookie:cookie,'Cache-Control':'no-store, no-cache'},...(transport.json!==undefined?{body:transport.json}:{}),redirect:'manual',signal:controller.signal,cf:{cacheTtl:0}})
-  const value=await readResponse(response)
-  if(!value||(!('kind' in op.success)&&get(value,op.success.path)!==op.success.equals)||!ordinaryBranch(value,op.requirements)||!await stillCurrent())return null
-  const projectionBudget={remaining:4096}
+  const checked=await readResponse(response);if(!checked.ok)return checked
+  const value=checked.value
+  if(!('kind' in op.success)&&get(value,op.success.path)!==op.success.equals)return failed('success-marker')
+  const branch=ordinaryBranchFailure(value,op.requirements);if(branch)return failed(branch)
+  stage='authorization';if(!await stillCurrent())return failed('authorization')
+  stage='projection'
   if(input.operation==='search'||input.operation==='toc'){
-   const items=list(value,input.operation==='search'?spec.search:spec.toc,input.operation==='search'?30:100,projectionBudget)
-   const pagination=input.operation==='search'?spec.search.pagination:spec.toc.pagination
-   if('kind' in op.success&&!items?.items.length)return null
-   if(input.operation==='toc'&&items?.items.some(item=>!referencesMatch(item.id,input.bookId,spec.toc.referenceMatchesBook)))return null
-   const outcome=items&&pageOutcome(pagination,page,pagination?get(value,pagination.hasMorePath):undefined,items.total)
-   return items&&outcome?{operation:input.operation,items:items.items,...(items.unavailable?{unavailable:items.unavailable}:{}),...outcome}:null
+   const selected=list(value,input.operation==='search'?spec.search:spec.toc,input.operation==='search'?30:100,projectionBudget)
+   if(!selected.ok)return selected
+   const items=selected.value,pagination=input.operation==='search'?spec.search.pagination:spec.toc.pagination
+   if('kind' in op.success&&!items.items.length)return failed(items.total?'filtered-list':'empty-list')
+   if(input.operation==='toc'&&items.items.some(item=>!referencesMatch(item.id,input.bookId,spec.toc.referenceMatchesBook)))return failed('reference-scope')
+   const outcome=pageOutcome(pagination,page,pagination?get(value,pagination.hasMorePath):undefined,items.total)
+   return outcome?passed({operation:input.operation,items:items.items,...(items.unavailable?{unavailable:items.unavailable}:{}),...outcome}):failed('pagination')
   }
   if(input.operation==='detail'){
    const title=get(value,spec.detail.titlePath),summary=get(value,spec.detail.summaryPath)
-   return responseText(title,256)&&typeof summary==='string'&&summary.length<=4096&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(summary)?{operation:'detail',title,summary}:null
+   if(!responseText(title,256)||typeof summary!=='string'||summary.length>4096||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(summary))return failed('response-fields')
+   return passed({operation:'detail',title,summary})
   }
   const title=spec.chapter.titleFromToc?input.operation==='chapter'?input.tocTitle:undefined:get(value,spec.chapter.titlePath!)
   const selected=spec.chapter.textSelector===undefined?get(value,spec.chapter.textPath):privateJsonPath(value,spec.chapter.textSelector,projectionBudget)
   let text:unknown=selected
   if(spec.chapter.textSelector!==undefined&&Array.isArray(selected)){
-   if(!selected.length||selected.length>100||selected.some(v=>typeof v!=='string'||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)))return null
+   if(selected.length>100)return failed('response-limit')
+   if(!selected.length||selected.some(v=>typeof v!=='string'||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v)))return failed('response-fields')
    const count=selected.reduce((n,v)=>n+v.length,selected.length-1)
-   if(count>32768)return null
+   if(count>32768)return failed('response-limit')
    text=selected.join('\n')
   }
-  return responseText(title,256)&&responseText(text,32768)?{operation:'chapter',title,text}:null
- }catch{return null}finally{clearTimeout(timer)}
+  return responseText(title,256)&&responseText(text,32768)?passed({operation:'chapter',title,text}):failed('response-fields')
+ }catch{
+  if(controller.signal.aborted)return failed('timeout')
+  return failed(stage==='projection'?(projectionBudget.remaining<0?'response-limit':'response-shape'):stage)
+ }finally{clearTimeout(timer)}
 }

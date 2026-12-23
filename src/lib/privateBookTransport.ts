@@ -62,17 +62,26 @@ function marker(root:unknown,path:string[]):{present:boolean;value?:unknown}|nul
  }
  return {present:true,value:current}
 }
-export function ordinaryBranch(root:unknown,rules?:BranchRequirement[]):boolean{
- return !rules||rules.every(rule=>{
+function isErrorMarker(r:BranchRequirement):boolean{
+ return r.kind==='empty'&&/^(?:err|error|msg|message|errorMsg|errorMessage|errorCode|exception|fault|error_info|error_msg|error_message|error_code)$/i.test(r.path.at(-1)??'')
+}
+/** Fixed reason only; never return marker names or values. Same predicates
+ * and short-circuit order as ordinaryBranch. */
+export function ordinaryBranchFailure(root:unknown,rules?:BranchRequirement[]):'error-marker'|'ordinary-marker'|null{
+ for(const rule of rules??[]){
   const result=marker(root,rule.path)
-  if(!result)return false
-  const absent=!result.present||result.value===null||result.value===''
-  return rule.kind==='empty'?absent:rule.kind==='optional-equals'?absent||result.value===rule.value:result.present&&result.value===rule.value
- })
+  const absent=!!result&&(!result.present||result.value===null||result.value==='')
+  const ok=!!result&&(rule.kind==='empty'?absent:rule.kind==='optional-equals'?absent||result.value===rule.value:result.present&&result.value===rule.value)
+  if(!ok)return isErrorMarker(rule)?'error-marker':'ordinary-marker'
+ }
+ return null
+}
+export function ordinaryBranch(root:unknown,rules?:BranchRequirement[]):boolean{
+ return ordinaryBranchFailure(root,rules)===null
 }
 
 /** Schema-only normal content operations still require a reviewed empty error
  * marker; ordinary branch-only URL checks cannot substitute for it. */
 export function hasSchemaErrorRequirement(rules:BranchRequirement[]|undefined):boolean{
- return !!rules?.some(r=>r.kind==='empty'&&/^(?:err|error|msg|message|errorMsg|errorMessage|errorCode|exception|fault|error_info|error_msg|error_message|error_code)$/i.test(r.path.at(-1)??''))
+ return !!rules?.some(isErrorMarker)
 }
