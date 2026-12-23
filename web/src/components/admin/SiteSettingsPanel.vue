@@ -976,11 +976,11 @@ onMounted(load)
             <div class="field"><label>类型</label><SelectMenu v-model="form.music_type" block :options="[{value:'playlist',label:'歌单'},{value:'song',label:'单曲'},{value:'album',label:'专辑'},{value:'artist',label:'歌手'}]"/></div>
             <div class="field"><label for="st-meting-id">ID</label><input id="st-meting-id" v-model="form.music_id" class="inp" maxlength="96"/></div>
           </div>
-          <div class="grid gap-3 md:grid-cols-2">
+          <div class="grid gap-3 md:grid-cols-3">
             <div class="field"><label>播放模式</label><SelectMenu v-model="form.music_play_mode" block :options="[{value:'list',label:'列表循环'},{value:'one',label:'单曲循环'},{value:'random',label:'随机播放'}]"/></div>
             <div class="field"><label for="st-meting-volume">默认音量</label><input id="st-meting-volume" v-model="form.music_volume" class="inp" type="number" min="0" max="1" step="0.05"/></div>
+            <div class="field"><label for="st-meting-autoplay">自动播放</label><div class="flex min-h-11 items-center"><button id="st-meting-autoplay" type="button" class="sw" :class="{on:form.music_autoplay==='true'}" role="switch" :aria-checked="form.music_autoplay==='true'" aria-label="自动播放" @click="form.music_autoplay=String(form.music_autoplay!=='true')"><i></i></button></div></div>
           </div>
-          <label class="flex min-h-11 items-center gap-2 text-sm"><input :checked="form.music_autoplay==='true'" class="adm-cb" type="checkbox" @change="form.music_autoplay=String(($event.target as HTMLInputElement).checked)"/>自动播放</label>
         </section>
       </div>
 

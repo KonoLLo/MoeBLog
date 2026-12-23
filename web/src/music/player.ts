@@ -280,7 +280,8 @@ export function show(idx: number, autoplay: boolean, loadMedia = true) {
         errText.value='Meting 音频地址不受支持或需要授权'
         return
       }
-      audio.value.crossOrigin='anonymous'
+      // Public media uses ordinary native HTMLAudio playback, not a JS byte fetch.
+      audio.value.removeAttribute('crossorigin')
       loadedSong = s
       audio.value.src = url
       /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
@@ -456,7 +457,7 @@ export async function start(){
     if(autoplay.value){play(initial);return}
     show(initial,false,false)
     const song=songs[initial]
-    if(song&&!dur.value){const url=metingMediaUrl(song.url);if(url){audio.value.preload='metadata';audio.value.crossOrigin='anonymous';loadedSong=list.value[initial];audio.value.src=url;audio.value.load()}}
+    if(song&&!dur.value){const url=metingMediaUrl(song.url);if(url){audio.value.preload='metadata';audio.value.removeAttribute('crossorigin');loadedSong=list.value[initial];audio.value.src=url;audio.value.load()}}
   }catch{
     if(!controller.signal.aborted)errText.value='Meting 歌单加载失败'
   }finally{
