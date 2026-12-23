@@ -1,0 +1,17 @@
+# Candidate only. The root operator must pin the existing isolated DB UUID
+# privately and must never deploy this to the regular blog.
+name = "moeblog-login-lab"
+main = "../../src/experiments/account-login-lab/index.ts"
+compatibility_date = "2026-12-18"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "login-lab.hidekk.cn", custom_domain = true }]
+[observability]
+enabled = false
+[vars]
+ACCOUNT_LAB_ENABLED = "no"
+LAB_ENABLED = "no"
+[[d1_databases]]
+binding = "DB"
+database_name = "moeblog-login-lab-db"
+# Existing isolated DB only; private UUID must be set by operator.
