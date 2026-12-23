@@ -2,14 +2,21 @@ import type {TrustedReaderIdentity} from './readerAccount'
 import type {ReviewedPrivateBookProvider} from './privateBookProvider'
 import type {PrivateReadGrant} from './privateBookStore'
 import {validReference,type PrivateReference} from './privateBookReference'
-type Resource={kind:'book';bookId:PrivateReference}|{kind:'chapter';bookId:PrivateReference;chapterId:PrivateReference}
+import {validPrivateQuery} from './privateBookContent'
+import {validChoiceIndexes,validPageNumber} from './privateBookPagination'
+type Resource={kind:'book';bookId:PrivateReference}|{kind:'chapter';bookId:PrivateReference;chapterId:PrivateReference;tocPage?:number}|{kind:'search-page';query:string;choices:number[];page:number}|{kind:'toc-page';bookId:PrivateReference;page:number}
 const encoder=new TextEncoder(),b64=(v:Uint8Array)=>btoa(String.fromCharCode(...v)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
 const unb64=(s:string)=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0))
 const aad=(r:TrustedReaderIdentity,p:ReviewedPrivateBookProvider,g:PrivateReadGrant)=>encoder.encode(JSON.stringify(['moe-private-reader-resource-v1',r.readerId,r.sessionId,p.sourceId,p.fingerprint,g.id,g.version,g.expiresAt]))
 function resource(x:unknown):x is Resource{
  if(!x||typeof x!=='object'||Array.isArray(x))return false
  const v=x as Record<string,unknown>
- return validReference(v.bookId)&&(v.kind==='book'&&Object.keys(v).length===2||v.kind==='chapter'&&Object.keys(v).length===3&&validReference(v.chapterId))
+ const size=Object.keys(v).length
+ if(v.kind==='search-page')return size===4&&validPrivateQuery(v.query)&&validChoiceIndexes(v.choices)&&validPageNumber(v.page)
+ if(!validReference(v.bookId))return false
+ if(v.kind==='book')return size===2
+ if(v.kind==='toc-page')return size===3&&validPageNumber(v.page)
+ return v.kind==='chapter'&&validReference(v.chapterId)&&(size===3||size===4&&validPageNumber(v.tocPage))
 }
 /** A resource handle is minted only from a reviewed response, bound to
  * this grant/current version. It contains no upstream cookie or URL. */

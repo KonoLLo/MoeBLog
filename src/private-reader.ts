@@ -10,6 +10,7 @@ import {readerEnabled,setReaderEnabled} from './lib/readerFeature'
 import {assertPrivateBookSchema,privateBookSourceEligibility,PrivateBookStore} from './lib/privateBookStore'
 import {importPrivateBookKey,reviewedPrivateBookProviders,validPublicOrigin,validCredential,recheckPrivateBookAccount} from './lib/privateBookProvider'
 import {privateContentRegistry,readPrivateBookOperation,validPrivateQuery,type PrivateReadInput} from './lib/privateBookContent'
+import {searchChoiceValues} from './lib/privateBookPagination'
 import {mintPrivateResource,openPrivateResource} from './lib/privateBookHandles'
 import {createPrivateBookAccount} from './modules/private-book-account'
 import {rateLimit} from './lib/ratelimit'
@@ -114,7 +115,8 @@ export function createPrivateReader(allowTransport=defaultTransport){
    const state=await store.status(reader,profile,now()),name=await c.env.DB.prepare('SELECT name FROM book_sources WHERE id=?').bind(spec.sourceId).first<{name:string}>()
    body+='<section><h2>'+esc(name?.name||'书源')+'</h2><p>账号状态：'+esc(state.state)+'</p>'
    if(state.state==='verified'){
-    body+='<p>最近验证：'+esc(new Date(state.verifiedAt!*1000).toLocaleString())+'；到期：'+esc(new Date(state.expiresAt!*1000).toLocaleString())+'</p>'+action(prefix+'/reading/'+spec.sourceId+'/search','搜索','<label>书名 <input name="query" type="text" required maxlength="100"></label>')+action(prefix+'/source/'+spec.sourceId+'/verify','明确重新验证账号')+action(prefix+'/source/'+spec.sourceId+'/revoke','退出此书源')
+    const options=(spec.search.options??[]).map((option,i)=>'<label>'+esc(option.label)+' <select name="o'+i+'">'+option.choices.map((entry,j)=>'<option value="'+j+'">'+esc(entry.label)+'</option>').join('')+'</select></label>').join('')
+    body+='<p>最近验证：'+esc(new Date(state.verifiedAt!*1000).toLocaleString())+'；到期：'+esc(new Date(state.expiresAt!*1000).toLocaleString())+'</p>'+action(prefix+'/reading/'+spec.sourceId+'/search','搜索','<label>书名 <input name="query" type="text" required maxlength="100"></label>'+options)+action(prefix+'/source/'+spec.sourceId+'/verify','明确重新验证账号')+action(prefix+'/source/'+spec.sourceId+'/revoke','退出此书源')
    }else if(['ready','expired','invalid'].includes(state.state))body+='<p><a target="_blank" rel="noopener noreferrer" href="'+prefix+'/book-sessions/'+spec.sourceId+'/login-page">在洁净登录页输入本人源账号</a></p>'
    body+='</section>'
   }
@@ -145,7 +147,7 @@ export function createPrivateReader(allowTransport=defaultTransport){
  })
  app.post(prefix+'/reading/:id/:operation',async c=>{
   const reg=await registry(c.env),id=Number(c.req.param('id')),op=c.req.param('operation')??''
-  if(!reg||!Number.isSafeInteger(id)||id<1||!['search','detail','toc','chapter'].includes(op))return failure(c)
+  if(!reg||!Number.isSafeInteger(id)||id<1||!['search','detail','toc','chapter','search-page','toc-page'].includes(op))return failure(c)
   const spec=reg.specs.find(s=>s.sourceId===id),profile=reg.profiles.find(p=>p.sourceId===id)
   if(!spec||!profile||await privateBookSourceEligibility(c.env.DB,profile)!=='eligible')return failure(c)
   await assertPrivateBookSchema(c.env.DB)
@@ -154,27 +156,47 @@ export function createPrivateReader(allowTransport=defaultTransport){
   const store=new PrivateBookStore(c.env.DB,reg.key),grant=await store.readGrant(reader,profile,now())
   if(!grant)return failure(c)
   const current=async()=>{const live=await session.verify(cookie);return !!live&&live.sessionId===reader.sessionId&&live.readerId===reader.readerId&&await store.stillRead(reader,profile,grant,now())}
-  const p=await form(c,op==='search'?['query']:['handle']);if(!p)return failure(c)
-  let input:PrivateReadInput
-  if(op==='search'){const query=p.get('query');if(!validPrivateQuery(query))return failure(c);input={operation:'search',query}}
+  const p=await form(c,op==='search'?['query',...(spec.search.options??[]).map((_,i)=>'o'+i)]:['handle']);if(!p)return failure(c)
+  let input:PrivateReadInput,tocPage:number|undefined
+  if(op==='search'){
+   const query=p.get('query'),rawChoices=(spec.search.options??[]).map((_,i)=>p.get('o'+i))
+   if(!validPrivateQuery(query)||rawChoices.some(v=>!v||!/^[0-7]$/.test(v)))return failure(c)
+   const choices=rawChoices.map(Number)
+   if(!searchChoiceValues(spec.search.options,choices))return failure(c)
+   input={operation:'search',query,choices}
+  }
   else{
    const resource=await openPrivateResource(reg.key,reader,profile,grant,p.get('handle'));if(!resource)return failure(c)
-   if(op==='chapter'){if(resource.kind!=='chapter')return failure(c);input={operation:'chapter',bookId:resource.bookId,chapterId:resource.chapterId}}
-   else{if(resource.kind!=='book'||(op!=='detail'&&op!=='toc'))return failure(c);input={operation:op,bookId:resource.bookId}}
+   if(op==='chapter'){
+    if(resource.kind!=='chapter')return failure(c)
+    input={operation:'chapter',bookId:resource.bookId,chapterId:resource.chapterId};tocPage=resource.tocPage
+   }else if(op==='search-page'){
+    if(resource.kind!=='search-page'||!spec.search.pagination)return failure(c)
+    input={operation:'search',query:resource.query,choices:resource.choices,page:resource.page}
+   }else if(op==='toc-page'){
+    if(resource.kind!=='toc-page'||!spec.toc.pagination)return failure(c)
+    input={operation:'toc',bookId:resource.bookId,page:resource.page}
+   }else{
+    if(resource.kind!=='book'||(op!=='detail'&&op!=='toc'))return failure(c)
+    input=op==='detail'?{operation:'detail',bookId:resource.bookId}:{operation:'toc',bookId:resource.bookId}
+   }
   }
   const result=await readPrivateBookOperation(profile,spec,input,grant.token,current)
   if(!result||!await current()){await store.invalidateRead(reader,profile,grant,now());return failure(c)}
   const href=prefix+'/reading/'+id+'/',mint=async(item:Parameters<typeof mintPrivateResource>[4])=>mintPrivateResource(reg.key,reader,profile,grant,item)
   let title='',body=''
-  if(result.operation==='search'){
+  if(result.operation==='search'&&input.operation==='search'){
    title='搜索结果';for(const item of result.items){body+=action(href+'detail',item.title,hidden('handle',await mint({kind:'book',bookId:item.id})))}
+   if(result.nextPage!==undefined)body+=action(href+'search-page','下一页搜索结果',hidden('handle',await mint({kind:'search-page',query:input.query,choices:input.choices??[],page:result.nextPage})))
   }else if(result.operation==='detail'&&input.operation==='detail'){
    title=result.title;body='<p>'+esc(result.summary)+'</p>'+action(href+'toc','打开目录',hidden('handle',await mint({kind:'book',bookId:input.bookId})))
   }else if(result.operation==='toc'&&input.operation==='toc'){
-   title='章节目录';for(const item of result.items)body+=action(href+'chapter',item.title,hidden('handle',await mint({kind:'chapter',bookId:input.bookId,chapterId:item.id})))
+   title='章节目录';for(const item of result.items)body+=action(href+'chapter',item.title,hidden('handle',await mint({kind:'chapter',bookId:input.bookId,chapterId:item.id,...(result.page!==undefined?{tocPage:result.page}:{})})))
+   if(result.nextPage!==undefined)body+=action(href+'toc-page','下一页目录',hidden('handle',await mint({kind:'toc-page',bookId:input.bookId,page:result.nextPage})))
   }else if(result.operation==='chapter'&&input.operation==='chapter'){
-   title=result.title;body='<article>'+result.text.split(/\r?\n/).map(text=>'<p>'+esc(text)+'</p>').join('')+'</article>'+action(href+'toc','返回目录',hidden('handle',await mint({kind:'book',bookId:input.bookId})))
+   title=result.title;body='<article>'+result.text.split(/\r?\n/).map(text=>'<p>'+esc(text)+'</p>').join('')+'</article>'+(tocPage!==undefined?action(href+'toc-page','返回本页目录',hidden('handle',await mint({kind:'toc-page',bookId:input.bookId,page:tocPage}))):action(href+'toc','返回目录',hidden('handle',await mint({kind:'book',bookId:input.bookId}))))
   }else return failure(c)
+  if((result.operation==='search'||result.operation==='toc')&&result.page!==undefined)body='<p>当前页码：'+result.page+'</p>'+body+(result.limited?'<p>已达本次审核分页上限，剩余内容尚未读取。</p>':'')
   if(!await current())return failure(c)
   return page(c,title,body+'<p><a href="'+portal+'">返回个人书源</a></p>'+action(prefix+'/exit','退出个人阅读'))
  })

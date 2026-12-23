@@ -32,6 +32,7 @@ const structuredSpecs=specs.map(spec=>({...spec,
  toc:{...spec.toc,reference:{type:'chapter',fields:{id:'id',sequence:'integer',preview:'boolean'}}},
  chapter:{...spec.chapter,bookFields:{id:'item_id',edition:'edition'},chapterFields:{id:'chapter_id',sequence:'sequence',preview:'preview'}}
 }))
+const pagedSpecs=structuredSpecs.map(spec=>({...spec,search:{...spec.search,options:[{field:'category',label:'类型',choices:[{value:'all',label:'全部'},{value:'fiction',label:'小说'}]}],pagination:{field:'page',start:1,maxPages:2,hasMorePath:['more']}},toc:{...spec.toc,pagination:{field:'page',start:0,maxPages:2,hasMorePath:['more']}}}))
 const prefix='/api/reader-private',portal=prefix+'/portal',path=(id,op)=>prefix+'/reading/'+id+'/'+op,bookLogin=id=>prefix+'/book-sessions/'+id
 const nav={'Sec-Fetch-Mode':'navigate','Sec-Fetch-Dest':'document','Sec-Fetch-User':'?1'}
 const prior=(await readFile('migrations/0015_personal_reader.sql','utf8')).replace(/^--.*$/gm,'')
@@ -39,10 +40,10 @@ const newer=(await readFile('migrations/0016_private_book_session.sql','utf8')).
 const trigger=newer.indexOf('CREATE TRIGGER')
 const statements=["CREATE TABLE site_config(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)","CREATE TABLE book_sources(id INTEGER PRIMARY KEY,name TEXT NOT NULL,source_url TEXT NOT NULL,rule_json TEXT NOT NULL,enabled INTEGER NOT NULL,is_special INTEGER NOT NULL,headers TEXT,cookie TEXT,token TEXT,account TEXT,password TEXT,refresh_token TEXT)",...prior.split(';').filter(x=>x.trim()),...newer.slice(0,trigger).split(';').filter(x=>x.trim()),newer.slice(trigger)]
 function headersCookie(r){return r.headers.get('set-cookie')?.split(';')[0]}
-async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,shared=false,structured=false,badReference=false}={}){
+async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,shared=false,structured=false,badReference=false,paged=false,badPage=false}={}){
  let calls=[],failChapter=false,redirectChapter=false,limitChapter=false,hold=null,release=null
  const mf=new Miniflare({...convertV4MiniflareOptions({host:'127.0.0.1',port:0,https:true,modules:true,script:(shared?sharedBundle:realEntry?production:bundle).outputFiles[0].text,compatibilityDate:'2026-12-01',d1Databases:{DB:'disposable-private-reader'},...(shared?{kvNamespaces:{CACHE:'shared-reader-fixture-kv'},serviceBindings:{ASSETS:async()=>new Response('fixture only')}}:{}),
- bindings:{ADMIN_PASSWORD:adminPassword,SESSION_SECRET:publicAdminSecret,BOOK_PRIVATE_SESSION_KEY:Buffer.alloc(32,81).toString('base64url'),BOOK_PRIVATE_ENABLED:'yes',BOOK_PRIVATE_READER_ENABLED:enabled?'yes':'no',BOOK_PRIVATE_PUBLIC_ORIGIN:publicOrigin,BOOK_PRIVATE_READER_ORIGIN:privateOrigin,BOOK_PRIVATE_READER_ADMIN_SESSION_KEY:privateAdminSecret,BOOK_PRIVATE_PROVIDERS:JSON.stringify(providers),BOOK_PRIVATE_CONTENT_PROVIDERS:JSON.stringify(structured?structuredSpecs:specs)},
+ bindings:{ADMIN_PASSWORD:adminPassword,SESSION_SECRET:publicAdminSecret,BOOK_PRIVATE_SESSION_KEY:Buffer.alloc(32,81).toString('base64url'),BOOK_PRIVATE_ENABLED:'yes',BOOK_PRIVATE_READER_ENABLED:enabled?'yes':'no',BOOK_PRIVATE_PUBLIC_ORIGIN:publicOrigin,BOOK_PRIVATE_READER_ORIGIN:privateOrigin,BOOK_PRIVATE_READER_ADMIN_SESSION_KEY:privateAdminSecret,BOOK_PRIVATE_PROVIDERS:JSON.stringify(providers),BOOK_PRIVATE_CONTENT_PROVIDERS:JSON.stringify(paged?pagedSpecs:structured?structuredSpecs:specs)},
  outboundService:async req=>{
   const url=new URL(req.url);assert.equal(url.origin,upstream)
   if(shared&&url.pathname==='/probe'){assert.equal(req.method,'GET');assert.equal(req.headers.get('Cookie'),null);assert.equal(req.headers.get('Authorization'),null);return Response.json({content:'普通公开合成正文'})}
@@ -51,10 +52,19 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,s
   if(url.pathname==='/login'){assert.deepEqual(body,{user:username,pass:password,emptyA:'',emptyB:''});assert.equal(req.headers.get('Cookie'),'session=');return Response.json({code:0,token})}
   assert.equal(req.headers.get('Cookie'),'session='+token)
   if(url.pathname==='/account'){assert.deepEqual(body,{});return Response.json({code:0,identity:'fixture-only-identity'})}
+  if(url.pathname==='/search'&&paged){
+   assert.deepEqual(body,{query:'合成书',category:'fiction',page:body.page});assert.ok([1,2].includes(body.page))
+   return Response.json({code:0,items:[{id:pack({id:'book-'+body.page,edition:2},'detail'),title:'第'+body.page+'页合成书'}],more:badPage?'true':true})
+  }
   if(url.pathname==='/search'){assert.deepEqual(body,{query:'合成书'});return Response.json({code:0,items:[{id:structured?pack(badReference?{...bookReference,token:'fixture-unsafe'}:bookReference,'detail'):'book-1',title:'合成书'}]})}
+  if(url.pathname==='/detail'&&paged){assert.deepEqual(body,{item_id:'book-2',edition:2});return Response.json({code:0,title:'第二页合成书',summary:'合成简介'})}
   if(url.pathname==='/detail'){assert.deepEqual(body,structured?{item_id:'book-1',edition:2}:{book:'book-1'});return Response.json({code:0,title:'合成书',summary:'合成简介'})}
+  if(url.pathname==='/toc'&&paged){
+   assert.deepEqual(body,{book:{id:'book-2',edition:2},page:body.page});assert.ok([0,1].includes(body.page))
+   return Response.json({code:0,items:[{id:{id:'chapter-'+(body.page+1),sequence:body.page+1,preview:false},title:'第'+(body.page+1)+'章'}],more:body.page===0})
+  }
   if(url.pathname==='/toc'){assert.deepEqual(body,{book:structured?bookReference:'book-1'});return Response.json({code:0,items:[{id:structured?chapterReference:'chapter-1',title:'第一章'}]})}
-  assert.equal(url.pathname,'/chapter');assert.deepEqual(body,structured?{item_id:'book-1',edition:2,chapter_id:'chapter-1',sequence:1,preview:false}:{book:'book-1',chapter:'chapter-1'})
+  assert.equal(url.pathname,'/chapter');assert.deepEqual(body,paged?{item_id:'book-2',edition:2,chapter_id:'chapter-2',sequence:2,preview:false}:structured?{item_id:'book-1',edition:2,chapter_id:'chapter-1',sequence:1,preview:false}:{book:'book-1',chapter:'chapter-1'})
   if(hold)await hold
   if(redirectChapter)return new Response('',{status:307,headers:{Location:upstream+'/other'}})
   if(limitChapter)return new Response('',{status:429})
@@ -82,6 +92,7 @@ async function makeFixture(t,{enabled=true,realEntry=false,manualCleanup=false,s
  const login=async(ck,id=1)=>{const response=await request(bookLogin(id)+'/login',{username,password,consent:'yes',destination:upstream},ck);assert.equal(response.status,303,await response.clone().text());assert.equal((await request(bookLogin(id)+'/login-result',undefined,ck)).status,200)}
  return {mf,db,root,request,publicRequest,adminLogin,open,login,calls,fail(){failChapter=true},redirect(){redirectChapter=true},limit(){limitChapter=true},hold(){hold=new Promise(r=>{release=r})},release(){release?.();hold=null}}
 }
+function actionHandle(html,op){const m=new RegExp('<form method="post" action="[^" ]+/'+op+'"><input type="hidden" name="handle" value="([^"]+)"').exec(html);assert.ok(m,'expected private action '+op);return m[1]}
 function handle(html){const m=/name="handle" value="([^"]+)"/.exec(html);assert.ok(m,'opaque handle present');return m[1]}
 test('production entry disabled by default and exact origin only, no ASSETS/public signup or proxy',async t=>{
  const f=await makeFixture(t,{realEntry:true})
@@ -138,6 +149,47 @@ test('structured unsafe carrier in authorized search response fails closed, no g
  assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
  const count=f.calls.length;assert.equal((await f.request(path(1,'search'),{query:'合成书'},ck)).status,403);assert.equal(f.calls.length,count)
  assert.deepEqual(f.calls,['/login','/account','/search'])
+})
+test('private search options and explicit page continuation: fixed payloads, opaque references, cap and directory return',async t=>{
+ const f=await makeFixture(t,{structured:true,paged:true}),admin=await f.adminLogin()
+ await f.request(prefix+'/enable',{},admin)
+ const a=await f.open(admin),b=await f.open(admin);await f.login(a);await f.login(b);await f.login(a,2)
+ const before=f.calls.length
+ for(const body of [{query:'合成书'},{query:'合成书',o0:'8'},{query:'合成书',o0:'2'},{query:'合成书',o0:'1',page:'2'},{query:'合成书',o0:'https://example.com'}])
+  assert.equal((await f.request(path(1,'search'),body,a)).status,403)
+ assert.equal(f.calls.length,before)
+ const result=await f.request(path(1,'search'),{query:'合成书',o0:'1'},a);assert.equal(result.status,200)
+ const html=await result.text(),next=actionHandle(html,'search-page');assert.match(html,/第1页合成书/)
+ const stepCount=f.calls.length
+ for(const [ck,id] of [[b,1],[a,2]])assert.equal((await f.request(path(id,'search-page'),{handle:next},ck)).status,403)
+ assert.equal((await f.request(path(1,'search-page'),{handle:next+'x'},a)).status,403)
+ assert.equal((await f.request(path(1,'search-page'),{page:'2'},a)).status,403)
+ assert.equal(f.calls.length,stepCount)
+ const nextResult=await f.request(path(1,'search-page'),{handle:next},a);assert.equal(nextResult.status,200)
+ const second=await nextResult.text();assert.match(second,/第2页合成书/);assert.match(second,/已达本次审核分页上限/);assert.doesNotMatch(second,/\/search-page"/)
+ const detail=await f.request(path(1,'detail'),{handle:actionHandle(second,'detail')},a);assert.equal(detail.status,200)
+ const directory=await f.request(path(1,'toc'),{handle:actionHandle(await detail.text(),'toc')},a);assert.equal(directory.status,200)
+ const dirPage=await directory.text(),tocNext=actionHandle(dirPage,'toc-page');assert.match(dirPage,/第一章|第1章/);assert.doesNotMatch(dirPage,/第2章/)
+ const page=await f.request(path(1,'toc-page'),{handle:tocNext},a);assert.equal(page.status,200)
+ const page2=await page.text();assert.match(page2,/第2章/);assert.doesNotMatch(page2,/下一页目录/)
+ const chapter=await f.request(path(1,'chapter'),{handle:actionHandle(page2,'chapter')},a);assert.equal(chapter.status,200)
+ const chapterHtml=await chapter.text();assert.match(chapterHtml,/原创合成正文/);assert.match(chapterHtml,/返回本页目录/)
+ const returned=await f.request(path(1,'toc-page'),{handle:actionHandle(chapterHtml,'toc-page')},a);assert.equal(returned.status,200);assert.match(await returned.text(),/第2章/)
+ assert.deepEqual(f.calls.slice(before),['/search','/search','/detail','/toc','/toc','/chapter','/toc'])
+ await f.db.prepare('UPDATE personal_reader_book_session SET expires_at=0 WHERE source_id=1').run()
+ const end=f.calls.length;assert.equal((await f.request(path(1,'toc-page'),{handle:tocNext},a)).status,403);assert.equal(f.calls.length,end)
+ // A separate currently verified grant's continuations also die on explicit revoke.
+ const fresh=await f.open(admin);await f.login(fresh)
+ const search=await f.request(path(1,'search'),{query:'合成书',o0:'1'},fresh)
+ const revokedHandle=actionHandle(await search.text(),'search-page')
+ assert.equal((await f.request(prefix+'/source/1/revoke',{},fresh)).status,303)
+ const rejected=f.calls.length;assert.equal((await f.request(path(1,'search-page'),{handle:revokedHandle},fresh)).status,403);assert.equal(f.calls.length,rejected)
+})
+test('private pagination rejects malformed continuation marker and stops without retry',async t=>{
+ const f=await makeFixture(t,{structured:true,paged:true,badPage:true}),admin=await f.adminLogin()
+ await f.request(prefix+'/enable',{},admin);const a=await f.open(admin);await f.login(a)
+ assert.equal((await f.request(path(1,'search'),{query:'合成书',o0:'1'},a)).status,403)
+ assert.deepEqual(f.calls,['/login','/account','/search']);assert.equal((await f.db.prepare('SELECT token_box FROM personal_reader_book_session').first()).token_box,null)
 })
 test('shared D1: inspection does not revoke, explicit public global close revokes all private and demo grants without changing ordinary sources',async t=>{
  const f=await makeFixture(t,{shared:true}),pub=f.publicRequest
@@ -197,7 +249,7 @@ for(const mode of ['denial','redirect','rate-limit'])test('remote '+mode+' inval
  const count=f.calls.length;assert.equal((await f.request(path(1,'chapter'),{handle:chapter},a)).status,403);assert.equal(f.calls.length,count)
 })
 test('real Chrome private reader clean host-only UI: actual login and search/detail/toc/chapter, independent browser isolation',{timeout:120000,skip:process.env.GITHUB_ACTIONS!=='true'&&process.env.MOE_ACCOUNT_CHROME!=='1'},async t=>{
- const f=await makeFixture(t,{manualCleanup:true,structured:true}),port=9528,driver=spawn('chromedriver',['--port='+port,'--allowed-ips=127.0.0.1'],{stdio:'ignore'}),endpoint='http://127.0.0.1:'+port,ids=[]
+ const f=await makeFixture(t,{manualCleanup:true,structured:true,paged:true}),port=9528,driver=spawn('chromedriver',['--port='+port,'--allowed-ips=127.0.0.1'],{stdio:'ignore'}),endpoint='http://127.0.0.1:'+port,ids=[]
  let publicServer
  async function wd(p,body,method=body===undefined?'GET':'POST',timeout=30000){const r=await fetch(endpoint+p,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});const {value}=await r.json();if(!r.ok||value?.error)throw Error('WebDriver failure '+(value?.error||r.status));return value}
  t.after(async()=>{try{await Promise.all(ids.map(id=>wd('/session/'+id,undefined,'DELETE',3000).catch(()=>{})))}finally{driver.kill();if(publicServer){publicServer.closeAllConnections();await new Promise(resolve=>publicServer.close(resolve))}await f.mf.dispose()}})
@@ -223,11 +275,11 @@ test('real Chrome private reader clean host-only UI: actual login and search/det
  assert.equal(handles.length,2);const old=await a.call('/window');await a.call('/window',{handle:handles.find(h=>h!==old)})
  await a.wait('本人书源登录');assert.equal(await a.js('return window.opener===null&&!document.querySelector("script")'),true)
  await a.fill('input[name=username]',username);await a.fill('input[name=password]',password);await a.click('input[name=consent]');await a.click('form button');await a.wait('账号状态已验证');console.log('private reader Chrome: normal synthetic account state verified')
- await a.call('/window',{handle:old});await a.call('/url',{url:f.root+portal});await a.wait('搜索');await a.fill('form[action$="/1/search"] input[name=query]','合成书');await a.click('form[action$="/1/search"] button');await a.wait('搜索结果')
- await a.click('form[action$="/1/detail"] button');await a.wait('合成简介');await a.click('form[action$="/1/toc"] button');await a.wait('章节目录');await a.click('form[action$="/1/chapter"] button');await a.wait('原创合成正文')
+ await a.call('/window',{handle:old});await a.call('/url',{url:f.root+portal});await a.wait('搜索');await a.fill('form[action$="/1/search"] input[name=query]','合成书');await a.click('form[action$="/1/search"] select option[value="1"]');assert.equal(await a.js('return document.querySelector("select[name=o0]").value'),'1');await a.click('form[action$="/1/search"] button');await a.wait('第1页合成书');await a.click('form[action$="/1/search-page"] button');await a.wait('第2页合成书')
+ await a.click('form[action$="/1/detail"] button');await a.wait('合成简介');await a.click('form[action$="/1/toc"] button');await a.wait('第1章');await a.click('form[action$="/1/toc-page"] button');await a.wait('第2章');await a.click('form[action$="/1/chapter"] button');await a.wait('原创合成正文')
  assert.equal(await a.js('return !document.querySelector("script")&&document.querySelector("article").textContent.includes("<script>不执行</script>")'),true)
  assert.equal(await b.js('return !document.querySelector("article")&&!document.querySelector("input[name=query]")'),true)
- assert.deepEqual(f.calls,['/login','/account','/search','/detail','/toc','/chapter'])
+ assert.deepEqual(f.calls,['/login','/account','/search','/search','/detail','/toc','/toc','/chapter'])
  console.log('private reader Chrome: synthetic chapter displayed before cross-origin checks')
  publicServer=createServer((_req,res)=>{res.setHeader('Content-Type','text/html');res.setHeader('Connection','close');res.end('<!doctype html><p>synthetic public origin</p>')})
  await new Promise(resolve=>publicServer.listen(0,'127.0.0.1',resolve))
@@ -236,6 +288,6 @@ test('real Chrome private reader clean host-only UI: actual login and search/det
  assert.equal(blocked,true)
  const blockedChapter=await a.call('/execute/async',{script:`const done=arguments[0];fetch(${JSON.stringify(f.root+path(1,'chapter'))},{credentials:'include',method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'handle=invalid'}).then(()=>done(false)).catch(()=>done(true))`,args:[]})
  assert.equal(blockedChapter,true)
- assert.deepEqual(f.calls,['/login','/account','/search','/detail','/toc','/chapter'])
- console.log('PASS actual private reader clean entry, structured typed-data reference text reading, independent Chrome browser; Chrome',a.version)
+ assert.deepEqual(f.calls,['/login','/account','/search','/search','/detail','/toc','/toc','/chapter'])
+ console.log('PASS actual private reader clean entry, structured typed-data reference and visible search/TOC pagination, independent Chrome browser; Chrome',a.version)
 })

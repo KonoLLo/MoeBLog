@@ -86,7 +86,7 @@ reader enable/open, dedicated script-free login form and explicit verified
 source selection, search, book details, chapter directory, plain chapter text,
 return to directory, explicit status recheck and local logout. Every provider
 operation is an explicit user form interaction; no automatic search,
-background traffic, prefetch, pagination, media or offline storage.
+background traffic, prefetch, automatic pagination, media or offline storage.
 Server-rendered title/summary/text escaped, no executable markup or resources.
 Content result pages are private no-store; no KV/cache grant, no saved
 reading content/credentials. User's own browser history or extensions are
@@ -113,10 +113,7 @@ outside application storage guarantees.
 - Bound response 64 KiB, finite JSON tree, maximum 30 search results or 100
   chapters, title 256 characters, summary 4096, chapter text 32768
   characters. Oversized/malformed results fail closed, no silent partial
-  chapter. Longer works/pagination/media need separate approved adapter
-  semantics. In particular, this does not establish long-novel support: a TOC
-  above 100 chapters or a response over 64 KiB requires an authorized,
-  separately validated pagination contract, not silent truncation or guessed URLs. Content in response is never executed or persisted.
+  chapter. Longer works/media need separate approved adapter semantics. Each TOC page remains limited to 100 chapters and 64 KiB. Long novels require an authorized explicit pagination contract as outlined below, not silent truncation or guessed URLs. Content in response is never executed or persisted.
 
 ## Quota and rollback
 
@@ -217,9 +214,7 @@ Compatibility matrix:
 - Dynamic original JS, source/book/chapter arbitrary state, arbitrary rule
   network callbacks, arbitrary/mutated endpoints, cookies/header/login state
   exposure, protected media or device identities: not supported.
-- Continuous dynamic pagination: not supported; existing search <=30, TOC <=100,
-  response <=64 KiB, text <=32768 chars. A numeric reference is only a declared
-  identifier; it does not authorize page scanning or implicit continuation.
+- Continuous dynamic/automatic pagination: not supported; the limited explicit page-number contract below is opt-in. Existing per-page search <=30, TOC <=100, response <=64 KiB, text <=32768 chars. A numeric reference is only a declared identifier; it does not authorize page scanning or implicit continuation.
 - Actual supplier support requires permission and reviewed normal protocol and
   field mapping; this candidate alone proves no particular provider works.
 
@@ -227,3 +222,58 @@ Actual private entry fixture uses typed carrier for book plus direct structured
 chapter JSON; approved fixed payloads demonstrate flattened and nested mapping.
 Legacy ASCII regression, wrong type/value, unsafe name/URL/nesting/duplicate,
 length, grant isolation, cross-source, revoke and expiry remain fail-closed.
+
+## Reviewed search choices and explicit finite paging
+
+An independent tightly related follow-up extends the actual private reading
+entry, without changing ordinary/default source behavior, the public signer,
+the database schema or the upstream authorization boundary. Provider owner
+must review the normal legitimate pagination and search-filter contract; if
+it isn't supported do not register it or guess the method.
+
+Example optional declarations (invented synthetic provider only):
+
+    "search": {
+      "options": [{"field":"category","label":"分类","choices":[
+        {"value":"all","label":"全部"},{"value":"fiction","label":"小说"}
+      ]}],
+      "pagination":{"field":"page","start":1,"maxPages":20,"hasMorePath":["more"]}
+    },
+    "toc": {
+      "pagination":{"field":"page","start":0,"maxPages":20,"hasMorePath":["more"]}
+    }
+
+Merge these optional attributes into the corresponding reviewed fixed POST
+JSON search or TOC operation. Static enum controls: up to 3 named options,
+8 reviewed choices per option, opaque ASCII ID (≤64), small integer
+0..65535 or boolean. Only explicit browser indexes select those declared
+values; no arbitrary URL, header, credential, unknown key or dynamic script.
+Labels are plain text ≤64 chars, HTML escaped. Collisions with query field,
+book identifier mapping or page field reject registration.
+
+Page-number contracts opt in to a fixed request field, start 0/1, at most 20
+pages per independent chain, exact boolean continuation marker in the
+already returned bounded JSON. One explicit navigation, one approved request
+and no background requests, recursion, automatic prefetch or retry. A true
+marker with an empty page, missing marker or wrong marker type fails closed.
+A false marker ends the chain. If true on the configured cap, show that
+unread content remains with no further continuation, never silently truncate.
+Initial page is computed on the server and later pages are minted only from
+the prior authorized result. Search continuation seals the actual keyword,
+approved choice indexes and page; directory continuation seals the book
+reference and page. The handle binds independently checked reader/source/
+profile/grant/version/expiry, no raw page number or cursor accepted from
+client, no arbitrary navigation. Scoped chapter handles preserve the actual
+TOC page for an explicit return action. A user may deliberately revisit a
+valid page within the same current grant; no hidden requests.
+
+Existing limits apply per page (search 30 results, TOC 100 chapters, 64 KiB
+response, 32768-character chapter). No automatic full-TOC scan or arbitrary
+cursor-based pagination; a separately authorized protocol needs separately
+reviewed semantics if it differs. This enables only supported page-number
+contracts; still not a promise of reading arbitrary long novels or true
+dynamic source scripts. No provider endpoint registration or production
+activation performed. Tests use the actual entry and existing synthetic
+origin: fixed choice/paging payload, two visible search and TOC pages,
+reading second-page chapter and explicit return; cap/invalid marker,
+cross-source/reader/expiry and raw page or unknown option refusal.
