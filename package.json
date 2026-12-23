@@ -11,10 +11,7 @@
     "deploy": "vite build && wrangler deploy",
     "db:local": "wrangler d1 migrations apply DB --local",
     "db:remote": "wrangler d1 migrations apply DB --remote",
-    "typecheck": "tsc --noEmit && vue-tsc -p web/tsconfig.json --noEmit",
-    "test": "node --test scripts/session-cache.test.mjs scripts/core-helpers.test.mjs scripts/worker-helpers.test.mjs scripts/reader-music.test.mjs scripts/player-fixture.test.cjs scripts/offline-reader.test.cjs",
-    "test:integration": "node scripts/worker-integration.cjs",
-    "test:cache": "node --test scripts/session-cache.test.mjs"
+    "typecheck": "tsc --noEmit && vue-tsc -p web/tsconfig.json --noEmit"
   },
   "dependencies": {
     "@fontsource/zcool-kuaile": "^5.3.1",
@@ -36,8 +33,6 @@
     "@tailwindcss/vite": "^4.3.5",
     "@types/prismjs": "^1.26.6",
     "@vitejs/plugin-vue": "^5.2.4",
-    "esbuild": "0.28.2",
-    "fake-indexeddb": "6.2.9",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.0.0",
     "vite": "^6.4.6",

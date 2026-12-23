@@ -1,5 +1,3 @@
-import { raceAbort } from './abort'
-
 /** 同时最多六个源，哪个完成就补下一个，不让单个慢源卡住整批。 */
 export async function runSources<T, R>(
   sources: readonly T[],
@@ -48,15 +46,15 @@ export class NextChapter<T> {
     if (signal.aborted) throw new DOMException('已取消', 'AbortError')
     if (!entry || entry.key !== key || Date.now() - entry.at > this.maxAge) {
       this.abort()
-      return raceAbort(load(signal), signal)
+      return load(signal)
     }
     this.entry = undefined
     const cancel = () => entry.controller.abort()
     signal.addEventListener('abort', cancel, { once: true })
     try {
-      const value = await raceAbort(entry.task, signal)
+      const value = await entry.task
       if (signal.aborted) throw new DOMException('已取消', 'AbortError')
-      return value ?? raceAbort(load(signal), signal)
+      return value ?? load(signal)
     } finally {
       signal.removeEventListener('abort', cancel)
     }

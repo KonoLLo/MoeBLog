@@ -6,7 +6,6 @@ import { RequestScope } from '@/lib/abort'
 import { Calendar, Eye, Hash, LayoutGrid, MessageSquare, Pin, Rows3, Search, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtCount, fmtDate } from '@/lib/format'
-import { blogPage, blogPageCount } from '@/lib/pageJump'
 import { prefs } from '@/lib/prefs'
 import Pager from '@/components/Pager.vue'
 
@@ -42,10 +41,10 @@ const filter = computed(() => ({
   q: String(route.query.q || ''),
   category: String(route.query.category || ''),
   tag: String(route.query.tag || ''),
-  page: blogPage(route.query.page),
+  page: Math.max(1, Number(route.query.page || 1)),
 }))
 
-const pages = computed(() => blogPageCount(total.value, size.value))
+const pages = computed(() => Math.ceil(total.value / size.value))
 const hasFilter = computed(() => !!(filter.value.q || filter.value.category || filter.value.tag))
 
 const heading = computed(() => {
@@ -67,7 +66,7 @@ function to(extra: Partial<Record<string, string>> = {}) {
   if (cv) query.category = cv
   if (tv) query.tag = tv
   if (extra.tag || extra.category) delete query.q
-  const p = blogPage(extra.page)
+  const p = Number(extra.page || 1)
   if (p > 1) query.page = String(p)
   return { path: '/blog/', query }
 }

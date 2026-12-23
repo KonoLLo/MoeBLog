@@ -6,7 +6,6 @@ import { RequestScope } from '@/lib/abort'
 import { Calendar, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtCount, fmtDate } from '@/lib/format'
-import { blogPage, blogPageCount } from '@/lib/pageJump'
 import Pager from '@/components/Pager.vue'
 import SideProfile from '@/components/SideProfile.vue'
 
@@ -31,8 +30,8 @@ const size = ref(10)
 const loading = ref(true)
 const err = ref('')
 
-const page = () => blogPage(route.query.page)
-const pages = () => blogPageCount(total.value, size.value)
+const page = () => Math.max(1, Number(route.query.page || 1))
+const pages = () => Math.ceil(total.value / size.value)
 const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } : {} })
 
 const loadScope = new RequestScope()

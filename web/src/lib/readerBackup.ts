@@ -5,18 +5,8 @@ const dictionary = (value:unknown) => !!value && typeof value==='object' && !Arr
 const text = (s:unknown) => typeof s==='string' && !!s.trim()
 
 export function readBackup(kind:Kind, store:Store) {
-  let values: unknown[]
-  try {
-    values = keys(kind).map((key,i) => JSON.parse(store.getItem(key) || (i?'{}':'[]')))
-  } catch {
-    throw Error('无法读取本地阅读记录，原数据未修改')
-  }
-  const [items, positions, history] = values
-  if (!Array.isArray(items) || !dictionary(positions) || !dictionary(history) ||
-      items.some(item => !dictionary(item))) {
-    throw Error('本地阅读记录格式异常，原数据未修改')
-  }
-  return {version:1,kind,items,positions:positions as Record<string,unknown>,history:history as Record<string,unknown>}
+  const [items, positions, history] = keys(kind).map((key,i) => JSON.parse(store.getItem(key) || (i?'{}':'[]')))
+  return {version:1,kind,items,positions,history}
 }
 
 export function importBackup(kind:Kind, raw:string, store:Store) {
@@ -53,15 +43,12 @@ export function importBackup(kind:Kind, raw:string, store:Store) {
   try {
     for (;written<names.length;written++) store.setItem(names[written],values[written])
   } catch {
-    let restored = true
     while(written>0) {
       const i=--written
       const old=previous[i]
-      try {
-        if(old===null) store.removeItem(names[i])
-        else store.setItem(names[i],old)
-      } catch { restored = false }
+      if(old===null) store.removeItem(names[i])
+      else store.setItem(names[i],old)
     }
-    throw Error(restored ? '浏览器存储空间不足，导入已取消' : '导入中断且部分本地记录无法恢复，请保留备份文件')
+    throw Error('浏览器存储空间不足，导入已取消')
   }
 }

@@ -2,8 +2,10 @@ import { computed, ref, watch } from 'vue'
 import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { identity, mediaUrl, directMediaUrl, metingMediaUrl, type Song } from './tracks'
 import { sanitizeMetingValue } from '../../../src/lib/metingConfig'
-import { parseLrc, seekSeconds, sliderRatio, type LrcLine } from './timing'
-export { parseLrc } from './timing'
+interface LrcLine {
+  time: number
+  text: string
+}
 
 export const MODES = ['list', 'one', 'random'] as const
 type Mode = (typeof MODES)[number]
@@ -108,10 +110,34 @@ export const thumbStyle = computed(() => ({
 }))
 
 export function fmt(s: number) {
-  if (!Number.isFinite(s) || s <= 0) return '0:00'
+  if (!s || Number.isNaN(s)) return '0:00'
   const m = Math.floor(s / 60)
   const r = Math.floor(s % 60)
   return m + ':' + (r < 10 ? '0' : '') + r
+}
+
+/** 同一行可能有多个时间标签，逐个展开成独立行 */
+export function parseLrc(raw: string): LrcLine[] {
+  if (!raw) return []
+  const out: LrcLine[] = []
+  const re = /\[(\d{2}):(\d{2})\.(\d{2,3})\]/g
+  for (const line of raw.split('\n')) {
+    const marks = [...line.matchAll(re)]
+    if (!marks.length) continue
+    const text = line.replace(re, '').trim()
+    if (!text) continue
+    for (const mk of marks) {
+      const ms = Number.parseInt(mk[3], 10)
+      out.push({
+        time:
+          Number.parseInt(mk[1], 10) * 60 +
+          Number.parseInt(mk[2], 10) +
+          ms / (mk[3].length === 3 ? 1000 : 100),
+        text,
+      })
+    }
+  }
+  return out.sort((a, b) => a.time - b.time)
 }
 
 function knownDuration(value:unknown):number{
@@ -195,19 +221,16 @@ export async function loadLrc(s: Song, index: number) {
     lrc.value = parseLrc(s.lrc)
     return
   }
-  const url = directMediaUrl(s.lrc)
-  if (!url) return
-  const request = new AbortController()
-  lyricRequest = request
   try {
-    const res = await fetch(url, { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: request.signal })
-    if (!res.ok) return
+    const url=directMediaUrl(s.lrc)
+    if(!url)return
+    const request=new AbortController();lyricRequest=request
+    const res = await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:request.signal})
+    if(!res.ok)return
     const text = await res.text()
-    if (lyricRequest === request && !request.signal.aborted && current.value === s) lrc.value = parseLrc(text)
+    if (!request.signal.aborted&&current.value === s) lrc.value = parseLrc(text)
   } catch {
-    if (lyricRequest === request && !request.signal.aborted && current.value === s) lrc.value = []
-  } finally {
-    if (lyricRequest === request) lyricRequest = undefined
+    if (current.value === s) lrc.value = []
   }
 }
 
@@ -286,12 +309,9 @@ export function onAudioError() {
     show((cur.value + 1) % list.value.length, true)
     return
   }
-  const wasPlaying = playRequested
   playRequested = false
   remainingFallbacks = 0
-  errText.value = wasPlaying
-    ? '音频播放失败，请检查公开音源或选择其他歌曲'
-    : '音频预加载失败，可以手动重试或选择其他歌曲'
+  errText.value = 'Meting 音频播放失败，请检查音源或选择其他歌曲'
 }
 export function syncDuration() {
   const a = audio.value
@@ -352,7 +372,6 @@ export function cycleMode() {
 }
 
 export function setVol(ratio: number) {
-  if (!Number.isFinite(ratio)) return
   vol.value = Math.max(0, Math.min(1, ratio))
   muted.value = false
   if (audio.value) {
@@ -363,14 +382,12 @@ export function setVol(ratio: number) {
 
 export function setProgress(ratio: number) {
   const a = audio.value
-  const time = a ? seekSeconds(a.duration, ratio) : null
-  if (time !== null) a.currentTime = time
+  if (a?.duration) a.currentTime = Math.max(0, Math.min(1, ratio)) * a.duration
 }
 
 export function onBarClick(e: MouseEvent, el: HTMLElement, apply: (r: number) => void) {
   const r = el.getBoundingClientRect()
-  const ratio = sliderRatio(e.clientX, r.left, r.width)
-  if (ratio !== null) apply(ratio)
+  apply((e.clientX - r.left) / r.width)
 }
 
 export function onVolKey(e: KeyboardEvent) {
@@ -386,7 +403,7 @@ export function onVolKey(e: KeyboardEvent) {
 
 export function onProgKey(e: KeyboardEvent) {
   const a = audio.value
-  if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return
+  if (!a?.duration) return
   let r = a.currentTime / a.duration
   if (e.key === 'ArrowRight' || e.key === 'ArrowUp') r += 0.05
   else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') r -= 0.05
@@ -453,7 +470,7 @@ export async function start(){
     const songs=await fetchMetingPlaylist(cfg,controller.signal)
     if(controller.signal.aborted||homeRequest!==controller)return
     list.value=songs
-    if(!songs.length){configured.value=false;errText.value='歌单暂无可用歌曲，请检查 Meting API 配置或稍后重试';return}
+    if(!songs.length){configured.value=false;return}
     const initial=mode.value==='random'?Math.floor(Math.random()*songs.length):0
     if(autoplay.value){play(initial);return}
     show(initial,false,false)

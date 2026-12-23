@@ -157,10 +157,8 @@ admin.delete('/nodes/:id', async (c) => {
   const id = Number(c.req.param('id'))
   if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
 
-  await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM monitor_records WHERE node_id = ?').bind(id),
-    c.env.DB.prepare('DELETE FROM monitor_nodes WHERE id = ?').bind(id),
-  ])
+  await c.env.DB.prepare('DELETE FROM monitor_records WHERE node_id = ?').bind(id).run()
+  await c.env.DB.prepare('DELETE FROM monitor_nodes WHERE id = ?').bind(id).run()
   return c.json({ ok: true })
 })
 

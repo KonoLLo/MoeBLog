@@ -80,24 +80,14 @@ export type SavedText = SavedEntry & { html: string }
 function readerDb() {
   return new Promise<IDBDatabase>((ok, fail) => {
     const req = indexedDB.open('moe-reader', 2)
-    let blocked = false
-    req.onblocked = () => {
-      blocked = true
-      fail(new Error('离线阅读库正在被其他页面使用，请关闭其他阅读页面后重试'))
-    }
     req.onupgradeneeded = () => {
       const store = req.result.objectStoreNames.contains('texts')
         ? req.transaction!.objectStore('texts')
         : req.result.createObjectStore('texts', { keyPath: 'key' })
-      if (!store.indexNames.contains('summary')) store.createIndex('summary', ['at', 'title'])
+      store.createIndex('summary', ['at', 'title'])
     }
     req.onerror = () => fail(req.error)
-    req.onsuccess = () => {
-      const db = req.result
-      if (blocked) { db.close(); return }
-      db.onversionchange = () => db.close()
-      ok(db)
-    }
+    req.onsuccess = () => ok(req.result)
   })
 }
 
