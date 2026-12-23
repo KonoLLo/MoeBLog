@@ -121,6 +121,28 @@ const sources=[
   {id:2,name:'Fixture Direct',source_key:'direct',script:directScript,is_special:0,has_token:0,has_cookie:0},
   {id:3,name:'Fixture Uncertain',source_key:'uncertain',script:uncertainScript,is_special:0,has_token:0,has_cookie:0},
 ]
+// This source replaces the existing synthetic fixture after all earlier tests.
+// No new production source or upstream is contacted.
+const presetScript = `class PresetFixture extends ComicSource {
+  key='fixture';name='Fixture Venera';version='1.0.1';
+  category={title:'Preset catalog',parts:[{name:'Preset',type:'fixed',categories:[
+    {label:'Preset valid',target:{page:'category',attributes:{category:'preset',param:'all',options:['new']}}},
+    {label:'Preset invalid',target:{page:'category',attributes:{category:'preset',param:'all',options:['unknown']}}},
+    {label:'Preset slow',target:{page:'category',attributes:{category:'preset',param:'all',options:['slow']}}},
+    {label:'Preset ordinary',target:{page:'category',attributes:{category:'preset',param:'all'}}}
+  ]}]};
+  categoryComics={
+    optionList:[
+      {label:'Sort',options:['old-Oldest','new-Newest','slow-Slow']},
+      {label:'Hidden',options:['never-Never'],notShowWhen:['preset']},
+      {label:'Language',options:['all-All languages','zh-Chinese']}
+    ],
+    async load(category,param,options,page){
+      const query=new URLSearchParams({name:category,param,page:String(page),filters:JSON.stringify(options)});
+      return JSON.parse((await Network.get('HOST/category?'+query.toString())).body);
+    }
+  };
+}`.replace('HOST',host)
 const config={site_name:'Venera local fixture',site_slogan:'Synthetic content only',default_hue:'345',
   comic_default:'1',live2d_enabled:'false',custom_code_enabled:'false',analytics_enabled:'false',
   music_fixed:'false',comments_enabled:'false',hitokoto_api:'/__fixture/hitokoto',hitokoto_fallback_text:'Local fixture'}
@@ -191,6 +213,17 @@ function serveProxy(req,res,u){
     assert.equal(sourceKey,'fixture')
     const name=target.searchParams.get('name'), page=Number(target.searchParams.get('page'))
     assert.equal(target.searchParams.get('param'),'all')
+    if(name==='preset'){
+      const filters=JSON.parse(target.searchParams.get('filters'))
+      assert.equal(filters.length,2,'conditional compact filter group')
+      assert.ok(['old','new','slow'].includes(filters[0]))
+      assert.ok(['all','zh'].includes(filters[1]))
+      assert.ok([1,2].includes(page))
+      const label='Preset '+filters.join('|')+' '+page
+      const reply=()=>send(res,{comics:page===1?Array.from({length:18},(_,i)=>comic(label+'-'+i,label+' '+i)):[comic(label+'-last',label+' last')],maxPage:2})
+      if(filters[0]==='slow'){deferImage(1400,()=>{if(!res.destroyed)reply()});return}
+      return reply()
+    }
     assert.ok(['new','slow'].includes(name))
     assert.ok([1,2].includes(page))
     if(name==='slow'){
@@ -1216,6 +1249,68 @@ try{
   await backToResults('Fixture same ID direct')
   sources[1].has_cookie=0
   console.log('PASS work-specific opt-in digest, same ID different source, explicit patch, cross chapter, reload/clear, no extra requests, credential source no storage')
+  // Compare ordinary home without/with static preset metadata. Existing
+  // category job always uses declared defaults before an explicit chip click.
+  const presetRequests=()=>started.filter(x=>x.path==='/category'&&x.params.name==='preset')
+  const presetFilters=row=>JSON.parse(row.params.filters)
+  const usePresetFixture=async script=>{
+    sources[0].script=script
+    const before=presetRequests().length
+    await sess('/url',{url:root+'/comic/'})
+    await wait(textIs('.discovery .sel-btn','Fixture Venera'),'preset fixture source ready')
+    await wait(textIs('.discovery .caption','Preset old|all 1'),'default home result')
+    await pause(500)
+    return presetRequests().slice(before)
+  }
+  const baselineHome=await usePresetFixture(presetScript.replace(",options:['new']","").replace(",options:['unknown']","").replace(",options:['slow']",""))
+  const presetHome=await usePresetFixture(presetScript)
+  assert.equal(presetHome.length,baselineHome.length,'static preset does not add homepage requests')
+  assert.ok(presetHome.length>0)
+  assert.ok(presetHome.every(r=>JSON.stringify(presetFilters(r))==='["old","all"]'),'homepage retains old defaults')
+  await click('.discovery button','分类')
+  await wait(textIs('main .mcard','Preset old|all 1 0'),'auto-open first category remains default')
+  await click('.category-group button','Preset valid')
+  await wait(textIs('main .mcard','Preset new|all 1 0'),'explicit static preset applied')
+  assert.ok(presetRequests().some(r=>r.params.page==='1'&&JSON.stringify(presetFilters(r))==='["new","all"]'))
+  assert.ok(await js(textIs('main .sel-btn','Newest')),'real selected filter reflects preset')
+  await click('main .pager button[aria-label="下一页"]')
+  await wait(textIs('main .mcard','Preset new|all 2 last'),'preset page 2 preserves values')
+  assert.ok(presetRequests().some(r=>r.params.page==='2'&&JSON.stringify(presetFilters(r))==='["new","all"]'))
+  await click('main .sel-btn','All languages')
+  await click('.sel-item','Chinese')
+  await wait(textIs('main .mcard','Preset new|zh 1 0'),'manual declared option starts new pool')
+  assert.ok(presetRequests().some(r=>JSON.stringify(presetFilters(r))==='["new","zh"]'))
+  await click('.category-group button','Preset invalid')
+  await wait(textIs('main .mcard','Preset old|all 1 0'),'invalid preset uses defaults')
+  assert.equal(await js('return document.body.textContent.includes("预置筛选未被当前书源选项确认")'),true,'invalid preset notice')
+  assert.ok(presetRequests().every(r=>!presetFilters(r).includes('unknown')))
+  await click('.category-group button','Preset slow')
+  for(let i=0;i<50&&!presetRequests().some(r=>presetFilters(r)[0]==='slow');i++)await pause(50)
+  assert.ok(presetRequests().some(r=>presetFilters(r)[0]==='slow'),'explicit slow preset started')
+  await click('.browse-bar button','返回首页')
+  await selectSource('Fixture Direct')
+  await pause(1500)
+  assert.equal(await js(textIs('main .mcard','Preset slow')),false,'canceled preset cannot publish after source switch')
+  const noPresetFor=async(scoped)=>{
+    if(scoped==='credential')sources[0].has_cookie=1
+    if(scoped==='special')sources[0].is_special=1
+    await usePresetFixture(presetScript)
+    if(scoped==='aggregate')await selectSource('全部书源')
+    await wait(textIs('.discovery button','分类'),'scope category entry')
+    await click('.discovery button','分类')
+    await wait(textIs('main .mcard','Preset old|all 1 0'),'default scope category')
+    const before=presetRequests().length
+    await click('.category-group button','Preset valid')
+    await wait(textIs('main .mcard','Preset old|all 1 0'),'scope retains normal default')
+    await pause(250)
+    assert.ok(presetRequests().slice(before).every(r=>JSON.stringify(presetFilters(r))==='["old","all"]'),scoped)
+    sources[0].has_cookie=0;sources[0].is_special=0
+  }
+  await noPresetFor('credential')
+  await noPresetFor('special')
+  await noPresetFor('aggregate')
+  console.log('PASS static ordinary category preset explicit click, declared compact filters/partial default, page 2/manual change, invalid/default, home request count unchanged, cancellation, credential/special/aggregate unchanged')
+
   assert.deepEqual(started.filter(x=>x.sourceKey==='raw'&&x.path==='/search').map(x=>x.params.cursor),['','a','b'])
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='null'))
   assert.ok(started.some(x=>x.sourceKey==='fixture'&&x.path==='/episode'&&x.params.ep==='ep2'))

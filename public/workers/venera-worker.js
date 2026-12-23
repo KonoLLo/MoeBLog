@@ -1549,6 +1549,45 @@ const infoPending = new Map()
  * showWhen / notShowWhen 按当前分类过滤——Venera 传的是过滤后的紧凑数组，
  * 不适用的项直接不出现，位置对不上的话书源会拼错参数。
  */
+// Static, own, bounded modern category target presets only. Ordinary source
+// eligibility comes from the caller's already available public metadata.
+// No dynamic loader/tag/explore path is added; a shared JS Worker cannot
+// guarantee isolation of adversarial Proxy traps (existing runtime limit).
+function staticCategoryPreset(part, cats, item, target, attrs) {
+  try {
+    const own = (object,key) => chapterDescriptor(object,key)?.value
+    const type = own(part,'type')
+    if ((type !== 'fixed' && type !== 'random') || own(part,'categories') !== cats ||
+        own(item,'target') !== target || !target || typeof target !== 'object' ||
+        own(target,'page') !== 'category' || own(target,'attributes') !== attrs ||
+        !attrs || typeof attrs !== 'object' || Array.isArray(attrs)) return {}
+    const d = chapterDescriptor(attrs,'options')
+    if (!d) return {}
+    const invalid = {categoryPreset:{invalid:true}}
+    const validText = value => typeof value === 'string' && value.length <= 256 &&
+      !/[\u0000-\u001f\u007f/\\%]/u.test(value) && !/(?:https?|ftp|file|data|javascript|blob|mailto|ws|wss):/i.test(value)
+    const category = own(attrs,'category'), param = own(attrs,'param'), paramDescriptor=chapterDescriptor(attrs,'param')
+    if (!chapterKeys(target).every(k=>k==='page'||k==='attributes') ||
+        !chapterKeys(attrs).every(k=>k==='category'||k==='param'||k==='options') ||
+        !validText(category) || !category.trim() || category.startsWith('__') ||
+        (paramDescriptor && !chapterOwn(paramDescriptor,'value')) ||
+        (param != null && !validText(param)) || !chapterOwn(d,'value')) return invalid
+    if (d.value == null) return {}
+    if (!Array.isArray(d.value)) return invalid
+    const length = own(d.value,'length')
+    if (!Number.isSafeInteger(length) || length < 0 || length > 32) return invalid
+    if (!length) return {}
+    const values = []
+    let size=0
+    for (let n=0;n<length;n++) {
+      const option = own(d.value,n)
+      if (!validText(option) || (size+=option.length)>4096) return invalid
+      values.push(option)
+    }
+    return {categoryPreset:{values}}
+  } catch { return {} }
+}
+
 function parseChoice(raw) {
   const text = String(raw).replace(/^\*/, '')
   const i = text.indexOf('-')
@@ -1659,7 +1698,9 @@ async function handleMessage(msg, callSignal) {
             const inst = loadSource(s.key, s.script)
             const key = inst.key
             if (sources.has(key)) throw new Error('重复的漫画源标识：' + key)
-            const net = instanceMeta.get(inst).net
+            const meta = instanceMeta.get(inst)
+            const net = meta.net
+            meta.publicCategoryPresets = s.publicCategoryPresets === true && s.hasToken === false && s.hasCookie === false
             storeOf(inst).logged = !!(s.hasToken || s.hasCookie)
             let settings = []
             // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
@@ -1974,7 +2015,8 @@ async function handleMessage(msg, callSignal) {
                 if(typeof keyword==='string'&&keyword.trim())items.push({label:String(c.label??keyword),category:keyword,kind:'search',param:null,options:Array.isArray(a.options)?a.options:[]})
               }else if(page==='category'){
                 const category=a.category??a.keyword
-                if(typeof category==='string'&&category.trim())items.push({label:String(c.label??category),category,param:a.param??null})
+                if(typeof category==='string'&&category.trim())items.push({label:String(c.label??category),category,param:a.param??null,
+                  ...(instanceMeta.get(src)?.publicCategoryPresets && !storeOf(src).logged ? staticCategoryPreset(p,cats,c,target,a) : {})})
               }
             }
           })

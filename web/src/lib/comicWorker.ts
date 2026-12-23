@@ -11,6 +11,8 @@ export interface WorkerSource {
   hasToken?: boolean
   settings?: Record<string,string|number|boolean>
   hasCookie?: boolean
+  /** Explicit ordinary/public metadata, used only for static category presets. */
+  publicCategoryPresets?: true
 }
 
 export interface LoginResult {
@@ -258,7 +260,7 @@ export async function loadSources(input: WorkerSource[], signal?: AbortSignal, f
   throwIfAborted(signal)
   const sources = input
   const sig = sources
-    .map((s) => `${s.key}\u0000${s.hasToken ? '1' : '0'}\u0000${s.hasCookie ? '1' : '0'}\u0000${JSON.stringify(s.settings)}\u0000${s.script}`)
+    .map((s) => `${s.key}\u0000${s.hasToken ? '1' : '0'}\u0000${s.hasCookie ? '1' : '0'}\u0000${JSON.stringify({settings:s.settings,categoryPresets:s.publicCategoryPresets===true})}\u0000${s.script}`)
     .join('\u0001')
   if (worker && workerReady && lastSources && lastSourcesSig === sig && lastLoadResult) {
     if (lastLoadResult.loaded[0]) firstReady?.(lastLoadResult.loaded[0])
