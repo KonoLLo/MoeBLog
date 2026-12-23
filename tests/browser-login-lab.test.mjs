@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { Miniflare,convertV4MiniflareOptions } from 'miniflare'
-const ORIGIN='https://moeblog-login-lab.hidekk.workers.dev'
+const ORIGIN='https://login-lab.hidekk.cn'
 const schema=await readFile('experiments/browser-login-lab/schema.sql','utf8')
 const bundle=await build({entryPoints:['tests/fixtures/browser-login-lab/worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
 const production=await build({entryPoints:['src/index.ts'],bundle:true,write:false,metafile:true,format:'esm',platform:'browser',conditions:['workerd','worker','browser'],target:'es2022'})
@@ -17,6 +17,8 @@ test('isolated Workerd D1: actual admin + independent reader, atomic one-shot, n
  for(const sql of schema.replace(/^--.*$/gm,'').split(';').filter(x=>x.trim()))await db.prepare(sql).run()
  const req=(path,method='GET',cookie='',body='',origin=ORIGIN)=>mf.dispatchFetch(ORIGIN+path,{method,headers:{...(cookie?{Cookie:cookie}:{}),...(method==='POST'?{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'}:{})},...(method==='POST'?{body}:{})})
  const observation=async()=>await (await req('/fixture-observation')).json()
+ assert.equal((await mf.dispatchFetch('https://moeblog-login-lab.hidekk.workers.dev/')).status,404)
+ assert.equal((await mf.dispatchFetch('http://login-lab.hidekk.cn/')).status,404)
  assert.equal((await req('/lab/start','POST')).status,401)
  const login=await req('/lab/login','POST','','password='+secret)
  assert.equal(login.status,200)

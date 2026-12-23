@@ -14,7 +14,7 @@ authentication or proof that a reading source permits web/cloud access.
    supervise one attempt. Do not start if account usage cannot be verified.
 2. Verify isolated Worker name **moeblog-login-lab**, isolated D1 name
    **moeblog-login-lab-db**, and exact HTTPS URL
-   **https://moeblog-login-lab.hidekk.workers.dev**. No DNS/custom domain change.
+   **https://login-lab.hidekk.cn**. This is the separately approved and verified experiment-only custom domain; leave production DNS and other routes untouched.
    If unavailable, stop. Pin the newly verified isolated D1 UUID in a private
    copy of the experiment Wrangler config in the *same directory* (relative
    entrypoint resolution), never in the main configuration or repository.

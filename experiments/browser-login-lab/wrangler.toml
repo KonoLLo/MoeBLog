@@ -2,8 +2,9 @@
 name = "moeblog-login-lab"
 main = "../../src/experiments/browser-login-lab/index.ts"
 compatibility_date = "2026-12-18"
-workers_dev = true
+workers_dev = false
 preview_urls = false
+routes = [{ pattern = "login-lab.hidekk.cn", custom_domain = true }]
 
 [observability]
 enabled = false

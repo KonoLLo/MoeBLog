@@ -1,5 +1,5 @@
 /** One-shot, supervised lab only. No provider or production authorization. */
-export const ORIGIN='https://moeblog-login-lab.hidekk.workers.dev'
+export const ORIGIN='https://login-lab.hidekk.cn'
 export const HOST=new URL(ORIGIN).hostname
 export const RESERVE_SECONDS=120
 export const LEASE_SCHEMA=`CREATE TABLE IF NOT EXISTS browser_login_lab (
