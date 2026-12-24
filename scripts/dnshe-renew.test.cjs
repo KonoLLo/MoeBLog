@@ -75,3 +75,28 @@ test('redirect is explicitly rejected and never sends credentials to a different
  })}catch(e){message=safeDnsheError(e)}
  assert.equal(calls,1);assert.match(message,/重定向.*302/)
 })
+test('ambiguous status requires official active filter and same owned ID',async()=>{
+ const target=['test.example.invalid']
+ for(const mode of ['confirmed','missing','different-id','contradictory','different-expiry']){
+   const calls=[]
+   const result=await inspectDomains(cred,target,now,async(url,init)=>{
+     const filter=new URL(url).searchParams.get('status')
+     calls.push(filter)
+     let domain=row({status:1})
+     if(filter==='active'){
+       if(mode==='missing')return response({success:true,subdomains:[],pagination:{has_more:false}})
+       if(mode==='different-id')domain={...domain,id:2}
+       if(mode==='contradictory')domain={...domain,status:'suspended'}
+       if(mode==='different-expiry')domain={...domain,expires_at:'2027-06-01'}
+     }
+     return response({success:true,subdomains:[domain],pagination:{has_more:false}})
+   })
+   assert.deepEqual(calls,[null,'active'])
+   assert.equal(result.results[0].sourceStatus,'1')
+   assert.equal(result.results[0].statusConfirmed,mode==='confirmed')
+   assert.equal(result.results[0].state,mode==='confirmed'?'eligible':'unknown')
+ }
+ assert.equal(decide(row({status:'ACTIVE'}),now),'eligible')
+ assert.equal(decide(row({status:1,expires_at:'2027-12-24'}),now),'too_early')
+ assert.equal(decide(row({status:1}),now),'unknown')
+})

@@ -2,12 +2,12 @@
 import { onMounted, ref } from 'vue'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
-type Result={domain:string;expiresAt?:string;state:string;newExpiresAt?:string}
+type Result={domain:string;expiresAt?:string;state:string;newExpiresAt?:string;sourceStatus?:string;statusConfirmed?:boolean}
 type Run={month:string;status:string;checked_at:number;results:Result[]}
 const emit=defineEmits<{unauthorized:[]}>()
 const path='/api/dnshe/admin'
 const enabled=ref(false), configured=ref(false), domains=ref(''), busy=ref(false), loading=ref(true), last=ref<Run|null>(null), preview=ref<Result[]|null>(null), error=ref(''), checkError=ref('')
-const states:Record<string,string>={eligible:'可以免费续期',too_early:'尚未进入续期窗口',expired_or_near_expiry:'已过期或临近到期，请手动确认',permanent:'永久有效',inactive:'非正常状态，已跳过',unknown:'到期信息不明',missing:'未找到或未授权',renewed:'续期成功',failed:'请求失败，待核实',unexpected_charge:'出现异常扣费，已停止',unconfirmed:'结果不明确，待核实'}
+const states:Record<string,string>={eligible:'可以免费续期',too_early:'尚未进入续期窗口',expired_or_near_expiry:'已过期或临近到期，请手动确认',permanent:'永久有效',inactive:'暂停、过期或其他非活动状态，已跳过',unknown:'状态或续期信息待确认，已跳过',missing:'未找到或未授权',renewed:'续期成功',failed:'请求失败，待核实',unexpected_charge:'出现异常扣费，已停止',unconfirmed:'结果不明确，待核实'}
 async function load(){
   loading.value=true
   try{const data=await api<{enabled:boolean;configured:boolean;domains:string[];lastRun:Run|null}>(path+'/settings');enabled.value=data.enabled;configured.value=data.configured;domains.value=data.domains.join('\n');last.value=data.lastRun;error.value=''}catch(e:any){if(e?.status===401)emit('unauthorized');else error.value=e.message||'加载失败'}finally{loading.value=false}
@@ -37,8 +37,8 @@ onMounted(load)
         <p class="text-sm text-faint mt-3">已过期、永久有效、异常状态、临近到期或信息不明的域名自动跳过。续期异常请到 DNSHE 控制台核实。</p>
       </section>
       <section v-if="checkError" class="card p-5 mb-4"><h3 class="h-sec mb-3">检查失败</h3><p role="alert">{{ checkError }}</p></section>
-      <section v-if="preview" class="card p-5 mb-4"><h3 class="h-sec mb-3">检查结果</h3><p v-if="!preview.length">尚未保存目标域名。</p><div v-for="row in preview" :key="row.domain" class="py-2"><strong>{{ row.domain }}</strong> · {{ states[row.state] || row.state }}<span v-if="row.expiresAt"> · 到期 {{ row.expiresAt }}</span></div></section>
-      <section class="card p-5"><h3 class="h-sec mb-3">最近一次自动续期</h3><p v-if="!last">暂无记录</p><template v-else><p>{{ new Date(last.checked_at*1000).toLocaleString() }} · {{ ({running:'执行中或中断',complete:'检查完成',failed:'检查失败',needs_attention:'需要核实'} as Record<string,string>)[last.status] || last.status }}</p><div v-for="row in last.results" :key="row.domain" class="py-2"><strong>{{ row.domain }}</strong> · {{ states[row.state] || row.state }}<span v-if="row.newExpiresAt"> · 新到期 {{ row.newExpiresAt }}</span></div></template></section>
+      <section v-if="preview" class="card p-5 mb-4"><h3 class="h-sec mb-3">检查结果</h3><p v-if="!preview.length">尚未保存目标域名。</p><div v-for="row in preview" :key="row.domain" class="py-2"><strong>{{ row.domain }}</strong> · {{ states[row.state] || row.state }}<span v-if="row.expiresAt"> · 到期 {{ row.expiresAt }}</span><span v-if="row.sourceStatus"> · 域名状态：{{ row.statusConfirmed ? '正常' : row.state === 'inactive' ? '非活动' : '待确认' }}（API：{{ row.sourceStatus }}）</span></div></section>
+      <section class="card p-5"><h3 class="h-sec mb-3">最近一次自动续期</h3><p v-if="!last">暂无记录</p><template v-else><p>{{ new Date(last.checked_at*1000).toLocaleString() }} · {{ ({running:'执行中或中断',complete:'检查完成',failed:'检查失败',needs_attention:'需要核实'} as Record<string,string>)[last.status] || last.status }}</p><div v-for="row in last.results" :key="row.domain" class="py-2"><strong>{{ row.domain }}</strong> · {{ states[row.state] || row.state }}<span v-if="row.newExpiresAt"> · 新到期 {{ row.newExpiresAt }}</span><span v-if="row.sourceStatus"> · 域名状态：{{ row.statusConfirmed ? '正常' : row.state === 'inactive' ? '非活动' : '待确认' }}（API：{{ row.sourceStatus }}）</span></div></template></section>
     </template>
   </div>
 </template>
