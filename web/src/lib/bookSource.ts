@@ -1761,7 +1761,7 @@ export interface ExploreCategory {
  * and query fragments unchanged. A label without an address is not a link. */
 function splitExploreEntries(text:string):string[]{
   const rows:string[]=[]
-  let start=0,depth=0,quote='',label=false
+  let start=0,depth=0,quote='',label=false,addressStarted=false
   type Segment={text:string;label:boolean;separator:string}
   const parts:Segment[]=[]
   for(let i=0;i<text.length;i++){
@@ -1772,15 +1772,16 @@ function splitExploreEntries(text:string):string[]{
       continue
     }
     if(depth&& (c==='"'||c==="'")){quote=c;continue}
-    if(c==='{'||c==='['){depth++;continue}
+    if(addressStarted&&(c==='{'||c==='[')){depth++;continue}
     if((c==='}'||c===']')&&depth){depth--;continue}
     if(depth)continue
-    if(c===':'&&text[i+1]===':'){label=true;i++;continue}
+    if(!addressStarted&&c===':'&&text[i+1]===':'){label=true;addressStarted=true;i++;continue}
     if(c==='\n'||(c==='&'&&text[i+1]==='&')){
       const separator=c==='\n'?'\n':'&&'
       parts.push({text:text.slice(start,i),label,separator})
       if(separator==='&&')i++
       start=i+1;label=false
+      addressStarted=separator==='&&'&&/^\s*[^\s&=:]+=/u.test(text.slice(start,start+256))
     }
   }
   parts.push({text:text.slice(start),label,separator:''})

@@ -34,7 +34,7 @@ globalThis.fetch = async (input, init) => {
 }
 const bundle = join(dir,'fixture.cjs')
 require('esbuild').buildSync({
-  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics';",resolveDir:join(__dirname,'..'),loader:'ts'},
+  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics'; export {measure} from './web/src/lib/mediaRuntime';",resolveDir:join(__dirname,'..'),loader:'ts'},
   bundle:true,platform:'node',format:'cjs',outfile:bundle,alias:{'@':join(__dirname,'../web/src')},logLevel:'silent',
 })
 const book = require(bundle)
@@ -454,4 +454,22 @@ test('host JS list adapter carries only the existing synthetic element represent
     return '[]'
   })
   assert.deepEqual(await jsBook.search(s,'x'),[])
+})
+test('ordinary discovery label punctuation cannot swallow the later category definition',async()=>{
+  const s=source({exploreUrl:'[未闭合的标签::/new\n普通标签::/top'})
+  assert.deepEqual(await book.parseExploreUrl(s),[{name:'[未闭合的标签',url:'/new'},{name:'普通标签',url:'/top'}])
+})
+
+test('measurement marks incomplete and timeout results without treating cancellation as failure',async()=>{
+  const previous=globalThis.sessionStorage
+  const memory=new Map()
+  globalThis.sessionStorage={getItem:key=>memory.get(key)??null,setItem:(key,value)=>memory.set(key,value)}
+  try{
+    await book.measure('小说',42,'目录',async()=>({chapters:['known'],warning:'partial'}),v=>v.chapters.length>0,v=>!!v.warning)
+    assert.equal(book.readBookDiagnostics()[0].state,'内容不完整')
+    await assert.rejects(book.measure('小说',42,'目录',async()=>{throw new DOMException('请求超时','TimeoutError')}),{name:'TimeoutError'})
+    assert.equal(book.readBookDiagnostics()[0].state,'请求超时')
+    await assert.rejects(book.measure('小说',42,'目录',async()=>{throw new DOMException('取消','AbortError')}),{name:'AbortError'})
+    assert.equal(book.readBookDiagnostics()[0].state,'请求超时')
+  }finally{if(previous===undefined)delete globalThis.sessionStorage;else globalThis.sessionStorage=previous}
 })

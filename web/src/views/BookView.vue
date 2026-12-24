@@ -7,6 +7,7 @@ const searchPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.s
 import { chapterUrls, chapterKey, isReadableChapter, nextReadableChapter, nextChapterBoundary, chapterPrefetchKey, reverseChapterGroups, findChapter, readable } from '@/lib/chapterChoice'
 import { measure, firstValid, within, problem } from '@/lib/mediaRuntime'
 import { bookLoadFailure, bookLoadMessage, doNotRetryBookLoad, canLoadBookBody, type BookLoadState } from '@/lib/bookLoadStatus'
+import { rememberBookDiagnostic } from '@/lib/bookDiagnostics'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
@@ -797,7 +798,10 @@ async function loadSections(fresh=false, candidates = catSources.value) {
         for(const cat of cats.filter(c=>c.url&&!used.has(c.url)&&!rows.some(r=>r.cat.url===c.url)).slice(0,2))
           fallback.push({src,cat,cats})
       }
-      const tryRows=(pool:typeof choices)=>firstValid(pool,signal,async ({src,cat,cats},active)=>{
+      const started=new Map<(typeof choices)[number],number>()
+      const tryRows=(pool:typeof choices)=>firstValid(pool,signal,async (choice,active)=>{
+        const {src,cat,cats}=choice
+        started.set(choice,performance.now())
         if(blocked.has(src))throw Error(blocked.get(src))
         const list=await measure('小说',src.sourceId??0,'发现',()=>exploreCategory(src,cat.url,1,{signal:active,fresh}),items=>items.length>0)
           .catch(e=>{
@@ -807,7 +811,16 @@ async function loadSections(fresh=false, candidates = catSources.value) {
         const items=list.filter(b=>b.name && b.url).slice(0,ROW_SIZE)
         if(!items.length)states.push('empty')
         return {src,cat,cats,items}
-      },x=>x.items.length>0&&!seen.has(listSignature(x.items)),1600,(_choice,error)=>{const state=bookLoadFailure(error);if(state)states.push(state)})
+      },x=>x.items.length>0&&!seen.has(listSignature(x.items)),1600,(choice,error)=>{
+        const state=bookLoadFailure(error)
+        if(state)states.push(state)
+        // The outer discovery deadline can cancel the inner measured request.
+        // Record that actual deadline, not an earlier successful observation.
+        const start=started.get(choice)
+        if(state==='timeout'&&start!==undefined&&!signal.aborted) rememberBookDiagnostic({
+          source:choice.src.sourceId??0,stage:'发现',state:'请求超时',at:Date.now(),ms:Math.round(performance.now()-start),
+        })
+      })
       const hit=(await tryRows(preferredRows)) ?? (await tryRows(fallback))
       if(seq!==sectionsSeq||signal.aborted)return
       if(!hit) continue
