@@ -3,7 +3,8 @@ import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
 import { setSourceSpecial } from '../../lib/sourceLevel'
-import { BOOK_NON_AUDIO_SQL, isDedicatedAudioBookSource, isDedicatedAudioBookRule } from '../../lib/bookSourceKind'
+import { BOOK_NON_AUDIO_SQL, isDedicatedAudioBookRule } from '../../lib/bookSourceKind'
+import { bookImportRows, validateBookImport, type BookImportIssue } from '../../lib/bookImport'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
@@ -208,46 +209,51 @@ admin.get('/sources/:id', async (c) => {
 
 /** 导入「阅读」App 格式的书源 JSON，可以一次传一个或一组 */
 admin.post('/sources', async (c) => {
-  let body: { sources?: unknown }
+  let body: unknown
   try {
     body = await c.req.json()
   } catch {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
-  const list = Array.isArray(body.sources) ? body.sources : [body.sources ?? body]
+  const list = bookImportRows(body)
   const now = Math.floor(Date.now() / 1000)
   let added = 0
   let skipped = 0
+  const issues: BookImportIssue[] = []
+  const warnings: BookImportIssue[] = []
+  // Only return row numbers and fixed reason labels, never source URLs or raw rules.
+  const record = (target: BookImportIssue[], row: number, reason: string) => {
+    if (target.length < 100) target.push({row,reason})
+  }
 
-  for (const raw of list) {
-    if (!raw || typeof raw !== 'object' || isDedicatedAudioBookSource(raw)) {
+  for (const [index, raw] of list.entries()) {
+    const row=index+1
+    const checked=validateBookImport(raw)
+    if (!checked.value) {
       skipped++
+      record(issues,row,checked.reason || '书源格式错误')
       continue
     }
-    const r = raw as Record<string, unknown>
-    const name = String(r.bookSourceName ?? r.name ?? '').trim().slice(0, 40)
-    const url = String(r.bookSourceUrl ?? r.sourceUrl ?? '').trim()
-    if (!name || !url) {
-      skipped++
-      continue
-    }
-
+    const {name,url,rule,enabled,warnings: notes}=checked.value
     try {
       await c.env.DB.prepare(
-        'INSERT INTO book_sources (name, source_url, rule_json, enabled, created_at) VALUES (?, ?, ?, 1, ?)',
+        'INSERT INTO book_sources (name, source_url, rule_json, enabled, created_at) VALUES (?, ?, ?, ?, ?)',
       )
-        .bind(name, url, JSON.stringify(r), now)
+        .bind(name, url, JSON.stringify(rule), enabled?1:0, now)
         .run()
       added++
+      for(const note of notes) record(warnings,row,note)
     } catch (e) {
       const msg = e instanceof Error ? e.message : ''
-      if (msg.includes('UNIQUE')) skipped++
-      else throw e
+      if (msg.includes('UNIQUE')) {
+        skipped++
+        record(issues,row,'书源地址重复，已保留原配置')
+      } else throw e
     }
   }
 
-  return c.json({ ok: true, added, skipped }, 201)
+  return c.json({ ok: true, added, skipped, issues, warnings }, 201)
 })
 
 admin.put('/sources/:id/special', async c => {

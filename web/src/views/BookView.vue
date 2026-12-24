@@ -6,6 +6,7 @@ const searchPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.s
 
 import { chapterUrls, chapterKey, isReadableChapter, nextReadableChapter, nextChapterBoundary, chapterPrefetchKey, reverseChapterGroups, findChapter, readable } from '@/lib/chapterChoice'
 import { measure, firstValid, within, problem } from '@/lib/mediaRuntime'
+import { bookLoadFailure, bookLoadMessage, doNotRetryBookLoad, canLoadBookBody, type BookLoadState } from '@/lib/bookLoadStatus'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
@@ -21,7 +22,7 @@ import {bookKind} from '@/lib/sourceSnapshot'
 import { shencouCover } from '@/lib/shencouCover'
 import Discovery from '@/components/Discovery.vue'
 import {choose} from '@/lib/discoveryRows'
-import {bookInfo as loadBookInfo,chapterContent,chapterContentTitle,chapterImageResources,sourceMediaKind,explore as exploreCategory,search as searchBooks,toc as loadToc,sanitize,parseExploreUrl,
+import {bookInfo as loadBookInfo,chapterContent,chapterContentTitle,chapterImageResources,sourceMediaKind,explore as exploreCategory,search as searchBooks,tocResult as loadToc,sanitize,parseExploreUrl,
   type BookInfo,
   type BookItem,
   type BookSource,
@@ -133,6 +134,7 @@ const catSource = ref<BookSource | null>(null)
 const catItems = ref<(BookItem & { srcIndex: number })[]>([])
 const curCat = ref('')
 const loadingCat = ref(false)
+const categoryMessage = ref('')
 
 /** 「阅读」书源不告诉我们总页数，翻页只能靠探：翻到空页就是到底了 */
 const catPage = ref(1)
@@ -143,6 +145,8 @@ const searchHasNext = ref(false)
 const book = ref<{ url: string; name: string; mediaKind?: BookMediaKind } | null>(null)
 const info = ref<BookInfo | null>(null)
 const infoLoading = ref(false)
+const infoIssue=ref('')
+const tocIssue=ref('')
 const coverBroken = ref(false)
 const bookCover = computed(() => shencouCover(book.value?.url || '') || info.value?.cover)
 const chapters = ref<Chapter[]>([])
@@ -680,12 +684,12 @@ async function pickCatSource() {
   categories.value = []
   catSource.value = null
   const pending = list
-    .filter(s => !!s.ruleExplore?.bookList)
+    .filter(s => s.enabledExplore !== false && !!s.ruleExplore?.bookList)
     .map(src => ({ src, dynamic: /^\s*(?:@js:|<js>)/.test(src.exploreUrl || '') }))
   const resolve = async ({ src }: { src: BookSource }) => {
     let cats: ExploreCategory[] = []
     try {
-      cats = await within(signal, 15000, active => parseExploreUrl(src, { signal: active }))
+      cats = await measure('小说',src.sourceId??0,'分类定义',()=>within(signal, 15000, active => parseExploreUrl(src, { signal: active })),items=>items.length>0)
     } catch (e) {
       if (isAbortError(e) || signal.aborted) return null
       // 没有分类时仍可尝试首页。
@@ -762,6 +766,7 @@ async function loadSections(fresh=false, candidates = catSources.value) {
   loadingSections.value=true
   const chosen=candidates.slice()
   const blocked=new Map<BookSource,string>()
+  const states:BookLoadState[]=[]
   try {
     let preferred=''
     try { preferred=localStorage.getItem('moe.explore.last')||'' } catch {}
@@ -800,8 +805,9 @@ async function loadSections(fresh=false, candidates = catSources.value) {
             throw e
           })
         const items=list.filter(b=>b.name && b.url).slice(0,ROW_SIZE)
+        if(!items.length)states.push('empty')
         return {src,cat,cats,items}
-      },x=>x.items.length>0&&!seen.has(listSignature(x.items)))
+      },x=>x.items.length>0&&!seen.has(listSignature(x.items)),1600,(_choice,error)=>{const state=bookLoadFailure(error);if(state)states.push(state)})
       const hit=(await tryRows(preferredRows)) ?? (await tryRows(fallback))
       if(seq!==sectionsSeq||signal.aborted)return
       if(!hit) continue
@@ -819,7 +825,7 @@ async function loadSections(fresh=false, candidates = catSources.value) {
       const row = sections.value[rows.length - 1]
       if (row) void fillMissingCovers(row.items.slice(0, 6), signal)
     }
-    if(!rows.length) sectionsErr.value=(chosen.length===1&&blocked.get(chosen[0].src))||'当前书源没有返回有效分区，可切换书源或使用搜索'
+    if(!rows.length) sectionsErr.value=(chosen.length?bookLoadMessage('精选',states):'当前书源未启用或未配置发现')+'，可切换书源或使用搜索'
   } finally {
     if(seq===sectionsSeq && !signal.aborted) loadingSections.value=false
   }
@@ -1061,10 +1067,15 @@ async function fillCatPool(
   need: number,
   signal: AbortSignal,
   seq: number,
-): Promise<{ ok: boolean; aborted: boolean }> {
+): Promise<{ ok: boolean; aborted: boolean; state?:BookLoadState }> {
+  let state:BookLoadState|undefined
   const fetchPage = (page: number, fresh: boolean) =>
-    exploreCategory(src, cat.url, page, { signal, fresh }).catch((e) => {
+    measure('小说',src.sourceId??0,'分类书目',()=>exploreCategory(src, cat.url, page, { signal, fresh }),items=>items.length>0).then(list=>{
+      state=list.length?undefined:'empty'
+      return list
+    }).catch((e) => {
       if (isAbortError(e) || signal.aborted) throw e
+      state=bookLoadFailure(e)||'failed'
       return null
     })
   while (catAccum.length < need && !catSourceDone && catNextSourcePage <= MAX_SOURCE_PAGES) {
@@ -1072,7 +1083,7 @@ async function fillCatPool(
     const sourcePage = catNextSourcePage
     let list = await fetchPage(sourcePage, false)
     if (seq !== catSeq || signal.aborted) return { ok: false, aborted: true }
-    if ((!list || !list.length) && sourcePage === 1 && !signal.aborted) {
+    if ((!list || !list.length) && sourcePage === 1 && !signal.aborted && !doNotRetryBookLoad(state)) {
       list = await fetchPage(sourcePage, true)
       if (seq !== catSeq || signal.aborted) return { ok: false, aborted: true }
     }
@@ -1102,7 +1113,7 @@ async function fillCatPool(
   catPoolCat = cat
   catPoolCats = cats
   catPoolIdx = idx
-  return { ok: catAccum.length > 0, aborted: false }
+  return { ok: catAccum.length > 0, aborted: false, state }
 }
 
 /**
@@ -1121,6 +1132,8 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
     catPoolCat.url === cat.url
 
   curCat.value = cat.name
+  categoryMessage.value=''
+  const states:BookLoadState[]=[]
   const reset = !keepPool && page === 1
   if (reset) {
     stage.value = 'browse'
@@ -1165,6 +1178,7 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
           }
       const res = await fillCatPool(src, idx, target, cats, need, signal, seq)
       if (res.aborted || seq !== catSeq) return
+      if(res.state) states.push(res.state)
       if (!res.ok) continue
       matched = true
       catSource.value = src
@@ -1180,6 +1194,7 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
       catItems.value = slice
       catPage.value = page
       catHasNext.value = catAccum.length > start + BROWSE_PAGE_SIZE || !catSourceDone
+      if(res.state&&res.state!=='empty') categoryMessage.value='已显示可用书目；'+bookLoadMessage('分类',[res.state])
       void fillMissingCovers(catItems.value, signal)
       return
     }
@@ -1190,10 +1205,11 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
     }
     catItems.value = []
     catHasNext.value = false
-    toast('这些书源的分类都没内容，可能被源站拦了', 'err')
+    categoryMessage.value=bookLoadMessage('分类',states)
+    toast(categoryMessage.value, 'err')
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
-    if (seq === catSeq) toast(e instanceof Error ? e.message : '分类加载失败', 'err')
+    if(seq===catSeq){categoryMessage.value=bookLoadMessage('分类',[bookLoadFailure(e)||'failed']);toast(categoryMessage.value,'err')}
   } finally {
     if (seq === catSeq && !signal.aborted) loadingCat.value = false
   }
@@ -1215,7 +1231,7 @@ const browseShown = computed(() =>
     : catItems.value,
 )
 const browseEmpty = computed(() => {
-  if (!catItems.value.length) return '这个分类没有内容'
+  if (!catItems.value.length) return categoryMessage.value || '这个分类没有内容'
   if (!browseShown.value.length) return '当前筛选下没有内容'
   return ''
 })
@@ -1339,6 +1355,8 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
   window.scrollTo({top:0, behavior:'instant'})
   book.value = { url: bookUrl, name: title, ...(mediaKind ? {mediaKind} : {}) }
   info.value = null
+  infoIssue.value=''
+  tocIssue.value=''
   coverBroken.value = false
   chapters.value = []
   err.value = ''
@@ -1353,22 +1371,26 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
   const hasInfo = !!src.ruleBookInfo
   infoLoading.value = hasInfo
   const infoTask = hasInfo
-    ? loadBookInfo(src, bookUrl, { signal, fresh }).catch((e) => {
+    ? measure('小说',src.sourceId??0,'详情',()=>loadBookInfo(src, bookUrl, { signal, fresh }),bi=>!!(bi.name||bi.author||bi.intro||bi.tocUrl)).catch((e) => {
         if (isAbortError(e) || signal.aborted) throw e
+        if(seq===detailSeq)infoIssue.value=bookLoadMessage('详情',[bookLoadFailure(e)||'failed'])
         return null
       })
     : Promise.resolve(null)
   // 详情规则里带 tocUrl 时目录地址依赖详情结果；否则目录与详情并行拉，同 URL 请求会复用
+  const readDirectory=(url?:string)=>measure('小说',src.sourceId??0,'目录',()=>loadToc(src,bookUrl,url,{signal,fresh}),result=>result.chapters.some(isReadableChapter))
   const tocTask = hasInfo && src.ruleBookInfo?.tocUrl
     ? infoTask.then((bi) => {
         throwIfAborted(signal)
-        return loadToc(src, bookUrl, bi?.tocUrl || undefined, { signal, fresh })
+        return readDirectory(bi?.tocUrl || undefined)
       })
-    : loadToc(src, bookUrl, undefined, { signal, fresh })
+    : readDirectory()
 
   try {
-    const [bi] = await Promise.all([infoTask, tocTask.then((list) => {
+    const [bi] = await Promise.all([infoTask, tocTask.then((result) => {
       if (seq !== detailSeq || signal.aborted) return
+      const list=result.chapters
+      tocIssue.value=result.warning||''
       chapters.value = list.filter(ch=>ch.mediaKind!=='audio')
       const at=recentChapter.value?shownChapters.value.indexOf(recentChapter.value):-1
       tocPage.value=at<0?1:Math.floor(at/tocPageSize)+1
@@ -1452,9 +1474,12 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
     if (seq !== readSeq || signal.aborted) return
     const stored = local ? sanitize(local.html) : ''
     if (fresh || readable(stored)) prefetchScope.abort()
-    const text = readable(stored) ? stored : await prefetchScope.take(
+    if(!readable(stored)&&!canLoadBookBody(!!tocIssue.value,!!src.ruleContent?.nextContentUrl,nextChapterUrls))
+      throw Error('目录未完整载入，无法确认本章分页边界，请重试目录')
+
+    const text = readable(stored) ? stored : await measure('小说',src.sourceId??0,'正文',()=>prefetchScope.take(
       chapterPrefetchKey(key,nextChapterUrls), signal, active => chapterContent(src, chapter, { signal: active, fresh, nextChapterUrls }),
-    )
+    ),readable)
     if (seq !== readSeq || signal.aborted) return
     if (!readable(text)) throw new Error('书源未返回有效正文，请重试或返回目录换源。')
     html.value = text
@@ -1485,6 +1510,7 @@ function prefetchNext(chapter: Chapter) {
   const next = nextReadableChapter(chapters.value,index,1)
   if (!next || next.url === chapter.url || chapterUrls(next).some(url => saved.value.some(x => x.key === posKey(url)))) return
   const nextChapterUrls=src.ruleContent?.nextContentUrl?nextChapterBoundary(chapters.value,next):[]
+  if(!canLoadBookBody(!!tocIssue.value,!!src.ruleContent?.nextContentUrl,nextChapterUrls))return
   prefetchScope.prepare(chapterPrefetchKey(posKey(next.url),nextChapterUrls), async signal => {
     const text = await chapterContent(src, next, { signal, nextChapterUrls })
     if (!readable(text)) throw new Error('预取正文为空')
@@ -1767,6 +1793,7 @@ onMounted(() => {
         </button>
       </template>
 
+      <p v-if="categoryMessage && catItems.length" role="status" class="text-sm text-dim">{{ categoryMessage }}</p>
       <MediaGrid :loading="loadingCat" :empty="browseEmpty">
         <MediaCard
           v-for="(b, i) in browseShown"
@@ -1884,6 +1911,7 @@ onMounted(() => {
       <p v-else-if="infoLoading" class="mt-4 flex items-center gap-2 text-[13px] text-faint">
         <Loader2 class="size-4 animate-spin" />加载书籍详情…
       </p>
+      <p v-if="infoIssue" role="status" class="mt-3 text-sm text-dim">{{ infoIssue }}</p>
     </section>
 
     <section ref="tocStart" class="card p-6 scroll-mt-24">
@@ -1907,6 +1935,10 @@ onMounted(() => {
           <button v-if="tocQuery" class="text-sm text-primary-deep" @click="tocQuery = ''">清空</button>
         </div>
       </div>
+      <p v-if="tocIssue && chapters.length" role="status" class="my-3 text-sm text-dim">
+        {{ tocIssue }}；已显示成功加载的章节。
+        <button class="btn btn-soft btn-sm" @click="retryToc">重试目录</button>
+      </p>
       <div v-if="err" class="empty">
         {{ err }}
         <template v-if="book && /^https:\/\/ixdzs8\.com\/read\//i.test(book.url)">
@@ -2025,6 +2057,7 @@ onMounted(() => {
               <button class="b-toc-sort" :aria-pressed="tocDesc" @click="tocDesc = !tocDesc">{{ tocDesc ? '倒序' : '正序' }}</button>
             </div>
           </div>
+          <p v-if="tocIssue" class="p-3 text-sm text-dim" role="status">{{ tocIssue }}；当前目录仅包含已加载章节。</p>
           <div ref="tocDrawerList" class="b-toc-list">
             <div v-if="err" class="rd-empty">
               <p>{{ err }}</p>

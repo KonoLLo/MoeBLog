@@ -43,6 +43,9 @@ const fileName = ref('')
 const modalOpen = ref(false)
 const modalTab = ref<ModalTab>('file')
 const submitting = ref(false)
+type ImportIssue = { row: number; reason: string }
+type ImportResult = { added: number; skipped: number; issues?: ImportIssue[]; warnings?: ImportIssue[] }
+const importResult = ref<ImportResult>()
 
 const filter = ref<FilterKey>('all')
 const query = ref('')
@@ -137,10 +140,11 @@ async function add(): Promise<boolean> {
   }
   submitting.value = true
   try {
-    const r = await post<{ added: number; skipped: number }>(BAPI + '/sources', {
+    const r = await post<ImportResult>(BAPI + '/sources', {
       sources: Array.isArray(parsed) ? parsed : [parsed],
     })
-    toast(`导入 ${r.added} 个，跳过 ${r.skipped} 个`, 'ok')
+    importResult.value = r
+    toast(`导入 ${r.added} 个，跳过 ${r.skipped} 个`, r.added ? 'ok' : 'info')
     json.value = ''
     fileName.value = ''
     await load()
@@ -222,6 +226,19 @@ onMounted(() => {
       </div>
     </div>
 
+
+    <section v-if="importResult" class="card p-4 text-sm space-y-2" role="status">
+      <div class="flex items-center justify-between gap-2">
+        <strong>导入结果：成功 {{ importResult.added }}，跳过 {{ importResult.skipped }}</strong>
+        <button class="btn btn-ghost btn-sm" @click="importResult=undefined">关闭</button>
+      </div>
+      <p class="text-dim">这里只检查 JSON 结构，不代表书源可以正常阅读。重复书源不会覆盖原配置。</p>
+      <div v-if="importResult.issues?.length || importResult.warnings?.length" class="max-h-48 overflow-auto space-y-1">
+        <p v-for="(item,i) in importResult.issues" :key="'i'+i">第 {{ item.row }} 项：{{ item.reason }}</p>
+        <p v-for="(item,i) in importResult.warnings" :key="'w'+i" class="text-dim">第 {{ item.row }} 项提醒：{{ item.reason }}</p>
+      </div>
+      <p v-if="(importResult.issues?.length || 0)===100 || (importResult.warnings?.length || 0)===100" class="text-dim">最多显示 100 条跳过原因及 100 条提醒。</p>
+    </section>
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载中…

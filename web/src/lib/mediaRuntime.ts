@@ -18,6 +18,7 @@ export function samples(): Sample[] {
 export function problem(error: unknown) {
   const s = String(error)
   if (/直测受限|需要播放页解析/.test(s)) return '无法直测'
+  if (/未能完整载入/.test(s)) return '内容不完整'
   if (/超时|timeout|timed out/i.test(s)) return '请求超时'
   if (/401|登录|未授权/.test(s)) return '需要登录'
   if (/403|拒绝|拦截/.test(s)) return '访问被拒'
@@ -87,6 +88,7 @@ export async function firstValid<T, R>(
   run: (choice: T, active: AbortSignal) => Promise<R>,
   valid: (value: R) => boolean,
   delay = 1600,
+  onFailure?: (choice:T,error:unknown)=>void,
 ): Promise<R | undefined> {
   if (!choices.length || signal.aborted) return
   const ctrl = new AbortController()
@@ -99,7 +101,8 @@ export async function firstValid<T, R>(
       try {
         const result = await within(ctrl.signal, 9500, (active) => run(item, active))
         if (valid(result)) return result
-      } catch {
+      } catch (error) {
+        if(!ctrl.signal.aborted) onFailure?.(item,error)
         /* 继续下一个候选 */
       }
     }

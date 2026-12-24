@@ -76,9 +76,12 @@ npm run dev:web   # Vite，http://127.0.0.1:5173
 | `npm run typecheck` | 类型检查 |
 | `npm test` | 缓存、导航、翻页、播放器与离线阅读等核心逻辑回归测试 |
 | `npm run test:cache` | 会话缓存回归测试 |
+| `npm run test:book` | 小说导入、分类、搜索、详情、目录及正文的离线合成样例回归测试 |
 | `npm run test:integration` | 隔离的 Worker 请求/SQLite 流程测试（Node 22.13+，不访问网络或生产数据） |
 | `npm run db:local` | 本地数据库迁移 |
 | `npm run db:remote` | 线上数据库迁移 |
+
+书源订阅验收（仅本地结构检查，不执行书源脚本）：`node scripts/book-source-profile.cjs <本地 JSON 文件> [结果.csv]`。也可以用 `MOE_BOOK_IMPORT_FIXTURE=<本地 JSON 文件> npm run test:integration` 验证导入至临时 SQLite 数据库。两种测试均不访问第三方源站，配置存在或导入成功不代表真实链路可读。测试样例为合成文本，不将订阅文件、敏感值或实际正文纳入仓库。
 
 历史 SQL 文件名用于 D1 的已应用迁移记录，已退役的外部内容源登录迁移不再创建相应字段或表。新站点的完整表结构和旧库缺失的必要字段均由 Worker 首次请求自动补齐。已经由 Worker 初始化的数据库无需为此重跑历史迁移，也不应清空迁移记录；已存在的旧账号数据不会由代码自动删除。
 

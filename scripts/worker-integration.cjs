@@ -134,6 +134,31 @@ async function check(name,fn){
     const row=db.prepare("SELECT id FROM book_sources WHERE name='本地小说模拟源'").get()
     assert.equal((await request('/api/read/admin/sources/'+row.id,'DELETE',undefined,true)).status,200)
   })
+  await check('book import reports invalid and duplicate rows, honors disabled state and retains original rules',async()=>{
+    const rules={bookSourceName:'本地校验源',bookSourceUrl:'https://fixture.invalid/validation',enabled:false,ruleSearch:{},ruleToc:{},ruleContent:{}}
+    const r=await request('/api/read/admin/sources','POST',[rules,{...rules,bookSourceName:'覆盖尝试'},null,{...rules,bookSourceUrl:'https://fixture.invalid/malformed',ruleToc:[{}]}, {bookSourceName:'缺少地址'}],true)
+    assert.equal(r.status,201);assert.equal(r.data.added,1);assert.equal(r.data.skipped,4)
+    assert.equal(r.data.issues.length,4);assert.ok(r.data.issues.some(x=>x.reason.includes('重复')))
+    assert.ok(r.data.warnings.length)
+    const saved=db.prepare('SELECT name,enabled,rule_json FROM book_sources WHERE source_url=?').get(rules.bookSourceUrl)
+    assert.equal(saved.name,rules.bookSourceName);assert.equal(saved.enabled,0);assert.deepEqual(JSON.parse(saved.rule_json),rules)
+    assert.equal((await request('/api/read/admin/sources','POST',null,true)).data.skipped,1)
+    db.prepare('DELETE FROM book_sources WHERE source_url=?').run(rules.bookSourceUrl)
+  })
+  // Optional user-supplied subscription file: static import only, no rule
+  // execution and no real source requests. Never print any record or URL.
+  if(process.env.MOE_BOOK_IMPORT_FIXTURE){
+    await check('user subscription structure imports into isolated SQLite',async()=>{
+      const raw=JSON.parse(require('node:fs').readFileSync(process.env.MOE_BOOK_IMPORT_FIXTURE,'utf8').replace(/^\uFEFF/,''))
+      assert.ok(Array.isArray(raw))
+      const r=await request('/api/read/admin/sources','POST',raw,true)
+      assert.equal(r.status,201);assert.equal(r.data.added+r.data.skipped,raw.length)
+      assert.equal(db.prepare('SELECT count(*) AS count FROM book_sources').get().count,r.data.added)
+      const count=items=>Object.fromEntries([...new Set((items||[]).map(x=>x.reason))].map(reason=>[reason,(items||[]).filter(x=>x.reason===reason).length]))
+      console.log('Subscription static summary',JSON.stringify({total:raw.length,added:r.data.added,skipped:r.data.skipped,issues:count(r.data.issues),warnings:count(r.data.warnings)}))
+      db.exec('DELETE FROM book_sources')
+    })
+  }
   await check('video playback progress persists, updates, reads and clears fixture state',async()=>{
     const key=randomBytes(16).toString('hex')
     const headers={'X-Video-Progress-Key':key}

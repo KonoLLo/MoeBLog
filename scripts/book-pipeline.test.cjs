@@ -1,0 +1,226 @@
+const assert = require('node:assert/strict')
+const { test, beforeEach, after } = require('node:test')
+const { mkdtempSync, rmSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+const { DOMParser } = require('linkedom')
+const dir = mkdtempSync(join(tmpdir(), 'moe-book-pipeline-'))
+// linkedom treats fragments differently from browser DOMParser; normalize
+// synthetic fragments to an HTML document. No remote resource is loaded.
+globalThis.DOMParser = class {
+  parseFromString(input, mime) {
+    return new DOMParser().parseFromString(/<html(?:\s|>)/i.test(input)
+      ? input : '<html><head></head><body>'+input+'</body></html>', mime)
+  }
+}
+const originalFetch = globalThis.fetch
+const routes = new Map()
+const calls = []
+const origin = 'https://fixture.invalid'
+let unexpected = 0
+// All responses are in-memory synthetic material. Never contact any server.
+globalThis.fetch = async (input, init) => {
+  if (init?.signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+  const address = new URL(String(input), 'https://local.invalid')
+  if (address.origin === 'https://local.invalid' && address.pathname === '/api/read/sign')
+    return Response.json({ key: 'in-memory-fixture', ttl: 3600 })
+  if (address.origin === 'https://local.invalid' && address.pathname === '/proxy/fetch') {
+    const url = address.searchParams.get('u')
+    const entry = routes.get(url)
+    if (entry) { calls.push(url); return entry() }
+  }
+  unexpected++
+  throw Error('Unexpected request in network-disabled fixture')
+}
+const bundle = join(dir,'fixture.cjs')
+require('esbuild').buildSync({
+  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus';",resolveDir:join(__dirname,'..'),loader:'ts'},
+  bundle:true,platform:'node',format:'cjs',outfile:bundle,alias:{'@':join(__dirname,'../web/src')},logLevel:'silent',
+})
+const book = require(bundle)
+const respond = (path, payload, status=200) => routes.set(origin+path,() => typeof payload==='string'
+  ? new Response(payload,{status,headers:{'content-type':'text/html; charset=utf-8'}})
+  : new Response(JSON.stringify(payload),{status,headers:{'content-type':'application/json; charset=utf-8'}}))
+const source = (overrides={}) => ({
+  bookSourceUrl:origin, bookSourceName:'本地合成书源',
+  exploreUrl:'新书::/category?page={{page}}\n推荐::/ranking',
+  ruleExplore:{bookList:'@css:.card',name:'.name@text',author:'.author@text',bookUrl:'a@href'},
+  searchUrl:'/search?q={{key}}&page={{page}}',
+  ruleSearch:{bookList:'@css:.card',name:'.name@text',author:'.author@text',bookUrl:'a@href'},
+  ruleBookInfo:{name:'h1@text',author:'.author@text',intro:'.intro@text',tocUrl:'a.toc@href'},
+  ruleToc:{chapterList:'.chapter',chapterName:'@text',chapterUrl:'href',nextTocUrl:'a.next@href'},
+  ruleContent:{content:'.content@html',nextContentUrl:'a.next@href'},
+  ...overrides
+})
+beforeEach(()=>{routes.clear();calls.length=0;book.cacheClear()})
+after(()=>{globalThis.fetch=originalFetch;rmSync(dir,{recursive:true,force:true});assert.equal(unexpected,0)})
+const fixtureCard=(name='样例小说',author='样例作者',url='/book')=>'<div class="card"><a href="'+url+'"><span class="name">'+name+'</span></a><span class="author">'+author+'</span></div>'
+test('parse ordinary static category formats with ordering and valid entries', async()=>{
+  assert.deepEqual(await book.parseExploreUrl(source()),[{name:'新书',url:'/category?page={{page}}'},{name:'推荐',url:'/ranking'}])
+  assert.deepEqual(await book.parseExploreUrl(source({exploreUrl:JSON.stringify([{title:'新书',url:'/new'},{name:'推荐',url:'/top'},{title:'无地址'}])})),[{name:'新书',url:'/new'},{name:'推荐',url:'/top'}])
+})
+test('HTML fixture follows category, search, book info, directory and chapter body',async()=>{
+  const s=book.validateBookImport(source()).value.rule
+  respond('/category?page=1',fixtureCard())
+  respond('/search?q='+encodeURIComponent('样例')+'&page=1',fixtureCard())
+  respond('/book','<h1>样例小说</h1><div class="author">样例作者</div><div class="intro">原创测试简介</div><a class="toc" href="/toc">目录</a>')
+  respond('/toc','<a class="chapter" href="/c1">第1章</a><a class="next" href="/toc2">下一页</a>')
+  respond('/toc2','<a class="chapter" href="/c2">第2章</a>')
+  respond('/c1','<div class="content"><p>合成第一段文本。</p></div><a class="next" href="/c1p2">下一页</a>')
+  respond('/c1p2','<div class="content"><p>合成第二段文本。</p></div><a class="next" href="/c2">下一章</a>')
+  const cat=(await book.parseExploreUrl(s))[0]
+  const discovered=await book.explore(s,cat.url,1)
+  assert.equal(discovered[0].name,'样例小说')
+  assert.equal(discovered[0].url,origin+'/book')
+  const searched=await book.search(s,'样例',1)
+  assert.deepEqual(searched,discovered)
+  const detail=await book.bookInfo(s,searched[0].url)
+  assert.equal(detail.name,'样例小说'); assert.equal(detail.intro,'原创测试简介');assert.equal(detail.tocUrl,origin+'/toc')
+  const toc=await book.toc(s,searched[0].url,detail.tocUrl)
+  assert.deepEqual(toc.map(x=>x.name),['第1章','第2章'])
+  const html=await book.chapterContent(s,toc[0],{nextChapterUrls:[toc[1].url]})
+  assert.match(html,/合成第一段文本/);assert.match(html,/合成第二段文本/)
+  assert.ok(!calls.includes(origin+'/c2'),'never read following chapter as this one')
+})
+test('JSON fixture follows search, category, details, chapter list and text',async()=>{
+  const list={items:[{name:'合成书',author:'合成作者',link:'/jbook'}]}
+  const rule={bookList:'$.items',name:'$.name',author:'$.author',bookUrl:'$.link'}
+  const s=source({ruleExplore:rule,ruleSearch:rule,ruleBookInfo:{name:'$.name',author:'$.author',intro:'$.intro',tocUrl:'$.toc'},ruleToc:{chapterList:'$.chapters',chapterName:'$.name',chapterUrl:'$.link'},ruleContent:{content:'$.body'}})
+  respond('/category?page=1',list)
+  respond('/search?q=x&page=1',list)
+  respond('/jbook',{name:'合成书',author:'合成作者',intro:'合成简介',toc:'/jtoc'})
+  respond('/jtoc',{chapters:[{name:'第一章',link:'/jc1'}]})
+  respond('/jc1',{body:'本地生成的测试段落。'})
+  const c=await book.explore(s,'/category?page={{page}}')
+  const r=await book.search(s,'x')
+  assert.equal(c[0].name,'合成书');assert.deepEqual(r,c)
+  const d=await book.bookInfo(s,r[0].url)
+  assert.equal(d.tocUrl,origin+'/jtoc')
+  const t=await book.toc(s,r[0].url,d.tocUrl)
+  assert.equal(t[0].name,'第一章')
+  assert.match(await book.chapterContent(s,t[0]),/本地生成的测试段落/)
+})
+test('empty classification result can be loaded normally without fabricating rows',async()=>{
+  respond('/category?page=1','<p>无结果</p>')
+  assert.deepEqual(await book.explore(source(),'/category?page={{page}}'),[])
+})
+test('import validates ordinary shape, preserves flags and reports missing rules',()=>{
+  const s=source({enabled:false,enabledExplore:false})
+  const result=book.validateBookImport(s)
+  assert.equal(result.value.enabled,false);assert.deepEqual(result.value.rule,s)
+  assert.deepEqual(book.bookImportRows([s]),[s])
+  assert.deepEqual(book.bookImportRows({sources:[s]}),[s])
+  assert.deepEqual(book.bookImportRows(s),[s])
+  assert.ok(book.validateBookImport(null).reason)
+  assert.ok(book.validateBookImport({bookSourceName:'a',bookSourceUrl:12}).reason)
+  assert.ok(book.validateBookImport({...s,ruleContent:[{}]}).reason)
+  const empty=book.validateBookImport({...s,ruleExplore:[],ruleSearch:[]})
+  assert.equal(empty.value.rule.ruleExplore,null);assert.equal(empty.value.rule.ruleSearch,null)
+  assert.equal(empty.value.warnings.filter(w=>w.includes('空数组')).length,2)
+  assert.ok(book.validateBookImport({...s,bookSourceType:1}).reason)
+  assert.ok(book.validateBookImport({bookSourceName:'仅导入',bookSourceUrl:origin}).value.warnings.length)
+})
+test('classification respects discovery disabled and rejects malformed rows without fetching',async()=>{
+  assert.deepEqual(await book.parseExploreUrl(source({enabledExplore:false})),[])
+  assert.deepEqual(await book.parseExploreUrl(source({exploreUrl:JSON.stringify([{name:'正常',url:'/new'},{name:'错误',url:{}},{name:{},url:'/other'}])})),[{name:'正常',url:'/new'}])
+  assert.deepEqual(calls,[])
+})
+test('classification errors remain distinct from empty results and never expose raw details',()=>{
+  assert.equal(book.bookLoadFailure(new DOMException('limit','TimeoutError')),'timeout')
+  assert.equal(book.bookLoadFailure(Error('源站返回 403')),'denied')
+  assert.equal(book.bookLoadFailure(Error('该书源需要登录')),'login')
+  assert.equal(book.bookLoadFailure(Error('源站返回 429')),'limited')
+  assert.equal(book.bookLoadFailure(Error('规则解析失败')),'rule')
+  assert.equal(book.bookLoadFailure(new DOMException('取消','AbortError')),undefined)
+  assert.ok(book.doNotRetryBookLoad('denied'));assert.ok(book.doNotRetryBookLoad('login'));assert.ok(book.doNotRetryBookLoad('limited'))
+  assert.notEqual(book.bookLoadMessage('精选',['empty']),book.bookLoadMessage('精选',['timeout']))
+  assert.match(book.bookLoadMessage('分类',['empty','rule','empty']),/未返回书目、规则或解析异常/)
+})
+test('complete directory at limit is valid; extra undiscovered page is not fetched',async()=>{
+  const s=source()
+  for(let i=1;i<=20;i++)respond('/toc'+i,'<a class="chapter" href="/chapter'+i+'">第'+i+'章</a>'+(i<20?'<a class="next" href="/toc'+(i+1)+'">下一页</a>':''))
+  assert.equal((await book.toc(s,origin+'/book',origin+'/toc1')).length,20)
+  respond('/toc20','<a class="chapter" href="/chapter20">第20章</a><a class="next" href="/toc21">下一页</a>')
+  respond('/toc21','<a class="chapter" href="/chapter21">第21章</a>')
+  await assert.rejects(book.toc(s,origin+'/book',origin+'/toc1',{fresh:true}),/未能完整载入/)
+  assert.ok(!calls.includes(origin+'/toc21'))
+})
+test('chapter at limit succeeds if terminal or followed by next chapter; incomplete data is not cached',async()=>{
+  const s=source()
+  for(let i=1;i<=20;i++)respond('/p'+i,'<div class="content"><p>合成内容 '+i+'</p></div><a class="next" href="/p'+(i+1)+'">下一页</a>')
+  respond('/p21','<div class="content"><p>额外页面</p></div>')
+  await assert.rejects(book.content(s,origin+'/p1'),/未能完整载入/)
+  assert.ok(!calls.includes(origin+'/p21'))
+  respond('/p20','<div class="content"><p>终点</p></div><a class="next" href="/p21">下一章</a>')
+  const complete=await book.content(s,origin+'/p1',{nextChapterUrls:[origin+'/p21']})
+  assert.match(complete,/终点/)
+  assert.ok(!calls.includes(origin+'/p21'))
+})
+test('ordinary text replacement without an explicit replacement deletes only the specified test marker',async()=>{
+  const s=source({ruleContent:{content:'$.body',replaceRegex:'##\\[测试标记\\]'}})
+  respond('/clean',{body:'前段[测试标记]后段'})
+  const html=await book.content(s,origin+'/clean')
+  assert.match(html,/前段后段/)
+  assert.doesNotMatch(html,/测试标记/)
+})
+test('JSON text metadata uses newline-separated values without changing address semantics',async()=>{
+  const s=source({ruleSearch:{bookList:'$.items',name:'$.name',author:'$.authors',bookUrl:'$.link'},ruleBookInfo:{name:'$.name',kind:'$.genres',intro:'$.intro',tocUrl:'$.toc'}})
+  respond('/search?q=x&page=1',{items:[{name:'合成书',authors:['甲','乙'],link:'/meta'}]})
+  respond('/meta',{name:'合成书',genres:['类别甲','类别乙'],intro:['段一','段二'],toc:'/toc'})
+  const r=await book.search(s,'x')
+  assert.equal(r[0].author,'甲\n乙');assert.equal(r[0].url,origin+'/meta')
+  const d=await book.bookInfo(s,r[0].url)
+  assert.equal(d.kind,'类别甲\n类别乙');assert.equal(d.intro,'段一\n段二')
+  assert.equal(d.tocUrl,origin+'/toc')
+})
+test('directory continuation failure is reported instead of silently caching partial directory',async()=>{
+  const s=source()
+  respond('/longtoc','<a class="chapter" href="/chapter1">第1章</a><a class="next" href="/longtoc2">下一页</a>')
+  respond('/longtoc2','不可用',503)
+  await assert.rejects(book.toc(s,origin+'/book',origin+'/longtoc'),/未能完整载入/)
+  respond('/longtoc2','<a class="chapter" href="/chapter2">第2章</a>')
+  assert.deepEqual((await book.toc(s,origin+'/book',origin+'/longtoc')).map(c=>c.name),['第1章','第2章'])
+})
+test('empty intermediate chapter page cannot be silently skipped',async()=>{
+  const s=source()
+  respond('/partial','<div class="content"><p>合成第一段</p></div><a class="next" href="/partial2">下一页</a>')
+  respond('/partial2','<a class="next" href="/partial3">下一页</a>')
+  respond('/partial3','<div class="content"><p>合成末段</p></div>')
+  await assert.rejects(book.content(s,origin+'/partial'),/未能完整载入/)
+  assert.ok(!calls.includes(origin+'/partial3'))
+})
+test('reader can still display known chapters with an explicit incomplete directory flag',async()=>{
+  const s=source()
+  respond('/toc-partial','<a class="chapter" href="/chapter1">第1章</a><a class="next" href="/toc-partial2">下一页</a>')
+  respond('/toc-partial2','不可用',503)
+  const result=await book.tocResult(s,origin+'/book',origin+'/toc-partial')
+  assert.deepEqual(result.chapters.map(c=>c.name),['第1章'])
+  assert.match(result.warning,/未能完整载入/)
+  respond('/toc-partial2','<a class="chapter" href="/chapter2">第2章</a>')
+  const recovered=await book.tocResult(s,origin+'/book',origin+'/toc-partial')
+  assert.deepEqual(recovered.chapters.map(c=>c.name),['第1章','第2章'])
+  assert.equal(recovered.warning,undefined)
+})
+
+test('partial directory pagination requires a known next-chapter boundary',()=>{
+  assert.equal(book.canLoadBookBody(true,true,[]),false)
+  assert.equal(book.canLoadBookBody(true,true,['https://fixture.invalid/next']),true)
+  assert.equal(book.canLoadBookBody(true,false,[]),true)
+  assert.equal(book.canLoadBookBody(false,true,[]),true)
+})
+test('static CSS and JSON alternative/combined list rules follow ordinary selection semantics',async()=>{
+  const s=source({ruleExplore:{bookList:'.missing||.card',name:'.missing@text||.name@text',author:'.author@text',bookUrl:'a@href'}})
+  respond('/categories',fixtureCard('一','甲','/one')+fixtureCard('二','乙','/two'))
+  const html=await book.explore(s,'/categories')
+  assert.deepEqual(html.map(b=>b.name),['一','二'])
+  const j=source({ruleSearch:{bookList:'$.missing||$.first&&$.second',name:'$.name',author:'$.author',bookUrl:'$.url'}})
+  respond('/search?q=x&page=1',{first:[{name:'甲',author:'测试',url:'/one'}],second:[{name:'乙',author:'测试',url:'/two'}]})
+  const json=await book.search(j,'x')
+  assert.deepEqual(json.map(b=>b.name),['甲','乙'])
+})
+test('ordinary chapter list keeps explicit reverse direction and volume separation',async()=>{
+  const s=source({ruleToc:{chapterList:'-$.chapters',chapterName:'$.name',chapterUrl:'$.link',isVolume:'$.volume'}})
+  respond('/ordered',{chapters:[{name:'第2章',link:'/two'},{name:'第1章',link:'/one'}]})
+  const r=await book.toc(s,origin+'/book',origin+'/ordered')
+  assert.deepEqual(r.map(c=>c.name),['第1章','第2章'])
+})

@@ -41,6 +41,7 @@ export interface BookSource {
   searchUrl?: string
   /** 分类列表：「分类名::地址」一行一个，或 JSON 数组，或 @js: 脚本 */
   exploreUrl?: string
+  enabledExplore?: boolean
   /** 书源自带的请求头（JSON 字符串或 @js: 脚本）。我们没有 cookie 罐，只透传、不保存 */
   header?: string
   /** 规则公共函数，执行规则 JS 前注入同一作用域 */
@@ -1221,6 +1222,15 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   }
 }
 
+/** Legado joins ordinary JSON list values with newlines when used as
+ * textual metadata. Keep URL/address selectors on their existing path. */
+function pickMetadata(ctx:RuleCtx,root:any,rule:string|undefined,baseUrl:string) {
+  const raw=rule?.trim().replace(/^@json:\s*/i,'')||''
+  const staticJson=isPlainObjectRoot(root)&&/^(?:\$\.|\$\[)/.test(raw)
+    && !/@js:|<js>|\{\{|&&|\|\||##/.test(raw)
+  return pick(ctx,root,rule,baseUrl,staticJson)
+}
+
 function normalizeListItem(item: any): any {
   if (typeof item === 'string') {
     const s = item.trim()
@@ -1317,13 +1327,13 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
 /** ##正则##替换 形式的净化规则 */
 function purify(text: string, rule: string | undefined): string {
   if (!rule || !text) return text
-  const m = String(rule).match(/^##(.+)##(.*)$/)
-  if (!m) return text
-  try {
-    return text.replace(new RegExp(m[1], 'g'), m[2])
-  } catch {
-    return text
-  }
+  if (!rule.startsWith('##')) return text
+  const parts=splitRuleRegex(rule)
+  if (parts.length===2 || parts.length===3) return applyRegex(text,parts[1],parts[2]??'')
+  // Preserve prior behavior for ambiguous extended formats, rather than
+  // treating them as newly supported executable rules.
+  const m=String(rule).match(/^##(.+)##(.*)$/)
+  return m?applyRegex(text,m[1],m[2]):text
 }
 
 const POLLUTED_BOOK_RE =
@@ -1420,9 +1430,9 @@ async function pickBooks(
   const books = await Promise.all(
     list.map(async (item) => {
       const row = rowContext(ctx)
-      const name = await pick(row, item, rules.name, baseUrl)
+      const name = await pickMetadata(row, item, rules.name, baseUrl)
       row.book.metadata={name}
-      const author = await pick(row, item, rules.author, baseUrl)
+      const author = await pickMetadata(row, item, rules.author, baseUrl)
       row.book.metadata.author=author
       const url = abs((await pick(row, item, rules.bookUrl, baseUrl)).trim(), baseUrl)
       const cover = staticListOnly ? undefined : shencouCover(url, item)
@@ -1707,8 +1717,9 @@ function parseExploreText(raw: string): ExploreCategory[] {
       if (Array.isArray(arr)) {
         return arr
           .map((x: any) => {
-            const name = String(x?.title ?? x?.name ?? '').trim()
-            const url = String(x?.url ?? '').trim()
+            const label=x?.title ?? x?.name
+            const name = typeof label==='string' ? label.trim() : ''
+            const url = typeof x?.url==='string' ? x.url.trim() : ''
             return name && url ? { name, url } : null
           })
           .filter((x): x is ExploreCategory => x !== null)
@@ -1740,6 +1751,7 @@ export async function parseExploreUrl(
   src: BookSource,
   opts?: BookFetchOptions,
 ): Promise<ExploreCategory[]> {
+  if (src.enabledExplore === false) return []
   const raw = String(src.exploreUrl ?? '').trim()
   if (!raw) return []
   if (!raw.startsWith('@js:') && !raw.startsWith('<js>')) return parseExploreText(raw)
@@ -1754,14 +1766,9 @@ export async function parseExploreUrl(
         raw.startsWith('@js:')
           ? raw.slice(4).trim()
           : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
-      try {
-        return parseExploreText(
-          await runJsExpr(ctxOf(src, { signal, fresh: opts?.fresh }), code, '', src.bookSourceUrl),
-        )
-      } catch (e) {
-        if (isAbortError(e)) throw e
-        return []
-      }
+      return parseExploreText(
+        await runJsExpr(ctxOf(src, { signal, fresh: opts?.fresh }), code, '', src.bookSourceUrl),
+      )
     },
     opts?.signal,
     (list) => list.length > 0,
@@ -1883,12 +1890,12 @@ async function bookInfoRaw(
   const baseUrl = bookUrl
   if (ri.init?.trim()) root = await detailRoot(ctx, root, ri.init.trim(), baseUrl)
   ctx.typedRow=isPlainObjectRoot(root)
-  const name=await pick(ctx,root,ri.name,baseUrl)
+  const name=await pickMetadata(ctx,root,ri.name,baseUrl)
   ctx.book.metadata={name}
-  const author=await pick(ctx,root,ri.author,baseUrl)
+  const author=await pickMetadata(ctx,root,ri.author,baseUrl)
   ctx.book.metadata.author=author
-  const kind=await pick(ctx,root,ri.kind,baseUrl)
-  const intro=await pick(ctx,root,ri.intro,baseUrl)
+  const kind=await pickMetadata(ctx,root,ri.kind,baseUrl)
+  const intro=await pickMetadata(ctx,root,ri.intro,baseUrl)
   ctx.book.metadata.abstract=intro
   const values:string[]=[]
   for(const rule of [ri.coverUrl,ri.lastChapter,ri.updateTime,ri.wordCount,ri.tocUrl])values.push(await pick(ctx,root,rule,baseUrl))
@@ -2053,19 +2060,21 @@ async function tocRaw(
   tocUrl: string | undefined,
   signal?: AbortSignal,
   fresh = false,
-): Promise<Chapter[]> {
+): Promise<BookTocResult> {
   const direction=tocDirection(src.ruleToc?.chapterList).direction
-  const list = pairChapters((await readToc(src, bookUrl, tocUrl, signal, fresh)).map(c=>({...c,bookUrl,mediaKind:c.mediaKind??sourceMediaKind(src)})))
+  const result = await readToc(src, bookUrl, tocUrl, signal, fresh)
+  const list = pairChapters(result.chapters.map(c=>({...c,bookUrl,mediaKind:c.mediaKind??sourceMediaKind(src)})))
+  const finish=(chapters:Chapter[]):BookTocResult=>({...result,chapters})
   // Explicit original prefix takes precedence over number heuristics and the
   // Moe-specific reverse flag; perform direction exactly once after remote pages.
-  if(direction)return direction==='reverse'?reverseChapterGroups(list):list
+  if(direction)return finish(direction==='reverse'?reverseChapterGroups(list):list)
   /**
    * 站点给的目录顺序并不统一：同一个站在不同书上都能一个倒序一个正序，
    * 靠一个 reverse 开关治不了。章节名里带序号的直接按序号排最稳；
    * 认不出序号的源再退回 reverse 开关。
    */
-  if(list.some(c=>c.isVolume))return src.ruleToc?.reverse?reverseChapterGroups(list):list
-  if(list.some(c=>c.mediaKind&&c.mediaKind!=='text'))return src.ruleToc?.reverse?list.slice().reverse():list
+  if(list.some(c=>c.isVolume))return finish(src.ruleToc?.reverse?reverseChapterGroups(list):list)
+  if(list.some(c=>c.mediaKind&&c.mediaKind!=='text'))return finish(src.ruleToc?.reverse?list.slice().reverse():list)
   const nums = list.map((c) => chapterNo(c.name))
   const numberedCount = nums.filter((n) => Number.isFinite(n)).length
   if (numberedCount >= list.length * 0.7 && list.length > 1) {
@@ -2082,34 +2091,43 @@ async function tocRaw(
     if (!ordered) {
       const indexed = list.map((c, i) => ({ c, n: Number.isFinite(nums[i]) ? nums[i] : Number.MAX_SAFE_INTEGER }))
       indexed.sort((a, b) => a.n - b.n)
-      return indexed.map((x) => x.c)
+      return finish(indexed.map((x) => x.c))
     }
-    return list
+    return finish(list)
   }
 
-  return src.ruleToc?.reverse ? list.slice().reverse() : list
+  return finish(src.ruleToc?.reverse ? list.slice().reverse() : list)
 }
 
-export async function toc(
+export type BookTocResult = {chapters:Chapter[];warning?:string}
+
+export async function tocResult(
   src: BookSource,
   bookUrl: string,
   tocUrl?: string,
   opts?: BookFetchOptions,
-): Promise<Chapter[]> {
-  if(sourceMediaKind(src)==='audio')return []
+): Promise<BookTocResult> {
+  if(sourceMediaKind(src)==='audio')return {chapters:[]}
   const id = src.sourceId ?? src.bookSourceUrl
   const parsedDirection=tocDirection(src.ruleToc?.chapterList)
   const directionKey=parsedDirection.direction?JSON.stringify([parsedDirection.direction,parsedDirection.rule]):''
-  const cacheKey = `book:toc:v2:${id}:${hashText(`${bookUrl}|${tocUrl || ''}${directionKey}`)}`
+  const cacheKey = `book:toc:v3:${id}:${hashText(`${bookUrl}|${tocUrl || ''}${directionKey}`)}`
   if (opts?.fresh) cacheDelete(cacheKey)
-  const chapters=await cached(
+  const result=await cached(
     cacheKey,
     TTL.detail,
     (signal) => tocRaw(src, bookUrl, tocUrl, signal, !!opts?.fresh),
     opts?.signal,
-    (list) => list.some(isReadableChapter),
+    (r) => !r.warning && r.chapters.some(isReadableChapter),
   )
-  return chapters.map((chapter,index)=>({...chapter,index})).filter(ch=>ch.mediaKind!=='audio')
+  return {...result,chapters:result.chapters.map((chapter,index)=>({...chapter,index})).filter(ch=>ch.mediaKind!=='audio')}
+}
+
+
+export async function toc(src:BookSource,bookUrl:string,tocUrl?:string,opts?:BookFetchOptions):Promise<Chapter[]> {
+  const result=await tocResult(src,bookUrl,tocUrl,opts)
+  if(result.warning)throw Error(result.warning)
+  return result.chapters
 }
 
 /** 目录翻页上限：规则写错时别把源站抓爆 */
@@ -2181,7 +2199,7 @@ async function readToc(
   tocUrl?: string,
   signal?: AbortSignal,
   fresh = false,
-): Promise<Chapter[]> {
+): Promise<BookTocResult> {
   throwIfAborted(signal)
   const headers = await resolveHeaders(src, signal)
   const rt=src.ruleToc
@@ -2207,7 +2225,7 @@ async function readToc(
       if(offset>=Number(data.total))break
       if(i===MAX_TOC_PAGES-1)throw Error('目录过长，未能完整载入')
     }
-    return out
+    return {chapters:out}
   }
   const firstUrl = tocUrl ? abs(tocUrl, bookUrl) : bookUrl
   const text = await bookPage(src, firstUrl, headers, signal, fresh)
@@ -2249,7 +2267,9 @@ async function readToc(
 
   // 目录翻页：nextTocUrl 给出下一页地址，一页页追加
   const seen = new Set<string>([bookUrl, firstUrl, lastUrl])
-  for (let page = 1; next && page < MAX_TOC_PAGES; page++) {
+  let warning:string|undefined
+  let page = 1
+  for (; next && page < MAX_TOC_PAGES; page++) {
     throwIfAborted(signal)
     const url = abs(next, lastUrl || src.bookSourceUrl)
     if (!url || seen.has(url)) break
@@ -2261,6 +2281,7 @@ async function readToc(
       pageText = await getText(url, src.bookSourceUrl, headers, src.sourceId, src.bookSourceUrl, signal, fresh)
     } catch (e) {
       if (isAbortError(e) || signal?.aborted) throw abortError()
+      warning='目录后续页加载失败，未能完整载入'
       break
     }
     const more = await chaptersOf(src, pageText, url, signal, fresh,bookUrl)
@@ -2269,11 +2290,16 @@ async function readToc(
     next = more.next
   }
 
+  if(page===MAX_TOC_PAGES && next){
+    const remaining=abs(next,lastUrl||src.bookSourceUrl)
+    if(remaining && !seen.has(remaining)) warning='目录超过单次加载上限，未能完整载入'
+  }
+
   // 翻页可能把同一话重复带进来，按地址去重
   const uniq: Chapter[] = []
   const urls = new Set<string>()
   appendDirectory(uniq,urls,list)
-  return uniq
+  return {chapters:uniq,...(warning?{warning}:{})}
 }
 
 /**
@@ -2360,7 +2386,8 @@ async function contentRaw(
   let plainInterleave = false
   let staticAll = false
 
-  for (let page = 0; url && page < MAX_CONTENT_PAGES; page++) {
+  let page = 0
+  for (; url && page < MAX_CONTENT_PAGES; page++) {
     throwIfAborted(signal)
     if (seen.has(url)) break
     seen.add(url)
@@ -2418,6 +2445,7 @@ async function contentRaw(
       next = await pick(ctx, doc, rc.nextContentUrl, baseUrl)
     }
     if (html && pollutedBookText(html)) polluted = true
+    if(page>0 && !html.trim() && next) throw Error('正文分页中途没有有效内容，未能完整载入')
     if (html) parts.push(html)
     url = next ? abs(next, baseUrl) : ''
     // Legado stops nextContentUrl when it points to the next directory
@@ -2426,6 +2454,8 @@ async function contentRaw(
   }
 
   throwIfAborted(signal)
+  if(page===MAX_CONTENT_PAGES && url && !seen.has(url) && !boundary.has(plainChapterBoundary(url)))
+    throw Error('正文超过单次加载上限，未能完整载入')
   const joined=purify(parts.join('\n'), rc.replaceRegex)
   // Newly supported pure text cannot become image/link markup, even after
   // applying the reader's existing replacement rule.
