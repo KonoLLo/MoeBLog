@@ -42,9 +42,42 @@ function ordinaryTextRegex(pattern:string,global:boolean):RegExp {
   if(!rest)throw Error('空文本替换表达式')
   return new RegExp(rest,[...flags].join(''))
 }
+/** Java's replacement grammar differs from JS: $0 is the match, ${name}
+ * is a named group and backslash quotes the next character. Keep this only
+ * on body-text cleanup, not URL or dynamic rule handling. */
+function javaReplacement(replacement:string,args:any[]):string {
+  const named=typeof args[args.length-1]==='object'?args.pop():undefined
+  const groups=args.slice(0,-2) as Array<string|undefined>
+  let out=''
+  for(let i=0;i<replacement.length;i++){
+    const c=replacement[i]
+    if(c==='\\'){
+      if(++i>=replacement.length)throw Error('不完整替换转义')
+      out+=replacement[i]
+    }else if(c==='$'){
+      if(replacement[i+1]==='{'){
+        const end=replacement.indexOf('}',i+2)
+        const name=replacement.slice(i+2,end)
+        if(end<0||!named||!Object.prototype.hasOwnProperty.call(named,name))throw Error('未知替换分组')
+        out+=named[name]??'';i=end
+      }else{
+        if(!/\d/.test(replacement[i+1]??''))throw Error('无效替换分组')
+        let n=Number(replacement[++i])
+        if(n>=groups.length)throw Error('未知替换分组')
+        while(/\d/.test(replacement[i+1]??'')){
+          const next=n*10+Number(replacement[i+1])
+          if(next>=groups.length)break
+          n=next;i++
+        }
+        out+=groups[n]??''
+      }
+    }else out+=c
+  }
+  return out
+}
 function replaceOrdinaryText(text:string,pattern:string,replacement:string){
   if(!pattern)return text
-  try{return text.replace(ordinaryTextRegex(pattern,true),replacement)}catch{return text}
+  try{return text.replace(ordinaryTextRegex(pattern,true),(...args)=>javaReplacement(replacement,args))}catch{return text}
 }
 
 /** ##正则##替换 形式的净化规则 */
@@ -59,7 +92,7 @@ export function purify(text: string, rule: string | undefined): string {
     try {
       const re=ordinaryTextRegex(parts[1],false)
       const match=re.exec(text)
-      return match?match[0].replace(re,parts[2]):''
+      return match?match[0].replace(re,(...args)=>javaReplacement(parts[2],args)):''
     }catch{return text}
   }
   // Preserve prior behavior for ambiguous extended formats, rather than

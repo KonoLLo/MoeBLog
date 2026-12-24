@@ -49,3 +49,4 @@
 全部 92 条用户提供的书源定义在隔离导入和静态复验中与之前的 70 个源/1173 分类标签结果一致；动态脚本不实际执行，不将定义解析视为真实书目响应的通过。繁转简应用层排除词、简转繁、复杂 XPath/正则和完整混合表达式仍待补齐。主线在验证分支完成端到端验收之前不替换。
 
 - `MOE_T2S_REFERENCE_JAR=/path/to/quick-transfer-core-0.2.17.jar node scripts/sigma-t2s-diff.cjs`：14/14。对照上游文档列出的 Maven Central 同版本库基础字典；没有宣称与 Sigma Android 应用的额外排除词策略完全等价。字典来源、摘要和许可在 `public/workers/licenses/`。
+- `node scripts/sigma-regex-diff.cjs`：12/12。普通正文清理新增 Java 替换语义（完整匹配 `$0`、命名分组 `${name}`、按有效分组解析数字、反斜杠转义）。对照 JVM `Pattern` 的同一合成样本；URL、动态规则以及不支持的 Java 正则句法仍走原路径，不宣称完整 Java 正则等价。

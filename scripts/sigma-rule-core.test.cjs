@@ -41,6 +41,11 @@ test('reference text replacement handles common flags and first match without ex
   assert.equal(purify('aBc ABC','##(?i)abc##X'),'X X')
   assert.equal(purify('prefix item12 item34','##item(\\d+)##N$1###'),'N12')
   assert.equal(purify('not a matching value','##item(\\d+)##N$1###'),'')
+  assert.equal(purify('item12','##item(\\d+)##[$0]/$1'),'[item12]/12')
+  assert.equal(purify('item12','##item(?<num>\\d+)##N${num}'),'N12')
+  assert.equal(purify('item12','##item(\\d+)##$12'),'122')
+  assert.equal(purify('item12','##item(\\d+)##\\$1'),'$1')
+  assert.equal(purify('item12','##item(\\d+)##$0###'),'item12')
   assert.deepEqual(splitRuleRegex('tag.a@text{{value##inside}}##old##new'),['tag.a@text{{value##inside}}','old','new'])
 })
 
