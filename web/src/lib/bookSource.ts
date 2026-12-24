@@ -1328,17 +1328,36 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
   }
 }
 
+/** Only translate the common leading Java flags used by ordinary Sigma text
+ * replacement. This is not an expression evaluator and does not alter the
+ * existing regex path for addresses, rules or source scripts. */
+function ordinaryTextRegex(pattern:string,global:boolean):RegExp {
+  const flags=new Set<string>(global?['g']:[])
+  let rest=pattern
+  let m:RegExpMatchArray|null
+  while((m=rest.match(/^\(\?([ims]+)\)/))){
+    for(const flag of m[1])flags.add(flag)
+    rest=rest.slice(m[0].length)
+  }
+  if(!rest)throw Error('空文本替换表达式')
+  return new RegExp(rest,[...flags].join(''))
+}
+function replaceOrdinaryText(text:string,pattern:string,replacement:string){
+  if(!pattern)return text
+  try{return text.replace(ordinaryTextRegex(pattern,true),replacement)}catch{return text}
+}
+
 /** ##正则##替换 形式的净化规则 */
 function purify(text: string, rule: string | undefined): string {
   if (!rule || !text) return text
   if (!rule.startsWith('##')) return text
   const parts=splitRuleRegex(rule)
-  if (parts.length===2 || parts.length===3) return applyRegex(text,parts[1],parts[2]??'')
+  if (parts.length===2 || parts.length===3) return replaceOrdinaryText(text,parts[1],parts[2]??'')
   // Documented Sigma first-match suffix: select a single local match,
   // then replace within that fragment. Invalid regex remains unchanged.
   if(parts.length===4&&parts[3]==='#'&&parts[1]){
     try {
-      const re=new RegExp(parts[1])
+      const re=ordinaryTextRegex(parts[1],false)
       const match=re.exec(text)
       return match?match[0].replace(re,parts[2]):''
     }catch{return text}
