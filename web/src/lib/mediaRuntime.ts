@@ -1,3 +1,5 @@
+import { rememberBookDiagnostic } from './bookDiagnostics'
+
 /** 只记录受控的阶段、数值和分类，不记录地址、关键词、原始异常或凭据。 */
 export type Sample = {
   type: '小说' | '漫画' | '视频'
@@ -33,12 +35,14 @@ export async function measure<T>(
   stage: string,
   run: () => Promise<T>,
   valid?: (data: T) => boolean,
+  incomplete?: (data:T)=>boolean,
 ): Promise<T> {
   const start = performance.now()
   let state = '正常'
   try {
     const data = await run()
-    if (valid && !valid(data)) state = '无结果'
+    if(incomplete?.(data)) state='内容不完整'
+    else if (valid && !valid(data)) state = '无结果'
     return data
   } catch (e) {
     state = (e as Error)?.name === 'AbortError' ? '' : problem(e)
@@ -54,6 +58,7 @@ export async function measure<T>(
           at: Date.now(),
           ms: Math.round(performance.now() - start),
         }
+        if(type==='小说')rememberBookDiagnostic(entry)
         sessionStorage.setItem(key, JSON.stringify([entry, ...samples().slice(0, 79)]))
       } catch {
         /* 无痕模式 */

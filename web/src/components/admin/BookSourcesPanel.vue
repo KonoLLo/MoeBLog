@@ -6,6 +6,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
+import { bookDiagnosticsCsv,readBookDiagnostics,type BookDiagnostic } from '@/lib/bookDiagnostics'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 import SourceModal from './SourceModal.vue'
@@ -34,6 +35,22 @@ const emit = defineEmits<{ unauthorized: [] }>()
 const BAPI = '/api/read/admin'
 
 const sources = ref<BookSourceRow[]>([])
+const diagnosticRows=ref<BookDiagnostic[]>([])
+const diagnosticSource=ref(0)
+const diagnosticNames=computed(()=>new Map(sources.value.map(s=>[s.id,s.name])))
+const diagnosticVisible=computed(()=>diagnosticRows.value.filter(r=>diagnosticNames.value.has(r.source)&&(!diagnosticSource.value||r.source===diagnosticSource.value)))
+function refreshDiagnostics(){diagnosticRows.value=readBookDiagnostics()}
+function exportDiagnostics(){
+  refreshDiagnostics()
+  const rows=diagnosticVisible.value
+  if(!rows.length)return toast('本次会话暂无诊断记录','info')
+  const link=document.createElement('a')
+  const url=URL.createObjectURL(new Blob([bookDiagnosticsCsv(rows)],{type:'text/csv;charset=utf-8'}))
+  link.href=url
+  link.download='book-diagnostics.csv'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),15000)
+}
 const loading = ref(true)
 const err = ref('')
 
@@ -56,6 +73,7 @@ async function load() {
   try {
     const r = await api<{ sources: BookSourceRow[] }>(BAPI + '/sources')
     sources.value = r.sources
+    refreshDiagnostics()
     pruneSelected()
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
@@ -239,6 +257,28 @@ onMounted(() => {
       </div>
       <p v-if="(importResult.issues?.length || 0)===100 || (importResult.warnings?.length || 0)===100" class="text-dim">最多显示 100 条跳过原因及 100 条提醒。</p>
     </section>
+
+    <details v-if="!loading && !err" class="card p-4">
+      <summary class="cursor-pointer font-semibold">本次阅读链路诊断（{{ diagnosticRows.filter(r=>diagnosticNames.has(r.source)).length }} 个阶段结果）</summary>
+      <p class="mt-2 text-sm text-dim">仅显示同一浏览器标签的本次会话中实际发生的请求结果；没有记录不代表失败，也不代表已验收。不会自动访问书源或保存原始响应。</p>
+      <div class="flex flex-wrap items-center gap-2 mt-3">
+        <select v-model.number="diagnosticSource" class="inp" aria-label="按书源筛选诊断">
+          <option :value="0">全部书源</option>
+          <option v-for="s in sources" :key="s.id" :value="s.id">{{ s.name }}</option>
+        </select>
+        <button type="button" class="btn btn-soft btn-sm" @click="refreshDiagnostics">刷新本机记录</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="exportDiagnostics">导出摘要</button>
+      </div>
+      <div v-if="diagnosticVisible.length" class="max-h-96 overflow-auto mt-3">
+        <table class="tbl">
+          <thead><tr><th>书源</th><th>阶段</th><th>结果</th><th>耗时</th><th>检查时间</th></tr></thead>
+          <tbody><tr v-for="r in diagnosticVisible" :key="r.source+':'+r.stage">
+            <td>{{ diagnosticNames.get(r.source) }}</td><td>{{ r.stage }}</td><td>{{ r.state }}</td><td>{{ r.ms }} ms</td><td>{{ new Date(r.at).toLocaleTimeString() }}</td>
+          </tr></tbody>
+        </table>
+      </div>
+      <p v-else class="mt-3 text-sm text-faint">暂无记录。可在同一标签页正常使用小说阅读，再返回这里查看结果。</p>
+    </details>
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载中…

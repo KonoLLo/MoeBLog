@@ -34,7 +34,7 @@ globalThis.fetch = async (input, init) => {
 }
 const bundle = join(dir,'fixture.cjs')
 require('esbuild').buildSync({
-  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus';",resolveDir:join(__dirname,'..'),loader:'ts'},
+  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics';",resolveDir:join(__dirname,'..'),loader:'ts'},
   bundle:true,platform:'node',format:'cjs',outfile:bundle,alias:{'@':join(__dirname,'../web/src')},logLevel:'silent',
 })
 const book = require(bundle)
@@ -367,4 +367,23 @@ test('legacy list index inclusion, exclusion and reverse order agree with Sigma 
     const s=source({ruleExplore:{...base,bookList}})
     assert.deepEqual((await book.explore(s,'/index-list')).map(r=>r.name),expected)
   }
+})
+
+test('book diagnostics retain only latest fixed vocabulary and numeric metadata per stage',()=>{
+  const first={source:1,stage:'正文',state:'无结果',at:100,ms:14,raw:'private fixture'}
+  const next={source:1,stage:'正文',state:'正常',at:200,ms:20,raw:'private fixture'}
+  const extra={source:1,stage:'目录',state:'内容不完整',at:150,ms:44}
+  const bad={source:1,stage:'raw fixture',state:'private fixture',at:300,ms:1}
+  const rows=book.mergeBookDiagnostics([first,extra,bad],next)
+  assert.deepEqual(rows,[{source:1,stage:'正文',state:'正常',at:200,ms:20},extra])
+  assert.doesNotMatch(book.bookDiagnosticsCsv(rows),/private|raw/)
+  assert.match(book.bookDiagnosticsCsv(rows),/1,目录,内容不完整,150,44/)
+})
+test('book diagnostics storage is bounded and invalid rows never become accepted states',()=>{
+  const fixture=Array.from({length:800},(_,i)=>({source:i+1,stage:'搜索',state:'正常',at:i+1,ms:1}))
+  const list=book.mergeBookDiagnostics(fixture,{source:801,stage:'搜索',state:'正常',at:801,ms:1})
+  assert.equal(list.length,800)
+  assert.equal(list[0].source,801)
+  assert.ok(!list.some(r=>r.source===1))
+  assert.deepEqual(book.mergeBookDiagnostics({not:'a list'},{source:0,stage:'搜索',state:'正常',at:1,ms:1}),[])
 })

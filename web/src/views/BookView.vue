@@ -1378,7 +1378,7 @@ async function openBook(idx: number, bookUrl: string, title: string, fresh = fal
       })
     : Promise.resolve(null)
   // 详情规则里带 tocUrl 时目录地址依赖详情结果；否则目录与详情并行拉，同 URL 请求会复用
-  const readDirectory=(url?:string)=>measure('小说',src.sourceId??0,'目录',()=>loadToc(src,bookUrl,url,{signal,fresh}),result=>result.chapters.some(isReadableChapter))
+  const readDirectory=(url?:string)=>measure('小说',src.sourceId??0,'目录',()=>loadToc(src,bookUrl,url,{signal,fresh}),result=>result.chapters.some(isReadableChapter),result=>!!result.warning)
   const tocTask = hasInfo && src.ruleBookInfo?.tocUrl
     ? infoTask.then((bi) => {
         throwIfAborted(signal)
