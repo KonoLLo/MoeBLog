@@ -559,3 +559,20 @@ test('Sigma static metadata normalizes block whitespace but preserves inline adj
   respond('/normalized-metadata','<h1>合成书</h1><div id="note">甲<span>乙</span>  丙 \n <p>丁</p><p>戊</p><script>非正文</script></div>')
   assert.equal((await book.bookInfo(s,origin+'/normalized-metadata')).intro,'甲乙 丙 丁 戊')
 })
+
+
+test('Sigma mixed JSON metadata combines groups by first operator without losing the final field',async()=>{
+  const s=source({ruleBookInfo:{name:'$.name',intro:'$.a&&$.b||$.c&&$.d',kind:'$.missing||$.b&&$.d||$.c',tocUrl:'$.toc'}})
+  respond('/mixed-json',{name:'合成书',a:'甲',b:'乙',c:'不要选中',d:'丁',toc:'/toc'})
+  const result=await book.bookInfo(s,origin+'/mixed-json')
+  assert.equal(result.intro,'甲\n乙\n丁')
+  assert.equal(result.kind,'乙\n丁')
+  assert.equal(result.tocUrl,origin+'/toc')
+})
+
+test('Sigma mixed JSON text keeps predicate operators nested and preserves zero and false',async()=>{
+  const s=source({ruleBookInfo:{name:'$.name',intro:'$.items[?(@.active==true && (@.title=="甲||乙" || @.title=="丙"))].title&&$.zero||$.fallback&&$.ok'}})
+  respond('/mixed-json-predicate',{name:'合成书',items:[{active:true,title:'甲||乙'},{active:false,title:'丙'},{active:true,title:'丙'}],zero:0,ok:false,fallback:'不要选中'})
+  const result=await book.bookInfo(s,origin+'/mixed-json-predicate')
+  assert.equal(result.intro,'甲||乙\n丙\n0\nfalse')
+})

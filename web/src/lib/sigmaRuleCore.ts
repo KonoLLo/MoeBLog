@@ -69,3 +69,42 @@ export async function executeSigmaUniform<T>(chain:SigmaUniformChain,
   if(chain.operator==='%%')return zipSigmaColumns(columns,empty)
   return chain.operator==='||'?[]:columns.flat()
 }
+
+export type SigmaTextTree = {rule:string}|{operator:'&&'|'||';children:SigmaTextTree[]}
+/** JSONPath/XPath getString selects the first top-level operator and splits
+ * all occurrences of that operator before recursively handling subgroups.
+ * Limited to ordinary textual metadata; no list, address or runtime caller. */
+export function compileSigmaTextTree(rule:string,acceptAtom:(rule:string)=>boolean):SigmaTextTree|undefined {
+  if(!rule||rule.length>8192||/@(?:js|webjs|put|get):|<\/?js>|\{\{|##/i.test(rule))return
+  const scan=scanSigmaOperators(rule)
+  if(!scan.balanced||!scan.operators.length||scan.parts.length>32||scan.operators.includes('%%')||scan.parts.some(p=>!p||!acceptAtom(p)))return
+  function build(start:number,end:number):SigmaTextTree {
+    if(start===end)return {rule:scan.parts[start]}
+    const operator=scan.operators[start] as '&&'|'||'
+    const children:SigmaTextTree[]=[]
+    let left=start
+    for(let i=start;i<end;i++)if(scan.operators[i]===operator){children.push(build(left,i));left=i+1}
+    children.push(build(left,end))
+    return {operator,children}
+  }
+  return build(0,scan.parts.length-1)
+}
+
+/** A successful fallback short-circuits even when later branches are composite.
+ * undefined means the text evaluator could not safely resolve an atom. */
+export function executeSigmaTextTree(tree:SigmaTextTree,evaluate:(rule:string)=>string|undefined):string|undefined {
+  if('rule'in tree)return evaluate(tree.rule)
+  const values:string[]=[]
+  let length=0
+  for(const child of tree.children){
+    const value=executeSigmaTextTree(child,evaluate)
+    if(value===undefined)return undefined
+    if(value){
+      if(tree.operator==='||')return value
+      length+=value.length+1
+      if(length>128*1024)return undefined
+      values.push(value)
+    }
+  }
+  return values.join('\n')
+}

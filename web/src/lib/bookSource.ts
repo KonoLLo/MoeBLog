@@ -1,7 +1,7 @@
 import { parseSigmaPage, looksLikeJson } from './sigmaPage'
 import { runtimeOf, ctxOf, rowContext, jsInput, typedRuleValue, serializeElements, scriptRoot, type RuleCtx } from './sigmaRuleContext'
 import { applyRegex, splitRuleRegex, purify } from './sigmaTextRules'
-import { compileSigmaUniform, executeSigmaUniform, zipSigmaColumns, scanSigmaOperators } from './sigmaRuleCore'
+import { compileSigmaUniform, executeSigmaUniform, zipSigmaColumns, scanSigmaOperators, compileSigmaTextTree, executeSigmaTextTree } from './sigmaRuleCore'
 import { bookQueryAll } from './bookCssText'
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
@@ -912,6 +912,22 @@ async function pickMetadata(ctx:RuleCtx,root:any,rule:string|undefined,baseUrl:s
   }
   const staticRule=!!raw&&!/@(?:js|webjs|put|get):|<js>|\{\{|##|%%/i.test(raw)
   const jsonStructure=scanSigmaOperators(raw)
+  if(staticRule&&isPlainObjectRoot(root)&&jsonStructure.operators.length){
+    const tree=compileSigmaTextTree(raw,part=>/^(?:@json:\s*)?\$[.[]/i.test(part))
+    if(tree){
+      const budget={remaining:50000}
+      const result=executeSigmaTextTree(tree,part=>{
+        try{
+          const value=jsonPath(root,part.replace(/^@json:\s*/i,''),{logicalFilters:true,strict:true,budget})
+          const values=Array.isArray(value)?value:[value]
+          if(values.length>2048||values.some(v=>v!==null&&typeof v==='object'))return undefined
+          const text=values.map(v=>String(v??'')).join('\n')
+          return text.length<=128*1024?text:undefined
+        }catch{return undefined}
+      })
+      if(result!==undefined)return result
+    }
+  }
   const staticJson=isPlainObjectRoot(root)&&/^(?:\$\.|\$\[)/.test(raw)&&jsonStructure.balanced&&!jsonStructure.operators.length
   const staticDom=typeof root?.querySelectorAll==='function'&&!isXPathRule(raw)
   if(staticRule&&staticDom&&!jsonStructure.operators.length){

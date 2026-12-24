@@ -50,3 +50,8 @@
 
 - `MOE_T2S_REFERENCE_JAR=/path/to/quick-transfer-core-0.2.17.jar node scripts/sigma-t2s-diff.cjs`：14/14。对照上游文档列出的 Maven Central 同版本库基础字典；没有宣称与 Sigma Android 应用的额外排除词策略完全等价。字典来源、摘要和许可在 `public/workers/licenses/`。
 - `node scripts/sigma-regex-diff.cjs`：12/12。普通正文清理新增 Java 替换语义（完整匹配 `$0`、命名分组 `${name}`、按有效分组解析数字、反斜杠转义）。对照 JVM `Pattern` 的同一合成样本；URL、动态规则以及不支持的 Java 正则句法仍走原路径，不宣称完整 Java 正则等价。
+
+## 混合组合与 XPath 边界
+
+- 普通 JSON 文本元数据按原版 `RuleAnalyzer` / `AnalyzeByJSonPath.getString` 的首个顶层运算符分组，再递归处理子组。`a&&b||c&&d` 不再在 `b` 命中后漏掉 `d`。仅静态 JSON 文本使用共享预算的新树；不改变地址、书目/目录列表、动态规则、私有投影或网络路径。Jsoup 的混合规则组并非同一递归实现，未套用这一规则。
+- `MOE_XPATH_REFERENCE_DIR=/path/to/verified-jars node scripts/sigma-xpath-reference.cjs`：使用同版本 JsoupXpath 2.5.3、Jsoup 1.16.2 和锁定摘要的依赖，对照标准 JVM XPath。13 项中 9 项一致，4 项有实际差异：并集顺序、括号后全局索引、`string()` 函数和元素结果序列化。这个实验不是浏览器结果，也不证明网站现有 XPath 已兼容全部规则。当前浏览器无法访问隔离的本地测试页，故保留既有 XPath 运行路径，记录差异等待实际浏览器复验，而不直接修改地址或目录选择能力。

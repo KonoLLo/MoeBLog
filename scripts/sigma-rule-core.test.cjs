@@ -7,7 +7,7 @@ const dir=mkdtempSync(join(tmpdir(),'moe-sigma-core-'))
 after(()=>rmSync(dir,{recursive:true,force:true}))
 const bundle=join(dir,'core.cjs')
 require('esbuild').buildSync({stdin:{contents:"export * from './web/src/lib/sigmaRuleCore'; export {jsonPath} from './src/lib/legadoJsonPath'; export {purify,splitRuleRegex} from './web/src/lib/sigmaTextRules'; export {ctxOf,rowContext,jsInput,typedRuleValue,serializeElements} from './web/src/lib/sigmaRuleContext';",resolveDir:join(__dirname,'..'),loader:'ts'},bundle:true,format:'cjs',platform:'node',outfile:bundle,logLevel:'silent'})
-const {scanSigmaOperators,compileSigmaUniform,zipSigmaColumns,executeSigmaUniform,jsonPath,purify,splitRuleRegex,ctxOf,rowContext,jsInput,typedRuleValue,serializeElements}=require(bundle)
+const {scanSigmaOperators,compileSigmaUniform,compileSigmaTextTree,executeSigmaTextTree,zipSigmaColumns,executeSigmaUniform,jsonPath,purify,splitRuleRegex,ctxOf,rowContext,jsInput,typedRuleValue,serializeElements}=require(bundle)
 test('reference lexer preserves quoted attributes, nested JSON predicates, escapes and parentheses',()=>{
   const text='$.items[?(@.name=="a&&b" || @.tag=="[x]")]&&@css:[data-x="a%%b"]&&.escaped\\&\\&'
   assert.deepEqual(scanSigmaOperators(text),{parts:['$.items[?(@.name=="a&&b" || @.tag=="[x]")]','@css:[data-x="a%%b"]','.escaped\\&\\&'],operators:['&&','&&'],balanced:true})
@@ -88,4 +88,18 @@ test('element message budget rejects incomplete trees instead of silently trunca
   let deep={nodeType:3,textContent:'text'}
   for(let i=0;i<66;i++)deep={nodeType:1,tagName:'DIV',attributes:[],childNodes:[deep]}
   assert.throws(()=>serializeElements([deep]),/未能完整解析/)
+})
+
+
+test('reference JSON/XPath text grouping splits all first-operator occurrences and short-circuits each subgroup',()=>{
+  const seen=[]
+  const evaluate=rule=>{seen.push(rule);return ({a:'A',b:'B',c:'C',d:'D',empty:''})[rule]}
+  const plan=compileSigmaTextTree('a&&b||c&&d',()=>true)
+  assert.equal(executeSigmaTextTree(plan,evaluate),'A\nB\nD')
+  assert.deepEqual(seen,['a','b','d'])
+  seen.length=0
+  assert.equal(executeSigmaTextTree(compileSigmaTextTree('empty||b&&c||d',()=>true),evaluate),'B\nC')
+  assert.deepEqual(seen,['empty','b','c'])
+  for(const rule of ['a&&b%%c','a||b@js:result','a&&b{{x}}','a&&b[','a&&','a&&b##x'])assert.equal(compileSigmaTextTree(rule,()=>true),undefined)
+  assert.equal(compileSigmaTextTree('a&&b',p=>p==='a'),undefined)
 })
