@@ -49,6 +49,9 @@
 - `npm run test:book`：实际解析入口，合成响应，网络完全被禁用。
 - `node scripts/book-source-profile.cjs <本地 JSON> [结果.csv]`：只检查结构，逐行标记规则是否配置，未运行规则。
 - `MOE_BOOK_IMPORT_FIXTURE=<本地 JSON> npm run test:integration`：隔离 SQLite 中的真实导入接口测试。
+- `node scripts/book-static-acceptance.cjs <本地 JSON> <结果.csv>`：调用纯静态分类解析器，识别分类、规则结构及动态脚本语法（不执行脚本、不请求书站）。导出含书源名称，供文件所有者本机核对；所有无真实响应的项目明确标记未实测。
+
+旧版分类 JSON 末尾逗号仅在字符串之外规范化，再按 JSON 数据解析。另补充 Jsoup 的字面文本选择器 `:contains(...)`，在既有已取得的惰性文档上进行纯文本匹配；支持标准 CSS 的组合、兄弟选择器及否定，清理临时匹配属性。不新建网络、脚本或授权能力。
 
 后台小说源面板提供本次标签会话的链路诊断摘要；每个书源、每个阶段最多保留最新的固定状态、耗时和时间。手动刷新/导出不发起新的书源请求，不包含 URL、关键词、脚本或响应正文。
 

@@ -1,3 +1,4 @@
+import { bookQueryAll } from './bookCssText'
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, chapterUrls, type Chapter } from './chapterChoice'
@@ -803,7 +804,7 @@ function cssNodes(root: any, steps: string[]) {
         const one = queryAt(node, step)
         return one ? [one] : []
       }
-      return [...node.querySelectorAll(step)]
+      return bookQueryAll(node,step)
     })
     if (!nodes.length) break
   }
@@ -815,7 +816,7 @@ function queryAt(root: any, sel: string): any {
   const eq = sel.match(/^(.*?):eq\(\s*(-?\d+)\s*\)\s*$/)
   if (eq && eq[1]) {
     try {
-      const list = root.querySelectorAll(eq[1])
+      const list = bookQueryAll(root,eq[1])
       const n = Number(eq[2])
       return list[n < 0 ? list.length + n : n] ?? null
     } catch {
@@ -825,7 +826,7 @@ function queryAt(root: any, sel: string): any {
   if (sel.includes(':eq(')) {
     const replaced = sel.replace(/:eq\(\s*(\d+)\s*\)/g, (_m, n) => `:nth-child(${Number(n) + 1})`)
     try {
-      return root.querySelector(replaced)
+      return /:contains\(/i.test(replaced)?bookQueryAll(root,replaced)[0]??null:root.querySelector(replaced)
     } catch {
       return null
     }
@@ -833,13 +834,13 @@ function queryAt(root: any, sel: string): any {
   const m = sel.match(/^(.*)\.(-?\d+)$/)
   if (!m || !m[1]) {
     try {
-      return root.querySelector(sel)
+      return /:contains\(/i.test(sel)?bookQueryAll(root,sel)[0]??null:root.querySelector(sel)
     } catch {
       return null
     }
   }
   try {
-    const list = root.querySelectorAll(m[1])
+    const list = bookQueryAll(root,m[1])
     const i = Number(m[2])
     return list[i < 0 ? list.length + i : i] ?? null
   } catch {
@@ -1805,12 +1806,38 @@ function splitExploreEntries(text:string):string[]{
   return rows
 }
 
-function parseExploreText(raw: string): ExploreCategory[] {
+/** Older source exports can leave a final comma in JSON category arrays.
+ * Normalize only commas outside JSON strings, then use the strict data parser.
+ * This never evaluates expressions or changes addresses. */
+function withoutTrailingJsonCommas(text:string):string {
+  let output='', quoted=false, escaped=false
+  for(let i=0;i<text.length;i++){
+    const c=text[i]
+    if(quoted){
+      output+=c
+      if(escaped)escaped=false
+      else if(c==='\\')escaped=true
+      else if(c==='"')quoted=false
+      continue
+    }
+    if(c==='"')quoted=true
+    if(c===','){
+      let next=i+1
+      while(next<text.length&&/\s/.test(text[next]))next++
+      if(text[next]===']'||text[next]==='}')continue
+    }
+    output+=c
+  }
+  return output
+}
+
+export function parseStaticExploreText(raw: string): ExploreCategory[] {
   const text = String(raw ?? '').trim()
   if (!text) return []
   if (text.startsWith('[')) {
     try {
-      const arr = JSON.parse(text)
+      let arr: unknown
+      try { arr=JSON.parse(text) } catch { arr=JSON.parse(withoutTrailingJsonCommas(text)) }
       if (Array.isArray(arr)) {
         return arr
           .map((x: any) => {
@@ -1852,7 +1879,7 @@ export async function parseExploreUrl(
   if (src.enabledExplore === false) return []
   const raw = String(src.exploreUrl ?? '').trim()
   if (!raw) return []
-  if (!raw.startsWith('@js:') && !raw.startsWith('<js>')) return parseExploreText(raw)
+  if (!raw.startsWith('@js:') && !raw.startsWith('<js>')) return parseStaticExploreText(raw)
   const id = src.sourceId ?? src.bookSourceUrl
   const cacheKey = `book:categ:${id}:${hashText(raw)}`
   if (opts?.fresh) cacheDelete(cacheKey)
@@ -1864,7 +1891,7 @@ export async function parseExploreUrl(
         raw.startsWith('@js:')
           ? raw.slice(4).trim()
           : raw.replace(/^<js>/, '').replace(/<\/js>$/, '').trim()
-      return parseExploreText(
+      return parseStaticExploreText(
         await runJsExpr(ctxOf(src, { signal, fresh: opts?.fresh }), code, '', src.bookSourceUrl),
       )
     },
@@ -2121,7 +2148,7 @@ export function tocDirection(rule:string|undefined):{rule:string|undefined;direc
       if(read)return invalid()
       const selector=step.replace(/:eq\(\s*-?\d+\s*\)$/,'').replace(/:eq\(\s*(\d+)\s*\)/g,(_m,n)=>':nth-child('+(Number(n)+1)+')').replace(/\.-?\d+$/,'')
       if(!selector)return invalid()
-      empty.querySelectorAll(selector)
+      bookQueryAll(empty,selector)
     }
   }catch{return invalid()}
   return {rule:css,direction}

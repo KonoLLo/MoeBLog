@@ -34,7 +34,7 @@ globalThis.fetch = async (input, init) => {
 }
 const bundle = join(dir,'fixture.cjs')
 require('esbuild').buildSync({
-  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics'; export {measure} from './web/src/lib/mediaRuntime';",resolveDir:join(__dirname,'..'),loader:'ts'},
+  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics'; export {measure} from './web/src/lib/mediaRuntime'; export {bookQueryAll} from './web/src/lib/bookCssText';",resolveDir:join(__dirname,'..'),loader:'ts'},
   bundle:true,platform:'node',format:'cjs',outfile:bundle,alias:{'@':join(__dirname,'../web/src')},logLevel:'silent',
 })
 const book = require(bundle)
@@ -486,4 +486,28 @@ test('server error labels distinguish upstream, gateway and unknown without gues
       return true
     })
   }
+})
+
+test('legacy trailing JSON category commas are normalized without altering address strings',async()=>{
+  const text='[{"title":"一组","url":"/list?value=,]","style":{"layout_flexGrow":1,},},{"title":"二组","url":"/next/{{page}}.html"},]'
+  assert.deepEqual(await book.parseExploreUrl(source({exploreUrl:text})),[
+    {name:'一组',url:'/list?value=,]'},
+    {name:'二组',url:'/next/{{page}}.html'}
+  ])
+  assert.deepEqual(await book.parseExploreUrl(source({exploreUrl:'[{"title":"损坏","url":},]'})),[])
+})
+
+test('Jsoup literal text selectors support siblings and nested negation without leaking temporary markers',async()=>{
+  const doc=new DOMParser().parseFromString('<html><body><dl id="catalog"><dt>前言</dt><dd><a>序</a></dd><dt> Chap<span>ters</span> </dt><dd><a>第一章</a></dd><dt>其他</dt><dd><a>第二章</a></dd></dl><div id="body"><p>原创段落</p><p>示例广告</p><p>保留正文</p><p><script>示例广告</script>保留文本</p></div></body></html>','text/html')
+  assert.deepEqual(book.bookQueryAll(doc,'#catalog dt:contains(chapters) ~ dd a').map(n=>n.textContent),['第一章','第二章'])
+  assert.deepEqual(book.bookQueryAll(doc,'#body p:not(:contains("示例广告"))').map(n=>n.textContent),['原创段落','保留正文','示例广告保留文本'])
+  assert.equal(doc.toString().includes('data-moe-ct-'),false)
+  const s=source({ruleToc:{chapterList:'@css:#catalog dt:contains(章节) ~ dd a',chapterName:'@text',chapterUrl:'href'},
+    ruleContent:{content:'@css:#body p:not(:contains(示例广告))@text',nextContentUrl:''}})
+  respond('/toc','<dl id="catalog"><dt>其他</dt><dd><a href="/skip">不要</a></dd><dt>章节</dt><dd><a href="/chapter">第一章</a></dd></dl>')
+  respond('/chapter','<div id="body"><p>示例广告</p><p>原创测试正文。</p></div>')
+  const toc=await book.toc(s,origin+'/book',origin+'/toc')
+  assert.deepEqual(toc.map(x=>x.name),['第一章'])
+  const html=await book.chapterContent(s,toc[0])
+  assert.match(html,/原创测试正文/);assert.doesNotMatch(html,/示例广告/)
 })
