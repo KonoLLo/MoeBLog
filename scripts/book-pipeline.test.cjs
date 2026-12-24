@@ -331,3 +331,19 @@ test('unsupported leading text regex flags fail closed without rewriting text',a
   assert.match(html,/合成文字仍保持原样/)
   assert.doesNotMatch(html,/修改/)
 })
+test('Sigma legacy JSON-string rule objects import as ordinary static data',async()=>{
+  const raw=source({ruleSearch:JSON.stringify({bookList:'.card',name:'.name@text',author:'.author@text',bookUrl:'a@href'}),ruleExplore:'null'})
+  const checked=book.validateBookImport(raw)
+  assert.ok(checked.value)
+  assert.equal(checked.value.rule.ruleSearch.bookList,'.card')
+  assert.equal(checked.value.rule.ruleExplore,null)
+  respond('/search?q=x&page=1',fixtureCard('静态样例书','测试作者','/book'))
+  assert.equal((await book.search(checked.value.rule,'x'))[0].name,'静态样例书')
+})
+test('legacy encoded rules with non-static data remain unsupported rather than activated',()=>{
+  for(const ruleSearch of [JSON.stringify({bookList:'@js:sample'}),JSON.stringify([{bookList:'.card'}]),'not JSON']){
+    assert.ok(book.validateBookImport(source({ruleSearch})).reason)
+  }
+  assert.ok(book.validateBookImport(source({ruleSearch:JSON.stringify({bookList:'.card'}),jsLib:'non-executed fixture'})).reason)
+  assert.deepEqual(calls,[])
+})

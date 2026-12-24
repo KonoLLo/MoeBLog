@@ -10,6 +10,7 @@
 
 | 原版语义 | MoeBLog 实现 | 回归测试 |
 | --- | --- | --- |
+| 普通旧版规则对象的 JSON 字符串表示 | 仅解码为静态对象数据，空值视为未配置；不激活动态字符串包装规则 | 合成旧版书源导入与搜索 |
 | 静态文本字段获取多匹配结果（普通 CSS / 旧式选择器） | 静态元数据以换行拼接；地址仍使用原单值路径 | 多作者、多简介与两个目录地址 |
 | JSON 文本字段返回列表时换行连接 | 静态 JSONPath 元数据列表拼接 | 作者、简介、分类列表 |
 | `textNodes` 提取各直接文本节点并过滤空白 | 每个直接文本节点先去除首尾空白、忽略空节点，保留换行分隔 | 带嵌套元素的合成文字 |
@@ -24,6 +25,7 @@
 
 原版对照文件：
 
+- [SearchRule.kt（规则对象反序列化）](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/data/entities/rule/SearchRule.kt)
 - [AnalyzeByJSoup.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSoup.kt)
 - [AnalyzeByJSonPath.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSonPath.kt)
 - [BookSourceExtensions.kt（发现分类格式）](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/help/source/BookSourceExtensions.kt)

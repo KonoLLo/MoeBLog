@@ -143,6 +143,12 @@ async function check(name,fn){
     const saved=db.prepare('SELECT name,enabled,rule_json FROM book_sources WHERE source_url=?').get(rules.bookSourceUrl)
     assert.equal(saved.name,rules.bookSourceName);assert.equal(saved.enabled,0);assert.deepEqual(JSON.parse(saved.rule_json),rules)
     assert.equal((await request('/api/read/admin/sources','POST',null,true)).data.skipped,1)
+    const wrapped={...rules,bookSourceName:'旧版静态包装',bookSourceUrl:'https://fixture.invalid/wrapped',ruleSearch:JSON.stringify({bookList:'.card',name:'.title@text',bookUrl:'a@href'})}
+    const legacy=await request('/api/read/admin/sources','POST',wrapped,true)
+    assert.equal(legacy.data.added,1)
+    const persisted=db.prepare('SELECT rule_json FROM book_sources WHERE source_url=?').get(wrapped.bookSourceUrl)
+    assert.deepEqual(JSON.parse(persisted.rule_json).ruleSearch,JSON.parse(wrapped.ruleSearch))
+    db.prepare('DELETE FROM book_sources WHERE source_url=?').run(wrapped.bookSourceUrl)
     db.prepare('DELETE FROM book_sources WHERE source_url=?').run(rules.bookSourceUrl)
   })
   // Optional user-supplied subscription file: static import only, no rule
