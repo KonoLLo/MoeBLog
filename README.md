@@ -187,7 +187,6 @@ npx wrangler secret put ADMIN_PASSWORD
 - **Live2D：** Whale 模型不随正式构建进入 `dist/`，请在站点设置中配置有权使用的资源 CDN 或独立模型地址。
 - **酒馆：** 在站点设置 → 集成与代理中填写独立部署的 SillyTavern 地址，并允许相应站点嵌入。
 - **域名续期：** 默认关闭，按需参阅 [DNSHE 续期配置](docs/dnshe-renewal.md)。
-- **书源：** 参阅 [Sigma 规则兼容说明](docs/reader-rule-compatibility.md)。
 
 ## 本地开发
 
