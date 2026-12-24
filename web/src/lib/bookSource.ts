@@ -286,7 +286,7 @@ async function requestRaw(
   sourceKey?: string,
   signal?: AbortSignal,
   fresh = false,
-): Promise<{ status: number; text: string; polluted: boolean; responseHeaders?: Record<string,string> }> {
+): Promise<{ status: number; text: string; polluted: boolean; failureOrigin?: string; responseHeaders?: Record<string,string> }> {
   throwIfAborted(signal)
   if(rawUrl.startsWith('data:')){
     const text=decodeLegadoDataAddress(rawUrl)
@@ -317,7 +317,7 @@ async function requestRaw(
     if (Object.keys(headers).length) init.headers = headers
     const r = await fetch(`/proxy/fetch?k=${encodeURIComponent(key)}&u=${encodeURIComponent(url)}`, init)
     const text = await decodeBody(r)
-    return { status: r.status, text, polluted: r.headers.get('x-moe-polluted') === '1',responseHeaders:{'content-type':r.headers.get('content-type')??'','retry-after':r.headers.get('retry-after')??''} }
+    return { status: r.status, text, polluted: r.headers.get('x-moe-polluted') === '1',failureOrigin:r.headers.get('x-moe-response-origin')??undefined,responseHeaders:{'content-type':r.headers.get('content-type')??'','retry-after':r.headers.get('retry-after')??''} }
   }
 
   if (dedupeKey) {
@@ -339,11 +339,15 @@ async function request(
   const res = await requestRaw(rawUrl, referer, opts, sourceId, sourceKey, signal, fresh)
   if (res.status === 403 && /^https:\/\/ixdzs8\.com\//i.test(rawUrl))
     throw Error('爱下电子书返回 403，暂时无法从本站加载。可前往原站或切换书源。')
-  if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
+  if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text, res.failureOrigin)
   return res.text
 }
 
-function errorFromBody(status: number, text: string): Error {
+function errorFromBody(status: number, text: string, origin?: string): Error {
+  if(status>=500&&status<600){
+    const reason=origin==='upstream'?'源站服务异常':origin==='gateway'?'本站转发异常':'服务异常（来源未确认）'
+    return new Error(reason+' · HTTP '+status)
+  }
   if(status===401)return new Error('该书源需要登录；本站仅支持无需登录的书源')
   if(status===403&&/just a moment|cf-chl-|challenge-platform/i.test(text))return new Error('源站要求浏览器验证，请换源或前往原站')
   const trimmed = text.trim()
@@ -697,7 +701,7 @@ async function fetchChapterText(
       // 非 JSON 或结构变化
     }
   }
-  if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text)
+  if (res.status < 200 || res.status >= 300) throw errorFromBody(res.status, res.text, res.failureOrigin)
   let polluted = res.polluted || pollutedBookRaw(res.text)
   if (polluted && !fresh) {
     for (let attempt = 0; attempt < 2 && polluted; attempt++) {

@@ -21,6 +21,9 @@ export function problem(error: unknown) {
   const s = String(error)
   if (/直测受限|需要播放页解析/.test(s)) return '无法直测'
   if (/未能完整载入/.test(s)) return '内容不完整'
+  if (/源站服务异常/.test(s)) return '源站服务异常'
+  if (/本站转发异常/.test(s)) return '本站转发异常'
+  if (/服务异常（来源未确认）/.test(s)) return '服务异常（来源未确认）'
   if (/超时|timeout|timed out/i.test(s)) return '请求超时'
   if (/401|登录|未授权/.test(s)) return '需要登录'
   if (/403|拒绝|拦截/.test(s)) return '访问被拒'

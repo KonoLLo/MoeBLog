@@ -58,6 +58,10 @@ app.onError((err, c) => {
   })
   const res = c.json({ error: '服务器内部错误' }, 500, { 'Content-Type': 'application/json; charset=utf-8' })
   res.headers.set('X-Request-Id', requestId)
+  if (c.req.path === '/proxy/fetch') {
+    res.headers.set('X-Moe-Response-Origin', 'gateway')
+    res.headers.set('Cache-Control', 'no-store')
+  }
   return res
 })
 

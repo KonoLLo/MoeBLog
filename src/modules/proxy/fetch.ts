@@ -597,5 +597,7 @@ export async function handleFetch(c: Context<Env>) {
 
   // 盾页或「图片地址返回 HTML」统一转成可重试的网关错误，客户端退避后会再试
   const status = ok && suspicious ? (challenge ? 503 : 502) : upstream.status
+  // Fixed, site-generated diagnostic only; do not copy any upstream marker.
+  if (upstream.status >= 500) out.set('X-Moe-Response-Origin', 'upstream')
   return new Response(body, { status, headers: out })
 }

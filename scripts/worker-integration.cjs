@@ -44,7 +44,7 @@ async function request(path,method='GET',body,admin=false,extraHeaders={}){
   const resp=await app.fetch(new Request(origin+path,{method,headers,...(body!==undefined?{body:body instanceof FormData?body:JSON.stringify(body)}:{})}),env,{waitUntil(p){waits.push(p)},passThroughOnException(){}})
   await Promise.allSettled(waits)
   const text=await resp.text();let data;try{data=JSON.parse(text)}catch{data=text}
-  return {status:resp.status,data,cookie:resp.headers.get('set-cookie'),cacheControl:resp.headers.get('cache-control')}
+  return {status:resp.status,data,cookie:resp.headers.get('set-cookie'),cacheControl:resp.headers.get('cache-control'),responseOrigin:resp.headers.get('x-moe-response-origin')}
 }
 async function check(name,fn){
   await fn();results.push(name);console.log('PASS',name)
@@ -133,6 +133,53 @@ async function check(name,fn){
     assert.ok(JSON.stringify(list.data).includes('本地小说模拟源'))
     const row=db.prepare("SELECT id FROM book_sources WHERE name='本地小说模拟源'").get()
     assert.equal((await request('/api/read/admin/sources/'+row.id,'DELETE',undefined,true)).status,200)
+  })
+  await check('book proxy marks a synthetic origin HTTP 500 without copying remote diagnostics',async()=>{
+    const sourceUrl='https://fixture.invalid/book-errors'
+    const imported=await request('/api/read/admin/sources','POST',{bookSourceName:'Local error fixture',bookSourceUrl:sourceUrl,bookSourceType:0},true)
+    assert.equal(imported.status,201)
+    const sourceId=imported.data.mapping[0].sourceId
+    const signed=await request('/api/read/sign','POST',{base:sourceUrl,referer:sourceUrl,sourceId})
+    assert.equal(signed.status,200)
+    const previous=globalThis.fetch
+    let mocked=0
+    try{
+      globalThis.fetch=async input=>{
+        if(String(input)===sourceUrl){
+          mocked++
+          return new Response('synthetic upstream failure',{status:500,headers:{'Content-Type':'text/plain','X-Moe-Response-Origin':'forged'}})
+        }
+        throw Error('network disabled in fixture')
+      }
+      const result=await request('/proxy/fetch?k='+encodeURIComponent(signed.data.key)+'&u='+encodeURIComponent(sourceUrl))
+      assert.equal(result.status,500)
+      assert.equal(result.responseOrigin,'upstream')
+      assert.equal(result.cacheControl,'no-store')
+      assert.equal(mocked,1)
+      // A broken synthetic response stream causes a local Worker exception,
+      // not an upstream HTTP status; the ordinary error handler must label it.
+      globalThis.fetch=async input=>{
+        if(String(input)===sourceUrl){
+          mocked++
+          return new Response(new ReadableStream({start(controller){controller.error(Error('synthetic stream error'))}}),{
+            status:200,headers:{'Content-Type':'text/html'}
+          })
+        }
+        throw Error('network disabled in fixture')
+      }
+      const log=console.error
+      try{
+        console.error=()=>{}
+        const gateway=await request('/proxy/fetch?k='+encodeURIComponent(signed.data.key)+'&u='+encodeURIComponent(sourceUrl))
+        assert.equal(gateway.status,500)
+        assert.equal(gateway.responseOrigin,'gateway')
+        assert.equal(gateway.cacheControl,'no-store')
+        assert.equal(mocked,2)
+      }finally{console.error=log}
+    }finally{
+      globalThis.fetch=previous
+      await request('/api/read/admin/sources/'+sourceId,'DELETE',undefined,true)
+    }
   })
   await check('book import reports invalid and duplicate rows, honors disabled state and retains original rules',async()=>{
     const rules={bookSourceName:'本地校验源',bookSourceUrl:'https://fixture.invalid/validation',enabled:false,ruleSearch:{},ruleToc:{},ruleContent:{}}

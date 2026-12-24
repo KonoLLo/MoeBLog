@@ -473,3 +473,17 @@ test('measurement marks incomplete and timeout results without treating cancella
     assert.equal(book.readBookDiagnostics()[0].state,'请求超时')
   }finally{if(previous===undefined)delete globalThis.sessionStorage;else globalThis.sessionStorage=previous}
 })
+
+test('server error labels distinguish upstream, gateway and unknown without guessing or leaking body',async()=>{
+  for(const [marker,expected,state] of [['upstream','源站服务异常','upstream_error'],['gateway','本站转发异常','gateway_error'],['','服务异常（来源未确认）','server_error']]){
+    book.cacheClear()
+    const headers={'content-type':'application/json'}
+    if(marker)headers['x-moe-response-origin']=marker
+    routes.set(origin+'/book',()=>new Response(JSON.stringify({error:'synthetic detail never displayed'}),{status:500,headers}))
+    await assert.rejects(book.bookInfo(source(),origin+'/book'),error=>{
+      assert.equal(error.message,expected+' · HTTP 500')
+      assert.equal(book.bookLoadFailure(error),state)
+      return true
+    })
+  }
+})

@@ -1,7 +1,7 @@
 // Only local, fixed-vocabulary diagnostic records. No source rule, URL,
 // search keyword, response, script output or credential is recorded.
 const stages=new Set(['分类定义','发现','分类书目','搜索','详情','目录','正文'])
-const states=new Set(['正常','无结果','内容不完整','无法直测','请求超时','需要登录','访问被拒','请求受限','网络异常','规则异常','加载失败'])
+const states=new Set(['正常','无结果','内容不完整','无法直测','请求超时','需要登录','访问被拒','请求受限','网络异常','规则异常','加载失败','源站服务异常','本站转发异常','服务异常（来源未确认）'])
 const limit=800
 const key='moe.book.diagnostics.1'
 export type BookDiagnostic = {source:number;stage:string;state:string;at:number;ms:number}
