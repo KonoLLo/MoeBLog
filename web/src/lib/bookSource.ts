@@ -3,6 +3,7 @@ import { runtimeOf, ctxOf, rowContext, jsInput, typedRuleValue, serializeElement
 import { applyRegex, splitRuleRegex, purify } from './sigmaTextRules'
 import { compileSigmaUniform, executeSigmaUniform, zipSigmaColumns, scanSigmaOperators, compileSigmaTextTree, executeSigmaTextTree } from './sigmaRuleCore'
 import { bookQueryAll } from './bookCssText'
+import { resolveSigmaXPathMetadata, resolveSigmaXPathElementLayout } from './sigmaXPathText'
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, chapterUrls, type Chapter } from './chapterChoice'
@@ -912,6 +913,10 @@ async function pickMetadata(ctx:RuleCtx,root:any,rule:string|undefined,baseUrl:s
   }
   const staticRule=!!raw&&!/@(?:js|webjs|put|get):|<js>|\{\{|##|%%/i.test(raw)
   const jsonStructure=scanSigmaOperators(raw)
+  if(staticRule&&typeof root?.querySelectorAll==='function'&&isXPathRule(raw)){
+    const value=resolveSigmaXPathMetadata(root,raw)
+    if(value!==undefined)return value
+  }
   if(staticRule&&isPlainObjectRoot(root)&&jsonStructure.operators.length){
     const tree=compileSigmaTextTree(raw,part=>/^(?:@json:\s*)?\$[.[]/i.test(part))
     if(tree){
@@ -2145,7 +2150,10 @@ async function contentRaw(
       next = await pick(ctx, data, rc.nextContentUrl, baseUrl)
       } else {
         const doc=parsed.root
-        html=interleaved??await pick(ctx,doc,rc.content,baseUrl,true)
+        const xpathLayout=sourceMediaKind(src)==='text'&&runtimeMediaKind(ctx.book.type)==='text'&&/^https?:\/\//i.test(url)
+          ?resolveSigmaXPathElementLayout(doc,rc.content,textOnlyLayout):undefined
+        if(xpathLayout!==undefined)staticAll=true
+        html=interleaved??xpathLayout??await pick(ctx,doc,rc.content,baseUrl,true)
         next=await pick(ctx,doc,rc.nextContentUrl,baseUrl)
       }
     }

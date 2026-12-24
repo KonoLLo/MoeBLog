@@ -576,3 +576,53 @@ test('Sigma mixed JSON text keeps predicate operators nested and preserves zero 
   const result=await book.bookInfo(s,origin+'/mixed-json-predicate')
   assert.equal(result.intro,'甲||乙\n丙\n0\nfalse')
 })
+
+test('ordinary book metadata routes XPath text union through the isolated ordered merge while keeping the toc address ordinary',async()=>{
+  const previous=globalThis.DOMParser,calls=[]
+  globalThis.DOMParser=class extends previous{
+    parseFromString(input,mime){
+      const doc=super.parseFromString(input,mime)
+      // Fixed evaluator stub because linkedom does not support native XPath.
+      // This is an end-to-end routing fixture, not browser XPath validation.
+      if(input.includes('xpathfixture'))doc.evaluate=rule=>{
+        calls.push(rule)
+        const nodes=rule==='//p[1]/text()'?[doc.querySelector('p.first').firstChild]:rule==='//p[2]/text()'?[doc.querySelector('p.second').firstChild]:[]
+        let i=0;return {resultType:4,iterateNext:()=>nodes[i++]??null}
+      }
+      return doc
+    }
+  }
+  try{
+    const s=source({ruleBookInfo:{name:'h1@text',intro:'@xpath://p[2]/text() | //p[1]/text() | //p[1]/text()',tocUrl:'.toc@href'}})
+    respond('/xpath-meta','<h1>合成书</h1><p class="first">甲</p><p class="second">乙</p><a class="toc" href="/toc">目录</a><i> xpathfixture </i>')
+    const result=await book.bookInfo(s,origin+'/xpath-meta')
+    assert.equal(result.intro,'乙\n甲\n甲')
+    assert.equal(result.tocUrl,origin+'/toc')
+    assert.deepEqual(calls,['//p[2]/text()','//p[1]/text()','//p[1]/text()'])
+  }finally{globalThis.DOMParser=previous}
+})
+
+
+test('ordinary text XPath element chapter retains paragraph layout but does not introduce resource-bearing markup',async()=>{
+  const previous=globalThis.DOMParser,calls=[]
+  globalThis.DOMParser=class extends previous{
+    parseFromString(input,mime){
+      const doc=super.parseFromString(input,mime)
+      if(input.includes('xpathbodyfixture'))doc.evaluate=rule=>{
+        calls.push(rule);const nodes=rule==='//div[@id="body"]'?[doc.querySelector('#body')]:[];let i=0
+        return {resultType:4,iterateNext:()=>nodes[i++]??null}
+      }
+      return doc
+    }
+  }
+  try{
+    const s=source({ruleContent:{content:'@xpath://div[@id="body"]'}})
+    respond('/xpath-chapter','<div id="body"><p>原创第一段</p><p>原创第二段<strong>加粗</strong></p><img src="https://fixture.invalid/image"><script>不可显示</script><a href="/other">文字链接</a></div><i>xpathbodyfixture</i>')
+    const html=await book.content(s,origin+'/xpath-chapter')
+    assert.match(html,/<p>原创第一段<\/p>/)
+    assert.match(html,/<p>原创第二段<strong>加粗<\/strong><\/p>/)
+    assert.match(html,/文字链接/)
+    assert.doesNotMatch(html,/<img|<script|<a\b|href=|src=|不可显示/)
+    assert.deepEqual(calls,['//div[@id="body"]'])
+  }finally{globalThis.DOMParser=previous}
+})

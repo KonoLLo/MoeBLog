@@ -55,3 +55,9 @@
 
 - 普通 JSON 文本元数据按原版 `RuleAnalyzer` / `AnalyzeByJSonPath.getString` 的首个顶层运算符分组，再递归处理子组。`a&&b||c&&d` 不再在 `b` 命中后漏掉 `d`。仅静态 JSON 文本使用共享预算的新树；不改变地址、书目/目录列表、动态规则、私有投影或网络路径。Jsoup 的混合规则组并非同一递归实现，未套用这一规则。
 - `MOE_XPATH_REFERENCE_DIR=/path/to/verified-jars node scripts/sigma-xpath-reference.cjs`：使用同版本 JsoupXpath 2.5.3、Jsoup 1.16.2 和锁定摘要的依赖，对照标准 JVM XPath。13 项中 9 项一致，4 项有实际差异：并集顺序、括号后全局索引、`string()` 函数和元素结果序列化。这个实验不是浏览器结果，也不证明网站现有 XPath 已兼容全部规则。当前浏览器无法访问隔离的本地测试页，故保留既有 XPath 运行路径，记录差异等待实际浏览器复验，而不直接修改地址或目录选择能力。
+
+### XPath 纯文本兼容补强
+
+- `MOE_XPATH_REFERENCE_DIR=/path/to/verified-jars node scripts/sigma-xpath-union-diff.cjs`：6/6。用原版 JsoupXpath 的并集合并输出，对照独立标准 JVM XPath 的各操作数，再由新纯文本合并器按操作数顺序组合；包含重复节点、重复值、引号里的管道及空操作数。普通文本元数据路径和混合组短路已加入测试，未改动地址、目录列表、JS 选择器或网络权限。实际浏览器 XPath 仍待复验。
+- 普通纯文字正文的静态 XPath 元素结果可以保留段落/强调等排版，但继续使用项目已有的无属性、无资源、无活动内容的文字排版边界；替换后再次净化。取 URL、媒体、列表和脚本仍走原路径。合成接口测试覆盖段落、去掉图片/链接属性/脚本；没有直接复制原版元素 HTML。
+- 原版依赖在合成测试中不支持的全局括号索引和 `string()` 函数，不主动移除项目既有标准浏览器 XPath 行为。它们是兼容差异而非必然需要禁用的功能。浏览器真实验证和92源真实验收依旧未完成。

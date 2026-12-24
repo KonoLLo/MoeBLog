@@ -6,8 +6,8 @@ const {join}=require('node:path')
 const dir=mkdtempSync(join(tmpdir(),'moe-sigma-core-'))
 after(()=>rmSync(dir,{recursive:true,force:true}))
 const bundle=join(dir,'core.cjs')
-require('esbuild').buildSync({stdin:{contents:"export * from './web/src/lib/sigmaRuleCore'; export {jsonPath} from './src/lib/legadoJsonPath'; export {purify,splitRuleRegex} from './web/src/lib/sigmaTextRules'; export {ctxOf,rowContext,jsInput,typedRuleValue,serializeElements} from './web/src/lib/sigmaRuleContext';",resolveDir:join(__dirname,'..'),loader:'ts'},bundle:true,format:'cjs',platform:'node',outfile:bundle,logLevel:'silent'})
-const {scanSigmaOperators,compileSigmaUniform,compileSigmaTextTree,executeSigmaTextTree,zipSigmaColumns,executeSigmaUniform,jsonPath,purify,splitRuleRegex,ctxOf,rowContext,jsInput,typedRuleValue,serializeElements}=require(bundle)
+require('esbuild').buildSync({stdin:{contents:"export * from './web/src/lib/sigmaRuleCore'; export * from './web/src/lib/sigmaXPathText'; export {jsonPath} from './src/lib/legadoJsonPath'; export {purify,splitRuleRegex} from './web/src/lib/sigmaTextRules'; export {ctxOf,rowContext,jsInput,typedRuleValue,serializeElements} from './web/src/lib/sigmaRuleContext';",resolveDir:join(__dirname,'..'),loader:'ts'},bundle:true,format:'cjs',platform:'node',outfile:bundle,logLevel:'silent'})
+const {splitSigmaXPathTextUnion,evaluateSigmaXPathText,resolveSigmaXPathMetadata,resolveSigmaXPathElementLayout,scanSigmaOperators,compileSigmaUniform,compileSigmaTextTree,executeSigmaTextTree,zipSigmaColumns,executeSigmaUniform,jsonPath,purify,splitRuleRegex,ctxOf,rowContext,jsInput,typedRuleValue,serializeElements}=require(bundle)
 test('reference lexer preserves quoted attributes, nested JSON predicates, escapes and parentheses',()=>{
   const text='$.items[?(@.name=="a&&b" || @.tag=="[x]")]&&@css:[data-x="a%%b"]&&.escaped\\&\\&'
   assert.deepEqual(scanSigmaOperators(text),{parts:['$.items[?(@.name=="a&&b" || @.tag=="[x]")]','@css:[data-x="a%%b"]','.escaped\\&\\&'],operators:['&&','&&'],balanced:true})
@@ -102,4 +102,41 @@ test('reference JSON/XPath text grouping splits all first-operator occurrences a
   assert.deepEqual(seen,['empty','b','c'])
   for(const rule of ['a&&b%%c','a||b@js:result','a&&b{{x}}','a&&b[','a&&','a&&b##x'])assert.equal(compileSigmaTextTree(rule,()=>true),undefined)
   assert.equal(compileSigmaTextTree('a&&b',p=>p==='a'),undefined)
+})
+
+
+test('XPath static text union preserves original operand order, duplicate matches and quoted pipes',()=>{
+  const rule='@xpath://p[contains(text(),"甲|乙")]/text() | //p[2]/text() | //p[2]/text()'
+  const parts=['//p[contains(text(),"甲|乙")]/text()','//p[2]/text()','//p[2]/text()']
+  assert.deepEqual(splitSigmaXPathTextUnion(rule),parts)
+  assert.equal(evaluateSigmaXPathText(rule,part=>part===parts[0]?['甲|乙']:['丙']),'甲|乙\n丙\n丙')
+  for(const bad of ['//a/@href | //a/@href','//a | //b','//a/text() || //b/text()','//a[bad/text() | //b/text()','//a/text()@js:result | //b/text()'])assert.equal(splitSigmaXPathTextUnion(bad),undefined)
+})
+
+test('XPath metadata compatibility calls the existing evaluator interface only on ordered text operands',()=>{
+  const calls=[]
+  const rows={'//a[2]/text()':['乙'],'//a[1]/text()':['甲'],'//empty/text()':[],'//last/text()':['末']}
+  // Stub native Document.evaluate's result shape; this exercises the actual
+  // compatibility and existing evaluator plumbing, not a real browser XPath.
+  const doc={evaluate(rule){calls.push(rule);const nodes=(rows[rule]??[]).map(textContent=>({nodeType:3,textContent}));let i=0;return {resultType:4,iterateNext:()=>nodes[i++]??null}}}
+  const root={ownerDocument:doc}
+  assert.equal(resolveSigmaXPathMetadata(root,'@xpath://a[2]/text() | //a[1]/text() | //a[1]/text()'),'乙\n甲\n甲')
+  assert.deepEqual(calls,['//a[2]/text()','//a[1]/text()','//a[1]/text()'])
+  calls.length=0
+  assert.equal(resolveSigmaXPathMetadata(root,'@xpath://a[2]/text()&&//a[1]/text()||//empty/text()&&//last/text()'),'乙\n甲\n末')
+  assert.deepEqual(calls,['//a[2]/text()','//a[1]/text()','//last/text()'])
+  calls.length=0
+  assert.equal(resolveSigmaXPathMetadata(root,'@xpath://a/@href | //b/@href'),undefined)
+  assert.deepEqual(calls,[])
+})
+
+
+test('XPath ordinary text chapter layout uses the existing formatter only for bounded element results',()=>{
+  const calls=[]
+  const root={ownerDocument:{evaluate(rule){calls.push(rule);let n=0;return {resultType:4,iterateNext:()=>n++===0?{nodeType:1,outerHTML:'<div><p>甲</p><p>乙</p></div>'}:null}}}}
+  assert.equal(resolveSigmaXPathElementLayout(root,'@xpath://div',input=>input),'<div><p>甲</p><p>乙</p></div>')
+  assert.equal(resolveSigmaXPathElementLayout(root,'@xpath://div/@href',()=>{throw Error('must not format address')}),undefined)
+  assert.equal(resolveSigmaXPathElementLayout(root,'@xpath://div/text()',()=>{throw Error('must not format text node')}),undefined)
+  assert.equal(resolveSigmaXPathElementLayout(root,'@xpath://div | //p',()=>{throw Error('must not expand union element list')}),undefined)
+  assert.deepEqual(calls,['//div'])
 })
