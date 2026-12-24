@@ -96,3 +96,11 @@ test('actual runner ordinary chapter-number conversion matches common original t
 test('actual runner source key alias only exposes an already available public source identifier',()=>{
   expectResult('source.key===source.getKey() && source.key===source.bookSourceUrl','','true',{sourceKey:'https://fixture.invalid/'})
 })
+test('actual runner converts ordinary traditional text using the complete local t2s dictionary',()=>{
+  expectResult('java.t2s(result)','繁體中文閱讀','繁体中文阅读')
+  expectResult('java.t2s(result)','第十二章 風起雲湧','第十二章 风起云涌')
+  expectResult('java.t2s(result)','皇后與後宮，乾隆與乾燥','皇后与后宫，乾隆与干燥')
+  expectResult('java.t2s(result)','頭髮發展，著作與看著','头发发展，著作与看著')
+  expectResult('java.t2s(result)','ABC 123 😀\n測試\t文字\n','ABC 123 😀\n测试\t文字\n')
+  expectResult('java.t2s(result)','','')
+})

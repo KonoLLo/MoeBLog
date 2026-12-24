@@ -1,0 +1,11 @@
+Traditional-to-simplified dictionary data
+Source: quick-transfer-core 0.2.17, com.github.liuyueyi:quick-transfer-core
+https://github.com/liuyueyi/quick-chinese-transfer
+Maintainer: liuyueyi (YiHui)
+Dictionary upstream: HanLP, https://github.com/hankcs/HanLP/tree/1.x/data/dictionary/tc
+License: Apache License, Version 2.0 (see Apache-2.0.txt).
+Source artifact: https://repo.maven.apache.org/maven2/com/github/liuyueyi/quick-transfer-core/0.2.17/quick-transfer-core-0.2.17.jar
+Artifact SHA-256: 35736484ea26ae4452bd24c713c61a171f80b5fd842ab17c5c6411c3d5fa7a70
+Dictionary entry tc/t2s.txt SHA-256: 49fa0a27f53095cacbee9668d41cd05b9ce1a74d09931666faa04ebbacc7b2f0
+The unchanged dictionary text is embedded as string data in book-source-sandbox.html.
+Conversion logic is an independent implementation; no Java source is copied.
