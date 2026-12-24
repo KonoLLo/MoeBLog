@@ -1,10 +1,13 @@
 /** JSONPath 常用子集。过滤器严格解析字面量，不运行脚本。 */
+type FilterComparison={kind:'filter';fields:Array<{kind:'field';key:string;index?:number}>;op:string;value:unknown}
+type LiteralPredicate=FilterComparison|{kind:'and'|'or';children:LiteralPredicate[]}
 type JsonSelector =
   | { kind:'field'; key:string; index?:number }
   | { kind:'wildcard' }
   | { kind:'union'; fields:Array<Extract<JsonSelector,{kind:'field'}>> }
   | { kind:'slice'; start?:number; end?:number; step:number }
-  | { kind:'filter'; fields:Array<Extract<JsonSelector,{kind:'field'}>>; op:string; value:unknown }
+  | FilterComparison
+  | {kind:'logicalFilter';predicate:LiteralPredicate}
 type JsonToken = { selector:JsonSelector; recursive:boolean }
 
 function quoted(raw:string):string|undefined {
@@ -82,7 +85,7 @@ function commaParts(raw:string):string[] {
   return parts
 }
 
-function filterSelector(raw:string):JsonSelector|undefined {
+function filterSelector(raw:string):FilterComparison|undefined {
   if(!raw.startsWith('?(')||!raw.endsWith(')'))return
   const text=raw.slice(2,-1).trim()
   let quote='',depth=0,at=-1,op=''
@@ -116,10 +119,58 @@ function filterSelector(raw:string):JsonSelector|undefined {
   return {kind:'filter',fields:tokens.map(t=>t.selector as Extract<JsonSelector,{kind:'field'}>),op,value}
 }
 
-function bracketSelector(raw:string,filters:boolean):JsonSelector|undefined {
+/** Understand only literal data predicates. No script, regex, helper
+ * invocation or dynamic path evaluation. Enabled explicitly by the ordinary
+ * static text resolver, not the existing sandbox/required-field caller. */
+function literalLogicalFilter(raw:string):JsonSelector|undefined {
+  if(!raw.startsWith('?(')||!raw.endsWith(')')||raw.length>2048)return
+  let nodes=0
+  function parse(input:string,depth:number):LiteralPredicate|undefined {
+    if(depth>8||++nodes>64)return
+    const text=input.trim()
+    if(!text)return
+    let quote='',invalid=false
+    const stack:string[]=[],ors:number[]=[],ands:number[]=[]
+    let outerEnd=-1
+    for(let i=0;i<text.length;i++){
+      const c=text[i]
+      if(quote){
+        if(c==='\\')i++
+        else if(c===quote)quote=''
+        continue
+      }
+      if(c==='"'||c==="'"){quote=c;continue}
+      if(c==='('||c==='['){stack.push(c=== '('?')':']');continue}
+      if(c===')'||c===']'){
+        if(stack.pop()!==c)invalid=true
+        if(!stack.length&&text[0]==='('&&outerEnd<0)outerEnd=i
+        continue
+      }
+      if(stack.length)continue
+      const op=text.slice(i,i+2)
+      if(op==='||'||op==='&&'){(op==='||'?ors:ands).push(i);i++}
+    }
+    if(invalid||quote||stack.length)return
+    if(outerEnd===text.length-1)return parse(text.slice(1,-1),depth+1)
+    const separators=ors.length?ors:ands
+    if(!separators.length)return filterSelector('?('+text+')')
+    const children:LiteralPredicate[]=[]
+    let start=0
+    for(const end of [...separators,text.length]){
+      const child=parse(text.slice(start,end),depth+1)
+      if(!child)return
+      children.push(child);start=end+2
+    }
+    return {kind:ors.length?'or':'and',children}
+  }
+  const predicate=parse(raw.slice(2,-1),0)
+  return predicate?{kind:'logicalFilter',predicate}:undefined
+}
+
+function bracketSelector(raw:string,filters:boolean,logical=false):JsonSelector|undefined {
   const text=raw.trim()
   if(text==='*')return {kind:'wildcard'}
-  if(text.startsWith('?('))return filters?filterSelector(text):undefined
+  if(text.startsWith('?('))return filters?(filterSelector(text)??(logical?literalLogicalFilter(text):undefined)):undefined
   const slice=text.match(/^(-?\d+)?\s*:\s*(-?\d+)?\s*(?::\s*(-?\d+)?\s*)?$/)
   if(slice){
     const nums=slice.slice(1).map(n=>n===undefined?undefined:Number(n))
@@ -135,7 +186,7 @@ function bracketSelector(raw:string,filters:boolean):JsonSelector|undefined {
   return fieldSelector(text)
 }
 
-function tokenize(path:string,filters=true):JsonToken[]|undefined {
+function tokenize(path:string,filters=true,logical=false):JsonToken[]|undefined {
   const text=path.trim()
   if(text.length>8192)return
   let i=text.startsWith('$')?1:0
@@ -150,7 +201,7 @@ function tokenize(path:string,filters=true):JsonToken[]|undefined {
     if(text[i]==='['){
       const end=endBracket(text,i)
       if(end<0)return
-      selector=bracketSelector(text.slice(i+1,end),filters)
+      selector=bracketSelector(text.slice(i+1,end),filters,logical)
       i=end+1
     }else{
       const start=i
@@ -167,8 +218,8 @@ function tokenize(path:string,filters=true):JsonToken[]|undefined {
 // Strict mode is used only by the bounded local interleave bridge: malformed
 // or over-budget operand must not silently turn into an empty column. A shared
 // budget keeps all columns within the existing single-evaluation JSONPath cap.
-export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:{remaining:number};requirePath?:boolean}):any {
-  const tokens=tokenize(path)
+export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:{remaining:number};requirePath?:boolean;logicalFilters?:boolean}):any {
+  const tokens=tokenize(path,true,options?.logicalFilters===true&&!options?.requirePath)
   if(!tokens){if(options?.strict)throw Error('JSONPath rule invalid');return ''}
   let nodes=[root],many=false
   const budget=options?.budget??{remaining:50000}
@@ -183,6 +234,24 @@ export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:
     const key=Array.isArray(node)&&sel.index!==undefined?String(sel.index<0?node.length+sel.index:sel.index):sel.key
     if(options?.requirePath&&(!node||typeof node!=='object'||Array.isArray(node)!==(sel.index!==undefined)||!Object.hasOwn(node,key)))throw Error('JSONPath required field missing')
     return node!=null&&Object.hasOwn(node,key)?[node[key]]:[]
+  }
+  function matches(child:any,selector:LiteralPredicate):boolean {
+    if(selector.kind!=='filter'){
+      spend()
+      return selector.kind==='and'?selector.children.every(part=>matches(child,part)):selector.children.some(part=>matches(child,part))
+    }
+    spend(selector.fields.length+1)
+    let val:any=child
+    for(const f of selector.fields){const next=field(val,f);if(!next.length)return false;val=next[0]}
+    const value=selector.value
+    if(selector.op==='==')return val===value
+    if(selector.op==='!=')return val!==value
+    if((typeof val==='object'&&val!==null)||typeof val==='function'||typeof val==='symbol')return false
+    // Retain legacy primitive relational coercion without invoking object methods.
+    if(selector.op==='>')return val>(value as any)
+    if(selector.op==='<')return val<(value as any)
+    if(selector.op==='>=')return val>=(value as any)
+    return val<=(value as any)
   }
   function apply(node:any,selector:JsonSelector):any[]{
     spend()
@@ -201,20 +270,8 @@ export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:
         for(let j=start;step>0?j<end:j>end;j+=step){spend();if(Object.hasOwn(node,j))out.push(node[j])}
         return out
       }
-      case 'filter':return children(node).filter(child=>{
-        spend(selector.fields.length+1)
-        let val:any=child
-        for(const f of selector.fields){const next=field(val,f);if(!next.length)return false;val=next[0]}
-        const value=selector.value
-        if(selector.op==='==')return val===value
-        if(selector.op==='!=')return val!==value
-        if((typeof val==='object'&&val!==null)||typeof val==='function'||typeof val==='symbol')return false
-        // Retain legacy primitive relational coercion without invoking object methods.
-        if(selector.op==='>')return val>(value as any)
-        if(selector.op==='<')return val<(value as any)
-        if(selector.op==='>=')return val>=(value as any)
-        return val<=(value as any)
-      })
+      case 'filter':return children(node).filter(child=>matches(child,selector))
+      case 'logicalFilter':return children(node).filter(child=>matches(child,selector.predicate))
     }
   }
   try{
@@ -257,7 +314,7 @@ export function normalizePrivateJsonPath(raw:unknown):string|null{
  const tokens=tokenize(text,false)
  if(!tokens||tokens.length<1||tokens.length>12)return null
  for(const {recursive,selector:s} of tokens){
-  if(recursive||s.kind==='filter')return null
+  if(recursive||s.kind==='filter'||s.kind==='logicalFilter')return null
   if(s.kind==='field'&&!privateField(s)||s.kind==='union'&&(s.fields.length>16||!s.fields.every(privateField)))return null
   if(s.kind==='slice'&&(!privateIndex(s.start)||!privateIndex(s.end)||!privateIndex(s.step)))return null
  }

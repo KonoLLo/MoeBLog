@@ -869,6 +869,42 @@
       }
     }
 
+    // Pure chapter-title conversion. This handles ordinary decimal/full-width
+    // and Chinese numeral titles locally; no host API, content fetch or code evaluation.
+    function numericChapterTitle(value) {
+      if(value===null||value===undefined)return null
+      var title=toStr(value)
+      if(title.length>4096)return title
+      var match=/(第)(.+?)(章)/.exec(title)
+      if(!match)return title
+      var number=match[2].replace(/[！-～]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-65248)}).replace(/\s+/g,'')
+      var result=-1
+      if(/^[+-]?\d+$/.test(number)){
+        var decimal=Number(number)
+        if(Number.isInteger(decimal)&&decimal>=-2147483648&&decimal<=2147483647)result=decimal
+      }else if(number&&number.length<=32){
+        var digits='零一二三四五六七八九十',financial='〇壹贰叁肆伍陆柒捌玖拾'
+        var units={百:100,佰:100,千:1000,仟:1000,万:10000,亿:100000000}
+        var total=0,section=0,carry=0,previous=0,valid=true
+        for(var i=0;i<number.length;i++){
+          var char=number[i],n=digits.indexOf(char)
+          if(n<0)n=financial.indexOf(char)
+          if(n<0&&char==='两')n=2
+          if(n<0&&Object.prototype.hasOwnProperty.call(units,char))n=units[char]
+          if(n<0){valid=false;break}
+          if(n>=100000000){total=(total+section+carry)*n;section=0;carry=0}
+          else if(n===10000){section=(section+carry)*n;carry=0}
+          else if(n>=10){section+=n*(carry||1);carry=0}
+          else if(i>=2&&i===number.length-1&&previous>10)carry=n*previous/10
+          else carry=carry*10+n
+          previous=n
+        }
+        var parsed=total+section+carry
+        if(valid&&Number.isInteger(parsed)&&parsed<=2147483647)result=parsed
+      }
+      return match[1]+result+match[3]
+    }
+
     function makeJava(initialContent, initialBase) {
       var stored = {}
       var selection=makeSelection(initialContent,initialBase)
@@ -947,6 +983,7 @@
         refreshExplore: function () {},
         getVerificationCode: function () { return '' },
         startBrowser: function () {},
+        toNumChapter: numericChapterTitle,
         encodeURI: function (s) {
           return encodeURI(toStr(s))
         },
@@ -1121,6 +1158,7 @@
         getLoginHeader: function () { return '' },
         getLoginInfoMap: function () { return new HashMap({}) },
         getKey: function () { return sourceKey },
+        key: sourceKey,
         getHeader: function () { return sourceHeader },
         getSource: function () { return sourceKey },
         bookSourceUrl: sourceKey,

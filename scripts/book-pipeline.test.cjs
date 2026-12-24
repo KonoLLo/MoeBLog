@@ -511,3 +511,51 @@ test('Jsoup literal text selectors support siblings and nested negation without 
   const html=await book.chapterContent(s,toc[0])
   assert.match(html,/原创测试正文/);assert.doesNotMatch(html,/示例广告/)
 })
+
+test('Sigma static Jsoup text-list interleave drops empty columns and retains individual direct-text groups',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',intro:'.missing@text%%.left@text%%.right@text'}})
+  respond('/text-interleave','<h1>合成书</h1><p class="left">甲</p><p class="left">乙</p><p class="right">一</p><p class="right">二</p><p class="right">三</p>')
+  assert.equal((await book.bookInfo(s,origin+'/text-interleave')).intro,'甲\n一\n乙\n二')
+})
+
+test('Sigma static JSON text accepts literal AND/OR filters without executing expressions',async()=>{
+  const data={name:'合成书',items:[{visible:true,kind:'text',score:4,title:'甲'},{visible:false,kind:'text',score:10,title:'排除'},{visible:true,kind:'audio',score:9,title:'乙'},{visible:true,kind:'audio',score:1,title:'排除'}]}
+  const rule='$.items[?(@.visible==true && (@.kind=="text" || @.score>=8))].title'
+  const s=source({ruleBookInfo:{name:'$.name',intro:rule}})
+  respond('/json-logical',data)
+  assert.equal((await book.bookInfo(s,origin+'/json-logical')).intro,'甲\n乙')
+  // Only ordinary metadata opts in; the existing sandbox/default interpreter
+  // must not acquire a new selector capability through this change.
+})
+
+test('directory continuation parse failure is explicit and preserves only known chapters',async()=>{
+  const s=source()
+  respond('/toc','<a class="chapter" href="/c1">第一章</a><a class="next" href="/toc2">下一页</a>')
+  routes.set(origin+'/toc2',()=>new Response('{"invalid":',{headers:{'content-type':'application/json'}}))
+  const result=await book.tocResult(s,origin+'/book',origin+'/toc')
+  assert.deepEqual(result.chapters.map(c=>c.name),['第一章'])
+  assert.match(result.warning,/未能完整载入/)
+})
+test('directory empty middle page cannot be mistaken for a complete directory',async()=>{
+  const s=source()
+  respond('/toc','<a class="chapter" href="/c1">第一章</a><a class="next" href="/toc2">下一页</a>')
+  respond('/toc2','<a class="next" href="/toc3">下一页</a>')
+  const result=await book.tocResult(s,origin+'/book',origin+'/toc')
+  assert.deepEqual(result.chapters.map(c=>c.name),['第一章'])
+  assert.match(result.warning,/未能完整载入/)
+  assert.ok(!calls.includes(origin+'/toc3'))
+})
+
+test('Sigma Jsoup text metadata uses zero-based sibling index, rather than global match offset',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',author:'@css:li.candidate:eq(1)@text',intro:'@css:li.candidate:gt(0)@text'}})
+  respond('/sibling-index','<h1>合成书</h1><ul><li class="candidate">甲首</li><li class="candidate">甲乙</li></ul><ul><li>其他</li><li class="candidate">乙丙</li></ul>')
+  const info=await book.bookInfo(s,origin+'/sibling-index')
+  assert.equal(info.author,'甲乙\n乙丙')
+  assert.equal(info.intro,'甲乙\n乙丙')
+})
+
+test('Sigma static metadata normalizes block whitespace but preserves inline adjacency and omits script data',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',intro:'#note@text'}})
+  respond('/normalized-metadata','<h1>合成书</h1><div id="note">甲<span>乙</span>  丙 \n <p>丁</p><p>戊</p><script>非正文</script></div>')
+  assert.equal((await book.bookInfo(s,origin+'/normalized-metadata')).intro,'甲乙 丙 丁 戊')
+})

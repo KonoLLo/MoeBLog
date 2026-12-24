@@ -1,8 +1,13 @@
+import { parseSigmaPage, looksLikeJson } from './sigmaPage'
+import { runtimeOf, ctxOf, rowContext, jsInput, typedRuleValue, serializeElements, scriptRoot, type RuleCtx } from './sigmaRuleContext'
+import { applyRegex, splitRuleRegex, purify } from './sigmaTextRules'
+import { compileSigmaUniform, executeSigmaUniform, zipSigmaColumns, scanSigmaOperators } from './sigmaRuleCore'
 import { bookQueryAll } from './bookCssText'
 import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, chapterUrls, type Chapter } from './chapterChoice'
-import { jsonPath, xpath, combine, isXPathRule, readIndexes } from './legadoRules'
+import { jsonPath, combine, isXPathRule } from './legadoRules'
+import { READ_ATTRS, isReadRule, cssSteps, splitRead, isPlainObjectRoot, legacyMetadataIndexes, resolveStaticText, resolveStaticList, normalizeListItem, resolveStaticDomTextValues, sigmaJsoupIndexSelectors } from './sigmaStaticResolver'
 import { textSupplement, mainTextInterleave, mainTextAll, textOnlyLayout } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
@@ -12,9 +17,6 @@ import {
   evalBookSourceJs,
   type SandboxNetRequest,
   type SandboxNetResponse,
-  type SandboxState,
-  type SandboxBookState,
-  type SandboxChapterState,
 } from './bookSourceSandbox'
 import { abortError, isAbortError, raceAbort, runShared, throwIfAborted, type SharedEntry } from './abort'
 import { cached, cacheDelete, cacheGet, hashText, TTL } from './sessionCache'
@@ -368,47 +370,6 @@ function errorFromBody(status: number, text: string, origin?: string): Error {
 
 /* ---------- 沙箱上下文与网络桥 ---------- */
 
-interface SourceRuntime {
-  state: SandboxState
-  books: Map<string,SandboxBookState>
-}
-
-const runtimes = new WeakMap<BookSource, SourceRuntime>()
-
-function runtimeOf(src: BookSource): SourceRuntime {
-  let rt = runtimes.get(src)
-  if (!rt) {
-    rt = { state: { variable: '' }, books:new Map() }
-    runtimes.set(src, rt)
-  }
-  return rt
-}
-
-interface RuleCtx {
-  vars?: Map<string,string>
-  src: BookSource
-  rt: SourceRuntime
-  signal?: AbortSignal
-  fresh?: boolean
-  book: SandboxBookState
-  chapter?: SandboxChapterState
-  typedRow?: boolean
-}
-
-function ctxOf(src: BookSource, opts?: BookFetchOptions): RuleCtx {
-  const rt=runtimeOf(src)
-  const key=opts?.bookUrl
-  let book=key?rt.books.get(key):undefined
-  if(!book){
-    book={type:runtimeType(sourceMediaKind(src)),values:{}}
-    if(key){
-      if(rt.books.size>=32){const first=rt.books.keys().next().value;if(first!==undefined)rt.books.delete(first)}
-      rt.books.set(key,book)
-    }
-  }
-  return {src,rt,book,signal:opts?.signal,fresh:opts?.fresh}
-}
-
 async function bridgeNet(
   ctx: RuleCtx,
   req: SandboxNetRequest,
@@ -582,7 +543,6 @@ async function ensureReaderTicket(
   return raceAbort(task, signal)
 }
 
-const looksLikeJson = (t: string) => /^[\s]*[[{]/.test(t)
 
 /** 拉章节正文：遇到新版 reader ticket 校验时按公开网页端同样的流程取票据并解密返回内容 */
 async function fetchChapterText(
@@ -757,10 +717,6 @@ function abs(u: string, base: string): string {
    例：class.newbox.0@tag.ul.0@tag.li   tag.a.0@href
    && 表示依次尝试，取第一个有值的。 */
 
-const READ_ATTRS = new Set(['text', 'html', 'ownText', 'textNodes', 'href', 'src', 'title', 'alt', 'id', 'class', 'value'])
-
-const isReadRule = (r: string) => /^(?:(?:class|tag|id|text)\.|children(?:[.@!\[]|$))/.test(r)
-
 /** 整条 <js> 规则走 runJsRule；这里只认 @js:（拼地址用的，语义不同）和没闭合的 <js> */
 const isJsRule = (r: string) => r.startsWith('<js>') || r.startsWith('@js:')
 
@@ -771,139 +727,6 @@ const isJsRule = (r: string) => r.startsWith('<js>') || r.startsWith('@js:')
  */
 function stripJs(rule: string): string {
   return rule.replace(/<js>[\s\S]*?<\/js>/g, '').trim()
-}
-
-// 仅在选择器顶层按 @ 分层，保留属性值、伪类参数和转义字符。
-function cssSteps(rule: string) {
-  const parts: string[] = []
-  let depth = 0, start = 0, quote = ''
-  for (let i = 0; i < rule.length; i++) {
-    const c = rule[i]
-    if (c === '\\') { i++; continue }
-    if (quote) {
-      if (c === quote) quote = ''
-    } else if (c === '"' || c === "'") quote = c
-    else if (c === '[' || c === '(') depth++
-    else if (c === ']' || c === ')') depth--
-    else if (!depth && c === '@') {
-      parts.push(rule.slice(start, i).trim())
-      start = i + 1
-    }
-  }
-  parts.push(rule.slice(start).trim())
-  return parts
-}
-
-function cssNodes(root: any, steps: string[]) {
-  let nodes = [root]
-  for (const step of steps) {
-    if (!step) continue
-    nodes = nodes.flatMap(node => {
-      if (isReadRule(step)) return selectAll(node, step)
-      if (/:eq\(|\.-?\d+$/.test(step)) {
-        const one = queryAt(node, step)
-        return one ? [one] : []
-      }
-      return bookQueryAll(node,step)
-    })
-    if (!nodes.length) break
-  }
-  return nodes
-}
-
-/** 「阅读」的 CSS 简写会在选择器末尾带序号：div.author.0 是第 0 个匹配 */
-function queryAt(root: any, sel: string): any {
-  const eq = sel.match(/^(.*?):eq\(\s*(-?\d+)\s*\)\s*$/)
-  if (eq && eq[1]) {
-    try {
-      const list = bookQueryAll(root,eq[1])
-      const n = Number(eq[2])
-      return list[n < 0 ? list.length + n : n] ?? null
-    } catch {
-      return null
-    }
-  }
-  if (sel.includes(':eq(')) {
-    const replaced = sel.replace(/:eq\(\s*(\d+)\s*\)/g, (_m, n) => `:nth-child(${Number(n) + 1})`)
-    try {
-      return /:contains\(/i.test(replaced)?bookQueryAll(root,replaced)[0]??null:root.querySelector(replaced)
-    } catch {
-      return null
-    }
-  }
-  const m = sel.match(/^(.*)\.(-?\d+)$/)
-  if (!m || !m[1]) {
-    try {
-      return /:contains\(/i.test(sel)?bookQueryAll(root,sel)[0]??null:root.querySelector(sel)
-    } catch {
-      return null
-    }
-  }
-  try {
-    const list = bookQueryAll(root,m[1])
-    const i = Number(m[2])
-    return list[i < 0 ? list.length + i : i] ?? null
-  } catch {
-    return null
-  }
-}
-
-/** `<js>` 规则里的 result：整页取文档的 HTML，节点取自身 outerHTML，JSON 对象取序列化文本 */
-function jsInput(root: any): string {
-  if (typeof root === 'string') return root
-  if (root?.documentElement) return root.documentElement.outerHTML
-  if (root?.outerHTML !== undefined) return root.outerHTML
-  if (root?.innerHTML !== undefined) return root.innerHTML
-  if (root && typeof root === 'object') {
-    try {
-      return JSON.stringify(root)
-    } catch {
-      return ''
-    }
-  }
-  return String(root ?? '')
-}
-
-/**
- * 跑书源里的一段 JS，返回它算出的文本。result 是上游取到的值，baseUrl 是当前页面/书源地址。
- * 代码只发往独立的沙箱 Worker，不接触 window、Cookie、DOM 或后台接口；主线程只收字符串结果。
- * 三种写法依次尝试：单个表达式（`return (code)`）、带顶层 return 的语句块、
- * 以及「最后一个表达式的值就是结果」（阅读的规则常常不写 return，用 eval 取完成值）。
- */
-function readAttrs(el: any): Record<string, string> {
-  const out: Record<string, string> = {}
-  const attrs = el?.attributes
-  if (!attrs) return out
-  for (let i = 0; i < attrs.length; i++) {
-    const a = attrs[i]
-    if (a?.name) out[a.name] = String(a.value ?? '')
-  }
-  return out
-}
-
-/** 目录 JS 规则拿到的 result 是元素列表，序列化后交给沙箱里的轻量元素包装。 */
-function serializeElements(elements: any[]): unknown[] {
-  let budget = 6000
-  const walk = (node: any): any => {
-    if (!node || budget <= 0) return null
-    if (typeof node === 'string') {
-      budget -= 1
-      return node
-    }
-    if (node.nodeType === 3) {
-      budget -= 1
-      return String(node.textContent ?? '')
-    }
-    if (!node.tagName || node.nodeType !== 1) return null
-    budget -= 1
-    const children: unknown[] = []
-    for (const child of node.childNodes || []) {
-      const item = walk(child)
-      if (item !== null) children.push(item)
-    }
-    return { tag: String(node.tagName).toLowerCase(), attrs: readAttrs(node), children }
-  }
-  return elements.map(walk).filter((node) => node !== null)
 }
 
 async function runJsExpr(ctx: RuleCtx, code: string, result: string, baseUrl: string, jsonValue?:unknown): Promise<string> {
@@ -940,19 +763,8 @@ async function runJsElements(ctx: RuleCtx, code: string, elements: any[], baseUr
 
 async function runJsRule(ctx: RuleCtx, root: any, code: string, baseUrl = ''): Promise<string> {
   const input=jsInput(root)
-  const value=ctx.typedRow&&isPlainObjectRoot(root)&&input.length<=65536?JSON.parse(input):undefined
+  const value=typedRuleValue(ctx,root,input)
   return runJsExpr(ctx, code, input, baseUrl,value)
-}
-
-// 脚本只在沙箱运行。后续规则来自书源定义，绝不把返回的页面当作规则执行。
-function scriptRoot(value: string): any {
-  const text = value.trim()
-  if (!text) return null
-  if (looksLikeJson(text)) {
-    try { return JSON.parse(text) } catch { return null }
-  }
-  if (text.startsWith('<')) return new DOMParser().parseFromString(text, 'text/html')
-  return text
 }
 
 function leadingScript(rule: string) {
@@ -960,113 +772,6 @@ function leadingScript(rule: string) {
   const end = rule.indexOf('</js>', 4)
   if (end < 0) return
   return { code: rule.slice(4, end).trim(), tail: rule.slice(end + 5).trim() }
-}
-
-function applyRegex(text: string, re: string, rep: string): string {
-  if (!text || !re) return text
-  try {
-    return text.replace(new RegExp(re, 'g'), rep)
-  } catch {
-    return text
-  }
-}
-
-
-function selectAll(el: any, seg: string): any[] {
-  const match = /^(children|(?:class|tag|id|text)\.[^.![]+)(?:([.!])(-?\d+(?::-?\d+)*)|\[\s*(!?)([^\]]*)\])?$/.exec(seg)
-  if (!match) return []
-  const [kind, name] = match[1].split('.')
-  let list: any[]
-  if (kind === 'class') list = [...el.getElementsByClassName(name)]
-  else if (kind === 'tag') list = [...el.getElementsByTagName(name)]
-  else if (kind === 'id') list = [...el.querySelectorAll(`[id="${name}"]`)]
-  else if (kind === 'children') list = [...el.children]
-  else if (kind === 'text') {
-    // 阅读的 text.关键词 只匹配元素自身的文字，避免误选包裹链接的整块目录。
-    const keyword = name.replace(/\s+/g, ' ').toLowerCase()
-    list = []
-    const matches = (node: any) => {
-      if (/^(SCRIPT|STYLE)$/.test(node.tagName)) return
-      const own = nodeValue(node, 'ownText', '')
-      if (own && own.replace(/\s+/g, ' ').toLowerCase().includes(keyword)) list.push(node)
-    }
-    if (el.nodeType === 1) matches(el)
-    for (const node of el.querySelectorAll('*')) matches(node)
-  }
-  else return []
-  if (match[3]) return readIndexes(list, match[3].replace(/:/g, ','), match[2] === '!')
-  return match[5] == null ? list : readIndexes(list, match[5], match[4] === '!')
-}
-
-function splitRead(rule: string): { path: string[]; attr: string } {
-  const segs = rule.split('@').map((s) => s.trim()).filter(Boolean)
-  const last = segs[segs.length - 1] ?? ''
-  const isAttr = READ_ATTRS.has(last) || last.startsWith('data-')
-  return isAttr ? { path: segs.slice(0, -1), attr: last } : { path: segs, attr: 'text' }
-}
-
-function plainValue(el: any, attr: string, baseUrl: string) {
-  let value: unknown = ''
-  if (attr === 'text') value = el.text ?? el.textContent ?? el.title ?? el.name ?? ''
-  else if (attr === 'html') value = el.html ?? el.innerHTML ?? ''
-  else if (attr === 'ownText' || attr === 'textNodes') value = el.ownText ?? el.text ?? ''
-  else if (Object.prototype.hasOwnProperty.call(el, attr)) value = el[attr]
-  const text = String(value ?? '').trim()
-  return attr === 'href' || attr === 'src' ? abs(text, baseUrl) : text
-}
-
-function nodeValue(el: any, attr: string, baseUrl: string) {
-  if (!el) return ''
-  if (typeof el !== 'object' && typeof el !== 'function') {
-    return attr === 'text' ? String(el).trim() : ''
-  }
-  const isDom = typeof el.getAttribute === 'function' || typeof el.querySelectorAll === 'function' || el.nodeType != null
-  if (!isDom) return plainValue(el, attr, baseUrl)
-  if (attr === 'text') return (el.textContent || '').trim()
-  if (attr === 'html') return (el.innerHTML || '').trim()
-  if (attr === 'ownText' || attr === 'textNodes') {
-    const direct=[...(el.childNodes || [])].filter((n:any)=>n.nodeType===3).map((n:any)=>String(n.textContent??''))
-    return attr==='textNodes'
-      ? direct.map(s=>s.trim()).filter(Boolean).join('\n')
-      : direct.join('').replace(/\s+/g,' ').trim()
-  }
-  const value = (typeof el.getAttribute === 'function' ? el.getAttribute(attr) || '' : '').trim()
-  return attr === 'href' || attr === 'src' ? abs(value, baseUrl) : value
-}
-
-function pickRead(root: any, rule: string, baseUrl: string, multiple: boolean): string {
-  const { path, attr } = splitRead(rule)
-  let nodes = [root]
-  for (const seg of path) {
-    nodes = nodes.flatMap(node => selectAll(node, seg))
-    if (!nodes.length) return ''
-  }
-  if (!multiple) nodes.length = Math.min(1, nodes.length)
-  return nodes.map(node => nodeValue(node, attr, baseUrl)).filter(Boolean).join('\n')
-}
-
-/** 列表规则：逐级收集所有匹配，最后一段在每个父节点下都取全 */
-function pickListRead(root: any, rule: string): any[] {
-  for (const one of rule.split('&&')) {
-    const { path } = splitRead(one.trim())
-    if (!path.length) continue
-
-    let parents: any[] = [root]
-    for (const seg of path.slice(0, -1)) {
-      const next: any[] = []
-      for (const p of parents) next.push(...selectAll(p, seg))
-      parents = next
-      if (!parents.length) break
-    }
-    if (!parents.length) continue
-
-    const last = path[path.length - 1]
-    const list: any[] = []
-    for (const p of parents) list.push(...selectAll(p, last))
-
-    if (list.length) return list
-  }
-  return []
 }
 
 async function interpolate(ctx: RuleCtx, root: any, text: string, baseUrl: string): Promise<string> {
@@ -1080,30 +785,6 @@ async function interpolate(ctx: RuleCtx, root: any, text: string, baseUrl: strin
     last = m.index + m[0].length
   }
   return out + text.slice(last)
-}
-
-/** 按顶层的 ## 拆正则净化，{{}} 占位符里的 ## 属于内部规则 */
-function splitRuleRegex(rule: string): string[] {
-  const parts: string[] = []
-  let depth = 0
-  let start = 0
-  for (let i = 0; i < rule.length; i++) {
-    const c = rule[i]
-    if (c === '{' && rule[i + 1] === '{') { depth++; i++; continue }
-    if (c === '}' && rule[i + 1] === '}' && depth > 0) { depth--; i++; continue }
-    if (!depth && c === '#' && rule[i + 1] === '#') {
-      parts.push(rule.slice(start, i))
-      start = i + 2
-      i++
-    }
-  }
-  parts.push(rule.slice(start))
-  return parts
-}
-
-function isPlainObjectRoot(root: any): boolean {
-  return !!root && typeof root === 'object' && !Array.isArray(root)
-    && root.nodeType == null && typeof root.querySelectorAll !== 'function' && typeof root.getAttribute !== 'function'
 }
 
 /** 规则形如「选择器@属性」，属性可以是 text / html / href / src 等；末尾可以挂 ##正则##替换 或 <js> */
@@ -1125,6 +806,14 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   }
   if (/^@get:\{[^{}]+\}$/.test(raw)) return ctx.vars?.get(raw.slice(6,-1)) ?? ''
   if (!/##|@js:|<js>/.test(raw)) {
+    const uniform=compileSigmaUniform(raw,['&&','||'])
+    if(uniform){
+      const values=await executeSigmaUniform(uniform,async rule=>{
+        const text=await pick(ctx,root,rule,baseUrl,multiple)
+        return text?[text]:[]
+      })
+      return values.join('\n')
+    }
     const pair=combine(raw)
     if (pair) {
       const first=await pick(ctx,root,pair.left,baseUrl, multiple)
@@ -1192,84 +881,45 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     return applyRegex(joined, re, rep)
   }
 
-  if (isXPathRule(clean)) {
-    const values=xpath(root,clean).map(x=>{
-      if(typeof x==='string') return x
-      const value=x.textContent?.trim() ?? ''
-      return value && /^(?:href|src)$/i.test(x.nodeName) ? abs(value,baseUrl) : value
-    })
-    return applyRegex(values.join('\n'),re,rep)
-  }
-  if (isReadRule(clean)) {
-    if (!root?.querySelectorAll) return ''
-    return applyRegex(pickRead(root, clean, baseUrl, multiple), re, rep)
-  }
-
-  if (clean.startsWith('$.') || clean.startsWith('$[')) {
-    const v = jsonPath(root, clean)
-    const s = multiple && Array.isArray(v) ? v.join('\n') : String(v ?? '')
-    return applyRegex(s, re, rep)
-  }
-
-  // 目录 JS 规则返回的对象列表：bookName/text/href 这类字段直接按属性取
-  if (isPlainObjectRoot(root) && /^[A-Za-z_$][\w$-]*$/.test(clean) && Object.prototype.hasOwnProperty.call(root, clean)) {
-    return applyRegex(nodeValue(root, clean, baseUrl), re, rep)
-  }
-
-  // 「@text」表示取当前元素自身，没有选择器；直接写 href/src/text 时也按当前节点的属性取
-  const steps = cssSteps(clean)
-  const attr = steps.length > 1 || READ_ATTRS.has(clean) || clean.startsWith('data-') ? steps.pop() || 'text' : 'text'
-
-  try {
-    // 只有正文需要收集多段。书名、作者、下一页链接仍保留单值语义。
-    const nodes = multiple || steps.length > 1
-      ? cssNodes(root, steps)
-      : [steps[0] ? queryAt(root, steps[0]) : root]
-    if (!multiple) nodes.length = Math.min(1, nodes.length)
-    return applyRegex(nodes.map(el => nodeValue(el, attr, baseUrl)).filter(Boolean).join('\n'), re, rep)
-  } catch {
-    return ''
-  }
+  return applyRegex(resolveStaticText(root,clean,baseUrl,multiple,abs),re,rep)
 }
 
 /** Sigma's ordinary text getString joins matches with newlines, whereas
  * getString0 is used for a URL. Only change already-supported static textual
  * metadata; keep URL, script and variable rules on their existing path. */
-function legacyMetadataIndexes(rule:string):string{
-  // The original legacy notation permits a bare bracket index as shorthand
-  // for selecting children. Restrict this translation to text extraction,
-  // not explicit CSS, arbitrary attribute/address or script rules.
-  if(/^@css:/i.test(rule)||/&&|\|\|/.test(rule))return rule
-  const steps=cssSteps(rule)
-  const attr=steps.at(-1)
-  const index=(s:string)=>/^\[\s*!?[\d:,\s-]+\]$/.test(s)&&/[\d:]/.test(s)
-  if(!attr||!['text','ownText','textNodes'].includes(attr))return rule
-  if(!steps.slice(0,-1).every(s=>index(s)||isReadRule(s)))return rule
-  return steps.map(s=>index(s)?'children'+s:s).join('@')
-}
-function pickMetadata(ctx:RuleCtx,root:any,rule:string|undefined,baseUrl:string) {
-  const raw=rule?.trim().replace(/^@json:\s*/i,'')||''
+async function pickMetadata(ctx:RuleCtx,root:any,rule:string|undefined,baseUrl:string) {
+  let raw=rule?.trim().replace(/^@json:\s*/i,'')||''
+  if(typeof root?.querySelectorAll==='function'&&raw&&!/@(?:js|webjs|put|get):|<js>|\{\{/i.test(raw)){
+    const [head,...replacement]=splitRuleRegex(raw)
+    const converted=sigmaJsoupIndexSelectors(head)
+    if(converted!==head){
+      raw=[converted,...replacement].join('##')
+      rule=raw
+    }
+  }
+  const interleave=typeof root?.querySelectorAll==='function'&&compileSigmaUniform(raw,['%%'])
+  if(interleave){
+    // Jsoup getStringList discards empty text columns. Preserve the existing
+    // URL and script paths; no previously unreachable address is enabled.
+    const lists:string[][]=[]
+    let count=0,valid=true
+    for(const part of interleave.parts){
+      const values=resolveStaticDomTextValues(root,part)
+      if(!values||(count+=values.length)>2048){valid=false;break}
+      lists.push(values)
+    }
+    if(valid)return zipSigmaColumns(lists,'skip').join('\n')
+  }
   const staticRule=!!raw&&!/@(?:js|webjs|put|get):|<js>|\{\{|##|%%/i.test(raw)
-  const staticJson=isPlainObjectRoot(root)&&/^(?:\$\.|\$\[)/.test(raw)&&! /&&|\|\|/.test(raw)
+  const jsonStructure=scanSigmaOperators(raw)
+  const staticJson=isPlainObjectRoot(root)&&/^(?:\$\.|\$\[)/.test(raw)&&jsonStructure.balanced&&!jsonStructure.operators.length
   const staticDom=typeof root?.querySelectorAll==='function'&&!isXPathRule(raw)
+  if(staticRule&&staticDom&&!jsonStructure.operators.length){
+    const text=resolveStaticDomTextValues(root,raw)
+    if(text!==undefined)return text.join('\n')
+  }
   const selection=staticRule&&staticDom?legacyMetadataIndexes(raw):rule
   return pick(ctx,root,selection,baseUrl,staticRule&&(staticJson||staticDom))
-}
-
-function normalizeListItem(item: any): any {
-  if (typeof item === 'string') {
-    const s = item.trim()
-    if (looksLikeJson(s)) {
-      try {
-        const parsed = JSON.parse(s)
-        if (parsed && typeof parsed === 'object') return parsed
-      } catch {
-        // 保持原字符串
-      }
-    }
-    return s
-  }
-  return item
 }
 
 function parseListText(text: string): any[] {
@@ -1307,6 +957,11 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
     }
     return parseListText(await runJsRule(ctx, root, expr, baseUrl))
   }
+  const uniform=compileSigmaUniform(raw,['&&','||','%%'])
+  // Keep the existing ordinary-reader anchor rule here. Recovery of a
+  // previously empty JSON anchor remains behind its independent static
+  // same-origin gate below; a generic algebra change must not bypass it.
+  if(uniform)return executeSigmaUniform(uniform,rule=>pickList(ctx,root,rule,baseUrl),'preserve')
   const pair=combine(raw, true)
   if (pair?.op === '%%') {
     // 阅读按第一列行数交错取各列。三列以上也必须一次合并。
@@ -1318,75 +973,14 @@ async function pickList(ctx: RuleCtx, root: any, rule: string | undefined, baseU
       part = combine(rest, true)
       if (part?.op !== '%%') columns.push(await pickList(ctx, root, rest, baseUrl))
     }
-    const rows: any[] = []
-    for (let i = 0; i < columns[0].length; i++) {
-      for (const col of columns) if (i < col.length) rows.push(col[i])
-    }
-    return rows
+    return zipSigmaColumns(columns,'preserve')
   }
   if(pair){
     const first=await pickList(ctx,root,pair.left,baseUrl)
     if(first.length && pair.op==='||')return first
     return first.concat(await pickList(ctx,root,pair.right,baseUrl))
   }
-  if (isXPathRule(raw)) return xpath(root,raw)
-  const r = stripJs(raw).replace(/^@json:/i,'').replace(/^@css:\s*/i, '')
-  if (!r) return []
-
-  if (isReadRule(r)) return pickListRead(root, r)
-
-  if (r.startsWith('$.') || r.startsWith('$[') || r === '$') {
-    const v = r === '$' ? root : jsonPath(root, r)
-    if (Array.isArray(v)) return v.map(normalizeListItem)
-    return []
-  }
-
-  // 有些书源写的不是合法 CSS 选择器，抛错就当没有
-  try {
-    return cssNodes(root, cssSteps(r))
-  } catch {
-    return []
-  }
-}
-
-/** Only translate the common leading Java flags used by ordinary Sigma text
- * replacement. This is not an expression evaluator and does not alter the
- * existing regex path for addresses, rules or source scripts. */
-function ordinaryTextRegex(pattern:string,global:boolean):RegExp {
-  const flags=new Set<string>(global?['g']:[])
-  let rest=pattern
-  let m:RegExpMatchArray|null
-  while((m=rest.match(/^\(\?([ims]+)\)/))){
-    for(const flag of m[1])flags.add(flag)
-    rest=rest.slice(m[0].length)
-  }
-  if(!rest)throw Error('空文本替换表达式')
-  return new RegExp(rest,[...flags].join(''))
-}
-function replaceOrdinaryText(text:string,pattern:string,replacement:string){
-  if(!pattern)return text
-  try{return text.replace(ordinaryTextRegex(pattern,true),replacement)}catch{return text}
-}
-
-/** ##正则##替换 形式的净化规则 */
-function purify(text: string, rule: string | undefined): string {
-  if (!rule || !text) return text
-  if (!rule.startsWith('##')) return text
-  const parts=splitRuleRegex(rule)
-  if (parts.length===2 || parts.length===3) return replaceOrdinaryText(text,parts[1],parts[2]??'')
-  // Documented Sigma first-match suffix: select a single local match,
-  // then replace within that fragment. Invalid regex remains unchanged.
-  if(parts.length===4&&parts[3]==='#'&&parts[1]){
-    try {
-      const re=ordinaryTextRegex(parts[1],false)
-      const match=re.exec(text)
-      return match?match[0].replace(re,parts[2]):''
-    }catch{return text}
-  }
-  // Preserve prior behavior for ambiguous extended formats, rather than
-  // treating them as newly supported executable rules.
-  const m=String(rule).match(/^##(.+)##(.*)$/)
-  return m?applyRegex(text,m[1],m[2]):text
+  return resolveStaticList(root,raw,stripJs(raw))
 }
 
 const POLLUTED_BOOK_RE =
@@ -1469,9 +1063,7 @@ const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:
 /* ---------- 书源操作 ---------- */
 
 // 同一行的字段可以通过 @put/@get 传值，并行解析的其他行不能覆盖它。
-function rowContext(ctx: RuleCtx): RuleCtx {
-  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,sourceValues:{...ctx.rt.state.sourceValues},ruleCache:{...ctx.rt.state.ruleCache}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values},metadata:{...ctx.book?.metadata}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
-}
+
 
 async function pickBooks(
   ctx: RuleCtx,
@@ -1547,9 +1139,7 @@ function recoveredJsonInterleave(root:any,rule:string|undefined,fields:readonly 
       active.push(value)
     }
     if(!active.length)return
-    const rows:any[]=[]
-    for(let i=0;i<active[0].length;i++)for(const column of active)if(i<column.length)rows.push(column[i])
-    return rows
+    return zipSigmaColumns(active,'skip')
   }catch{return}
 }
 /** Newly restored rows only point to existing ordinary same-origin HTTP(S)
@@ -1705,22 +1295,12 @@ async function searchRaw(
   )
 
   const baseUrl = url
-  if (isLegadoDataAddress(url)) return pickBooks(ctx,await pickList(ctx,text,bookList,baseUrl),{name:nameRule,author:authorRule,bookUrl:bookUrlRule,coverUrl:coverRule},baseUrl)
-  if (looksLikeJson(text)) {
-    let data: any
-    try {
-      data = JSON.parse(text)
-    } catch {
-      throw new Error('源站返回的 JSON 解析不了')
-    }
-    return pickBookList(
-      ctx, data, bookList,
-      { name: nameRule, author: authorRule, bookUrl: bookUrlRule, coverUrl: coverRule },
-      baseUrl,
-    )
-  }
-
-  const doc = new DOMParser().parseFromString(text, 'text/html')
+  const parsed=parseSigmaPage(text,isLegadoDataAddress(url))
+  if(parsed.kind==='data')return pickBooks(ctx,await pickList(ctx,parsed.root,bookList,baseUrl),{name:nameRule,author:authorRule,bookUrl:bookUrlRule,coverUrl:coverRule},baseUrl)
+  if(parsed.kind==='invalid_json')throw Error('源站返回的 JSON 解析不了')
+  const fields={name:nameRule,author:authorRule,bookUrl:bookUrlRule,coverUrl:coverRule}
+  if(parsed.kind==='json')return pickBookList(ctx,parsed.root,bookList,fields,baseUrl)
+  const doc=parsed.root
   const direct = directBook(doc, baseUrl, key)
   if (direct) {
     if (page !== 1) return []
@@ -1914,26 +1494,9 @@ async function exploreRaw(
   const headers = await resolveHeaders(src, signal)
   const text = await request(url, src.bookSourceUrl, {...opts,headers:{...headers,...opts.headers}}, src.sourceId, src.bookSourceUrl, signal, fresh)
 
-  if (looksLikeJson(text)) {
-    let data: any
-    try {
-      data = JSON.parse(text)
-    } catch {
-      throw new Error('源站返回的 JSON 解析不了')
-    }
-    return pickBookList(
-      ctx, data, re.bookList,
-      { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl },
-      url,
-    )
-  }
-
-  const doc = new DOMParser().parseFromString(text, 'text/html')
-  return pickBookList(
-    ctx, doc, re.bookList,
-    { name: re.name, author: re.author, bookUrl: re.bookUrl, coverUrl: re.coverUrl },
-    url,
-  )
+  const parsed=parseSigmaPage(text)
+  if(parsed.kind==='invalid_json')throw Error('源站返回的 JSON 解析不了')
+  return pickBookList(ctx,parsed.root,re.bookList,{name:re.name,author:re.author,bookUrl:re.bookUrl,coverUrl:re.coverUrl},url)
 }
 
 /** 分类浏览：地址用分类里给的，解析规则走 ruleExplore。翻页靠分类地址里的 {{page}} */
@@ -2001,17 +1564,7 @@ async function bookInfoRaw(
   const ctx = ctxOf(src, { signal, fresh,bookUrl })
   const headers = await resolveHeaders(src, signal)
   const text = await bookPage(src, bookUrl, headers, signal, fresh)
-  let root: any
-  if(isLegadoDataAddress(bookUrl))root=text
-  else if (looksLikeJson(text)) {
-    try {
-      root = JSON.parse(text)
-    } catch {
-      root = text
-    }
-  } else {
-    root = new DOMParser().parseFromString(text, 'text/html')
-  }
+  let root: any=parseSigmaPage(text,isLegadoDataAddress(bookUrl)).root
   const baseUrl = bookUrl
   if (ri.init?.trim()) root = await detailRoot(ctx, root, ri.init.trim(), baseUrl)
   ctx.typedRow=isPlainObjectRoot(root)
@@ -2284,13 +1837,10 @@ async function chaptersOf(
 ): Promise<{ list: Chapter[]; next: string }> {
   const ctx = ctxOf(src, { signal, fresh,bookUrl })
   const rt = src.ruleToc || {}
-  if (isLegadoDataAddress(pageUrl)||looksLikeJson(text)) {
-    let data: any=text
-    if(!isLegadoDataAddress(pageUrl))try {
-      data = JSON.parse(text)
-    } catch {
-      return { list: [], next: '' }
-    }
+  const parsed=parseSigmaPage(text,isLegadoDataAddress(pageUrl))
+  if(parsed.kind==='invalid_json')throw Error('目录响应 JSON 解析失败')
+  if(parsed.kind!=='html'){
+    const data=parsed.root
     const rule=tocDirection(rt.chapterList).rule
     // Recovery never starts/extends automatic TOC paging or a dynamic
     // catalog request; ordinary existing pagination stays unchanged.
@@ -2307,7 +1857,7 @@ async function chaptersOf(
     )
     return { list: list.filter(chapter=>directoryRow(chapter)&&(!recovered||chapter.isVolume||ordinaryInterleaveTarget(chapter.url,pageUrl))), next: await pick(ctx, data, rt.nextTocUrl, pageUrl) }
   }
-  const doc = new DOMParser().parseFromString(text, 'text/html')
+  const doc=parsed.root
   const list = await readChapters(ctx, doc, pageUrl)
   let next = await pick(ctx, doc, rt.nextTocUrl, pageUrl)
   if (!next && rt.nextTocUrl) {
@@ -2411,10 +1961,19 @@ async function readToc(
       warning='目录后续页加载失败，未能完整载入'
       break
     }
-    const more = await chaptersOf(src, pageText, url, signal, fresh,bookUrl)
-    if (!more.list.length) break
-    list = list.concat(more.list)
-    next = more.next
+    let more: Awaited<ReturnType<typeof chaptersOf>>
+    try{more=await chaptersOf(src,pageText,url,signal,fresh,bookUrl)}
+    catch(e){
+      if(isAbortError(e)||signal?.aborted)throw abortError()
+      warning='目录后续页解析失败，未能完整载入'
+      break
+    }
+    if(!more.list.length){
+      if(more.next)warning='目录分页中途没有有效章节，未能完整载入'
+      break
+    }
+    list=list.concat(more.list)
+    next=more.next
   }
 
   if(page===MAX_TOC_PAGES && next){
@@ -2549,21 +2108,16 @@ async function contentRaw(
       // Without an existing pagination rule, there is no reason to parse
       // resource-bearing HTML outside the inert text selector.
       if(rc.nextContentUrl){
-        let root:any
-        if(looksLikeJson(text)){try{root=JSON.parse(text)}catch{root=text}}
-        else root=new DOMParser().parseFromString(text,'text/html')
+        const root=parseSigmaPage(text).root
         next=await pick(ctx,root,rc.nextContentUrl,baseUrl)
       }
-    } else if (isLegadoDataAddress(url)) {
-      html=await pick(ctx,text,rc.content,baseUrl,true)
-      next=await pick(ctx,text,rc.nextContentUrl,baseUrl)
-    } else if (looksLikeJson(text)) {
-      let data: any
-      try {
-        data = JSON.parse(text)
-      } catch {
-        data = text
-      }
+    } else {
+      const parsed=parseSigmaPage(text,isLegadoDataAddress(url))
+      if(parsed.kind==='data'){
+        html=await pick(ctx,parsed.root,rc.content,baseUrl,true)
+        next=await pick(ctx,parsed.root,rc.nextContentUrl,baseUrl)
+      } else if(parsed.kind==='json'||parsed.kind==='invalid_json'){
+      const data=parsed.root
       // A static JSON root of primitive paragraphs is ordinary text only.
       // Keep selectors used for addresses, images and scripts unchanged.
       const rootText=sourceMediaKind(src)==='text'&&runtimeMediaKind(ctx.book.type)==='text'
@@ -2573,10 +2127,11 @@ async function contentRaw(
       if(rootText!==undefined)plainInterleave=true
       html = rootText ?? interleaved ?? await pick(ctx, data, rc.content, baseUrl, true)
       next = await pick(ctx, data, rc.nextContentUrl, baseUrl)
-    } else {
-      const doc = new DOMParser().parseFromString(text, 'text/html')
-      html = interleaved ?? await pick(ctx, doc, rc.content, baseUrl, true)
-      next = await pick(ctx, doc, rc.nextContentUrl, baseUrl)
+      } else {
+        const doc=parsed.root
+        html=interleaved??await pick(ctx,doc,rc.content,baseUrl,true)
+        next=await pick(ctx,doc,rc.nextContentUrl,baseUrl)
+      }
     }
     if (html && pollutedBookText(html)) polluted = true
     if(page>0 && !html.trim() && next) throw Error('正文分页中途没有有效内容，未能完整载入')
@@ -2691,12 +2246,9 @@ async function chapterMediaValue(src:BookSource,chapter:Chapter,opts:BookFetchOp
   if(rule){
     const direct=decodeLegadoDataAddress(chapter.url)
     const payload=direct!==null?direct:await bookPage(src,chapter.url,await resolveHeaders(src,opts?.signal),opts?.signal,opts?.fresh)
-    let root:any=payload
-    if(direct===null){
-      if(looksLikeJson(payload)){try{root=JSON.parse(payload)}catch{throw Error('媒体章节响应格式无效')}}
-      else root=new DOMParser().parseFromString(payload,'text/html')
-    }
-    value=await pick(ctx,root,rule,chapter.url,multiple)
+    const parsed=parseSigmaPage(payload,direct!==null)
+    if(parsed.kind==='invalid_json')throw Error('媒体章节响应格式无效')
+    value=await pick(ctx,parsed.root,rule,chapter.url,multiple)
   }
   throwIfAborted(opts?.signal)
   return value.trim()

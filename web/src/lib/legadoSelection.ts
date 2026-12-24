@@ -1,6 +1,7 @@
 // A local, pure selector bridge for Legado rule JS. No network, live DOM,
 // browser storage, source credentials, arbitrary scripts or regex evaluation.
 import { combine, jsonPath, isXPathRule, xpath, readIndexes } from './legadoRules'
+import { scanSigmaOperators, zipSigmaColumns } from './sigmaRuleCore'
 import { isLegadoDataAddress } from './legadoAddress'
 
 export type SelectionKind = 'texts' | 'elements'
@@ -91,28 +92,12 @@ function attrSteps(rule:string):string[] {
 // top-level mix or malformed/dangling interleave instead of guessing precedence.
 function interleaveColumns(rule:string):string[]|undefined {
   if(!rule.includes('%%'))return
-  const stack:string[]=[],parts:string[]=[],ops:string[]=[]
-  let quote='',start=0,invalid=false
-  const close:Record<string,string>={'(':')','[':']','{':'}'}
-  for(let i=0;i<rule.length;i++){
-    const c=rule[i]
-    if(c==='\\'){i++;continue}
-    if(quote){if(c===quote)quote='';continue}
-    if(c==='"'||c==="'"){quote=c;continue}
-    if(Object.hasOwn(close,c)){stack.push(close[c]);continue}
-    if(')]}'.includes(c)){if(stack.pop()!==c)invalid=true;continue}
-    if(stack.length)continue
-    const op=rule.slice(i,i+2)
-    if(op==='%%'||op==='&&'||op==='||'){
-      parts.push(rule.slice(start,i).trim());ops.push(op);i++;start=i+1
-    }
-  }
+  const {parts,operators:ops,balanced}=scanSigmaOperators(rule)
   if(!ops.includes('%%')){
-    if(invalid||quote||stack.length)throw Error('书源 JS 交错列表分隔符不明确')
+    if(!balanced)throw Error('书源 JS 交错列表分隔符不明确')
     return
   }
-  parts.push(rule.slice(start).trim())
-  if(invalid||quote||stack.length||ops.some(op=>op!=='%%')||parts.length>8||parts.some(p=>!p))throw Error('书源 JS 交错列表规则无效、混合组合或超出预算')
+  if(!balanced||ops.some(op=>op!=='%%')||parts.length>8||parts.some(p=>!p))throw Error('书源 JS 交错列表规则无效、混合组合或超出预算')
   return parts
 }
 function isRuleSafe(rule:string):boolean {
@@ -219,11 +204,7 @@ export function selectLocal(request:SelectionRequest, plainInterleave=false):Sel
       if(lists.some(list=>list.kind!==kind))throw Error('书源 JS 交错列表结果类型不一致')
       // Original Legado drops empty text/JSON lists before choosing the first
       // anchor. JSoup getElements retains empty lists, including the first.
-      const active=req.kind==='elements'&&!hasJson?lists:lists.filter(list=>list.items.length)
-      const items:unknown[]=[]
-      for(let row=0;row<(active[0]?.items.length??0);row++){
-        for(const list of active)if(row<list.items.length)items.push(list.items[row])
-      }
+      const items=zipSigmaColumns(lists.map(list=>list.items),req.kind==='elements'&&!hasJson?'preserve':'skip')
       return {kind,items:boundItems(items)}
     }
     const pair=combine(raw,req.kind==='elements')

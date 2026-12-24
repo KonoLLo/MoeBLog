@@ -84,3 +84,15 @@ test('actual runner pure source variable value is returned without affecting unr
   assert.equal(r.book.values.note,'保留');assert.equal(r.chapter.values.note,'章节')
   assert.deepEqual(r.missing,[])
 })
+
+test('actual runner ordinary chapter-number conversion matches common original title behavior',()=>{
+  expectResult('java.toNumChapter(result)','卷一 第一百零二章 标题','第102章')
+  expectResult('java.toNumChapter(result)','第１２章 试读','第12章')
+  expectResult('java.toNumChapter(result)','第一千二章','第1200章')
+  expectResult('java.toNumChapter(result)','第二〇二六章','第2026章')
+  expectResult('java.toNumChapter(result)','序言','序言')
+  expectResult('java.toNumChapter(result)','第未知章','第-1章')
+})
+test('actual runner source key alias only exposes an already available public source identifier',()=>{
+  expectResult('source.key===source.getKey() && source.key===source.bookSourceUrl','','true',{sourceKey:'https://fixture.invalid/'})
+})
