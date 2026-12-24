@@ -8,7 +8,7 @@ import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, chapterUrls, type Chapter } from './chapterChoice'
 import { jsonPath, combine, isXPathRule } from './legadoRules'
-import { READ_ATTRS, isReadRule, cssSteps, splitRead, isPlainObjectRoot, legacyMetadataIndexes, resolveStaticText, resolveStaticList, normalizeListItem, resolveStaticDomTextValues, sigmaJsoupIndexSelectors, resolveStaticHybridText } from './sigmaStaticResolver'
+import { READ_ATTRS, isReadRule, cssSteps, splitRead, isPlainObjectRoot, legacyMetadataIndexes, resolveStaticText, resolveStaticList, normalizeListItem, resolveStaticDomTextValues, sigmaJsoupIndexSelectors, resolveStaticHybridText, resolveStaticLegacyHybridList, resolveStaticOrdinaryHref, ordinaryStaticTextRule } from './sigmaStaticResolver'
 import { textSupplement, mainTextInterleave, mainTextAll, textOnlyLayout, chapterTitleText } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
@@ -1189,6 +1189,50 @@ function ordinaryInterleaveRows(rows:any[],urlRule:string|undefined,base:string,
   }catch{return []}
 }
 
+/** Newly recognized static hybrid elements never add request capabilities.
+ * Only expose ordinary user-selected, same-origin text reading links. */
+function hybridSourceContext(src:BookSource,page:string):boolean {
+  return sourceMediaKind(src)==='text'&&!src.jsLib&&!/@(?:js|webjs|put|get):|<\/?js>|\{\{|authorization|cookie|token/i.test(src.header??'')&&ordinaryInterleaveTarget(page,src.bookSourceUrl)
+}
+function hybridReadingTarget(raw:string|undefined,page:string,src:BookSource):string {
+  if(!raw||!hybridSourceContext(src,page)||raw.length>2048||/[\x00-\x20\x7f\\]/.test(raw)||/^(?:\/\/|#)|(?:,|%2c)(?:%20)*(?:\{|%7b)/i.test(raw))return ''
+  try{
+    const url=new URL(raw,page)
+    if(url.hash||[...url.searchParams.keys()].some(key=>/token|cookie|auth|password|credential|secret|session|signature|signed/i.test(key)))return ''
+    return ordinaryInterleaveTarget(url.href,page)?url.href:''
+  }catch{return ''}
+}
+function ordinaryHybridRowText(node:any,rule:string|undefined):string {
+  if(!rule||!ordinaryStaticTextRule(rule))return ''
+  const value=resolveStaticDomTextValues(node,rule)?.join('\n').trim()??''
+  return value.length<=256&&!/[<>\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)?value:''
+}
+function recoverHybridBooks(src:BookSource,root:any,rule:string|undefined,items:any[],fields:{name?:string;author?:string;bookUrl?:string;coverUrl?:string},base:string):BookItem[] {
+  if(!hybridSourceContext(src,base)||!ordinaryStaticTextRule(fields.name)||fields.author&&!ordinaryStaticTextRule(fields.author)||
+    Object.values(fields).some(v=>v&&/@(?:js|webjs|put|get):|<\/?js>|\{\{|##|&&|\|\||%%/i.test(v)))return []
+  const restored=items.length?items:resolveStaticLegacyHybridList(root,rule)
+  if(!restored?.length||restored.length>2048||restored.some(el=>el?.nodeType!==1))return []
+  // With existing rows, only newly recoverable hybrid href fields qualify.
+  if(items.length&&(!fields.bookUrl||!isReadRule(fields.bookUrl)||!splitRead(fields.bookUrl).path.some(p=>!isReadRule(p))))return []
+  return restored.flatMap(el=>{
+    const name=ordinaryHybridRowText(el,fields.name),url=hybridReadingTarget(resolveStaticOrdinaryHref(el,fields.bookUrl),base,src)
+    return name&&url?[{name,author:ordinaryHybridRowText(el,fields.author),url,cover:'',staticListOnly:true as const}]:[]
+  })
+}
+function recoverHybridDirectory(src:BookSource,doc:Document,items:any[],base:string):Chapter[] {
+  const rt=src.ruleToc
+  // Do not recover automatic pagination, volume/paid flags, or scripted rows.
+  if(!rt||!hybridSourceContext(src,base)||rt.nextTocUrl||rt.catalogUrl||rt.isVolume||rt.isVip||rt.isPay||!ordinaryStaticTextRule(rt.chapterName)||
+    /@(?:js|webjs|put|get):|<\/?js>|\{\{|##|&&|\|\||%%/i.test(rt.chapterUrl??''))return []
+  const restored=items.length?items:resolveStaticLegacyHybridList(doc,rt.chapterList)
+  if(!restored?.length||restored.length>2048||restored.some(el=>el?.nodeType!==1))return []
+  if(items.length&&(!rt.chapterUrl||!isReadRule(rt.chapterUrl)||!splitRead(rt.chapterUrl).path.some(p=>!isReadRule(p))))return []
+  return restored.flatMap(el=>{
+    const name=ordinaryHybridRowText(el,rt.chapterName),url=hybridReadingTarget(resolveStaticOrdinaryHref(el,rt.chapterUrl),base,src)
+    return name&&url?[{name,url}]:[]
+  })
+}
+
 /** Original Legado direction on already fetched ordinary book lists. Signed
  * rules may previously have matched zero rows, so do not enable executable
  * row rules along with a newly recognized static list selector. */
@@ -1201,7 +1245,8 @@ async function pickBookList(ctx:RuleCtx,root:any,rule:string|undefined,fields:{n
       // recovered rows; the existing user-selected ordinary detail path stays.
       if(recovered)return (await pickBooks(ctx,ordinaryInterleaveRows(recovered,fields.bookUrl,url),{...fields,coverUrl:undefined},url,true)).filter(book=>ordinaryInterleaveTarget(book.url,url))
     }
-    return pickBooks(ctx,items,fields,url)
+    const books=await pickBooks(ctx,items,fields,url)
+    return books.length?books:recoverHybridBooks(ctx.src,root,rule,items,fields,url)
   }
   const signed=tocDirection(rule)
   for(const field of Object.values(fields)){
@@ -1600,7 +1645,14 @@ async function bookInfoRaw(
   const lastChapter=await pickMetadata(ctx,root,ri.lastChapter,baseUrl)
   const updateTime=await pickMetadata(ctx,root,ri.updateTime,baseUrl)
   const wordCount=await pickMetadata(ctx,root,ri.wordCount,baseUrl)
-  const tocUrl=await pick(ctx,root,ri.tocUrl,baseUrl)
+  let tocUrl=await pick(ctx,root,ri.tocUrl,baseUrl)
+  // A missing directory entry may be recovered from an ordinary, already
+  // read book detail page. It is still only a same-origin link: no fetch,
+  // script, alternate address or pagination is added by this parser.
+  if(!tocUrl&&hybridSourceContext(src,baseUrl)&&ri.tocUrl&&isReadRule(ri.tocUrl)&&splitRead(ri.tocUrl).path.some(p=>!isReadRule(p))&&
+    !src.ruleToc?.catalogUrl&&Object.values(src.ruleToc??{}).every(v=>typeof v!=='string'||!/@(?:js|webjs|put|get):|<\/?js>|\{\{/i.test(v))){
+    tocUrl=hybridReadingTarget(resolveStaticOrdinaryHref(root,ri.tocUrl),baseUrl,src)
+  }
   return {
     name,
     author,
@@ -1744,7 +1796,8 @@ async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promi
       return readChapterRow(row,el,name,pageUrl)
     }),
   )
-  return list.filter(directoryRow)
+  const valid=list.filter(directoryRow)
+  return valid.length?valid:recoverHybridDirectory(ctx.src,doc,items,pageUrl)
 }
 
 const CHAPTER_NO = /^\s*(?:第\s*([0-9]+)\s*章|([0-9]+))/

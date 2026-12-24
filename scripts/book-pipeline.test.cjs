@@ -34,7 +34,7 @@ globalThis.fetch = async (input, init) => {
 }
 const bundle = join(dir,'fixture.cjs')
 require('esbuild').buildSync({
-  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics'; export {measure} from './web/src/lib/mediaRuntime'; export {bookQueryAll} from './web/src/lib/bookCssText'; export {chapterTitleText} from './web/src/lib/legadoSelection';",resolveDir:join(__dirname,'..'),loader:'ts'},
+  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics'; export {measure} from './web/src/lib/mediaRuntime'; export {bookQueryAll} from './web/src/lib/bookCssText'; export {chapterTitleText} from './web/src/lib/legadoSelection'; export {resolveStaticOrdinaryRawAttribute} from './web/src/lib/sigmaStaticResolver';",resolveDir:join(__dirname,'..'),loader:'ts'},
   bundle:true,platform:'node',format:'cjs',outfile:bundle,alias:{'@':join(__dirname,'../web/src')},logLevel:'silent',
 })
 const book = require(bundle)
@@ -659,4 +659,46 @@ test('ordinary mixed metadata can read image alt as book title without requestin
   respond('/hybrid-alt','<div class="info"><img src="/never-requested" alt="合成书名"></div>')
   const result=await book.bookInfo(s,origin+'/hybrid-alt')
   assert.equal(result.name,'合成书名');assert.ok(!calls.includes(origin+'/never-requested'))
+})
+
+test('ordinary hybrid book list recovery exposes only same-origin reading links without covers or extra requests',async()=>{
+  const s=source({ruleSearch:{bookList:'class.results@a',name:'@text',bookUrl:'@href',coverUrl:'img@src'}})
+  respond('/search?q=x&page=1','<div class="results"><a href="/book/1">合成书一</a><a href="https://other.invalid/book/2">外部书</a><a href="/book/3?token=private">带凭据</a><a href="/book/4,{&quot;method&quot;:&quot;POST&quot;}">请求选项</a><a href="javascript:void(0)">无效</a><a href="/book/5"><img src="/not-requested">合成书二</a></div>')
+  const books=await book.search(s,'x',1)
+  assert.deepEqual(books.map(x=>[x.name,x.url,x.cover,x.staticListOnly]),[['合成书一',origin+'/book/1','',true],['合成书二',origin+'/book/5','',true]])
+  assert.deepEqual(calls,[origin+'/search?q=x&page=1'])
+})
+test('legacy/CSS hybrid href recovery for existing static book rows preserves ordinary same-origin scope',async()=>{
+  const s=source({ruleSearch:{bookList:'.card',name:'.name@text',bookUrl:'class.link@a@href'}})
+  respond('/search?q=x&page=1','<div class="card"><p class="name">合成书</p><div class="link"><a href="/detail">打开</a></div></div><div class="card"><p class="name">跨域</p><div class="link"><a href="https://other.invalid/detail">打开</a></div></div>')
+  assert.deepEqual((await book.search(s,'x',1)).map(x=>[x.name,x.url]),[['合成书',origin+'/detail']])
+})
+test('ordinary hybrid static toc recovers only user-selectable same-origin chapters, no automatic pagination',async()=>{
+  const s=source({ruleToc:{chapterList:'class.list@a',chapterName:'@text',chapterUrl:'@href'}})
+  respond('/hybrid-toc','<div class="list"><a href="/chapter1">第一章</a><a href="https://other.invalid/chapter2">外部章节</a><a href="/chapter3">第三章</a></div>')
+  const rows=await book.toc(s,origin+'/book',origin+'/hybrid-toc')
+  assert.deepEqual(rows.map(x=>[x.name,x.url]),[['第一章',origin+'/chapter1'],['第三章',origin+'/chapter3']])
+  assert.deepEqual(calls,[origin+'/hybrid-toc'])
+  const withPagination=source({ruleToc:{chapterList:'class.list@a',chapterName:'@text',chapterUrl:'@href',nextTocUrl:'a.not-present@href'}})
+  book.cacheClear();assert.deepEqual((await book.tocResult(withPagination,origin+'/book',origin+'/hybrid-toc')).chapters,[])
+})
+
+
+test('hybrid detail directory entry is restricted to same-origin static href without fetching it',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',tocUrl:'class.more@a@href'}})
+  respond('/hybrid-detail','<h1>合成书</h1><div class="more"><a href="/toc">目录入口</a></div>')
+  assert.equal((await book.bookInfo(s,origin+'/hybrid-detail')).tocUrl,origin+'/toc')
+  assert.deepEqual(calls,[origin+'/hybrid-detail'])
+  respond('/hybrid-detail-external','<h1>合成书</h1><div class="more"><a href="https://other.invalid/toc">目录</a></div>')
+  assert.equal((await book.bookInfo(s,origin+'/hybrid-detail-external')).tocUrl,'')
+  assert.ok(!calls.some(x=>x.includes('other.invalid')))
+})
+
+
+test('hybrid raw cover and pagination attributes can be inspected without enabling automatic requests',()=>{
+ const doc=new DOMParser().parseFromString('<html><body><div class="cover"><img src="/cover.png"></div><div class="pages"><a href="/page2">下一页</a></div></body></html>','text/html')
+ assert.equal(book.resolveStaticOrdinaryRawAttribute(doc,'class.cover@img@src','src'),'/cover.png')
+ assert.equal(book.resolveStaticOrdinaryRawAttribute(doc,'class.pages@a@href','href'),'/page2')
+ assert.equal(book.resolveStaticOrdinaryRawAttribute(doc,'class.pages@a@href@js:result','href'),undefined)
+ assert.deepEqual(calls,[])
 })

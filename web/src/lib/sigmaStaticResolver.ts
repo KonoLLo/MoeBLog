@@ -378,3 +378,65 @@ export function resolveStaticList(root:any,raw:string,cleaned:string):any[]{
     return []
   }
 }
+
+/** Narrow, bounded static path grammar for newly recoverable ordinary reading
+ * links. This does not call script selectors, evaluate regex or normalize URLs. */
+function ordinaryStaticSteps(path:readonly string[]):boolean {
+  if(path.length>8)return false
+  const shorthand=/^(?:children|(?:class|tag|id)\.[\p{L}\p{N}_-]{1,80})(?:\.-?\d{1,2}|\[-?\d{1,2}\])?$/u
+  const cssAtom=/^(?:[a-zA-Z][a-zA-Z0-9_-]*|[.#][\p{L}\p{N}_-]+)(?:[.#][\p{L}\p{N}_-]+)*(?:\.-?\d{1,2})?$/u
+  return path.every(step=>step.length<=128&&(isReadRule(step)?shorthand.test(step):cssAtom.test(step)))
+}
+function ordinaryStaticPath(rule:string):string[]|undefined {
+  const raw=rule.trim().replace(/^@css:\s*/i,'')
+  if(!raw||raw.length>512||/@(?:js|webjs|put|get):|<\/?js>|\{\{|##|&&|\|\||%%|[<>;\x00-\x1f\x7f]/i.test(raw))return
+  const steps=cssSteps(raw)
+  if(/^@css:/i.test(rule.trim())&&steps.some(isReadRule))return
+  return steps
+}
+function ordinaryStaticNodes(root:any,path:readonly string[]):Element[]|undefined {
+  if(typeof root?.querySelectorAll!=='function'||!ordinaryStaticSteps(path))return
+  try{
+    if(root.querySelectorAll('*').length>6000)return
+    let nodes:any[]=[root]
+    for(const step of path){
+      const next:any[]=[]
+      for(const node of nodes){
+        const selected=isReadRule(step)?selectAll(node,step):cssNodes(node,[step])
+        if(next.length+selected.length>2048)return
+        next.push(...selected)
+      }
+      nodes=next
+    }
+    return nodes.every(node=>node?.nodeType===1)?nodes:undefined
+  }catch{return}
+}
+/** Only previously unsupported legacy-first, CSS-intermediate list paths. */
+export function resolveStaticLegacyHybridList(root:any,rule:string|undefined):Element[]|undefined {
+  if(typeof rule!=='string')return
+  const path=ordinaryStaticPath(rule)
+  if(!path||path.length<2||!isReadRule(path[0])||!path.some(p=>!isReadRule(p))||path.some(p=>READ_ATTRS.has(p)&&p!=='html'))return
+  return ordinaryStaticNodes(root,path)
+}
+/** A unique raw href, without URL transformation or evaluating source code.
+ * Caller must still validate its origin, policy and context before use. */
+export function resolveStaticOrdinaryRawAttribute(root:any,rule:string|undefined,attribute:'href'|'src'):string|undefined {
+  if(typeof rule!=='string'||!['href','src'].includes(attribute))return
+  const path=ordinaryStaticPath(rule)
+  if(!path||path.pop()!==attribute)return
+  if(path.length===1&&path[0]==='')path.pop()
+  const nodes=ordinaryStaticNodes(root,path)
+  if(!nodes?.length)return
+  const values=[...new Set(nodes.map(node=>node.getAttribute(attribute)??'').filter(Boolean))]
+  return values.length===1?values[0]:undefined
+}
+export function resolveStaticOrdinaryHref(root:any,rule:string|undefined):string|undefined {
+  return resolveStaticOrdinaryRawAttribute(root,rule,'href')
+}
+export function ordinaryStaticTextRule(rule:string|undefined):boolean {
+  if(!rule?.trim())return false
+  const path=ordinaryStaticPath(rule)
+  if(!path||!['text','ownText','textNodes','alt','title'].includes(path.pop()??''))return false
+  if(path.length===1&&path[0]==='')path.pop()
+  return ordinaryStaticSteps(path)
+}
