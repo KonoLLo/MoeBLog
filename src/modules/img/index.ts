@@ -208,7 +208,7 @@ img.delete('/:id', requireAdmin(), async (c) => {
     c.env.DB.prepare('DELETE FROM albums WHERE image_id = ?').bind(id),
     c.env.DB.prepare('DELETE FROM images WHERE id = ?').bind(id),
   ])
-  await invalidatePrefix(c.env, 'albums:')
+  await Promise.all([invalidatePrefix(c.env, 'albums:'),invalidate(c.env,'cover-urls')])
   return c.json({ ok: true, indexOnly: row.backend==='telegram' })
 })
 
@@ -365,7 +365,7 @@ img.post('/cover-sync', requireAdmin(), async (c) => {
     .run()
   await Promise.all([invalidate(c.env, 'site-config'), invalidate(c.env, 'cover-urls')])
 
-  return c.json({ ok: true, count: unique.length })
+  return c.json({ ok: true, count: unique.length, urls: unique.slice(0,24) })
 })
 
 export default img

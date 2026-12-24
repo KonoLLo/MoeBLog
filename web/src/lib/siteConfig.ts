@@ -60,6 +60,8 @@ export interface SiteConfig {
   deco_bg_url?: string
   /** JSON 字符串数组：首页头图轮播图源 */
   cover_urls?: string
+  /** 非空时：首页随机图优先从该相册读取 */
+  cover_album?: string
   site_description?: string
   site_keywords?: string
   site_url?: string

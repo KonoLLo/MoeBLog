@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { Copy, Images, Loader2, Save, Trash2, Upload, X } from 'lucide-vue-next'
+import { Check, Copy, Images, Loader2, Save, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { RequestScope } from '@/lib/abort'
 import { originalOnPreviewError } from '@/lib/imageThumbnail'
 import { publicImageUrl } from '../../../../src/lib/imageVariants'
+import { GALLERY_ALBUM_BATCH_LIMIT, updateAlbumSelection } from '../../../../src/lib/galleryAlbumBatch'
 import { GALLERY_BATCH_LIMIT, uploadGalleryBatch, type GalleryUploadResult } from '@/lib/galleryUpload'
 import SelectMenu from '@/components/SelectMenu.vue'
 import ImageLightbox from '@/components/ImageLightbox.vue'
@@ -99,7 +100,6 @@ function onImageBreakpoint(){
   images.value=[]
   imageCursors.value=[0]
   imageNext.value=null
-  picking.value=0
   void loadImages([0])
 }
 async function loadImages(cursors=[0],count=false){
@@ -119,8 +119,7 @@ async function loadImages(cursors=[0],count=false){
     imageNext.value=l.next
     imageCursors.value=cursors
     if(typeof l.total==='number'){imageTotal.value=l.total;imageCountDirty=false}
-    picking.value=0
-  }catch(e:any){
+    }catch(e:any){
     if(signal.aborted)return
     if(e?.status===401)return emit('unauthorized')
     imageErr.value=e instanceof Error?e.message:'加载图片失败'
@@ -196,10 +195,11 @@ function onDrop(e: DragEvent) {
 }
 
 async function remove(im:ImgRow){
-  if(imageBusy.value)return
+  if(imageBusy.value||albumBusy.value)return
   if(!(await confirmDialog({title:'删除图片',text:im.backend==='telegram'?'仅删除本站图床和相册索引，Telegram 上的原文件不会删除。':'确定删除这张图片和原图床文件？外链会随之失效。',okText:'删除',danger:true})))return
   try{
     const result=await del<{ok:boolean;indexOnly:boolean}>('/api/img/'+im.id)
+    selectedIds.value=selectedIds.value.filter(id=>id!==im.id)
     toast(result.indexOnly?'已删除本站索引':'已删除','ok')
     const oldPage=[...imageCursors.value]
     const oldLimit=imageLimit.value
@@ -215,10 +215,33 @@ interface AlbumRow {id:number;name:string;image_id:number;url:string|null;thumb_
 interface AlbumFolder {name:string;n:number;cover:string|null;thumb_url?:string|null}
 const folders=ref<AlbumFolder[]>([])
 const albums=ref<AlbumRow[]>([])
-const picking=ref(0)
+const selecting=ref(false)
+const selectedIds=ref<number[]>([])
+const selectedSet=computed(()=>new Set(selectedIds.value))
+const allPageSelected=computed(()=>images.value.length>0&&images.value.every(im=>selectedSet.value.has(im.id)))
+const albumChoice=ref<string|number>(0)
 const albumName=ref('')
 const albumBusy=ref(false)
 const albumNames=computed(()=>folders.value.map(a=>a.name))
+const albumOptions=computed(()=>[{value:0,label:'选择已有相册'},...albumNames.value.map(name=>({value:name,label:name})),{value:-1,label:'＋ 新建相册'}])
+const selectedAlbumName=computed(()=>albumChoice.value===-1?albumName.value.trim():typeof albumChoice.value==='string'&&albumNames.value.includes(albumChoice.value)?albumChoice.value:'')
+function selectImages(ids:number[],select:boolean){
+  if(albumBusy.value)return
+  const next=updateAlbumSelection(selectedIds.value,ids,select)
+  if(next===null){toast(`一次最多加入 ${GALLERY_ALBUM_BATCH_LIMIT} 张图片`,'err');return}
+  selectedIds.value=next
+}
+function beginAlbumSelection(id?:number){
+  if(albumBusy.value)return
+  if(!selecting.value){selecting.value=true;selectedIds.value=[];albumChoice.value=albumNames.value.length?0:-1;albumName.value='';imagePreviewIndex.value=-1}
+  if(id!==undefined)selectImages([id],!selectedSet.value.has(id))
+}
+function clearAlbumSelection(){
+  if(albumBusy.value)return
+  selecting.value=false;selectedIds.value=[];albumChoice.value=0;albumName.value=''
+}
+function toggleCurrentPage(){selectImages(images.value.map(im=>im.id),!allPageSelected.value)}
+function imageClick(im:ImgRow){if(selecting.value)selectImages([im.id],!selectedSet.value.has(im.id));else openImagePreview(im)}
 const albumTotal=computed(()=>folders.value.reduce((n,a)=>n+a.n,0))
 const albumCount=(name:string)=>folders.value.find(f=>f.name===name)?.n??0
 const activeAlbum=ref('')
@@ -268,20 +291,19 @@ async function loadAlbums(){
 }
 
 async function addToAlbum() {
-  const name = albumName.value.trim().slice(0, 24)
-  if (!name || !picking.value) return
-  albumBusy.value = true
-  try {
-    await post('/api/extra/admin/albums', { name, imageId: picking.value })
-    toast('已加入「' + name + '」', 'ok')
-    picking.value = 0
-    albumName.value = ''
+  const name=selectedAlbumName.value.trim()
+  if(!name||!selectedIds.value.length||albumBusy.value)return
+  const imageIds=[...selectedIds.value]
+  albumBusy.value=true
+  try{
+    const result=await post<{ok:boolean;added:number;existing:number;missing:number}>('/api/extra/admin/albums',{name,imageIds})
+    toast(`「${name}」新增 ${result.added} 张${result.existing?`，已有 ${result.existing} 张`:''}${result.missing?`，${result.missing} 张已不存在`:''}`,result.missing?'err':'ok')
+    selecting.value=false;selectedIds.value=[];albumChoice.value=0;albumName.value=''
     await loadAlbums()
-  } catch (e) {
-    toast(e instanceof Error ? e.message : '归类失败', 'err')
-  } finally {
-    albumBusy.value = false
-  }
+  }catch(e:any){
+    if(e?.status===401)emit('unauthorized')
+    else toast(e instanceof Error?e.message:'归类失败，请重试','err')
+  }finally{albumBusy.value=false}
 }
 
 async function dropAlbum(name: string) {
@@ -455,28 +477,25 @@ onBeforeUnmount(()=>{
         </section>
 
       <section class="card flex min-w-0 flex-col p-5">
-        <div class="mb-4 flex items-center justify-between">
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h3 class="h-sec">图片库</h3>
-          <span class="text-[12.5px] text-faint">共 {{ imageTotal }} 张</span>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[12.5px] text-faint">共 {{ imageTotal }} 张</span>
+            <button v-if="!selecting" type="button" class="btn btn-soft btn-sm" :disabled="imageBusy || !images.length" @click="beginAlbumSelection()"><Images class="size-4"/>批量加入相册</button>
+          </div>
         </div>
 
-        <div
-          v-if="picking"
-          class="mb-3 flex flex-wrap items-center gap-2 rounded-[var(--r-s)] bg-primary-soft px-3 py-2.5"
-        >
-          <span class="text-[12.5px] font-semibold text-primary-deep">把这张图加入相册：</span>
-          <input
-            v-model="albumName"
-            class="inp w-44"
-            list="album-names"
-            placeholder="已有相册名，或新名字"
-            @keyup.enter="addToAlbum"
-          />
-          <datalist id="album-names">
-            <option v-for="n in albumNames" :key="n" :value="n"></option>
-          </datalist>
-          <button class="btn btn-sm" :disabled="albumBusy || !albumName.trim()" @click="addToAlbum">加入</button>
-          <button class="btn btn-ghost btn-sm" @click="picking = 0"><X class="size-3.5" />取消</button>
+        <div v-if="selecting" class="mb-3 rounded-[var(--r-s)] bg-primary-soft p-3">
+          <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[12.5px] font-semibold text-primary-deep" aria-live="polite">已选 {{ selectedIds.length }} 张（可跨页选择，最多 {{ GALLERY_ALBUM_BATCH_LIMIT }} 张）</span>
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="albumBusy || imageBusy || !images.length" @click="toggleCurrentPage">{{ allPageSelected?'取消本页全选':'全选本页' }}</button>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="min-w-40 flex-1 sm:max-w-[220px]"><SelectMenu v-model="albumChoice" block sr-label="相册" :disabled="albumBusy" :options="albumOptions"/></div>
+            <input v-if="albumChoice===-1" v-model="albumName" class="inp min-w-0 flex-1 sm:max-w-52" maxlength="24" placeholder="输入新相册名称" aria-label="新相册名称" :disabled="albumBusy" @keyup.enter="addToAlbum"/>
+            <button type="button" class="btn btn-sm" :disabled="albumBusy || !selectedAlbumName || !selectedIds.length" @click="addToAlbum"><Loader2 v-if="albumBusy" class="size-3.5 animate-spin"/>{{ albumBusy?'加入中…':'加入相册' }}</button>
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="albumBusy" @click="clearAlbumSelection"><X class="size-3.5"/>取消</button>
+          </div>
         </div>
 
         <p v-if="imageErr" class="text-err" role="alert">{{ imageErr }}</p>
@@ -486,27 +505,28 @@ onBeforeUnmount(()=>{
           <div
             v-for="im in images"
             :key="im.id"
-            class="group relative overflow-hidden rounded-md border border-line bg-surface-2"
+            class="group relative overflow-hidden rounded-md border border-line bg-surface-2" :class="{'ring-2 ring-primary':selecting&&selectedSet.has(im.id)}"
           >
-            <button type="button" :disabled="!publicImageUrl(im.url)" :aria-label="'查看原图：'+im.name" title="查看原图" class="block w-full" @click="openImagePreview(im)">
+            <button type="button" :disabled="albumBusy || (!selecting && !publicImageUrl(im.url))" :aria-label="(selecting?'选择图片：':'查看原图：')+im.name" :aria-pressed="selecting?selectedSet.has(im.id):undefined" :title="selecting?'选择图片':'查看原图'" class="block w-full" @click="imageClick(im)">
               <img :src="im.thumb_url || im.url" @error="originalOnPreviewError($event,im.url)" :alt="im.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
             </button>
             <span class="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 text-[11px] text-white">{{ backendLabel(im.backend) }}</span>
+            <button v-if="selecting" type="button" class="absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-md border border-white bg-black/45 text-white" :class="{'!border-primary !bg-primary':selectedSet.has(im.id)}" :aria-label="'选择图片：'+im.name" :aria-pressed="selectedSet.has(im.id)" :disabled="albumBusy" @click="selectImages([im.id],!selectedSet.has(im.id))"><Check v-if="selectedSet.has(im.id)" class="size-4"/></button>
             <div class="ops absolute inset-x-0 bottom-0 flex gap-1 bg-gradient-to-t from-black/70 to-transparent p-2">
               <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="复制外链" @click="copy(im.url)">
                 <Copy class="mx-auto size-3.5" />
               </button>
-              <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="加入相册" @click="picking = picking === im.id ? 0 : im.id">
+              <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="选择加入相册" :disabled="albumBusy" @click="beginAlbumSelection(im.id)">
                 <Images class="mx-auto size-3.5" />
               </button>
-              <button class="flex-1 rounded-[var(--r-s)] bg-err py-1 text-[11.5px] font-semibold text-[var(--on-status)] hover:bg-err" @click="remove(im)">
+              <button class="flex-1 rounded-[var(--r-s)] bg-err py-1 text-[11.5px] font-semibold text-[var(--on-status)] hover:bg-err" :disabled="albumBusy" @click="remove(im)">
                 <Trash2 class="mx-auto size-3.5" />
               </button>
             </div>
           </div>
         </div>
         <ImageLightbox v-model="imagePreviewIndex" :images="previewImages" />
-        <div class="mt-4 flex items-center justify-center gap-3"><button class="btn btn-soft btn-sm" :disabled="imageBusy || imageCursors.length<=1" @click="imagePage(false)">上一页</button><span class="text-sm text-dim">第 {{ imageCursors.length }} 页</span><button class="btn btn-soft btn-sm" :disabled="imageBusy || imageNext===null" @click="imagePage(true)">下一页</button></div>
+        <div class="mt-4 flex items-center justify-center gap-3"><button class="btn btn-soft btn-sm" :disabled="imageBusy || albumBusy || imageCursors.length<=1" @click="imagePage(false)">上一页</button><span class="text-sm text-dim">第 {{ imageCursors.length }} 页</span><button class="btn btn-soft btn-sm" :disabled="imageBusy || albumBusy || imageNext===null" @click="imagePage(true)">下一页</button></div>
       </section>
       </div>
       <section class="card mt-4 p-5">
@@ -517,9 +537,7 @@ onBeforeUnmount(()=>{
 
         <p v-if="albumErr" class="text-err" role="alert">{{ albumErr }}</p>
         <div v-if="!folders.length" class="empty !py-8">
-          还没有相册。在上面的图片库里点某张图的
-          <Images class="mx-0.5 inline size-3.5 align-[-2px]" />
-          就能把它归进相册，前台「相册」页按相册名分组显示。
+          还没有相册。在图片库点击「批量加入相册」，选择一张或多张图片，再新建相册即可。
         </div>
 
         <div v-else class="space-y-4">
