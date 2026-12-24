@@ -104,3 +104,69 @@ test('actual runner converts ordinary traditional text using the complete local 
   expectResult('java.t2s(result)','ABC 123 😀\n測試\t文字\n','ABC 123 😀\n测试\t文字\n')
   expectResult('java.t2s(result)','','')
 })
+
+// These fixed, local-only fixtures exercise the unchanged selector request
+// interface with actual pure selectLocal, not network or uploaded JS rules.
+test('ordinary dynamic rule reads synthetic JSON text through the existing local selector',()=>{
+  const {mkdtempSync,rmSync}=require('node:fs'),{tmpdir}=require('node:os')
+  const dir=mkdtempSync(join(tmpdir(),'moe-pure-js-selector-'))
+  try{
+    const bundle=join(dir,'selection.cjs')
+    require('esbuild').buildSync({entryPoints:[join(__dirname,'../web/src/lib/legadoSelection.ts')],bundle:true,platform:'node',format:'cjs',outfile:bundle,logLevel:'silent'})
+    const {selectLocal,selectionKey}=require(bundle)
+    const input=JSON.stringify({items:[{name:'甲'},{name:'乙'}],count:0})
+    const code='java.getStringList("$.items[*].name").get(1)+":"+java.getString("$.count")'
+    const selectionCache=Object.create(null)
+    let final
+    // Two fixed requests plus final run; no external request accepted.
+    for(let i=0;i<3;i++){
+      final=execute(code,input,{selectionCache})
+      assert.equal(final.ok,true,final.error)
+      assert.deepEqual(final.missing,[])
+      if(!final.selectionMissing.length)break
+      assert.equal(final.selectionMissing.length,1)
+      const req=final.selectionMissing[0]
+      assert.equal(req.input,input);assert.equal(req.isUrl,false);assert.equal(req.kind,'texts')
+      assert.ok(['$.items[*].name','$.count'].includes(req.rule))
+      selectionCache[selectionKey(req)]=selectLocal(req)
+    }
+    assert.equal(final.value,'乙:0')
+    assert.deepEqual(final.selectionMissing,[])
+  }finally{rmSync(dir,{recursive:true,force:true})}
+})
+
+test('dynamic selected elements normalize inline, block, own and preformatted text like Jsoup',()=>{
+  const elements=[
+    {tag:'p',children:['甲',{tag:'span',children:['乙']},'丙']},
+    {tag:'p',children:['丁',{tag:'br'},'戊']},
+    {tag:'pre',children:['甲   乙\n丙']},
+    {tag:'p',children:['甲',{tag:'script',children:['隐藏']},'乙']},
+    {tag:'div',children:['甲',{tag:'p',children:['乙']},'丙',{tag:'script',children:['x']},'丁',{tag:'br'},'戊',{tag:'span',children:['己']},'庚']},
+  ]
+  expectResult('result.get(0).text()+"|"+result.get(0).ownText()','','甲乙丙|甲丙',{elements})
+  expectResult('result.get(1).text()+"|"+result.get(1).ownText()','','丁 戊|丁 戊',{elements})
+  expectResult('result.get(2).text()','','甲   乙\n丙',{elements})
+  expectResult('result.get(3).text()+"|"+result.get(3).ownText()','','甲 乙|甲乙',{elements})
+  expectResult('result.get(4).text()+"|"+result.get(4).ownText()','','甲 乙 丙 丁 戊己庚|甲丙丁 戊庚',{elements})
+  expectResult('result.text()','','甲乙丙 丁 戊 甲   乙\n丙 甲 乙 甲 乙 丙 丁 戊己庚',{elements})
+})
+
+test('ordinary dynamic HTML element selection uses local safe data and returns text, not markup',()=>{
+  const {mkdtempSync,rmSync}=require('node:fs'),{tmpdir}=require('node:os'),{DOMParser}=require('linkedom')
+  const dir=mkdtempSync(join(tmpdir(),'moe-pure-js-elements-'))
+  const previous=globalThis.DOMParser;globalThis.DOMParser=DOMParser
+  try{
+    const bundle=join(dir,'selection.cjs')
+    require('esbuild').buildSync({entryPoints:[join(__dirname,'../web/src/lib/legadoSelection.ts')],bundle:true,platform:'node',format:'cjs',outfile:bundle,logLevel:'silent'})
+    const {selectLocal,selectionKey}=require(bundle)
+    const input='<p>甲<span>乙</span>丙</p><p>丁<br>戊</p>'
+    const code='java.getElements("p").text()'
+    const request=execute(code,input)
+    assert.equal(request.ok,true,request.error);assert.deepEqual(request.missing,[])
+    assert.equal(request.selectionMissing.length,1)
+    const req=request.selectionMissing[0]
+    assert.equal(req.input,input);assert.equal(req.kind,'elements');assert.equal(req.isUrl,false);assert.equal(req.rule,'p')
+    const selectionCache={[selectionKey(req)]:selectLocal(req)}
+    expectResult(code,input,'甲乙丙 丁 戊',{selectionCache})
+  }finally{globalThis.DOMParser=previous;rmSync(dir,{recursive:true,force:true})}
+})

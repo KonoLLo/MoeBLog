@@ -190,15 +190,47 @@
       }
     }
 
-    function collectText(node, parts) {
-      for (var i = 0; i < node.nodes.length; i++) {
-        var c = node.nodes[i]
-        if (typeof c === 'string') {
-          if (c) parts.push(c)
-        } else if (c && !/^(script|style)$/.test(c.tag)) {
-          collectText(c, parts)
+    // Pure Jsoup-style text normalization on the existing serialized nodes.
+    // Keep inline adjacency, block/br boundaries and preformatted whitespace;
+    // exclude script/style data. This does not change selector access or DOM.
+    function normalizedElementText(root, own) {
+      var blocks=/^(?:address|article|aside|blockquote|br|caption|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tbody|td|th|thead|tr|ul|script|style)$/
+      var pre=/^(?:pre|textarea|title|plaintext)$/
+      var value='',space=false,visited=0
+      function boundary(){if(value&&!/\s$/.test(value))space=true}
+      function append(text,keep){
+        if(value.length+text.length>131072)throw Error('文字结果超出预算')
+        if(keep){
+          if(space&&value&&!/\s$/.test(value)&&text&&!/^\s/.test(text))value+=' '
+          value+=text;space=false;return
+        }
+        for(var i=0;i<text.length;i++){
+          var ch=text[i]
+          if(/\s/.test(ch)){boundary();continue}
+          if(space){value+=' ';space=false}
+          value+=ch
         }
       }
+      function visit(node,depth,keep){
+        if(++visited>6000||depth>64)throw Error('文字节点超出预算')
+        if(typeof node==='string'){append(node,keep);return}
+        if(!node||!Array.isArray(node.nodes))return
+        var tag=node.tag
+        if(/^(?:script|style)$/.test(tag)){boundary();return}
+        var block=blocks.test(tag)
+        if(block)boundary()
+        for(var i=0;i<node.nodes.length;i++){
+          var child=node.nodes[i]
+          if(own&&typeof child!=='string'){
+            if(child&&child.tag==='br')boundary()
+            continue
+          }
+          visit(child,depth+1,keep||pre.test(tag))
+        }
+        if(block)boundary()
+      }
+      visit(root,0,false)
+      return value.trim()
     }
 
     function serializeElement(node) {
@@ -530,9 +562,12 @@
         return makeElementList(out)
       })
       define('text', function () {
-        var parts = []
-        for (var i = 0; i < list.length; i++) parts.push(toStringSafe(list[i]))
-        return parts.join(' ').replace(/[\s\u00a0]+/g, ' ').trim()
+        var parts = [],size=0
+        for (var i = 0; i < list.length; i++) {
+          var item=list[i],text=item instanceof BookElement?item.text():toStringSafe(item).replace(/[\s\u00a0]+/g,' ').trim()
+          if(text){if((size+=text.length+1)>131072)throw Error('文字列表超出预算');parts.push(text)}
+        }
+        return parts.join(' ')
       })
       define('toString', function () {
         var parts = []
@@ -577,16 +612,10 @@
       return Object.prototype.hasOwnProperty.call(this.attrs, key)
     }
     BookElement.prototype.text = function () {
-      var parts = []
-      collectText(this, parts)
-      return parts.join(' ').replace(/[\s\u00a0]+/g, ' ').trim()
+      return normalizedElementText(this,false)
     }
     BookElement.prototype.ownText = function () {
-      var parts = []
-      for (var i = 0; i < this.nodes.length; i++) {
-        if (typeof this.nodes[i] === 'string' && this.nodes[i]) parts.push(this.nodes[i])
-      }
-      return parts.join(' ').replace(/[\s\u00a0]+/g, ' ').trim()
+      return normalizedElementText(this,true)
     }
     BookElement.prototype.html = function () {
       var out = ''
