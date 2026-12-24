@@ -8,7 +8,7 @@ import { shencouCover } from './shencouCover'
 // 小说书源规则解析。规则支持 CSS 选择器（含 @css: 前缀）、「阅读」简写、JSON 路径、正则和整条 <js>，
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, chapterUrls, type Chapter } from './chapterChoice'
 import { jsonPath, combine, isXPathRule } from './legadoRules'
-import { READ_ATTRS, isReadRule, cssSteps, splitRead, isPlainObjectRoot, legacyMetadataIndexes, resolveStaticText, resolveStaticList, normalizeListItem, resolveStaticDomTextValues, sigmaJsoupIndexSelectors } from './sigmaStaticResolver'
+import { READ_ATTRS, isReadRule, cssSteps, splitRead, isPlainObjectRoot, legacyMetadataIndexes, resolveStaticText, resolveStaticList, normalizeListItem, resolveStaticDomTextValues, sigmaJsoupIndexSelectors, resolveStaticHybridText } from './sigmaStaticResolver'
 import { textSupplement, mainTextInterleave, mainTextAll, textOnlyLayout, chapterTitleText } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
@@ -2153,7 +2153,10 @@ async function contentRaw(
         const xpathLayout=sourceMediaKind(src)==='text'&&runtimeMediaKind(ctx.book.type)==='text'&&/^https?:\/\//i.test(url)
           ?resolveSigmaXPathElementLayout(doc,rc.content,textOnlyLayout):undefined
         if(xpathLayout!==undefined)staticAll=true
-        html=interleaved??xpathLayout??await pick(ctx,doc,rc.content,baseUrl,true)
+        const hybridText=sourceMediaKind(src)==='text'&&runtimeMediaKind(ctx.book.type)==='text'&&/^https?:\/\//i.test(url)
+          ?resolveStaticHybridText(doc,rc.content):undefined
+        if(hybridText!==undefined)plainInterleave=true
+        html=interleaved??xpathLayout??hybridText??await pick(ctx,doc,rc.content,baseUrl,true)
         next=await pick(ctx,doc,rc.nextContentUrl,baseUrl)
       }
     }

@@ -636,3 +636,27 @@ test('ordinary chapter-title numeric :matches selects text without evaluating ar
   assert.equal(book.chapterTitleText('p:matches(第[0-9]+章)@href',html),'')
   assert.equal(book.chapterTitleText('p:matches(第[0-9]+章)@text',html+'<p>第13章</p>'),'')
 })
+
+
+test('Sigma mixed legacy and CSS textual metadata supports ordinary intermediate selectors',async()=>{
+  const s=source({ruleBookInfo:{name:'class.info@h1.0@text',author:'class.info@p.1@span@text',intro:'class.info@p.2@text',tocUrl:'a.toc@href'}})
+  respond('/hybrid-meta','<div class="info"><h1>合成标题</h1><p>不要</p><p><span>合成作者</span></p><p>合成简介</p></div><a class="toc" href="/toc">目录</a>')
+  const result=await book.bookInfo(s,origin+'/hybrid-meta')
+  assert.equal(result.name,'合成标题');assert.equal(result.author,'合成作者');assert.equal(result.intro,'合成简介');assert.equal(result.tocUrl,origin+'/toc')
+})
+
+test('Sigma mixed legacy and CSS body text retains direct text without introducing markup',async()=>{
+  const s=source({ruleContent:{content:'class.body@div.1@textNodes'}})
+  respond('/hybrid-body','<section class="body"><div>不要读</div><div>原创第一段<span>嵌套</span>原创第二段 &lt;img src="https://fixture.invalid/file"&gt;</div></section>')
+  const html=await book.content(s,origin+'/hybrid-body')
+  assert.match(html,/原创第一段/);assert.match(html,/原创第二段/);assert.match(html,/&lt;/)
+  assert.doesNotMatch(html,/<img|不要读|嵌套/)
+})
+
+
+test('ordinary mixed metadata can read image alt as book title without requesting its image',async()=>{
+  const s=source({ruleBookInfo:{name:'class.info@img@alt'}})
+  respond('/hybrid-alt','<div class="info"><img src="/never-requested" alt="合成书名"></div>')
+  const result=await book.bookInfo(s,origin+'/hybrid-alt')
+  assert.equal(result.name,'合成书名');assert.ok(!calls.includes(origin+'/never-requested'))
+})

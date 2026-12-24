@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict')
 const {readFileSync,mkdtempSync,rmSync}=require('node:fs')
 const {join}=require('node:path')
+const {createHash}=require('node:crypto')
 const {tmpdir}=require('node:os')
 const {DOMParser}=require('linkedom')
 const input=process.env.MOE_BOOK_IMPORT_FIXTURE,index=Number(process.env.MOE_BOOK_SAMPLE_INDEX)
@@ -27,7 +28,9 @@ globalThis.fetch=async(input,init)=>{
 async function main(){
  require('esbuild').buildSync({stdin:{contents:"export * from './web/src/lib/bookSource'; export * from './src/lib/bookImport';",resolveDir:join(__dirname,'..'),loader:'ts'},bundle:true,format:'cjs',platform:'node',outfile:fixture,alias:{'@':join(__dirname,'../web/src')},logLevel:'silent'})
  const book=require(fixture)
- const raw=JSON.parse(readFileSync(input,'utf8').replace(/^\uFEFF/,''))
+ const fileBytes=readFileSync(input)
+ const sourceDefinitionSha256=createHash('sha256').update(fileBytes).digest('hex')
+ const raw=JSON.parse(fileBytes.toString('utf8').replace(/^\uFEFF/,''))
  const items=book.bookImportRows(raw),row=items[index-1]
  assert.ok(row,'Requested row missing')
  const {value,reason}=book.validateBookImport(row);assert.ok(value,reason)
@@ -65,6 +68,6 @@ async function main(){
  const body=await book.chapterContent(src,toc[0],{nextChapterUrls:[toc[1].url]})
  assert.match(body,/独立合成第一段/);assert.match(body,/独立合成第二段/);assert.ok(!requested.includes(origin+'/chapter/2'));result.body='synthetic_pass'
  assert.equal(externalRequests,0)
- console.log(JSON.stringify({...result,syntheticResponseRequests:requested.length,externalNetworkRequests:externalRequests},null,2))
+ console.log(JSON.stringify({...result,sourceDefinitionSha256,syntheticResponseRequests:requested.length,externalNetworkRequests:externalRequests},null,2))
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1}).finally(()=>{globalThis.fetch=nativeFetch;globalThis.DOMParser=nativeParser;rmSync(dir,{recursive:true,force:true})})

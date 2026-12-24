@@ -262,7 +262,7 @@ export function resolveStaticDomTextValues(root:any,rule:string):string[]|undefi
   if(!root?.querySelectorAll||!rule||rule.length>512||/@(?:js|webjs|put|get):|<\/?js>|\{\{|##|&&|\|\||%%/i.test(rule))return
   const clean=legacyMetadataIndexes(rule.trim()).replace(/^@css:\s*/i,'')
   if(!clean||isXPathRule(clean)||/^@json:|^\$[.[]/.test(clean))return
-  const textAttrs=new Set(['text','textNodes','ownText'])
+  const textAttrs=new Set(['text','textNodes','ownText','alt','title'])
   let nodes:any[],attr:string
   try{
     if(isReadRule(clean)){
@@ -270,7 +270,13 @@ export function resolveStaticDomTextValues(root:any,rule:string):string[]|undefi
       attr=read.attr
       if(!textAttrs.has(attr))return
       nodes=[root]
-      for(const step of read.path)nodes=nodes.flatMap(node=>selectAll(node,step))
+      // The original legacy selector path may mix legacy shorthand and
+      // ordinary CSS atoms. In text metadata only, keep the same bounded
+      // selector functions and allow the CSS atom at an intermediate step.
+      for(const step of read.path){
+        nodes=nodes.flatMap(node=>isReadRule(step)?selectAll(node,step):cssNodes(node,[step]))
+        if(nodes.length>2048)return
+      }
     }else{
       const steps=cssSteps(clean)
       attr=steps.length>1||READ_ATTRS.has(clean)||clean.startsWith('data-') ? steps.pop()||'text':'text'
@@ -280,6 +286,17 @@ export function resolveStaticDomTextValues(root:any,rule:string):string[]|undefi
     if(nodes.length>2048)return
     return nodes.map(node=>attr==='text'?normalizedDomText(node):nodeValue(node,attr,'',value=>value)).filter(Boolean)
   }catch{return}
+}
+
+/** Pure body-text opt-in for a legacy/CSS hybrid. Not used in address/list
+ * extraction, script selection, HTML output or media pages. */
+export function resolveStaticHybridText(root:any,rule:string|undefined):string|undefined {
+  const raw=rule?.trim()??''
+  if(!isReadRule(raw)||/@(?:js|webjs|put|get):|<\/?js>|\{\{|##|&&|\|\||%%/i.test(raw))return
+  const {path,attr}=splitRead(raw)
+  if(!['text','ownText','textNodes'].includes(attr)||!path.some(step=>!isReadRule(step)))return
+  const values=resolveStaticDomTextValues(root,raw)
+  return values?.length?values.join('\n'):undefined
 }
 
 /** Evaluate an already isolated static text atom. */

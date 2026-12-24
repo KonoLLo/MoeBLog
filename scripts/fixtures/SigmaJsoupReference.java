@@ -36,6 +36,8 @@ class SigmaJsoupReference {
         run("own-text","<div id='note'> 甲  <b>仅子元素</b>\n 乙 </div>","#note","ownText");
         run("text-nodes","<div id='note'> 甲  <b>仅子元素</b>\n <i>子元素</i> 乙 </div>","#note","textNodes");
         run("preformatted","<div id='note'>甲<pre>乙  丙\n丁</pre>戊</div>","#note","text");
+        run("hybrid-text","<div class='info'><p>忽略</p><p><span>合成作者</span></p></div>",".info > p:eq(1) span","text");
+        run("hybrid-body","<section class='body'><div>忽略</div><div>甲<span>子元素</span>乙</div></section>",".body > div:eq(1)","textNodes");
         run("normalized-text","<div id='note'>甲<span>乙</span>  丙 \n <p>丁</p><p>戊</p><script>非正文</script></div>","#note","text");
     }
 }
