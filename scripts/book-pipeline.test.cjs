@@ -34,7 +34,7 @@ globalThis.fetch = async (input, init) => {
 }
 const bundle = join(dir,'fixture.cjs')
 require('esbuild').buildSync({
-  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics'; export {measure} from './web/src/lib/mediaRuntime'; export {bookQueryAll} from './web/src/lib/bookCssText';",resolveDir:join(__dirname,'..'),loader:'ts'},
+  stdin:{contents: "export * from './web/src/lib/bookSource'; export { cacheClear } from './web/src/lib/sessionCache'; export * from './src/lib/bookImport'; export * from './web/src/lib/bookLoadStatus'; export * from './web/src/lib/bookDiagnostics'; export {measure} from './web/src/lib/mediaRuntime'; export {bookQueryAll} from './web/src/lib/bookCssText'; export {chapterTitleText} from './web/src/lib/legadoSelection';",resolveDir:join(__dirname,'..'),loader:'ts'},
   bundle:true,platform:'node',format:'cjs',outfile:bundle,alias:{'@':join(__dirname,'../web/src')},logLevel:'silent',
 })
 const book = require(bundle)
@@ -625,4 +625,14 @@ test('ordinary text XPath element chapter retains paragraph layout but does not 
     assert.doesNotMatch(html,/<img|<script|<a\b|href=|src=|不可显示/)
     assert.deepEqual(calls,['//div[@id="body"]'])
   }finally{globalThis.DOMParser=previous}
+})
+
+
+test('ordinary chapter-title numeric :matches selects text without evaluating arbitrary regular expressions',()=>{
+  const html='<div class="content"><p>序言</p><p>第12章 测试标题</p><p>原创第一段</p></div>'
+  assert.equal(book.chapterTitleText('div.content p:matches(第[0-9]+章)@text',html),'第12章 测试标题')
+  assert.equal(book.chapterTitleText('div.content p:matches(第\\d+章)@text',html),'第12章 测试标题')
+  assert.equal(book.chapterTitleText('p:matches((.*)+)@text',html),'')
+  assert.equal(book.chapterTitleText('p:matches(第[0-9]+章)@href',html),'')
+  assert.equal(book.chapterTitleText('p:matches(第[0-9]+章)@text',html+'<p>第13章</p>'),'')
 })

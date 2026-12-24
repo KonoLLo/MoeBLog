@@ -66,3 +66,10 @@
 
 - `MOE_JSOUP_REFERENCE_JAR=/path/to/jsoup-1.16.2.jar node scripts/sigma-jsoup-dynamic-text-diff.cjs`：11/11。固定合成节点对照原版 Jsoup 的 `Element.text()`、`ownText()`、`Elements.text()`；修复行内文字被插空格、块级/换行边界、预格式文本及节点列表错误返回 HTML。现有序列化节点与文字预算不放宽，未知动态书源未执行。
 - 新增本地纯选择器与固定 JS 表达式的组合测试：JSON 查询保留零，HTML 节点列表正确返回文字。仅使用进程内数据和原有选择器回包接口，无外部网络、私有数据、书源脚本或浏览器安全验证，不增加任何脚本能力。
+
+### 特殊标题选择器与非标准规则
+
+- `MOE_JSOUP_REFERENCE_JAR=/path/to/jsoup-1.16.2.jar node scripts/sigma-title-matches-diff.cjs`：4/4。普通章节标题的静态 `:matches(文字[0-9]+文字)@text` / `\\d+` 使用有界数字匹配，不执行任意用户正则；支持原版常用数字标题规则，仅对已经取得的第一章页面元数据进行文本检查。多项命中时不覆盖目录标题，不改变正文、URL或JS选择器。
+- 对照实际 Jsoup 1.16.2，`:regex(...)` 直接抛选择器解析错误。样本中涉及该写法的配置标注为非标准规则，未通过定制场站规则或添加任意正则执行来伪造兼容。
+
+- `node scripts/sigma-browser-fixture.cjs /path/to/new/Sigma-browser-fixture.html` 生成独立浏览器测试页：直接捆绑现有解析器及沙箱 HTML，使用固定合成文档和纯表达式；不包含92源数据、账号或真实来源地址。CSP 禁止网络连接。实际浏览器结果需通过获授权的隔离本机 HTTP 测试页验证，不使用任意代码/其他页面绕过浏览器限制。

@@ -9,7 +9,7 @@ import { shencouCover } from './shencouCover'
 import { pairChapters, loadChapter, readable, isReadableChapter, reverseChapterGroups, plainChapterBoundary, chapterBoundaryUrls, chapterUrls, type Chapter } from './chapterChoice'
 import { jsonPath, combine, isXPathRule } from './legadoRules'
 import { READ_ATTRS, isReadRule, cssSteps, splitRead, isPlainObjectRoot, legacyMetadataIndexes, resolveStaticText, resolveStaticList, normalizeListItem, resolveStaticDomTextValues, sigmaJsoupIndexSelectors } from './sigmaStaticResolver'
-import { textSupplement, mainTextInterleave, mainTextAll, textOnlyLayout } from './legadoSelection'
+import { textSupplement, mainTextInterleave, mainTextAll, textOnlyLayout, chapterTitleText } from './legadoSelection'
 import { decodeLegadoDataAddress, isLegadoDataAddress, isBookAddress, sourceMediaKind, runtimeType, runtimeMediaKind, publicImagePages, type BookMediaKind } from './legadoAddress'
 export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
 // 规则里的 JS 片段交给独立沙箱执行，主线程不直接运行书源代码。
@@ -2107,7 +2107,7 @@ async function contentRaw(
     if(page===0&&meta&&!polluted&&/^https?:\/\//i.test(url)){
       const rule=chapterTitleRule(src)
       if(rule){
-        const title=validChapterTitle(textSupplement(rule,text))
+        const title=validChapterTitle(chapterTitleText(rule,text))
         if(title&&!pollutedBookText(title))meta.title=title
       }
     }

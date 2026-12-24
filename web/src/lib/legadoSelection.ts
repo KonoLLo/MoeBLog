@@ -441,3 +441,40 @@ export function textSupplement(rule:unknown,input:string):string {
     return lines.join('\n')
   }catch{return ''}
 }
+
+/** Narrow chapter-title :matches compatibility. Compile only literal prefix,
+ * an ASCII digit run, and literal suffix. This is a deterministic text check,
+ * not user-supplied regex execution, and never used by the JS selector bridge. */
+export function chapterTitleText(rule:string,input:string):string {
+  if(!/:matches\(/i.test(rule))return textSupplement(rule,input)
+  if(rule.length>512||!isRuleSafe(rule)||input.length>MAX_INPUT||new TextEncoder().encode(input).length>MAX_INPUT||!input.trim().startsWith('<'))return ''
+  const group=/^(.+):matches\(([^()]*)\)@text$/i.exec(rule.trim().replace(/^@css:\s*/i,''))
+  if(!group||/[:@]matches|:regex\(|@|&&|\|\||%%/i.test(group[1]))return ''
+  const pattern=/^([\p{L}\p{N} _-]{1,32})(?:\[0-9\]|\\d)\+([\p{L} _-]{1,32})$/u.exec(group[2])
+  if(!pattern)return ''
+  const [,prefix,suffix]=pattern
+  const matches=(value:string)=>{
+    for(let i=value.indexOf(prefix);i>=0;i=value.indexOf(prefix,i+1)){
+      const start=i+prefix.length
+      let end=start
+      while(end<value.length&&value.charCodeAt(end)>=48&&value.charCodeAt(end)<=57)end++
+      if(end>start&&value.startsWith(suffix,end))return true
+    }
+    return false
+  }
+  try{
+    const root=inertRoot(input)
+    root.querySelectorAll(TEXT_LAYOUT_DROP).forEach(el=>el.remove())
+    const nodes=Array.from(root.querySelectorAll(css(group[1])))
+    if(nodes.length>MAX_ITEMS)return ''
+    let found=''
+    for(const node of nodes){
+      const value=(node.textContent??'').replace(/\s+/g,' ').trim()
+      if(!value||value.length>256||!matches(value))continue
+      if(found)return '' // Ambiguous titles must not override the directory name.
+      if(/[<>\x00-\x1f\x7f]/.test(value)||/(?:[a-z][a-z0-9+.-]*:\/\/|(?:https?|data|javascript|file|blob|mailto):)/i.test(value))return ''
+      found=value
+    }
+    return found
+  }catch{return ''}
+}

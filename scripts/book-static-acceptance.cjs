@@ -68,7 +68,8 @@ async function run(){
   if(dynamicFields.some(v=>typeof v==='string'&&(/\bjava\s*\.\s*toNumChapter\b|\bsource\s*\.\s*key\b/.test(v))))fixes.push('纯JS辅助函数用例通过（源脚本未执行）')
   if(dynamicFields.some(v=>typeof v==='string'&&/\bjava\s*\.\s*t2s\b/.test(v)))fixes.push('繁转简基础字典用例通过（源脚本未执行）')
   if(dynamicFields.some(v=>typeof v==='string'&&/\bjava\s*\.\s*s2t\b/.test(v)))fixes.push('简转繁字典待接入')
-  if(staticFields.some(v=>/:regex\(/i.test(v)))fixes.push('非标准正则选择器待核对')
+  if(staticFields.some(v=>/:regex\(/i.test(v)))fixes.push('非标准:regex选择器（原版Jsoup实测不支持）')
+  if(typeof co.title==='string'&&/:matches\([^()]*\[0-9\]\+[^()]*\)@text$/i.test(co.title))fixes.push('章节标题数字匹配已补强（合成用例）')
   const listMode=r.enabledExplore===false?'已禁用':!nonempty(r.exploreUrl)?'未配置分类':mode(ex,['bookList','name','bookUrl'])
   out.push([index+1,name,result.value.enabled?'通过':'通过（源禁用）',category,listMode,catCount,mode(se,['bookList','name','bookUrl'],nonempty(r.searchUrl)||nonempty(se.url)),mode(bi,['name']),mode(toc,['chapterList','chapterName','chapterUrl']),mode(co,['content']),'未实测：缺真实响应',jsSyntax,fixes.join('；')||'无'])
  }
