@@ -1227,12 +1227,25 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
 /** Sigma's ordinary text getString joins matches with newlines, whereas
  * getString0 is used for a URL. Only change already-supported static textual
  * metadata; keep URL, script and variable rules on their existing path. */
+function legacyMetadataIndexes(rule:string):string{
+  // The original legacy notation permits a bare bracket index as shorthand
+  // for selecting children. Restrict this translation to text extraction,
+  // not explicit CSS, arbitrary attribute/address or script rules.
+  if(/^@css:/i.test(rule)||/&&|\|\|/.test(rule))return rule
+  const steps=cssSteps(rule)
+  const attr=steps.at(-1)
+  const index=(s:string)=>/^\[\s*!?[\d:,\s-]+\]$/.test(s)&&/[\d:]/.test(s)
+  if(!attr||!['text','ownText','textNodes'].includes(attr))return rule
+  if(!steps.slice(0,-1).every(s=>index(s)||isReadRule(s)))return rule
+  return steps.map(s=>index(s)?'children'+s:s).join('@')
+}
 function pickMetadata(ctx:RuleCtx,root:any,rule:string|undefined,baseUrl:string) {
   const raw=rule?.trim().replace(/^@json:\s*/i,'')||''
   const staticRule=!!raw&&!/@(?:js|webjs|put|get):|<js>|\{\{|##|%%/i.test(raw)
   const staticJson=isPlainObjectRoot(root)&&/^(?:\$\.|\$\[)/.test(raw)&&! /&&|\|\|/.test(raw)
   const staticDom=typeof root?.querySelectorAll==='function'&&!isXPathRule(raw)
-  return pick(ctx,root,rule,baseUrl,staticRule&&(staticJson||staticDom))
+  const selection=staticRule&&staticDom?legacyMetadataIndexes(raw):rule
+  return pick(ctx,root,selection,baseUrl,staticRule&&(staticJson||staticDom))
 }
 
 function normalizeListItem(item: any): any {

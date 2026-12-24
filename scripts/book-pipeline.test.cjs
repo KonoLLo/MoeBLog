@@ -347,3 +347,24 @@ test('legacy encoded rules with non-static data remain unsupported rather than a
   assert.ok(book.validateBookImport(source({ruleSearch:JSON.stringify({bookList:'.card'}),jsLib:'non-executed fixture'})).reason)
   assert.deepEqual(calls,[])
 })
+test('Sigma bare child index selects ordinary textual metadata in current row',async()=>{
+  const s=source({ruleSearch:{bookList:'.card',name:'[1]@text',author:'[0]@text',bookUrl:'a@href'}})
+  respond('/search?q=x&page=1','<div class="card"><span>测试作者</span><a href="/book">合成标题</a></div>')
+  const results=await book.search(s,'x')
+  assert.deepEqual(results.map(b=>[b.name,b.author,b.url]),[['合成标题','测试作者',origin+'/book']])
+})
+test('Sigma nested bare child indexes preserve order in ordinary text metadata',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',intro:'class.group@[0,2]@text'}})
+  respond('/nested-index','<h1>测试</h1><div class="group"><span>甲</span><span>乙</span><span>丙</span></div>')
+  assert.equal((await book.bookInfo(s,origin+'/nested-index')).intro,'甲\n丙')
+})
+test('legacy list index inclusion, exclusion and reverse order agree with Sigma examples',async()=>{
+  const html=fixtureCard('甲','测试','/one')+fixtureCard('乙','测试','/two')+fixtureCard('丙','测试','/three')
+  respond('/index-list',html)
+  const base={name:'.name@text',author:'.author@text',bookUrl:'a@href'}
+  for(const [bookList,expected] of [['class.card.0:2',['甲','丙']],['class.card[!1]',['甲','丙']],['class.card[-1:0]',['丙','乙','甲']]]){
+    book.cacheClear()
+    const s=source({ruleExplore:{...base,bookList}})
+    assert.deepEqual((await book.explore(s,'/index-list')).map(r=>r.name),expected)
+  }
+})
