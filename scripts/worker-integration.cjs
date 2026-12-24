@@ -374,6 +374,8 @@ async function check(name,fn){
     assert.equal(db.prepare('SELECT count(*) AS n FROM dnshe_runs').get().n,0)
     assert.equal((await request(root+'/settings','POST',{enabled:true,domains:['test.example.invalid']},true)).status,200)
     const savedFetch=globalThis.fetch, calls=[]
+    globalThis.fetch=async()=>Response.json({success:false,error_code:'auth_invalid_credentials',message:'dummy-secret'},{status:401})
+    try {const failed=await request(root+'/check','POST',{},true);assert.equal(failed.status,502);assert.match(failed.data.error,/HTTP 401/);assert.ok(!failed.data.error.includes('dummy-secret'))}finally{globalThis.fetch=savedFetch}
     const expire=new Date(Date.now()+90*86400000).toISOString().slice(0,10)
     const newExpire=new Date(Date.now()+455*86400000).toISOString().slice(0,10)
     globalThis.fetch=async(url,init)=>{

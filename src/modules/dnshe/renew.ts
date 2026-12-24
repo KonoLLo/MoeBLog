@@ -38,6 +38,25 @@ export function decide(domain: Domain, now: Date): Decision {
   return 'eligible'
 }
 type Requester = typeof fetch
+// Only known, fixed public messages escape this module. Upstream messages,
+// details, request URLs and headers may contain secrets and are never shown.
+const API_ERRORS: Readonly<Record<string,string>> = {
+  auth_invalid_credentials:'API Key 或 API Secret 不正确',
+  auth_ip_not_allowed:'DNSHE 拒绝当前 Worker 的出口 IP（请检查密钥授权设置）',
+  api_access_disabled:'DNSHE 账户未启用 API 访问',
+  bad_request:'DNSHE 不接受请求参数',
+  not_found:'DNSHE 未找到资源',
+  subdomain_not_found:'DNSHE 未找到已授权域名',
+  quota_exceeded:'DNSHE 配额不足',
+  rate_limit_exceeded:'DNSHE 请求频率受限，请稍后检查',
+  provider_operation_failed:'DNSHE 上游服务暂时异常',
+  internal_error:'DNSHE 服务内部错误',
+  renewal_not_yet_available:'尚未进入免费续期窗口',
+}
+export class DnsheError extends Error {}
+export function safeDnsheError(error: unknown): string {
+  return error instanceof DnsheError ? error.message : 'DNSHE 查询失败：本地配置或服务异常'
+}
 async function request(credentials: Credentials, action: 'list' | 'renew', fetcher: Requester, options?: { id?: number; page?: number }) {
   const url = new URL(ENDPOINT)
   url.searchParams.set('action', action)
@@ -46,17 +65,29 @@ async function request(credentials: Credentials, action: 'list' | 'renew', fetch
     url.searchParams.set('per_page', '200')
     url.searchParams.set('fields', 'id,full_domain,status,expires_at,never_expires')
   }
-  const headers = new Headers({'X-API-Key': credentials.key, 'X-API-Secret': credentials.secret, Accept: 'application/json'})
-  if (action === 'renew') headers.set('Content-Type', 'application/json')
-  const response = await fetcher(url.toString(), {
-    method: action === 'renew' ? 'POST' : 'GET',
-    headers, redirect: 'error',
-    signal: AbortSignal.timeout(15_000),
-    ...(action === 'renew' ? {body: JSON.stringify({ subdomain_id: options?.id })} : {}),
-  })
-  if (!response.ok) throw Error('DNSHE 请求失败（' + response.status + '）')
-  const data: any = await response.json()
-  if (!data || data.success !== true) throw Error('DNSHE 返回失败')
+  let headers: Headers
+  try { headers = new Headers({'X-API-Key': credentials.key, 'X-API-Secret': credentials.secret, Accept: 'application/json', 'Content-Type': 'application/json'}) } catch { throw new DnsheError('DNSHE 密钥格式不正确，请检查是否复制了额外字符') }
+  let response: Response
+  try {
+    response = await fetcher(url.toString(), {
+      method: action === 'renew' ? 'POST' : 'GET',
+      headers, redirect: 'error',
+      signal: AbortSignal.timeout(15_000),
+      ...(action === 'renew' ? {body: JSON.stringify({ subdomain_id: options?.id })} : {}),
+    })
+  } catch (err) {
+    const timedOut=err instanceof Error && (err.name==='TimeoutError'||err.name==='AbortError')
+    throw new DnsheError(timedOut ? 'DNSHE 请求超时（15秒）' : 'Worker 无法连接 DNSHE API（连接失败或重定向被拒绝）')
+  }
+  let data: any
+  try { data=await response.json() } catch {
+    throw new DnsheError('DNSHE 返回非 JSON 响应（HTTP '+response.status+'）')
+  }
+  if (!response.ok || !data || data.success !== true) {
+    const code = typeof data?.error_code==='string' && Object.hasOwn(API_ERRORS,data.error_code) ? data.error_code : null
+    const fallback: Record<number,string>={400:'请求参数异常',401:'身份认证失败，请核对 Key 与 Secret',403:'API 访问被拒绝，请检查授权设置',429:'请求频率受限',500:'服务内部错误',502:'上游服务异常',503:'服务暂不可用'}
+    throw new DnsheError('DNSHE（HTTP '+response.status+'）：'+(code?API_ERRORS[code]:(fallback[response.status]||'API 请求失败')))
+  }
   return data
 }
 export async function inspectDomains(credentials: Credentials, targets: string[], now: Date, fetcher: Requester = fetch): Promise<{ results: Result[]; eligible: Domain[] }> {
@@ -66,20 +97,20 @@ export async function inspectDomains(credentials: Credentials, targets: string[]
   // At most 3 pages + 20 mutations fits the documented default 30/min limit.
   // Stop without mutating anything if a complete list cannot be verified.
   for (let page = 1; ; page++) {
-    if (page > 3) throw Error('DNSHE 域名数量超过安全检查上限，请缩小密钥授权范围')
+    if (page > 3) throw new DnsheError('DNSHE 域名数量超过安全检查上限，请检查授权范围')
     const data = await request(credentials, 'list', fetcher, {page})
-    if (!Array.isArray(data.subdomains) || data.subdomains.length > 200) throw Error('DNSHE 列表格式异常')
+    if (!Array.isArray(data.subdomains) || data.subdomains.length > 200) throw new DnsheError('DNSHE 域名列表格式异常')
     for (const row of data.subdomains) {
       if (!row || typeof row.full_domain !== 'string') continue
       const name = row.full_domain.toLowerCase()
       if (!wanted.has(name)) continue
-      if (found.has(name) || !Number.isSafeInteger(row.id) || row.id <= 0) throw Error('DNSHE 域名记录异常')
+      if (found.has(name) || !Number.isSafeInteger(row.id) || row.id <= 0) throw new DnsheError('DNSHE 域名记录异常')
       found.set(name, row)
     }
     if (found.size === wanted.size || data.pagination?.has_more === false) break
     if (data.pagination?.has_more !== true) {
       if (data.subdomains.length < 200) break
-      throw Error('DNSHE 分页状态无法确认')
+      throw new DnsheError('DNSHE 分页状态无法确认')
     }
   }
   const eligible: Domain[] = [], results: Result[] = []

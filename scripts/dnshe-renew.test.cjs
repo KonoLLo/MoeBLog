@@ -51,3 +51,17 @@ test('unexpected charge or error stops remaining renewals without retry',async()
  assert.equal(posts,1);assert.equal(result[0].state,kind==='charge'?'unexpected_charge':kind==='error'?'failed':'unconfirmed');assert.equal(result[1].state,'eligible')
  }
 })
+test('check reports documented error categories without reflecting upstream message or credentials',async()=>{
+ const {safeDnsheError}=require(file)
+ const target=['test.example.invalid']
+ for(const [status,code,expected] of [[401,'auth_invalid_credentials','API Key 或 API Secret 不正确'],[403,'auth_ip_not_allowed','出口 IP'],[403,'api_access_disabled','未启用 API'],[429,'rate_limit_exceeded','频率受限']]){
+  let message=''
+  try{await inspectDomains(cred,target,now,async()=>Response.json({success:false,error_code:code,message:cred.secret,details:{key:cred.key}},{status}))}catch(e){message=safeDnsheError(e)}
+  assert.ok(message.includes(expected));assert.ok(!message.includes(cred.secret));assert.ok(!message.includes(cred.key))
+ }
+ let message=''
+ try{await inspectDomains(cred,target,now,async()=>new Response('<html>fixture</html>',{status:403}))}catch(e){message=safeDnsheError(e)}
+ assert.match(message,/非 JSON/);assert.match(message,/403/)
+ try{await inspectDomains(cred,target,now,async()=>{throw Error(cred.secret)})}catch(e){message=safeDnsheError(e)}
+ assert.match(message,/无法连接/);assert.ok(!message.includes(cred.secret))
+})
