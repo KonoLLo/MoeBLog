@@ -1721,6 +1721,50 @@ export interface ExploreCategory {
   url: string
 }
 
+/** Sigma's ordinary text discovery format accepts && and line breaks.
+ * Treat structured URL-option data as inert text; keep delimiters inside it
+ * and query fragments unchanged. A label without an address is not a link. */
+function splitExploreEntries(text:string):string[]{
+  const rows:string[]=[]
+  let start=0,depth=0,quote='',label=false
+  type Segment={text:string;label:boolean;separator:string}
+  const parts:Segment[]=[]
+  for(let i=0;i<text.length;i++){
+    const c=text[i]
+    if(quote){
+      if(c==='\\')i++
+      else if(c===quote)quote=''
+      continue
+    }
+    if(depth&& (c==='"'||c==="'")){quote=c;continue}
+    if(c==='{'||c==='['){depth++;continue}
+    if((c==='}'||c===']')&&depth){depth--;continue}
+    if(depth)continue
+    if(c===':'&&text[i+1]===':'){label=true;i++;continue}
+    if(c==='\n'||(c==='&'&&text[i+1]==='&')){
+      const separator=c==='\n'?'\n':'&&'
+      parts.push({text:text.slice(start,i),label,separator})
+      if(separator==='&&')i++
+      start=i+1;label=false
+    }
+  }
+  parts.push({text:text.slice(start),label,separator:''})
+  let current='',separator=''
+  for(const p of parts){
+    if(p.label){
+      if(current)rows.push(current)
+      current=p.text
+    }else if(current&&separator==='&&'&&/^\s*[^\s&=]+=/u.test(p.text)){
+      // An ordinary query value, rather than a new name::address category.
+      current+='&&'+p.text
+    }
+    if(p.separator==='\n'){if(current)rows.push(current);current=''}
+    separator=p.separator
+  }
+  if(current)rows.push(current)
+  return rows
+}
+
 function parseExploreText(raw: string): ExploreCategory[] {
   const text = String(raw ?? '').trim()
   if (!text) return []
@@ -1730,6 +1774,8 @@ function parseExploreText(raw: string): ExploreCategory[] {
       if (Array.isArray(arr)) {
         return arr
           .map((x: any) => {
+            // Native text/buttons/toggles/selects are not navigable categories.
+            if(x?.type != null && x.type!=='url')return null
             const label=x?.title ?? x?.name
             const name = typeof label==='string' ? label.trim() : ''
             const url = typeof x?.url==='string' ? x.url.trim() : ''
@@ -1741,8 +1787,7 @@ function parseExploreText(raw: string): ExploreCategory[] {
       // 不是合法 JSON，落到下面的文本格式
     }
   }
-  return text
-    .split('\n')
+  return splitExploreEntries(text)
     .map((line) => {
       const i = line.indexOf('::')
       if (i < 0) return null
@@ -2452,7 +2497,14 @@ async function contentRaw(
       } catch {
         data = text
       }
-      html = interleaved ?? await pick(ctx, data, rc.content, baseUrl, true)
+      // A static JSON root of primitive paragraphs is ordinary text only.
+      // Keep selectors used for addresses, images and scripts unchanged.
+      const rootText=sourceMediaKind(src)==='text'&&runtimeMediaKind(ctx.book.type)==='text'
+        &&/^(?:@json:\s*)?\$$/i.test(rc.content?.trim()||'')
+        &&Array.isArray(data)&&data.every(v=>v===null||['string','number','boolean'].includes(typeof v))
+        ?data.map(v=>v==null?'':String(v)).join('\n'):undefined
+      if(rootText!==undefined)plainInterleave=true
+      html = rootText ?? interleaved ?? await pick(ctx, data, rc.content, baseUrl, true)
       next = await pick(ctx, data, rc.nextContentUrl, baseUrl)
     } else {
       const doc = new DOMParser().parseFromString(text, 'text/html')

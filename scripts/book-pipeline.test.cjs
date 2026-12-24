@@ -256,3 +256,47 @@ test('documented first-match replacement does not invent output if no text match
   respond('/first-no-match',{body:'未出现合成标记'})
   assert.equal(await book.content(s,origin+'/first-no-match'),'')
 })
+
+test('Sigma plain discovery accepts ordinary double-ampersand and newline separators',async()=>{
+  const s=source({exploreUrl:'新书::/new&&排行::/top\n完结::/finished'})
+  assert.deepEqual(await book.parseExploreUrl(s),[
+    {name:'新书',url:'/new'},{name:'排行',url:'/top'},{name:'完结',url:'/finished'},
+  ])
+})
+test('Sigma discovery distinguishes navigation labels from interactive category controls',async()=>{
+  const s=source({exploreUrl:JSON.stringify([
+    {title:'只读分类',url:'/new',type:'url'},
+    {title:'旧格式分类',url:'/top'},
+    {title:'控制项',url:'/not-a-category',type:'button',action:'not executed'},
+    {title:'说明标签',url:'/not-a-category',type:'text'}
+  ])})
+  assert.deepEqual(await book.parseExploreUrl(s),[{name:'只读分类',url:'/new'},{name:'旧格式分类',url:'/top'}])
+  assert.deepEqual(calls,[])
+})
+test('ordinary category separators do not split quoted URL option text',async()=>{
+  const s=source({exploreUrl:'分类一::/new?x=1&&y=2,{"body":"aa&&bb::cc"}&&分类二::/top'})
+  assert.deepEqual(await book.parseExploreUrl(s),[{name:'分类一',url:'/new?x=1&&y=2,{"body":"aa&&bb::cc"}'},{name:'分类二',url:'/top'}])
+})
+test('Sigma ordinary JSON root list can be read as text without adding address behavior',async()=>{
+  const s=source({ruleContent:{content:'@json:$'}})
+  respond('/json-root',['合成第一段','合成第二段'])
+  const body=await book.content(s,origin+'/json-root')
+  assert.match(body,/合成第一段/)
+  assert.match(body,/合成第二段/)
+})
+test('ordinary JSONPath literal filters and slices operate on synthetic data',async()=>{
+  const rule={name:'$.name',author:'$.author',bookUrl:'$.url',bookList:'$.items[?(@.visible==true)]'}
+  const s=source({ruleSearch:rule,ruleExplore:{...rule,bookList:'$.items[0:2]'}})
+  const payload={items:[{name:'甲',author:'测试',url:'/one',visible:false},{name:'乙',author:'测试',url:'/two',visible:true},{name:'丙',author:'测试',url:'/three',visible:true}]}
+  respond('/search?q=x&page=1',payload)
+  respond('/category',payload)
+  assert.deepEqual((await book.search(s,'x')).map(x=>x.name),['乙','丙'])
+  assert.deepEqual((await book.explore(s,'/category')).map(x=>x.name),['甲','乙'])
+})
+test('JSON root paragraphs remain text, not renderable HTML',async()=>{
+  const s=source({ruleContent:{content:'@json:$'}})
+  respond('/json-plain',['合成 <b>文字</b>','下一段'])
+  const body=await book.content(s,origin+'/json-plain')
+  assert.doesNotMatch(body,/<b>/)
+  assert.match(body,/&lt;b&gt;/)
+})

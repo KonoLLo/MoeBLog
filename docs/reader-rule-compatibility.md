@@ -14,6 +14,8 @@
 | JSON 文本字段返回列表时换行连接 | 静态 JSONPath 元数据列表拼接 | 作者、简介、分类列表 |
 | `textNodes` 提取各直接文本节点并过滤空白 | 每个直接文本节点先去除首尾空白、忽略空节点，保留换行分隔 | 带嵌套元素的合成文字 |
 | `ownText` 仅直接文字并整理空白 | 不引入子元素文字 | 合成文字与空白 |
+| JSON 根数组正文 | 对已获得的静态原始 JSON 字符串/数值数组按文本段落读取，始终转义、不作资源地址 | 根数组正文与普通文字标记 |
+| 发现文本分隔符与普通 URL 分类类型 | 支持换行与顶层 `&&`，保护 URL 参数和结构化选项文本；仅普通 URL 类型可导航 | 混合分隔、JSON 说明/按钮不作链接 |
 | 普通正文净化的 `##正则` 省略替换值即删除 | 在既有正文替换阶段支持 | 只删除指定合成标记 |
 | `##正则##替换###` 取首个匹配片段并替换 | 限定为已下载普通正文的文本操作，不改变 URL 规则 | 合成编号与无匹配情况 |
 | `||` / `&&` 常规组合及目录方向 | 用合成数据固定现有正确行为 | 备选结果、合并列表、正倒序 |
@@ -23,6 +25,7 @@
 
 - [AnalyzeByJSoup.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSoup.kt)
 - [AnalyzeByJSonPath.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSonPath.kt)
+- [BookSourceExtensions.kt（发现分类格式）](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/help/source/BookSourceExtensions.kt)
 - [AnalyzeRule.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt)
 
 ## 尚未声明等价
