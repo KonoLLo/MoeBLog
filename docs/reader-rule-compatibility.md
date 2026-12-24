@@ -1,0 +1,38 @@
+# 阅读 Sigma 规则实现与兼容验证
+
+## 参考与范围
+
+以阅读 Sigma 的规则模型和通用解析行为为参照，而非某个站点的规则文本。本次比对的原仓库版本：[Luoyacheng/legado-E @ 8b87c5a](https://github.com/Luoyacheng/legado-E/tree/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c)。
+
+订阅 JSON 仅用于本地导入形态与验收清单，不能成为解析器的特殊分支，也不代表访问第三方内容的授权。测试使用合成 HTML、JSON 和文字，不执行订阅里的未知脚本，不访问真实书源，不放宽既有访问控制、资源上限或清理策略。
+
+## 原版通用语义对照（已验证的子集）
+
+| 原版语义 | MoeBLog 实现 | 回归测试 |
+| --- | --- | --- |
+| 静态文本字段获取多匹配结果（普通 CSS / 旧式选择器） | 静态元数据以换行拼接；地址仍使用原单值路径 | 多作者、多简介与两个目录地址 |
+| JSON 文本字段返回列表时换行连接 | 静态 JSONPath 元数据列表拼接 | 作者、简介、分类列表 |
+| `textNodes` 提取各直接文本节点并过滤空白 | 每个直接文本节点先去除首尾空白、忽略空节点，保留换行分隔 | 带嵌套元素的合成文字 |
+| `ownText` 仅直接文字并整理空白 | 不引入子元素文字 | 合成文字与空白 |
+| 普通正文净化的 `##正则` 省略替换值即删除 | 在既有正文替换阶段支持 | 只删除指定合成标记 |
+| `##正则##替换###` 取首个匹配片段并替换 | 限定为已下载普通正文的文本操作，不改变 URL 规则 | 合成编号与无匹配情况 |
+| `||` / `&&` 常规组合及目录方向 | 用合成数据固定现有正确行为 | 备选结果、合并列表、正倒序 |
+| 章节分页必须识别后一章边界 | 保留资源上限和边界，未完成目录显式提示；不会把不完整的正文当作成功 | 多页内容、目录截断、目录重试 |
+
+原版对照文件：
+
+- [AnalyzeByJSoup.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSoup.kt)
+- [AnalyzeByJSonPath.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeByJSonPath.kt)
+- [AnalyzeRule.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt)
+
+## 尚未声明等价
+
+复杂混合运算符优先级、完整 XPath 和 JsonPath 方言、Java 与 JavaScript 正则差异、复杂动态脚本、原生运行时功能以及扩展资源处理未完成逐项等价性验证。对于这些情况，不应因为结构导入成功而标记整条规则兼容，或以站点定制补丁掩盖规则缺口。
+
+## 验证方法
+
+- `npm run test:book`：实际解析入口，合成响应，网络完全被禁用。
+- `node scripts/book-source-profile.cjs <本地 JSON> [结果.csv]`：只检查结构，逐行标记规则是否配置，未运行规则。
+- `MOE_BOOK_IMPORT_FIXTURE=<本地 JSON> npm run test:integration`：隔离 SQLite 中的真实导入接口测试。
+
+真实端到端验收需有权使用的响应样本或合法可控测试环境，分别验证发现、搜索、详情、目录和正文；不存在的规则与受访问限制的来源单独标记。不能保证第三方响应、可用性或内容授权。

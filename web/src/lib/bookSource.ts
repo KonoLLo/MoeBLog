@@ -1020,8 +1020,10 @@ function nodeValue(el: any, attr: string, baseUrl: string) {
   if (attr === 'text') return (el.textContent || '').trim()
   if (attr === 'html') return (el.innerHTML || '').trim()
   if (attr === 'ownText' || attr === 'textNodes') {
-    return [...(el.childNodes || [])].filter((n: any) => n.nodeType === 3)
-      .map((n: any) => n.textContent).join(attr === 'textNodes' ? '\n' : '').trim()
+    const direct=[...(el.childNodes || [])].filter((n:any)=>n.nodeType===3).map((n:any)=>String(n.textContent??''))
+    return attr==='textNodes'
+      ? direct.map(s=>s.trim()).filter(Boolean).join('\n')
+      : direct.join('').replace(/\s+/g,' ').trim()
   }
   const value = (typeof el.getAttribute === 'function' ? el.getAttribute(attr) || '' : '').trim()
   return attr === 'href' || attr === 'src' ? abs(value, baseUrl) : value
@@ -1222,13 +1224,15 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   }
 }
 
-/** Legado joins ordinary JSON list values with newlines when used as
- * textual metadata. Keep URL/address selectors on their existing path. */
+/** Sigma's ordinary text getString joins matches with newlines, whereas
+ * getString0 is used for a URL. Only change already-supported static textual
+ * metadata; keep URL, script and variable rules on their existing path. */
 function pickMetadata(ctx:RuleCtx,root:any,rule:string|undefined,baseUrl:string) {
   const raw=rule?.trim().replace(/^@json:\s*/i,'')||''
-  const staticJson=isPlainObjectRoot(root)&&/^(?:\$\.|\$\[)/.test(raw)
-    && !/@js:|<js>|\{\{|&&|\|\||##/.test(raw)
-  return pick(ctx,root,rule,baseUrl,staticJson)
+  const staticRule=!!raw&&!/@(?:js|webjs|put|get):|<js>|\{\{|##|%%/i.test(raw)
+  const staticJson=isPlainObjectRoot(root)&&/^(?:\$\.|\$\[)/.test(raw)&&! /&&|\|\|/.test(raw)
+  const staticDom=typeof root?.querySelectorAll==='function'&&!isXPathRule(raw)
+  return pick(ctx,root,rule,baseUrl,staticRule&&(staticJson||staticDom))
 }
 
 function normalizeListItem(item: any): any {
@@ -1330,6 +1334,15 @@ function purify(text: string, rule: string | undefined): string {
   if (!rule.startsWith('##')) return text
   const parts=splitRuleRegex(rule)
   if (parts.length===2 || parts.length===3) return applyRegex(text,parts[1],parts[2]??'')
+  // Documented Sigma first-match suffix: select a single local match,
+  // then replace within that fragment. Invalid regex remains unchanged.
+  if(parts.length===4&&parts[3]==='#'&&parts[1]){
+    try {
+      const re=new RegExp(parts[1])
+      const match=re.exec(text)
+      return match?match[0].replace(re,parts[2]):''
+    }catch{return text}
+  }
   // Preserve prior behavior for ambiguous extended formats, rather than
   // treating them as newly supported executable rules.
   const m=String(rule).match(/^##(.+)##(.*)$/)
@@ -1897,9 +1910,11 @@ async function bookInfoRaw(
   const kind=await pickMetadata(ctx,root,ri.kind,baseUrl)
   const intro=await pickMetadata(ctx,root,ri.intro,baseUrl)
   ctx.book.metadata.abstract=intro
-  const values:string[]=[]
-  for(const rule of [ri.coverUrl,ri.lastChapter,ri.updateTime,ri.wordCount,ri.tocUrl])values.push(await pick(ctx,root,rule,baseUrl))
-  const [cover,lastChapter,updateTime,wordCount,tocUrl]=values
+  const cover=await pick(ctx,root,ri.coverUrl,baseUrl)
+  const lastChapter=await pickMetadata(ctx,root,ri.lastChapter,baseUrl)
+  const updateTime=await pickMetadata(ctx,root,ri.updateTime,baseUrl)
+  const wordCount=await pickMetadata(ctx,root,ri.wordCount,baseUrl)
+  const tocUrl=await pick(ctx,root,ri.tocUrl,baseUrl)
   return {
     name,
     author,

@@ -224,3 +224,35 @@ test('ordinary chapter list keeps explicit reverse direction and volume separati
   const r=await book.toc(s,origin+'/book',origin+'/ordered')
   assert.deepEqual(r.map(c=>c.name),['第1章','第2章'])
 })
+
+test('Sigma static textual metadata collects every match; a URL remains one address',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',author:'.writer@text',intro:'@css:.para@text',tocUrl:'a.toc@href'}})
+  respond('/metadata','<h1>合成书</h1><span class="writer">甲</span><span class="writer">乙</span><div class="para">第一段</div><div class="para">第二段</div><a class="toc" href="/first">一</a><a class="toc" href="/second">二</a>')
+  const detail=await book.bookInfo(s,origin+'/metadata')
+  assert.equal(detail.author,'甲\n乙')
+  assert.equal(detail.intro,'第一段\n第二段')
+  assert.equal(detail.tocUrl,origin+'/first')
+})
+test('Sigma textNodes trims individual nodes and ignores blank direct children',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',intro:'.para@textNodes'}})
+  respond('/text-nodes','<h1>合成书</h1><div class="para">  甲  <b>仅子元素</b> \n  <span>仅子元素</span>  乙  </div>')
+  const detail=await book.bookInfo(s,origin+'/text-nodes')
+  assert.equal(detail.intro,'甲\n乙')
+})
+test('Sigma explicit first-match textual replacement extracts the first matching fragment',async()=>{
+  const s=source({ruleContent:{content:'$.body',replaceRegex:'##检验(\\d+)##编号$1###'}})
+  respond('/first-match',{body:'前段检验12中间检验34后段'})
+  const html=await book.content(s,origin+'/first-match')
+  assert.match(html,/编号12/)
+  assert.doesNotMatch(html,/前段|后段|检验34|编号34/)
+})
+test('Sigma ownText metadata collapses direct whitespace without including nested text',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',intro:'.para@ownText'}})
+  respond('/own-text','<h1>合成书</h1><div class="para">  甲   <b>仅子元素</b> \n 乙  </div>')
+  assert.equal((await book.bookInfo(s,origin+'/own-text')).intro,'甲 乙')
+})
+test('documented first-match replacement does not invent output if no text matches',async()=>{
+  const s=source({ruleContent:{content:'$.body',replaceRegex:'##检验(\\d+)##编号$1###'}})
+  respond('/first-no-match',{body:'未出现合成标记'})
+  assert.equal(await book.content(s,origin+'/first-no-match'),'')
+})
