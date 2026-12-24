@@ -71,14 +71,17 @@ async function request(credentials: Credentials, action: 'list' | 'renew', fetch
   try {
     response = await fetcher(url.toString(), {
       method: action === 'renew' ? 'POST' : 'GET',
-      headers, redirect: 'error',
+      // 'manual' is supported on the project's older Worker compatibility date.
+      // Never follow a redirect with credentials; reject its response below.
+      headers, redirect: 'manual',
       signal: AbortSignal.timeout(15_000),
       ...(action === 'renew' ? {body: JSON.stringify({ subdomain_id: options?.id })} : {}),
     })
   } catch (err) {
     const timedOut=err instanceof Error && (err.name==='TimeoutError'||err.name==='AbortError')
-    throw new DnsheError(timedOut ? 'DNSHE 请求超时（15秒）' : 'Worker 无法连接 DNSHE API（连接失败或重定向被拒绝）')
+    throw new DnsheError(timedOut ? 'DNSHE 请求超时（15秒）' : 'Worker 无法连接 DNSHE API（连接失败）')
   }
+  if (response.status >= 300 && response.status < 400) throw new DnsheError('DNSHE 接口返回重定向（HTTP '+response.status+'），为保护密钥已停止请求')
   let data: any
   try { data=await response.json() } catch {
     throw new DnsheError('DNSHE 返回非 JSON 响应（HTTP '+response.status+'）')

@@ -17,7 +17,7 @@ test('only normal nonpermanent domains inside conservative free window qualify',
 test('check is read-only and ignores unselected domains',async()=>{
  let calls=[]
  const result=await inspectDomains(cred,['test.example.invalid'],now,async(url,init)=>{
-  calls.push(init.method);assert.equal(new URL(url).hostname,'api005.dnshe.com');assert.equal(init.headers.get('X-API-Key'),cred.key);assert.equal(init.redirect,'error')
+  calls.push(init.method);assert.equal(new URL(url).hostname,'api005.dnshe.com');assert.equal(init.headers.get('X-API-Key'),cred.key);assert.equal(init.redirect,'manual')
   return response({success:true,subdomains:[row(),row({id:2,full_domain:'other.example.invalid'})],pagination:{has_more:false}})
  })
  assert.deepEqual(calls,['GET']);assert.equal(result.eligible.length,1);assert.equal(result.results.length,1)
@@ -64,4 +64,14 @@ test('check reports documented error categories without reflecting upstream mess
  assert.match(message,/非 JSON/);assert.match(message,/403/)
  try{await inspectDomains(cred,target,now,async()=>{throw Error(cred.secret)})}catch(e){message=safeDnsheError(e)}
  assert.match(message,/无法连接/);assert.ok(!message.includes(cred.secret))
+})
+
+test('redirect is explicitly rejected and never sends credentials to a different destination',async()=>{
+ const {safeDnsheError}=require(file)
+ let calls=0, message=''
+ try{await inspectDomains(cred,['test.example.invalid'],now,async(url,init)=>{
+  calls++;assert.equal(init.redirect,'manual');assert.equal(new URL(url).hostname,'api005.dnshe.com')
+  return new Response(null,{status:302,headers:{location:'https://elsewhere.invalid'}})
+ })}catch(e){message=safeDnsheError(e)}
+ assert.equal(calls,1);assert.match(message,/重定向.*302/)
 })
