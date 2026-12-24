@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { test, beforeEach, after } = require('node:test')
+const { test, before, beforeEach, after } = require('node:test')
 const { mkdtempSync, rmSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
@@ -386,4 +386,72 @@ test('book diagnostics storage is bounded and invalid rows never become accepted
   assert.equal(list[0].source,801)
   assert.ok(!list.some(r=>r.source===1))
   assert.deepEqual(book.mergeBookDiagnostics({not:'a list'},{source:0,stage:'搜索',state:'正常',at:1,ms:1}),[])
+})
+
+// Host-side JS adapter fixture: no JS expression is evaluated. The named
+// canned outputs model the sandbox return boundary. All network remains
+// disabled except the existing synthetic in-memory response map above.
+const jsBundle=join(dir,'js-host-fixture.cjs')
+let jsBook
+before(async()=>{await require('esbuild').build({
+  stdin:{contents:"export * from './web/src/lib/bookSource'; export {cacheClear} from './web/src/lib/sessionCache';",resolveDir:join(__dirname,'..'),loader:'ts'},
+  bundle:true,platform:'node',format:'cjs',outfile:jsBundle,alias:{'@':join(__dirname,'../web/src')},logLevel:'silent',
+  plugins:[{name:'fixture-only-js-result',setup(build){
+    build.onResolve({filter:/^\.\/bookSourceSandbox$/},()=>({path:'fixed-result',namespace:'fixture-js'}))
+    build.onLoad({filter:/.*/,namespace:'fixture-js'},()=>({contents:'export async function evalBookSourceJs(code,result,baseUrl,options){return globalThis.__moeFixtureJsResult(code,result,options)}'}))
+  }}]
+});jsBook=require(jsBundle)})
+let jsOutputs
+beforeEach(()=>{
+  jsBook.cacheClear()
+  jsOutputs=new Map()
+  globalThis.__moeFixtureJsResult=(name,result,options)=>{
+    if(!jsOutputs.has(name))throw Error('Only named synthetic JS outputs are allowed')
+    const entry=jsOutputs.get(name)
+    return typeof entry==='function'?entry(result,options):entry
+  }
+})
+after(()=>{delete globalThis.__moeFixtureJsResult})
+
+test('Sigma suffix JS empty value is not silently replaced by original metadata',async()=>{
+  const s=source({ruleBookInfo:{name:'h1@text',intro:'.intro@text<js>empty-output</js>'}})
+  respond('/js-empty','<h1>合成书</h1><p class="intro">不应冒充脚本结果</p>')
+  jsOutputs.set('empty-output','')
+  const info=await jsBook.bookInfo(s,origin+'/js-empty')
+  assert.equal(info.intro,'')
+})
+test('Sigma suffix JS empty list-row name is filtered, never restored from raw selector',async()=>{
+  const s=source({ruleSearch:{bookList:'.card',name:'.name@text@js:empty-name',author:'.author@text',bookUrl:'a@href'}})
+  respond('/search?q=x&page=1',fixtureCard())
+  jsOutputs.set('empty-name','')
+  assert.deepEqual(await jsBook.search(s,'x'),[])
+})
+test('host JS adapter recognizes serialized arrays and passes a typed synthetic row context',async()=>{
+  const s=source({ruleSearch:{bookList:'<js>list-output</js>',name:'@js:row-name',author:'$.author',bookUrl:'$.link'}})
+  respond('/search?q=x&page=1','<p>neutral input</p>')
+  jsOutputs.set('list-output',JSON.stringify([{name:'合成条目',author:'测试',link:'/fixture-book'}]))
+  jsOutputs.set('row-name',(text,options)=>{
+    assert.equal(JSON.parse(text).name,'合成条目')
+    assert.deepEqual(options.jsonValue,{name:'合成条目',author:'测试',link:'/fixture-book'})
+    return '合成条目'
+  })
+  const result=await jsBook.search(s,'x')
+  assert.equal(result[0].name,'合成条目');assert.equal(result[0].url,origin+'/fixture-book')
+})
+test('host JS adapter preserves explicit serialized zero and false as textual values',async()=>{
+  const s=source({ruleBookInfo:{name:'@js:zero-output',author:'@js:false-output'}})
+  respond('/js-scalars','<p>neutral</p>')
+  jsOutputs.set('zero-output','0');jsOutputs.set('false-output','false')
+  const detail=await jsBook.bookInfo(s,origin+'/js-scalars')
+  assert.equal(detail.name,'0');assert.equal(detail.author,'false')
+})
+test('host JS list adapter carries only the existing synthetic element representation and honors empty returned lists',async()=>{
+  const s=source({ruleSearch:{bookList:'.card@js:empty-list',name:'.name@text',bookUrl:'a@href'}})
+  respond('/search?q=x&page=1',fixtureCard())
+  jsOutputs.set('empty-list',(_text,options)=>{
+    assert.equal(options.elements.length,1)
+    assert.equal(options.elements[0].tag,'div')
+    return '[]'
+  })
+  assert.deepEqual(await jsBook.search(s,'x'),[])
 })

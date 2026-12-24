@@ -1152,9 +1152,13 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
   if (jsAt >= 0) {
     const head = raw.slice(0, jsAt).trim()
     const expr = raw.slice(jsAt + 4).trim()
-    const got = head ? await pick(ctx, root, head, baseUrl, multiple) : jsInput(root)
-    const res = await runJsExpr(ctx, expr, got, baseUrl)
-    return head ? res || got : res
+    // Reuse the existing bounded typed-row path for a standalone expression.
+    // The script receives the same JSON data, not new host capabilities.
+    if(!head)return runJsRule(ctx,root,expr,baseUrl)
+    const got = await pick(ctx, root, head, baseUrl, multiple)
+    // An explicit empty script result is meaningful (e.g. a filtered row).
+    // Do not silently restore the raw selector value.
+    return runJsExpr(ctx, expr, got, baseUrl)
   }
 
   // 选择器后挂 <js>…</js>：先取选择器的值，再作为 result 交给 JS 改写（得奇封面地址就是这样算的）
@@ -1163,8 +1167,7 @@ async function pick(ctx: RuleCtx, root: any, rule: string | undefined, baseUrl: 
     const head = tailJs[1].trim()
     const code = tailJs[2].trim()
     const got = head ? await pick(ctx, root, head, baseUrl, multiple) : jsInput(root)
-    const res = await runJsExpr(ctx, code, got, baseUrl)
-    return res || got
+    return runJsExpr(ctx, code, got, baseUrl)
   }
 
   const r = stripJs(raw)

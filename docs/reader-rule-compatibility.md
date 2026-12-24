@@ -32,6 +32,12 @@
 - [BookSourceExtensions.kt（发现分类格式）](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/help/source/BookSourceExtensions.kt)
 - [AnalyzeRule.kt](https://github.com/Luoyacheng/legado-E/blob/8b87c5aba4df91c39a3a0939a68a1180b9f2ee1c/app/src/main/java/io/legado/app/model/analyzeRule/AnalyzeRule.kt)
 
+## JS 数据返回与上下文（分开验收）
+
+已用固定的合成沙箱返回值验证宿主规则适配：独立表达式复用既有受限 JSON 行上下文，后置规则显式返回空值时不再恢复原始选择器结果，数组与标量转换保持现有路径。没有更改沙箱权限、网络桥、资源预算或实际脚本执行方式。
+
+`npm run test:book` 中的 JS 适配测试只接收固定测试返回值，不运行书源脚本，不能当作实际浏览器沙箱验证。另备有 [纯合成浏览器测试页](../scripts/fixtures/js-rule-fixture.html) 及 [测试脚本](../scripts/fixtures/js-rule-fixture.ts)，仅用于本机开发环境（开发者可将其分别放入 web 与 web/src 目录，通过既有 Vite 开发服务运行；网络回调固定拒绝，不使用真实书源）。当前自动测试环境的浏览器未能连接本机测试页，未获得实际执行结果。这两个文件不在生产页面入口中。
+
 ## 尚未声明等价
 
 复杂混合运算符优先级、完整 XPath 和 JsonPath 方言、Java 与 JavaScript 正则差异、复杂动态脚本、原生运行时功能以及扩展资源处理未完成逐项等价性验证。对于这些情况，不应因为结构导入成功而标记整条规则兼容，或以站点定制补丁掩盖规则缺口。
