@@ -5,7 +5,7 @@ import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, segment, shapeP
 import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
 import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
-import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_SITE_CONFIG_KEYS, readSiteConfig, sanitizeLive2dModelValue } from '../../lib/site'
+import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_SITE_CONFIG_KEYS, readSiteConfig, sanitizeLive2dModelValue, sanitizeCoverAlbumName } from '../../lib/site'
 import { isMetingConfigKey, sanitizeMetingValue } from '../../lib/metingConfig'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
@@ -41,7 +41,7 @@ async function invalidateForConfigKeys(env: Bindings, keys: string[]): Promise<v
 
   for (const key of keys) {
     if (PUBLIC_CONFIG_KEYS.has(key)) site = true
-    if (key === 'cover_urls') {
+    if (key === 'cover_urls' || key === 'cover_album') {
       site = true
       cover = true
     }
@@ -336,10 +336,12 @@ export function adminRoutes() {
     if (entries.some(([key, value]) => isMetingConfigKey(key) && sanitizeMetingValue(key, value) === null))
       return c.json({ error: 'Meting 配置无效，仅支持已授权公开 HTTPS 地址及标准参数' }, 400)
 
+    if(entries.some(([key,value])=>key==='cover_album'&&sanitizeCoverAlbumName(value)===null))return c.json({error:'相册名称不合法'},400)
     const now = Math.floor(Date.now() / 1000)
     const stmts = entries.map(([k, v]) => {
       let value = typeof v === 'string' ? v.slice(0, 20_000) : JSON.stringify(v ?? '')
       if (k === 'live2d_model') value = sanitizeLive2dModelValue(value)
+      if (k === 'cover_album') value = sanitizeCoverAlbumName(v)!
       if (isMetingConfigKey(k)) value = sanitizeMetingValue(k, v)!
       return c.env.DB.prepare(
         `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
@@ -373,6 +375,7 @@ export function adminRoutes() {
     let value =
       typeof body.value === 'string' ? body.value.slice(0, 20_000) : JSON.stringify(body.value ?? '')
     if (key === 'live2d_model') value = sanitizeLive2dModelValue(value)
+    if(key==='cover_album'){const safe=sanitizeCoverAlbumName(body.value);if(safe===null)return c.json({error:'相册名称不合法'},400);value=safe}
     if (isMetingConfigKey(key)) {
       const safe = sanitizeMetingValue(key, body.value)
       if (safe === null) return c.json({ error: 'Meting 配置无效，仅支持已授权公开 HTTPS 地址及标准参数' }, 400)

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { Check, ChevronDown } from 'lucide-vue-next'
 
 export interface SelectOption {
@@ -14,6 +14,7 @@ const props = defineProps<{
   block?: boolean
   /** 无障碍前缀，例如「音源」 */
   srLabel?: string
+  disabled?: boolean
 }>()
 
 const emit = defineEmits<{ 'update:modelValue': [value: string | number] }>()
@@ -73,6 +74,7 @@ function moveFocus(key: string) {
 }
 
 function openMenu(focus?: 'selected' | 'first' | 'last') {
+  if(props.disabled)return
   open.value = true
   place()
   if (focus) void nextTick(() => focusOption(focus))
@@ -135,6 +137,7 @@ function onScroll(e: Event) {
 }
 
 const onResize = () => close(true)
+watch(()=>props.disabled,disabled=>{if(disabled)close()})
 
 onMounted(() => {
   document.addEventListener('click', onDocClick)
@@ -156,6 +159,7 @@ onBeforeUnmount(() => {
     <button
       ref="btn"
       type="button"
+      :disabled="props.disabled"
       class="inp sel-btn"
       :class="{ open }"
       aria-haspopup="listbox"

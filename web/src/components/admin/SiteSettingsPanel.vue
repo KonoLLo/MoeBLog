@@ -234,7 +234,7 @@ const TAB_KEYS: Record<TabId, readonly string[]> = {
     ...HITOKOTO.map((f) => f.key),
   ],
   nav: ['nav_menu', ...FOOTER_FIELDS.map((f) => f.key)],
-  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls', ...METING_FIELDS],
+  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls', 'cover_album', ...METING_FIELDS],
   appearance: [
     'live2d_enabled',
     'live2d_model',
@@ -277,6 +277,15 @@ const analyticsOn = ref<boolean>(SITE_DEFAULTS.analyticsEnabled)
 const customCodeOn = ref<boolean>(SITE_DEFAULTS.customCodeEnabled)
 const maintenanceOn = ref<boolean>(SITE_DEFAULTS.maintenanceEnabled)
 const coverText = ref('')
+const coverAlbum=ref('')
+const coverAlbumFolders=ref<{name:string;n:number}[]>([])
+const coverAlbumsError=ref('')
+const coverAlbumOptions=computed(()=>[
+  {value:'',label:'自定义图片地址（兼容旧配置）'},
+  ...coverAlbumFolders.value.map(f=>({value:f.name,label:`站内相册 · ${f.name}（${f.n} 张）`})),
+  ...(coverAlbum.value&&!coverAlbumFolders.value.some(f=>f.name===coverAlbum.value)?[{value:coverAlbum.value,label:`${coverAlbum.value}（相册不可用）`}]:[])
+])
+const coverAlbumCount=computed(()=>coverAlbumFolders.value.find(f=>f.name===coverAlbum.value)?.n??0)
 const listUrl = ref('')
 const live2d = ref(true)
 const modelText = ref('')
@@ -323,6 +332,7 @@ function collectValues(): Record<string, string> {
   values.status_current = statusCur.value
   // 头图只认 http(s) 地址，其余当没填
   values.cover_urls = JSON.stringify(coverPreview.value)
+  values.cover_album = coverAlbum.value
   values.ad_filter_code = adFilterCode.value.trim()
   values.default_dark = String(defaultDark.value)
   values.comments_enabled = String(commentsOn.value)
@@ -480,9 +490,14 @@ async function load() {
   err.value = ''
   try {
     const [cfg, music] = await Promise.all([api<Record<string, string>>('/api/site-config', { cache: 'no-store' }),api<Record<string,string>>('/api/blog/admin/config/music',{cache:'no-store'})])
+    coverAlbum.value=cfg.cover_album??''
+    coverAlbumsError.value=''
+    try{const result=await api<{folders:{name:string;n:number}[]}>('/api/extra/admin/albums');coverAlbumFolders.value=result.folders??[]}catch(e:any){if(e?.status===401)throw e;coverAlbumFolders.value=[];coverAlbumsError.value='暂时无法读取相册清单'}
     let coverUrls: string[]
     if (typeof cfg.cover_urls === 'string') {
       coverUrls = siteCoverUrls(cfg.cover_urls, 24)
+    } else if(coverAlbum.value) {
+      coverUrls=[] // Never write the derived album list into manual configuration.
     } else {
       const cover = await api<{ urls: string[] }>('/api/cover-list')
       coverUrls = cover.urls || []
@@ -571,14 +586,14 @@ async function save() {
 
 /** 从 GitHub 上的 JSON 清单导入头图。整批覆盖，所以同步完要重新读一遍 */
 async function syncList() {
+  if(coverAlbum.value)return
   const url = listUrl.value.trim()
   if (!url) return toast('先填清单地址', 'err')
 
   syncing.value = true
   try {
-    const r = await post<{ count: number }>('/api/img/cover-sync', { url })
-    const cover = await api<{ urls: string[] }>('/api/cover-list')
-    coverText.value = (cover.urls || []).join('\n')
+    const r = await post<{ count: number; urls: string[] }>('/api/img/cover-sync', { url })
+    coverText.value = (r.urls || []).join('\n')
     listUrl.value = ''
     void refreshSiteConfig()
     toast(`已同步 ${r.count} 张，记得点保存`, 'ok')
@@ -911,8 +926,14 @@ onMounted(load)
         </section>
 
         <section class="card p-5">
-          <h3 class="h-sec mb-4">首页轮播图</h3>
+          <h3 class="h-sec mb-4">首页轮播和随机图</h3>
           <div class="field">
+            <label>图片来源</label>
+            <SelectMenu v-model="coverAlbum" block sr-label="随机图来源" :options="coverAlbumOptions" :disabled="syncing"/>
+            <p v-if="coverAlbumsError" class="text-[12px] text-err" role="alert">{{ coverAlbumsError }}</p>
+            <p v-else-if="coverAlbum" class="text-[12px] text-faint">已关联「{{ coverAlbum }}」（{{ coverAlbumCount }} 张）。相册更新后自动读取；相册为空或已删除时回退到自定义地址。</p>
+          </div>
+          <div v-if="!coverAlbum" class="field">
             <label>图片地址，一行一个</label>
             <textarea
               v-model="coverText"
@@ -934,7 +955,7 @@ onMounted(load)
             图片建议 16:9 或更宽的横图。
           </p>
 
-          <div v-if="coverPreview.length" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div v-if="!coverAlbum && coverPreview.length" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
             <img
               v-for="(u, i) in coverPreview"
               :key="i"
@@ -945,7 +966,7 @@ onMounted(load)
             />
           </div>
 
-          <div class="mt-5 border-t border-line pt-4">
+          <div v-if="!coverAlbum" class="mt-5 border-t border-line pt-4">
             <div class="field">
               <label>从 GitHub 清单同步（会覆盖上面的地址）</label>
               <div class="flex flex-col gap-2 sm:flex-row">
@@ -979,7 +1000,7 @@ onMounted(load)
           <div class="grid gap-3 md:grid-cols-3">
             <div class="field"><label>播放模式</label><SelectMenu v-model="form.music_play_mode" block :options="[{value:'list',label:'列表循环'},{value:'one',label:'单曲循环'},{value:'random',label:'随机播放'}]"/></div>
             <div class="field"><label for="st-meting-volume">默认音量</label><input id="st-meting-volume" v-model="form.music_volume" class="inp" type="number" min="0" max="1" step="0.05"/></div>
-            <div class="field"><label for="st-meting-autoplay">自动播放</label><div class="flex min-h-11 items-center"><button id="st-meting-autoplay" type="button" class="sw" :class="{on:form.music_autoplay==='true'}" role="switch" :aria-checked="form.music_autoplay==='true'" aria-label="自动播放" @click="form.music_autoplay=String(form.music_autoplay!=='true')"><i></i></button></div></div>
+            <div class="field"><label>自动播放</label><SelectMenu v-model="form.music_autoplay" block sr-label="自动播放" :options="[{value:'true',label:'开启'},{value:'false',label:'关闭'}]"/></div>
           </div>
         </section>
       </div>

@@ -31,7 +31,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'book_default','comic_default','video_default',
   'live2d_enabled','live2d_model',
   'ad_filter_code',
-  'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls',
+  'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls','cover_album',
   'footer_copyright','footer_icp','footer_since',
   'default_hue','default_dark',
   'posts_per_page','rss_enabled','rss_limit','comments_enabled','comment_max_length','comment_author_max_length',
@@ -183,6 +183,13 @@ function compactCoverUrls(raw: string): string {
   return JSON.stringify(urls)
 }
 
+/** Empty means the previous manual source; only an ordinary album name is valid. */
+export function sanitizeCoverAlbumName(value:unknown):string|null {
+  if(typeof value!=='string')return null
+  const name=value.trim()
+  return name.length<=24&&!/[\x00-\x1f\x7f]/.test(name)?name:null
+}
+
 /** 返回给前台的公开配置统一清洗：丢弃废弃字段，并迁移旧模型地址。 */
 export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
@@ -198,7 +205,7 @@ export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, 
         ? sanitizeLive2dModelValue(v)
         : k === 'cover_urls'
           ? compactCoverUrls(v)
-          : v
+          : k === 'cover_album' ? sanitizeCoverAlbumName(v) ?? '' : v
   }
   return out
 }

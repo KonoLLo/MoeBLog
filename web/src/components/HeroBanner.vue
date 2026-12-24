@@ -137,13 +137,13 @@ async function loadCovers() {
   try {
     const cfg = await loadSiteConfig()
     if (signal.aborted) return
-    if (typeof cfg.cover_urls === 'string') {
+    if (!cfg.cover_album && typeof cfg.cover_urls === 'string') {
       urls = siteCoverUrls(cfg.cover_urls, 12).map(publicAssetUrl)
     } else {
-      const res = await fetch('/api/cover-list', { signal })
+      const res = await fetch('/api/cover-list', { signal, ...(cfg.cover_album?{cache:'no-store' as const}:{}) })
       if (res.ok) {
         const data = await res.json()
-        urls = (data.urls || []).slice(0, 12).map(publicAssetUrl)
+        urls = siteCoverUrls(JSON.stringify(data.urls??[]),12).map(publicAssetUrl)
       }
     }
   } catch {

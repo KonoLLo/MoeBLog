@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { getPublicSiteConfig } from '../../lib/site'
 import { requireAdmin } from '../../lib/auth'
-import { cached, invalidatePrefix } from '../../lib/cache'
+import { cached, invalidate, invalidatePrefix } from '../../lib/cache'
+import { albumImageIds } from '../../lib/galleryAlbumBatch'
 import { fetchAniList, fetchBangumi, proxyBangumiCover, SCHEDULE_SOURCES } from './schedule'
 
 const extra = new Hono<{ Bindings: Bindings }>()
@@ -75,24 +76,37 @@ const admin = new Hono<{ Bindings: Bindings }>()
 admin.use('*', requireAdmin())
 admin.use('*', async (c, next) => {
   await next()
-  if (c.req.method !== 'GET' && c.res.status < 400) await invalidatePrefix(c.env, 'albums:')
+  if (c.req.method !== 'GET' && c.res.status < 400) await Promise.all([invalidatePrefix(c.env, 'albums:'),invalidate(c.env, 'cover-urls')])
 })
 
 /** 把图床里的图片加进相册 */
 admin.post('/albums', async (c) => {
-  let body: { name?: unknown; imageId?: unknown }
+  let body: { name?: unknown; imageId?: unknown; imageIds?: unknown }
   try {
     body = await c.req.json()
+    if(!body||typeof body!=='object'||Array.isArray(body))return c.json({error:'请求格式错误'},400)
   } catch {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
-  const name = String(body.name ?? '').trim().slice(0, 24)
-  const imageId = Number(body.imageId)
-  if (!name || !Number.isInteger(imageId)) return c.json({ error: '参数不完整' }, 400)
-
-  await c.env.DB.prepare('INSERT INTO albums (name, image_id, created_at) VALUES (?, ?, ?)').bind(name, imageId, Math.floor(Date.now() / 1000)).run()
-  return c.json({ ok: true }, 201)
+  const name=typeof body.name==='string'?body.name.trim().slice(0,24):''
+  const batch=body.imageIds!==undefined
+  if(batch&&body.imageId!==undefined)return c.json({error:'图片参数重复'},400)
+  const ids=albumImageIds(batch?body.imageIds:[typeof body.imageId==='string'&&/^\d+$/.test(body.imageId)?Number(body.imageId):body.imageId])
+  if(!name||!ids)return c.json({error:'相册名或图片参数无效'},400)
+  const marks=ids.map(()=>'?').join(',')
+  // One transaction: never create an orphan album row or duplicate membership.
+  // Preserve the old single-image API while returning precise bulk counts.
+  const [found,inserted]=await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT id FROM images WHERE id IN (${marks})`).bind(...ids),
+    c.env.DB.prepare(`INSERT INTO albums (name,image_id,created_at)
+      SELECT ?,i.id,? FROM images i WHERE i.id IN (${marks})
+      AND NOT EXISTS (SELECT 1 FROM albums a WHERE a.name=? AND a.image_id=i.id)
+      ORDER BY i.id`).bind(name,Math.floor(Date.now()/1000),...ids,name),
+  ])
+  const added=inserted.meta.changes??0,exists=found.results.length
+  if(!batch&&!exists)return c.json({error:'图片不存在'},404)
+  return c.json({ok:true,added,existing:Math.max(0,exists-added),missing:ids.length-exists},added||!batch?201:200)
 })
 
 /** 后台相册摘要，默认不加载所有图片；指定相册后按稳定条目 ID 翻页。 */

@@ -1,7 +1,8 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { cached } from '../../lib/cache'
-import { getPublicSiteConfig, sanitizeSiteConfig } from '../../lib/site'
+import { getPublicSiteConfig, sanitizeSiteConfig, readSiteConfig, sanitizeCoverAlbumName } from '../../lib/site'
+import { publicImageUrl } from '../../lib/imageVariants'
 
 const meta = new Hono<{ Bindings: Bindings }>()
 
@@ -20,23 +21,25 @@ function isAsset(u: unknown): u is string {
 
 async function loadCoverUrls(env: Bindings): Promise<string[]> {
   return cached<string[]>(env, 'cover-urls', 600, async () => {
-    const row = await env.DB.prepare("SELECT value FROM site_config WHERE key = 'cover_urls'")
-      .first<{ value: string }>()
-
-    if (row) {
-      try {
-        const v = JSON.parse(row.value)
-        if (Array.isArray(v)) return v.filter(isAsset)
-      } catch {
-        return []
-      }
+    const config=await readSiteConfig(env.DB,['cover_album','cover_urls'])
+    const album=sanitizeCoverAlbumName(config.cover_album??'')
+    if(album){
+      const {results}=await env.DB.prepare(`SELECT i.url FROM albums a JOIN images i ON i.id=a.image_id
+        WHERE a.name=? GROUP BY i.url ORDER BY MAX(a.id) DESC LIMIT 2000`).bind(album).all<{url:string}>()
+      const urls=[...new Set(results.map(row=>publicImageUrl(row.url)).filter(Boolean))]
+      if(urls.length)return urls
     }
+    // Empty or deleted albums gracefully fall back to the existing manual list.
+    if(config.cover_urls)try{
+      const v=JSON.parse(config.cover_urls)
+      if(Array.isArray(v))return v.filter(isAsset)
+    }catch{/* no manual fallback */}
     return []
   })
 }
 
 /**
- * 随机图：从 site_config 的 cover_urls 里随机挑一个，302 跳过去。
+ * 随机图：优先从配置的站内相册里随机挑一个，302 跳过去。
  * 本站不存图片，只做一次跳转。
  */
 meta.get('/random-cover', async (c) => {
@@ -44,6 +47,7 @@ meta.get('/random-cover', async (c) => {
   if (!urls.length) return c.json({ error: '还没有配置图源' }, 404)
 
   const pick = urls[Math.floor(Math.random() * urls.length)]
+  c.header('Cache-Control','no-store')
   return c.redirect(pick, 302)
 })
 
