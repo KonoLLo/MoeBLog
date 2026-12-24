@@ -4,7 +4,7 @@ import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate } from '../../lib/cache'
 import { setSourceSpecial } from '../../lib/sourceLevel'
 import { BOOK_NON_AUDIO_SQL, isDedicatedAudioBookRule } from '../../lib/bookSourceKind'
-import { bookImportRows, validateBookImport, type BookImportIssue } from '../../lib/bookImport'
+import { bookImportRows, validateBookImport, type BookImportIssue, type BookImportMapping } from '../../lib/bookImport'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
@@ -222,6 +222,11 @@ admin.post('/sources', async (c) => {
   let skipped = 0
   const issues: BookImportIssue[] = []
   const warnings: BookImportIssue[] = []
+  const mapping:BookImportMapping[]=[]
+  const mappingLimit=1000
+  const recordMapping=(row:number,sourceId:number|null,status:BookImportMapping['status'])=>{
+    if(mapping.length<mappingLimit)mapping.push({row,sourceId,status,at:Date.now()})
+  }
   // Only return row numbers and fixed reason labels, never source URLs or raw rules.
   const record = (target: BookImportIssue[], row: number, reason: string) => {
     if (target.length < 100) target.push({row,reason})
@@ -233,27 +238,32 @@ admin.post('/sources', async (c) => {
     if (!checked.value) {
       skipped++
       record(issues,row,checked.reason || '书源格式错误')
+      recordMapping(row,null,'skipped')
       continue
     }
     const {name,url,rule,enabled,warnings: notes}=checked.value
     try {
-      await c.env.DB.prepare(
+      const result=await c.env.DB.prepare(
         'INSERT INTO book_sources (name, source_url, rule_json, enabled, created_at) VALUES (?, ?, ?, ?, ?)',
       )
         .bind(name, url, JSON.stringify(rule), enabled?1:0, now)
         .run()
       added++
+      const id=result.meta.last_row_id
+      recordMapping(row,Number.isSafeInteger(id)&&id>0?id:null,'added')
       for(const note of notes) record(warnings,row,note)
     } catch (e) {
       const msg = e instanceof Error ? e.message : ''
       if (msg.includes('UNIQUE')) {
         skipped++
         record(issues,row,'书源地址重复，已保留原配置')
+        const existing=await c.env.DB.prepare('SELECT id FROM book_sources WHERE source_url = ?').bind(url).first<{id:number}>()
+        recordMapping(row,existing&&Number.isSafeInteger(existing.id)&&existing.id>0?existing.id:null,'existing')
       } else throw e
     }
   }
 
-  return c.json({ ok: true, added, skipped, issues, warnings }, 201)
+  return c.json({ ok: true, added, skipped, issues, warnings, mapping, mappingTruncated:list.length>mappingLimit }, 201)
 })
 
 admin.put('/sources/:id/special', async c => {

@@ -2,6 +2,7 @@ import { isDedicatedAudioBookSource } from './bookSourceKind'
 
 type SourceObject = Record<string, unknown>
 export type BookImportIssue = { row: number; reason: string }
+export type BookImportMapping = {row:number;sourceId:number|null;status:'added'|'existing'|'skipped';at:number}
 type ValidatedSource = { rule: SourceObject; name: string; url: string; enabled: boolean; warnings: string[] }
 const object = (v: unknown): v is SourceObject => !!v && typeof v === 'object' && !Array.isArray(v)
 const string = (v: unknown) => typeof v === 'string' ? v.trim() : ''

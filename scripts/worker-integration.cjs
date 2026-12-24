@@ -139,6 +139,13 @@ async function check(name,fn){
     const r=await request('/api/read/admin/sources','POST',[rules,{...rules,bookSourceName:'覆盖尝试'},null,{...rules,bookSourceUrl:'https://fixture.invalid/malformed',ruleToc:[{}]}, {bookSourceName:'缺少地址'}],true)
     assert.equal(r.status,201);assert.equal(r.data.added,1);assert.equal(r.data.skipped,4)
     assert.equal(r.data.issues.length,4);assert.ok(r.data.issues.some(x=>x.reason.includes('重复')))
+    assert.equal(r.data.mapping.length,5)
+    assert.equal(r.data.mapping[0].status,'added')
+    assert.ok(Number.isSafeInteger(r.data.mapping[0].sourceId)&&r.data.mapping[0].sourceId>0)
+    assert.equal(r.data.mapping[1].status,'existing')
+    assert.equal(r.data.mapping[1].sourceId,r.data.mapping[0].sourceId)
+    assert.equal(r.data.mapping[2].sourceId,null)
+    assert.equal(r.data.mapping[2].status,'skipped')
     assert.ok(r.data.warnings.length)
     const saved=db.prepare('SELECT name,enabled,rule_json FROM book_sources WHERE source_url=?').get(rules.bookSourceUrl)
     assert.equal(saved.name,rules.bookSourceName);assert.equal(saved.enabled,0);assert.deepEqual(JSON.parse(saved.rule_json),rules)
@@ -159,9 +166,14 @@ async function check(name,fn){
       assert.ok(Array.isArray(raw))
       const r=await request('/api/read/admin/sources','POST',raw,true)
       assert.equal(r.status,201);assert.equal(r.data.added+r.data.skipped,raw.length)
+      assert.equal(r.data.mapping.length,raw.length);assert.equal(r.data.mapping.filter(x=>x.status==='added'&&x.sourceId>0).length,r.data.added)
       assert.equal(db.prepare('SELECT count(*) AS count FROM book_sources').get().count,r.data.added)
       const count=items=>Object.fromEntries([...new Set((items||[]).map(x=>x.reason))].map(reason=>[reason,(items||[]).filter(x=>x.reason===reason).length]))
       console.log('Subscription static summary',JSON.stringify({total:raw.length,added:r.data.added,skipped:r.data.skipped,issues:count(r.data.issues),warnings:count(r.data.warnings)}))
+      if(process.env.MOE_BOOK_MAPPING_OUT){
+        const rows=r.data.mapping.map(x=>[x.row,x.sourceId??'',x.status,x.at].join(','))
+        require('node:fs').writeFileSync(process.env.MOE_BOOK_MAPPING_OUT,['row,source_id,import_status,imported_at_ms',...rows].join('\n')+'\n')
+      }
       db.exec('DELETE FROM book_sources')
     })
   }

@@ -61,8 +61,22 @@ const modalOpen = ref(false)
 const modalTab = ref<ModalTab>('file')
 const submitting = ref(false)
 type ImportIssue = { row: number; reason: string }
-type ImportResult = { added: number; skipped: number; issues?: ImportIssue[]; warnings?: ImportIssue[] }
+type ImportMapping={row:number;sourceId:number|null;status:'added'|'existing'|'skipped';at:number}
+type ImportResult = { added: number; skipped: number; issues?: ImportIssue[]; warnings?: ImportIssue[]; mapping?:ImportMapping[];mappingTruncated?:boolean }
 const importResult = ref<ImportResult>()
+function exportImportMapping(){
+  const rows=(importResult.value?.mapping||[]).filter(r=>Number.isSafeInteger(r.row)&&r.row>0&&
+    (r.sourceId===null||Number.isSafeInteger(r.sourceId)&&r.sourceId>0)&&
+    ['added','existing','skipped'].includes(r.status)&&Number.isSafeInteger(r.at)&&r.at>0)
+  if(!rows.length)return toast('本次导入暂无编号记录','info')
+  const csv=['row,source_id,import_status,imported_at_ms',...rows.map(r=>[r.row,r.sourceId??'',r.status,r.at].join(','))].join('\n')+'\n'
+  const link=document.createElement('a')
+  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}))
+  link.href=url
+  link.download='book-import-mapping.csv'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(url),15000)
+}
 
 const filter = ref<FilterKey>('all')
 const query = ref('')
@@ -251,6 +265,8 @@ onMounted(() => {
         <button class="btn btn-ghost btn-sm" @click="importResult=undefined">关闭</button>
       </div>
       <p class="text-dim">这里只检查 JSON 结构，不代表书源可以正常阅读。重复书源不会覆盖原配置。</p>
+      <button v-if="importResult.mapping?.length" class="btn btn-soft btn-sm" @click="exportImportMapping">导出验收编号</button>
+      <p v-if="importResult.mappingTruncated" class="text-dim">本次导入超过编号记录上限，仅导出前 1000 项；建议分批验收。</p>
       <div v-if="importResult.issues?.length || importResult.warnings?.length" class="max-h-48 overflow-auto space-y-1">
         <p v-for="(item,i) in importResult.issues" :key="'i'+i">第 {{ item.row }} 项：{{ item.reason }}</p>
         <p v-for="(item,i) in importResult.warnings" :key="'w'+i" class="text-dim">第 {{ item.row }} 项提醒：{{ item.reason }}</p>
