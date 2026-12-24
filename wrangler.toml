@@ -46,3 +46,7 @@ bucket_name = "hidekk"
 #   wrangler secret put SESSION_SECRET
 STREAM_SECRET = "change-me"
 SESSION_SECRET = "change-me"
+
+# DNSHE 免费域名自动续期：每月1日09:00（UTC+8），默认关闭。
+[triggers]
+crons = ["0 1 1 * *"]

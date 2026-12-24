@@ -239,6 +239,17 @@ const STATEMENTS: string[] = [
     PRIMARY KEY (node_id, ts)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_monitor_records_node_ts ON monitor_records(node_id, ts DESC)`,
+  `CREATE TABLE IF NOT EXISTS dnshe_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  domains TEXT NOT NULL DEFAULT '[]'
+)`,
+  `CREATE TABLE IF NOT EXISTS dnshe_runs (
+  month TEXT PRIMARY KEY,
+  checked_at INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  results TEXT NOT NULL DEFAULT '[]'
+)`,
 ]
 
 let readyUntil = 0
@@ -260,7 +271,7 @@ const NEED_COLUMNS: [string, string, string][] = [
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '8'
+const SCHEMA_VERSION = '9'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 

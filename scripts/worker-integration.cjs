@@ -358,6 +358,38 @@ async function check(name,fn){
     const read=await request('/api/drive/admin/config','GET',undefined,true)
     assert.equal(read.status,200);assert.equal(read.data.url,'https://fixture.invalid')
   })
+  await check('DNSHE settings require admin, are disabled by default, and credentials never appear',async()=>{
+    const root='/api/dnshe/admin'
+    assert.equal((await request(root+'/settings')).status,401)
+    let r=await request(root+'/settings','GET',undefined,true);assert.equal(r.status,200);assert.deepEqual(r.data,{enabled:false,configured:false,domains:[],lastRun:null})
+    assert.equal((await request(root+'/settings','POST',{enabled:true,domains:['test.example.invalid']},true)).status,400)
+    assert.equal((await request(root+'/settings','POST',{enabled:false,domains:['https://bad.invalid']},true)).status,400)
+    assert.equal((await request(root+'/settings','POST',{enabled:false,domains:['Test.Example.invalid']},true,{Origin:'https://other.invalid'})).status,403)
+    assert.equal((await request(root+'/settings','POST',{enabled:false,domains:['Test.Example.invalid']},true)).status,200)
+    r=await request(root+'/settings','GET',undefined,true);assert.deepEqual(r.data.domains,['test.example.invalid']);assert.equal(r.cacheControl,'no-store')
+    assert.equal((await request(root+'/check','POST',{},true)).status,400)
+    env.DNSHE_API_KEY='dummy-key';env.DNSHE_API_SECRET='dummy-secret'
+    r=await request(root+'/settings','GET',undefined,true);assert.equal(r.data.configured,true);assert.ok(!JSON.stringify(r.data).includes('dummy-'))
+    const jobs=[];app.scheduled({cron:'0 1 1 * *',scheduledTime:Date.now()},env,{waitUntil(p){jobs.push(p)}});await Promise.all(jobs)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM dnshe_runs').get().n,0)
+    assert.equal((await request(root+'/settings','POST',{enabled:true,domains:['test.example.invalid']},true)).status,200)
+    const savedFetch=globalThis.fetch, calls=[]
+    const expire=new Date(Date.now()+90*86400000).toISOString().slice(0,10)
+    const newExpire=new Date(Date.now()+455*86400000).toISOString().slice(0,10)
+    globalThis.fetch=async(url,init)=>{
+      assert.equal(new URL(url).origin,'https://api005.dnshe.com')
+      calls.push(init.method)
+      return init.method==='GET'?Response.json({success:true,subdomains:[{id:1,full_domain:'test.example.invalid',status:'active',expires_at:expire,never_expires:0}],pagination:{has_more:false}}):Response.json({success:true,subdomain_id:1,new_expires_at:newExpire,charged_amount:0})
+    }
+    try{
+      await request(root+'/check','POST',{},true);assert.deepEqual(calls,['GET'])
+      for(let i=0;i<2;i++){const jobs=[];app.scheduled({cron:'0 1 1 * *',scheduledTime:Date.now()},env,{waitUntil(p){jobs.push(p)}});await Promise.all(jobs)}
+      assert.deepEqual(calls,['GET','GET','POST'])
+      r=await request(root+'/settings','GET',undefined,true);assert.equal(r.data.lastRun.results[0].state,'renewed')
+      assert.equal(db.prepare('SELECT count(*) AS n FROM dnshe_runs').get().n,1)
+    }finally{globalThis.fetch=savedFetch}
+    delete env.DNSHE_API_KEY;delete env.DNSHE_API_SECRET
+  })
   await check('administrator logout succeeds normally',async()=>{const r=await request('/api/auth/logout','POST',undefined,true);assert.equal(r.status,200)})
   await check('logged-out session cannot read or update owner media history',async()=>{assert.equal((await request('/api/media-progress/book','GET',undefined,true)).status,401);assert.equal((await request('/api/media-progress/book','POST',{op:'clear',generation:1},true)).status,401)})
   assert.equal(forbiddenFetches,0)

@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS dnshe_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  domains TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS dnshe_runs (
+  month TEXT PRIMARY KEY,
+  checked_at INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  results TEXT NOT NULL DEFAULT '[]'
+);

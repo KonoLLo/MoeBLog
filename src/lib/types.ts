@@ -1,4 +1,6 @@
 export type Bindings = {
+  DNSHE_API_KEY?: string
+  DNSHE_API_SECRET?: string
   DB: D1Database
   ASSETS: Fetcher
   /** 热点数据缓存：站点配置、分类标签、热门文章。写额度只有 1000/天，只缓存低频变化的数据 */

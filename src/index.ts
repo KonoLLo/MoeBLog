@@ -27,6 +27,7 @@ import { handleFetch } from './modules/proxy/fetch'
 import extra from './modules/extra'
 import monitor from './modules/monitor'
 import progress from './modules/progress'
+import dnshe, { runDnsheSchedule } from './modules/dnshe'
 import { siteBootstrap } from './lib/bootstrap'
 import { readMaintenance, renderMaintenanceHtml } from './lib/maintenance'
 
@@ -246,6 +247,7 @@ app.route('/api/comic', comic)
 app.route('/api/read', read)
 app.route('/api/extra', extra)
 app.route('/api/monitor', monitor)
+app.route('/api/dnshe/admin', dnshe)
 app.route('/api/media-progress', progress)
 app.get('/proxy/stream/:key', handleStream)
 app.all('/proxy/fetch', handleFetch)
@@ -313,4 +315,8 @@ app.notFound(async (c) => {
     .transform(html)
 })
 
-export default app
+export default Object.assign(app, {
+  scheduled(controller: ScheduledController, env: Bindings, ctx: ExecutionContext) {
+    ctx.waitUntil(runDnsheSchedule(env, new Date(controller.scheduledTime), controller.cron))
+  },
+})

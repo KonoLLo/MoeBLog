@@ -1,0 +1,53 @@
+const {test,after}=require('node:test')
+const assert=require('node:assert/strict')
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path')
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'moe-dnshe-'))
+const file=path.join(dir,'renew.cjs')
+require('esbuild').buildSync({entryPoints:[path.join(__dirname,'../src/modules/dnshe/renew.ts')],bundle:true,platform:'node',format:'cjs',outfile:file})
+const {decide,normalizeDomains,inspectDomains,renewDomains}=require(file);after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+const now=new Date('2026-12-24T00:00:00Z'), cred={key:'fixture-key',secret:'fixture-secret'}
+const row=(v={})=>({id:1,full_domain:'test.example.invalid',status:'active',expires_at:'2027-04-01 00:00:00',never_expires:0,...v})
+const response=(x)=>Response.json(x)
+test('only normal nonpermanent domains inside conservative free window qualify',()=>{
+ assert.equal(decide(row(),now),'eligible')
+ for(const [over,state] of [[{never_expires:1},'permanent'],[{status:'expired'},'inactive'],[{status:'suspended'},'inactive'],[{expires_at:'2026-12-23 00:00:00'},'expired_or_near_expiry'],[{expires_at:'2026-12-25 00:00:00'},'expired_or_near_expiry'],[{expires_at:'2027-12-24 00:00:00'},'too_early'],[{expires_at:'2027-02-30'},'unknown'],[{never_expires:undefined},'unknown']])assert.equal(decide(row(over),now),state)
+ assert.deepEqual(normalizeDomains(['Test.Example.invalid.','test.example.invalid']),['test.example.invalid'])
+ assert.throws(()=>normalizeDomains(['https://test.example.invalid']))
+})
+test('check is read-only and ignores unselected domains',async()=>{
+ let calls=[]
+ const result=await inspectDomains(cred,['test.example.invalid'],now,async(url,init)=>{
+  calls.push(init.method);assert.equal(new URL(url).hostname,'api005.dnshe.com');assert.equal(init.headers.get('X-API-Key'),cred.key);assert.equal(init.redirect,'error')
+  return response({success:true,subdomains:[row(),row({id:2,full_domain:'other.example.invalid'})],pagination:{has_more:false}})
+ })
+ assert.deepEqual(calls,['GET']);assert.equal(result.eligible.length,1);assert.equal(result.results.length,1)
+})
+test('renew uses matching owned ID; no retry and verifies zero charge and new expiration',async()=>{
+ const calls=[]
+ const result=await renewDomains(cred,['test.example.invalid'],now,async(url,init)=>{
+  calls.push(init.method)
+  if(init.method==='GET')return response({success:true,subdomains:[row()],pagination:{has_more:false}})
+  assert.deepEqual(JSON.parse(init.body),{subdomain_id:1})
+  return response({success:true,subdomain_id:1,charged_amount:0,new_expires_at:'2028-04-01 00:00:00'})
+ })
+ assert.deepEqual(calls,['GET','POST']);assert.equal(result[0].state,'renewed')
+})
+test('no writes for expired, missing, permanent or uncertain domains',async()=>{
+ let posts=0
+ const result=await renewDomains(cred,['test.example.invalid','other.example.invalid'],now,async(url,init)=>{
+  if(init.method==='POST')posts++
+  return response({success:true,subdomains:[row({expires_at:'2026-12-01'})],pagination:{has_more:false}})
+ })
+ assert.equal(posts,0);assert.deepEqual(result.map(r=>r.state),['expired_or_near_expiry','missing'])
+})
+test('unexpected charge or error stops remaining renewals without retry',async()=>{
+ for(const kind of ['charge','error','ambiguous']){
+ let posts=0
+ const result=await renewDomains(cred,['test.example.invalid','other.example.invalid'],now,async(url,init)=>{
+  if(init.method==='GET')return response({success:true,subdomains:[row(),row({id:2,full_domain:'other.example.invalid'})],pagination:{has_more:false}})
+  posts++;if(kind==='error')throw Error('fixture timeout')
+  return response({success:true,subdomain_id:1,charged_amount:kind==='charge'?9.9:undefined,new_expires_at:'2028-04-01'})
+ })
+ assert.equal(posts,1);assert.equal(result[0].state,kind==='charge'?'unexpected_charge':kind==='error'?'failed':'unconfirmed');assert.equal(result[1].state,'eligible')
+ }
+})

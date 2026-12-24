@@ -11,6 +11,7 @@ import {
   Cloud,
   FileText,
   Film,
+  Globe,
   Image as ImageIcon,
   Loader2,
   Lock,
@@ -38,6 +39,7 @@ import ComicSourcesPanel from '@/components/admin/ComicSourcesPanel.vue'
 import BookSourcesPanel from '@/components/admin/BookSourcesPanel.vue'
 import AiPanel from '@/components/admin/AiPanel.vue'
 import MonitorPanel from '@/components/admin/MonitorPanel.vue'
+import DnshePanel from '@/components/admin/DnshePanel.vue'
 import SecurityPanel from '@/components/admin/SecurityPanel.vue'
 import SiteSettingsPanel from '@/components/admin/SiteSettingsPanel.vue'
 
@@ -81,6 +83,7 @@ const MENU: MenuGroup[] = [
     group: '运维',
     items: [
       { id: 'monitor', label: '服务器监控', icon: Activity },
+      { id: 'dnshe', label: '域名续期', icon: Globe },
       { id: 'security', label: '修改密码', icon: KeyRound },
     ],
   },
@@ -96,6 +99,7 @@ const PANELS: Record<string, any> = {
   csrc: ComicSourcesPanel,
   bsrc: BookSourcesPanel,
   monitor: MonitorPanel,
+  dnshe: DnshePanel,
   security: SecurityPanel,
   site: SiteSettingsPanel,
   ai: AiPanel,
