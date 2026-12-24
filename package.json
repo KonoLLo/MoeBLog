@@ -12,7 +12,7 @@
     "db:local": "wrangler d1 migrations apply DB --local",
     "db:remote": "wrangler d1 migrations apply DB --remote",
     "typecheck": "tsc --noEmit && vue-tsc -p web/tsconfig.json --noEmit",
-    "test": "node --test scripts/session-cache.test.mjs scripts/core-helpers.test.mjs scripts/worker-helpers.test.mjs scripts/reader-music.test.mjs scripts/player-fixture.test.cjs scripts/offline-reader.test.cjs scripts/book-pipeline.test.cjs scripts/book-js-runtime.test.cjs scripts/book-acceptance.test.cjs",
+    "test": "node --test scripts/session-cache.test.mjs scripts/core-helpers.test.mjs scripts/worker-helpers.test.mjs scripts/reader-music.test.mjs scripts/player-fixture.test.cjs scripts/offline-reader.test.cjs scripts/book-pipeline.test.cjs scripts/book-js-runtime.test.cjs scripts/book-acceptance.test.cjs scripts/gallery-lightbox.test.cjs scripts/owner-progress.test.cjs",
     "test:integration": "node scripts/worker-integration.cjs",
     "test:book": "node --test scripts/book-pipeline.test.cjs scripts/book-js-runtime.test.cjs scripts/book-acceptance.test.cjs",
     "test:cache": "node --test scripts/session-cache.test.mjs"

@@ -123,3 +123,7 @@ Live2D 运行时在 `public/live2d/`，内置 Whale（小鲸鱼）模型。因 W
 ## 许可协议
 
 本仓库采用 [PolyForm Noncommercial License 1.0.0](./LICENSE)，仅限非商业用途；完整条款见 [LICENSE](./LICENSE)，官方说明见 <https://polyformproject.org/licenses/noncommercial/1.0.0>。
+
+### 阅读与播放进度
+
+后台管理员登录后，小说、漫画和视频分别自动同步最近记录及章节内位置（小说阅读比例、漫画图片位置、视频播放秒数）。访客仍只使用浏览器本地记录；既有访客历史不会自动上传到管理员账户。管理员记录仅由有效后台会话读取和写入，不会写入访客本地存储。收藏、离线正文和阅读外观设置仍保存在本机。

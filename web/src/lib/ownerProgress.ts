@@ -1,0 +1,193 @@
+import { computed, onUnmounted, shallowRef, ref } from 'vue'
+import { api, ApiError, post } from './api'
+
+// Notification contains no token or reading data; every tab rechecks its cookie.
+const AUTH_CHANGED = 'moe.owner.auth-changed'
+export function notifyOwnerAuthChanged() {
+  try { localStorage.setItem(AUTH_CHANGED, String(Date.now())) } catch {}
+}
+
+async function boundedRequest<T>(run:(signal:AbortSignal)=>Promise<T>, timeout=8000):Promise<T> {
+  const controller=new AbortController()
+  const timer=setTimeout(()=>controller.abort(),timeout)
+  try { return await run(controller.signal) } finally { clearTimeout(timer) }
+}
+
+export type ProgressKind = 'book' | 'comic' | 'video'
+type Change = { slot: 'recent' | 'position'; key: string; value: unknown }
+type Stored = Change & { at: number }
+type Snapshot = { generation: number; rows: Stored[] }
+
+export interface OwnerPositions {
+  active: Readonly<{ value: boolean }>
+  positions: Readonly<{ value: Record<string, number> }>
+  rememberPosition(key: string, value: number): void
+}
+
+/**
+ * The session cookie is the only authority. Owner data lives in memory, never
+ * in guest localStorage. A guest's previous data isn't uploaded accidentally.
+ */
+export function useOwnerProgress<T extends object>(kind: ProgressKind) {
+  const path = '/api/media-progress/' + kind
+  const mode = ref<'checking' | 'owner' | 'guest'>('checking')
+  const active = computed(() => mode.value === 'owner')
+  const rows = shallowRef<Stored[]>([])
+  const recent = computed(() => Object.fromEntries(rows.value.filter(r=>r.slot==='recent')
+    .map(r=>[r.key,{...(r.value as T),at:r.at}])) as Record<string,T & {at:number}>)
+  const positions = computed(() => Object.fromEntries(rows.value.filter(r=>r.slot==='position')
+    .map(r=>[r.key,r.value as number])))
+  const pending = new Map<string, Change>()
+  const rowId = (r: Change) => JSON.stringify([r.slot,r.key])
+  let generation = 0
+  let revision = 0
+  let authRevision = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let flushing: Promise<void> | undefined
+  let refreshing: Promise<void> | undefined
+  let disposed = false
+  let clearing = false
+  let retryDelay=3000
+
+  function guest() {
+    clearTimeout(timer)
+    pending.clear()
+    rows.value=[]
+    mode.value='guest'
+    revision++
+  }
+  function schedule() {
+    if (disposed || !active.value || clearing || !pending.size || timer !== undefined) return
+    timer=setTimeout(()=>{timer=undefined;void flush()},retryDelay)
+  }
+  function flush(): Promise<void> {
+    clearTimeout(timer);timer=undefined
+    if (flushing) return flushing
+    if (!active.value || clearing || !pending.size) return Promise.resolve()
+    // Keep each request small enough for pagehide keepalive.
+    const run = async () => {
+      while (active.value && !clearing && pending.size) {
+        const batch: Change[]=[]
+        let size=0
+        for (const change of pending.values()) {
+          const bytes=new TextEncoder().encode(JSON.stringify(change)).length
+          if (batch.length && (size+bytes>39_000 || batch.length>=8)) break
+          batch.push(change);size+=bytes
+        }
+        const epoch=generation
+        try {
+          await boundedRequest(signal=>post(path,{op:'write',generation:epoch,rows:batch},{keepalive:true,signal}))
+          retryDelay=3000
+          for (const change of batch) if (pending.get(rowId(change))===change) pending.delete(rowId(change))
+        } catch(e) {
+          if (e instanceof ApiError && e.status===401) guest()
+          else if (e instanceof ApiError && e.status===409) {
+            // Another device cleared while this device was editing.
+            pending.clear();revision++
+            if (!disposed) void refresh(false)
+          } else if (e instanceof ApiError && e.status===400) {
+            // A malformed upstream item is not retried forever.
+            for (const change of batch) if(pending.get(rowId(change))===change)pending.delete(rowId(change))
+          }
+          retryDelay=Math.min(60_000,retryDelay*2)
+          break
+        }
+      }
+    }
+    flushing=run().finally(()=>{flushing=undefined;schedule()})
+    return flushing
+  }
+  function refresh(drain=true): Promise<void> {
+    if (disposed) return Promise.resolve()
+    if (refreshing) return refreshing
+    const run = async () => {
+      if (drain) await flush()
+      const before=revision
+      const authentication=authRevision
+      try {
+        const result=await boundedRequest(signal=>api<Snapshot>(path,{cache:'no-store',signal}))
+        if (disposed || clearing || authentication!==authRevision || result.generation < generation) return
+        if (result.generation !== generation) {
+          pending.clear();revision++
+          generation=result.generation
+          rows.value=result.rows
+        } else if (revision===before && !pending.size && !clearing) {
+          rows.value=result.rows
+        }
+        if (!clearing) mode.value='owner'
+      } catch(e) {
+        if (disposed || authentication!==authRevision) return
+        if (e instanceof ApiError && e.status===401) guest()
+        else if (mode.value==='checking') mode.value='guest'
+      }
+    }
+    refreshing=run().finally(()=>{refreshing=undefined})
+    return refreshing
+  }
+  const ready=refresh(false)
+
+  function record(change:Change) {
+    if (!active.value || clearing || disposed) return
+    revision++
+    const entry={...change,at:Date.now()}
+    const next=[entry,...rows.value.filter(r=>rowId(r)!==rowId(change))]
+    let n=0
+    rows.value=next.filter(r=>r.slot!==change.slot || ++n<=(change.slot==='position'?500:kind==='video'?20:100))
+    pending.set(rowId(change),change)
+    schedule()
+  }
+  function rememberRecent(key:string,value:T,immediate=false) {
+    record({slot:'recent',key,value})
+    if(immediate)void flush()
+  }
+  function rememberPosition(key:string,value:number) {
+    if(Number.isFinite(value)&&value>=0)record({slot:'position',key,value})
+  }
+  async function clear() {
+    if (!active.value) return false
+    clearing=true
+    try {
+      // A previously started write must finish before clearing; unsent writes
+      // stay queued until the server confirms the clear.
+      await flushing
+      if (!active.value) return false
+      const result=await boundedRequest(signal=>post<{generation:number}>(path,{op:'clear',generation},{signal}))
+      generation=result.generation
+      clearTimeout(timer);timer=undefined
+      pending.clear();rows.value=[];revision++
+      return true
+    } catch(e) {
+      if(e instanceof ApiError&&e.status===401)guest()
+      if(e instanceof ApiError&&e.status===409){pending.clear();revision++;void refresh(false)}
+      throw e
+    } finally { clearing=false;schedule() }
+  }
+
+  const onVisibility = () => {
+    if (document.hidden) void flush()
+    else void refresh()
+  }
+  const onPageHide=()=>{void flush()}
+  const onAuthStorage=(event:StorageEvent)=>{
+    if(event.key!==AUTH_CHANGED)return
+    // Do not expose a stale owner snapshot after logout in a second tab.
+    authRevision++
+    guest()
+    if(refreshing)void refreshing.finally(()=>refresh(false))
+    else void refresh(false)
+  }
+  document.addEventListener('visibilitychange',onVisibility)
+  window.addEventListener('pagehide',onPageHide)
+  window.addEventListener('storage',onAuthStorage)
+  const poll=setInterval(()=>{if(!document.hidden&&active.value)void refresh()},60_000)
+  onUnmounted(()=>{
+    document.removeEventListener('visibilitychange',onVisibility)
+    window.removeEventListener('pagehide',onPageHide)
+    window.removeEventListener('storage',onAuthStorage)
+    clearInterval(poll)
+    void flush()
+    disposed=true
+    clearTimeout(timer)
+  })
+  return { active, mode, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear }
+}

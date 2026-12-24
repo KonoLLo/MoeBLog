@@ -2,10 +2,10 @@
 import { originalOnPreviewError } from '@/lib/imageThumbnail'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ChevronLeft, ChevronRight, Folder, Loader2, X } from 'lucide-vue-next'
+import { Folder, Loader2 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { RequestScope } from '@/lib/abort'
-import { fmtDate, fmtSize } from '@/lib/format'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 
 interface AlbumImage {
   id: number
@@ -28,7 +28,6 @@ const loading = ref(true)
 const err = ref('')
 /** 预览用下标而不是对象：换文件夹后图片数组整个换掉，下标能保证永远指向当前列表里的图 */
 const idx = ref(-1)
-const preview = computed(() => (idx.value >= 0 ? (images.value[idx.value] ?? null) : null))
 
 /** 一次挂上百张原图会把主线程压住：先渲染首屏这一批，快到底了再补 */
 const PAGE = 36
@@ -82,26 +81,11 @@ function watchMore() {
   moreIO.observe(moreBox.value)
 }
 
-function step(d: number) {
-  const n = images.value.length
-  if (!n) return
-  idx.value = (idx.value + d + n) % n
-}
-
-function onKey(e: KeyboardEvent) {
-  if (idx.value < 0) return
-  if (e.key === 'Escape') idx.value = -1
-  else if (e.key === 'ArrowLeft') step(-1)
-  else if (e.key === 'ArrowRight') step(1)
-}
-
 onMounted(() => {
   load('')
-  window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => {
   loadScope.abort()
-  window.removeEventListener('keydown', onKey)
   moreIO?.disconnect()
 })
 </script>
@@ -159,54 +143,7 @@ onBeforeUnmount(() => {
     <button v-if="hasMore && shown>=images.length && !loading" class="btn btn-soft block mx-auto" @click="load(cur,true)">加载更多图片</button>
     <div ref="moreBox" class="g-sentinel" aria-hidden="true"></div>
 
-    <!-- 大图预览：顶栏、中间图、底栏三段分开，图片永远不会被按钮和信息压住 -->
-    <Teleport to="body">
-      <Transition name="ui-layer">
-        <div v-if="preview" class="fixed inset-0 z-[80] flex flex-col bg-black/88 backdrop-blur-sm">
-          <div class="flex shrink-0 items-center gap-3 px-4 py-3 text-white sm:px-6">
-            <b class="min-w-0 flex-1 truncate text-[14.5px]">{{ preview.name }}</b>
-            <span class="num shrink-0 text-[12.5px] text-white/60">{{ idx + 1 }} / {{ images.length }}</span>
-            <button class="lb-btn" @click="idx = -1"><X class="size-4" />关闭</button>
-          </div>
-
-          <div
-            class="relative flex min-h-0 flex-1 items-center justify-center px-3 sm:px-16"
-            @click.self="idx = -1"
-          >
-            <button
-              class="lb-arrow left-4 hidden sm:grid"
-              aria-label="上一张"
-              @click="step(-1)"
-            >
-              <ChevronLeft class="size-5" />
-            </button>
-            <img
-              :src="preview.url"
-              :alt="preview.name"
-              referrerpolicy="no-referrer"
-              class="max-h-full max-w-full rounded-[var(--radius-image)] object-contain"
-            />
-            <button
-              class="lb-arrow right-4 hidden sm:grid"
-              aria-label="下一张"
-              @click="step(1)"
-            >
-              <ChevronRight class="size-5" />
-            </button>
-          </div>
-
-          <div class="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-[12.5px] text-white/70 sm:px-6">
-            <span v-if="preview.name">{{ preview.name }}</span>
-            <span v-if="preview.size">{{ fmtSize(preview.size) }}</span>
-            <span v-if="preview.created_at">{{ fmtDate(preview.created_at) }}</span>
-            <span class="ml-auto flex items-center gap-2 sm:hidden">
-              <button class="lb-btn" aria-label="上一张" @click="step(-1)"><ChevronLeft class="size-4" /></button>
-              <button class="lb-btn" aria-label="下一张" @click="step(1)"><ChevronRight class="size-4" /></button>
-            </span>
-          </div>
-        </div>
-      </Transition>
-    </Teleport>
+    <ImageLightbox v-model="idx" :images="images" />
   </div>
 </template>
 
@@ -225,39 +162,4 @@ onBeforeUnmount(() => {
   height: 1px;
 }
 
-.lb-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding-inline: 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background var(--dur-fast) var(--ease-out);
-}
-.lb-btn:hover {
-  background: rgba(255, 255, 255, 0.22);
-}
-
-.lb-arrow {
-  position: absolute;
-  top: 50%;
-  translate: 0 -50%;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--r-full);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  transition: background var(--dur-fast) var(--ease-out);
-}
-.lb-arrow:hover {
-  background: rgba(255, 255, 255, 0.24);
-}
 </style>

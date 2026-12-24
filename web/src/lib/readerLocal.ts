@@ -1,9 +1,11 @@
-import { ref, onScopeDispose } from 'vue'
+import { computed, ref, onScopeDispose } from 'vue'
+import type { OwnerPositions } from './ownerProgress'
 export type Bookmark = { source: string; id: string; title: string; sub: string; cover?: string }
-export function useShelf(kind: 'book' | 'comic') {
+export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
   const key = 'moe.shelf.' + kind
   const items = ref<Bookmark[]>([])
-  const positions = ref<Record<string, number>>({})
+  const localPositions = ref<Record<string, number>>({})
+  const positions = computed(() => owner?.active.value ? owner.positions.value : localPositions.value)
   function reload() {
     try {
       const rows = JSON.parse(localStorage.getItem(key) || '[]')
@@ -11,7 +13,7 @@ export function useShelf(kind: 'book' | 'comic') {
     } catch {}
     try {
       const saved = JSON.parse(localStorage.getItem(key+'.pos') || '{}')
-      if (saved && typeof saved==='object' && !Array.isArray(saved)) positions.value = saved
+      if (saved && typeof saved==='object' && !Array.isArray(saved)) localPositions.value = saved
     } catch {}
   }
   reload()
@@ -58,7 +60,8 @@ export function useShelf(kind: 'book' | 'comic') {
   }
   function remember(id: string, pos: number) {
     if (!id || !Number.isFinite(pos)) return
-    const map = positions.value
+    if(owner?.active.value) { owner.rememberPosition(id,pos); return }
+    const map = localPositions.value
     delete map[id]
     map[id] = pos
     const keys = Object.keys(map)
@@ -68,7 +71,7 @@ export function useShelf(kind: 'book' | 'comic') {
     } catch {}
   }
   function clearPositions() {
-    positions.value = {}
+    localPositions.value = {}
     try { localStorage.removeItem(key + '.pos') } catch {}
   }
   return { reload, items, contains, toggle, restoreCovers, positions, remember, clearPositions }

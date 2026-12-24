@@ -283,13 +283,14 @@ onBeforeUnmount(() => {
 
     <!-- 选中节点的趋势图 -->
     <section v-if="active" class="card p-5">
-      <div class="mb-4 flex flex-wrap items-center gap-3">
+      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
         <h2 class="h-sec">{{ active.name }} · 趋势</h2>
-        <div class="ml-auto flex flex-wrap gap-1.5">
+        <div class="grid grid-cols-5 gap-1.5 sm:ml-auto sm:flex sm:flex-wrap">
           <button
             v-for="m in METRICS"
             :key="m.id"
-            class="chip"
+            class="chip min-w-0 justify-center !px-1 sm:!px-3"
+            :aria-pressed="metric === m.id"
             :class="{ on: metric === m.id }"
             @click="metric = m.id"
           >
@@ -298,16 +299,19 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="mb-3 flex flex-wrap items-center gap-2">
-        <button
-          v-for="r in RANGES"
-          :key="r.hours"
-          class="chip"
-          :class="{ on: hours === r.hours }"
-          @click="hours = r.hours"
-        >
-          {{ r.label }}
-        </button>
+      <div class="mb-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        <div class="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap">
+          <button
+            v-for="r in RANGES"
+            :key="r.hours"
+            class="chip min-w-0 justify-center !px-1 sm:!px-3"
+            :aria-pressed="hours === r.hours"
+            :class="{ on: hours === r.hours }"
+            @click="hours = r.hours"
+          >
+            {{ r.label }}
+          </button>
+        </div>
         <span class="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-faint">
           <span>当前 <b class="num text-text">{{ latestText }}</b></span>
           <span>峰值 <b class="num text-text">{{ isPercent ? peak.toFixed(1) + '%' : fmtSize(peak) + '/s' }}</b></span>

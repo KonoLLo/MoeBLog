@@ -26,6 +26,7 @@ import { handleStream } from './modules/video/proxy'
 import { handleFetch } from './modules/proxy/fetch'
 import extra from './modules/extra'
 import monitor from './modules/monitor'
+import progress from './modules/progress'
 import { siteBootstrap } from './lib/bootstrap'
 import { readMaintenance, renderMaintenanceHtml } from './lib/maintenance'
 
@@ -241,6 +242,7 @@ app.route('/api/comic', comic)
 app.route('/api/read', read)
 app.route('/api/extra', extra)
 app.route('/api/monitor', monitor)
+app.route('/api/media-progress', progress)
 app.get('/proxy/stream/:key', handleStream)
 app.all('/proxy/fetch', handleFetch)
 

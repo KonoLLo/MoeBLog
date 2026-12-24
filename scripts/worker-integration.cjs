@@ -44,7 +44,7 @@ async function request(path,method='GET',body,admin=false,extraHeaders={}){
   const resp=await app.fetch(new Request(origin+path,{method,headers,...(body!==undefined?{body:body instanceof FormData?body:JSON.stringify(body)}:{})}),env,{waitUntil(p){waits.push(p)},passThroughOnException(){}})
   await Promise.allSettled(waits)
   const text=await resp.text();let data;try{data=JSON.parse(text)}catch{data=text}
-  return {status:resp.status,data,cookie:resp.headers.get('set-cookie')}
+  return {status:resp.status,data,cookie:resp.headers.get('set-cookie'),cacheControl:resp.headers.get('cache-control')}
 }
 async function check(name,fn){
   await fn();results.push(name);console.log('PASS',name)
@@ -177,6 +177,47 @@ async function check(name,fn){
       db.exec('DELETE FROM book_sources')
     })
   }
+  await check('owner progress is private and shared across authenticated devices, with separate media and chapter positions',async()=>{
+    const path='/api/media-progress/book'
+    const book={sourceId:17,srcIndex:2,bookUrl:'https://fixture.invalid/book',title:'Fixture book',chapter:'Chapter 1',chapterUrl:'https://fixture.invalid/chapter'}
+    const recent={slot:'recent',key:JSON.stringify(['17',book.bookUrl]),value:book}
+    const position={slot:'position',key:JSON.stringify(['17',book.chapterUrl]),value:.42}
+    const write={op:'write',generation:0,rows:[recent,position]}
+    const denied=await request(path)
+    assert.equal(denied.status,401);assert.match(denied.cacheControl,/no-store/)
+    assert.equal((await request(path,'POST',write)).status,401)
+    assert.equal((await request(path,'POST',write,true)).status,200)
+    const original=cookie
+    // Independently signed session from the ordinary login endpoint.
+    await new Promise(resolve=>setTimeout(resolve,1100))
+    const second=await request('/api/auth/login','POST',{password})
+    assert.equal(second.status,200);cookie=second.cookie.split(';')[0];assert.notEqual(cookie,original)
+    try{
+      const snapshot=await request(path,'GET',undefined,true)
+      assert.equal(snapshot.status,200);assert.match(snapshot.cacheControl,/private, no-store/)
+      assert.equal(snapshot.data.rows.find(r=>r.slot==='recent').value.title,book.title)
+      assert.equal(snapshot.data.rows.find(r=>r.slot==='position').value,.42)
+      const comic={sourceKey:'fixture',comicId:'page-book',title:'Fixture comic',ep:'Episode 1',epKey:JSON.stringify(['fixture','page-book',1])}
+      const cpath='/api/media-progress/comic'
+      assert.equal((await request(cpath,'POST',{op:'write',generation:0,rows:[
+        {slot:'recent',key:JSON.stringify(['fixture','page-book']),value:comic},{slot:'position',key:comic.epKey,value:4.5}]},true)).status,200)
+      assert.equal((await request(cpath,'GET',undefined,true)).data.rows.find(r=>r.slot==='position').value,4.5)
+      const vpath='/api/media-progress/video'
+      const video={site_name:'fixture',video_id:'video-01',title:'Fixture video',episode:'',position_sec:30,duration_sec:100}
+      const videoRow={slot:'recent',key:JSON.stringify(['fixture','video-01','']),value:video}
+      assert.equal((await request(vpath,'POST',{op:'write',generation:0,rows:[videoRow]},true)).status,200)
+      assert.equal((await request(vpath,'GET',undefined,true)).data.rows[0].value.position_sec,30)
+      assert.equal((await request(path,'POST',write,true,{'Origin':'https://other.invalid'})).status,403)
+      const invalid={...position,value:3}
+      assert.equal((await request(path,'POST',{...write,rows:[invalid]},true)).status,400)
+      assert.equal((await request(path,'POST',{op:'clear',generation:0},true)).status,200)
+      assert.equal((await request(path,'POST',write,true)).status,409)
+      assert.deepEqual((await request(path,'GET',undefined,true)).data,{generation:1,rows:[]})
+      assert.equal((await request(path,'POST',{...write,generation:1},true)).status,200)
+    }finally{cookie=original}
+    assert.equal((await request(path,'GET',undefined,true)).data.rows.length,2)
+    assert.equal((await request(path)).status,401)
+  })
   await check('video playback progress persists, updates, reads and clears fixture state',async()=>{
     const key=randomBytes(16).toString('hex')
     const headers={'X-Video-Progress-Key':key}
@@ -237,6 +278,7 @@ async function check(name,fn){
     assert.equal(read.status,200);assert.equal(read.data.url,'https://fixture.invalid')
   })
   await check('administrator logout succeeds normally',async()=>{const r=await request('/api/auth/logout','POST',undefined,true);assert.equal(r.status,200)})
+  await check('logged-out session cannot read or update owner media history',async()=>{assert.equal((await request('/api/media-progress/book','GET',undefined,true)).status,401);assert.equal((await request('/api/media-progress/book','POST',{op:'clear',generation:1},true)).status,401)})
   assert.equal(forbiddenFetches,0)
   console.log('SUMMARY',results.length,'passed; external network calls',forbiddenFetches)
 })().catch(e=>{console.error('ISOLATED FIXTURE FAILED:',e.message);process.exitCode=1}).finally(()=>{db.close();rmSync(runtimeDir,{recursive:true,force:true})})

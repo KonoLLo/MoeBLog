@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
+import { useOwnerProgress } from '@/lib/ownerProgress'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
@@ -213,7 +214,8 @@ const tocList = ref<HTMLElement>()
 
 import {choose} from '@/lib/discoveryRows'
 import Discovery from '@/components/Discovery.vue'
-const shelf=useShelf('comic')
+const ownerProgress=useOwnerProgress<ProgressItem>('comic')
+const shelf=useShelf('comic',ownerProgress)
 function fillCovers(){
   void shelf.restoreCovers(async(entry,signal)=>{
     if(!sources.value.some(x=>x.key===entry.source)) await allSourcesReady
@@ -289,6 +291,7 @@ const localTagSuggestions = computed(() => {
 })
 
 function readProgress(): Record<string, ProgressItem> {
+  if (ownerProgress.active.value) return ownerProgress.recent.value
   try {
     const records = JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
     if (!records || Array.isArray(records) || typeof records!=='object') return {}
@@ -299,6 +302,11 @@ function readProgress(): Record<string, ProgressItem> {
 }
 
 function saveProgress(comicId: string, data: Partial<ProgressItem>) {
+  if (ownerProgress.active.value) {
+    ownerProgress.rememberRecent(JSON.stringify([data.sourceKey,comicId]), {...data,at:Date.now()} as ProgressItem)
+    loadRecent()
+    return
+  }
   const all = readProgress()
   const key=JSON.stringify([data.sourceKey,comicId])
   if(all[comicId]?.sourceKey===data.sourceKey)delete all[comicId]
@@ -313,6 +321,7 @@ function saveProgress(comicId: string, data: Partial<ProgressItem>) {
 function syncProgress(event: StorageEvent) {
   if (event.key===PROG_KEY || event.key===null) loadRecent()
 }
+watch([ownerProgress.active,ownerProgress.recent],()=>loadRecent())
 onMounted(()=>window.addEventListener('storage',syncProgress))
 onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
 function loadRecent() {
@@ -322,6 +331,10 @@ function loadRecent() {
 
 async function clearRecent() {
   if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
+  if (ownerProgress.active.value) {
+    try { if(await ownerProgress.clear()) { loadRecent(); toast('已清除','ok') } } catch(e) { toast(e instanceof Error?e.message:'清除失败','err') }
+    return
+  }
   shelf.clearPositions()
   try { localStorage.removeItem(PROG_KEY) } catch {}
   recent.value = []
@@ -1358,6 +1371,8 @@ async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex
   chromeVisible.value = true
   err.value = ''
   try {
+    await ownerProgress.ready
+    if(seq!==readerSeq||signal.aborted)return
     if (entering) {
       const key=await comicSpecificKey(ctx.sourceKey,ctx.comicId,specificEligible.value,specificEligible.value)
       if(seq!==readerSeq||signal.aborted)return

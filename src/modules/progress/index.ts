@@ -1,0 +1,116 @@
+import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { requireAdmin } from '../../lib/auth'
+import type { Bindings } from '../../lib/types'
+
+type Kind = 'book' | 'comic' | 'video'
+type Row = { slot: 'recent' | 'position'; key: string; value: unknown }
+const kinds = new Set(['book', 'comic', 'video'])
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const text = (v: unknown, max: number, empty = false): v is string =>
+  typeof v === 'string' && (empty || v.length > 0) && v.length <= max
+const number = (v: unknown, max: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max
+
+// Allow only the structured metadata needed for resume. Never store chapters,
+// source scripts, credentials, arbitrary request metadata, or browser identifiers.
+function validRow(kind: Kind, row: unknown): Row | null {
+  if (!object(row) || !text(row.key, 4096)) return null
+  const { slot, key, value } = row
+  let parts: unknown
+  try { parts = JSON.parse(key) } catch { return null }
+  if (!Array.isArray(parts) || !parts.every((v,i) => text(v, 2048, kind==='video' && i===2) || (kind==='comic' && slot==='position' && i===2 && number(v,Number.MAX_SAFE_INTEGER)))) return null
+  if (slot === 'position' && kind !== 'video') {
+    if ((kind === 'book' ? parts.length !== 2 : parts.length !== 3 && parts.length !== 4) ||
+        !number(value, kind === 'book' ? 1 : 1_000_000)) return null
+    return { slot, key, value }
+  }
+  if (slot !== 'recent' || !object(value)) return null
+  if (kind === 'book') {
+    const { sourceId, srcIndex, bookUrl, title, chapter, chapterUrl } = value
+    if (!number(sourceId, Number.MAX_SAFE_INTEGER) || !number(srcIndex, 100000) ||
+        !text(bookUrl, 2048) || !text(title, 500) || !text(chapter, 500, true) || !text(chapterUrl, 2048) ||
+        key !== JSON.stringify([String(sourceId), bookUrl])) return null
+    return { slot, key, value: { sourceId, srcIndex, bookUrl, title, chapter, chapterUrl } }
+  }
+  if (kind === 'comic') {
+    const { sourceKey, comicId, title, ep, epKey } = value
+    if (!text(sourceKey, 200) || !text(comicId, 2048) || !text(title, 500) ||
+        !text(ep, 500, true) || !text(epKey, 4096) || key !== JSON.stringify([sourceKey, comicId])) return null
+    return { slot, key, value: { sourceKey, comicId, title, ep, epKey } }
+  }
+  const { site_name, video_id, title, episode, position_sec, duration_sec } = value
+  if (!text(site_name, 200) || !text(video_id, 2048) || !text(title, 500, true) ||
+      !text(episode, 500, true) || !number(position_sec, 10_000_000) || !number(duration_sec, 10_000_000) ||
+      key !== JSON.stringify([site_name, video_id, episode])) return null
+  return { slot, key, value: { site_name, video_id, title, episode, position_sec, duration_sec } }
+}
+
+const progress = new Hono<{ Bindings: Bindings }>()
+progress.use('*', async (c, next) => {
+  c.header('Cache-Control', 'private, no-store')
+  c.header('Vary', 'Cookie')
+  await next()
+})
+progress.use('*', requireAdmin())
+const generation = async (db: D1Database, kind: string) =>
+  (await db.prepare('SELECT generation FROM owner_media_progress_epoch WHERE kind=?').bind(kind).first<{generation:number}>())?.generation ?? 0
+
+progress.get('/:kind', async c => {
+  const kind = c.req.param('kind')
+  if (!kinds.has(kind)) return c.json({ error: '无效类型' }, 400)
+  // A single read snapshot for epoch and rows. An intervening clear causes
+  // subsequent writes with the old generation to be rejected, not resurrected.
+  const [epochResult, rowsResult] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT generation FROM owner_media_progress_epoch WHERE kind=?').bind(kind),
+    c.env.DB.prepare('SELECT slot,item_key,payload,updated_at FROM owner_media_progress WHERE kind=? ORDER BY updated_at DESC,item_key').bind(kind),
+  ])
+  const epoch = Number((epochResult.results[0] as {generation?:number}|undefined)?.generation ?? 0)
+  const rows = (rowsResult.results as {slot:Row['slot'];item_key:string;payload:string;updated_at:number}[]).map(r => ({
+    slot:r.slot, key:r.item_key, value:JSON.parse(r.payload), at:r.updated_at,
+  }))
+  return c.json({ generation:epoch, rows })
+})
+
+progress.post('/:kind', bodyLimit({maxSize: 48_000, onError:c=>c.json({error:'请求体太大'},413)}), async c => {
+  const kind = c.req.param('kind') as Kind
+  if (!kinds.has(kind)) return c.json({ error: '无效类型' }, 400)
+  const origin = c.req.header('Origin')
+  if ((origin && origin !== new URL(c.req.url).origin) || c.req.header('Sec-Fetch-Site') === 'cross-site' ||
+      !/^application\/json(?:;|$)/i.test(c.req.header('Content-Type') || '')) return c.json({error:'请求来源无效'},403)
+  let body: unknown
+  try { body=await c.req.json() } catch { return c.json({error:'请求格式错误'},400) }
+  if (!object(body) || !number(body.generation, Number.MAX_SAFE_INTEGER) || !Number.isInteger(body.generation))
+    return c.json({error:'请求格式错误'},400)
+  const epoch = body.generation
+  if (epoch !== await generation(c.env.DB, kind)) return c.json({error:'进度已变更'},409)
+  const db=c.env.DB
+  if (body.op === 'clear') {
+    // Initialize the epoch row if necessary; deletion and epoch bump are atomic.
+    const result=await db.batch([
+      db.prepare('INSERT OR IGNORE INTO owner_media_progress_epoch(kind,generation) VALUES (?,0)').bind(kind),
+      db.prepare('UPDATE owner_media_progress_epoch SET generation=generation+1 WHERE kind=? AND generation=?').bind(kind,epoch),
+      db.prepare('DELETE FROM owner_media_progress WHERE kind=? AND generation<? AND (SELECT generation FROM owner_media_progress_epoch WHERE kind=?)=?').bind(kind,epoch+1,kind,epoch+1),
+    ])
+    if (!result[1].meta.changes) return c.json({error:'进度已变更'},409)
+    return c.json({ok:true,generation:epoch+1})
+  }
+  if (body.op !== 'write' || !Array.isArray(body.rows) || !body.rows.length || body.rows.length>8)
+    return c.json({error:'请求格式错误'},400)
+  const rows=body.rows.map(row=>validRow(kind,row))
+  if (rows.some(row=>!row)) return c.json({error:'无效进度'},400)
+  const now=Date.now()
+  const statements=rows.map(row=>db.prepare(
+    `INSERT INTO owner_media_progress(kind,slot,item_key,payload,updated_at,generation)
+      SELECT ?,?,?,?,?,? WHERE COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind=?),0)=?
+      ON CONFLICT(kind,slot,item_key) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at,generation=excluded.generation`
+  ).bind(kind,row!.slot,row!.key,JSON.stringify(row!.value),now,epoch,kind,epoch))
+  for (const slot of ['recent','position']) statements.push(db.prepare(
+    `DELETE FROM owner_media_progress WHERE kind=? AND slot=? AND item_key IN
+      (SELECT item_key FROM owner_media_progress WHERE kind=? AND slot=? ORDER BY updated_at DESC,item_key LIMIT -1 OFFSET ?)
+      AND COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind=?),0)=?`
+  ).bind(kind,slot,kind,slot,slot==='position'?500:kind==='video'?20:100,kind,epoch))
+  const ack=await db.batch(statements)
+  if (ack.slice(0,rows.length).some(r=>!r.meta.changes)) return c.json({error:'进度已变更'},409)
+  return c.json({ok:true,generation:epoch})
+})
+export default progress

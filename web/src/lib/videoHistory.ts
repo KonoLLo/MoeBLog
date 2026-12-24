@@ -20,8 +20,6 @@ export function mergeHistory(latest: ProgressItem[], older: ProgressItem[]) {
 
 
 const HISTORY_KEY = 'moehub_video_history_v1'
-const SYNC_KEY = 'moehub_video_cloud_sync'
-const MIGRATION_KEY = 'moehub_video_history_migrated'
 
 export function readVideoSetting(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
@@ -41,8 +39,3 @@ export function readLocalHistory(): ProgressItem[] {
 export function saveLocalHistory(rows: ProgressItem[]): boolean {
   return writeVideoSetting(HISTORY_KEY, JSON.stringify(rows.slice(0, 20)))
 }
-export function cloudSyncEnabled(): boolean { return readVideoSetting(SYNC_KEY) === '1' }
-export function setCloudSync(enabled: boolean): boolean { return writeVideoSetting(SYNC_KEY, enabled ? '1' : '0') }
-export function historyMigrated(): boolean { return readVideoSetting(MIGRATION_KEY) === '1' }
-export function markHistoryMigrated(): void { writeVideoSetting(MIGRATION_KEY, '1') }
-export function storedUserKey(): string | null { return readVideoSetting('moehub_uk') }

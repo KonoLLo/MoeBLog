@@ -82,6 +82,23 @@ const STATEMENTS: string[] = [
     user_agent TEXT
   )`,
 
+  /* ---------- 管理员进度 ---------- */
+  `CREATE TABLE IF NOT EXISTS owner_media_progress_epoch (
+  kind TEXT PRIMARY KEY,
+  generation INTEGER NOT NULL DEFAULT 0
+)`,
+  `CREATE TABLE IF NOT EXISTS owner_media_progress (
+  kind TEXT NOT NULL,
+  slot TEXT NOT NULL,
+  item_key TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  generation INTEGER NOT NULL,
+  PRIMARY KEY(kind,slot,item_key)
+)`,
+  `CREATE INDEX IF NOT EXISTS idx_owner_media_progress_recent
+  ON owner_media_progress(kind,slot,updated_at DESC)`,
+
   /* ---------- 书源 ---------- */
   `CREATE TABLE IF NOT EXISTS comic_sources (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -243,7 +260,7 @@ const NEED_COLUMNS: [string, string, string][] = [
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '7'
+const SCHEMA_VERSION = '8'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 

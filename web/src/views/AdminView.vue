@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { notifyOwnerAuthChanged } from '@/lib/ownerProgress'
 import '@/styles/source-admin.css'
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue"
 import {
@@ -151,6 +152,7 @@ async function login() {
   loginMsg.value = '验证中…'
   try {
     await post('/api/auth/login', { password: pwd.value })
+    notifyOwnerAuthChanged()
     pwd.value = ''
     loginMsg.value = ''
     await checkAuth()
@@ -162,7 +164,7 @@ async function login() {
 }
 
 async function logout() {
-  await post('/api/auth/logout').catch(() => {})
+  await post('/api/auth/logout').then(notifyOwnerAuthChanged).catch(() => {})
   admin.value = false
   drawer.value = false
   toast('已退出')

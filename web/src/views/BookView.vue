@@ -15,6 +15,7 @@ import { computed,defineAsyncComponent,nextTick, onBeforeUnmount, onMounted, rea
 import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronsLeft, ChevronsRight, Compass, LayoutGrid, Loader2, Minus, Moon, Plus, Search, Settings2, Sun, Trash2, X } from 'lucide-vue-next'
 import { bounded, canPrepareNext, pageLeft, pageMetrics, visibleParagraph } from '@/lib/bookPaging'
 import { api } from '@/lib/api'
+import { useOwnerProgress } from '@/lib/ownerProgress'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
@@ -229,7 +230,8 @@ const R_BGS: { id: string; color: string; name: string }[] = [
 ]
 
 const DEFAULT_PREFS = { pages:false,serif:false,spacing:1.2,size: 17, lh: 1.9, bg: 'paper', lightBg: 'paper' }
-const shelf=useShelf('book')
+const ownerProgress=useOwnerProgress<ProgressItem>('book')
+const shelf=useShelf('book',ownerProgress)
 const saved=ref<SavedEntry[]>([])
 const savedOpen=ref<SavedText>()
 const sourceKey=computed(()=>String(curSource.value?.sourceId??''))
@@ -322,6 +324,7 @@ function recordPosition() {
     const key=curChapter.value.url
     if(!imagePositions.has(key)&&imagePositions.size>=64)imagePositions.delete(imagePositions.keys().next().value!)
     imagePositions.set(key,ratio)
+    if(ownerProgress.active.value && shelf.positions.value[posKey(key)]!==ratio) shelf.remember(posKey(key),ratio)
     return
   }
   if (!activeKey.value || !html.value) return
@@ -570,6 +573,7 @@ function toggleNight() {
 }
 
 function readProgress(): Record<string, ProgressItem> {
+  if (ownerProgress.active.value) return ownerProgress.recent.value
   try {
     const records = JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
     if (!records || Array.isArray(records) || typeof records!=='object') return {}
@@ -579,6 +583,11 @@ function readProgress(): Record<string, ProgressItem> {
   }
 }
 function saveProgress(bookUrl: string, data: Partial<ProgressItem>) {
+  if (ownerProgress.active.value) {
+    if (data.sourceId != null) ownerProgress.rememberRecent(posKey(bookUrl), {...data,at:Date.now()} as ProgressItem)
+    loadRecent()
+    return
+  }
   const all = readProgress()
   const old=all[bookUrl]
   if(old && (old.sourceId==null?old.srcIndex===data.srcIndex:old.sourceId===data.sourceId)) delete all[bookUrl]
@@ -592,6 +601,7 @@ function saveProgress(bookUrl: string, data: Partial<ProgressItem>) {
 function syncProgress(event: StorageEvent) {
   if (event.key===PROG_KEY || event.key===null) loadRecent()
 }
+watch([ownerProgress.active,ownerProgress.recent],()=>loadRecent())
 onMounted(()=>window.addEventListener('storage',syncProgress))
 onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
 function loadRecent() {
@@ -604,6 +614,10 @@ function loadRecent() {
 
 async function clearRecent() {
   if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
+  if (ownerProgress.active.value) {
+    try { if(await ownerProgress.clear()) { loadRecent(); toast('已清除','ok') } } catch(e) { toast(e instanceof Error?e.message:'清除失败','err') }
+    return
+  }
   shelf.clearPositions()
   progressAll.value={}
   try { localStorage.removeItem(PROG_KEY) } catch {}
@@ -1460,6 +1474,8 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
   curChapter.value = chapter
   chapterTitle.value=''
   try {
+    await ownerProgress.ready
+    if(seq!==readSeq||signal.aborted)return
     if(kind==='image'){
       prefetchScope.abort()
       if(!src.sourceId)throw Error('书源不可用')
@@ -1469,12 +1485,13 @@ async function read(chapter: Chapter, resume=false, fresh=false, fromEnd=false) 
       if(seq!==readSeq||signal.aborted)return
       imagePages.value=pages.urls
       imageRecent.value=chapter
-      const offset=fromEnd?1:resume?(imagePositions.get(chapter.url)??0):0
+      const offset=fromEnd?1:resume?(ownerProgress.active.value ? shelf.positions.value[posKey(chapter.url)]??0 : imagePositions.get(chapter.url)??0):0
       loadingChapter.value=false
       await nextTick()
       if(seq!==readSeq||signal.aborted)return
       restorePosition(offset)
       recordPosition()
+      if(ownerProgress.active.value) saveProgress(b.url,{sourceId:src.sourceId,srcIndex:srcIndex.value,bookUrl:b.url,title:b.name,chapter:chapter.name,chapterUrl:chapter.url})
       return
     }
     const keys = chapterUrls(chapter).map(posKey)
@@ -1533,13 +1550,14 @@ function prefetchNext(chapter: Chapter) {
 
 /** 目录页的「继续阅读」：优先匹配章节地址，旧记录仅在标题唯一时恢复 */
 const recentChapter = computed(() => {
-  if(isImageBook.value)return imageRecent.value
+  if(isImageBook.value && !ownerProgress.active.value)return imageRecent.value
   const b = book.value
   if (!b) return null
   const legacy=progressAll.value[b.url]
   const rec = progressAll.value[posKey(b.url)] ?? (legacy && (legacy.sourceId==null?legacy.srcIndex===srcIndex.value:legacy.sourceId===curSource.value?.sourceId) ? legacy : null)
   if (!rec) return null
-  return findChapter(chapters.value, rec.chapter, rec.chapterUrl)
+  const found=findChapter(chapters.value, rec.chapter, rec.chapterUrl)
+  return isImageBook.value ? (found && imageAllowed(found) ? found : null) : found
 })
 
 function readFirst(){

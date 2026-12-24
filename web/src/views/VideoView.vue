@@ -21,12 +21,13 @@ import { measure, within } from '@/lib/mediaRuntime'
 import { sameEdition, editionLabel } from '@/lib/videoEdition'
 import { canApplyProbe, coolingDown, episodeLabel, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality } from '@/lib/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
-import { api, del } from '@/lib/api'
+import { api } from '@/lib/api'
+import { useOwnerProgress } from '@/lib/ownerProgress'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
-import { useVideoPlayer, userKey, type VideoDetail } from '@/composables/useVideoPlayer'
-import { mergeHistory, readLocalHistory, saveLocalHistory, cloudSyncEnabled, setCloudSync, storedUserKey, historyMigrated, markHistoryMigrated, type ProgressItem } from '@/lib/videoHistory'
+import { useVideoPlayer, type VideoDetail } from '@/composables/useVideoPlayer'
+import { mergeHistory, readLocalHistory, saveLocalHistory, type ProgressItem } from '@/lib/videoHistory'
 import { searchKey } from '@/lib/videoResults'
 import { aggregateSearch, loadVideoSearchScope, type GroupedVideo } from '@/lib/videoSearch'
 import { levelMap, sourceLabel, type SourceLevel, type SourceLevels } from '@/lib/sourceSearch'
@@ -81,7 +82,12 @@ const levels = ref<SourceLevels>(new Map())
 const searchedScope = ref('')
 const results = ref<GroupedVideo[]>([])
 const history = ref<ProgressItem[]>(readLocalHistory())
-const cloudSync = ref(cloudSyncEnabled())
+const ownerProgress=useOwnerProgress<ProgressItem>('video')
+watch([ownerProgress.active,ownerProgress.recent],()=>{
+  history.value=ownerProgress.active.value
+    ? Object.values(ownerProgress.recent.value).sort((a,b)=>b.at-a.at).slice(0,20)
+    : readLocalHistory()
+})
 const anime = ref<AnimeItem[]>([])
 /** 首页只留「新番放送 + 热门电影 + 热门剧集」三块，豆瓣两行回来前先铺骨架 */
 
@@ -224,9 +230,14 @@ const { bufferMode, skipStart, skipEnd, stats, mode, playerBox, play, warm, curr
   detail,
   epIndex,
   onGiveUp: giveUp,
-  onProgress(item) {
-    history.value = mergeHistory([item], history.value)
-    saveLocalHistory(history.value)
+  onProgress(item, force) {
+    if(ownerProgress.active.value) {
+      ownerProgress.rememberRecent(JSON.stringify([item.site_name,item.video_id,item.episode]),item,force)
+      history.value=mergeHistory([item],history.value)
+    } else {
+      history.value=mergeHistory([item],history.value)
+      saveLocalHistory(history.value)
+    }
   },
 })
 
@@ -260,34 +271,6 @@ async function loadDouban(signal: AbortSignal) {
 function searchByName(name: string) {
   q.value = name
   search()
-}
-
-let historyVersion = 0
-async function loadHistory(signal?: AbortSignal) {
-  const version = historyVersion
-  const existing = storedUserKey()
-  if (!cloudSync.value && (!existing || historyMigrated())) return
-  try {
-    const key = existing || userKey()
-    const r = await api<{ items: ProgressItem[] }>('/api/video/progress', { signal, headers: { 'X-Video-Progress-Key': key } })
-    if (!signal?.aborted && version === historyVersion) {
-      history.value = mergeHistory(history.value, r.items || [])
-      if (saveLocalHistory(history.value)) markHistoryMigrated()
-    }
-  } catch {
-    // 历史请求失败时保留本次观看记录。
-  }
-}
-
-async function changeCloudSync(event: Event) {
-  const checked = (event.target as HTMLInputElement).checked
-  if (!setCloudSync(checked)) {
-    (event.target as HTMLInputElement).checked = cloudSync.value
-    toast('浏览器无法保存设置', 'err')
-    return
-  }
-  cloudSync.value = checked
-  if (checked) await loadHistory(mountSignal)
 }
 
 let pendingSites: Promise<void> | undefined
@@ -683,12 +666,10 @@ function resumeRecent(index: number) {
 async function clearHistory() {
   if (!(await confirmDialog({ title: '清除播放记录', text: '清除全部播放记录？', okText: '清除', danger: true }))) return
   try {
-    const key = storedUserKey()
-    if (key) await del('/api/video/progress', { headers: { 'X-Video-Progress-Key': key } })
-    historyVersion++
-    history.value = []
-    saveLocalHistory([])
-    markHistoryMigrated()
+    if(ownerProgress.active.value) {
+      if(!await ownerProgress.clear())return
+    } else saveLocalHistory([])
+    history.value=[]
     toast('已清除', 'ok')
   } catch (e) {
     toast(e instanceof Error ? e.message : '清除失败', 'err')
@@ -800,7 +781,6 @@ function loadHomeFeeds() {
 }
 
 onMounted(() => {
-  loadHistory(mountSignal)
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
   const kw = new URLSearchParams(location.search).get('q')
   if (kw) {
@@ -842,9 +822,6 @@ onBeforeUnmount(() => {
       </template>
     </BrowseHero>
 
-    <label class="flex items-center gap-2 text-sm text-dim">
-      <input type="checkbox" :checked="cloudSync" @change="changeCloudSync" /> 云端保存播放进度（默认仅保存在本机浏览器）
-    </label>
     <RecentList
       v-if="history.length"
       title="继续观看"

@@ -9,6 +9,7 @@ import { originalOnPreviewError } from '@/lib/imageThumbnail'
 import { publicImageUrl } from '../../../../src/lib/imageVariants'
 import { GALLERY_BATCH_LIMIT, uploadGalleryBatch, type GalleryUploadResult } from '@/lib/galleryUpload'
 import SelectMenu from '@/components/SelectMenu.vue'
+import ImageLightbox from '@/components/ImageLightbox.vue'
 
 interface ImgConfig {
   configured: boolean
@@ -32,12 +33,19 @@ interface ImgRow {
   backend: string
   url: string
   thumb_url?:string|null
+  size?:number|null
+  created_at?:number|null
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
 const cfg = ref<ImgConfig | null>(null)
 const images = ref<ImgRow[]>([])
+const imagePreviewIndex = ref(-1)
+const previewImages = computed(() => images.value.filter(im => !!publicImageUrl(im.url)))
+function openImagePreview(im: ImgRow) {
+  imagePreviewIndex.value = previewImages.value.findIndex(row => row.id === im.id)
+}
 const loading = ref(true)
 const err = ref('')
 const uploading = ref(false)
@@ -87,6 +95,7 @@ function onImageBreakpoint(){
   const next=currentImageLimit()
   if(next===imageLimit.value)return
   imageLimit.value=next
+  imagePreviewIndex.value=-1
   images.value=[]
   imageCursors.value=[0]
   imageNext.value=null
@@ -105,6 +114,7 @@ async function loadImages(cursors=[0],count=false){
     if(imageCountDirty)q.set('count','1')
     const l=await api<{images:ImgRow[];next:number|null;total?:number}>('/api/img/list?'+q,{signal})
     if(signal.aborted)return
+    imagePreviewIndex.value=-1
     images.value=l.images
     imageNext.value=l.next
     imageCursors.value=cursors
@@ -478,9 +488,9 @@ onBeforeUnmount(()=>{
             :key="im.id"
             class="group relative overflow-hidden rounded-md border border-line bg-surface-2"
           >
-            <a :href="publicImageUrl(im.url)||undefined" target="_blank" rel="noopener noreferrer" :aria-label="'查看原图：'+im.name" title="查看原图" class="block">
+            <button type="button" :disabled="!publicImageUrl(im.url)" :aria-label="'查看原图：'+im.name" title="查看原图" class="block w-full" @click="openImagePreview(im)">
               <img :src="im.thumb_url || im.url" @error="originalOnPreviewError($event,im.url)" :alt="im.name" loading="lazy" decoding="async" referrerpolicy="no-referrer" class="aspect-square w-full object-cover" />
-            </a>
+            </button>
             <span class="absolute left-1 top-1 rounded bg-black/65 px-1.5 py-0.5 text-[11px] text-white">{{ backendLabel(im.backend) }}</span>
             <div class="ops absolute inset-x-0 bottom-0 flex gap-1 bg-gradient-to-t from-black/70 to-transparent p-2">
               <button class="flex-1 rounded-[var(--r-s)] bg-white/20 py-1 text-[11.5px] font-semibold text-white backdrop-blur-sm hover:bg-white/30" title="复制外链" @click="copy(im.url)">
@@ -495,6 +505,7 @@ onBeforeUnmount(()=>{
             </div>
           </div>
         </div>
+        <ImageLightbox v-model="imagePreviewIndex" :images="previewImages" />
         <div class="mt-4 flex items-center justify-center gap-3"><button class="btn btn-soft btn-sm" :disabled="imageBusy || imageCursors.length<=1" @click="imagePage(false)">上一页</button><span class="text-sm text-dim">第 {{ imageCursors.length }} 页</span><button class="btn btn-soft btn-sm" :disabled="imageBusy || imageNext===null" @click="imagePage(true)">下一页</button></div>
       </section>
       </div>

@@ -2,8 +2,8 @@ import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { isAppleTouch } from '@/lib/iosPresentation'
 import { qualityKey, rememberQuality, targetBuffer } from '@/lib/videoQuality'
 import { within } from '@/lib/mediaRuntime'
-import { cloudSyncEnabled, storedUserKey, writeVideoSetting, type ProgressItem } from '@/lib/videoHistory'
-import { api, post } from '@/lib/api'
+import type { ProgressItem } from '@/lib/videoHistory'
+import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
 import { useSiteConfig } from '@/lib/siteConfig'
@@ -30,16 +30,6 @@ export interface VideoDetail {
   episodes: Episode[]
 }
 
-/** 播放记录按浏览器存的随机 key 归属，不登录也能续播 */
-export function userKey() {
-  let k = storedUserKey()
-  if (!k) {
-    k = crypto.randomUUID()
-    if (!writeVideoSetting('moehub_uk', k)) throw new Error('无法保存同步密钥')
-  }
-  return k
-}
-
 /**
  * 播放器的全部生命周期都在这里：创建、回退、进度上报、销毁。
  * 页面只持有 detail / epIndex 和展示控件，不直接碰 ArtPlayer 实例。
@@ -50,7 +40,7 @@ export function useVideoPlayer(opts: {
   detail: Ref<VideoDetail | null>
   epIndex: Ref<number>
   onGiveUp: (reason: string) => void
-  onProgress: (item: ProgressItem) => void
+  onProgress: (item: ProgressItem, force: boolean) => void
 }) {
   const mode = ref<'' | 'direct' | 'proxy'>('')
   const playerBox = ref<HTMLDivElement>()
@@ -381,36 +371,18 @@ export function useVideoPlayer(opts: {
 
     // 代理回退会替换播放器。始终从当前实例取进度，切源时按原视频身份保存。
     let lastPosition = -1
-    let lastCloudPosition = -1
-    let lastCloudReport = 0
     const report = (force = false) => {
       const video = art?.video as HTMLVideoElement | undefined
       if (token !== playback || !video || !Number.isFinite(video.duration) || !video.duration) return
       const position = Math.floor(video.currentTime)
       if (position <= 0) return
-      if (position !== lastPosition) {
+      if (position !== lastPosition || force) {
         lastPosition = position
         opts.onProgress({
           site_name: current.siteName, video_id: current.vodId, title: current.name,
           episode: raw.name, position_sec: position, duration_sec: Math.floor(video.duration),
-        })
+        },force)
       }
-      if (!cloudSyncEnabled() || lastCloudPosition === position || (!force && Date.now() - lastCloudReport < 120_000)) return
-      let key: string
-      try { key = userKey() } catch { return }
-      lastCloudPosition = position
-      lastCloudReport = Date.now()
-      post('/api/video/progress', {
-        key,
-        siteName: current.siteName,
-        videoId: current.vodId,
-        title: current.name,
-        episode: raw.name,
-        position,
-        duration: Math.floor(video.duration),
-      }, { keepalive: true }).catch(() => {
-        if (lastCloudPosition === position) lastCloudPosition = -1
-      })
     }
 
     build(ep.direct, 'direct')
