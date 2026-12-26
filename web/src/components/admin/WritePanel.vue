@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ChevronDown, ImagePlus, Loader2, Sparkles } from 'lucide-vue-next'
-import { MdEditor } from 'md-editor-v3'
+import { MdEditor, type ExposeParam } from 'md-editor-v3'
 import 'md-editor-v3/lib/style.css'
-import { api, post, put } from '@/lib/api'
+import { post, put } from '@/lib/api'
 import { prefs } from '@/lib/prefs'
 import { toast } from '@/lib/toast'
 import { imgBackend, uploadImage } from '@/lib/uploadImage'
@@ -30,10 +30,7 @@ const pinned = ref(false)
 const cover = ref('')
 const excerpt = ref('')
 const content = ref('')
-/** 编辑器内部的原生 textarea，AI 取选区要用 */
-function activeTextarea(): HTMLTextAreaElement | null {
-  return document.querySelector('#write-editor textarea')
-}
+const editor = ref<ExposeParam>()
 
 const coverUp = ref(false)
 /** 助手收起后编辑器占满整条工作区 */
@@ -129,10 +126,10 @@ async function save(status: 'draft' | 'published') {
 
 async function runTask(task: string) {
   if (aiBusy.value) return
-  const ta = activeTextarea()
-  const sel = ta ? content.value.substring(ta.selectionStart, ta.selectionEnd).trim() : ''
-  const text = sel || content.value.trim()
-  if (!text) return toast('正文是空的', 'err')
+  // 使用编辑器保留的选区，点击工具栏后浏览器焦点已经移到按钮。
+  const selection = editor.value?.getSelectedText()
+  const text = (selection || content.value).trim()
+  if (!text) return toast(selection ? '选中内容是空的' : '正文是空的', 'err')
 
   aiBusy.value = task
   aiOut.value = ''
@@ -278,6 +275,7 @@ onMounted(() => {
     <div class="wp-body">
       <section class="card wp-editor overflow-hidden">
         <MdEditor
+          ref="editor"
           v-model="content"
           editor-id="write-editor"
           :preview="!narrowEditor"

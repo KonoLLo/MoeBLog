@@ -146,4 +146,3 @@ export async function fetchAniList(): Promise<ScheduleDay[]> {
 }
 
 export const SCHEDULE_SOURCES = ['bangumi', 'anilist'] as const
-export type ScheduleSource = (typeof SCHEDULE_SOURCES)[number]

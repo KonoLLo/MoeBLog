@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
-import { getPublicSiteConfig } from '../../lib/site'
+import { getPublicSiteConfig, sanitizeCoverAlbumName } from '../../lib/site'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate, invalidatePrefix } from '../../lib/cache'
 import { albumImageIds } from '../../lib/galleryAlbumBatch'
@@ -43,7 +43,8 @@ extra.get('/schedule', async (c) => {
 
 /* ---------- 相册 ---------- */
 extra.get('/albums', async (c) => {
-  const name = (c.req.query('name') ?? '').trim().slice(0, 24)
+  const name = sanitizeCoverAlbumName(c.req.query('name') ?? '')
+  if (name === null) return c.json({ error: '相册名无效或超过 24 字符' }, 400)
   const before = Math.max(0, Math.trunc(Number(c.req.query('before'))) || 0)
   const cacheKey = `albums:v3:${before}:${name ? 'n:' + encodeURIComponent(name) : '*'}`
   const data = await cached(
@@ -89,7 +90,7 @@ admin.post('/albums', async (c) => {
     return c.json({ error: '请求格式错误' }, 400)
   }
 
-  const name=typeof body.name==='string'?body.name.trim().slice(0,24):''
+  const name = sanitizeCoverAlbumName(body.name)
   const batch=body.imageIds!==undefined
   if(batch&&body.imageId!==undefined)return c.json({error:'图片参数重复'},400)
   const ids=albumImageIds(batch?body.imageIds:[typeof body.imageId==='string'&&/^\d+$/.test(body.imageId)?Number(body.imageId):body.imageId])
@@ -111,7 +112,8 @@ admin.post('/albums', async (c) => {
 
 /** 后台相册摘要，默认不加载所有图片；指定相册后按稳定条目 ID 翻页。 */
 admin.get('/albums', async (c) => {
-  const name=(c.req.query('name')??'').trim().slice(0,24)
+  const name = sanitizeCoverAlbumName(c.req.query('name') ?? '')
+  if (name === null) return c.json({ error: '相册名无效或超过 24 字符' }, 400)
   const before=Number(c.req.query('before')??0)
   if(!Number.isSafeInteger(before)||before<0||(!name&&before))return c.json({error:'分页游标无效'},400)
   if(name){
@@ -132,7 +134,8 @@ admin.get('/albums', async (c) => {
 
 /** 整个相册删掉。删单条走 DELETE /albums/:id */
 admin.delete('/albums', async (c) => {
-  const name = (c.req.query('name') ?? '').trim().slice(0, 24)
+  const name = sanitizeCoverAlbumName(c.req.query('name') ?? '')
+  if (name === null) return c.json({ error: '相册名无效或超过 24 字符' }, 400)
   if (!name) return c.json({ error: '相册名不能为空' }, 400)
 
   const res = await c.env.DB.prepare('DELETE FROM albums WHERE name = ?').bind(name).run()

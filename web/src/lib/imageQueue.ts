@@ -92,7 +92,3 @@ export function acquireImageSlot(priority = 0, signal?: AbortSignal): Promise<()
     pump()
   })
 }
-
-export function imageQueueStats(): { active: number; waiting: number } {
-  return { active, waiting: waiters.length }
-}

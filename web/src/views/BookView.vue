@@ -12,7 +12,7 @@ import { NextChapter, runSources } from '@/lib/mediaTasks'
 import { confirmDialog } from '@/lib/confirm'
 import { offline,savedChapter,useShelf,type SavedEntry,type SavedText } from '@/lib/readerLocal'
 import { computed,defineAsyncComponent,nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
-import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronsLeft, ChevronsRight, Compass, LayoutGrid, Loader2, Minus, Moon, Plus, Search, Settings2, Sun, Trash2, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowUpDown, ChevronsLeft, ChevronsRight, LayoutGrid, Loader2, Minus, Moon, Plus, Search, Settings2, Sun, X } from 'lucide-vue-next'
 import { bounded, canPrepareNext, pageLeft, pageMetrics, visibleParagraph } from '@/lib/bookPaging'
 import { api } from '@/lib/api'
 import { useOwnerProgress } from '@/lib/ownerProgress'
@@ -34,19 +34,16 @@ import {bookInfo as loadBookInfo,chapterContent,chapterContentTitle,chapterImage
 } from '@/lib/bookSource'
 import MediaCard from '@/components/MediaCard.vue'
 const ReaderImage=defineAsyncComponent(()=>import('@/components/ComicImage.vue'))
-import MediaRow from '@/components/MediaRow.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import { swipeStep } from '@/lib/comicReading'
 import { tapZone } from '@/lib/readerTap'
-import BrowseHero from '@/components/BrowseHero.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import { searchChapters } from '@/lib/chapterSearch'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
-import RecentList from '@/components/RecentList.vue'
 import LazyImage from '@/components/LazyImage.vue'
 
 import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
@@ -165,9 +162,6 @@ const showSet = ref(false)
 const showToc = ref(false)
 const chromeVisible = ref(true)
 
-/** 书源列表默认折叠：源多的时候铺满 chips 会把搜索区挤没 */
-const showSources = ref(false)
-
 const tocQuery = ref('')
 const tocDesc = ref(false)
 try { tocDesc.value=localStorage.getItem('book.toc.desc')==='1' } catch {}
@@ -200,25 +194,7 @@ async function goToTocPage(page: number) {
   else tocStart.value?.scrollIntoView({ block: 'start' })
 }
 
-const recent = ref<ProgressItem[]>([])
-/** 全部阅读记录：首页只展示最近 8 条，但目录页要按书找回那一章，不能只看这 8 条 */
 const progressAll = ref<Record<string, ProgressItem>>({})
-
-const recentEntries = computed(() =>
-  recent.value.map((r) => ({
-    title: r.title,
-    sub: r.chapter || '继续',
-    meta: '继续',
-  })),
-)
-
-function openRecent(index: number) {
-  const r = recent.value[index]
-  if (!r)return
-  const idx=r.sourceId==null?r.srcIndex:sources.value.findIndex(s=>s.sourceId===r.sourceId)
-  if(!sources.value[idx])return toast('书源不可用','err')
-  openBook(idx,r.bookUrl,r.title)
-}
 
 const R_SIZES = [14, 16, 17, 19, 22]
 const R_LHS = [1.6, 1.8, 1.9, 2.1, 2.4]
@@ -233,7 +209,6 @@ const DEFAULT_PREFS = { pages:false,serif:false,spacing:1.2,size: 17, lh: 1.9, b
 const ownerProgress=useOwnerProgress<ProgressItem>('book')
 const shelf=useShelf('book',ownerProgress)
 const saved=ref<SavedEntry[]>([])
-const savedOpen=ref<SavedText>()
 const sourceKey=computed(()=>String(curSource.value?.sourceId??''))
 const posKey=(url:string)=>JSON.stringify([sourceKey.value,url])
 const activeKey=ref('')
@@ -287,10 +262,6 @@ async function openSaved(i:number,resume=false){
   if(idx<0)return toast('书源不可用','err')
   await openBook(idx,entry.id,entry.title)
   if(resume && stage.value==='detail' && sourceKey.value===entry.source && book.value?.url===entry.id && recentChapter.value)resumeBook()
-}
-async function viewSaved(key:string) {
-  savedOpen.value=await savedChapter(key).catch(()=>undefined)
-  if(!savedOpen.value)toast('已保存章节不可用','err')
 }
 async function texts(action:'list'|'save'|'remove'|'clear',item?:SavedEntry|SavedText) {
   try {
@@ -605,24 +576,7 @@ watch([ownerProgress.active,ownerProgress.recent],()=>loadRecent())
 onMounted(()=>window.addEventListener('storage',syncProgress))
 onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
 function loadRecent() {
-  const all = readProgress()
-  progressAll.value = all
-  recent.value = Object.values(all)
-    .sort((a, b) => b.at - a.at)
-    .slice(0, 8)
-}
-
-async function clearRecent() {
-  if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
-  if (ownerProgress.active.value) {
-    try { if(await ownerProgress.clear()) { loadRecent(); toast('已清除','ok') } } catch(e) { toast(e instanceof Error?e.message:'清除失败','err') }
-    return
-  }
-  shelf.clearPositions()
-  progressAll.value={}
-  try { localStorage.removeItem(PROG_KEY) } catch {}
-  recent.value = []
-  toast('已清除', 'ok')
+  progressAll.value = readProgress()
 }
 
 const curSource = computed(() => sources.value[srcIndex.value])
@@ -1051,14 +1005,7 @@ function gotoSearchPage(page: number) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-/**
- * 分类浏览：地址用分类里给的，解析规则走那个书源的 ruleExplore。
- * 当前源被源站拦了、或者规则解析不出东西时，顺着备选源往下试——
- * 不少书站对服务器 IP 有挑战页，只试一个源的话整块分类就永远是空的。
- * 翻页时认准当前这个源，不再换。
- */
 const BROWSE_PAGE_SIZE = PAGE_SIZE
-const MAX_SOURCE_PAGES = 50
 
 /** 浏览全部按本地每页 18 本切；源站一页可能给 20~60 本，攒够 18 本再切，多出来的留给下一页 */
 let catAccum: (BookItem & { srcIndex: number })[] = []
@@ -1067,8 +1014,6 @@ let catNextSourcePage = 1
 let catSourceDone = false
 let catPoolSrc: BookSource | null = null
 let catPoolCat: ExploreCategory | null = null
-let catPoolCats: ExploreCategory[] = []
-let catPoolIdx = 0
 let catSeq = 0
 
 function resetCatPool() {
@@ -1078,8 +1023,6 @@ function resetCatPool() {
   catSourceDone = false
   catPoolSrc = null
   catPoolCat = null
-  catPoolCats = []
-  catPoolIdx = 0
 }
 
 function itemKey(b: BookItem): string {
@@ -1090,7 +1033,6 @@ async function fillCatPool(
   src: BookSource,
   idx: number,
   cat: ExploreCategory,
-  cats: ExploreCategory[],
   need: number,
   signal: AbortSignal,
   seq: number,
@@ -1105,7 +1047,8 @@ async function fillCatPool(
       state=bookLoadFailure(e)||'failed'
       return null
     })
-  while (catAccum.length < need && !catSourceDone && catNextSourcePage <= MAX_SOURCE_PAGES) {
+  // 每次循环至少新增一本，否则停止。翻页只补齐当前页，不限制整本书库的页数。
+  while (catAccum.length < need && !catSourceDone) {
     throwIfAborted(signal)
     const sourcePage = catNextSourcePage
     let list = await fetchPage(sourcePage, false)
@@ -1114,7 +1057,9 @@ async function fillCatPool(
       list = await fetchPage(sourcePage, true)
       if (seq !== catSeq || signal.aborted) return { ok: false, aborted: true }
     }
-    if (!list || !list.length) {
+    // 网络失败保留上游页码，下次重试，只有成功返回的空页才表示结束。
+    if (!list) break
+    if (!list.length) {
       catSourceDone = true
       break
     }
@@ -1135,11 +1080,8 @@ async function fillCatPool(
     }
   }
   if (seq !== catSeq || signal.aborted) return { ok: false, aborted: true }
-  if (catNextSourcePage > MAX_SOURCE_PAGES) catSourceDone = true
   catPoolSrc = src
   catPoolCat = cat
-  catPoolCats = cats
-  catPoolIdx = idx
   return { ok: catAccum.length > 0, aborted: false, state }
 }
 
@@ -1164,6 +1106,8 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
   const reset = !keepPool && page === 1
   if (reset) {
     stage.value = 'browse'
+    catPage.value = 1
+    catHasNext.value = false
     window.scrollTo({ top: 0, behavior: 'smooth' })
     resetCatPool()
   } else if (!keepPool) {
@@ -1184,7 +1128,6 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
   const start = (page - 1) * BROWSE_PAGE_SIZE
 
   try {
-    let matched = false
     for (const { src, cats } of order) {
       throwIfAborted(signal)
       const target =
@@ -1198,16 +1141,18 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
       if (idx < 0) continue
       if (!keepPool) {
         // 换备选源时从第一页重新攒
-        catAccum = []
-        catSeen = new Set<string>()
-        catNextSourcePage = 1
-        catSourceDone = false
-          }
-      const res = await fillCatPool(src, idx, target, cats, need, signal, seq)
+        resetCatPool()
+      }
+      const res = await fillCatPool(src, idx, target, need, signal, seq)
       if (res.aborted || seq !== catSeq) return
       if(res.state) states.push(res.state)
       if (!res.ok) continue
-      matched = true
+      if (res.state && res.state !== 'empty' && page > 1) {
+        // 上一页仍然可读，已取回的部分结果留到重试时再合并。
+        categoryMessage.value = bookLoadMessage('分类', [res.state])
+        toast(categoryMessage.value, 'err')
+        return
+      }
       catSource.value = src
       categories.value = cats
       curCat.value = target.name
@@ -1215,13 +1160,15 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
       if (!slice.length && page > 1) {
         // 翻过头了：内容留着，只是不再给下一页
         catHasNext.value = false
-        catPage.value = page - 1
         return
       }
       catItems.value = slice
       catPage.value = page
       catHasNext.value = catAccum.length > start + BROWSE_PAGE_SIZE || !catSourceDone
-      if(res.state&&res.state!=='empty') categoryMessage.value='已显示可用书目；'+bookLoadMessage('分类',[res.state])
+      if (res.state && res.state !== 'empty') {
+        categoryMessage.value = bookLoadMessage('分类', [res.state])
+        catHasNext.value = false
+      }
       void fillMissingCovers(catItems.value, signal)
       return
     }
@@ -1244,7 +1191,7 @@ async function loadCategory(cat: ExploreCategory, page = 1, opts?: { keepPool?: 
 /** 翻页后把这一块滚回视野顶部，不然人还停在上一页的位置 */
 function gotoCatPage(page: number) {
   if (!curCat.value) return
-  const cat = categories.value.find((c) => c.name === curCat.value)
+  const cat = catPoolCat ?? categories.value.find((c) => c.name === curCat.value)
   if (cat) void loadCategory(cat, page, { keepPool: true })
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
@@ -1824,7 +1771,10 @@ onMounted(() => {
         </button>
       </template>
 
-      <p v-if="categoryMessage && catItems.length" role="status" class="text-sm text-dim">{{ categoryMessage }}</p>
+      <p v-if="categoryMessage && catItems.length" role="status" class="text-sm text-dim">
+        {{ categoryMessage }}
+        <button v-if="!catHasNext && catPage === 1" class="btn btn-ghost btn-sm" @click="gotoCatPage(1)">重试</button>
+      </p>
       <MediaGrid :loading="loadingCat" :empty="browseEmpty">
         <MediaCard
           v-for="(b, i) in browseShown"

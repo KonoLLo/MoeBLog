@@ -62,8 +62,8 @@ async function invalidateForConfigKeys(env: Bindings, keys: string[]): Promise<v
     tasks.push(invalidatePrefix(env, 'anime-schedule-'))
   }
   if (img) tasks.push(invalidate(env, 'img-config'))
-  if (postsList) tasks.push(invalidatePrefix(env, 'blog-posts:v1:'))
-  if (rss) tasks.push(invalidatePrefix(env, 'blog-posts:rss:'))
+  // 列表和 RSS 共用一个 D1 版本号，一次配置保存只更新一次。
+  if (postsList || rss) tasks.push(invalidatePrefix(env, 'blog-posts:'))
   await Promise.all(tasks)
 }
 
@@ -170,9 +170,7 @@ export function adminRoutes() {
     }
 
     if (created) {
-      await Promise.all([
-        invalidate(c.env, 'blog-meta:v2'),
-      ])
+      await invalidate(c.env, 'blog-meta:v2')
       // 发布时自动生成摘要，不阻塞响应；只在该文章还没有摘要时写
       if (v.status === 'published') {
         c.executionCtx.waitUntil(autoGenerate(c.env, created.id, v.title, v.content))
@@ -224,9 +222,7 @@ export function adminRoutes() {
       throw e
     }
 
-    await Promise.all([
-      invalidate(c.env, 'blog-meta:v2'),
-    ])
+    await invalidate(c.env, 'blog-meta:v2')
     if (v.status === 'published') {
       c.executionCtx.waitUntil(autoGenerate(c.env, id, v.title, v.content))
     }
@@ -244,9 +240,7 @@ export function adminRoutes() {
       c.env.DB.prepare('DELETE FROM posts WHERE id = ?').bind(id),
       blogRevisionUpdate(c.env),
     ])
-    await Promise.all([
-      invalidate(c.env, 'blog-meta:v2'),
-    ])
+    await invalidate(c.env, 'blog-meta:v2')
     if (!res.meta.changes) return c.json({ error: '文章不存在' }, 404)
     return c.json({ ok: true })
   })

@@ -6,7 +6,6 @@ const props = defineProps<{ slow?: boolean; revealing?: boolean }>()
 const { astralAssets, astralBackgroundStyle } = useAstralAssets()
 const emit = defineEmits<{ (event: 'retry'): void }>()
 
-const rootRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const elapsed = ref(0)
 const particleCount = ref(0)
@@ -209,7 +208,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    ref="rootRef"
     class="astral-loading"
     :class="{ 'is-slow': slow, 'is-reveal': revealing }"
     data-testid="tavern-loading"

@@ -70,11 +70,7 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
       localStorage.setItem(key + '.pos', JSON.stringify(map))
     } catch {}
   }
-  function clearPositions() {
-    localPositions.value = {}
-    try { localStorage.removeItem(key + '.pos') } catch {}
-  }
-  return { reload, items, contains, toggle, restoreCovers, positions, remember, clearPositions }
+  return { reload, items, contains, toggle, restoreCovers, positions, remember }
 }
 
 export type SavedEntry = { key: string; title: string; at: number }

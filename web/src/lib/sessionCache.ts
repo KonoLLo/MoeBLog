@@ -63,11 +63,6 @@ export function cacheClear(): void {
   inflight.clear()
 }
 
-export function cacheResolved<T>(key: string, value: T, ttlMs: number): Promise<T> {
-  cacheSet(key, value, ttlMs)
-  return Promise.resolve(value)
-}
-
 /**
  * 带会话内存缓存和并发去重的取数：
  * 命中缓存立即返回；并发请求共用一次源站调用；全部调用者取消时中止底层请求；
@@ -104,7 +99,8 @@ export function cached<T>(
 export function hashText(text: string): string {
   let hash = 0x811c9dc5
   for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i) & 0xff
+    // 保留完整码元，否则「一」与「开」等低字节相同的搜索词会命中同一条记录。
+    hash ^= text.charCodeAt(i)
     hash = Math.imul(hash, 0x1000193) >>> 0
   }
   return hash.toString(36)

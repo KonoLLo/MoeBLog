@@ -1,7 +1,6 @@
 // 书源在 Web Worker 里执行，页面只发消息。HTML 解析用 linkedom，Worker 里没有 DOMParser。
 import { versionedAssetUrl } from '@/lib/assets'
 import { abortError, isAbortError, onAbort, raceAbort, runShared, throwIfAborted, type SharedEntry } from '@/lib/abort'
-import { acquireImageSlot } from '@/lib/imageQueue'
 import { cacheDelete, cached, TTL } from '@/lib/sessionCache'
 
 export interface WorkerSource {
@@ -364,35 +363,6 @@ export async function loadImage(
     signal,
   )
   return res.result.buffer
-}
-
-/** 队列化加载图片：限制同一时刻的 Worker 请求数，可见区优先 */
-export function loadImageQueued(
-  sourceKey: string,
-  url: string,
-  comicId: string,
-  epId: string,
-  isThumb = false,
-  priority = 0,
-  signal?: AbortSignal,
-): { promise: Promise<ArrayBuffer>; cancel: () => void } {
-  const ctrl = new AbortController()
-  const removeParentAbort = onAbort(signal, () => ctrl.abort())
-  const promise = acquireImageSlot(priority, ctrl.signal).then((release) => {
-    const task = loadImage(sourceKey, url, comicId, epId, isThumb, ctrl.signal)
-    return task.finally(() => {
-      release()
-      removeParentAbort()
-    })
-  })
-  promise.catch(() => undefined)
-  return {
-    promise,
-    cancel: () => {
-      ctrl.abort()
-      removeParentAbort()
-    },
-  }
 }
 
 /** 源站给的标题常带换行和成片制表符（wnacg 就是），压成单空格再交给界面 */

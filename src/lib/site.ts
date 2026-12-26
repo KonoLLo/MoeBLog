@@ -12,10 +12,10 @@ export const SITE_DEFAULTS = {
   maintenance_message: '站点正在维护升级，请稍后再来。',
 } as const
 
-/** Retired music-source, direct-track and manual image mapping values remain in D1, no longer used or exposed. */
+/** Retired music, default video source and manual image mapping values remain in D1, no longer used or exposed. */
 export const RETIRED_SITE_CONFIG_KEYS = [
   'music_sources', 'music_fixed', 'music_tracks',
-  'music_order', 'music_kinds', 'music_plugins', 'music_default', 'image_variants',
+  'music_order', 'music_kinds', 'music_plugins', 'music_default', 'video_default', 'image_variants',
 ] as const
 const RETIRED_SITE_CONFIG = new Set<string>(RETIRED_SITE_CONFIG_KEYS)
 
@@ -28,7 +28,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'hitokoto_api','hitokoto_fallback_text','hitokoto_fallback_source',
   'music_autoplay','music_play_mode','music_volume',
   'music_api','music_server','music_type','music_id',
-  'book_default','comic_default','video_default',
+  'book_default','comic_default',
   'live2d_enabled','live2d_model',
   'ad_filter_code',
   'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls','cover_album',

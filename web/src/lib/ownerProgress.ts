@@ -51,6 +51,8 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
 
   function guest() {
     clearTimeout(timer)
+    timer=undefined
+    retryDelay=3000
     pending.clear()
     rows.value=[]
     mode.value='guest'
@@ -80,7 +82,7 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
           retryDelay=3000
           for (const change of batch) if (pending.get(rowId(change))===change) pending.delete(rowId(change))
         } catch(e) {
-          if (e instanceof ApiError && e.status===401) guest()
+          if (e instanceof ApiError && e.status===401) { guest(); return }
           else if (e instanceof ApiError && e.status===409) {
             // Another device cleared while this device was editing.
             pending.clear();revision++

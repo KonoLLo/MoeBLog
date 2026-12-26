@@ -4,7 +4,7 @@
 // 规则里的 java.* 网络调用不会真的从沙箱发请求：沙箱把缺的请求报回来，由宿主走签名代理取回后重放。
 
 import { versionedAssetUrl } from '@/lib/assets'
-import { abortError, isAbortError, throwIfAborted } from '@/lib/abort'
+import { abortError, throwIfAborted } from '@/lib/abort'
 import { selectLocal, selectionKey, validateSelection, type SelectionRequest, type SelectionResult } from './legadoSelection'
 
 const SANDBOX_URL = versionedAssetUrl('/workers/book-source-sandbox.html')

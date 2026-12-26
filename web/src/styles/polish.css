@@ -4,8 +4,6 @@ html.polish {
  --hover:color-mix(in oklch,var(--primary) 8%,var(--surface));
  --micro:var(--sh-1);
 }
-
-html.polish .comic-start {min-width:0}
 html.polish .browse-hero.card{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:14px 24px;padding:0;background:none;backdrop-filter:none;border:none;box-shadow:none;overflow:visible}
 html.polish .browse-hero.card>:first-child{grid-area:1/1}
 html.polish .browse-hero__title{display:flex;align-items:center;font-size:var(--type-title);line-height:1.25;letter-spacing:-.015em;gap:4px}
@@ -13,8 +11,6 @@ html.polish .help{width:var(--touch-target);height:var(--touch-target);display:g
 html.polish .help:hover{background:var(--surface);color:var(--link);opacity:1}
 html.polish .browse-hero .browse-hero__desc{display:block;max-width:56ch;line-height:1.55;font-size:var(--type-callout);text-wrap:pretty}
 html.polish .browse-hero.card:has(.browse-hero__desc)>:first-child{grid-column:1/-1}
-html.polish .browse-hero.card:has(.browse-hero__desc) .source-actions{grid-row:2}
-html.polish .comic-start .browse-hero.card:has(.browse-hero__desc) .searchbar{grid-row:3}
 html.polish .browse-hero.card .searchbar{display:flex;align-items:center;flex-wrap:nowrap;grid-area:2/1/3/-1;gap:4px;background:var(--surface);padding:5px;border-radius:15px;box-shadow:var(--micro);border:1px solid var(--hairline);transition:border-color .18s,box-shadow .18s}
 html.polish .browse-hero .searchbar:focus-within{border-color:var(--primary);box-shadow:0 0 0 3px color-mix(in oklch,var(--primary) 14%,transparent)}
 html.polish .browse-hero .searchbar__field{flex:1 1 0;min-width:0}
@@ -35,57 +31,25 @@ html.polish .searchbar>button svg:not(.animate-spin){display:none}
 html.polish .searchbar>button.btn:disabled{opacity:1;background:var(--primary-soft);color:var(--link)}
 html.polish .searchbar>button.btn:enabled:hover{background:var(--primary-deep)}
 html.polish .searchbar>button.btn:active{transform:scale(.97)}
-html.polish .comic-start{display:grid;grid-template-columns:minmax(0,1fr);gap:30px 32px;align-items:start}
-html.polish .comic-start>*{min-width:0;grid-column:1/-1}
-html.polish .comic-start .source-actions{display:flex;flex-direction:row-reverse;align-items:center;grid-area:1/2;gap:16px;justify-self:end}
-html.polish .source-actions>.btn{background:none;color:var(--link);height:var(--touch-target);min-height:var(--touch-target);padding:0;box-shadow:none;border:0;font-size:14px}
-html.polish .source-actions>.btn:hover{text-decoration:underline;text-underline-offset:5px}
-html.polish .source-list>button{min-height:var(--touch-target);color:var(--dim)}
-html.polish .browse-hero:has(.source-list>button[aria-expanded=true]) .source-actions{grid-area:2/1/3/-1;justify-self:stretch;flex-direction:column;align-items:flex-start;gap:6px}
-html.polish .browse-hero.card:has(.source-list>button[aria-expanded=true]) .searchbar{grid-row:3}
-html.polish .comic-start .recent.card{padding:0;background:none;box-shadow:none;backdrop-filter:none;border:none}
 html.polish .recent .recent__head{margin-bottom:12px}
 html.polish .recent .recent__grid{display:flex;overflow-x:auto;scroll-snap-type:x proximity;gap:14px;padding:0 0 3px}
 html.polish .recent .recent__item{padding:10px 14px 10px 10px;flex:0 0 min(88%,348px);scroll-snap-align:start;gap:14px;border-radius:15px;background:var(--surface);border:1px solid var(--hairline);min-width:0}
 html.polish .recent .recent__item:hover{border-color:var(--primary);color:var(--link)}
-html.polish .recent-pic{width:60px;height:80px;border-radius:9px;object-fit:cover;object-position:37% center;flex:none}
 html.polish .recent .recent__title{font-size:15px;font-weight:650;line-height:1.5;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;text-wrap:pretty}
 html.polish .recent .recent__sub{margin-top:5px;font-size:13px;color:var(--dim)}
 html.polish .recent .recent__item>svg{flex:none}
-html.polish .comic-start .recent .recent__item:only-child{flex-basis:100%}
-html.polish .comic-start .recent:has(.recent-pic):has(.recent__item:only-child) .recent__head{display:none}
-html.polish .recent .shelf-label{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--link);margin-bottom:4px}
-@media(min-width:930px){
- html.polish .comic-start:has(.recent .recent__item:only-child .recent-pic){grid-template-columns:minmax(0,1fr) minmax(342px,32%)}
- html.polish .comic-start:has(.recent .recent__item:only-child .recent-pic)>.browse-hero{grid-column:1}
- html.polish .comic-start>.recent:has(.recent__item:only-child .recent-pic){grid-area:1/2}
- html.polish .comic-start>.recent:has(.recent__item:only-child .recent-pic) .recent__item{min-height:104px}
-}
-html.polish .comic-start .row-scroll{gap:clamp(12px,1.4vw,22px);padding-top:3px}
-html.polish .comic-start .row-scroll>.mcard{flex-basis:calc((100% - 5 * clamp(12px,1.4vw,22px))/6)}
 html.polish .mcard .mcover{border-radius:13px;box-shadow:var(--micro);border:0}
 html.polish .mcard:not(.square) .mcover{aspect-ratio: .73}
 html.polish .mcard .mname{font-size:15px;line-height:1.5;font-weight:650}
 html.polish .mcard .mname+div{color:var(--dim);font-size:13px}
 html.polish .mcard .mcover img{transition:opacity var(--dur-fast) ease}
-html.polish .comic-start .h-sec{font-size:var(--type-title);line-height:1.4}
-@media(max-width:1120px){
- html.polish .comic-start .row-scroll>.mcard{flex-basis:calc((100% - 4 * clamp(12px,1.4vw,22px))/5)}
-}
 @media(max-width:929px){
- html.polish .comic-start{gap:22px}
  html.polish .recent .recent__item:only-child{padding:10px 14px 10px 10px}
- html.polish .recent-pic{width:55px;height:74px}
- html.polish .comic-start .row-scroll>.mcard{flex-basis:calc((100% - 42px)/4)}
 }
 @media(max-width:639px){
- html.polish .comic-start{gap:20px}
  html.polish .browse-hero.card{gap:10px 8px}
  html.polish .browse-hero .browse-hero__title{font-size:var(--type-title);gap:0}
  html.polish .browse-hero .help{width:var(--touch-target);height:var(--touch-target)}
- html.polish .comic-start .source-actions{gap:10px;flex-wrap:nowrap}
- html.polish .comic-start .source-actions>.btn{font-size:13px;min-height:40px;padding:0}
- html.polish .comic-start .source-list>button{font-size:12px;gap:3px;min-height:40px}
  html.polish .browse-hero.card .searchbar{padding:4px;gap:2px;border-radius:14px}
  html.polish .browse-hero .searchbar .searchbar__input{padding-left:31px;font-size:16px;height:44px}
  html.polish .searchbar .searchbar__input::placeholder{font-size:14px}
@@ -95,29 +59,14 @@ html.polish .comic-start .h-sec{font-size:var(--type-title);line-height:1.4}
  html.polish .recent .recent__title{font-size:14px;line-height:1.4}
  html.polish .recent .recent__item{gap:12px}
  html.polish .recent .recent__sub{margin-top:3px;font-size:12px}
- html.polish .comic-start .h-sec{font-size:17px}
- html.polish .comic-start .row-scroll>.mcard{flex-basis:40%}
  html.polish .mcard .mname{font-size:14px}
  html.polish .sel-list .sel-item{min-height:44px}
 }
 @media(max-width:370px){
- html.polish .comic-start .source-actions{gap:5px}
- html.polish .source-actions>.btn svg{display:none}
  html.polish .browse-hero .searchbar>button.btn{padding-inline:11px}
  html.polish .browse-hero .searchbar__icon{display:none}
  html.polish .browse-hero .searchbar .searchbar__input{padding-left:7px}
 }
-
-html.polish .comic-start .source-list>button{white-space:nowrap}
-html.polish .shelf-more{font-size:13px;font-weight:600;min-height:40px;color:var(--link)}
-html.polish .all-saved{margin:auto;max-height:80dvh;overflow:auto;width:min(94vw,530px);padding:0 20px 22px;border-radius:18px;color:var(--text);background:var(--surface)}
-html.polish .all-saved::backdrop{background:#0b1d3750}
-html.polish .all-saved .recent__head{position:sticky;top:0;padding:12px 0;background:var(--surface);z-index:1;margin-bottom:0}
-html.polish .all-saved .recent__item{border-radius:0;border:none;border-top:1px solid var(--hairline);width:100%;padding:12px 0}
-html.polish .all-saved .recent__item:hover{background:var(--hover)}
-html.polish .all-saved .recent-pic{width:46px;height:62px}
-html.polish .comic-start .recent:has(.all-saved) .recent__head{margin-bottom:8px}
-html.polish .recent .resume-link{color:var(--link);font-weight:600;font-size:13px;flex:none}
 html.polish .browse.compactFilters{position:static;transform:none;backdrop-filter:none}
 html.polish .compactFilters .browse-heading{display:flex;justify-content:space-between;align-items:center}
 html.polish .compactFilters .category-toggle,html.polish .compactFilters .done{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--link);padding:5px 10px;min-height:40px}
@@ -134,26 +83,16 @@ html.polish:has(.compactFilters .category-open) body{overflow:hidden}
 html.polish:has(.compactFilters .category-open) #app>main{z-index:590}
 html.polish .compactFilters .done{width:100%;justify-content:space-between;font-weight:600}
 @media(max-width:639px){
- html.polish .comic-start .browse-hero.card .searchbar{display:flex}
  html.polish .compactFilters .category-open{top:auto;left:0;max-height:72dvh;width:100%;border-radius:var(--radius-panel-lg) var(--radius-panel-lg) 0 0;padding:16px 16px max(22px,env(safe-area-inset-bottom))}
  html.polish .compactFilters .category-closed .chip{padding:0 8px;font-size:13px}
- html.polish .comic-start .source-list button{font-size:12px}
 }
 
 
 html.polish .row-scroll .mname{min-height:0;display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 html.polish .row-scroll .mcard>.mt-2\.5{width:100%}
-html.polish .recent .recent__item:has(.resume-link){cursor:pointer}
 html.polish .recent .recent__item:focus-visible{outline-offset:-3px}
-html.polish .recent .resume-link{font-size:12px}
 html.polish .compactFilters .category-closed .category-group{flex-wrap:nowrap;overflow-x:auto}
 html.polish .compactFilters .category-closed .category-group .chip{flex:none}
-@media(min-width:1121px){
-}
-@media(max-width:639px){
- html.polish .comic-start .source-list:has([aria-expanded=true]){width:100%}
- html.polish .comic-start .source-list:has([aria-expanded=true]) .chip{font-size:12px}
-}
 
 
 html.polish[data-theme=dark] .hero:not(.is-bg) > div:first-child img[src*="astral-scene"]{object-position:center 45%}
@@ -167,7 +106,6 @@ html.polish[data-theme=dark] .hero .sky{opacity:.15}
  html.polish .hero:not(.is-bg) + header + main.page{padding-top:20px}
 }
 @media(max-width:360px){
- html.polish .source-actions .source-list>button{font-size:11.5px}
  html.polish .recent .recent__item{gap:9px}
 }
 @media(prefers-reduced-motion:reduce){html.polish :is(.mcard,.mcard img,.e-cover img,.entry,.searchbar,.sel-btn,.sel-item){transition:none}}
@@ -176,5 +114,5 @@ html.polish .compactFilters .category-closed>.chip:nth-of-type(-n+5){display:inl
 @media(max-width:800px){html.polish .compactFilters :is(input,select){font-size:16px}}
 
 @media (pointer: coarse), (max-width: 639px) {
- html.polish .source-actions>.btn, html.polish .source-list>button, html.polish .shelf-more, html.polish .sel-list .sel-item, html.polish .compactFilters :is(.category-toggle,.done){min-height:var(--touch-target)}
+ html.polish .sel-list .sel-item, html.polish .compactFilters :is(.category-toggle,.done){min-height:var(--touch-target)}
 }

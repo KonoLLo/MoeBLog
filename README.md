@@ -17,10 +17,6 @@
 
 </div>
 
-| ☀️ 亮色模式 | 🌙 暗色模式 |
-| :---: | :---: |
-| ![首页亮色模式](./docs/screenshots/home-light.webp) | ![首页暗色模式](./docs/screenshots/home-dark.webp) |
-
 MoeBLog 将 Vue 前端、Hono API 和静态资源部署在单个 Cloudflare Worker 中，使用 D1 持久化数据、KV 缓存配置，并可选用 R2 图床，无需额外购买服务器。
 
 ## 功能特性
@@ -216,10 +212,6 @@ npm run dev:web   # Vite:   http://127.0.0.1:5173
 | `npm run build` | 构建前端至 `dist/` |
 | `npm run deploy` | 构建并部署 Worker |
 | `npm run typecheck` | TypeScript / Vue 类型检查 |
-| `npm test` | 核心功能回归 |
-| `npm run test:book` | 小说书源与阅读回归 |
-| `npm run test:cache` | 会话缓存回归 |
-| `npm run test:integration` | 隔离的 Worker / SQLite 集成测试 |
 | `npm run db:local` | 本地数据库迁移 |
 | `npm run db:remote` | 线上数据库迁移（需先确认目标与备份） |
 

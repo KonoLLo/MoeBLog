@@ -37,8 +37,8 @@ blog.get('/posts', async (c) => {
   const maxSize = Math.max(perPage, 20)
   const size = clampInt(rawSize || undefined, perPage, 1, maxSize)
   const tag = c.req.query('tag')?.trim().slice(0, 100)
-  const categoryKey = category ? encodeURIComponent(category) : '-'
-  const cacheKey = `blog-posts:v1:${page}:${size}:${categoryKey}:${encodeURIComponent(tag || '')}`
+  // 保留筛选条件的边界，避免把名为「-」的分类当作未筛选。
+  const cacheKey = 'blog-posts:v2:' + JSON.stringify([page, size, category || '', tag || ''])
 
   const data = await cachedPost(
     c,
@@ -137,7 +137,7 @@ blog.get('/search', async (c) => {
 
   const data = await cachedPost(
     c,
-    `blog-posts:search:${encodeURIComponent(q)}`,
+    `blog-posts:search:${JSON.stringify(q)}`,
     300,
     async () => {
       const { results } = await c.env.DB.prepare(

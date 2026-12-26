@@ -241,11 +241,6 @@ export function parsePlaySources(from: string | null, url: string | null): PlayS
     .filter((s) => s.episodes.length)
 }
 
-/** 兼容旧调用：只取第一个源 */
-export function parsePlayUrl(raw: string | null): Episode[] {
-  return parsePlaySources(null, raw)[0]?.episodes ?? []
-}
-
 /** 有些站把 m3u8 只写在简介里（vod_content），播放源字段是空的。MoonTV 也认这条路 */
 const M3U8_IN_CONTENT = /(https?:\/\/[^"'\s]+?\.m3u8)/g
 

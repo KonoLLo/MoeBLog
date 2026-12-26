@@ -7,9 +7,3 @@ export function tapZone(event: MouseEvent, vertical = false) {
     : event.clientX / window.innerWidth
   return position < .35 ? -1 : position > .65 ? 1 : 0
 }
-
-export function tapStep(event: MouseEvent, rtl = false) {
-  const direction = tapZone(event)
-  if (!direction) return 0
-  return rtl ? -direction : direction
-}

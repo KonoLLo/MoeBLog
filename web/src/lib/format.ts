@@ -5,11 +5,6 @@ export function fmtDate(sec: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-export function fmtMonthDay(sec: number): string {
-  const d = new Date(sec * 1000)
-  return `${d.getMonth() + 1}月${d.getDate()}日`
-}
-
 /** 相对时间。超过 30 天回落到具体日期 */
 export function fmtAgo(sec: number): string {
   const diff = Math.floor(Date.now() / 1000) - sec

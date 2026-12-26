@@ -18,7 +18,6 @@ import {
   Twitter,
 } from 'lucide-vue-next'
 import Avatar from '@/components/Avatar.vue'
-import { toast } from '@/lib/toast'
 import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()

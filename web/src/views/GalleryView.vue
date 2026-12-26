@@ -71,6 +71,10 @@ async function load(name = cur.value, append = false) {
 
 /** 哨兵节点常驻不替换，观察器建一次就够；翻页只改 shown */
 function watchMore() {
+  if (typeof IntersectionObserver === 'undefined') {
+    shown.value = images.value.length
+    return
+  }
   if (moreIO || !moreBox.value) return
   moreIO = new IntersectionObserver(
     (entries) => {

@@ -294,35 +294,46 @@ async function fetchSites(signal: AbortSignal) {
 /** 不搜索也能找片：按采集站翻最新列表，按展示页缓存各批次的剩余条目 */
 let browseSeq = 0
 
-async function openBrowse(site: 'all' | number = 'all', page = 1) {
+async function openBrowse(site: 'all' | number = 'all', page = 1, reset = true) {
   const seq = ++browseSeq
   const signal = browseScope.next()
   stage.value = 'browse'
   browseSite.value = site
-  browsePage.value = page
   browseLoading.value = true
   browseErr.value = ''
-  if (page === 1) browseItems.value = []
+  if (reset) {
+    browsePage.value = 1
+    browseItems.value = []
+    browseHasNext.value = false
+  }
   try {
-    const batch=await browsePool(page,signal,async n=>{
-    if(n===1){upstreamPage=1;upstreamOffset=0}
-    const qs = 'page=' + upstreamPage + '&offset=' + upstreamOffset + (site === 'all' ? '' : '&site=' + site)
-      + (browseCategory.value && catalogNames.value.length ? '&category=' + encodeURIComponent(browseCategory.value) : '')
-    const r = await api<{ items: VideoItem[]; nextOffset?: number; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
-    if(signal.aborted || seq!==browseSeq) throw new DOMException('Cancelled','AbortError')
-    upstreamOffset=r.nextOffset || 0
-    if(!upstreamOffset) upstreamPage++
-    return {items:r.items||[],more:!!r.hasNext}
-    })
+    const batch = await browsePool(page, signal, async n => {
+      if (n === 1) {
+        upstreamPage = 1
+        upstreamOffset = 0
+      }
+      const qs = 'page=' + upstreamPage + '&offset=' + upstreamOffset + (site === 'all' ? '' : '&site=' + site)
+        + (browseCategory.value && catalogNames.value.length ? '&category=' + encodeURIComponent(browseCategory.value) : '')
+      const r = await api<{ items: VideoItem[]; nextOffset?: number; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
+      if (signal.aborted || seq !== browseSeq) throw new DOMException('Cancelled', 'AbortError')
+      upstreamOffset = r.nextOffset || 0
+      if (!upstreamOffset) upstreamPage++
+      return { items: r.items || [], more: !!r.hasNext }
+    }, reset)
     if (seq !== browseSeq || signal.aborted) return
+    if (page > 1 && !batch.items.length) {
+      browseHasNext.value = false
+      return
+    }
+    browsePage.value = page
     browseItems.value = batch.items
     browseHasNext.value = batch.more
   } catch (e) {
-    if (isAbortError(e) || signal.aborted) return
-    if (seq !== browseSeq) return
-    browseErr.value = e instanceof Error ? e.message : '加载失败'
-    browseItems.value = []
-    browseHasNext.value = false
+    if (isAbortError(e) || signal.aborted || seq !== browseSeq) return
+    const message = e instanceof Error ? e.message : '加载失败'
+    if (browseItems.value.length) toast(message, 'err')
+    else browseErr.value = message
+    return
   } finally {
     if (seq === browseSeq && !signal.aborted) browseLoading.value = false
   }
@@ -331,7 +342,7 @@ async function openBrowse(site: 'all' | number = 'all', page = 1) {
 
 function gotoBrowsePage(page: number) {
   if (!catalogNames.value.length) browseCategory.value = ''
-  openBrowse(browseSite.value, page)
+  openBrowse(browseSite.value, page, false)
 }
 
 /** 切站点时把筛选归位，避免带着上一站的年份看空列表 */

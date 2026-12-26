@@ -6,19 +6,15 @@ const searchPool=mediaPages<Comic & {sourceKey:string}>(x=>JSON.stringify([x.sou
 
 import {measure,within} from '@/lib/mediaRuntime'
 import { NextChapter, runSources } from '@/lib/mediaTasks'
-import { confirmDialog } from '@/lib/confirm'
 import {useShelf} from '@/lib/readerLocal'
 import { computed,nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue'
 import {
   ArrowLeft,
-  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
-  Compass,
   LayoutGrid,
   Loader2,
   Settings2,
-  Trash2,
   X,
 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
@@ -29,7 +25,6 @@ import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
 import { cacheDelete, cached, TTL } from '@/lib/sessionCache'
 import { callSource, imagePipeline, loadSources, type Chapter, type Comic, type LoadedSource } from '@/lib/comicWorker'
 import MediaCard from '@/components/MediaCard.vue'
-import MediaRow from '@/components/MediaRow.vue'
 import ComicImage from '@/components/ComicImage.vue'
 import ComicPreview from '@/components/ComicPreview.vue'
 import { exploreTarget, type ExploreTarget } from '@/lib/comicExploreTarget'
@@ -41,10 +36,8 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import { tapZone } from '@/lib/readerTap'
-import BrowseHero from '@/components/BrowseHero.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
-import SearchBar from '@/components/SearchBar.vue'
 import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
 import { comicTagSuggestions } from '@/lib/comicTagSuggestions'
 import { validatePublicSearch, selectedPublicSearchValues } from '@/lib/comicPublicSearch'
@@ -54,7 +47,6 @@ import ComicChapterGroupPicker from '@/components/ComicChapterGroupPicker.vue'
 import { comicMapTagEntries } from '@/lib/comicMapTags'
 import { mergeCategoryPreset, type CategoryPreset } from '@/lib/comicCategoryPreset'
 import MediaGrid from '@/components/MediaGrid.vue'
-import RecentList from '@/components/RecentList.vue'
 
 import { chooseSearchSources, levelMap, loadSearchLevels, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
 
@@ -248,23 +240,6 @@ async function openSaved(i:number) {
 }
 const recent = ref<ProgressItem[]>([])
 
-const recentEntries = computed(() =>
-  recent.value.slice(0, 8).map((r) => ({
-    title: r.title,
-    sub: r.ep || '继续阅读',
-    meta: '继续',
-  })),
-)
-
-async function openRecent(index: number) {
-  const r = recent.value[index]
-  if (!r) return
-  if (!sources.value.some(x=>x.key===r.sourceKey)) await allSourcesReady
-  if (bootScope.signal && !bootScope.signal.aborted) openComic(r.sourceKey, r.comicId)
-}
-
-const curSourceName = computed(() => sources.value.find((s) => s.key === srcKey.value)?.name || '')
-
 const curComicSourceName = computed(() => {
   const key = curComic.value?.sourceKey
   if (!key) return ''
@@ -327,18 +302,6 @@ onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
 function loadRecent() {
   recent.value = Object.values(readProgress())
     .sort((a, b) => b.at - a.at)
-}
-
-async function clearRecent() {
-  if (!(await confirmDialog({ title: '清除阅读记录', text: '清除全部阅读记录？', okText: '清除', danger: true }))) return
-  if (ownerProgress.active.value) {
-    try { if(await ownerProgress.clear()) { loadRecent(); toast('已清除','ok') } } catch(e) { toast(e instanceof Error?e.message:'清除失败','err') }
-    return
-  }
-  shelf.clearPositions()
-  try { localStorage.removeItem(PROG_KEY) } catch {}
-  recent.value = []
-  toast('已清除', 'ok')
 }
 
 /** 首页分区行：热门榜单、最近更新，每行是各书源同序号分区的聚合 */
@@ -419,7 +382,6 @@ const flatCats = computed(() => catParts.value.flatMap((p) => p.items))
 const catItems = ref<(Comic & { sourceKey: string })[]>([])
 const loadingCat = ref(false)
 const catPage = ref(1)
-const catMaxPage = ref(0)
 const catHasNext = ref(false)
 const searchPage = ref(1)
 const searchMaxPage = ref(0)
@@ -614,7 +576,6 @@ async function loadCategories() {
   curCat.value = null
   catSource.value = null
   catPage.value = 1
-  catMaxPage.value = 0
   catHasNext.value = false
   if (!sources.value.length) return
 
@@ -671,7 +632,6 @@ async function loadCategories() {
 }
 
 const BROWSE_PAGE_SIZE = PAGE_SIZE
-const MAX_CAT_SOURCE_PAGES = 50
 
 let catAccum: (Comic & { sourceKey: string })[] = []
 let catSeen = new Set<string>()
@@ -787,7 +747,7 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
       return callSource<{ comics?: Comic[]; parts?: { title?:string; comics?: Comic[] }[]; maxPage?: number | null }>(
         src.key, method, args, undefined, signal, {fresh})
     }
-    while (catAccum.length < need && !catSourceDone && catNextSourcePage <= MAX_CAT_SOURCE_PAGES) {
+    while (catAccum.length < need && !catSourceDone) {
       throwIfAborted(signal)
       const sourcePage = catNextSourcePage
       let r = await runPage(sourcePage, false)
@@ -820,18 +780,15 @@ async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: bo
       }
     }
     if (seq !== catSeq || signal.aborted) return
-    if (catNextSourcePage > MAX_CAT_SOURCE_PAGES) catSourceDone = true
     catPoolItem = item
     catPoolSource = src
     const slice = catAccum.slice(start, start + BROWSE_PAGE_SIZE)
     if (!slice.length && page > 1) {
       catHasNext.value = false
-      catPage.value = page - 1
       return
     }
     catItems.value = slice
     catPage.value = page
-    catMaxPage.value = 0
     catHasNext.value = catAccum.length > start + BROWSE_PAGE_SIZE || !catSourceDone
   } catch (e) {
     if (isAbortError(e) || signal.aborted) return
@@ -2362,7 +2319,7 @@ onMounted(async () => {
       <PageNav
         v-if="!loadingCat && catItems.length"
         :page="catPage"
-        :pages="catMaxPage"
+        :pages="0"
         :has-next="catHasNext"
         @change="gotoCatPage"
       />

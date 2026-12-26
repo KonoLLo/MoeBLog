@@ -108,6 +108,7 @@ const dirPage = ref(1), total = ref(0)
 async function load(p: string, page = 1, fresh = false) {
   const signal = loadScope.next()
   path.value = p || '/'
+  dirPage.value = page
   loading.value = true
   err.value = ''
   try {
@@ -125,7 +126,6 @@ async function load(p: string, page = 1, fresh = false) {
       directoryCache.set(key, { until: Date.now() + 30_000, value: d })
       while (directoryCache.size > 12) directoryCache.delete(directoryCache.keys().next().value!)
     }
-    dirPage.value = page
     total.value = d.total
     files.value = d.files || []
     provider.value = d.provider || ''
@@ -133,6 +133,8 @@ async function load(p: string, page = 1, fresh = false) {
     if (signal.aborted) return
     err.value = e instanceof Error ? e.message : '读取失败'
     files.value = []
+    total.value = 0
+    provider.value = ''
   } finally {
     if (!signal.aborted) loading.value = false
   }
@@ -183,7 +185,7 @@ onBeforeUnmount(() => { loadScope.abort(); directoryCache.clear() })
           {{ c.name }}
         </button>
       </template>
-      <span class="ml-auto flex items-center gap-2 text-[12.5px] text-faint">
+      <span v-if="!loading && !err" class="ml-auto flex items-center gap-2 text-[12.5px] text-faint">
         <span>{{ total }} 项</span>
         <span v-if="provider && provider !== 'unknown'">· {{ provider }}</span>
       </span>

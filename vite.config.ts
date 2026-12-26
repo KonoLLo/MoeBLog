@@ -153,7 +153,13 @@ export default defineConfig(() => {
            * 每个 lucide 图标单独切成一个 ~600B 的碎片，后台一个面板就扇出 10 个图标请求。
            * 碎片体积不是问题，请求数才是——中国大陆到 Cloudflare 每个往返都要几百毫秒。
            */
-          manualChunks: undefined,
+          // 后台编辑器按语言动态加载语法。单独保留这些分包，避免小文件合并时
+          // 把不相关的语法带到首页、阅读器等前台页面。
+          onlyExplicitManualChunks: true,
+          manualChunks(id) {
+            const mode = id.match(/\/@codemirror\/legacy-modes\/mode\/([\w-]+)\.js$/)
+            if (mode) return 'editor-' + mode[1]
+          },
           // 其余小于 20KB 的碎片合并掉，不再为几百字节付一次往返
           experimentalMinChunkSize: 20_000,
         },

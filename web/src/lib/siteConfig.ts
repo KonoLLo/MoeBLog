@@ -37,7 +37,6 @@ export interface SiteConfig {
   music_volume?: string
   book_default?: string
   comic_default?: string
-  video_default?: string
   /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空使用内置默认 Whale（小鲸鱼） */
   live2d_model?: string
   live2d_enabled?: string
@@ -325,15 +324,20 @@ export function isInternalLink(v: string): boolean {
   return v.startsWith('/')
 }
 
+// 后台连续保存时，只应用最后一次刷新，旧响应也不能清掉新请求。
+let configRequest = 0
 function fetchSiteConfig(force = false): Promise<SiteConfig> {
+  const request = ++configRequest
   return api<SiteConfig>('/api/site-config', force ? { cache: 'no-store' } : undefined)
     .then((d) => {
+      if (request !== configRequest) return pending ?? config.value
       const next = d || {}
       setAssetCdnBase(next.asset_cdn_base)
       config.value = next
       return config.value
     })
     .catch(() => {
+      if (request !== configRequest) return pending ?? config.value
       // 失败就下次再试，不卡渲染
       pending = null
       return config.value

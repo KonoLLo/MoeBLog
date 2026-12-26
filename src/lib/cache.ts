@@ -12,7 +12,14 @@ interface MemEntry {
  */
 const memCache = new Map<string, MemEntry>()
 // 仅共享已完成的值。请求中断后，属于该请求的 Promise 可能永远无法完成。
-const requestLoads = new WeakMap<Bindings, Map<string, Promise<unknown>>>()
+let requestLoads = new WeakMap<Bindings, Map<string, Promise<unknown>>>()
+
+// 配置失效时切换在途请求表。旧读取仍可返回给原调用方，但不能重新填充已清理的缓存。
+// 只隔离在途请求，其他键已完成的内存缓存和 KV 不受影响。
+function detachPendingReads(): void {
+  requestLoads = new WeakMap()
+}
+
 const MAX_MEM_ENTRIES = 256
 const MEM_FRESH_MS = 15_000
 const MEM_STALE_MS = 120_000
@@ -56,8 +63,9 @@ export async function cached<T>(
   const mem = memCache.get(key)
   if (mem && Date.now() < mem.freshUntil) return mem.value as T
 
-  let inflight = requestLoads.get(env)
-  if (!inflight) requestLoads.set(env, inflight = new Map())
+  const generation = requestLoads
+  let inflight = generation.get(env)
+  if (!inflight) generation.set(env, inflight = new Map())
   const pending = inflight.get(key)
   if (pending) return pending as Promise<T>
 
@@ -67,7 +75,7 @@ export async function cached<T>(
       try {
         const hit = await kv.get(key, 'json')
         if (hit != null) {
-          remember(key, hit, ttlSec)
+          if (generation === requestLoads) remember(key, hit, ttlSec)
           return hit as T
         }
       } catch {
@@ -80,7 +88,7 @@ export async function cached<T>(
     if (refreshed && Date.now() < refreshed.freshUntil) return refreshed.value as T
     const value = await load()
     const shouldStore = !opts?.shouldCache || opts.shouldCache(value)
-    if (shouldStore) {
+    if (shouldStore && generation === requestLoads) {
       const existing = memCache.get(key)
       if (existing && Date.now() < existing.freshUntil) return existing.value as T
       remember(key, value, ttlSec)
@@ -147,6 +155,7 @@ export async function cacheJson<T>(
 
 /** 数据变了就清掉对应缓存键。 */
 export async function invalidate(env: Bindings, key: string): Promise<void> {
+  detachPendingReads()
   memCache.delete(key)
   const kv = env.CACHE
   if (!kv) return
@@ -157,7 +166,6 @@ export async function invalidate(env: Bindings, key: string): Promise<void> {
   }
 }
 
-/** 清掉所有以 prefix 开头的缓存键（例如列表页的多个分页/筛选组合） */
 // A primary D1 row is authoritative across isolates. KV propagation is eventual,
 // so it cannot guarantee that withdrawn articles stop appearing.
 export function blogRevisionUpdate(env: Bindings): D1PreparedStatement {
@@ -182,6 +190,7 @@ export async function invalidatePrefix(env: Bindings, prefix: string): Promise<v
     await blogRevisionUpdate(env).run()
     return
   }
+  detachPendingReads()
   for (const key of memCache.keys()) {
     if (key.startsWith(prefix)) memCache.delete(key)
   }
@@ -190,7 +199,7 @@ export async function invalidatePrefix(env: Bindings, prefix: string): Promise<v
   try {
     let cursor: string | undefined
     do {
-      const page = await kv.list(prefix ? { prefix, cursor, limit: 1000 } : { limit: 1000 })
+      const page = await kv.list({ prefix, cursor, limit: 1000 })
       const keys = page.keys
       if (keys.length) {
         await Promise.all(keys.map((key) => kv.delete(key.name).catch(() => undefined)))
@@ -204,6 +213,7 @@ export async function invalidatePrefix(env: Bindings, prefix: string): Promise<v
 
 /** 后台一键清缓存：清空 KV 里的站点配置、源清单、首页/豆瓣等全部缓存键。 */
 export async function clearCaches(env: Bindings): Promise<string[]> {
+  detachPendingReads()
   memCache.clear()
   await blogRevisionUpdate(env).run()
   const kv = env.CACHE

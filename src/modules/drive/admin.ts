@@ -62,18 +62,17 @@ export function adminRoutes() {
     if (body.pass) items.push(['openlist_pass', String(body.pass).slice(0, 200)])
     if (body.token) items.push(['openlist_token', String(body.token).trim().slice(0, 400)])
 
-    const now = Math.floor(Date.now() / 1000)
-    for (const [k, v] of items) {
-      await c.env.DB.prepare(
+    if (items.length) {
+      const now = Math.floor(Date.now() / 1000)
+      const upsert = c.env.DB.prepare(
         `INSERT INTO site_config (key, value, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
-        .bind(k, v, now)
-        .run()
+      // 连接设置应一起生效，避免保存中途失败留下半套配置。
+      await c.env.DB.batch(items.map(([k, v]) => upsert.bind(k, v, now)))
+      // 滚动升级时旧版本仍使用固定键，新版按连接配置隔离。
+      await invalidate(c.env, 'openlist-token')
     }
-
-    // 兼容滚动升级中的旧版本：清理固定旧键。新版登录缓存随地址/账号/密码自动隔离。
-    if (items.length) await invalidate(c.env, 'openlist-token')
 
     return c.json({ ok: true })
   })

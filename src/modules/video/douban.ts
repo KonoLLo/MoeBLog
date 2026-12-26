@@ -50,28 +50,6 @@ export async function doubanTags(
   }))
 }
 
-/** 分类榜：院线热映、华语剧集这类更细的划分 */
-export async function doubanCategory(
-  kind: 'movie' | 'tv',
-  category: string,
-  type: string,
-  limit = 20,
-  start = 0,
-): Promise<DoubanItem[]> {
-  const url = `https://m.douban.com/rexxar/api/v2/subject/recent_hot/${kind}?start=${start}&limit=${limit}&category=${encodeURIComponent(category)}&type=${encodeURIComponent(type)}`
-  const data = await fetchDouban(url)
-
-  return (data?.items ?? []).map((s: any) => ({
-    id: String(s.id ?? ''),
-    title: String(s.title ?? ''),
-    poster: https(s.pic?.normal ?? s.pic?.large),
-    rate: s.rating?.value ? Number(s.rating.value).toFixed(1) : '',
-    year: s.card_subtitle?.match(/(\d{4})/)?.[1] ?? '',
-  }))
-}
-
-/** 首页要用的几个榜单 */
-/** 首页要用的几个榜单。标签榜比 recent_hot 分类榜稳，后者经常返回空 */
 export const DOUBAN_SECTIONS = [
   { title: '热门电影', type: 'movie', tag: '热门' },
   { title: '热门剧集', type: 'tv', tag: '热门' },
