@@ -204,6 +204,34 @@ function cacheKeyFor(url: string, referer: string, anonymousComic = false): Requ
   }
 }
 
+// 仅处理已登记漫画源的匿名 GET 请求。只接受成对的短时请求字段，
+// 不接收账号、Cookie、Authorization 或后台保存的令牌。
+function applyComicRequestHeaders(
+  target: URL, headers: Headers, incoming: Headers, profile: SourceSecretColumns['comicProfile'],
+) {
+  if (!profile || target.protocol !== 'https:') return
+  const get = (name: string) => incoming.get('x-proxy-' + name) || ''
+  const fresh = (time: string) => /^\d{10}$/.test(time) && Math.abs(Date.now() / 1000 - Number(time)) < 300
+  if (profile === 'copy' && target.pathname.startsWith('/api/')) {
+    const time = get('x-auth-timestamp')
+    const signature = get('x-auth-signature')
+    if (get('source') !== 'copyApp' || !fresh(time) || !/^[a-f0-9]{64}$/i.test(signature)) return
+    headers.set('x-auth-timestamp', time)
+    headers.set('x-auth-signature', signature)
+    for (const name of ['source', 'device', 'deviceinfo', 'pseudoid', 'dt', 'platform', 'version', 'region', 'umstring']) {
+      const value = get(name)
+      if (/^[a-z0-9._-]{1,80}$/i.test(value)) headers.set(name, value)
+    }
+  } else if (profile === 'jm') {
+    const param = get('tokenparam')
+    const match = /^(\d{10}),\d+\.\d+\.\d+$/.exec(param)
+    const digest = get('token')
+    if (!match || !fresh(match[1]) || !/^[a-f0-9]{32}$/i.test(digest)) return
+    headers.set('tokenparam', param)
+    headers.set('token', digest)
+  }
+}
+
 function hasSensitiveHeaders(headers: Headers): boolean {
   for (const name of headers.keys()) {
     if (SENSITIVE_HEADERS.has(name.toLowerCase())) return true
@@ -303,7 +331,7 @@ async function fetchWithRedirects(
       res.body?.cancel().catch(() => undefined)
       return { ok: false, error: '重定向目标不允许访问', status: 403 }
     }
-    if (checked.host !== current.host) {
+    if (checked.origin !== current.origin) {
       currentHeaders = minimalHeaders(currentHeaders)
       currentHeaders.set('Referer', checked.toString())
     }
@@ -389,6 +417,9 @@ export async function handleFetch(c: Context<Env>) {
     const finalUrl = target.toString()
     const finalBody = reqBody
     if (publicBook || publicComic) {
+      if (parsed.scope?.kind === 'comic' && method === 'GET' && target.origin === base.origin) {
+        applyComicRequestHeaders(target, headers, c.req.raw.headers, cfg?.comicProfile)
+      }
       if (parsed.scope && cfg) applyPublicBookHeaders(headers,cfg.headers)
       if ([finalUrl,finalBody,...headers.values()].some(value=>value?.includes('__MOE_SRC_'))) return null
     }

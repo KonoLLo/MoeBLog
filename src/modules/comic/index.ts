@@ -395,6 +395,7 @@ admin.put('/sources/:id', async (c) => {
   await c.env.DB.prepare('UPDATE comic_sources SET name = ?, enabled = ?, image_mode = ?, script = ? WHERE id = ?')
     .bind(name, enabled, imageMode, script, id)
     .run()
+  if (script !== cur.script || enabled !== cur.enabled) await invalidateSourceConfig(c.env, 'comic', id)
 
   return c.json({ ok: true })
 })

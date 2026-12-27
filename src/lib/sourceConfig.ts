@@ -5,6 +5,7 @@ export type SourceKind = 'comic' | 'book'
 
 export interface SourceSecretColumns {
   headers: string | null
+  comicProfile?: 'copy' | 'jm'
 }
 export type ConfigField = 'headers'
 export type ConfigUpdate = Partial<Record<ConfigField, string | null>>
@@ -107,7 +108,7 @@ function parseHeadersColumn(raw: string | null): Record<string, string> {
 }
 
 function sourceConfigCacheKey(kind: SourceKind, id: number): string {
-  return `source-config:public-v${kind === 'book' ? 4 : 3}:${kind}:${id}`
+  return `source-config:public-v4:${kind}:${id}`
 }
 
 /**
@@ -116,21 +117,24 @@ function sourceConfigCacheKey(kind: SourceKind, id: number): string {
  */
 export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<SourceSecretColumns | null> {
   const table = kind === 'comic' ? 'comic_sources' : 'book_sources'
-  const columns = 'headers'
+  // 只取脚本开头识别内置协议，管理员自定义的源标识不一定与脚本 key 相同。
+  const columns = kind === 'comic' ? 'headers, substr(script, 1, 512) AS preamble' : 'headers'
   const data = await cached<{ row: SourceSecretColumns | null }>(
     env,
     sourceConfigCacheKey(kind, id),
     3600,
     async () => {
-      const row = await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ?${kind === 'book' ? ' AND enabled = 1 AND ' + BOOK_NON_AUDIO_SQL : ''}`)
+      const row = await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ?${kind === 'book' ? ' AND enabled = 1 AND ' + BOOK_NON_AUDIO_SQL : ' AND enabled = 1'}`)
         .bind(id)
-        .first<SourceSecretColumns>()
-      // Cache only filtered public headers, never old account fields.
-      if(row) return {row:{headers:JSON.stringify(publicBookHeaders(row.headers))}}
-      return { row: row ?? null }
+        .first<SourceSecretColumns & { preamble?: string }>()
+      if (!row) return { row: null }
+      const result: SourceSecretColumns = { headers: JSON.stringify(publicBookHeaders(row.headers)) }
+      if (row.preamble && /^\s*class\s+CopyManga\s+extends\s+ComicSource\b/.test(row.preamble)) result.comicProfile = 'copy'
+      if (row.preamble && /^\s*class\s+JM\s+extends\s+ComicSource\b/.test(row.preamble)) result.comicProfile = 'jm'
+      return { row: result }
     },
   )
-  return data.row ? {headers:JSON.stringify(publicBookHeaders(data.row.headers))} : null
+  return data.row ? {headers:JSON.stringify(publicBookHeaders(data.row.headers)), comicProfile:data.row.comicProfile} : null
 }
 
 export async function invalidateSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<void> {

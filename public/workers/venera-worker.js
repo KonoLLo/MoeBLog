@@ -791,7 +791,9 @@ function createNetwork(sourceKey) {
     } catch {
       throw new Error('地址无效')
     }
-    const referer = headers?.Referer || headers?.referer || requestContext?.referer || ''
+    const rawReferer = headers?.Referer || headers?.referer || requestContext?.referer || ''
+    // 拷贝漫画传的是应用标识，不是页面 URL，不能作为网页 Referer 申请转发。
+    const referer = /^com\.copymanga\.app-[\d.]+$/.test(rawReferer) ? '' : rawReferer
     const isPost = requestMethod === 'POST'
     const body = isPost && data != null
       ? (typeof data === 'string' || data instanceof ArrayBuffer || ArrayBuffer.isView(data) ? data : JSON.stringify(data))
@@ -1296,6 +1298,11 @@ function versionParts(value) {
 
 function validateSourceVersion(inst) {
   if (inst.minAppVersion == null || inst.minAppVersion === '') return
+  // JM 1.9.5 使用 1.16 的可选工具菜单，但为不支持该菜单的宿主保留了阅读接口。
+  // 不提高全局兼容版本，也不替其他版本或其他源放宽声明。
+  if (inst.key === 'jm' && inst.version === '1.9.5' && inst.minAppVersion === '1.16.0'
+      && typeof inst.comic?.loadInfo === 'function' && typeof inst.comic?.loadEp === 'function'
+      && typeof inst.search?.load === 'function') return
   const required = versionParts(inst.minAppVersion)
   const current = versionParts(COMPAT_VERSION)
   for (let i = 0; i < Math.max(required.length, current.length); i++) {
