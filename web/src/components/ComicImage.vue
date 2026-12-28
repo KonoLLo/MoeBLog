@@ -8,7 +8,7 @@ import { acquireImageSlot,imageTiming,imageMargin } from '@/lib/imageQueue'
 import { isAbortError } from '@/lib/abort'
 import type { ComicPageCache } from '@/lib/comicPageCache'
 
-const emit = defineEmits<{ ready: []; decoded: [valid: boolean] }>()
+const emit = defineEmits<{ ready: []; decoded: [valid: boolean, wide: boolean] }>()
 
 const props = withDefaults(
   defineProps<{
@@ -28,6 +28,9 @@ const props = withDefaults(
     thumb?: boolean
     paged?: boolean
     ahead?: boolean
+    /** 条漫由阅读器统一调度。0 回收，1 预取，4 可见。 */
+    loadingRank?: number
+    cacheKey?: string
     pageCache?: ComicPageCache
     /** 外层和 img 的额外类，详情页那种固定尺寸的封面要用 */
     wrapClass?: string
@@ -115,10 +118,10 @@ function clearRetryTimer() {
 
 // Inform the reader's optional page badge without changing load/retry/cache behavior.
 let reportedDecoded = false
-function reportDecoded(valid: boolean) {
+function reportDecoded(valid: boolean, wide = false) {
   if ((valid && props.thumb) || reportedDecoded === valid) return
   reportedDecoded = valid
-  emit('decoded', valid)
+  emit('decoded', valid, wide)
 }
 function dropBlob() {
   reportDecoded(false)
@@ -170,7 +173,7 @@ function resetState() {
 function scheduleRetry(current: number, configFailed=false) {
   if (current !== token) return
   lastProxy = ''
-  if (decoding&&!props.publicOnly) props.pageCache?.take(props.src)
+  if (decoding&&!props.publicOnly) props.pageCache?.take(props.cacheKey ?? props.src)
   abortCurrent()
   dropBlob()
   real.value = ''
@@ -179,7 +182,7 @@ function scheduleRetry(current: number, configFailed=false) {
   // even if an ahead image becomes visible; ordinary HTTP behavior is unchanged.
   terminalConfigFailure.value=configFailed
   // 后台页不反复消耗流量，翻到这一页再按正常策略重试。
-  if (configFailed || props.publicOnly || props.ahead || attempt >= MAX_AUTO_RETRIES) {
+  if (configFailed || props.publicOnly || props.ahead || props.loadingRank === 1 || attempt >= MAX_AUTO_RETRIES) {
     broken.value = true
     return
   }
@@ -192,7 +195,7 @@ function scheduleRetry(current: number, configFailed=false) {
 }
 
 function retryNow() {
-  if(!props.publicOnly)props.pageCache?.take(props.src)
+  if(!props.publicOnly)props.pageCache?.take(props.cacheKey ?? props.src)
   start(false)
 }
 
@@ -214,7 +217,7 @@ function start(keepAttempt = false) {
   if (!src) return
   started = 0
   if (props.worker && !props.publicOnly && !keepAttempt) {
-    const hit = props.pageCache?.get(src)
+    const hit = props.pageCache?.get(props.cacheKey ?? src)
     if (hit) {
       ensureBlobDecode(current)
       showBlob(hit)
@@ -225,7 +228,7 @@ function start(keepAttempt = false) {
   const ctrl = new AbortController()
   controller = ctrl
   const rect=wrap.value?.getBoundingClientRect()
-  const priority = props.ahead ? 0 : props.thumb ? 1 : props.paged || (rect && rect.top<window.innerHeight && rect.bottom>0) ? 4 : 2
+  const priority = props.loadingRank ?? (props.ahead ? 0 : props.thumb ? 1 : props.paged || (rect && rect.top<window.innerHeight && rect.bottom>0) ? 4 : 2)
   acquireImageSlot(priority, ctrl.signal)
     .then((release) => {
       if (current !== token) {
@@ -286,6 +289,18 @@ watch(
   },
 )
 
+watch(() => props.loadingRank, (rank, previous) => {
+  if (rank == null || !wrap.value) return
+  if (!rank) {
+    visible = false
+    resetState()
+  } else if (!visible || (rank === 4 && previous === 1 &&
+      ((broken.value && !terminalConfigFailure.value) || (controller && !releaseFn && !real.value)))) {
+    visible = true
+    start()
+  }
+})
+
 watch(() => props.ahead, ahead => {
   if (ahead || !props.paged) return
   if (broken.value&&!terminalConfigFailure.value) start()
@@ -294,6 +309,11 @@ watch(() => props.ahead, ahead => {
 
 onMounted(() => {
   const el = wrap.value
+  if (props.loadingRank != null) {
+    visible = props.loadingRank > 0
+    if (visible) start()
+    return
+  }
   if(props.publicOnly&&typeof IntersectionObserver==='undefined'){
     // No observer: never eagerly download an entire image directory.
     visible=true;broken.value=true;return
@@ -431,10 +451,10 @@ function onLoad(event: Event) {
   if(started) imageTiming(performance.now()-started)
   if (img.naturalWidth && img.naturalHeight) aspect.value = img.naturalWidth + ' / ' + img.naturalHeight
   if (usingProxy) lastProxy = real.value
-  if (decoding&&!props.publicOnly) props.pageCache?.put(props.src, decoding)
+  if (decoding&&!props.publicOnly) props.pageCache?.put(props.cacheKey ?? props.src, decoding)
   decoding = undefined
   loaded.value = true
-  reportDecoded(img.naturalWidth > 0 && img.naturalHeight > 0)
+  reportDecoded(img.naturalWidth > 0 && img.naturalHeight > 0, img.naturalWidth > img.naturalHeight)
   if (restore) void nextTick(restore)
   if (!props.thumb && !props.ahead) emit('ready')
 }
@@ -443,7 +463,7 @@ function onLoad(event: Event) {
 <template>
   <div ref="wrap" class="relative w-full" :class="props.wrapClass || 'min-h-[120px]'">
     <div
-      v-if="(props.pageCache || props.publicOnly) && !props.paged && !loaded && !broken"
+      v-if="(props.pageCache || props.publicOnly) && !props.paged && !loaded && (!broken || props.loadingRank != null)"
       aria-hidden="true"
       class="mx-auto w-full"
       :style="{ aspectRatio: aspect, maxWidth: props.maxWidth + 'px' }"
@@ -453,6 +473,7 @@ function onLoad(event: Event) {
     <img
       v-if="!broken && real"
       :src="real"
+      :data-decoded="loaded || undefined"
       :alt="props.alt"
       referrerpolicy="no-referrer"
       decoding="async"
@@ -465,6 +486,7 @@ function onLoad(event: Event) {
     <button
       v-else-if="broken"
       type="button"
+      :class="{ 'absolute inset-0': props.loadingRank != null }"
       class="flex min-h-[120px] w-full flex-col items-center justify-center gap-1.5 px-2 py-6 text-[13px] text-faint transition-colors hover:text-dim"
       @click="retryNow"
     >

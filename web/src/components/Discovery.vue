@@ -3,15 +3,20 @@ import {readBackup,importBackup} from '@/lib/readerBackup'
 import {toast} from '@/lib/toast'
 import {originals,snapshot,type SnapshotKind} from '@/lib/sourceSnapshot'
 import {computed,ref,watch,type Component} from 'vue'
-import {ChevronRight,BookOpen,Bookmark,ArrowRight} from 'lucide-vue-next'
+import {ChevronRight,BookOpen,Bookmark} from 'lucide-vue-next'
+import ShelfPanel from './ShelfPanel.vue'
+import type { LibraryTools, Picture, ShelfItem } from '@/lib/shelfUpdates'
 import SearchBar from './SearchBar.vue'
 import SelectMenu from './SelectMenu.vue'
 import LazyImage from './LazyImage.vue'
-const props=defineProps<{kind?:string,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:any[],suggestions?:readonly {value:string;label:string;detail:string}[],searchComponent?:Component}>()
-const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more'])
+const props=defineProps<{kind?:string,snapshotSourceId?:number,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:ShelfItem[],tools:LibraryTools,suggestions?:readonly {value:string;label:string;detail:string}[],searchComponent?:Component}>()
+const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more','picture'])
 const query=defineModel<string>('query',{required:true})
 const source=defineModel<string|number>('source',{required:true})
-function pickSource(value: string | number) { source.value=value }
+function pickSource(value: string | number) {
+  if (value!==source.value) library.value=false
+  source.value=value
+}
 const library=ref(false)
 const backupKind = computed(()=>props.kind==='小说'?'book':'comic')
 const fileInput = ref<HTMLInputElement>()
@@ -37,19 +42,25 @@ async function restoreBackup(event:Event){
     toast('已合并收藏和进度，重复项保留本机记录','ok')
   } catch(e){toast(e instanceof Error && !(e instanceof SyntaxError)?e.message:'无法读取备份文件','err')}
 }
+function openSaved(index:number,resume:boolean,picture?:Picture) {
+  if (picture) emit('picture',index,false,picture)
+  else if(resume) emit('resume',index)
+  else emit('saved',index)
+}
 function pick(b:any){emit('pick',b.sourceKey,b.id,b.title)}
 const broken=ref(new Set<string>())
 watch([library,()=>props.loading],([active,loading])=>{if(active&&!loading)emit("library")})
-watch(source,()=>{broken.value.clear();library.value=false})
+watch(source,()=>broken.value.clear())
 const previous=ref<any[]>([])
-watch(()=>[props.snapshotKind,source.value,props.loading,props.sections,props.error],()=>{
+watch(()=>[props.snapshotKind,props.snapshotSourceId,source.value,props.loading,props.sections,props.error],()=>{
   previous.value=[]
   if(!props.snapshotKind || props.loading || source.value==null || (!props.sections.length&&!props.error))return
-  try{previous.value=snapshot(props.snapshotKind,source.value,props.sections,localStorage)}catch{}
+  try{previous.value=snapshot(props.snapshotKind,source.value,props.sections,localStorage,props.snapshotSourceId)}catch{}
 },{immediate:true})
 const displayed=computed(()=>props.sections.length?props.sections:previous.value)
-const split=computed(()=>displayed.value.length===2 && displayed.value[1].ranked && !displayed.value[0].ranked && displayed.value[1].items.length>=3)
-const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].ranked && !displayed.value[0].ranked ? [...displayed.value].reverse() : displayed.value)
+// 双栏仅在书源本身按“榜单、普通栏目”排列时使用，始终保持原顺序。
+const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked &&
+  !displayed.value[1].ranked && displayed.value[0].items.length>=3)
 </script>
 <template>
 <section class="discovery">
@@ -63,31 +74,22 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
  </div>
 
  <div v-if="!library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">
-   <span>{{ error }}{{ previous.length ? ' · 显示本机上次加载的榜单' : '' }}</span>
+   <span>{{ error }}{{ previous.length ? ' · 显示本机上次加载的栏目' : '' }}</span>
    <a :href="originals[snapshotKind]" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站榜单</a>
    <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button>
  </div>
  <div v-if="library" class="d-library">
-    <div class="flex items-center justify-end gap-3 mb-3 text-sm text-primary-deep">
+    <ShelfPanel :tools="tools" :items="shelf" :comic="backupKind==='comic'" @open="openSaved">
+      <template v-if="$slots.cover" #cover="{item}"><slot name="cover" :item="item"/></template>
+    </ShelfPanel>
+    <div class="flex items-center justify-end gap-3 text-sm text-primary-deep">
       <button type="button" @click="downloadBackup">导出收藏和进度</button>
       <button type="button" @click="fileInput?.click()">导入备份</button>
       <input ref="fileInput" hidden type="file" accept=".json,application/json" @change="restoreBackup">
     </div>
-    <div v-if="shelf.length" class="shelf-set">
-      <button v-for="(b,i) in shelf" :key="b.source+b.id" @click="b.resume ? emit('resume',i) : emit('saved',i)">
-       <span class="saved-cover">
-        <slot v-if="b.cover&&!broken.has(b.cover)" name="cover" :item="b">
-          <LazyImage :src="b.cover" alt="" class="h-full w-full object-cover" @error="broken.add(b.cover)"/>
-        </slot>
-        <BookOpen v-else :size="28"/>
-       </span>
-       <span><b>{{b.title}}</b><small>{{b.sub}}</small><strong>{{b.resume?'继续阅读':'查看作品'}} <ArrowRight :size="15"/></strong></span>
-      </button>
-    </div>
-    <p v-if="!shelf.length" class="empty">收藏喜欢的作品后，就能在这里找到它。</p>
  </div>
  <div v-else-if="displayed.length" class="bookcase" :class="{split}">
-  <section v-for="row in ordered" :key="row.key" :class="{rail:split&&!row.ranked, paired:row.items.length>=5}">
+  <section v-for="row in displayed" :key="row.key" :class="{rail:split&&!row.ranked, paired:row.items.length>=5}">
    <div class="ed-heading">
     <h2>{{row.title}}<small>{{row.sourceName}}</small></h2>
     <button v-if="sections.length" @click="emit('more',row)">查看全部<ChevronRight :size="15"/></button>
@@ -111,8 +113,6 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
 </section>
 </template>
 <style scoped>
-.saved-cover{width:96px;aspect-ratio:8/11;display:grid;place-items:center;flex:none;overflow:hidden;border-radius:10px;color:var(--ed-blue);background:var(--tint)}
-@media(max-width:760px){.saved-cover{width:78px}}
 
 .bookcase{display:grid;gap:36px;margin-top:32px}
 .bookcase.split{grid-template-columns:1.83fr 1fr;gap:4%}
@@ -125,7 +125,7 @@ const ordered=computed(()=>displayed.value.length===2 && displayed.value[1].rank
 .split .volumes{grid-template-columns:repeat(3,minmax(0,1fr))}
 .volumes button{text-align:left;position:relative;display:flex;flex-direction:column;gap:13px}
 .jacket{width:100%;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:var(--tint);box-shadow:0 5px 13px #16293714,0 1px 3px #16293714;transition:transform .2s}
-.saved-cover img,.jacket img{width:100%;height:100%;object-fit:cover;object-position:center}
+.jacket img{width:100%;height:100%;object-fit:cover;object-position:center}
 .paper{display:flex;height:100%;align-items:center;justify-content:center;text-align:center;flex-direction:column;gap:16px;padding:12%;background:linear-gradient(150deg,#e6eee9,#bfd5cd);color:#365748;font-family:serif}
 .volumes b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:17px;line-height:1.5;overflow-wrap:anywhere}
 .caption small{margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

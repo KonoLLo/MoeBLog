@@ -7,6 +7,7 @@ import { ChevronDown, ChevronUp, Download, Loader2, Search, Settings2, Trash2, U
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
+import ComicSourceDiagnostics from './ComicSourceDiagnostics.vue'
 import ComicSourceOptions from './ComicSourceOptions.vue'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 
@@ -34,6 +35,7 @@ interface ComicSourceDetail extends ComicSourceRow {
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
+const diagnosticTarget = ref<ComicSourceRow>()
 const optionsTarget = ref<ComicSourceRow>()
 const CAPI = '/api/comic/admin'
 
@@ -385,6 +387,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                       <ChevronDown class="size-3.5" />
                     </button>
                     <button type="button" class="src-btn accent" @click="optionsTarget = s">书源选项</button>
+                    <button type="button" class="src-btn" @click="diagnosticTarget = s">诊断</button>
                     <button type="button" class="src-btn accent" @click="openConfig(s)">
                       <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
                       <Settings2 v-else class="size-3.5" />配置
@@ -508,7 +511,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </div>
     </div>
 
-    <ComicSourceOptions v-if="optionsTarget" :id="optionsTarget.id" :name="optionsTarget.name" @close="optionsTarget = undefined" />
+    <ComicSourceDiagnostics v-if="diagnosticTarget" :id="diagnosticTarget.id" :name="diagnosticTarget.name" @close="diagnosticTarget = undefined" />
+    <ComicSourceOptions v-if="optionsTarget" :source-key="optionsTarget.source_key" :id="optionsTarget.id" :name="optionsTarget.name" @close="optionsTarget = undefined" />
     <SourceConfigModal
       v-if="configTarget"
       :api-base="CAPI"

@@ -6,7 +6,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
-import { bookDiagnosticsCsv,readBookDiagnostics,type BookDiagnostic } from '@/lib/bookDiagnostics'
+import { bookDiagnosticsCsv,isBookAnomaly,readBookDiagnostics,type BookDiagnostic } from '@/lib/bookDiagnostics'
+import BookRuleEditor from './BookRuleEditor.vue'
+import BookSourceChecks from './BookSourceChecks.vue'
 import { useSourceOrder } from '@/lib/sourceOrder'
 import SourceConfigModal from '@/components/admin/SourceConfigModal.vue'
 import SourceModal from './SourceModal.vue'
@@ -35,10 +37,22 @@ const emit = defineEmits<{ unauthorized: [] }>()
 const BAPI = '/api/read/admin'
 
 const sources = ref<BookSourceRow[]>([])
+const checks=ref<InstanceType<typeof BookSourceChecks>>()
+const checking=ref(false)
+const editor=ref<BookSourceRow>()
+const exceptionsOnly=ref(false)
+function editRule(id:number){editor.value=sources.value.find(s=>s.id===id)}
+async function disableAfterCheck(id:number){
+  const source=sources.value.find(s=>s.id===id)
+  if(!source?.enabled || checking.value)return
+  if(await confirmDialog({title:'手动停用书源',text:'确定停用「'+source.name+'」？前台将不再使用该源。',okText:'停用',danger:true}))
+    await toggle(source)
+}
 const diagnosticRows=ref<BookDiagnostic[]>([])
 const diagnosticSource=ref(0)
 const diagnosticNames=computed(()=>new Map(sources.value.map(s=>[s.id,s.name])))
-const diagnosticVisible=computed(()=>diagnosticRows.value.filter(r=>diagnosticNames.value.has(r.source)&&(!diagnosticSource.value||r.source===diagnosticSource.value)))
+const diagnosticVisible=computed(()=>diagnosticRows.value.filter(r=>diagnosticNames.value.has(r.source)&&
+  (!diagnosticSource.value||r.source===diagnosticSource.value)&&(!exceptionsOnly.value||isBookAnomaly(r.state))))
 function refreshDiagnostics(){diagnosticRows.value=readBookDiagnostics()}
 function exportDiagnostics(){
   refreshDiagnostics()
@@ -254,7 +268,7 @@ onMounted(() => {
       </div>
       <div class="src-head-actions">
         <DefaultSource kind="book" :items="sources" />
-        <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
+        <button type="button" class="btn src-primary" :disabled="checking" @click="openImport"><Upload class="size-4" />导入源</button>
       </div>
     </div>
 
@@ -274,14 +288,20 @@ onMounted(() => {
       <p v-if="(importResult.issues?.length || 0)===100 || (importResult.warnings?.length || 0)===100" class="text-dim">最多显示 100 条跳过原因及 100 条提醒。</p>
     </section>
 
+    <BookSourceChecks ref="checks" v-show="!loading && !err" :sources="sources" :selected="selected"
+      @busy="checking=$event" @refresh="refreshDiagnostics" @unauthorized="emit('unauthorized')"
+      @disable="disableAfterCheck" @edit="editRule" />
+    <BookRuleEditor v-if="editor" :target="editor" @close="editor=undefined" @saved="editor=undefined;load()" @unauthorized="emit('unauthorized')" />
+
     <details v-if="!loading && !err" class="card p-4">
       <summary class="cursor-pointer font-semibold">本次阅读链路诊断（{{ diagnosticRows.filter(r=>diagnosticNames.has(r.source)).length }} 个阶段结果）</summary>
-      <p class="mt-2 text-sm text-dim">仅显示同一浏览器标签的本次会话中实际发生的请求结果；没有记录不代表失败，也不代表已验收。不会自动访问书源或保存原始响应。</p>
+      <p class="mt-2 text-sm text-dim">汇总此标签页阅读及主动检测的各阶段最近记录。各阶段时间可能不同，未执行的阶段保留旧记录。仅记录编号、阶段、状态和时间。</p>
       <div class="flex flex-wrap items-center gap-2 mt-3">
         <select v-model.number="diagnosticSource" class="inp" aria-label="按书源筛选诊断">
           <option :value="0">全部书源</option>
           <option v-for="s in sources" :key="s.id" :value="s.id">{{ s.name }}</option>
         </select>
+        <label class="flex items-center gap-1"><input v-model="exceptionsOnly" type="checkbox" class="src-check"/>仅异常记录</label>
         <button type="button" class="btn btn-soft btn-sm" @click="refreshDiagnostics">刷新本机记录</button>
         <button type="button" class="btn btn-ghost btn-sm" @click="exportDiagnostics">导出摘要</button>
       </div>
@@ -338,9 +358,10 @@ onMounted(() => {
         </div>
         <div v-if="selected.size" class="src-bulk" aria-live="polite">
           <span>已选 <b>{{ selected.size }}</b> 个</span>
-          <button type="button" class="src-btn" @click="batch('enable')">启用</button>
-          <button type="button" class="src-btn" @click="batch('disable')">停用</button>
-          <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
+          <button type="button" class="src-btn accent" :disabled="checking" @click="checks?.start()">检测所选</button>
+          <button type="button" class="src-btn" :disabled="checking" @click="batch('enable')">启用</button>
+          <button type="button" class="src-btn" :disabled="checking" @click="batch('disable')">停用</button>
+          <button type="button" class="src-btn danger" :disabled="checking" @click="batch('delete')">删除</button>
           <span class="src-spacer"></span>
           <button type="button" class="src-btn" @click="clearSel">取消选择</button>
         </div>
@@ -390,6 +411,7 @@ onMounted(() => {
                     role="switch"
                     :aria-checked="!!s.enabled"
                     :aria-label="'启用 ' + s.name"
+                    :disabled="checking"
                     @click="toggle(s)"
                   ><i></i></button>
                 </td>
@@ -415,11 +437,13 @@ onMounted(() => {
                     >
                       <ChevronDown class="size-3.5" />
                     </button>
-                    <button type="button" class="src-btn accent" @click="openConfig(s)">
+                    <button type="button" class="src-btn accent" :disabled="checking" @click="checks?.start(s.id)">检测</button>
+                    <button type="button" class="src-btn" :disabled="checking" @click="editRule(s.id)">编辑规则</button>
+                    <button type="button" class="src-btn accent" :disabled="checking" @click="openConfig(s)">
                       <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
                       <Settings2 v-else class="size-3.5" />配置
                     </button>
-                    <button type="button" class="src-btn danger" @click="remove(s.id)">
+                    <button type="button" class="src-btn danger" :disabled="checking" @click="remove(s.id)">
                       <Trash2 class="size-3.5" />删除
                     </button>
                   </div>

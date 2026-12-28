@@ -1,11 +1,19 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import ComicSourceThumbnails from './ComicSourceThumbnails.vue'
 import { fetchPublicBookImage } from '@/lib/publicBookImage'
 import { acquireImageSlot } from '@/lib/imageQueue'
 import { ComicPageCache } from '@/lib/comicPageCache'
 import { decodePreview, LOW_PREVIEW_PIXELS, MAX_PREVIEW_PIXELS, PREVIEW_LOW_PAGE_SIZE, PREVIEW_PAGE_SIZE, previewEntries, renderPreview, type PreviewEntry } from '@/lib/comicPreview'
 
-const props = defineProps<{ raw: unknown; canJump: boolean }>()
+const props = defineProps<{
+  raw: unknown
+  canJump: boolean
+  sourceKey: string
+  comicId: string
+  hasThumbnailLoader?: boolean
+  thumbWorker: boolean
+}>()
 const emit = defineEmits<{ jump:[index:number] }>()
 const config = navigator as Navigator & {connection?:{saveData?:boolean};deviceMemory?:number}
 const lowMemory = !!config.connection?.saveData || (config.deviceMemory??4)<=2
@@ -136,6 +144,7 @@ onBeforeUnmount(()=>{clearPage();cache.clear()})
       </div>
     </template>
   </section>
+  <ComicSourceThumbnails v-if="hasThumbnailLoader" :source-key="sourceKey" :comic-id="comicId" :worker="thumbWorker" />
 </template>
 
 <style scoped>

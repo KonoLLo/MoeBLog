@@ -1,4 +1,5 @@
 // 书源在 Web Worker 里执行，页面只发消息。HTML 解析用 linkedom，Worker 里没有 DOMParser。
+import { withRuntime, persistRuntime, clearRuntime } from './comicRuntimeData'
 import { versionedAssetUrl } from '@/lib/assets'
 import { abortError, isAbortError, onAbort, raceAbort, runShared, throwIfAborted, type SharedEntry } from '@/lib/abort'
 import { cacheDelete, cached, TTL } from '@/lib/sessionCache'
@@ -31,7 +32,9 @@ export interface LoadedSource {
   settings?: Array<{
     key: string
     title: string
-    value: string | number | boolean
+    type: 'select' | 'switch' | 'input' | 'callback'
+    buttonText?: string
+    value?: string | number | boolean
     options: Array<{ value: string | number | boolean; text: string }>
   }>
 }
@@ -41,6 +44,7 @@ export interface Comic {
   title: string
   chapters?: unknown
   thumbnails?: unknown
+  hasThumbnailLoader?: boolean
   subTitle?: string
   cover?: string
   tags?: string[] | Record<string, string[]> | Map<string,string[]>
@@ -114,6 +118,11 @@ function ensureWorker(): Worker {
   const w = new Worker(versionedAssetUrl('/workers/venera-worker.js'), { type: 'module' })
   w.onmessage = (e) => {
     if (worker !== w) return
+    if (e.data?.runtimeChange) {
+      const change = e.data.runtimeChange
+      if (lastSources?.some(source => source.key === change.key)) persistRuntime(change)
+      return
+    }
     const p = pending.get(e.data?.id)
     if (!p) return
     if (e.data.progress) { p.progress?.(e.data.progress); return }
@@ -221,7 +230,8 @@ function postRaw<T>(
     }
     if (!pending.has(id)) return
     try {
-      w.postMessage({ ...msg, id })
+      const sources = msg.cmd === 'load' ? (msg.sources as WorkerSource[]).map(withRuntime) : undefined
+      w.postMessage(sources ? { ...msg, sources, id } : { ...msg, id })
     } catch (e) {
       const p = pending.get(id)
       if (p) {
@@ -407,7 +417,7 @@ function callTtl(method: string): number {
   if (method === '__loadExplore' || method === '__ranking' || method === '__categoryComics') return TTL.explore
   if (method === 'loadComicDetails' || method === 'loadEpisodes') return TTL.detail
   // loadImages 的地址可能带时效签名，不落缓存，只做并发去重
-  if (method === 'loadImages') return 0
+  if (method === 'loadImages' || method === '__loadThumbnails') return 0
   return TTL.explore
 }
 
@@ -424,7 +434,7 @@ export async function callSource<T>(
   const ttl = opts?.ttl ?? callTtl(method)
   const run = async (sharedSignal: AbortSignal) => {
     const res = await send<{ result: T }>(
-      { cmd: 'call', sourceKey, method, args, referer },
+      { cmd: 'call', sourceKey, method, args, referer, fresh:opts?.fresh },
       CALL_TIMEOUT,
       '书源响应超时',
       sharedSignal,
@@ -440,6 +450,12 @@ export async function callSource<T>(
       ? (v: T) => hasComicContent(v)
       : undefined
   return cached<T>(key, ttl, run, signal, shouldCache)
+}
+
+// 仅在后台清除或更新当前浏览器中的某个源后，让下次进入漫画页重建快照。
+export function invalidateComicRuntime(key: string, clear = false) {
+  if (clear) clearRuntime(key)
+  if (lastSources?.some(source => source.key === key)) lastSourcesSig = ''
 }
 
 export { isAbortError }

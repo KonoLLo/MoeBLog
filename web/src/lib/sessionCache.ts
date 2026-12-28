@@ -1,4 +1,5 @@
 import { abortError, runShared, type SharedEntry } from './abort'
+import { requestLane } from './requestBudget'
 
 interface CacheEntry {
   value: unknown
@@ -63,6 +64,12 @@ export function cacheClear(): void {
   inflight.clear()
 }
 
+/** Read-only inventory. Never invoke loaders or expose pending requests. */
+export function cachedKeys(prefix:string) {
+  const now=Date.now()
+  return Array.from(store).filter(([key,entry])=>key.startsWith(prefix)&&entry.exp>now).map(([key])=>key)
+}
+
 /**
  * 带会话内存缓存和并发去重的取数：
  * 命中缓存立即返回；并发请求共用一次源站调用；全部调用者取消时中止底层请求；
@@ -76,6 +83,8 @@ export function cached<T>(
   shouldCache?: (value: T) => boolean,
 ): Promise<T> {
   if (signal?.aborted) return Promise.reject(abortError())
+  // Keep isolated diagnostics out of reader caches and retain the exact signal.
+  if (signal && requestLane(signal)) return loader(signal)
   const hit = cacheGet<T>(key)
   if (hit !== undefined) return Promise.resolve(hit)
   return runShared<T>(

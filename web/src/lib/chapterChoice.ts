@@ -86,7 +86,8 @@ export function plainChapterBoundary(raw: string): string {
   } catch { return '' }
 }
 export function chapterBoundaryUrls(raw: readonly string[] | undefined): string[] {
-  return [...new Set((raw??[]).slice(0,2).map(plainChapterBoundary).filter(Boolean))].sort()
+  // 排序会把备用地址误作脚本的 nextChapterUrl。去重时保留主地址优先。
+  return [...new Set((raw??[]).slice(0,2).map(plainChapterBoundary).filter(Boolean))]
 }
 /** Next known resolved chapter, excluding directory-only volume headings.
  * The alternate belongs to the same known next chapter. */

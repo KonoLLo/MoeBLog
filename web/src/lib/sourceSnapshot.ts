@@ -9,8 +9,10 @@ export function bookKind(url?: string): SnapshotKind | undefined {
   if (/^https?:\/\/ixdzs8\.com(?:\/|$)/i.test(url || '')) return 'ixdzs8'
 }
 // Only keep the public preview, never an entire source definition or chapter.
-export function snapshot(kind:SnapshotKind, source:string|number, rows:any[], storage:Storage) {
-  const key='moe.lastShelves.v1.'+kind
+export function snapshot(kind:SnapshotKind, source:string|number, rows:any[], storage:Storage, sourceId?:number) {
+  // 小说下标可能随后台排序变化；不将无法归属的旧站点缓存挂到另一书源。
+  if (kind !== 'comicabc' && !Number.isSafeInteger(sourceId)) return []
+  const key = kind === 'comicabc' ? 'moe.lastShelves.v1.' + kind : 'moe.lastShelves.v2.' + kind + '.' + sourceId
   const saving=rows.length>0
   if (saving && rows.some(row=>row.items.some((b:any)=>b.sourceKey!==source))) return []
   if (!saving) {

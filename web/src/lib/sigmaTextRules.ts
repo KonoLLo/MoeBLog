@@ -28,9 +28,7 @@ export function splitRuleRegex(rule: string): string[] {
   return parts
 }
 
-/** Only translate the common leading Java flags used by ordinary Sigma text
- * replacement. This is not an expression evaluator and does not alter the
- * existing regex path for addresses, rules or source scripts. */
+/** Translate the common leading Java flags used by ordinary Sigma text replacement. */
 function ordinaryTextRegex(pattern:string,global:boolean):RegExp {
   const flags=new Set<string>(global?['g']:[])
   let rest=pattern
@@ -42,10 +40,9 @@ function ordinaryTextRegex(pattern:string,global:boolean):RegExp {
   if(!rest)throw Error('空文本替换表达式')
   return new RegExp(rest,[...flags].join(''))
 }
-/** Java's replacement grammar differs from JS: $0 is the match, ${name}
- * is a named group and backslash quotes the next character. Keep this only
- * on body-text cleanup, not URL or dynamic rule handling. */
-function javaReplacement(replacement:string,args:any[]):string {
+/** Java replacements use $0 for the match, ${name} for named groups and
+ * backslash to quote the next character. */
+function javaReplacement(replacement:string,args:unknown[]):string {
   const named=typeof args[args.length-1]==='object'?args.pop():undefined
   const groups=args.slice(0,-2) as Array<string|undefined>
   let out=''
@@ -59,7 +56,7 @@ function javaReplacement(replacement:string,args:any[]):string {
         const end=replacement.indexOf('}',i+2)
         const name=replacement.slice(i+2,end)
         if(end<0||!named||!Object.prototype.hasOwnProperty.call(named,name))throw Error('未知替换分组')
-        out+=named[name]??'';i=end
+        out+=(named as Record<string,string|undefined>)[name]??'';i=end
       }else{
         if(!/\d/.test(replacement[i+1]??''))throw Error('无效替换分组')
         let n=Number(replacement[++i])
@@ -75,9 +72,23 @@ function javaReplacement(replacement:string,args:any[]):string {
   }
   return out
 }
-function replaceOrdinaryText(text:string,pattern:string,replacement:string){
+function replaceOrdinaryText(text:string,pattern:string,replacement:string,firstOnly=false):string {
   if(!pattern)return text
-  try{return text.replace(ordinaryTextRegex(pattern,true),(...args)=>javaReplacement(replacement,args))}catch{return text}
+  const replace=(...args:unknown[])=>javaReplacement(replacement,args)
+  try{
+    const regex=ordinaryTextRegex(pattern,!firstOnly)
+    if(!firstOnly)return text.replace(regex,replace)
+    const match=regex.exec(text)
+    return match?match[0].replace(regex,replace):''
+  }catch{
+    return firstOnly?replacement:text.replaceAll(pattern,()=>replacement)
+  }
+}
+
+/** Static text fields may use the same local replacement as body cleanup. */
+export function applyMetadataRegex(text:string,pattern:string,replacement:string,firstOnly:boolean):string {
+  if(text.length>128*1024||pattern.length>4096||replacement.length>4096)return text
+  return replaceOrdinaryText(text,pattern,replacement,firstOnly)
 }
 
 /** ##正则##替换 形式的净化规则 */
@@ -86,15 +97,7 @@ export function purify(text: string, rule: string | undefined): string {
   if (!rule.startsWith('##')) return text
   const parts=splitRuleRegex(rule)
   if (parts.length===2 || parts.length===3) return replaceOrdinaryText(text,parts[1],parts[2]??'')
-  // Documented Sigma first-match suffix: select a single local match,
-  // then replace within that fragment. Invalid regex remains unchanged.
-  if(parts.length===4&&parts[3]==='#'&&parts[1]){
-    try {
-      const re=ordinaryTextRegex(parts[1],false)
-      const match=re.exec(text)
-      return match?match[0].replace(re,(...args)=>javaReplacement(parts[2],args)):''
-    }catch{return text}
-  }
+  if(parts.length===4&&(!parts[3]||parts[3]==='#'))return replaceOrdinaryText(text,parts[1],parts[2],true)
   // Preserve prior behavior for ambiguous extended formats, rather than
   // treating them as newly supported executable rules.
   const m=String(rule).match(/^##(.+)##(.*)$/)

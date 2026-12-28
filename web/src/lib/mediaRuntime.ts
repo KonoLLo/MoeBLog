@@ -19,6 +19,7 @@ export function samples(): Sample[] {
 }
 export function problem(error: unknown) {
   const s = String(error)
+  if (/原生能力缺失/.test(s)) return '原生能力缺失'
   if (/直测受限|需要播放页解析/.test(s)) return '无法直测'
   if (/未能完整载入/.test(s)) return '内容不完整'
   if (/源站服务异常/.test(s)) return '源站服务异常'
@@ -28,6 +29,7 @@ export function problem(error: unknown) {
   if (/401|登录|未授权/.test(s)) return '需要登录'
   if (/403|拒绝|拦截/.test(s)) return '访问被拒'
   if (/429|限流|额度/.test(s)) return '请求受限'
+  if (/源站返回 [45]\d\d\b/.test(s)) return '源站服务异常'
   if (/网络|fetch|network/i.test(s)) return '网络异常'
   if (/解析|规则|脚本|不支持|没有实现|syntax/i.test(s)) return '规则异常'
   return '加载失败'
@@ -45,7 +47,7 @@ export async function measure<T>(
   try {
     const data = await run()
     if(incomplete?.(data)) state='内容不完整'
-    else if (valid && !valid(data)) state = '无结果'
+    else if (valid && !valid(data)) state = type==='小说' ? '规则无匹配或源站无结果' : '无结果'
     return data
   } catch (e) {
     state = (e as Error)?.name === 'AbortError' ? '' : problem(e)

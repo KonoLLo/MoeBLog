@@ -6,7 +6,7 @@ import { ref, useSlots, watch, onMounted, onUnmounted } from 'vue'
  * 「分类 / 筛选」面板：分类页签 + 筛选下拉的公共外壳。
  * 视频、小说、漫画的浏览页共用，内容各自通过插槽填，避免三处样式走样。
  */
-const props = withDefaults(defineProps<{ title?: string; filterLabel?: string; category?: string }>(), {
+const props = withDefaults(defineProps<{ title?: string; filterLabel?: string; category?: string; categoryKey?: unknown }>(), {
   title: '分类',
   filterLabel: '筛选',
 })
@@ -16,7 +16,7 @@ const expanded = ref(false)
 function dismiss(e:KeyboardEvent) {if(e.key==='Escape' && !document.querySelector('.sel-list'))expanded.value=false}
 onMounted(()=>window.addEventListener('keydown',dismiss))
 onUnmounted(()=>window.removeEventListener('keydown',dismiss))
-watch(() => props.category, () => { expanded.value = false })
+watch(() => props.categoryKey ?? props.category, () => { expanded.value = false })
 </script>
 
 <template>
@@ -62,6 +62,8 @@ watch(() => props.category, () => { expanded.value = false })
   font-size: 14px;
   font-weight: 800;
   color: var(--color-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .browse-pills {
@@ -107,7 +109,7 @@ watch(() => props.category, () => { expanded.value = false })
 @media (max-width: 639px) {
   .browse { padding: 12px; gap: 10px; }
   .browse-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .browse-title { flex-shrink: 0; }
+  .browse-title { max-width: 52%; }
   .category-toggle {
     display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 42px;
     padding-inline: 12px; border-radius: 12px; color: var(--primary);

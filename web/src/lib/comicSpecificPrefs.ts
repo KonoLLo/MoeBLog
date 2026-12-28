@@ -5,6 +5,7 @@ export const COMIC_SPECIFIC_LIMIT = 50
 export const COMIC_SPECIFIC_BYTES = 32 * 1024
 export type ComicSpecificValues = {
   pages:number; rtl:boolean; zoom:number; width:number; gap:number
+  continuous:boolean; lowMemory:boolean; splitWide:boolean; dim:number
   immersivePageNumber:boolean; tapToTurnPages:boolean; reverseTapToTurnPages:boolean; singleCover:boolean; verticalSinglePage:boolean
 }
 export type ComicSpecificPatch = Partial<ComicSpecificValues>
@@ -28,6 +29,8 @@ function valid(field:string,value:unknown) {
     case 'zoom': return typeof value==='number'&&Number.isInteger(value)&&value>=100&&value<=250&&value%10===0
     case 'width': return value===720||value===900||value===1100
     case 'gap': return value===0||value===6||value===16
+    case 'dim': return typeof value==='number' && Number.isInteger(value) && value>=0 && value<=75
+    case 'continuous': case 'lowMemory': case 'splitWide':
     case 'rtl': case 'immersivePageNumber': case 'tapToTurnPages': case 'reverseTapToTurnPages': case 'singleCover': case 'verticalSinglePage':
       return typeof value==='boolean'
     default:return false

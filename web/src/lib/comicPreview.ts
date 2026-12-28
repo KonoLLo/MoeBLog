@@ -27,8 +27,22 @@ function parseRange(value: string): PixelRange | null {
   return { start, end }
 }
 
+function publicPreviewUrl(address: string): string | null {
+  const url = publicImageUrl(address.startsWith('//') ? 'https:' + address : address)
+  if (!url) return null
+  try {
+    return /\.(?:png|jpe?g|webp)$/i.test(decodeURIComponent(new URL(url).pathname)) ? url : null
+  } catch {
+    return null
+  }
+}
+
 /** Only a terminal crop suffix is an inert local instruction, not part of the network URL. */
-export function parsePreviewEntry(raw: unknown, index: number): PreviewEntry | null {
+export function parsePreviewEntry(
+  raw: unknown,
+  index: number,
+  resolveAddress = publicPreviewUrl,
+): PreviewEntry | null {
   if (typeof raw !== 'string' || !raw || raw.length > 4200 || /[\x00-\x20\x7f\\]/.test(raw)) return null
   let address = raw
   const crop: Pick<PreviewEntry,'x'|'y'> = {}
@@ -48,21 +62,19 @@ export function parsePreviewEntry(raw: unknown, index: number): PreviewEntry | n
       crop[axis] = range
     }
   }
-  const url = publicImageUrl(address.startsWith('//') ? 'https:' + address : address)
-  if(!url)return null
-  try{
-    if(!/\.(?:png|jpe?g|webp)$/i.test(decodeURIComponent(new URL(url).pathname)))return null
-  }catch{return null}
-  return {url,index,...crop}
+  const url = resolveAddress(address)
+  return url ? { url, index, ...crop } : null
 }
 
-export function previewEntries(raw: unknown): { entries: PreviewEntry[]; skipped: number; truncated: boolean } {
+export function previewEntries(raw: unknown, resolveAddress = publicPreviewUrl): {
+  entries: PreviewEntry[]; skipped: number; truncated: boolean
+} {
   if (!Array.isArray(raw)) return { entries: [], skipped: 0, truncated: false }
   const entries: PreviewEntry[] = []
   const limit = Math.min(raw.length, MAX_PREVIEW_ITEMS)
   let skipped = 0
   for (let i = 0; i < limit; i++) {
-    const entry = parsePreviewEntry(raw[i], i)
+    const entry = parsePreviewEntry(raw[i], i, resolveAddress)
     if (entry) entries.push(entry)
     else skipped++
   }

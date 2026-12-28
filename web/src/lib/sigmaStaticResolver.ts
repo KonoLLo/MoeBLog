@@ -2,7 +2,7 @@
  * variables, script runner, storage, rendering, or new URL policy. Its
  * address resolver is the existing caller's explicitly supplied normalizer. */
 import { jsonPath, isXPathRule, xpath, readIndexes } from './legadoRules'
-import { bookQueryAll } from './bookCssText'
+import { bookOwnText, bookQueryAll } from './bookCssText'
 type AddressResolver=(value:string,base:string)=>string
 export const READ_ATTRS = new Set(['text', 'html', 'ownText', 'textNodes', 'href', 'src', 'title', 'alt', 'id', 'class', 'value'])
 
@@ -29,17 +29,17 @@ export function cssSteps(rule: string) {
   return parts
 }
 
-function cssNodes(root: any, steps: string[]) {
+function cssNodes(root: any, steps: string[], ownTextSelector=false) {
   let nodes = [root]
   for (const step of steps) {
     if (!step) continue
     nodes = nodes.flatMap(node => {
       if (isReadRule(step)) return selectAll(node, step)
       if (/:eq\(|\.-?\d+$/.test(step)) {
-        const one = queryAt(node, step)
+        const one = queryAt(node, step, ownTextSelector)
         return one ? [one] : []
       }
-      return bookQueryAll(node,step)
+      return bookQueryAll(node,step,ownTextSelector)
     })
     if (!nodes.length) break
   }
@@ -47,11 +47,11 @@ function cssNodes(root: any, steps: string[]) {
 }
 
 /** 「阅读」的 CSS 简写会在选择器末尾带序号：div.author.0 是第 0 个匹配 */
-function queryAt(root: any, sel: string): any {
+function queryAt(root: any, sel: string, ownTextSelector=false): any {
   const eq = sel.match(/^(.*?):eq\(\s*(-?\d+)\s*\)\s*$/)
   if (eq && eq[1]) {
     try {
-      const list = bookQueryAll(root,eq[1])
+      const list = bookQueryAll(root,eq[1],ownTextSelector)
       const n = Number(eq[2])
       return list[n < 0 ? list.length + n : n] ?? null
     } catch {
@@ -61,7 +61,8 @@ function queryAt(root: any, sel: string): any {
   if (sel.includes(':eq(')) {
     const replaced = sel.replace(/:eq\(\s*(\d+)\s*\)/g, (_m, n) => `:nth-child(${Number(n) + 1})`)
     try {
-      return /:contains\(/i.test(replaced)?bookQueryAll(root,replaced)[0]??null:root.querySelector(replaced)
+      return /:contains\(/i.test(replaced)||ownTextSelector&&/:containsOwn\(/i.test(replaced)
+        ?bookQueryAll(root,replaced,ownTextSelector)[0]??null:root.querySelector(replaced)
     } catch {
       return null
     }
@@ -69,13 +70,14 @@ function queryAt(root: any, sel: string): any {
   const m = sel.match(/^(.*)\.(-?\d+)$/)
   if (!m || !m[1]) {
     try {
-      return /:contains\(/i.test(sel)?bookQueryAll(root,sel)[0]??null:root.querySelector(sel)
+      return /:contains\(/i.test(sel)||ownTextSelector&&/:containsOwn\(/i.test(sel)
+        ?bookQueryAll(root,sel,ownTextSelector)[0]??null:root.querySelector(sel)
     } catch {
       return null
     }
   }
   try {
-    const list = bookQueryAll(root,m[1])
+    const list = bookQueryAll(root,m[1],ownTextSelector)
     const i = Number(m[2])
     return list[i < 0 ? list.length + i : i] ?? null
   } catch {
@@ -185,6 +187,27 @@ export function isPlainObjectRoot(root: any): boolean {
     && root.nodeType == null && typeof root.querySelectorAll !== 'function' && typeof root.getAttribute !== 'function'
 }
 
+/** Primitive JSONPath text results, bounded separately from URL and row extraction. */
+export function resolveStaticJsonTextValues(root:unknown,rule:string,budget?:{remaining:number}):string[]|undefined {
+  const path=rule.trim().replace(/^@json:\s*/i,'')
+  if(!/^(?:\$[.[]|\$$)/.test(path)||path.length>4096||/@(?:js|webjs|put|get):|<\/?js>|\{\{|##/i.test(path))return
+  if(!(Array.isArray(root)||isPlainObjectRoot(root)))return
+  try{
+    const result=jsonPath(root,path,{strict:true,logicalFilters:true,budget})
+    const values=Array.isArray(result)?result:[result]
+    if(values.length>2048)return
+    const text:string[]=[]
+    let length=0
+    for(const value of values){
+      if(value!==null&&!['string','number','boolean'].includes(typeof value))return
+      const item=String(value)
+      if((length+=item.length+1)>128*1024)return
+      text.push(item)
+    }
+    return text
+  }catch{return}
+}
+
 export function legacyMetadataIndexes(rule:string):string{
   // The original legacy notation permits a bare bracket index as shorthand
   // for selecting children. Restrict this translation to text extraction,
@@ -266,26 +289,46 @@ export function resolveStaticDomTextValues(root:any,rule:string):string[]|undefi
   let nodes:any[],attr:string
   try{
     if(isReadRule(clean)){
-      const read=splitRead(clean)
-      attr=read.attr
+      const steps=cssSteps(clean).filter(Boolean)
+      const last=steps.at(-1)??''
+      attr=READ_ATTRS.has(last)||last.startsWith('data-')?steps.pop()!:'text'
       if(!textAttrs.has(attr))return
       nodes=[root]
       // The original legacy selector path may mix legacy shorthand and
       // ordinary CSS atoms. In text metadata only, keep the same bounded
       // selector functions and allow the CSS atom at an intermediate step.
-      for(const step of read.path){
-        nodes=nodes.flatMap(node=>isReadRule(step)?selectAll(node,step):cssNodes(node,[step]))
+      for(const step of steps){
+        nodes=nodes.flatMap(node=>isReadRule(step)?selectAll(node,step):cssNodes(node,[step],true))
         if(nodes.length>2048)return
       }
     }else{
       const steps=cssSteps(clean)
       attr=steps.length>1||READ_ATTRS.has(clean)||clean.startsWith('data-') ? steps.pop()||'text':'text'
       if(!textAttrs.has(attr))return
-      nodes=cssNodes(root,steps)
+      nodes=cssNodes(root,steps,true)
     }
     if(nodes.length>2048)return
-    return nodes.map(node=>attr==='text'?normalizedDomText(node):nodeValue(node,attr,'',value=>value)).filter(Boolean)
+    return nodes.map(node=>{
+      if(attr==='text')return normalizedDomText(node)
+      if(attr==='ownText')return bookOwnText(node)
+      if(attr==='textNodes')return metadataTextNodes(node)
+      return nodeValue(node,attr,'',value=>value)
+    }).filter(Boolean)
   }catch{return}
+}
+
+function metadataTextNodes(node:Node):string {
+  if(node.childNodes.length>20000)throw Error('静态文字超出上限')
+  const values:string[]=[]
+  let chars=0
+  for(const child of node.childNodes){
+    if(child.nodeType!==3)continue
+    const raw=child.nodeValue??''
+    if((chars+=raw.length+1)>128*1024)throw Error('静态文字超出上限')
+    const value=raw.replace(/\s+/gu,' ').trim()
+    if(value)values.push(value)
+  }
+  return values.join('\n')
 }
 
 /** Pure body-text opt-in for a legacy/CSS hybrid. Not used in address/list

@@ -5,6 +5,23 @@ function networkLimit() {
   return config.connection?.saveData ? 2 : (config.deviceMemory ?? 4) <= 2 ? 3 : 6
 }
 let limit = Math.min(4, networkLimit())
+let readerLimit = 6
+export function setReaderImageLimit(value: number) {
+  readerLimit = value
+  pump()
+}
+
+export function imageBudget(speed: number, lowMemory: boolean) {
+  const device = navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string }
+    deviceMemory?: number
+  }
+  const compact = lowMemory || (device.deviceMemory ?? 4) <= 2
+  const slow = device.connection?.saveData || /2g/.test(device.connection?.effectiveType ?? '') || limit <= 2
+  // 大幅跳页时只取当前屏，持续滚动则沿滚动方向提前加载。
+  if (speed > 4 || slow || compact) return { ahead: speed > 4 || device.connection?.saveData ? 0 : 1, behind: 0, slots: 2 }
+  return speed > 0.7 ? { ahead: 4, behind: 1, slots: 6 } : { ahead: 2, behind: 1, slots: 4 }
+}
 let fast = 0
 export function imageMargin() {
   if (networkLimit() === 2) return 320
@@ -35,7 +52,7 @@ let seq = 0
 const waiters: SlotWaiter[] = []
 
 function pump() {
-  while (active < limit && waiters.length) {
+  while (active < Math.min(limit, readerLimit) && waiters.length) {
     let best = -1
     for (let i = 0; i < waiters.length; i += 1) {
       const w = waiters[i]
@@ -89,6 +106,7 @@ export function acquireImageSlot(priority = 0, signal?: AbortSignal): Promise<()
       signal.addEventListener('abort', waiter.onAbort, { once: true })
     }
     waiters.push(waiter)
-    pump()
+    // 同一轮挂载可见图和前后预取图时先比较优先级。
+    queueMicrotask(pump)
   })
 }

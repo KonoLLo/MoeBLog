@@ -1,6 +1,7 @@
 // Venera 书源兼容层。书源脚本在这里执行，拿不到浏览器 DOM，只能用下面注入的 API。
 // 网络请求走本站的 /proxy/fetch 转发；HTML 解析用 linkedom（Worker 里没有 DOMParser）；
 // 加密用 SubtleCrypto。
+import { createSourceUI, answerPrompt, sourceSettings, invalidSetting } from './venera-options.js'
 import { DOMParser } from '/vendor/linkedom-worker.js'
 import { digestBytes, hmacBytes } from '/vendor/venera-digest-4.2.0.js'
 
@@ -8,7 +9,12 @@ import { digestBytes, hmacBytes } from '/vendor/venera-digest-4.2.0.js'
 // 合法书源的网络请求仍然通过注入的 fetch / createNetwork 走本站代理。
 const rawFetch = self.fetch.bind(self)
 // Public proxy/sign requests must never carry the browser's site session.
-const nativeFetch = (input, init = {}) => rawFetch(input, { ...init, credentials: 'omit' })
+let remainingRequests = Infinity
+const nativeFetch = (input, init = {}) => {
+  if (remainingRequests <= 0) throw Error('诊断请求已达上限')
+  remainingRequests--
+  return rawFetch(input, { ...init, credentials: 'omit' })
+}
 const respond = self.postMessage.bind(self)
 // 仅宿主模块可创建固定地址的计算线程，漫画源仍看不到 Worker 构造函数。
 const ComputeWorker = self.Worker
@@ -1141,18 +1147,6 @@ async function finishImage(bytes, cfg, runHook) {
   return out
 }
 
-/* ---------------- UI：降级 ---------------- */
-const uiMessages = []
-const UI = {
-  showMessage: (m) => uiMessages.push(String(m)),
-  showDialog: () => {},
-  launchUrl: () => {},
-  showLoading: () => 0,
-  cancelLoading: () => {},
-  showInputDialog: () => null,
-  showSelectDialog: () => null,
-}
-
 /* ---------------- 数据类型 ---------------- */
 class Comic {
   constructor(o = {}) {
@@ -1184,7 +1178,7 @@ class Cookie {
 
 /**
  * 书源的设置和数据存储。Venera 里是同步读写，书源直接当同步值用，
- * 所以这里也做成同步；存储放在内存里，Worker 重启就回到默认值。
+ * 以实例内存为准，宿主仅为允许的公开偏好和计数持久化。
  * 每个书源实例单独一份，避免不同书源之间互相串数据。
  */
 const stores = new WeakMap()
@@ -1231,10 +1225,16 @@ class ComicSource {
     return storeOf(this).data.get(key) ?? null
   }
   saveData(key, value) {
-    storeOf(this).data.set(key, value)
+    if (typeof key !== 'string' || key === 'setting' || key.length > 100) return
+    const store = storeOf(this)
+    store.data.set(key, value)
+    store.persist?.(key, value)
   }
   deleteData(key) {
-    storeOf(this).data.delete(key)
+    if (typeof key !== 'string' || key === 'setting') return
+    const store = storeOf(this)
+    store.data.delete(key)
+    store.persist?.(key)
   }
 
   async init() {}
@@ -1367,29 +1367,156 @@ function compute(code, ...args) {
   })
 }
 
-function sourceSettings(inst, saved = {}) {
-  const result = []
-  for (const [key, item] of Object.entries(inst.settings || {})) {
-    if (!item || !['select', 'switch'].includes(item.type)) continue
-    const options = item.type === 'switch' ? [{value:true,text:'开'}, {value:false,text:'关'}] :
-      Array.isArray(item.options) ? item.options.filter(o => o && ['number','string','boolean'].includes(typeof o.value)) : []
-    if (!options.length) continue
-    const allowed = v => options.some(o => o.value === v)
-    if (saved && Object.hasOwn(saved, key) && allowed(saved[key])) storeOf(inst).setting.set(key, saved[key])
-    const value = storeOf(inst).setting.get(key) ?? item.default
-    result.push({
-      key, title: String(inst.translate(item.title || key)), value: allowed(value) ? value : undefined,
-      options: options.map(o => ({value:o.value, text:String(inst.translate(o.text ?? String(o.value)))})),
-    })
-  }
-  return result
+function rankingBoards(src) {
+  const raw = src.categoryComics?.ranking
+  return Array.isArray(raw) ? raw : raw ? [raw] : []
 }
 
-function loadSource(key, script) {
+function readyBoard(board) {
+  return Array.isArray(board?.options) && board.options.length > 0 &&
+    (typeof board.load === 'function' || typeof board.loadWithNext === 'function')
+}
+
+function appendCategory(src, p, cats, c, i, items) {
+  if (typeof c === 'string') {
+    if (p.itemType === 'search' || p.itemType === 'search_with_namespace') {
+      const namespace=String(p.name??p.title??'')
+      items.push({label:c,category:p.itemType==='search_with_namespace'&&namespace?namespace+':'+c:c,kind:'search',param:null})
+      return
+    }
+    if (p.itemType && p.itemType !== 'category') return
+    const params = typeof p.categoryParams === 'function' ? p.categoryParams(c) : p.categoryParams
+    items.push({ label: c, category: c, param: p.groupParam ?? (Array.isArray(params) ? params[i] : params) ?? null })
+  } else if (c?.target) {
+    const target=c.target
+    let page, a
+    if(typeof target==='string'){
+      const sep=target.indexOf(':')
+      if(sep<0)return
+      page=target.slice(0,sep)
+      const value=target.slice(sep+1)
+      if(page==='search')a={text:value}
+      else if(page==='category'){
+        const at=value.indexOf('@')
+        a=at<0?{category:value}:{category:value.slice(0,at),param:value.slice(at+1)}
+      }
+    }else{
+      page=target.page??target.action??'category'
+      a=target.attributes??target
+    }
+    if(!a)return
+    if(page==='search'){
+      const keyword=a.text??a.keyword
+      if(typeof keyword==='string'&&keyword.trim())items.push({label:String(c.label??keyword),category:keyword,kind:'search',param:null,options:Array.isArray(a.options)?a.options:[]})
+    }else if(page==='category'){
+      const category=a.category??a.keyword
+      if(typeof category==='string'&&category.trim())items.push({label:String(c.label??category),category,param:a.param??null,
+        ...(instanceMeta.get(src)?.publicCategoryPresets && !storeOf(src).logged ? staticCategoryPreset(p,cats,c,target,a) : {})})
+    }
+  }
+}
+
+async function categoryParts(src, signal) {
+  const cat = src.category
+  const parts = []
+  let failure
+  // Keep paths and declaration order, even if adjacent groups use the same label.
+  // A broken loader should not hide its siblings or the ranking page.
+  async function visit(p, parents, depth) {
+    signal?.throwIfAborted()
+    if (!p || depth > 12) return
+    try {
+      const path = [...parents, String(p.name ?? p.title ?? p.label ?? '')].filter(Boolean)
+      const name = path.join(' / ')
+      const cats = await (p.type === 'dynamic' && typeof p.loader === 'function'
+        ? p.loader() : typeof p.categories === 'function' ? p.categories() : p.categories ?? p.children)
+      signal?.throwIfAborted()
+      let items = []
+      function flush() {
+        if (!items.length) return
+        if (p.type === 'random' && Number.isInteger(p.randomNumber) && p.randomNumber > 0 && p.randomNumber < items.length) {
+          for (let i = 0; i < p.randomNumber; i++) {
+            const j = i + Math.floor(Math.random() * (items.length - i))
+            ;[items[i], items[j]] = [items[j], items[i]]
+          }
+          items.length = p.randomNumber
+        }
+        parts.push({ name, items })
+        items = []
+      }
+      if (Array.isArray(cats)) {
+        for (const [i, c] of cats.entries()) {
+          if (c && typeof c === 'object' && !c.target && (c.parts || c.categories || c.children || c.loader)) {
+            flush()
+            await visit(c, path, depth + 1)
+          } else {
+            try { appendCategory(src, p, cats, c, i, items) }
+            catch (err) { failure ??= failureKind(err) }
+          }
+        }
+      }
+      flush()
+      if (Array.isArray(p.parts)) for (const child of p.parts) await visit(child, path, depth + 1)
+    } catch (err) {
+      signal?.throwIfAborted()
+      if (err?.name === 'AbortError') throw err
+      failure ??= failureKind(err)
+    }
+  }
+  if (Array.isArray(cat?.parts)) for (const part of cat.parts) await visit(part, [], 0)
+  if (cat?.enableRankingPage !== false) {
+    rankingBoards(src).forEach((rank, board) => {
+      if (!readyBoard(rank)) return
+      const name = String(rank.title ?? rank.name ?? '排行榜')
+      const items = rank.options.map(raw => {
+        const { value, label } = parseChoice(raw)
+        return { kind: 'ranking', board, label, category: name, param: value }
+      })
+      parts.push({ name, items })
+    })
+  }
+  return { title: String(cat?.title ?? ''), parts, failure }
+}
+
+function sourceCapabilities(inst) {
+  const legacy = method => typeof inst[method] === 'function' && inst[method] !== ComicSource.prototype[method]
+  const boards = rankingBoards(inst)
+  const modern = typeof inst.comic?.loadInfo === 'function'
+  const search = inst.search
+  const unsupportedSettings = Object.values(inst.settings ?? {}).some(item =>
+    !['switch','select','input','callback'].includes(item?.type))
+  return {
+    search: legacy('search') || typeof search?.load === 'function' || typeof search?.loadNext === 'function',
+    category: !!inst.category?.parts?.length,
+    ranking: boards.length > 0 && inst.category?.enableRankingPage !== false,
+    rankingReady: boards.some(readyBoard),
+    explore: Array.isArray(inst.explore) && inst.explore.length > 0,
+    detail: modern || legacy('loadComicDetails'),
+    chapters: modern || legacy('loadEpisodes') || legacy('loadComicDetails'),
+    images: typeof inst.comic?.loadEp === 'function' || legacy('loadImages'),
+    thumbnails: typeof inst.comic?.loadThumbnails === 'function',
+    unsupportedSettings,
+    declaredSearch: search !== ComicSource.prototype.search,
+    newer: inst.key === 'jm' && inst.version === '1.9.5' && inst.minAppVersion === '1.16.0',
+  }
+}
+
+function failureKind(error) {
+  const message = String(error?.message ?? error)
+  if (message === '诊断请求已达上限') return 'limit'
+  if (/无效图片|不是有效图片|图片处理结果为空/.test(message)) return 'decode'
+  if (/minAppVersion|需要 Venera/.test(message)) return 'version'
+  if (/没有实现|未适配|不支持|is not a function|没有 load|not defined|未实现/.test(message)) return 'unsupported'
+  if (/网络|请求失败|HTTP|status code|转发|浏览器验证|fetch|network|超时|timeout|限流|断开/i.test(message)) return 'network'
+  return 'script'
+}
+
+function loadSource(key, script, mode) {
   const m = script.match(/class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource/)
   if (!m) throw new Error('脚本里没找到继承 ComicSource 的类')
 
   const net = createNetwork(key)
+  const dialogs = createSourceUI(respond)
   const factory = new Function(
     'ComicSource', 'Comic', 'ComicDetails', 'Chapter', 'Cookie',
     'Network', 'HtmlDocument', 'HtmlElement', 'Convert', 'UI',
@@ -1397,17 +1524,20 @@ function loadSource(key, script) {
     `${script}\n;return ${m[1]}`,
   )
 
+  // 后台不将书源的调试输出或上游响应写入开发者控制台。
+  const quiet = () => {}
+  const logger = mode ? { log:quiet, debug:quiet, info:quiet, warn:quiet, error:quiet, trace:quiet } : console
   const Ctor = factory(
     ComicSource, Comic, ComicDetails, Chapter, Cookie,
-    net.network, HtmlDocument, HtmlElement, { ...Convert }, { ...UI },
-    createUuid, randomInt, randomDouble, console, makeGlobalFetch(net), { ...APP }, ImageLoadingConfig, compute,
+    net.network, HtmlDocument, HtmlElement, { ...Convert }, { ...dialogs.ui },
+    createUuid, randomInt, randomDouble, logger, makeGlobalFetch(net), { ...APP }, ImageLoadingConfig, compute,
   )
 
   const inst = new Ctor()
   if (inst.key == null || inst.key === '') inst.key = key
   if (typeof inst.key !== 'string' || !inst.key.trim()) throw new Error('漫画源标识无效')
   validateSourceVersion(inst)
-  instanceMeta.set(inst, { net, key })
+  instanceMeta.set(inst, { net, key, dialogs })
   return inst
 }
 
@@ -1844,8 +1974,9 @@ async function categoryOptions(raw, category, param) {
   return optionGroups(list, category)
 }
 
-async function loadInfo(src, sourceKey, comicId, referer, signal) {
+async function loadInfo(src, sourceKey, comicId, referer, signal, fresh) {
   const ck = JSON.stringify([sourceKey,comicId,referer || ''])
+  if (fresh) infoCache.delete(ck)
   const hit = infoCache.get(ck)
   if (hit && Date.now() - hit.at < 60_000) return hit.data
 
@@ -1878,6 +2009,7 @@ async function handleMessage(msg, callSignal) {
   }
   try {
     if (msg.cmd === 'load') {
+      remainingRequests = msg.mode === 'diagnose' ? 40 : Infinity
       const generation = ++sourceLoadGeneration
       const clearSources = () => {
         sources.clear()
@@ -1904,23 +2036,47 @@ async function handleMessage(msg, callSignal) {
             if (typeof s.key !== 'string' || !s.key.trim()) throw new Error('漫画源配置标识无效')
             if (configuredKeys.has(s.key)) throw new Error('重复的漫画源配置标识：' + s.key)
             configuredKeys.add(s.key)
-            const inst = loadSource(s.key, s.script)
+            const inst = loadSource(s.key, s.script, msg.mode)
             const key = inst.key
             if (sources.has(key)) throw new Error('重复的漫画源标识：' + key)
             const meta = instanceMeta.get(inst)
             const net = meta.net
             meta.publicCategoryPresets = s.publicCategoryPresets === true && s.hasToken === false && s.hasCookie === false
-            storeOf(inst).logged = false
+            const store = storeOf(inst)
+            store.logged = false
+            meta.mode = msg.mode
+            if (s.runtime) {
+              for (const [field, value] of Object.entries(s.runtime.items || {})) store.data.set(field, value)
+              const updates = new Map()
+              const publish = (field, value) => respond({ runtimeChange: {
+                key:s.key, epoch:s.runtime.epoch, field,
+                value:['boolean','number','string'].includes(typeof value) && (typeof value !== 'string' || value.length<=32) ? value : undefined,
+              } })
+              store.persist = (field, value) => {
+                if (typeof field !== 'string' || field.length > 64 || generation !== sourceLoadGeneration || meta.mode === 'diagnose' || callSignal?.aborted) return
+                if (sources.get(key) === inst) publish(field, value)
+                else if (updates.has(field) || updates.size < 64) updates.set(field, value)
+              }
+              meta.commit = () => { updates.forEach((v,k)=>publish(k,v)); updates.clear() }
+            }
             let settings = []
             // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
-            try { settings = sourceSettings(inst, s.settings) } catch {}
+            try { settings = sourceSettings(inst, s.settings, store) } catch {}
             await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
             checkGeneration()
             if (inst.key !== key) throw new Error('漫画源初始化时修改了标识')
             validateSourceVersion(inst)
+            if (msg.mode === 'options') settings = sourceSettings(inst, {}, store)
             const publicSearchOptions = staticPublicSearchOptions(inst)
             const result = { ...(publicSearchOptions ? {publicSearchOptions} : {}), configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings, ...(sourceTagSuggestions(inst) ? { tagSuggestions: true } : {}) }
+            if (msg.mode) {
+              try {
+                result.capabilities = sourceCapabilities(inst)
+                result.capabilities.unsupportedSettings ||= settings.length < Object.keys(inst.settings || {}).length
+              } catch { result.capabilities = null }
+            }
             sources.set(key, inst)
+            meta.commit?.()
             loaded.push(result)
             // 初始化成功后才公布首源；后台管理的普通 load 仍只收最终结果。
             if (msg.progress && loaded.length === 1) {
@@ -1928,7 +2084,7 @@ async function handleMessage(msg, callSignal) {
             }
           } catch (err) {
             checkGeneration()
-            failed.push({ key: s.key, error: String(err?.message ?? err) })
+            failed.push({ key: s.key, reason:failureKind(err), error: msg.mode ? '漫画源初始化失败' : String(err?.message ?? err) })
           }
         }
         checkGeneration()
@@ -1985,22 +2141,58 @@ async function handleMessage(msg, callSignal) {
         return
       }
 
+      if (msg.method === '__validateSettings' || msg.method === '__runSetting') {
+        const meta = instanceMeta.get(src)
+        if (meta.mode !== 'options') throw Error('仅允许后台操作')
+        const [values, key] = msg.args
+        const store = storeOf(src)
+        const fields = sourceSettings(src, values, store)
+        const invalid = invalidSetting(src, fields)
+        if (invalid || msg.method === '__validateSettings') {
+          reply({ id:msg.id, ok:true, result:{ invalid } })
+          return
+        }
+        const action = fields.find(field => field.key === key && field.type === 'callback')
+        if (!action) throw Error('未实现此操作')
+        const message = await meta.dialogs.run(msg.id, callSignal, () => src.settings[key].callback())
+        reply({ id:msg.id, ok:true, result:{ message, settings:sourceSettings(src, {}, store) } })
+        return
+      }
+
+      if (msg.method === '__loadThumbnails') {
+        const [id, next] = msg.args
+        if (typeof src.comic?.loadThumbnails !== 'function') throw Error('书源没有实现缩略图分页')
+        const page = await src.comic.loadThumbnails(id, next ?? null)
+        const token = page?.next
+        if (!Array.isArray(page?.thumbnails)) throw Error('缩略图分页数据格式无效')
+        const more = (typeof token === 'string' && token.length > 0 && token.length <= 8192) || Number.isSafeInteger(token)
+        reply({ id:msg.id, ok:true, result:{ thumbnails:page.thumbnails.slice(0,144), truncated:page.thumbnails.length > 144, next:more ? token : null } })
+        return
+      }
+
       if (msg.method === 'loadComicDetails') {
         const [comicId] = msg.args ?? []
-        const out = await loadInfo(src, msg.sourceKey, comicId, msg.referer, callSignal)
-        reply({ id: msg.id, ok: true, result: out ?? null })
+        const out = await loadInfo(src, msg.sourceKey, comicId, msg.referer, callSignal, msg.fresh)
+        const result = out && typeof out === 'object'
+          ? { ...out, hasThumbnailLoader: typeof src.comic?.loadThumbnails === 'function' } : out ?? null
+        reply({ id: msg.id, ok: true, result })
         return
       }
 
       if (msg.method === 'loadEpisodes') {
         const [comicId] = msg.args ?? []
+        // A detail refresh already invalidated the shared metadata. Reuse it for the paired directory.
         const info = await loadInfo(src, msg.sourceKey, comicId, msg.referer, callSignal)
         const episodes = src.comic?.loadInfo && info && typeof info === 'object' && info.chapters == null
           ? [{ id: comicId, title: '正文', single: true }]
           : chaptersToEpisodes(info?.chapters)
         const legacy=!episodes.length && !src.comic?.loadInfo && typeof src.loadEpisodes==='function'
           ? await src.loadEpisodes(comicId) : null
-        reply({id:msg.id,ok:true,result:{episodes:Array.isArray(legacy)?legacy:legacy?.episodes??episodes}})
+        const list=Array.isArray(legacy)?legacy:legacy?.episodes??episodes
+        const incomplete=[legacy,info].some(row=>row && (row.incomplete===true || row.partial===true ||
+          row.hasMore===true || row.chaptersComplete===false || !!row.nextChapterPage ||
+          Number(row.chapterCount??row.totalChapters)>list.length))
+        reply({id:msg.id,ok:true,result:{episodes:list,...(incomplete?{incomplete:true}:{})}})
         return
       }
 
@@ -2039,92 +2231,17 @@ async function handleMessage(msg, callSignal) {
       }
 
       if (msg.method === '__categoryParts') {
-        // 书源的 category 有两种写法：
-        //   新版 categories 是 [{ label, target: { attributes: { category, param } } }]
-        //   老版 categories 是字符串数组，参数在平行的 categoryParams 里
-        // 这里统一成 [{ label, category, param }]
-        const cat = src.category
-        const parts = Array.isArray(cat?.parts) ? cat.parts : []
-        const out = []
-        for (const p of parts) {
-          let cats
-          callSignal?.throwIfAborted()
-          try {
-            cats = await (p?.type === 'dynamic' && typeof p.loader === 'function'
-              ? p.loader() : typeof p.categories === 'function' ? p.categories() : p.categories)
-          } catch (err) {
-            callSignal?.throwIfAborted()
-            if(err?.name==='AbortError')throw err
-            continue
-          }
-          callSignal?.throwIfAborted()
-          if (!Array.isArray(cats)) continue
-          const items = []
-          cats.forEach((c, i) => {
-            if (typeof c === 'string') {
-              if (p.itemType === 'search' || p.itemType === 'search_with_namespace') {
-                const namespace=String(p.name??p.title??'')
-                items.push({label:c,category:p.itemType==='search_with_namespace'&&namespace?namespace+':'+c:c,kind:'search',param:null})
-                return
-              }
-              if (p.itemType && p.itemType !== 'category') return
-              const params = typeof p.categoryParams === 'function' ? p.categoryParams(c) : p.categoryParams
-              items.push({ label: c, category: c, param: p.groupParam ?? (Array.isArray(params) ? params[i] : params) ?? null })
-            } else if (c?.target) {
-              const target=c.target
-              let page, a
-              if(typeof target==='string'){
-                const sep=target.indexOf(':')
-                if(sep<0)return
-                page=target.slice(0,sep)
-                const value=target.slice(sep+1)
-                if(page==='search')a={text:value}
-                else if(page==='category'){
-                  const at=value.indexOf('@')
-                  a=at<0?{category:value}:{category:value.slice(0,at),param:value.slice(at+1)}
-                }
-              }else{
-                page=target.page??target.action??'category'
-                a=target.attributes??target
-              }
-              if(!a)return
-              if(page==='search'){
-                const keyword=a.text??a.keyword
-                if(typeof keyword==='string'&&keyword.trim())items.push({label:String(c.label??keyword),category:keyword,kind:'search',param:null,options:Array.isArray(a.options)?a.options:[]})
-              }else if(page==='category'){
-                const category=a.category??a.keyword
-                if(typeof category==='string'&&category.trim())items.push({label:String(c.label??category),category,param:a.param??null,
-                  ...(instanceMeta.get(src)?.publicCategoryPresets && !storeOf(src).logged ? staticCategoryPreset(p,cats,c,target,a) : {})})
-              }
-            }
-          })
-          if (p.type === 'random' && Number.isInteger(p.randomNumber) && p.randomNumber > 0 && p.randomNumber < items.length) {
-            for (let i = 0; i < p.randomNumber; i++) {
-              const j = i + Math.floor(Math.random() * (items.length - i))
-              ;[items[i], items[j]] = [items[j], items[i]]
-            }
-            items.length = p.randomNumber
-          }
-          if (items.length) out.push({ name: String(p.name ?? p.title ?? ''), items })
-        }
-        const ranking = src.categoryComics?.ranking
-        if (cat?.enableRankingPage !== false && Array.isArray(ranking?.options) && ranking.options.length &&
-            (typeof ranking.load === 'function' || typeof ranking.loadWithNext === 'function')) {
-          out.push({name: '排行榜', items: ranking.options.map(raw => {
-            const {value, label} = parseChoice(raw)
-            return {kind:'ranking', label, category:'排行榜', param:value}
-          })})
-        }
-        reply({ id: msg.id, ok: true, result: { title: String(cat?.title ?? ''), parts: out } })
+        reply({ id: msg.id, ok: true, result: await categoryParts(src, callSignal) })
         return
       }
 
       if (msg.method === '__ranking') {
-        const [option, page = 1] = msg.args ?? []
-        const ranking = src.categoryComics?.ranking
-        const result = typeof ranking?.load === 'function'
+        const [option, page = 1, board = 0] = msg.args ?? []
+        const ranking = rankingBoards(src)[board]
+        if (!readyBoard(ranking) || src.category?.enableRankingPage === false) throw Error('此榜单不可用')
+        const result = typeof ranking.load === 'function'
           ? await ranking.load(option, page)
-          : await cursorPage(JSON.stringify([msg.sourceKey,'ranking',option,msg.referer || '']), page,
+          : await cursorPage(JSON.stringify([msg.sourceKey,'ranking',board,option,msg.referer || '']), page,
               token => ranking.loadWithNext(option, token), callSignal)
         reply({id:msg.id, ok:true, result:normalizeExplore(result)})
         return
@@ -2152,10 +2269,13 @@ async function handleMessage(msg, callSignal) {
         const [category, param, page, selected] = msg.args ?? []
         const raw = src.categoryComics
         const fn = typeof raw === 'function' ? raw : raw?.load
-        if (typeof fn !== 'function') throw new Error('书源没有实现分类加载')
+        if (typeof fn !== 'function' && typeof raw?.loadWithNext !== 'function') throw new Error('书源没有实现分类加载')
         const filters = selected ?? (await categoryOptions(raw, category, param)).map(o => o.value)
         callSignal?.throwIfAborted()
-        const out = await fn.call(typeof raw === 'function' ? src : raw, category, param, filters, page ?? 1)
+        const out = typeof fn === 'function'
+          ? await fn.call(typeof raw === 'function' ? src : raw, category, param, filters, page ?? 1)
+          : await cursorPage(JSON.stringify([msg.sourceKey,'category',category,param,filters,msg.referer || '']), page ?? 1,
+              token => raw.loadWithNext(category, param, filters, token), callSignal)
         reply({ id: msg.id, ok: true, result: out ?? null })
         return
       }
@@ -2180,23 +2300,23 @@ async function handleMessage(msg, callSignal) {
       return
     }
 
-    if (msg.cmd === 'ui') {
-      reply({ id: msg.id, ok: true, messages: uiMessages.splice(0) })
-      return
-    }
 
     throw new Error('未知指令')
   } catch (err) {
     if (!callSignal?.aborted) {
       if (msg.method==='__loadImage' && imageConfigFailures.has(err)) {
         reply({id:msg.id,ok:false,error:'图片加载配置失败，请点击重试。',errorCode:'IMAGE_CONFIG_FAILED'})
-      } else reply({ id: msg.id, ok: false, error: String(err?.message ?? err) })
+      } else reply({ id: msg.id, ok: false, reason:failureKind(err), error: instanceMeta.get(sources.get(msg.sourceKey))?.mode ? '书源操作失败' : String(err?.message ?? err) })
     }
   }
 }
 
 self.onmessage = async (e) => {
   const msg = e.data || {}
+  if (msg.cmd === 'answer') {
+    answerPrompt(msg)
+    return
+  }
   if (msg.cmd === 'ping') {
     postResult({ id: msg.id, ok: true })
     return

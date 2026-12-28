@@ -2,12 +2,19 @@
 export class ComicPageCache {
   private readonly pages = new Map<string, Blob>()
   private bytes = 0
-  private readonly maxPages: number
-  private readonly maxBytes: number
+  private maxPages = 8
+  private maxBytes = 12 * 1024 * 1024
 
   constructor(lowMemory = false) {
+    this.configure(lowMemory)
+  }
+
+  configure(lowMemory: boolean) {
     this.maxPages = lowMemory ? 4 : 8
     this.maxBytes = (lowMemory ? 4 : 12) * 1024 * 1024
+    while (this.pages.size > this.maxPages || this.bytes > this.maxBytes) {
+      this.take(this.pages.keys().next().value!)
+    }
   }
 
   // Retain compressed bytes until eviction even when a new decode is cancelled.

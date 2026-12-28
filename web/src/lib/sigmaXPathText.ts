@@ -3,6 +3,9 @@
 import { isXPathRule, xpath } from './legadoRules'
 import { compileSigmaTextTree, executeSigmaTextTree } from './sigmaRuleCore'
 
+const textAttribute=/^(?:alt|title|id|class|value)$/i
+const textResult=/(?:\/text\(\)|\/\s*@(?:alt|title|id|class|value)|\/\s*attribute::(?:alt|title|id|class|value))$/i
+
 /** JsoupXpath unions concatenate text results in operand order, including
  * repeated nodes. Native XPath instead returns a deduplicated document order.
  * Split only top-level single pipes, never quoted/predicate contents. */
@@ -24,8 +27,7 @@ export function splitSigmaXPathTextUnion(rule:string):string[]|undefined {
   }
   if(quote||stack.length)return
   parts.push(raw.slice(start).trim())
-  // Restrict every operand to the already-supported existing text-node path.
-  if(parts.some(p=>!isXPathRule(p)||!/\/text\(\)$/.test(p)))return
+  if(parts.some(p=>!isXPathRule(p)||!textResult.test(p)))return
   return parts
 }
 
@@ -64,7 +66,8 @@ export function resolveSigmaXPathMetadata(root:Node,rule:string):string|undefine
       totalNodes+=nodes.length
       const values:string[]=[]
       for(const node of nodes){
-        if(typeof node==='string'||node.nodeType!==3&&node.nodeType!==4)return undefined
+        if(typeof node==='string'||node.nodeType!==3&&node.nodeType!==4&&
+          !(node.nodeType===2&&textAttribute.test(node.nodeName)))return undefined
         values.push(node.textContent?.trim()??'')
       }
       return values

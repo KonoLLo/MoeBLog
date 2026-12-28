@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { requireAdmin } from '../../lib/auth'
+import { bookSegments } from '../../lib/bookSegments'
 import type { Bindings } from '../../lib/types'
 
 type Kind = 'book' | 'comic' | 'video'
@@ -20,8 +21,10 @@ function validRow(kind: Kind, row: unknown): Row | null {
   try { parts = JSON.parse(key) } catch { return null }
   if (!Array.isArray(parts) || !parts.every((v,i) => text(v, 2048, kind==='video' && i===2) || (kind==='comic' && slot==='position' && i===2 && number(v,Number.MAX_SAFE_INTEGER)))) return null
   if (slot === 'position' && kind !== 'video') {
-    if ((kind === 'book' ? parts.length !== 2 : parts.length !== 3 && parts.length !== 4) ||
-        !number(value, kind === 'book' ? 1 : 1_000_000)) return null
+    if (kind === 'book') {
+      const paragraph = parts.length === 3 && parts[2] === 'paragraph'
+      if ((!paragraph && parts.length !== 2) || !number(value, paragraph ? 1_000_000 : 1)) return null
+    } else if ((parts.length !== 3 && parts.length !== 4) || !number(value, 1_000_000)) return null
     return { slot, key, value }
   }
   if (slot !== 'recent' || !object(value)) return null
@@ -30,7 +33,8 @@ function validRow(kind: Kind, row: unknown): Row | null {
     if (!number(sourceId, Number.MAX_SAFE_INTEGER) || !number(srcIndex, 100000) ||
         !text(bookUrl, 2048) || !text(title, 500) || !text(chapter, 500, true) || !text(chapterUrl, 2048) ||
         key !== JSON.stringify([String(sourceId), bookUrl])) return null
-    return { slot, key, value: { sourceId, srcIndex, bookUrl, title, chapter, chapterUrl } }
+    const segments = bookSegments(value.segments,sourceId,bookUrl)
+    return { slot, key, value: { sourceId, srcIndex, bookUrl, title, chapter, chapterUrl, ...(segments ? {segments} : {}) } }
   }
   if (kind === 'comic') {
     const { sourceKey, comicId, title, ep, epKey } = value

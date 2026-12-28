@@ -1,0 +1,312 @@
+import { discoveryRows } from '@/lib/discoveryRows'
+import { mediaPages } from '@/lib/mediaPages'
+import { runSources } from '@/lib/mediaTasks'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { toast } from '@/lib/toast'
+import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
+import { callSource, type LoadedSource } from '@/lib/comicWorker'
+import { comicTagSuggestions } from '@/lib/comicTagSuggestions'
+import { mergeCategoryPreset } from '@/lib/comicCategoryPreset'
+import { loadSearchLevels } from '@/lib/sourceSearch'
+import { previewGroups, previewRow, readBatch, readCatalog, type Catalog, type ListedComic, type SectionRow } from './comicCatalog'
+import type { ComicNavigation } from './navigation'
+import type { ComicSourcesModel } from './useComicSources'
+import type { ComicSearchModel } from './useComicSearch'
+import { type CategoryItem } from './category'
+
+interface CategoryFilter {
+  label: string
+  choices: {value:string; label:string}[]
+  value: string
+}
+export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesModel, query: ComicSearchModel) {
+  const { stage, fromStage } = nav
+  const { sources, srcKey, levels, sourceIds, sourceLoginHints, bootScope, booting, boot, waitForSources } = registry
+  const { q, resetPublicSearch, cancelSearch } = query
+  const homeScope = new RequestScope()
+  const categoryScope = new RequestScope()
+  const sections = ref<SectionRow[]>([])
+  const loadingHome = ref(false)
+  const homeErr = ref('')
+
+  const catFilters = ref<CategoryFilter[]>([])
+  const catCatalog = ref<Catalog[]>([])
+  const catalog = computed(() => catCatalog.value.find(entry => entry.src.key === catSource.value?.key))
+  const catParts = computed(() => catalog.value?.parts ?? [])
+  const catalogTitle = computed(() => {
+    const item = curCat.value
+    if (item?.kind === 'ranking') return item.category
+    if (item?.kind === 'explore') return item.category
+    return catalog.value?.title || '浏览全部漫画'
+  })
+  const catSource = ref<LoadedSource | null>(null)
+  function switchCatalog(key: string | number) {
+    const entry = catCatalog.value.find(x => x.src.key === key)
+    if (!entry || entry.src.key === catSource.value?.key) return
+    catSource.value = entry.src
+    openBrowseCat()
+  }
+  const curCat = ref<CategoryItem | null>(null)
+
+  const catItems = ref<ListedComic[]>([])
+  const catError = ref('')
+  const loadingCat = ref(false)
+  const catPage = ref(1)
+  const catHasNext = ref(false)
+
+  async function loadHome(signal: AbortSignal, fresh: boolean) {
+    const targets = srcKey.value ? sources.value.filter(s => s.key === srcKey.value) : sources.value
+    const entries = new Map<string, Catalog>()
+    await runSources(targets, signal, src => readCatalog(src, signal, fresh), entry => {
+      if (entry.parts.length) entries.set(entry.src.key, entry)
+    })
+    throwIfAborted(signal)
+    catCatalog.value = targets.flatMap(src => entries.get(src.key) ?? [])
+    catSource.value = catCatalog.value[0]?.src ?? null
+    const jobs = catCatalog.value.flatMap(entry =>
+      previewGroups(entry, !srcKey.value).map((choices, index) => ({ src: entry.src, choices, index })))
+    // 先展示已返回的栏目，最终顺序只取决于声明，不受响应快慢影响。
+    const publish = discoveryRows<typeof jobs[number], SectionRow>(jobs)
+    let verification = false
+    await runSources(jobs, signal, async ({ src, choices }) => {
+      try {
+        return await previewRow(src, sourceIds.get(src.key) ?? 0, choices, signal, fresh)
+      } catch (error) {
+        if (String(error).includes('浏览器验证')) verification = true
+        return null
+      }
+    }, (result, job) => {
+      if (!result) return
+      const { item } = result
+      const ranked = item.kind === 'ranking'
+      sections.value = publish(job, {
+        ...result, key: JSON.stringify([job.src.key, job.index]), src: job.src, sourceName: job.src.name,
+        title: ranked ? item.category + ' · ' + item.label : item.label, ranked,
+      })
+    })
+    throwIfAborted(signal)
+    if (!sections.value.length && jobs.length) homeErr.value = verification ? '源站要求浏览器验证，请切换漫画源' : '书源暂未返回可用内容'
+  }
+
+  async function retryHome() {
+    if (!sources.value.length) await boot(true)
+    if (bootScope.signal && !bootScope.signal.aborted) void reloadHome(true)
+  }
+
+  function onMore(row: SectionRow) {
+    catSource.value = row.src
+    browseSort.value = 'default'
+    if (row.item.moreTarget && canExploreMore(row.src)) openExploreMore(row.item)
+    else {
+      stage.value = 'section'
+      void loadCategory(row.item)
+    }
+  }
+
+  const pages = mediaPages<ListedComic>(comic => JSON.stringify([comic.sourceKey, String(comic.id)]), true)
+  let catPresetSource: string | null = null
+  let catSeq = 0
+
+  function canExploreMore(src: LoadedSource | null): boolean {
+    const id=src ? sourceIds.get(src.key) : undefined
+    return !!src && srcKey.value===src.key && id!=null && levels.value.get(id)===false &&
+      sources.value.some(s=>s.key===src.key)
+  }
+
+  function openExploreMore(item: CategoryItem) {
+    if (!item.moreTarget || !canExploreMore(catSource.value)) return
+    void loadCategory({...item.moreTarget,label:item.label+' · 更多',exploreJump:true})
+  }
+
+  function canCategoryPreset(src:LoadedSource) {
+    const id=sourceIds.get(src.key)
+    return srcKey.value===src.key && id!=null && levels.value.get(id)===false &&
+      sourceLoginHints.get(src.key)===false && sources.value.some(s=>s.key===src.key)
+  }
+
+  async function loadCategory(item: CategoryItem, page = 1, opts?: { keepPool?: boolean; retainFilters?: boolean; explicitPreset?:boolean }) {
+    const src = catSource.value
+    if (!src) return
+    if (catPresetSource && (catPresetSource!==src.key || !canCategoryPreset(src))) {
+      const wasSame=catPresetSource===src.key
+      catPresetSource=null
+      // If known eligibility changed, never carry a preset into another page
+      // or retained filter request; revert via the existing category entry.
+      if(wasSame && (opts?.keepPool||opts?.retainFilters)){void loadCategory(item,1);return}
+    }
+    if(page===1&&!opts?.keepPool&&!opts?.retainFilters)catPresetSource=null
+    const seq = ++catSeq
+    const signal = categoryScope.next()
+    if (item.exploreJump) {
+      // Only explicit clicks/pages reach this path; refresh the tiny enabled-level
+      // list as ordinary search does. Fail closed on missing or changed status.
+      const previousStage=stage.value
+      try {
+        const latest=await loadSearchLevels('comic',signal)
+        if (signal.aborted || seq!==catSeq || previousStage!==stage.value || catSource.value?.key!==src.key || srcKey.value!==src.key) return
+        levels.value=latest
+        if (!canExploreMore(src)) {
+          loadingCat.value=false
+          toast('此书源当前不可使用查看更多', 'info')
+          return
+        }
+      } catch (error) {
+        if (!signal.aborted && seq===catSeq) {
+          loadingCat.value=false
+          toast('无法确认书源状态，请重试', 'info')
+        }
+        return
+      }
+    }
+    const reset = !opts?.keepPool || curCat.value !== item
+    curCat.value = item
+    catError.value = ''
+    if (reset) {
+      if (stage.value !== 'section') stage.value = 'browse'
+      fromStage.value = 'home'
+      if (item.kind === 'ranking') browseSort.value = 'default'
+      catPage.value = 1
+      catHasNext.value = false
+      if (!opts?.retainFilters) catFilters.value = []
+      catItems.value = []
+      window.scrollTo({ top: 0, behavior: 'instant' })
+    }
+    loadingCat.value = true
+    try {
+      if (reset && !opts?.retainFilters && !item.kind) {
+        const filters = await callSource<CategoryFilter[]>(src.key, '__categoryOptions', [item.category, item.param], undefined, signal)
+        if (seq !== catSeq || signal.aborted) return
+        catFilters.value = filters.map(f => ({ ...f }))
+        if(opts?.explicitPreset && item.categoryPreset && !item.exploreJump &&
+           canCategoryPreset(src) && catSource.value?.key===src.key &&
+           catParts.value.some(part=>part.items.includes(item))) {
+          const result=mergeCategoryPreset(catFilters.value,item.categoryPreset)
+          catFilters.value=result.filters
+          if(result.applied)catPresetSource=src.key
+          if(result.rejected)toast('此分类的预置筛选未被当前书源选项确认，使用默认筛选','info')
+        }
+      }
+      const filters = catFilters.value.map(f => f.value)
+      const batch = await pages(page, signal, n => readBatch(src, item, n, signal, filters), reset)
+      if (seq !== catSeq || signal.aborted) return
+      catHasNext.value = batch.more
+      if (!batch.items.length && page > 1) return
+      catItems.value = batch.items
+      catPage.value = page
+    } catch (e) {
+      if (isAbortError(e) || signal.aborted) return
+      if (seq === catSeq) {
+        if (page === 1) catError.value = '此栏目暂时不可用，请重试或切换栏目'
+        else toast('加载失败，请重试翻页', 'err')
+      }
+    } finally {
+      if (seq === catSeq && !signal.aborted) loadingCat.value = false
+    }
+  }
+
+  /** 翻页后回到顶部，不然人还停在上一页的位置 */
+  function gotoCatPage(page: number) {
+    if (!curCat.value) return
+    void loadCategory(curCat.value, page, { keepPool: true })
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }
+  /* ---------- 浏览页：完整分类筛选 + 网格 ---------- */
+
+  const browseSort = ref<'default' | 'name'>('default')
+  const browseShown = computed(() => {
+    const list = catItems.value
+    return browseSort.value === 'name'
+      ? [...list].sort((a, b) => (a.title || a.id).localeCompare(b.title || b.id, 'zh'))
+      : list
+  })
+  const browseEmpty = computed(() => {
+    if (!catItems.value.length) return '这个分类没有内容'
+    if (!browseShown.value.length) return '当前筛选下没有内容'
+    return ''
+  })
+
+  function openBrowseCat() {
+    const first = sections.value.find(row => row.src.key === catSource.value?.key)?.item
+    const item = first ?? catParts.value[0]?.items[0]
+    if (!item) return
+    browseSort.value = 'default'
+    void loadCategory(item)
+  }
+
+  const SORT_OPTIONS = [
+    { value: 'default', label: '默认排序' },
+    { value: 'name', label: '按名称' },
+  ]
+  // Suggestions only use the known enabled ordinary source and the current
+  // input. They are never gathered from search/shelf history or fetched.
+  const localTagSuggestions = computed(() => {
+    const key = srcKey.value
+    const id = sourceIds.get(key)
+    if (!key || booting.value || loadingHome.value || id == null ||
+        levels.value.get(id) !== false || sources.value.find(s=>s.key===key)?.tagSuggestions !== true) return undefined
+    return comicTagSuggestions(q.value)
+  })
+
+  function cancelLists() {
+    categoryScope.abort()
+    catSeq += 1
+    loadingCat.value = false
+  }
+  function leaveResults() {
+    categoryScope.abort()
+    catSeq += 1
+    loadingCat.value = false
+    catItems.value = []
+    curCat.value = null
+    query.clearResults()
+  }
+  // 换源后首页分区和分类都跟着换；旧源的在途请求一并中止
+  async function reloadHome(fresh = false) {
+    const signal = homeScope.next()
+    cancelLists()
+    cancelSearch()
+    sections.value = []
+    catCatalog.value = []
+    catSource.value = null
+    catItems.value = []
+    curCat.value = null
+    catFilters.value = []
+    catPage.value = 1
+    catHasNext.value = false
+    homeErr.value = ''
+    loadingHome.value = true
+    try {
+      if (!srcKey.value) await waitForSources()
+      if (signal.aborted || !bootScope.signal || bootScope.signal.aborted) return
+      await loadHome(signal, fresh)
+    } catch (error) {
+      if (!signal.aborted && !isAbortError(error)) homeErr.value = '分区加载失败'
+    } finally {
+      if (!signal.aborted) loadingHome.value = false
+    }
+  }
+
+  watch(srcKey, () => {
+    resetPublicSearch()
+    if(!booting.value)void reloadHome()
+  })
+
+  onBeforeUnmount(() => {
+    homeScope.abort()
+    categoryScope.abort()
+  })
+  onMounted(async () => {
+    await boot()
+    if (!bootScope.signal || bootScope.signal.aborted) return
+    await reloadHome()
+  })
+
+  return {
+    sections, cancelLists, leaveResults, loadingHome, homeErr,
+    catFilters, catCatalog, catParts, catSource, switchCatalog, curCat, catItems, loadingCat, catPage,
+    catHasNext, retryHome, catError, catalogTitle, onMore, canExploreMore, openExploreMore, loadCategory, gotoCatPage,
+    browseSort, browseShown, browseEmpty, openBrowseCat, SORT_OPTIONS, localTagSuggestions,
+  }
+}
+
+export type ComicDiscoveryModel = ReturnType<typeof useComicDiscovery>

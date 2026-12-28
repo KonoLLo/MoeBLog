@@ -23,13 +23,14 @@ export function runtimeOf(src: BookSource): SourceRuntime {
 }
 
 export interface RuleCtx {
-  vars?: Map<string,string>
   src: BookSource
   rt: SourceRuntime
   signal?: AbortSignal
   fresh?: boolean
   book: SandboxBookState
   chapter?: SandboxChapterState
+  nextChapterUrl?: string
+  bookUrl?: string
   typedRow?: boolean
 }
 
@@ -44,11 +45,53 @@ export function ctxOf(src: BookSource, opts?: {bookUrl?:string;signal?:AbortSign
       rt.books.set(key,book)
     }
   }
-  return {src,rt,book,signal:opts?.signal,fresh:opts?.fresh}
+  return {src,rt,book,bookUrl:opts?.bookUrl,signal:opts?.signal,fresh:opts?.fresh}
 }
 
-export function rowContext(ctx: RuleCtx): RuleCtx {
-  return { ...ctx, rt:{...ctx.rt,state:{...ctx.rt.state,sourceValues:{...ctx.rt.state.sourceValues},ruleCache:{...ctx.rt.state.ruleCache}}}, typedRow:true, book:{type:ctx.book?.type??runtimeType(sourceMediaKind(ctx.src)),values:{...ctx.book?.values},metadata:{...ctx.book?.metadata}}, chapter:{values:{}}, vars: ctx.vars && new Map(ctx.vars) }
+export function rowContext(ctx: RuleCtx, kind: 'chapter' | 'book' = 'chapter'): RuleCtx {
+  const state = ctx.rt.state
+  return {
+    ...ctx, typedRow:true,
+    rt:{ ...ctx.rt, state:{ ...state, sourceValues:{...state.sourceValues}, ruleCache:{...state.ruleCache} } },
+    book:{type:ctx.book.type,values:{...ctx.book.values},metadata:{...ctx.book.metadata}},
+    chapter:kind==='chapter' ? {values:{}} : undefined,
+  }
+}
+
+// 变量随源实例、书籍和章节隔离。不给列表和阅读记录增加可序列化的私有字段。
+export function rememberBook(ctx:RuleCtx, url:string) {
+  if (!url || ctx.signal?.aborted) return
+  const target = ctxOf(ctx.src,{bookUrl:url}).book
+  // 重搜同一本书时保留详情页独有的值，列表新写入的变量优先。
+  const merged = {...ctx.book.values}
+  let count = Object.keys(merged).length
+  for (const [key,value] of Object.entries(target.values)) {
+    if (count>=64) break
+    if (!Object.hasOwn(merged,key)) { merged[key]=value; count++ }
+  }
+  target.values = merged
+  target.metadata = {...ctx.book.metadata,...target.metadata}
+}
+
+const chapterFields = new WeakMap<SandboxBookState, Map<string,Record<string,string>>>()
+
+export function rememberChapter(book:SandboxBookState,url:string,values?:Record<string,string>) {
+  let entries = chapterFields.get(book)
+  if (!values || url.length>4096 || JSON.stringify(values).length>4096) {
+    entries?.delete(url)
+    return
+  }
+  if (!entries) chapterFields.set(book, entries = new Map())
+  if (entries.size>=512 && !entries.has(url)) entries.delete(entries.keys().next().value!)
+  entries.set(url, {...values})
+}
+
+export function beginChapter(ctx:RuleCtx,url:string,chapter?:{name:string;index?:number},nextChapterUrls?:readonly string[]) {
+  ctx.chapter = {
+    title:chapter?.name,index:chapter?.index,
+    values:{...chapterFields.get(ctx.book)?.get(url)},
+  }
+  ctx.nextChapterUrl = nextChapterUrls?.[0]
 }
 
 /** `<js>` 规则里的 result：整页取文档的 HTML，节点取自身 outerHTML，JSON 对象取序列化文本 */

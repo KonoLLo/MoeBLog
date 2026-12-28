@@ -1,9 +1,8 @@
-/** Jsoup :contains(text) is not native browser CSS.
- * Translate only this literal text predicate in an inert parsed document.
+/** Translate Jsoup's literal text predicates in an inert parsed document.
  * The substituted attributes are temporary, unpredictable, and removed
  * synchronously. No source expressions, URLs or JavaScript are evaluated.
  */
-type TextPredicate={attribute:string;term:string}
+type TextPredicate={attribute:string;term:string;own:boolean}
 let serial=0
 const normalize=(s:string)=>s.replace(/\s+/gu,' ').trim().toLowerCase()
 const blockTag=/^(?:address|article|aside|blockquote|br|caption|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|pre|section|table|tbody|td|th|thead|tr|ul)$/i
@@ -21,7 +20,19 @@ function closingParen(selector:string,start:number){
   return -1
 }
 
-function translate(selector:string) {
+/** Direct text separated by line breaks uses the same boundaries as Jsoup ownText. */
+export function bookOwnText(node:Node):string {
+  if(node.childNodes.length>20000)throw Error('静态文字超出上限')
+  let text=''
+  for(const child of node.childNodes){
+    if(child.nodeType===3)text+=child.nodeValue??''
+    else if(child.nodeType===1&&(child as Element).localName==='br')text+=' '
+    if(text.length>128*1024)throw Error('静态文字超出上限')
+  }
+  return text.replace(/\s+/gu,' ').trim()
+}
+
+function translate(selector:string,allowOwn:boolean) {
   let quote='',brackets=0,output=''
   const predicates:TextPredicate[]=[]
   for(let i=0;i<selector.length;i++){
@@ -31,15 +42,16 @@ function translate(selector:string) {
     if(c==='"'||c==="'"){quote=c;output+=c;continue}
     if(c==='[')brackets++
     else if(c===']')brackets--
-    if(!brackets&&selector.slice(i,i+10).toLowerCase()===':contains('){
-      const start=i+10,end=closingParen(selector,start)
+    const predicate=!brackets&&c===':'?selector.slice(i,i+13).match(/^:contains(Own)?\(/i):null
+    if(predicate&&(!predicate[1]||allowOwn)){
+      const start=i+predicate[0].length,end=closingParen(selector,start)
       if(end<0||predicates.length>=16)throw Error('不支持的文本选择器')
       let term=selector.slice(start,end).trim()
       if((term.startsWith('"')&&term.endsWith('"'))||(term.startsWith("'")&&term.endsWith("'")))term=term.slice(1,-1)
       term=normalize(term.replace(/\\(.)/gs,'$1'))
       if(!term||term.length>512)throw Error('不支持的文本选择器')
       const attribute='data-moe-ct-'+(++serial)+'-'+crypto.randomUUID().replace(/-/g,'')
-      predicates.push({attribute,term})
+      predicates.push({attribute,term,own:!!predicate[1]})
       output+='['+attribute+']'
       i=end
     }else output+=c
@@ -49,10 +61,10 @@ function translate(selector:string) {
 
 /** For elements supplied by DOMParser only. The standard selector engine
  * still decides combinators, :not, and selector groups. */
-export function bookQueryAll(root:ParentNode,selector:string):Element[]{
-  if(!/:contains\(/i.test(selector))return Array.from(root.querySelectorAll(selector))
+export function bookQueryAll(root:ParentNode,selector:string,allowOwn=false):Element[]{
+  if(!(allowOwn?/:contains(?:own)?\(/i:/:contains\(/i).test(selector))return Array.from(root.querySelectorAll(selector))
   if(selector.length>8192)throw Error('文本选择器过长')
-  const compiled=translate(selector)
+  const compiled=translate(selector,allowOwn)
   if(!compiled.predicates.length)return Array.from(root.querySelectorAll(compiled.selector))
   const nodes=Array.from(root.querySelectorAll('*'))
   if((root as Node).nodeType===1)nodes.unshift(root as Element)
@@ -76,10 +88,15 @@ export function bookQueryAll(root:ParentNode,selector:string):Element[]{
     return value
   }
   try{
+    const hasOwn=compiled.predicates.some(predicate=>predicate.own)
+    const hasFull=compiled.predicates.some(predicate=>!predicate.own)
     for(const node of nodes){
-      const text=normalize(literalText(node))
-      for(const {attribute,term} of compiled.predicates){
-        if(!text.includes(term))continue
+      const text=hasFull?normalize(literalText(node)):''
+      const own=hasOwn&&!/^(script|style|template|noscript)$/.test(node.localName)?bookOwnText(node).toLowerCase():''
+      textBudget+=own.length
+      if(textBudget>8_000_000)throw Error('文本选择器文档过大')
+      for(const {attribute,term,own:direct} of compiled.predicates){
+        if(!(direct?own:text).includes(term))continue
         if(node.hasAttribute(attribute))throw Error('文本选择器标记冲突')
         node.setAttribute(attribute,'')
         marks.push([node,attribute])

@@ -1074,8 +1074,17 @@
       return parts.join('')
     }
 
-    function makeJava(initialContent, initialBase) {
-      var stored = {}
+    function unsupportedNative() {
+      throw Error('原生能力缺失')
+    }
+    function makeJava(initialContent, initialBase, source, book, chapter, msg) {
+      // 与字段规则共用受限变量。一次沙箱重放结束前不会写回宿主。
+      var scope = msg.chapter ? chapter : msg.book ? book : source
+      function readField(k) {
+        if(k==='bookName' && book.name)return book.name
+        if(k==='title' && chapter.title)return chapter.title
+        return chapter.get(k) || book.get(k) || source.get(k)
+      }
       var selection=makeSelection(initialContent,initialBase)
       return {
         setContent:selection.setContent,
@@ -1083,20 +1092,18 @@
         getStringList:selection.getStringList,
         getElement:selection.getElement,
         getElements:selection.getElements,
-        put: function (key, value) {
-          var k = String(key)
-          var v = toStr(value)
-          stored[k] = v
-          return v
-        },
+        put: scope.put,
+        getSource: function(){return source},
+        getBook: function(){return book},
+        getChapter: function(){return chapter},
+        getTag: function(){return source.bookSourceName},
         ajax: function (url, opts) {
           var a = parseAjaxArgs(url, opts)
           return netRequest(a.method, a.url, a.method === 'POST' ? a.body : '', a.headers)
         },
         get: function (url, headers) {
-          if (headers === undefined && Object.prototype.hasOwnProperty.call(stored, String(url))) {
-            return stored[String(url)]
-          }
+          // 单个变量名没有命中时返回空串，不能把它当地址发出去。
+          if (headers === undefined && /^[\p{L}\p{N}_.-]+$/u.test(String(url))) return readField(String(url))
           return responseObject('GET', url, '', headers)
         },
         post: function (url, body, headers) {
@@ -1150,8 +1157,11 @@
         toast: function () {},
         refreshContent: function () {},
         refreshExplore: function () {},
-        getVerificationCode: function () { return '' },
-        startBrowser: function () {},
+        getVerificationCode: unsupportedNative,
+        startBrowser: unsupportedNative,
+        webView: unsupportedNative,
+        webViewGetSource: unsupportedNative,
+        webViewGetOverrideUrl: unsupportedNative,
         toNumChapter: numericChapterTitle,
         t2s: traditionalToSimplified,
         encodeURI: function (s) {
@@ -1199,8 +1209,8 @@
       var values = Object.create(null)
       function put(k,v) {
         k=String(k);v=toStr(v)
-        if(!/^[A-Za-z0-9_.-]{1,64}$/.test(k)||/^(?:__proto__|prototype|constructor)$/i.test(k)||
-           /password|cookie|token|auth|credential|secret/i.test(k)||v.length>2048) return ''
+        if(!/^[\p{L}\p{N}_.-]{1,64}$/u.test(k)||/^(?:__proto__|prototype|constructor)$/i.test(k)||
+           /password|cookie|token|auth|credential|secret|密码|密钥|凭据|令牌/i.test(k)||v.length>2048) return ''
         if(!Object.prototype.hasOwnProperty.call(values,k)&&Object.keys(values).length>=64)return ''
         values[k]=v
         return v
@@ -1338,18 +1348,25 @@
       }
     }
 
-    function runJsExpr(code, result, baseUrl, lib, java, source, book, chapter, cache) {
+    function runJsExpr(code, result, baseUrl, lib, java, source, book, chapter, cache, nextChapterUrl) {
       if (!code) return ''
       var prelude = lib ? lib + '\n' : ''
       function make(body) {
         var fn = new Function(
-          'result', 'baseUrl', 'java', 'Packages', 'source', 'book', 'chapter', 'cache', ...JS_BLOCKED_GLOBALS,
+          'result', 'baseUrl', 'java', 'Packages', 'source', 'book', 'chapter', 'cache',
+          'title', 'nextChapterUrl', ...JS_BLOCKED_GLOBALS,
           prelude + body,
         )
         return fn.apply(
           null,
-          [result, baseUrl, java, Packages, source, book, chapter, cache].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })),
+          [result, baseUrl, java, Packages, source, book, chapter, cache, chapter.title, nextChapterUrl || ''].concat(JS_BLOCKED_GLOBALS.map(function () { return undefined })),
         )
+      }
+      function ruleFailure(err){
+        var msg=String(err && err.message || '')
+        if(msg==='原生能力缺失'||/^(?:java|book|chapter|source|cache)\.[\w$]+ is not a function/.test(msg))
+          return Error('原生能力缺失，网页书源不支持该接口')
+        return Error('书源规则 JS 执行失败')
       }
       var v
       try { v=make('return eval(' + JSON.stringify(code) + ')') }
@@ -1358,9 +1375,9 @@
         // execute another interpretation of the same rule after runtime work.
         if(activeMissing.length||activeSelectionMissing.length)return ''
         if(err&&err.name==='SyntaxError'&&/return/i.test(String(err.message||''))) {
-          try{v=make(code)}catch(next){if(activeMissing.length||activeSelectionMissing.length)return '';throw Error('书源规则 JS 执行失败或宿主功能暂不支持')}
+          try{v=make(code)}catch(next){if(activeMissing.length||activeSelectionMissing.length)return '';throw ruleFailure(next)}
         } else if(err&&err.message==='书源请求方法暂不支持，仅允许 GET 和 POST')throw Error(err.message)
-        else throw Error('书源规则 JS 执行失败或宿主功能暂不支持')
+        else throw ruleFailure(err)
       }
       try {
         if(v==null)return ''
@@ -1386,9 +1403,9 @@
       try {
         var initialContent=Array.isArray(msg.elements)?deserializeElements(msg.elements):
           msg.jsonValue!==undefined?jsonResult(msg.jsonValue):String(msg.result==null?'':msg.result)
-        java = makeJava(initialContent,msg.baseUrl)
         source = makeSource(msg)
         book=makeBook(msg.book);chapter=makeChapter(msg.chapter);ruleCache=makeRuleCache(msg.ruleCache,msg.cacheClock)
+        java = makeJava(initialContent,msg.baseUrl,source,book,chapter,msg)
         value = runJsExpr(
           String(msg.code == null ? '' : msg.code),
           initialContent,
@@ -1396,7 +1413,7 @@
           String(msg.lib == null ? '' : msg.lib),
           java,
           source,
-          book, chapter, ruleCache.api,
+          book, chapter, ruleCache.api, msg.nextChapterUrl,
         )
       } catch (err) {
         error = String((err && err.message) || err || '书源规则执行失败')

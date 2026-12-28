@@ -27,6 +27,8 @@ export interface SandboxNetResponse {
   status: number
   body: string
   headers?: Record<string,string>
+  /** Host-only summary. boundedNetResponse strips it before replay. */
+  failure?: Error
 }
 
 // Only public response metadata. Never send Set-Cookie, Location, authorization
@@ -62,12 +64,15 @@ function boundedChapter(raw: SandboxChapterState | undefined): SandboxChapterSta
   return {values:boundedValues(raw.values),title:typeof raw.title==='string'?raw.title.slice(0,512):'',
     index:typeof raw.index==='number'&&Number.isSafeInteger(raw.index)&&raw.index>=0?raw.index:undefined}
 }
+export function validRuleVariable(key:string) {
+  return /^[\p{L}\p{N}_.-]{1,64}$/u.test(key) && !/^(?:__proto__|prototype|constructor)$/i.test(key)
+    && !/password|cookie|token|auth|credential|secret|密码|密钥|凭据|令牌/i.test(key)
+}
 function boundedValues(raw: unknown): Record<string,string> {
   const out: Record<string,string> = Object.create(null)
   if(!raw||typeof raw!=='object'||Array.isArray(raw))return out
   for(const [k,v] of Object.entries(raw).slice(0,64)) {
-    if(!/^[A-Za-z0-9_.-]{1,64}$/.test(k)||/^(?:__proto__|prototype|constructor)$/i.test(k)||
-       /password|cookie|token|auth|credential|secret/i.test(k)||typeof v!=='string'||v.length>2048)continue
+    if(!validRuleVariable(k)||typeof v!=='string'||v.length>2048)continue
     out[k]=v
   }
   return out
@@ -137,6 +142,7 @@ export interface SandboxState {
 }
 
 export interface EvalOptions {
+  nextChapterUrl?: string
   /** 书源自带的 jsLib，在每条规则执行前注入同一作用域 */
   lib?: string
   state?: SandboxState
@@ -417,6 +423,8 @@ export async function evalBookSourceJs(
   throwIfAborted(signal)
   const state: SandboxState = options?.state ?? { variable: '' }
   const lib = String(options?.lib ?? '')
+  if (/^\s*(?:https?:\/\/|\{\s*["'][^"']+["']\s*:\s*["']https?:\/\/)/i.test(lib))
+    throw Error('原生能力缺失，网页书源不加载远程公共脚本')
   const netCache: Record<string, SandboxNetResponse> = {}
   const selectionCache:Record<string,SelectionResult>=Object.create(null)
   // Replay is a provisional computation: publish source/book/chapter state only
@@ -428,6 +436,7 @@ export async function evalBookSourceJs(
   const book = boundedBook(options?.book)
   const chapter = boundedChapter(options?.chapter)
   let fetched = 0,netRounds=0,selected=0,selectionBytes=0
+  let lastFailure: { error:Error; body:string } | undefined
   let postKey = ''
   // Preserve the original network replay budget; local pure selectors get
   // their own bounded rounds, never relaxing network or POST restrictions.
@@ -441,6 +450,7 @@ export async function evalBookSourceJs(
         lib,
         ...initial,
         book, chapter, ruleCache, cacheClock,
+        nextChapterUrl:options?.nextChapterUrl?.slice(0,4096),
         ...(options?.jsonValue !== undefined ? {jsonValue:options.jsonValue} : {}),
         net: netCache,selectionCache,
         sourceKey: String(options?.sourceKey ?? ''),
@@ -474,6 +484,9 @@ export async function evalBookSourceJs(
     }
     if (!missing.length) {
       throwIfAborted(signal)
+      // A script can recover from a failed request by returning a fallback.
+      // Otherwise keep the HTTP failure distinct from an empty selector.
+      if (lastFailure && (!outcome.value.trim() || outcome.value===lastFailure.body)) throw lastFailure.error
       if (outcome.variable !== undefined) state.variable = outcome.variable.slice(0,8192)
       if(outcome.sourceValues!==undefined)state.sourceValues=outcome.sourceValues
       if(outcome.ruleCache!==undefined){
@@ -498,7 +511,9 @@ export async function evalBookSourceJs(
         postKey=key
       }
       fetched++
-      netCache[key]=boundedNetResponse(await options.net(req,signal))
+      const response=await options.net(req,signal)
+      lastFailure=response.failure ? {error:response.failure,body:response.body} : undefined
+      netCache[key]=boundedNetResponse(response)
     }
   }
   throw new Error('书源规则重放未收敛')

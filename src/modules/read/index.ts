@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { editBookRule } from '../../lib/bookRuleFields'
 import { cached, invalidate } from '../../lib/cache'
 import { setSourceSpecial } from '../../lib/sourceLevel'
 import { BOOK_NON_AUDIO_SQL, isDedicatedAudioBookRule } from '../../lib/bookSourceKind'
@@ -264,6 +265,27 @@ admin.post('/sources', async (c) => {
   }
 
   return c.json({ ok: true, added, skipped, issues, warnings, mapping, mappingTruncated:list.length>mappingLimit }, 201)
+})
+
+// Only change the selected field. Check both the editor snapshot and a race
+// between SELECT and UPDATE, without overwriting enablement or source settings.
+admin.put('/sources/:id/rule-field', async c => {
+  const id=Number(c.req.param('id'))
+  if(!Number.isSafeInteger(id)||id<=0)return c.json({error:'ID 无效'},400)
+  const body=await c.req.json<unknown>().catch(()=>null)
+  const current=await c.env.DB.prepare('SELECT rule_json FROM book_sources WHERE id = ?')
+    .bind(id).first<{rule_json:string}>()
+  if(!current)return c.json({error:'书源不存在'},404)
+  const patch=editBookRule(current.rule_json,body)
+  if(!patch)return c.json({error:'规则字段或格式无效'},400)
+  const conflict=()=>c.json({error:'书源已更新，请重新打开后再编辑'},409)
+  if(patch.conflict)return conflict()
+  if(isDedicatedAudioBookRule(patch.json))return c.json({error:'不支持听书源'},400)
+  const result=await c.env.DB.prepare('UPDATE book_sources SET rule_json = ? WHERE id = ? AND rule_json = ?')
+    .bind(patch.json,id,current.rule_json).run()
+  if(!result.meta.changes)return conflict()
+  await invalidateSourceConfig(c.env,'book',id)
+  return c.json({ok:true})
 })
 
 admin.put('/sources/:id/special', async c => {

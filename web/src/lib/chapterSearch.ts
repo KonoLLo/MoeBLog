@@ -1,7 +1,7 @@
 const digits = '零一二三四五六七八九'
 const units: Record<string, number> = { 十:10, 百:100, 千:1000, 万:10000 }
 
-function chapterNumber(text: string) {
+export function chapterNumber(text: string) {
   if (/^\d+$/.test(text)) return Number(text)
   let total = 0, group = 0, n = 0
   for (const char of text.replaceAll('〇','零').replaceAll('两','二')) {
