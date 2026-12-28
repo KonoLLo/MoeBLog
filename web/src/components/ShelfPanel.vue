@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowRight, BookOpen, Check, Download, Ellipsis, LayoutGrid, List, ListChecks, Pin, RefreshCw, Search, Upload } from 'lucide-vue-next'
+import { ArrowRight, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Search, Upload } from 'lucide-vue-next'
 import { useShelfUpdates, type LibraryTools, type Picture, type ShelfItem } from '@/lib/shelfUpdates'
 import type { Bookmark } from '@/lib/readerLocal'
 import LazyImage from './LazyImage.vue'
@@ -8,10 +8,22 @@ import LazyImage from './LazyImage.vue'
 const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean}>()
 const emit=defineEmits<{open:[index:number,resume:boolean,picture?:Picture];backup:[];restore:[]}>()
 const more=ref<HTMLDetailsElement>()
-function closeMore() {
-  if (!more.value?.open) return
-  more.value.open=false
-  more.value.querySelector('summary')?.focus()
+function trackMore(event:Event) {
+  const menu=event.currentTarget as HTMLDetailsElement
+  if (menu.open) {
+    if (more.value && more.value!==menu) more.value.open=false
+    more.value=menu
+    const rect=menu.getBoundingClientRect()
+    const height=menu.querySelector<HTMLElement>('.popup')?.offsetHeight ?? 0
+    const below=window.innerHeight-rect.bottom-12
+    menu.classList.toggle('above',below<height && rect.top-80>below)
+  } else if (more.value===menu) more.value=undefined
+}
+function closeMore(event:Event) {
+  const menu=(event.currentTarget as HTMLElement).closest('details')
+  if (!menu?.open) return
+  menu.open=false
+  menu.querySelector('summary')?.focus()
 }
 function dismiss(event:Event) {
   if (more.value?.open && !more.value.contains(event.target as Node)) more.value.open=false
@@ -98,11 +110,11 @@ function drop(key:string,picture:Picture) {
           <Check v-if="editing" :size="17" aria-hidden="true"/><ListChecks v-else :size="17" aria-hidden="true"/>
           {{editing?'完成管理':'批量管理'}}
         </button>
-        <details class="more" ref="more" @keydown.esc.prevent="closeMore">
+        <details class="more" @toggle="trackMore" @keydown.esc.prevent="closeMore">
           <summary class="icon" aria-label="更多书架操作" title="更多书架操作"><Ellipsis :size="21"/></summary>
-          <div class="backup">
-            <button @click="closeMore();emit('restore')"><Upload :size="17"/>导入备份</button>
-            <button @click="closeMore();emit('backup')"><Download :size="17"/>导出收藏和进度</button>
+          <div class="popup">
+            <button @click="closeMore($event);emit('restore')"><Upload :size="17"/>导入备份</button>
+            <button @click="closeMore($event);emit('backup')"><Download :size="17"/>导出收藏和进度</button>
           </div>
         </details>
       </div>
@@ -134,30 +146,54 @@ function drop(key:string,picture:Picture) {
                 <LazyImage :src="row.cover" alt="" class="h-full w-full object-cover" @error="broken.add(row.cover)"/>
               </slot>
               <BookOpen v-else :size="27"/>
+              <span class="badges">
+                <span v-if="checking.has(row.key)" class="badge" role="status" title="检查中">
+                  <RefreshCw :size="14" class="animate-spin"/><span class="sr-only">检查中</span>
+                </span>
+                <span v-else-if="row.issue" class="badge issue" role="img" :aria-label="row.issue" :title="row.issue">
+                  <CircleAlert :size="16"/>
+                </span>
+                <span v-else-if="row.unread" class="badge unread" role="img"
+                  :aria-label="row.unread+(comic?' 话未读':' 章未读')" :title="row.unread+(comic?' 话未读':' 章未读')">
+                  <Bell :size="14" fill="currentColor"/>{{row.unread>99?'99+':row.unread}}
+                </span>
+                <span v-else-if="row.snapshot&&!row.finished" class="badge" role="img" aria-label="已读" title="已读">
+                  <CheckCheck :size="16"/>
+                </span>
+                <span v-if="row.finished" class="badge finished" role="img" aria-label="已完结" title="已完结">
+                  <Flag :size="14" fill="currentColor"/>
+                </span>
+              </span>
             </span>
             <span class="info">
-              <span v-if="row.pinned||row.group||row.finished||row.later" class="labels">
+              <span v-if="row.pinned||row.group||row.later" class="labels">
                 <Pin v-if="row.pinned" :size="13" aria-label="已置顶"/>
-                {{[row.group,row.finished?'已完结':'',row.later?'稍后阅读':''].filter(Boolean).join(' · ')}}
+                {{[row.group,row.later?'稍后阅读':''].filter(Boolean).join(' · ')}}
               </span>
               <b>{{row.title}}</b><small v-if="row.author">{{row.author}}</small><small>{{row.sub}}</small>
               <strong>{{row.resume?'继续阅读':'查看作品'}} <ArrowRight :size="15"/></strong>
             </span>
           </button>
-        </div>
-        <div class="update">
-          <span v-if="row.snapshot">{{row.issue?'上次':'最新'}} · {{row.snapshot.latest}}</span>
-          <span v-if="checking.has(row.key)" role="status">检查中…</span>
-          <span v-else-if="row.issue" class="problem">{{row.issue}}{{row.snapshot?' · 上次未读 '+row.unread:''}}</span>
-          <span v-else-if="row.snapshot" class="count">{{row.unread?row.unread+' '+(comic?'话':'章')+'未读':'已读'}}</span>
-          <span v-else>尚未检查</span>
-        </div>
-        <div class="tools actions">
-          <button :disabled="busy" @click="broken.clear();check(new Set([row.key]),true)">{{row.issue?'重试':'刷新'}}</button>
-          <button v-if="row.unread&&!row.issue" :disabled="busy" @click="mark(new Set([row.key]))">标为已读</button>
-          <button v-if="comic" @click="change(new Set([row.key]),{later:!row.later})">{{row.later?'取消稍后':'稍后阅读'}}</button>
-          <button v-else @click="change(new Set([row.key]),{finished:!row.finished})">{{row.finished?'恢复追更':'标为完结'}}</button>
-          <button @click="change(new Set([row.key]),{pinned:!row.pinned})">{{row.pinned?'取消置顶':'置顶'}}</button>
+          <details class="more item-menu" @toggle="trackMore" @keydown.esc.prevent="closeMore">
+            <summary :aria-label="row.title+'的更多操作'" title="更多操作"><Ellipsis :size="19"/></summary>
+            <div class="popup" @click="closeMore">
+              <div v-if="row.issue||row.snapshot||row.finished" class="summary">
+                <p v-if="row.finished">已完结</p>
+                <p v-if="row.issue">{{row.issue}}</p>
+                <template v-if="row.snapshot">
+                  <p>{{row.issue?'上次':'最新'}} · {{row.snapshot.latest}}</p>
+                  <p>{{row.unread?row.unread+(comic?' 话未读':' 章未读'):'已读'}}</p>
+                </template>
+              </div>
+              <button :disabled="busy" @click="broken.clear();check(new Set([row.key]),true)"><RefreshCw :size="16"/>{{row.issue?'重试':'刷新'}}</button>
+              <button v-if="row.unread&&!row.issue" :disabled="busy" @click="mark(new Set([row.key]))"><CheckCheck :size="16"/>标为已读</button>
+              <button v-if="comic" @click="change(new Set([row.key]),{later:!row.later})"><Clock :size="16"/>{{row.later?'取消稍后':'稍后阅读'}}</button>
+              <button v-else @click="change(new Set([row.key]),{finished:!row.finished})"><Flag :size="16"/>{{row.finished?'恢复追更':'标为完结'}}</button>
+              <button @click="change(new Set([row.key]),{pinned:!row.pinned})">
+                <PinOff v-if="row.pinned" :size="16"/><Pin v-else :size="16"/>{{row.pinned?'取消置顶':'置顶'}}
+              </button>
+            </div>
+          </details>
         </div>
         <details v-if="comic&&row.pictures?.length">
           <summary>图片收藏 · {{row.pictures.length}}</summary>
@@ -169,7 +205,6 @@ function drop(key:string,picture:Picture) {
       </article>
     </div>
     <p v-else class="empty">没有匹配的作品。<button class="text-primary-deep" @click="reset">清空筛选</button></p>
-    <details class="note"><summary>追更与已读说明</summary>主动检查会复用 5 分钟内的结果{{comic?'':'，跳过已完结作品'}}。单项刷新会重新获取目录和封面。标为已读仅作用于已检查的章节，保留续读位置。</details>
   </section>
   <div v-else class="empty">
     <p>收藏喜欢的作品后，就能在这里找到它。</p>
@@ -182,11 +217,11 @@ function drop(key:string,picture:Picture) {
 
 <style scoped>
 .shelf{display:grid;min-width:0;gap:16px}
-.tools,.labels,.pick,.update{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
-.note,.quick,.update,.pick,details{color:var(--dim);font-size:13px;font-weight:400}
+.tools,.labels,.pick{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.note,.quick,.pick,details{color:var(--dim);font-size:13px;font-weight:400}
 .tools button,.pick,summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer}
-.tools button:disabled{opacity:.45;cursor:default}
-.tools button:not(.btn):hover,.tools button[aria-pressed=true],.count,.labels,details button:first-child{color:var(--primary-deep)}
+.tools button:disabled,.popup button:disabled{opacity:.45;cursor:default}
+.tools button:not(.btn):hover,.tools button[aria-pressed=true],.labels,details button:first-child{color:var(--primary-deep)}
 .filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(112px,auto) 44px auto;gap:8px;align-items:center}
 .inp{min-height:44px;font-size:14px}
 input.inp{flex:1 1 200px;min-width:0}
@@ -205,12 +240,12 @@ select.inp{min-width:0;width:100%;max-width:150px;text-overflow:ellipsis}
 .manage{color:var(--primary-deep);background:var(--primary-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 16%,transparent)}
 .manage:hover,.manage[aria-pressed=true]{background:color-mix(in srgb,var(--primary) 10%,var(--primary-soft))}
 .manage[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--primary)}
-.filters .icon:hover,.more[open] .icon,.backup button:hover{background:var(--primary-soft)}
+.filters .icon:hover,.more[open] .icon,.popup button:hover{background:var(--primary-soft)}
 .empty-tools{color:var(--ed-blue)}
 .more{position:relative}
-.backup{position:absolute;z-index:10;top:calc(100% + 6px);right:0;min-width:188px;padding:5px;border-radius:15px;background:var(--surface);border:1px solid var(--rule);box-shadow:0 8px 28px #13284021}
-.backup button{width:100%;justify-content:flex-start;gap:12px;color:var(--text);font-weight:450}
-.backup button svg{color:var(--ed-blue)}
+.popup{position:absolute;z-index:10;top:calc(100% + 6px);right:0;min-width:188px;padding:5px;border-radius:15px;background:var(--surface);border:1px solid var(--rule);box-shadow:0 8px 28px #13284021}
+.shelf .popup button{display:flex;align-items:center;min-height:44px;border:0;border-radius:10px;padding:0 12px;font-size:14px;width:100%;justify-content:flex-start;gap:12px;color:var(--text);font-weight:450}
+.popup button svg{color:var(--ed-blue)}
 .empty-tools{justify-content:center;margin-top:12px;font-size:14px}
 .quick{gap:6px}
 .quick button{gap:7px;min-height:32px;padding:4px 10px}
@@ -221,17 +256,28 @@ article{border-top:1px solid var(--rule);padding-top:16px;min-width:0;overflow-w
 .chosen{border-color:var(--primary)}
 .pick{justify-content:flex-start}
 .pick input{width:18px;height:18px;accent-color:var(--primary)}
-.shelf .shelf-set{display:block}
+.shelf .shelf-set{display:block;position:relative}
 .shelf .shelf-set .open{display:flex;align-items:center;width:100%;padding:0;border:0;gap:16px;text-align:left}
-.art{display:grid;place-items:center;overflow:hidden;width:92px;aspect-ratio:8/11;background:var(--tint);border-radius:10px;flex:none;color:var(--ed-blue)}
+.art{position:relative;display:grid;place-items:center;overflow:hidden;width:92px;aspect-ratio:8/11;background:var(--tint);border-radius:10px;flex:none;color:var(--ed-blue)}
 .shelf .art :deep(img){width:100%;height:100%;object-fit:cover}
-.info{min-width:0}
+.info{min-width:0;padding-right:40px}
 .info b,.info small{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .labels{font-size:12px;gap:4px;margin-bottom:4px}
-.update{margin-top:14px;justify-content:space-between}
-.count{font-weight:600}
-.problem{color:var(--text)}
-.actions{font-size:13px;color:var(--dim);gap:0 18px}
+.badges{position:absolute;top:6px;left:6px;display:grid;justify-items:start;gap:4px}
+.badge{display:flex;align-items:center;justify-content:center;gap:3px;min-width:24px;height:24px;padding:0 5px;border-radius:12px;background:#263341e6;color:white;font-size:12px;font-weight:650;box-shadow:0 1px 4px #0003}
+.badge.unread{background:#0066d4}
+.badge.finished{background:#137652}
+.badge.issue{background:#b34209}
+.item-menu{position:absolute;top:0;right:0}
+.item-menu summary{display:grid;place-items:center;width:44px;list-style:none}
+.item-menu summary svg{width:29px;height:29px;border-radius:50%;padding:5px;background:var(--surface);color:var(--ed-blue)}
+.item-menu summary:hover svg,.item-menu[open] summary svg{background:var(--primary-soft)}
+.item-menu .popup{width:184px;min-width:0;top:100%}
+.more.above .popup{top:auto;bottom:100%}
+:global(#app>main:has(.shelf .more[open])){z-index:11}
+.summary{padding:6px 10px 10px;border-bottom:1px solid var(--rule);line-height:1.5}
+.covers .info{padding-right:0}
+.covers .item-menu summary svg{box-shadow:0 1px 5px #0002}
 summary{display:list-item;line-height:40px}
 details .tools{justify-content:space-between}
 .covers{grid-template-columns:repeat(auto-fill,minmax(min(100%,175px),1fr));gap:24px}
@@ -248,7 +294,7 @@ details .tools{justify-content:space-between}
   .commands button{padding-inline:10px}
   .quick button{min-height:44px}
   .covers{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-  .actions{gap:0 14px}
+  .covers article:nth-child(odd) .item-menu .popup{right:-56px}
   .art{width:78px}
 }
 </style>

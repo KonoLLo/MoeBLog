@@ -99,16 +99,15 @@ const { openBook, openSaved, backHome } = props.model
   </div>
 
   <div v-else-if="stage === 'browse' || stage === 'section'" class="flex flex-col gap-7">
-    <BrowseBar :back-label="stage === 'section' ? '返回' : '返回首页'" @back="backHome">
-      <span class="hidden sm:inline text-[12.5px] text-faint">共 {{ browseShown.length }} 本</span>
-      <span v-if="activeCategory" class="chip on hidden sm:inline-flex">{{ activeCategory.name }}</span>
-    </BrowseBar>
-
     <BrowsePanel
-      :title="stage === 'section' && activeCategory ? activeCategory.name : '浏览全部小说'"
-      :category="activeCategory?.name"
+      :title="activeCategory ? sourceName(activeCategory.srcIndex) : '浏览全部小说'"
+      :category="activeCategory?.name || '全部'"
       :category-key="activeCategory?.key"
     >
+      <template #back>
+        <BrowseBar :back-label="stage === 'section' ? '返回' : '返回首页'" @back="backHome"/>
+      </template>
+      <template #count><span class="catalog-count">{{ browseShown.length }} 本</span></template>
       <template #pills>
         <button
           v-for="category in categories"
@@ -125,8 +124,6 @@ const { openBook, openSaved, backHome } = props.model
 
       <template #filters>
         <SelectMenu v-if="!activeCategory?.ranked" v-model="browseSort" :options="SORT_OPTIONS" />
-        <span v-if="activeCategory" class="chip">{{ sourceName(activeCategory.srcIndex) }}</span>
-        <span class="text-[12.5px] text-faint">{{ browseShown.length }} 本</span>
         <button v-if="browseSort !== 'default'" class="btn btn-ghost btn-sm" @click="browseSort = 'default'">
           清除筛选
         </button>

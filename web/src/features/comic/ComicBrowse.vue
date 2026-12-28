@@ -130,12 +130,12 @@ const { openComic, backHome, openSaved } = props.model
 
   <!-- ===== 浏览页：完整分类筛选 + 网格 ===== -->
   <div v-else-if="stage === 'browse' || stage === 'section'" class="flex flex-col gap-7">
-    <BrowseBar :back-label="stage === 'section' ? '返回' : '返回首页'" @back="backHome">
-      <span class="hidden sm:inline text-[12.5px] text-faint">共 {{ browseShown.length }} 部</span>
-      <span v-if="curCat" class="chip on hidden sm:inline-flex">{{ curCat.label }}</span>
-    </BrowseBar>
-
-    <BrowsePanel :title="catalogTitle" :category-key="curCat" :category="curCat?.label || '全部'">
+    <BrowsePanel :title="catSource?.name || catalogTitle" :category-key="curCat"
+      :category="curCat?.kind==='ranking' ? catalogTitle+' · '+curCat.label : curCat?.label || '全部'">
+      <template #back>
+        <BrowseBar :back-label="stage === 'section' ? '返回' : '返回首页'" @back="backHome"/>
+      </template>
+      <template #count><span class="catalog-count">{{ browseShown.length }} 部</span></template>
       <template #pills>
         <div v-if="catSource && catCatalog.length > 1" class="w-full flex flex-wrap items-center gap-2">
           <span class="text-faint text-xs">书源</span>
@@ -144,7 +144,7 @@ const { openComic, backHome, openSaved } = props.model
             @update:model-value="switchCatalog" />
         </div>
         <div v-for="(part, group) in catParts" :key="group" class="category-group w-full flex flex-wrap items-center gap-2">
-          <span v-if="part.name" class="text-faint text-xs font-bold" :class="{ 'board-name': part.items[0].kind === 'ranking' }">{{ part.name }}</span>
+          <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
           <template v-for="(c,i) in part.items" :key="i">
             <button class="chip" :aria-pressed="curCat === c" :class="{ on: curCat === c }"
               @click="loadCategory(c,1,{explicitPreset:true})">{{ c.label }}</button>
@@ -163,8 +163,6 @@ const { openComic, backHome, openSaved } = props.model
               @update:model-value="value => { filter.value = String(value); if (curCat) loadCategory(curCat, 1, {retainFilters:true}) }" />
           </div>
         </template>
-        <span v-if="catSource && catCatalog.length === 1" class="chip">{{ catSource.name }}</span>
-        <span class="text-[12.5px] text-faint">{{ browseShown.length }} 部</span>
         <button v-if="browseSort !== 'default'" class="btn btn-ghost btn-sm" @click="browseSort = 'default'">
           重置本页排序
         </button>
@@ -211,9 +209,5 @@ const { openComic, backHome, openSaved } = props.model
 </template>
 
 <style scoped>
-/* 收起筛选后也需区分不同榜单的同名周期。 */
-.category-group > .board-name {
-  display: inline-block !important;
-  overflow-wrap: anywhere;
-}
+.category-group > span { overflow-wrap: anywhere }
 </style>
