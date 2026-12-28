@@ -17,9 +17,7 @@ const { shelf } = props.model.library
 const {
   openComic, curComic, detail, episodes, recentEp, directory, chapterGroup, chapterPage,
   canJumpPreview, descending, chapterPages, chapterIndices, selectChapterGroup, changeChapterPage,
-  setChapterOrder, curComicSourceName, tagGroups, tagResults, related, recommendationPage,
-  recommendationMore, recommendationPages, shownRecommendationPage, recommendationRows,
-  changeRecommendationPage, openRecommendation, tagBusy, closeTags, findTag,
+  setChapterOrder, curComicSourceName, tagGroups, tagResults, tagBusy, closeTags, findTag,
   historyStack, retryDetail,
 } = props.model.book
 const { openReader, resumeComic, readFirst, jumpPreview } = props.model.reader
@@ -108,7 +106,7 @@ const { backHome } = props.model
           直接阅读
         </button>
       </div>
-      <PageNav :page="chapterPage" :pages="chapterPages" :jumpable="chapterPages>7" @change="changeChapterPage"/>
+      <PageNav :page="chapterPage" :pages="chapterPages" jumpable @change="changeChapterPage"/>
     </section>
 
     <ComicPreview v-if="detail && curComic && (detail.hasThumbnailLoader || (Array.isArray(detail.thumbnails) && detail.thumbnails.length))"
@@ -116,19 +114,14 @@ const { backHome } = props.model
       :source-key="curComic.sourceKey" :comic-id="curComic.comicId" :has-thumbnail-loader="detail.hasThumbnailLoader"
       :thumb-worker="!!thumbWorker[curComic.sourceKey]" @jump="jumpPreview" />
 
-    <section v-if="detail && curComic && (tagResults || related.length)" :ref="props.model.book.relatedPanel"
+    <section v-if="detail && curComic && tagResults" :ref="props.model.book.relatedPanel"
       class="card c-chapters scroll-mt-20">
       <div class="c-block-head">
-        <h2 class="h-sec">{{ tagResults ? '相关作品 · ' + tagResults.target.label : '相关推荐' }}</h2>
-        <button v-if="tagResults" class="chip" @click="closeTags">关闭筛选</button>
-        <button v-else-if="recommendationPages" type="button" class="chip" :aria-expanded="shownRecommendationPage>0"
-          @click="shownRecommendationPage ? recommendationPage=0 : changeRecommendationPage(1)">
-          {{ shownRecommendationPage ? '返回首组推荐' : '更多推荐 · ' + recommendationMore.items.length + (recommendationMore.limited ? '+' : '') }}
-        </button>
+        <h2 class="h-sec">标签筛选 · {{ tagResults.target.label }}</h2>
+        <button class="chip" @click="closeTags">关闭筛选</button>
       </div>
-      <div v-show="!!tagResults || !shownRecommendationPage">
-      <MediaGrid :empty="related.length ? '' : '这个书源没有找到其他相关作品'">
-        <MediaCard v-for="item in related" :key="item.id" :title="item.title || item.id"
+      <MediaGrid :empty="tagResults.list.length ? '' : '这个书源没有找到其他相关作品'">
+        <MediaCard v-for="item in tagResults.list" :key="item.id" :title="item.title || item.id"
           :sub="item.subTitle" :cover="item.cover" @click="curComic && openComic(curComic.sourceKey,item.id)">
           <template v-if="thumbWorker[curComic.sourceKey] && item.cover" #cover>
             <ComicImage :src="item.cover" worker thumb :source-key="curComic.sourceKey" :comic-id="item.id"
@@ -136,17 +129,7 @@ const { backHome } = props.model
           </template>
         </MediaCard>
       </MediaGrid>
-      </div>
-      <div v-if="!tagResults && shownRecommendationPage" class="mt-4">
-        <p class="text-xs text-muted mb-2">更多作品为文字列表，浏览列表不会额外加载封面。</p>
-        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-          <button v-for="item in recommendationRows" :key="item.id" type="button" class="c-ep" :title="item.title"
-            @click="openRecommendation(item.id)">{{ item.title }}</button>
-        </div>
-        <PageNav :page="shownRecommendationPage" :pages="recommendationPages" @change="changeRecommendationPage" />
-        <p v-if="recommendationMore.limited" class="text-xs text-muted mt-2">推荐数据较多，仅显示有限的列表。</p>
-      </div>
-      <PageNav v-if="tagResults && !tagBusy" :page="tagResults.page" :pages="tagResults.max"
+      <PageNav v-if="!tagBusy" :page="tagResults.page" :pages="tagResults.max"
         :has-next="tagResults.more" @change="p => findTag('', '', p)" />
     </section>
   </div>

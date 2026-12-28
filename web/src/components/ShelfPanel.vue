@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowRight, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Search, Upload } from 'lucide-vue-next'
+import { ArrowRight, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Upload } from 'lucide-vue-next'
 import { useShelfUpdates, type LibraryTools, type Picture, type ShelfItem } from '@/lib/shelfUpdates'
 import type { Bookmark } from '@/lib/readerLocal'
 import LazyImage from './LazyImage.vue'
 
-const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean}>()
+const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean;labels:string[]}>()
 const emit=defineEmits<{open:[index:number,resume:boolean,picture?:Picture];backup:[];restore:[]}>()
 const more=ref<HTMLDetailsElement>()
 function trackMore(event:Event) {
@@ -37,10 +37,11 @@ onBeforeUnmount(()=>{
   document.removeEventListener('focusin',dismiss)
 })
 const {rows,check,mark,cancel,busy,status,checking}=useShelfUpdates(props.tools,()=>props.items)
-const query=ref(''), group=ref(''), covers=ref(false)
+const query=defineModel<string>('query',{required:true})
+const group=defineModel<string>('group',{required:true})
+const covers=ref(false)
 const editing=ref(false), selected=ref(new Set<string>()), target=ref('')
 const broken=ref(new Set<string>())
-const labels=computed(()=>[...new Set(rows.value.map(x=>x.group).filter((g):g is string=>!!g))])
 const shortcuts=computed(()=>{
   const counts=new Map<string,number>()
   for(const row of rows.value) {
@@ -59,7 +60,6 @@ const filtered=computed(()=>{
     return Number(!!b.pinned)-Number(!!a.pinned) || (b.addedAt||0)-(a.addedAt||0) || a.index-b.index
   })
 })
-watch(labels,list=>{if(!list.includes(group.value))group.value=''})
 watch([query,group,editing],()=>selected.value.clear())
 watch(rows,list=>{
   const keys=new Set(list.map(x=>x.key))
@@ -91,33 +91,23 @@ function drop(key:string,picture:Picture) {
 
 <template>
   <section v-if="rows.length" class="shelf" aria-label="我的书架">
-    <div class="filters" role="group" aria-label="书架工具">
-      <label class="find">
-        <Search :size="17" aria-hidden="true"/>
-        <input type="search" class="inp" v-model="query" placeholder="搜索书架" :title="comic?'搜索作品、作者或标签':'搜索书名、作者或书源'" aria-label="搜索书架">
-      </label>
-      <select class="inp" v-model="group" aria-label="收藏分组">
-        <option value="">所有分组</option>
-        <option v-for="name of labels" :key="name">{{name}}</option>
-      </select>
+    <div class="commands" role="group" aria-label="书架工具">
+      <button v-if="!busy" class="sync" @click="check()"><RefreshCw :size="16"/>一键追更</button>
+      <button v-else class="sync" @click="cancel">取消检查</button>
+      <button class="manage" :aria-pressed="editing" @click="editing=!editing">
+        <Check v-if="editing" :size="17" aria-hidden="true"/><ListChecks v-else :size="17" aria-hidden="true"/>
+        {{editing?'完成管理':'批量管理'}}
+      </button>
       <button class="view icon" :aria-label="covers?'列表视图':'封面视图'" :title="covers?'列表视图':'封面视图'" @click="covers=!covers">
         <List v-if="covers" :size="19"/><LayoutGrid v-else :size="19"/>
       </button>
-      <div class="commands">
-        <button v-if="!busy" class="sync" @click="check()"><RefreshCw :size="16"/>一键追更</button>
-        <button v-else class="sync" @click="cancel">取消检查</button>
-        <button class="manage" :aria-pressed="editing" @click="editing=!editing">
-          <Check v-if="editing" :size="17" aria-hidden="true"/><ListChecks v-else :size="17" aria-hidden="true"/>
-          {{editing?'完成管理':'批量管理'}}
-        </button>
-        <details class="more" @toggle="trackMore" @keydown.esc.prevent="closeMore">
-          <summary class="icon" aria-label="更多书架操作" title="更多书架操作"><Ellipsis :size="21"/></summary>
-          <div class="popup">
-            <button @click="closeMore($event);emit('restore')"><Upload :size="17"/>导入备份</button>
-            <button @click="closeMore($event);emit('backup')"><Download :size="17"/>导出收藏和进度</button>
-          </div>
-        </details>
-      </div>
+      <details class="more" @toggle="trackMore" @keydown.esc.prevent="closeMore">
+        <summary class="icon" aria-label="更多书架操作" title="更多书架操作"><Ellipsis :size="21"/></summary>
+        <div class="popup">
+          <button @click="closeMore($event);emit('restore')"><Upload :size="17"/>导入备份</button>
+          <button @click="closeMore($event);emit('backup')"><Download :size="17"/>导出收藏和进度</button>
+        </div>
+      </details>
     </div>
     <p v-if="status" role="status" class="note">{{status}}</p>
     <div v-if="comic&&shortcuts.length" class="tools quick">
@@ -222,25 +212,20 @@ function drop(key:string,picture:Picture) {
 .tools button,.pick,summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .tools button:disabled,.popup button:disabled{opacity:.45;cursor:default}
 .tools button:not(.btn):hover,.tools button[aria-pressed=true],.labels,details button:first-child{color:var(--primary-deep)}
-.filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(112px,auto) 44px auto;gap:8px;align-items:center}
 .inp{min-height:44px;font-size:14px}
 input.inp{flex:1 1 200px;min-width:0}
-select.inp{min-width:0;width:100%;max-width:150px;text-overflow:ellipsis}
-.find{position:relative;min-width:0}
-.find svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--soft-type);pointer-events:none}
-.find .inp{width:100%;padding-left:39px}
 .icon,.quick button,.batch{border-radius:11px;background:var(--tint)}
-.commands,.filters .icon,.commands button,.empty-tools button{display:flex;align-items:center;justify-content:center;gap:6px}
-.commands{padding-left:12px;position:relative}
-.commands:before{content:'';position:absolute;left:0;height:24px;border-left:1px solid var(--rule)}
-.filters .icon{width:44px;height:44px;list-style:none;color:var(--ed-blue)}
+.commands,.commands .icon,.commands button,.empty-tools button{display:flex;align-items:center;justify-content:center;gap:6px}
+.commands .icon{width:44px;height:44px;list-style:none;color:var(--ed-blue)}
+.commands{justify-content:flex-end}
+.commands button.icon{padding:0;flex:none}
 .more summary::-webkit-details-marker{display:none}
 .commands button{min-height:44px;border-radius:11px;white-space:nowrap;padding:0 13px;font-size:14px;font-weight:550}
 .sync{background:var(--primary);color:white}
 .manage{color:var(--primary-deep);background:var(--primary-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 16%,transparent)}
 .manage:hover,.manage[aria-pressed=true]{background:color-mix(in srgb,var(--primary) 10%,var(--primary-soft))}
 .manage[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--primary)}
-.filters .icon:hover,.more[open] .icon,.popup button:hover{background:var(--primary-soft)}
+.commands .icon:hover,.more[open] .icon,.popup button:hover{background:var(--primary-soft)}
 .empty-tools{color:var(--ed-blue)}
 .more{position:relative}
 .popup{position:absolute;z-index:10;top:calc(100% + 6px);right:0;min-width:188px;padding:5px;border-radius:15px;background:var(--surface);border:1px solid var(--rule);box-shadow:0 8px 28px #13284021}
@@ -284,13 +269,12 @@ details .tools{justify-content:space-between}
 .covers .shelf-set .open{flex-direction:column;align-items:stretch;gap:10px}
 .covers .art{width:100%}
 .covers article{padding:0;border:0}
+@media(max-width:360px){
+  .shelf .commands button:not(.icon){padding-inline:7px;gap:4px;font-size:13px}
+}
 @media(max-width:760px){
-  .filters{grid-template-columns:minmax(0,1fr) clamp(92px,28vw,150px) 44px;gap:8px 6px}
-  .find .inp{font-size:16px}
-  .commands{grid-column:1/-1;justify-content:flex-start;padding:0}
-  .commands:before{display:none}
-  .more{margin-left:auto}
-  .filters select{padding-inline:5px;font-size:13px}
+  .commands{justify-content:flex-start;flex-wrap:wrap}
+  .commands .view{margin-left:auto}
   .commands button{padding-inline:10px}
   .quick button{min-height:44px}
   .covers{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}

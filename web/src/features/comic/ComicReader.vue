@@ -176,7 +176,7 @@ function moveTouch(event: TouchEvent) {
             </template>
             <div v-else class="rd-empty">这个书源没有返回章节</div>
           </div>
-          <div v-if="tocPages>1" class="c-toc-pager"><PageNav :page="tocPage" :pages="tocPages" :jumpable="tocPages>7" @change="changeTocPage"/></div>
+          <div v-if="tocPages>1" class="c-toc-pager"><PageNav :page="tocPage" :pages="tocPages" jumpable @change="changeTocPage"/></div>
         </aside>
       </div>
     </Transition>

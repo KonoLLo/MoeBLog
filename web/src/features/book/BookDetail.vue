@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { chapterKey } from '@/lib/chapterChoice'
 import { ArrowUpDown, Loader2, Search } from 'lucide-vue-next'
-import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import LazyImage from '@/components/LazyImage.vue'
@@ -18,7 +17,7 @@ const {
 } = props.model.detail
 const {
   chapters, chapterCount, tocIssue, tocQuery, tocDesc, tocPage, shownChapters,
-  shownChapterCount, tocPages, tocRanges, visibleChapters, goToTocPage,
+  shownChapterCount, tocPages, visibleChapters, goToTocPage,
 } = props.model.directory
 const { read, readFirst, resumeBook } = props.model.reader
 const { switcher, backFromBook, findOtherEdition } = props.model
@@ -93,7 +92,6 @@ function toggleShelf() {
       <div class="toc-tools">
         <div class="toc-heading">
           <h2 class="h-sec">目录</h2>
-          <SelectMenu v-if="tocPages > 1" v-model="tocPage" :options="tocRanges" />
           <button class="btn btn-ghost btn-sm" :aria-pressed="tocDesc" @click="tocDesc = !tocDesc">
             <ArrowUpDown class="size-3.5" />{{ tocDesc ? '倒序' : '正序' }}
           </button>
@@ -140,7 +138,7 @@ function toggleShelf() {
         </template>
       </div>
       <p v-if="chapters.length && !chapterCount" role="status" class="text-dim text-sm mt-3">仅有分卷标题，没有可阅读章节。</p>
-      <PageNav v-if="tocPages > 1" :page="tocPage" :pages="0" :has-next="tocPage < tocPages" @change="goToTocPage" />
+      <PageNav v-if="tocPages > 1" :page="tocPage" :pages="tocPages" jumpable @change="goToTocPage" />
     </section>
   </div>
 </template>
@@ -164,9 +162,7 @@ function toggleShelf() {
   .toc-tools { display: grid; grid-template-columns: minmax(0,1fr); margin-bottom: 6px; }
   .toc-heading { gap: 6px; flex-wrap: nowrap; }
   .toc-heading h2 { flex-shrink: 0; margin-right: auto; }
-  .toc-heading > :deep(.inline-block) { min-width: 0; }
   .toc-heading > button { flex-shrink: 0; padding-inline: 9px; }
-  .toc-heading :deep(.sel-btn) { min-height: 44px; padding-inline: 9px; font-size: 13px; gap: 3px; }
   .toc-range { justify-content: space-between; gap: 6px; }
   .toc-list { gap: 0; }
   .toc-list button {

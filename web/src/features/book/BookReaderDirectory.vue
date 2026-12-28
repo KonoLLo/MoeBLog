@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { chapterKey } from '@/lib/chapterChoice'
+import PageNav from '@/components/PageNav.vue'
 import { Search, X } from 'lucide-vue-next'
 import type { BookPage } from './useBookPage'
 
@@ -8,7 +9,8 @@ const { showToc, err } = props.model.nav
 const { curChapter } = props.model.session
 const { retryToc } = props.model.detail
 const {
-  chapters, chapterCount, tocQuery, tocDesc, shownChapters, shownChapterCount, tocIssue,
+  chapters, chapterCount, tocQuery, tocDesc, shownChapterCount, tocIssue,
+  visibleChapters, tocPage, tocPages, goToTocPage,
 } = props.model.directory
 const { pickChapter } = props.model.reader
 </script>
@@ -45,9 +47,9 @@ const { pickChapter } = props.model.reader
             <button class="b-toc-retry" @click="retryToc">重试目录</button>
           </div>
           <div v-else-if="!chapters.length" class="rd-empty">正在加载目录…</div>
-          <div v-else-if="!shownChapters.length" class="rd-empty">没有匹配的章节</div>
+          <div v-else-if="!visibleChapters.length" class="rd-empty">没有匹配的章节</div>
           <template v-else>
-            <template v-for="c in shownChapters" :key="chapterKey(c)">
+            <template v-for="c in visibleChapters" :key="chapterKey(c)">
               <h4 v-if="c.isVolume" data-volume class="px-4 py-3 font-semibold text-sm break-words">{{c.name}}</h4>
               <button v-else
               class="b-toc-item"
@@ -62,12 +64,15 @@ const { pickChapter } = props.model.reader
             </template>
           </template>
         </div>
+        <PageNav v-if="!err && tocPages > 1" class="b-toc-pager" :page="tocPage" :pages="tocPages" jumpable @change="goToTocPage"/>
       </aside>
     </div>
   </Transition>
 </template>
 
 <style scoped>
+.b-toc-pager { flex:none; padding:4px 8px 12px }
+.b-toc-list > * { flex:none }
 .b-toc-tools {
   flex: none;
   display: flex;

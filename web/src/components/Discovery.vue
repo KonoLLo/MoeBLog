@@ -19,6 +19,21 @@ function pickSource(value: string | number) {
   source.value=value
 }
 const library=ref(false)
+const shelfQuery=ref('')
+const shelfGroup=ref('')
+const groupNames=computed(()=>[...new Set(props.shelf.map(item=>item.group).filter((g):g is string=>!!g))])
+const groupOptions=computed(()=>[
+  {value:'',label:'所有分组'},
+  ...groupNames.value.map(name=>({value:name,label:name})),
+])
+watch(groupNames,names=>{if(!names.includes(shelfGroup.value))shelfGroup.value=''})
+watch(library,active=>{
+  if (!active) shelfQuery.value=shelfGroup.value=''
+})
+function submitShelfSearch(){
+  // 书架随输入实时筛选，提交时收起手机键盘。
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+}
 const backupKind = computed(()=>props.kind==='小说'?'book':'comic')
 const fileInput = ref<HTMLInputElement>()
 function downloadBackup(){
@@ -76,7 +91,10 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
      <button v-if="canBrowse" @click="emit('browse')">分类</button>
      <button :class="{active:library}" :aria-pressed="library" @click="library=true"><Bookmark :size="16"/>我的书架<span v-if="shelf.length">{{shelf.length}}</span></button>
    </div>
-   <component :is="searchComponent||SearchBar" v-model="query" :suggestions="suggestions" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" :model-value="source" :options="options" @update:model-value="pickSource"/></component>
+   <SearchBar v-if="library" v-model="shelfQuery" placeholder="搜索书架" @submit="submitShelfSearch">
+     <SelectMenu :model-value="shelfGroup" :options="groupOptions" sr-label="书架分组" @update:model-value="shelfGroup=String($event)"/>
+   </SearchBar>
+   <component v-else :is="searchComponent||SearchBar" v-model="query" :suggestions="suggestions" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" :model-value="source" :options="options" @update:model-value="pickSource"/></component>
  </div>
 
  <div v-if="!library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">
@@ -85,7 +103,8 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
    <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button>
  </div>
  <div v-if="library" class="d-library">
-    <ShelfPanel :tools="tools" :items="shelf" :comic="backupKind==='comic'" @open="openSaved"
+    <ShelfPanel v-model:query="shelfQuery" v-model:group="shelfGroup" :labels="groupNames"
+      :tools="tools" :items="shelf" :comic="backupKind==='comic'" @open="openSaved"
       @backup="downloadBackup" @restore="fileInput?.click()">
       <template v-if="$slots.cover" #cover="{item}"><slot name="cover" :item="item"/></template>
     </ShelfPanel>

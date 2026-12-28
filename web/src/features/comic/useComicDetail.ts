@@ -1,4 +1,4 @@
-import { mediaPages, PAGE_SIZE } from '@/lib/mediaPages'
+import { mediaPages, CHAPTER_PAGE_SIZE } from '@/lib/mediaPages'
 import { computed, nextTick, onBeforeUnmount, ref, toRaw } from 'vue'
 import { toast } from '@/lib/toast'
 import { isAbortError, RequestScope } from '@/lib/abort'
@@ -32,8 +32,8 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
   const directory=computed(()=>chapterDirectory(toRaw(episodes.value)))
   const descending = ref(false)
   try { descending.value = localStorage.getItem('comic.chapter.desc') === '1' } catch {}
-  const chapterPages = computed(()=>chapterGroupPages(directory.value,chapterGroup.value,PAGE_SIZE))
-  const chapterIndices = computed(()=>chapterGroupSlice(directory.value,chapterGroup.value,chapterPage.value,PAGE_SIZE,descending.value))
+  const chapterPages = computed(()=>chapterGroupPages(directory.value,chapterGroup.value,CHAPTER_PAGE_SIZE))
+  const chapterIndices = computed(()=>chapterGroupSlice(directory.value,chapterGroup.value,chapterPage.value,CHAPTER_PAGE_SIZE,descending.value))
   function selectChapterGroup(group:number){
     if(group<0||group>=directory.value.groups.length||!Number.isSafeInteger(group))return
     chapterGroup.value=group
@@ -50,7 +50,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     try { localStorage.setItem('comic.chapter.desc',reverse?'1':'0') } catch {}
   }
   function locateEpisode(ep?:Chapter|null){
-    const position=chapterLocation(directory.value,ep?episodes.value.indexOf(ep):-1,PAGE_SIZE,descending.value)
+    const position=chapterLocation(directory.value,ep?episodes.value.indexOf(ep):-1,CHAPTER_PAGE_SIZE,descending.value)
     chapterGroup.value=position.group
     chapterPage.value=position.page
   }
@@ -86,49 +86,6 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
   interface TagResults {target: CategoryItem; list:Comic[]; page:number; max:number; more:boolean}
   const tagPool=mediaPages<Comic>(x=>String(x.id))
   const tagResults = ref<TagResults | null>(null)
-  const recommended = computed(() => relatedComics(detail.value?.recommend, curComic.value?.comicId ?? ''))
-  const related = computed(() => tagResults.value?.list ?? recommended.value.slice(0,6))
-  // The original detail model supplies its full Related list. Keep the six
-  // existing image cards; additional entries are local text-only navigation,
-  // never a new cover load, dynamic source callback, or cross-source target.
-  const RECOMMEND_PAGE_SIZE=6, RECOMMEND_LIMIT=240, RECOMMEND_SCAN=1024
-  const recommendationPage=ref(0)
-  const recommendationMore = computed(() => {
-    const ctx=curComic.value
-    const items:{id:string;title:string}[]=[]
-    if(!ctx||!specificEligible.value||!sources.value.some(s=>s.key===ctx.sourceKey))return {items,limited:false}
-    const rows=recommended.value
-    const bound=Math.min(rows.length,6+RECOMMEND_SCAN)
-    const own=(row:Comic,key:string)=>Object.getOwnPropertyDescriptor(toRaw(row),key)
-    for(let i=6;i<bound;i++){
-      const row=rows[i]
-      if(!row||typeof row!=='object')continue
-      const idField=own(row,'id'), sourceField=own(row,'sourceKey'), titleField=own(row,'title')
-      if(!idField||!Object.hasOwn(idField,'value'))continue
-      if(sourceField&&(!Object.hasOwn(sourceField,'value')||sourceField.value!==ctx.sourceKey))continue
-      const id=idField.value
-      if(typeof id!=='string'||!id||id.length>512||id!==id.trim()||id.includes('://')||/[\u0000-\u001f\u007f\\]/.test(id)||/^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(id))continue
-      const raw=titleField&&Object.hasOwn(titleField,'value')?titleField.value:null
-      const title=typeof raw==='string'&&raw.length<=512&&raw.trim()&&!/[\u0000-\u001f\u007f]/.test(raw)?raw:id
-      if(items.length>=RECOMMEND_LIMIT)return {items,limited:true}
-      items.push({id,title})
-    }
-    return {items,limited:rows.length>bound}
-  })
-  const recommendationPages=computed(()=>Math.ceil(recommendationMore.value.items.length/RECOMMEND_PAGE_SIZE))
-  const shownRecommendationPage=computed(()=>Math.min(recommendationPage.value,recommendationPages.value))
-  const recommendationRows=computed(()=>{
-    const page=shownRecommendationPage.value
-    return page?recommendationMore.value.items.slice((page-1)*RECOMMEND_PAGE_SIZE,page*RECOMMEND_PAGE_SIZE):[]
-  })
-  function changeRecommendationPage(page:number) {
-    if(!tagResults.value&&Number.isInteger(page)&&page>=1&&page<=recommendationPages.value)recommendationPage.value=page
-  }
-  function openRecommendation(id:string) {
-    const ctx=curComic.value
-    if(!ctx||tagResults.value||!recommendationRows.value.some(row=>row.id===id))return
-    void openComic(ctx.sourceKey,id)
-  }
   const relatedPanel = ref<HTMLElement | null>(null)
   const tagScope = new RequestScope()
   const tagBusy = ref(false)
@@ -181,7 +138,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     })
   }
   let beforeDetail = {top:0, group:0, page:1, chapters:0}
-  const historyStack: {ctx:ReaderContext; info:Comic; chapters:Chapter[]; tags:TagResults|null; recommendationPage:number; position:ReturnType<typeof detailPosition>}[] = []
+  const historyStack: {ctx:ReaderContext; info:Comic; chapters:Chapter[]; tags:TagResults|null; position:ReturnType<typeof detailPosition>}[] = []
 
   let openToken = 0
 
@@ -192,7 +149,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     media.cancelImages()
     if (!retry && stage.value === 'detail' && detail.value && curComic.value) {
       historyStack.push({ctx:curComic.value, info:detail.value, chapters:episodes.value,
-        tags:tagResults.value, recommendationPage:recommendationPage.value, position:detailPosition()})
+        tags:tagResults.value, position:detailPosition()})
       if (historyStack.length > 12) historyStack.shift()
     } else if (!retry) {
       historyStack.length = 0
@@ -202,7 +159,6 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
       stage.value = 'detail'
     }
     closeTags()
-    recommendationPage.value=0
     window.scrollTo({top:0,behavior:'instant'})
     detail.value = null
     episodes.value = []
@@ -266,12 +222,10 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
       chapterGroup.value=Math.min(previous.position.group,Math.max(0,directory.value.groups.length-1))
       chapterPage.value=Math.min(previous.position.page||1,Math.max(1,chapterPages.value))
       tagResults.value = previous.tags
-      recommendationPage.value=previous.recommendationPage
       err.value = ''
       restorePosition(previous.position)
       return
     }
-    recommendationPage.value=0
     stage.value = fromStage.value
     if (leavingDetail) restorePosition(beforeDetail)
     fromStage.value = 'home'
@@ -293,9 +247,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     openComic, curComic, detail, episodes, recentEp, directory, chapterGroup, chapterPage,
     locateEpisode, specificEligible, canJumpPreview, pauseTags, detailPosition, restorePosition,
     backHome, descending, chapterPages, chapterIndices, selectChapterGroup,
-    changeChapterPage, setChapterOrder, curComicSourceName, tagGroups, tagResults, related,
-    recommendationPage, recommendationMore, recommendationPages, shownRecommendationPage,
-    recommendationRows, changeRecommendationPage, openRecommendation, relatedPanel, tagBusy, closeTags,
+    changeChapterPage, setChapterOrder, curComicSourceName, tagGroups, tagResults, relatedPanel, tagBusy, closeTags,
     findTag, historyStack, retryDetail,
   }
 }

@@ -1,4 +1,5 @@
 export const PAGE_SIZE = 18
+export const CHAPTER_PAGE_SIZE = 60
 
 type MediaBatch<T> = { items: T[]; more: boolean }
 

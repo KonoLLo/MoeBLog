@@ -1,4 +1,4 @@
-import { PAGE_SIZE } from '@/lib/mediaPages'
+import { CHAPTER_PAGE_SIZE } from '@/lib/mediaPages'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
@@ -59,8 +59,8 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
   const tocList = ref<HTMLElement>()
   const tocGroup=ref(0)
   const tocPage=ref(1)
-  const tocPages=computed(()=>chapterGroupPages(directory.value,tocGroup.value,PAGE_SIZE))
-  const tocIndices=computed(()=>chapterGroupSlice(directory.value,tocGroup.value,tocPage.value,PAGE_SIZE))
+  const tocPages=computed(()=>chapterGroupPages(directory.value,tocGroup.value,CHAPTER_PAGE_SIZE))
+  const tocIndices=computed(()=>chapterGroupSlice(directory.value,tocGroup.value,tocPage.value,CHAPTER_PAGE_SIZE))
   function selectTocGroup(group:number){
     if(group<0||group>=directory.value.groups.length||!Number.isSafeInteger(group))return
     tocGroup.value=group
@@ -225,7 +225,7 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
 
   function openToc() {
     setOpen.value = false
-    const position=chapterLocation(directory.value,epIndex.value,PAGE_SIZE)
+    const position=chapterLocation(directory.value,epIndex.value,CHAPTER_PAGE_SIZE)
     tocGroup.value=position.group
     tocPage.value=position.page
     tocOpen.value = true

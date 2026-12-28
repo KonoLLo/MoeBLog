@@ -32,7 +32,7 @@ export function useBookReader(
 ) {
   const { stage, err, readerScope, prefetchScope, showSet, showToc, chromeVisible } = nav
   const { curSource, srcIndex } = registry
-  const { chapters, tocQuery, tocIssue, tocPage, tocStart, tocPageSize, shownChapters, tocDrawerList } = directory
+  const { chapters, tocQuery, tocIssue, tocStart, locateChapter, shownChapters, tocDrawerList } = directory
   const { ownerProgress, shelf, saved, posKey, saveProgress } = library
   const {
     curChapter, chapterTitle, html, imagePages, imageRecent, imagePositions, loadingChapter,
@@ -296,6 +296,7 @@ export function useBookReader(
     showSet.value = false
     showToc.value = true
     if (tocQuery.value) tocQuery.value = ''
+    locateChapter(curChapter.value?.url)
     void nextTick(() => {
       const root = tocDrawerList.value
       if (!root) return
@@ -323,8 +324,7 @@ export function useBookReader(
     // 正文加载失败不应盖住已经可用的目录。
     err.value = ''
     if (!shownChapters.value.some(c => c.url === curChapter.value?.url)) tocQuery.value = ''
-    const index = shownChapters.value.findIndex(c => c.url === curChapter.value?.url)
-    if (index >= 0) tocPage.value = Math.floor(index / tocPageSize) + 1
+    const index = locateChapter(curChapter.value?.url)
     recordPosition()
     activeKey.value=''
     readerScope.abort()
@@ -333,7 +333,7 @@ export function useBookReader(
     stage.value = 'detail'
     imagePages.value=[]
     void nextTick(() => {
-      const row = tocStart.value?.querySelectorAll('.toc-list [data-toc-row]')[index % tocPageSize]
+      const row = tocStart.value?.querySelectorAll('.toc-list [data-toc-row]')[index]
       if (stage.value === 'detail' && row) row.scrollIntoView({block: 'center', behavior:'instant'})
     })
   }

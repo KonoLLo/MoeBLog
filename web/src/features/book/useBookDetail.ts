@@ -29,7 +29,7 @@ export function useBookDetail(
   const { sources, srcIndex, curSource, selectSource } = registry
   const { results, workKey, q, search } = query
   const { invalidateLists } = discovery
-  const { chapters, tocIssue, tocPage, tocQuery, shownChapters, tocPageSize } = directory
+  const { chapters, tocIssue, tocPage, tocQuery, locateChapter } = directory
   const { ownerProgress, progressAll, posKey } = library
   const { imageRecent, imagePositions, imagePages, html, loadingChapter } = session
 
@@ -134,8 +134,7 @@ export function useBookDetail(
           if (seq !== detailSeq || signal.aborted) return
         }
         chapters.value = rows
-        const at=recentChapter.value?shownChapters.value.indexOf(recentChapter.value):-1
-        tocPage.value=at<0?1:Math.floor(at/tocPageSize)+1
+        locateChapter(recentChapter.value?.url)
         if (!list.length) err.value = '书源未返回可用章节，请重试或切换书源。'
       })])
       if (seq !== detailSeq || signal.aborted) return
