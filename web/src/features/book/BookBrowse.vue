@@ -103,12 +103,13 @@ const { openBook, openSaved, backHome } = props.model
       :title="activeCategory ? sourceName(activeCategory.srcIndex) : '浏览全部小说'"
       :category="activeCategory?.name || '全部'"
       :category-key="activeCategory?.key"
+      :back-label="stage === 'section' ? '返回' : '返回首页'"
+      :count="browseShown.length + ' 本'"
+      v-model:sort="browseSort"
+      :sort-options="activeCategory?.ranked ? undefined : SORT_OPTIONS"
+      @back="backHome"
     >
-      <template #back>
-        <BrowseBar :back-label="stage === 'section' ? '返回' : '返回首页'" @back="backHome"/>
-      </template>
-      <template #count><span class="catalog-count">{{ browseShown.length }} 本</span></template>
-      <template #pills>
+      <template #pills="{ close }">
         <button
           v-for="category in categories"
           :key="category.key"
@@ -116,16 +117,9 @@ const { openBook, openSaved, backHome } = props.model
           class="chip"
           :class="{ on: activeCategory?.key === category.key }"
           :aria-pressed="activeCategory?.key === category.key"
-          @click="selectCategory(category)"
+          @click="selectCategory(category); close()"
         >
           {{ category.name }}
-        </button>
-      </template>
-
-      <template #filters>
-        <SelectMenu v-if="!activeCategory?.ranked" v-model="browseSort" :options="SORT_OPTIONS" />
-        <button v-if="browseSort !== 'default'" class="btn btn-ghost btn-sm" @click="browseSort = 'default'">
-          清除筛选
         </button>
       </template>
 
@@ -144,7 +138,7 @@ const { openBook, openSaved, backHome } = props.model
           :title="b.name"
           :cover="b.cover"
           :sub="b.author"
-          :tag="activeCategory?.ranked ? String((catPage - 1) * PAGE_SIZE + i + 1) : sourceName(b.srcIndex)"
+          :tag="activeCategory?.ranked ? String((catPage - 1) * PAGE_SIZE + i + 1) : b.srcIndex === activeCategory?.srcIndex ? undefined : sourceName(b.srcIndex)"
           @click="openBook(b.srcIndex, b.url, b.name, false, b.mediaKind)"
         />
       </MediaGrid>

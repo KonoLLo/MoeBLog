@@ -169,8 +169,10 @@ onBeforeUnmount(() => {
       @keydown="onBtnKeydown"
     >
       <span v-if="props.srLabel" class="sr-only">{{ props.srLabel }}：</span>
-      <span class="truncate">{{ current?.label ?? '请选择' }}</span>
-      <ChevronDown class="size-4 shrink-0 text-faint transition-transform duration-200" :class="{ 'rotate-180': open }" />
+      <slot name="trigger" :label="current?.label ?? '请选择'">
+        <span class="truncate">{{ current?.label ?? '请选择' }}</span>
+        <ChevronDown class="size-4 shrink-0 text-faint transition-transform duration-200" :class="{ 'rotate-180': open }" />
+      </slot>
     </button>
   </div>
 

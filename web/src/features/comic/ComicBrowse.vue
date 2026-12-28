@@ -131,12 +131,14 @@ const { openComic, backHome, openSaved } = props.model
   <!-- ===== 浏览页：完整分类筛选 + 网格 ===== -->
   <div v-else-if="stage === 'browse' || stage === 'section'" class="flex flex-col gap-7">
     <BrowsePanel :title="catSource?.name || catalogTitle" :category-key="curCat"
-      :category="curCat?.kind==='ranking' ? catalogTitle+' · '+curCat.label : curCat?.label || '全部'">
-      <template #back>
-        <BrowseBar :back-label="stage === 'section' ? '返回' : '返回首页'" @back="backHome"/>
-      </template>
-      <template #count><span class="catalog-count">{{ browseShown.length }} 部</span></template>
-      <template #pills>
+      :category="curCat?.kind==='ranking' ? catalogTitle+' · '+curCat.label : curCat?.label || '全部'"
+      :back-label="stage === 'section' ? '返回' : '返回首页'"
+      :count="browseShown.length + ' 部'"
+      v-model:sort="browseSort"
+      :sort-options="curCat?.kind === 'ranking' ? undefined : SORT_OPTIONS"
+      @back="backHome"
+    >
+      <template #pills="{ close }">
         <div v-if="catSource && catCatalog.length > 1" class="w-full flex flex-wrap items-center gap-2">
           <span class="text-faint text-xs">书源</span>
           <SelectMenu :model-value="catSource.key"
@@ -147,7 +149,7 @@ const { openComic, backHome, openSaved } = props.model
           <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
           <template v-for="(c,i) in part.items" :key="i">
             <button class="chip" :aria-pressed="curCat === c" :class="{ on: curCat === c }"
-              @click="loadCategory(c,1,{explicitPreset:true})">{{ c.label }}</button>
+              @click="loadCategory(c,1,{explicitPreset:true}); close()">{{ c.label }}</button>
             <button v-if="c.moreTarget && canExploreMore(catSource)" class="chip explore-more"
               @click="openExploreMore(c)">{{ c.label }} · 查看更多</button>
           </template>
@@ -155,17 +157,13 @@ const { openComic, backHome, openSaved } = props.model
       </template>
 
       <template #filters>
-        <SelectMenu v-if="curCat?.kind !== 'ranking'" v-model="browseSort" :options="SORT_OPTIONS" />
         <template v-for="(filter,i) in catFilters" :key="i">
-          <div v-if="filter.choices.length" class="flex items-center gap-2">
+          <div v-if="filter.choices.length" class="source-filter flex items-center gap-2">
             {{ filter.label }}
-            <SelectMenu :model-value="filter.value" :options="filter.choices"
+            <SelectMenu :sr-label="filter.label || ('筛选条件 ' + (i+1))" :model-value="filter.value" :options="filter.choices"
               @update:model-value="value => { filter.value = String(value); if (curCat) loadCategory(curCat, 1, {retainFilters:true}) }" />
           </div>
         </template>
-        <button v-if="browseSort !== 'default'" class="btn btn-ghost btn-sm" @click="browseSort = 'default'">
-          重置本页排序
-        </button>
       </template>
 
       <div v-if="catError && curCat" class="empty" role="status">
@@ -179,7 +177,7 @@ const { openComic, backHome, openSaved } = props.model
           :title="c.title || c.id"
           :cover="c.cover"
           :sub="c.subTitle"
-          :tag="curCat?.kind === 'ranking' ? String((catPage - 1) * PAGE_SIZE + i + 1) : sourceName(c.sourceKey)"
+          :tag="curCat?.kind === 'ranking' ? String((catPage - 1) * PAGE_SIZE + i + 1) : c.sourceKey === catSource?.key ? undefined : sourceName(c.sourceKey)"
           @click="openComic(c.sourceKey, c.id)"
         >
           <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
