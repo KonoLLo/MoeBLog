@@ -1,4 +1,4 @@
-import { discoveryRows } from '@/lib/discoveryRows'
+import { loadFeatured } from '@/lib/discoveryRows'
 import { mediaPages } from '@/lib/mediaPages'
 import { runSources } from '@/lib/mediaTasks'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -8,7 +8,7 @@ import { callSource, type LoadedSource } from '@/lib/comicWorker'
 import { comicTagSuggestions } from '@/lib/comicTagSuggestions'
 import { mergeCategoryPreset } from '@/lib/comicCategoryPreset'
 import { loadSearchLevels } from '@/lib/sourceSearch'
-import { previewGroups, previewRow, readBatch, readCatalog, type Catalog, type ListedComic, type SectionRow } from './comicCatalog'
+import { previewRow, readBatch, readCatalog, type Catalog, type ListedComic, type SectionRow } from './comicCatalog'
 import type { ComicNavigation } from './navigation'
 import type { ComicSourcesModel } from './useComicSources'
 import type { ComicSearchModel } from './useComicSearch'
@@ -63,27 +63,25 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
     throwIfAborted(signal)
     catCatalog.value = targets.flatMap(src => entries.get(src.key) ?? [])
     catSource.value = catCatalog.value[0]?.src ?? null
-    const jobs = catCatalog.value.flatMap(entry =>
-      previewGroups(entry, !srcKey.value).map((choices, index) => ({ src: entry.src, choices, index })))
-    // 先展示已返回的栏目，最终顺序只取决于声明，不受响应快慢影响。
-    const publish = discoveryRows<typeof jobs[number], SectionRow>(jobs)
+    const jobs = catCatalog.value.flatMap(({ src, parts }) =>
+      parts.flatMap(part => part.items).map((item, index) => ({ src, item, index })))
     let verification = false
-    await runSources(jobs, signal, async ({ src, choices }) => {
+    const describe = ({ item }: typeof jobs[number]) => ({
+      title: item.kind === 'ranking' ? item.category + ' · ' + item.label : item.label,
+      ranked: item.kind === 'ranking',
+    })
+    await loadFeatured(jobs, signal, describe, async job => {
+      const { src, item, index } = job
       try {
-        return await previewRow(src, sourceIds.get(src.key) ?? 0, choices, signal, fresh)
+        const result = await previewRow(src, sourceIds.get(src.key) ?? 0, item, signal, fresh)
+        return result && {
+          ...result, ...describe(job), key: JSON.stringify([src.key, index]), src, sourceName: src.name,
+        }
       } catch (error) {
         if (String(error).includes('浏览器验证')) verification = true
         return null
       }
-    }, (result, job) => {
-      if (!result) return
-      const { item } = result
-      const ranked = item.kind === 'ranking'
-      sections.value = publish(job, {
-        ...result, key: JSON.stringify([job.src.key, job.index]), src: job.src, sourceName: job.src.name,
-        title: ranked ? item.category + ' · ' + item.label : item.label, ranked,
-      })
-    })
+    }, row => JSON.stringify([row.src.key, row.items.map(x => x.id)]), rows => { sections.value = rows })
     throwIfAborted(signal)
     if (!sections.value.length && jobs.length) homeErr.value = verification ? '源站要求浏览器验证，请切换漫画源' : '书源暂未返回可用内容'
   }

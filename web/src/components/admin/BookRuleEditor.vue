@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ApiError, put } from '@/lib/api'
-import { loadBookRule, type CheckTarget } from '@/lib/bookChecks'
+import { api, ApiError, put } from '@/lib/api'
+import type { BookSource } from '@/lib/bookSource'
 import { maxSampleLength, previewRule } from '@/lib/bookRulePreview'
 import { bookRuleGroups, maxRuleLength, ruleField } from '../../../../src/lib/bookRuleFields'
 import { problem, within } from '@/lib/mediaRuntime'
@@ -9,10 +9,10 @@ import { cacheDeletePrefix } from '@/lib/sessionCache'
 import { toast } from '@/lib/toast'
 import SourceModal from './SourceModal.vue'
 
-const props=defineProps<{target:CheckTarget}>()
+const props=defineProps<{target:{id:number;name:string}}>()
 const emit=defineEmits<{close:[];saved:[];unauthorized:[]}>()
 const controller=new AbortController()
-const source=shallowRef<Awaited<ReturnType<typeof loadBookRule>>['src']>()
+const source=shallowRef<BookSource>()
 const error=ref('')
 const saving=ref(false)
 const previewing=ref(false)
@@ -30,8 +30,14 @@ watch([choice,draft,sample],()=>{output.value='';discard.value=false})
 onBeforeUnmount(()=>controller.abort())
 onMounted(async()=>{
   try {
-    const loaded=await within(controller.signal,8000,signal=>loadBookRule(props.target.id,signal))
-    source.value=loaded.src
+    const {id}=props.target
+    const loaded=await within(controller.signal,8000,signal=>api<{
+      source:{id:number;name:string;source_url:string;rule_json:string}
+    }>('/api/read/admin/sources/'+id,{signal,cache:'no-store'}))
+    const rule:BookSource=JSON.parse(loaded.source.rule_json)
+    if(loaded.source.id!==id || !rule || typeof rule!=='object' || Array.isArray(rule)) throw Error('规则解析异常')
+    source.value={...rule,sourceId:id,bookSourceUrl:rule.bookSourceUrl||loaded.source.source_url,
+      bookSourceName:rule.bookSourceName||loaded.source.name}
   } catch(e) {
     if(e instanceof ApiError && e.status===401)return emit('unauthorized')
     error.value='无法读取书源规则，请关闭后重试。'

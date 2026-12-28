@@ -2,6 +2,7 @@
 import {readBackup,importBackup} from '@/lib/readerBackup'
 import {toast} from '@/lib/toast'
 import {originals,snapshot,type SnapshotKind} from '@/lib/sourceSnapshot'
+import {isFeaturedChart} from '@/lib/discoveryRows'
 import {computed,ref,watch,type Component} from 'vue'
 import {ChevronRight,BookOpen,Bookmark} from 'lucide-vue-next'
 import ShelfPanel from './ShelfPanel.vue'
@@ -57,8 +58,13 @@ watch(()=>[props.snapshotKind,props.snapshotSourceId,source.value,props.loading,
   if(!props.snapshotKind || props.loading || source.value==null || (!props.sections.length&&!props.error))return
   try{previous.value=snapshot(props.snapshotKind,source.value,props.sections,localStorage,props.snapshotSourceId)}catch{}
 },{immediate:true})
-const displayed=computed(()=>props.sections.length?props.sections:previous.value)
-// 双栏仅在书源本身按“榜单、普通栏目”排列时使用，始终保持原顺序。
+// 旧缓存可能只保留栏目名。只在精选页把榜单排在前面，分类仍按源顺序浏览。
+const displayed=computed(()=>{
+  const rows=props.sections.length ? props.sections : previous.value.map(row=>({
+    ...row,ranked:row.ranked||isFeaturedChart(row.title),
+  }))
+  return rows.length===2 && rows[1].ranked && !rows[0].ranked ? [rows[1],rows[0]] : rows
+})
 const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked &&
   !displayed.value[1].ranked && displayed.value[0].items.length>=3)
 </script>
@@ -66,9 +72,9 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
 <section class="discovery">
  <div class="d-head browse-hero card">
    <div class="d-nav"><h1>{{kind||"漫画"}}</h1>
-     <button :class="{active:!library}" @click="library=false">精选</button>
+     <button :class="{active:!library}" :aria-pressed="!library" @click="library=false">精选</button>
      <button v-if="canBrowse" @click="emit('browse')">分类</button>
-     <button :class="{active:library}" @click="library=true"><Bookmark :size="16"/>我的收藏<span v-if="shelf.length">{{shelf.length}}</span></button>
+     <button :class="{active:library}" :aria-pressed="library" @click="library=true"><Bookmark :size="16"/>我的书架<span v-if="shelf.length">{{shelf.length}}</span></button>
    </div>
    <component :is="searchComponent||SearchBar" v-model="query" :suggestions="suggestions" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" :model-value="source" :options="options" @update:model-value="pickSource"/></component>
  </div>
@@ -79,14 +85,11 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
    <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button>
  </div>
  <div v-if="library" class="d-library">
-    <ShelfPanel :tools="tools" :items="shelf" :comic="backupKind==='comic'" @open="openSaved">
+    <ShelfPanel :tools="tools" :items="shelf" :comic="backupKind==='comic'" @open="openSaved"
+      @backup="downloadBackup" @restore="fileInput?.click()">
       <template v-if="$slots.cover" #cover="{item}"><slot name="cover" :item="item"/></template>
     </ShelfPanel>
-    <div class="flex items-center justify-end gap-3 text-sm text-primary-deep">
-      <button type="button" @click="downloadBackup">导出收藏和进度</button>
-      <button type="button" @click="fileInput?.click()">导入备份</button>
-      <input ref="fileInput" hidden type="file" accept=".json,application/json" @change="restoreBackup">
-    </div>
+    <input ref="fileInput" hidden type="file" accept=".json,application/json" @change="restoreBackup">
  </div>
  <div v-else-if="displayed.length" class="bookcase" :class="{split}">
   <section v-for="row in displayed" :key="row.key" :class="{rail:split&&!row.ranked, paired:row.items.length>=5}">

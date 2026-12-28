@@ -86,36 +86,15 @@ export interface SectionRow {
   item: CategoryItem
 }
 
-// 探索分区分别预览。每个榜单预览首个可用周期，分类树只试读少量入口。
-export function previewGroups(catalog: Catalog, aggregate: boolean) {
-  const explore: CategoryItem[][] = [], categories: CategoryItem[][] = [], rankings: CategoryItem[][] = []
-  for (const part of catalog.parts) {
-    const kind = part.items[0]?.kind
-    if (kind === 'explore') explore.push(...part.items.map(item => [item]))
-    else if (kind === 'ranking') rankings.push(part.items)
-    else categories.push(part.items)
-  }
-  if (aggregate) return [[...explore.flat(), ...rankings.flat(), ...categories.flat()].slice(0, 3)]
-  return [...explore, ...categories.slice(0, 2), ...rankings]
-}
-
 export async function previewRow(
-  src: LoadedSource, sourceId: number, choices: CategoryItem[], signal: AbortSignal, fresh: boolean,
+  src: LoadedSource, sourceId: number, item: CategoryItem, signal: AbortSignal, fresh: boolean,
 ) {
-  let lastError: unknown
-  for (const item of choices.slice(0, 3)) {
-    throwIfAborted(signal)
-    try {
-      const batch = await measure('漫画', sourceId, '分区', () => within(signal, 12000, active =>
-        readBatch(src, item, 1, active, undefined, fresh && item.partIndex == null)))
-      const unique = new Map<string, ListedComic>()
-      for (const comic of batch.items) {
-        if (!unique.has(String(comic.id))) unique.set(String(comic.id), comic)
-        if (unique.size === 6) break
-      }
-      if (unique.size) return { item, items: [...unique.values()] }
-    } catch (error) { lastError = error }
+  const batch = await measure('漫画', sourceId, '分区', () => within(signal, 12000, active =>
+    readBatch(src, item, 1, active, undefined, fresh && item.partIndex == null)))
+  const unique = new Map<string, ListedComic>()
+  for (const comic of batch.items) {
+    if (!unique.has(String(comic.id))) unique.set(String(comic.id), comic)
+    if (unique.size === 6) break
   }
-  if (lastError) throw lastError
-  return null
+  return unique.size ? { item, items: [...unique.values()] } : null
 }

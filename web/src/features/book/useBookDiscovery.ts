@@ -1,7 +1,6 @@
-import { discoveryRows } from '@/lib/discoveryRows'
+import { loadFeatured } from '@/lib/discoveryRows'
 import { loadSiteConfig } from '@/lib/siteConfig'
 import { measure, within } from '@/lib/mediaRuntime'
-import { runSources } from '@/lib/mediaTasks'
 import { bookLoadFailure, bookLoadMessage, type BookLoadState } from '@/lib/bookLoadStatus'
 import { computed, ref } from 'vue'
 import { isAbortError } from '@/lib/abort'
@@ -76,11 +75,10 @@ export function useBookDiscovery(
           }))
           if (selected !== -1) categories.value = filters
 
-          const publish = discoveryRows<BookCategory, BookSection>(filters)
-          let previewCovers = 0
-          await runSources(filters, signal, async category => {
+          await loadFeatured(filters, signal, cat => ({ title: cat.name, ranked: cat.ranked }), async category => {
+            let list: BookItem[]
             try {
-              return await measure('小说', src.sourceId ?? 0, '发现',
+              list = await measure('小说', src.sourceId ?? 0, '发现',
                 () => within(signal, 9500, active => exploreCategory(src, category.url, 1, { signal: active, fresh })),
                 items => items.length > 0)
             } catch (error) {
@@ -88,22 +86,21 @@ export function useBookDiscovery(
               if (!signal.aborted && state) states.push(state)
               throw error
             }
-          }, (list, category) => {
             const items: BookSection['items'] = []
             appendListedBooks(items, new Set(), list, index)
             if (!items.length) {
               states.push('empty')
-              return
+              return null
             }
-            categories.value = filters
-            sections.value = publish(category, {
+            return {
               key: category.key, ranked: category.ranked, srcIndex: index, sourceName: sourceName(index),
               title: category.name, category, items: items.slice(0, 6),
-            })
-            if (previewCovers++ < 2) {
-              const row = sections.value.find(row => row.key === category.key)
-              if (row) void fillMissingCovers(row.items, signal)
             }
+          }, row => JSON.stringify(row.items.map(x => x.url)), (rows, added) => {
+            categories.value = filters
+            sections.value = rows
+            const row = sections.value.find(row => row.key === added.key)
+            if (row) void fillMissingCovers(row.items, signal)
           })
           if (signal.aborted) return
           if (sections.value.length) {
