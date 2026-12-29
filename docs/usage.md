@@ -75,7 +75,11 @@ id = "<你的 KV 命名空间 ID>"
 | 部署命令 | `npx wrangler deploy` |
 | 构建环境变量 | 若 Node 版本过低，添加 `NODE_VERSION=24` |
 
-也可通过 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog) 从上游创建项目。核对导入的仓库、资源和 R2 桶名。如果向导无法调整现有桶名，先修改自己的 Fork，再按上面的流程连接。
+#### 从上游模板直接部署
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
+
+点击按钮后，核对导入的仓库、资源和 R2 桶名。如果向导无法调整桶名，先修改自己的 Fork，再按上面的流程连接。
 
 ### 通过 Wrangler 部署
 

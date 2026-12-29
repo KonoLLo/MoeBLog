@@ -43,13 +43,15 @@ MoeBLog 将 Vue 3 与 Tailwind CSS 前端、Hono API 和静态资源部署到**�
 > [!IMPORTANT]
 > **新站先检查 [wrangler.toml](wrangler.toml) 中的 R2 配置。** 仓库预设桶名为 `hidekk`。不用 R2 时移除整个 `[[r2_buckets]]` 配置块。使用 R2 时改成自己账号中的实际桶名，保留 `IMG_BUCKET` 绑定。已有站点请先看[更新与回退](docs/usage.md#更新与回退)。
 
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
+
+点击按钮可直接导入上游模板。如需先调整 R2 配置，请使用自己的 Fork 部署。
+
 | 方式 | 适合谁 | 操作 |
 | --- | --- | --- |
 | Git 自动部署 | 希望推送到自己的 Fork 后自动更新 | [连接 Workers Builds](docs/usage.md#通过-git-自动部署) |
 | Wrangler 命令行 | 希望自己管理资源和发布时机 | [创建资源并部署](docs/usage.md#通过-wrangler-部署) |
 | 编程 Agent | 已在 Codex 等工具中打开仓库 | [Agent 部署教程](docs/usage.md#agent-部署教程)，含可直接使用的指令 |
-
-也可以从 [Deploy to Cloudflare](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog) 导入上游模板。这个入口读取上游配置，若需要先改 R2 桶名，建议改用自己的 Fork。
 
 部署完成后，检查 Worker 的 `DB` 和 `CACHE` 绑定，再添加运行时 Secret `ADMIN_PASSWORD`。访问 `/admin/` 登录，保存站点名称并刷新首页。完整步骤见[首次登录](docs/usage.md#首次登录)。
 
