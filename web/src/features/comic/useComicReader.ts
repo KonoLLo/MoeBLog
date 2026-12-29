@@ -72,7 +72,7 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
     tocPage.value=page
     void nextTick(()=>{if(tocList.value)tocList.value.scrollTop=0})
   }
-  let beforeReader = {top:0, group:0, page:1, chapters:0}
+  let beforeReader = {top:0, query:'', group:0, page:1, chapters:0}
   let readerSeq = 0
   function jumpPreview(index:number){
     if(!canJumpPreview.value||!Number.isSafeInteger(index)||index<0)return

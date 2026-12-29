@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { nextTick, ref, watch, type Component } from 'vue'
 import SearchBar from './SearchBar.vue'
-import ComicTagSearchBar from './ComicTagSearchBar.vue'
 import SelectMenu, { type SelectOption } from './SelectMenu.vue'
 
-defineProps<{
-  kind: '小说' | '漫画'
+const props = defineProps<{
+  kind: string
+  deferSource?: boolean
+  searchComponent?: Component
   options: SelectOption[]
   suggestions?: readonly { value: string; label: string; detail: string }[]
 }>()
@@ -14,6 +15,11 @@ const source = defineModel<string | number>('source', { required: true })
 const emit = defineEmits<{ search: [] }>()
 // 切换全局来源会清空当前分类并取消搜索。提交时再切换，等来源监听器处理完再搜索。
 const selected = ref(source.value)
+watch([source, () => props.deferSource], () => { selected.value = source.value })
+function pick(value: string | number) {
+  selected.value = value
+  if (!props.deferSource) source.value = value
+}
 async function submit() {
   if (source.value !== selected.value) {
     source.value = selected.value
@@ -24,10 +30,8 @@ async function submit() {
 </script>
 
 <template>
-  <div class="catalog-search browse-hero card">
-    <component :is="kind === '漫画' ? ComicTagSearchBar : SearchBar" v-model="query"
-      :placeholder="'搜索' + kind" :suggestions="selected === source ? suggestions : undefined" @submit="submit">
-      <SelectMenu v-if="options.length" v-model="selected" :options="options" sr-label="搜索来源" />
-    </component>
-  </div>
+  <component :is="searchComponent || SearchBar" v-model="query"
+    :placeholder="'搜索' + kind" :suggestions="selected === source ? suggestions : undefined" @submit="submit">
+    <SelectMenu v-if="options.length" :model-value="selected" :options="options" sr-label="搜索来源" @update:model-value="pick" />
+  </component>
 </template>

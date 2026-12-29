@@ -8,7 +8,6 @@ import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
-import CatalogSearch from '@/components/CatalogSearch.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import type { BookPage } from './useBookPage'
 
@@ -31,9 +30,80 @@ const { openBook, openSaved, backHome } = props.model
 
 <template>
   <!-- ===== 首页 ===== -->
-  <Discovery v-if="stage==='home'" kind="小说" :snapshot-source-id="curSource?.sourceId" :snapshot-kind="curSource?.enabledExplore === false ? undefined : bookKind(curSource?.bookSourceUrl)" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" :sections="bookRows" :loading="booting || loadingSections" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || sectionsErr" @retry="boot(true)" :canBrowse="!!categories.length" :tools="model.library" :shelf="displayShelf" @browse="openBrowse" @search="search(1)" @pick="openBook" @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"/>
+  <Discovery v-if="stage !== 'results'"
+    :catalog="stage === 'browse' || stage === 'section'"
+    @home="backHome" kind="小说" :snapshot-source-id="curSource?.sourceId"
+    :snapshot-kind="curSource?.enabledExplore === false ? undefined : bookKind(curSource?.bookSourceUrl)"
+    v-model:query="q" v-model:source="srcIndex"
+    :options="sourceOptions"
+    :sections="bookRows"
+    :loading="booting || loadingSections"
+    @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()"
+    :error="err || sectionsErr" @retry="boot(true)" :canBrowse="!!categories.length"
+    :tools="model.library" :shelf="displayShelf"
+    @browse="openBrowse" @search="search(1)"
+    @pick="openBook"
+    @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"
+  >
+    <template #catalog>
+      <BrowsePanel
+        :title="activeCategory ? sourceName(activeCategory.srcIndex) : '浏览全部小说'"
+        :category="activeCategory?.name || '全部'"
+        :category-key="activeCategory?.key"
+        catalog
+        :count="browseShown.length + ' 本'"
+        v-model:sort="browseSort"
+        :sort-options="activeCategory?.ranked ? undefined : SORT_OPTIONS"
+      >
+        <template #pills="{ close }">
+          <div class="category-group">
+            <button
+              v-for="category in categories"
+              :key="category.key"
+              :title="category.name"
+              type="button"
+              class="chip"
+              :class="{ on: activeCategory?.key === category.key }"
+              :aria-pressed="activeCategory?.key === category.key"
+              @click="selectCategory(category); close()"
+            >
+              <span>{{ category.name }}</span>
+            </button>
+          </div>
+        </template>
+
+        <p v-if="categoryMessage" role="status" class="text-sm text-dim">
+          {{ categoryMessage }}
+          <button type="button" class="btn btn-ghost btn-sm" @click="retryCategory">重试</button>
+        </p>
+        <MediaGrid
+          v-if="loadingCat || browseShown.length || !categoryMessage"
+          :loading="loadingCat"
+          :empty="!browseShown.length ? '这个分类没有内容' : ''"
+        >
+          <MediaCard
+            v-for="(b, i) in browseShown"
+            :key="b.url"
+            :title="b.name"
+            :cover="b.cover"
+            :sub="b.author"
+            :tag="activeCategory?.ranked ? String((catPage - 1) * PAGE_SIZE + i + 1) : b.srcIndex === activeCategory?.srcIndex ? undefined : sourceName(b.srcIndex)"
+            @click="openBook(b.srcIndex, b.url, b.name, false, b.mediaKind)"
+          />
+        </MediaGrid>
+
+        <PageNav
+          v-if="!loadingCat && catItems.length"
+          :page="catPage"
+          :pages="0"
+          :has-next="catHasNext"
+          @change="gotoCatPage"
+        />
+      </BrowsePanel>
+    </template>
+  </Discovery>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
-  <div v-else-if="stage === 'results'" class="book-results flex flex-col gap-7">
+  <div v-else class="book-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="clearResults">
       <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 本</span>
       <span v-if="q.trim()" class="chip on hidden sm:inline-flex">{{ q.trim() }}</span>
@@ -95,67 +165,6 @@ const { openBook, openSaved, backHome } = props.model
         :pages="0"
         :has-next="searchHasNext"
         @change="gotoSearchPage"
-      />
-    </BrowsePanel>
-  </div>
-
-  <div v-else-if="stage === 'browse' || stage === 'section'" class="flex flex-col gap-7">
-    <BrowsePanel
-      :title="activeCategory ? sourceName(activeCategory.srcIndex) : '浏览全部小说'"
-      :category="activeCategory?.name || '全部'"
-      :category-key="activeCategory?.key"
-      :back-label="stage === 'section' ? '返回' : '返回首页'"
-      :count="browseShown.length + ' 本'"
-      v-model:sort="browseSort"
-      :sort-options="activeCategory?.ranked ? undefined : SORT_OPTIONS"
-      @back="backHome"
-    >
-      <template #search>
-        <CatalogSearch kind="小说" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" @search="search(1)" />
-      </template>
-      <template #pills="{ close }">
-        <div class="category-group">
-          <button
-            v-for="category in categories"
-            :key="category.key"
-            :title="category.name"
-            type="button"
-            class="chip"
-            :class="{ on: activeCategory?.key === category.key }"
-            :aria-pressed="activeCategory?.key === category.key"
-            @click="selectCategory(category); close()"
-          >
-            <span>{{ category.name }}</span>
-          </button>
-        </div>
-      </template>
-
-      <p v-if="categoryMessage" role="status" class="text-sm text-dim">
-        {{ categoryMessage }}
-        <button type="button" class="btn btn-ghost btn-sm" @click="retryCategory">重试</button>
-      </p>
-      <MediaGrid
-        v-if="loadingCat || browseShown.length || !categoryMessage"
-        :loading="loadingCat"
-        :empty="!browseShown.length ? '这个分类没有内容' : ''"
-      >
-        <MediaCard
-          v-for="(b, i) in browseShown"
-          :key="b.url"
-          :title="b.name"
-          :cover="b.cover"
-          :sub="b.author"
-          :tag="activeCategory?.ranked ? String((catPage - 1) * PAGE_SIZE + i + 1) : b.srcIndex === activeCategory?.srcIndex ? undefined : sourceName(b.srcIndex)"
-          @click="openBook(b.srcIndex, b.url, b.name, false, b.mediaKind)"
-        />
-      </MediaGrid>
-
-      <PageNav
-        v-if="!loadingCat && catItems.length"
-        :page="catPage"
-        :pages="0"
-        :has-next="catHasNext"
-        @change="gotoCatPage"
       />
     </BrowsePanel>
   </div>

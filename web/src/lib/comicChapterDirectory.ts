@@ -27,7 +27,9 @@ export function chapterGroupPages(directory:ChapterDirectory,group:number,size:n
   return Math.ceil((directory.groups[group]?.indices.length??0)/size)
 }
 export function chapterGroupSlice(directory:ChapterDirectory,group:number,page:number,size:number,reverse=false):number[]{
-  const rows=directory.groups[group]?.indices??[]
+  return chapterPageSlice(directory.groups[group]?.indices ?? [], page, size, reverse)
+}
+export function chapterPageSlice(rows: readonly number[], page: number, size: number, reverse = false): number[] {
   if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(size)||size<1||page>Math.ceil(rows.length/size))return []
   const start=(page-1)*size
   const end=rows.length-start

@@ -39,18 +39,9 @@ onBeforeUnmount(()=>{
 const {rows,check,mark,cancel,busy,status,checking}=useShelfUpdates(props.tools,()=>props.items)
 const query=defineModel<string>('query',{required:true})
 const group=defineModel<string>('group',{required:true})
-const covers=ref(false)
+const covers=ref(true)
 const editing=ref(false), selected=ref(new Set<string>()), target=ref('')
 const broken=ref(new Set<string>())
-const shortcuts=computed(()=>{
-  const counts=new Map<string,number>()
-  for(const row of rows.value) {
-    for(const label of new Set([...(row.author||'').split('、'),...row.tags??[]])) {
-      if (label) counts.set(label,1+(counts.get(label)??0))
-    }
-  }
-  return [...counts].sort((a,b)=>b[1]-a[1]).slice(0,12)
-})
 const filtered=computed(()=>{
   const q=query.value.trim().toLowerCase()
   return rows.value.filter(row=>{
@@ -110,10 +101,6 @@ function drop(key:string,picture:Picture) {
       </details>
     </div>
     <p v-if="status" role="status" class="note">{{status}}</p>
-    <div v-if="comic&&shortcuts.length" class="tools quick">
-      <span>作者与标签</span>
-      <button v-for="[label,count] of shortcuts" :key="label" :aria-pressed="query===label" @click="query=query===label?'':label">{{label}} <small>{{count}}</small></button>
-    </div>
     <div v-if="editing" class="tools batch">
       <button @click="selected.size===filtered.length?selected.clear():selected=keys()">{{selected.size===filtered.length?'取消全选':'全选当前'}} · {{selected.size}}</button>
       <input class="inp" v-model="target" list="shelf-groups" maxlength="32" aria-label="分组名称" placeholder="新建或选择分组" @keyup.enter="selected.size&&move()">
@@ -212,13 +199,13 @@ function drop(key:string,picture:Picture) {
 <style scoped>
 .shelf{display:grid;min-width:0;gap:16px}
 .tools,.pick{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
-.note,.quick,.pick,details{color:var(--dim);font-size:13px;font-weight:400}
+.note,.pick,details{color:var(--dim);font-size:13px;font-weight:400}
 .tools button,.pick,summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .tools button:disabled,.popup button:disabled{opacity:.45;cursor:default}
 .tools button:not(.btn):hover,.tools button[aria-pressed=true],details button:first-child{color:var(--primary-deep)}
 .inp{min-height:44px;font-size:14px}
 input.inp{flex:1 1 200px;min-width:0}
-.icon,.quick button,.batch{border-radius:var(--radius-control);background:var(--tint)}
+.icon,.batch{border-radius:var(--radius-control);background:var(--tint)}
 .commands,.commands .icon,.commands button,.empty-tools button{display:flex;align-items:center;justify-content:center;gap:6px}
 .commands .icon{width:44px;height:44px;list-style:none;color:var(--ed-blue)}
 .commands{justify-content:flex-end}
@@ -237,9 +224,6 @@ input.inp{flex:1 1 200px;min-width:0}
 .shelf .popup button{display:flex;align-items:center;min-height:44px;border:0;border-radius:10px;padding:0 12px;font-size:14px;width:100%;justify-content:flex-start;gap:12px;color:var(--text);font-weight:450}
 .popup button svg{color:var(--ed-blue)}
 .empty-tools{justify-content:center;margin-top:12px;font-size:14px}
-.quick{gap:6px}
-.quick button{gap:7px;min-height:32px;padding:4px 10px}
-.quick small{opacity:.8}
 .batch{padding:12px;font-size:14px}
 .entries{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:18px 30px}
 article{border-top:1px solid var(--rule);padding-top:16px;min-width:0;overflow-wrap:anywhere}
@@ -289,7 +273,6 @@ details .tools{justify-content:space-between}
   .commands{justify-content:flex-start;flex-wrap:wrap}
   .commands .view{margin-left:auto}
   .commands button{padding-inline:10px}
-  .quick button{min-height:44px}
   .covers{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
   .covers article:nth-child(odd) .item-menu .popup{right:-56px}
   .art{width:78px}

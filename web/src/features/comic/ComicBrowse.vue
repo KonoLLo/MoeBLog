@@ -7,7 +7,6 @@ import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
-import CatalogSearch from '@/components/CatalogSearch.vue'
 import { selectedPublicSearchValues } from '@/lib/comicPublicSearch'
 import MediaGrid from '@/components/MediaGrid.vue'
 import Discovery from '@/components/Discovery.vue'
@@ -41,14 +40,109 @@ function changeFilter(index: number, value: string | number) {
 
 <template>
   <!-- ===== 发现页 ===== -->
-  <Discovery v-if="stage==='home'" :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined" v-model:query="q" v-model:source="srcKey" :options="sourceOptions" :search-component="ComicTagSearchBar" :suggestions="localTagSuggestions" :loading="booting || loadingHome" @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length" :sections="sections" :tools="model.library" :shelf="displayShelf" @picture="openSaved" @browse="openBrowseCat()" @search="submitSearch" @pick="(key,id)=>openComic(key,id)" @saved="openSaved" @resume="openSaved($event, true)" @more="onMore">
+  <Discovery v-if="stage !== 'results'"
+    :catalog="stage === 'browse' || stage === 'section'"
+    @home="backHome"
+    :snapshot-kind="srcKey==='comicabc'?'comicabc':undefined"
+    v-model:query="q" v-model:source="srcKey"
+    :options="sourceOptions" :search-component="ComicTagSearchBar" :suggestions="localTagSuggestions"
+    :loading="booting || loadingHome"
+    @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()"
+    :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length"
+    :sections="sections"
+    :tools="model.library" :shelf="displayShelf" @picture="openSaved"
+    @browse="openBrowseCat()" @search="submitSearch"
+    @pick="(key,id)=>openComic(key,id)"
+    @saved="openSaved" @resume="openSaved($event, true)" @more="onMore"
+  >
     <template #cover="{item}">
       <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
     </template>
+    <template #catalog>
+      <BrowsePanel :title="catSource?.name || catalogTitle" :category-key="curCat"
+        :category="curCat?.kind==='ranking' ? catalogTitle+' · '+curCat.label : curCat?.label || '全部'"
+        catalog
+        :count="browseShown.length + ' 部'"
+        v-model:sort="browseSort"
+        :sort-options="curCat?.kind === 'ranking' ? undefined : SORT_OPTIONS"
+      >
+        <template #pills="{ close }">
+          <div v-if="catSource && catCatalog.length > 1" class="source-filter flex items-center gap-2">
+            <span class="text-faint text-xs">书源</span>
+            <SelectMenu sr-label="书源" :model-value="catSource.key"
+              :options="catCatalog.map(x => ({value:x.src.key,label:x.src.name}))"
+              @update:model-value="switchCatalog" />
+          </div>
+          <div v-for="(part, group) in catParts" :key="group" class="category-group w-full flex flex-wrap items-center gap-2">
+            <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
+            <template v-for="(c,i) in part.items" :key="i">
+              <button class="chip" :aria-pressed="curCat === c" :class="{ on: curCat === c }"
+                :title="c.label" @click="loadCategory(c,1,{explicitPreset:true}); close()"><span>{{ c.label }}</span></button>
+              <button v-if="c.moreTarget && canExploreMore(catSource)" class="chip explore-more"
+                :title="c.label + ' · 查看更多'" :aria-label="c.label + ' · 查看更多'" @click="openExploreMore(c)">
+                <span>{{ c.label }}</span><ChevronRight :size="15" class="shrink-0" aria-hidden="true" />
+              </button>
+            </template>
+          </div>
+        </template>
+
+        <template #filters>
+          <template v-for="(filter,i) in catFilters" :key="i">
+            <div v-if="filter.choices.length" class="source-filter flex items-center gap-2">
+              {{ filter.label }}
+              <div v-if="filter.choices.length >= 2 && filter.choices.length <= 3"
+                class="filter-options" role="group" :aria-label="filter.label || ('筛选条件 ' + (i+1))">
+                <button v-for="item in filter.choices" :key="item.value" type="button"
+                  :title="item.label" :aria-pressed="filter.value === item.value" @click="changeFilter(i, item.value)">{{ item.label }}</button>
+              </div>
+              <SelectMenu v-else :sr-label="filter.label || ('筛选条件 ' + (i+1))" :model-value="filter.value" :options="filter.choices"
+                @update:model-value="changeFilter(i, $event)" />
+            </div>
+          </template>
+        </template>
+
+        <div v-if="catError && curCat" class="empty" role="status">
+          {{ catError }}
+          <button class="btn btn-ghost btn-sm" @click="loadCategory(curCat)">重试</button>
+        </div>
+        <MediaGrid v-else :loading="loadingCat" :empty="browseEmpty">
+          <MediaCard
+            v-for="(c, i) in browseShown"
+            :key="c.sourceKey + '-' + c.id"
+            :title="c.title || c.id"
+            :cover="c.cover"
+            :sub="c.subTitle"
+            :tag="curCat?.kind === 'ranking' ? String((catPage - 1) * PAGE_SIZE + i + 1) : c.sourceKey === catSource?.key ? undefined : sourceName(c.sourceKey)"
+            @click="openComic(c.sourceKey, c.id)"
+          >
+            <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
+              <ComicImage
+                :src="c.cover"
+                worker
+                thumb
+                :source-key="c.sourceKey"
+                :comic-id="c.id"
+                ep-id=""
+                wrap-class="h-full"
+                img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+              />
+            </template>
+          </MediaCard>
+        </MediaGrid>
+
+        <PageNav
+          v-if="!loadingCat && catItems.length"
+          :page="catPage"
+          :pages="0"
+          :has-next="catHasNext"
+          @change="gotoCatPage"
+        />
+      </BrowsePanel>
+    </template>
   </Discovery>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
-  <div v-else-if="stage === 'results'" class="flex flex-col gap-7">
+  <div v-else class="flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="leaveResults">
       <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 部</span>
       <span v-if="q.trim()" class="chip on">{{ q.trim() }}</span>
@@ -132,94 +226,6 @@ function changeFilter(index: number, value: string | number) {
         :pages="searchMaxPage"
         :has-next="searchHasNext"
         @change="gotoSearchPage"
-      />
-    </BrowsePanel>
-  </div>
-
-  <!-- ===== 浏览页：完整分类筛选 + 网格 ===== -->
-  <div v-else-if="stage === 'browse' || stage === 'section'" class="flex flex-col gap-7">
-    <BrowsePanel :title="catSource?.name || catalogTitle" :category-key="curCat"
-      :category="curCat?.kind==='ranking' ? catalogTitle+' · '+curCat.label : curCat?.label || '全部'"
-      :back-label="stage === 'section' ? '返回' : '返回首页'"
-      :count="browseShown.length + ' 部'"
-      v-model:sort="browseSort"
-      :sort-options="curCat?.kind === 'ranking' ? undefined : SORT_OPTIONS"
-      @back="backHome"
-    >
-      <template #search>
-        <CatalogSearch kind="漫画" v-model:query="q" v-model:source="srcKey" :options="sourceOptions"
-          :suggestions="localTagSuggestions" @search="submitSearch" />
-      </template>
-      <template #pills="{ close }">
-        <div v-if="catSource && catCatalog.length > 1" class="source-filter flex items-center gap-2">
-          <span class="text-faint text-xs">书源</span>
-          <SelectMenu sr-label="书源" :model-value="catSource.key"
-            :options="catCatalog.map(x => ({value:x.src.key,label:x.src.name}))"
-            @update:model-value="switchCatalog" />
-        </div>
-        <div v-for="(part, group) in catParts" :key="group" class="category-group w-full flex flex-wrap items-center gap-2">
-          <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
-          <template v-for="(c,i) in part.items" :key="i">
-            <button class="chip" :aria-pressed="curCat === c" :class="{ on: curCat === c }"
-              :title="c.label" @click="loadCategory(c,1,{explicitPreset:true}); close()"><span>{{ c.label }}</span></button>
-            <button v-if="c.moreTarget && canExploreMore(catSource)" class="chip explore-more"
-              :title="c.label + ' · 查看更多'" :aria-label="c.label + ' · 查看更多'" @click="openExploreMore(c)">
-              <span>{{ c.label }}</span><ChevronRight :size="15" class="shrink-0" aria-hidden="true" />
-            </button>
-          </template>
-        </div>
-      </template>
-
-      <template #filters="{ compact }">
-        <template v-for="(filter,i) in catFilters" :key="i">
-          <div v-if="filter.choices.length" class="source-filter flex items-center gap-2">
-            {{ filter.label }}
-            <div v-if="compact && filter.choices.length >= 2 && filter.choices.length <= 3"
-              class="filter-options" role="group" :aria-label="filter.label || ('筛选条件 ' + (i+1))">
-              <button v-for="item in filter.choices" :key="item.value" type="button"
-                :title="item.label" :aria-pressed="filter.value === item.value" @click="changeFilter(i, item.value)">{{ item.label }}</button>
-            </div>
-            <SelectMenu v-else :sr-label="filter.label || ('筛选条件 ' + (i+1))" :model-value="filter.value" :options="filter.choices"
-              @update:model-value="changeFilter(i, $event)" />
-          </div>
-        </template>
-      </template>
-
-      <div v-if="catError && curCat" class="empty" role="status">
-        {{ catError }}
-        <button class="btn btn-ghost btn-sm" @click="loadCategory(curCat)">重试</button>
-      </div>
-      <MediaGrid v-else :loading="loadingCat" :empty="browseEmpty">
-        <MediaCard
-          v-for="(c, i) in browseShown"
-          :key="c.sourceKey + '-' + c.id"
-          :title="c.title || c.id"
-          :cover="c.cover"
-          :sub="c.subTitle"
-          :tag="curCat?.kind === 'ranking' ? String((catPage - 1) * PAGE_SIZE + i + 1) : c.sourceKey === catSource?.key ? undefined : sourceName(c.sourceKey)"
-          @click="openComic(c.sourceKey, c.id)"
-        >
-          <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
-            <ComicImage
-              :src="c.cover"
-              worker
-              thumb
-              :source-key="c.sourceKey"
-              :comic-id="c.id"
-              ep-id=""
-              wrap-class="h-full"
-              img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
-            />
-          </template>
-        </MediaCard>
-      </MediaGrid>
-
-      <PageNav
-        v-if="!loadingCat && catItems.length"
-        :page="catPage"
-        :pages="0"
-        :has-next="catHasNext"
-        @change="gotoCatPage"
       />
     </BrowsePanel>
   </div>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUpDown, ChevronDown, ChevronLeft, SlidersHorizontal } from 'lucide-vue-next'
+import { ArrowUpDown, ChevronDown, SlidersHorizontal } from 'lucide-vue-next'
 import { usePanelFocus } from '@/composables/usePanelFocus'
 import { ref, useSlots, watch, onMounted, onUnmounted } from 'vue'
 import SelectMenu, { type SelectOption } from './SelectMenu.vue'
@@ -13,7 +13,7 @@ const props = withDefaults(defineProps<{
   filterLabel?: string
   category?: string
   categoryKey?: unknown
-  backLabel?: string
+  catalog?: boolean
   count?: string
   sortOptions?: SelectOption[]
 }>(), {
@@ -21,15 +21,11 @@ const props = withDefaults(defineProps<{
   filterLabel: '筛选',
 })
 
-defineEmits<{ back: [] }>()
 const sort = defineModel<'default' | 'name'>('sort')
 const slots = useSlots()
 const expanded = ref(false)
 const sheet = ref<HTMLElement | null>(null)
 usePanelFocus(sheet)
-const compact = window.matchMedia('(max-width: 767px)')
-const narrow = ref(compact.matches)
-function syncWidth() { narrow.value = compact.matches }
 function close() { expanded.value = false }
 function dismiss(e: KeyboardEvent) {
   // 先判断下拉是否展开，避免把正在退场的选项列表当成打开的菜单。
@@ -37,66 +33,58 @@ function dismiss(e: KeyboardEvent) {
 }
 onMounted(() => {
   window.addEventListener('keydown', dismiss, true)
-  compact.addEventListener('change', syncWidth)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', dismiss, true)
-  compact.removeEventListener('change', syncWidth)
 })
 watch(() => props.categoryKey ?? props.category, close)
 </script>
 
 <template>
-  <section class="browse card" :class="{compactFilters:category}">
+  <section class="browse" :class="{ compactFilters: category, card: !catalog, catalog }">
     <button v-if="category && expanded" type="button" class="shade" aria-label="关闭筛选" @click="expanded=false"></button>
-    <div class="browse-tools" :class="{ 'with-search': slots.search }">
-      <header class="browse-heading" :class="{ 'catalog-bar': backLabel }">
-        <button v-if="backLabel" type="button" class="catalog-back" :aria-label="backLabel" :title="backLabel" @click="$emit('back')">
-          <ChevronLeft :size="22" />
-        </button>
-        <div v-if="backLabel" class="catalog-source">
-          <h2 class="browse-title" :title="title">{{ title }}</h2>
-          <span class="catalog-count">{{ count }}</span>
-        </div>
-        <h2 v-else class="browse-title" :title="title">{{ title }}</h2>
-        <button v-if="category" type="button" class="category-toggle" :aria-expanded="expanded"
-          :aria-label="'筛选 · '+category" :title="category" @click="expanded = !expanded">
-          <SlidersHorizontal v-if="backLabel" :size="16" class="shrink-0" />
-          <span>{{ backLabel ? category : '筛选 · '+category }}</span>
-          <ChevronDown class="size-4 shrink-0" :class="{ 'rotate-180': expanded }" />
-        </button>
-        <div v-if="sortOptions && sort" class="catalog-sort" :class="{ active: sort !== 'default' }">
-          <SelectMenu :model-value="sort" :options="sortOptions" sr-label="排序"
-            @update:model-value="sort = $event === 'name' ? 'name' : 'default'">
-            <template #trigger="{ label }">
-              <ArrowUpDown :size="18" />
-              <span :class="{ 'sr-only': narrow }">{{ label }}</span>
-            </template>
-          </SelectMenu>
-        </div>
-        <slot v-if="backLabel && !narrow" name="filters" :compact="false" />
-      </header>
-      <slot name="search" />
-    </div>
+    <header class="browse-heading" :class="{ 'catalog-bar': catalog }">
+      <div v-if="catalog" class="catalog-source">
+        <h2 class="browse-title" :title="category">{{ category }}</h2>
+        <span class="catalog-count">{{ count }}</span>
+      </div>
+      <h2 v-else class="browse-title" :title="title">{{ title }}</h2>
+      <button v-if="category" type="button" class="category-toggle" :aria-expanded="expanded"
+        aria-haspopup="dialog" :aria-label="'分类筛选 · ' + category" @click="expanded = !expanded">
+        <SlidersHorizontal v-if="catalog" :size="16" class="shrink-0" />
+        <span>{{ catalog ? '分类筛选' : '筛选 · ' + category }}</span>
+        <ChevronDown v-if="!catalog" class="size-4 shrink-0" :class="{ 'rotate-180': expanded }" />
+      </button>
+      <div v-if="sortOptions && sort" class="catalog-sort" :class="{ active: sort !== 'default' }">
+        <SelectMenu :model-value="sort" :options="sortOptions" sr-label="排序"
+          @update:model-value="sort = $event === 'name' ? 'name' : 'default'">
+          <template #trigger="{ label }">
+            <ArrowUpDown :size="16" />
+            <span>{{ label }}</span>
+          </template>
+        </SelectMenu>
+      </div>
+    </header>
 
-    <div v-if="slots.pills && !backLabel" class="browse-pills" :class="{ 'category-closed': category }" :inert="!!(category && expanded)">
+    <div v-if="slots.pills && !catalog" class="browse-pills" :class="{ 'category-closed': category }" :inert="!!(category && expanded)">
       <slot name="pills" :close="close" :in-sheet="false" />
     </div>
     <div v-if="category && expanded" ref="sheet" class="category-open catalog-sheet" role="dialog" aria-modal="true" aria-label="分类筛选">
       <div class="sheet-heading">
         <h3>分类筛选</h3>
+        <span v-if="catalog" class="sheet-source" :title="title">{{ title }}</span>
         <button type="button" @click="close">完成</button>
       </div>
       <div class="sheet-content">
-        <slot v-if="backLabel && narrow" name="filters" :compact="true" />
+        <slot v-if="catalog" name="filters" />
         <slot name="pills" :close="close" :in-sheet="true" />
       </div>
     </div>
 
-    <div v-if="slots.filters && !backLabel" class="browse-filter">
+    <div v-if="slots.filters && !catalog" class="browse-filter">
       <span class="browse-filter-label">{{ filterLabel }}</span>
       <div class="browse-filter-row">
-        <slot name="filters" :compact="false" />
+        <slot name="filters" />
       </div>
     </div>
 
@@ -112,17 +100,10 @@ watch(() => props.categoryKey ?? props.category, close)
   padding: 18px 20px;
 }
 
-.browse-tools { display: contents }
-.browse-tools.with-search {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 20px;
-}
-.with-search .catalog-bar { flex: 1 1 510px; min-width: 0 }
-.with-search :deep(.catalog-search) { flex: 1 1 360px }
-@media (min-width: 1024px) {
-  .with-search :deep(.catalog-search) { max-width: 490px }
+.browse.catalog { padding: 0; gap: 16px }
+.sheet-source {
+  flex: 1; min-width: 0; padding: 0 12px; color: var(--dim);
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: 13px; font-weight: 500;
 }
 
 .browse-title {
@@ -175,22 +156,23 @@ watch(() => props.categoryKey ?? props.category, close)
 .browse .browse-heading.catalog-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   font-size: 13px;
 }
 .catalog-source {
-  flex: 1 1 6rem;
+  display: flex; align-items: baseline; gap: 8px;
+  flex: 1 1 0;
   min-width: 0;
   line-height: 1.3;
 }
-.catalog-source .browse-title, .catalog-bar .category-toggle span {
+.catalog-source .browse-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.catalog-source .browse-title { font-size: 16px; font-weight: 700; max-width: none }
-.catalog-count { display: block; font-size: 12px; color: var(--color-text-subtle); margin-top: 2px }
-.catalog-back, .browse .catalog-bar .category-toggle, .browse .catalog-bar :deep(.sel-btn),
+.catalog-source .browse-title { font-size: 18px; font-weight: 700; max-width: none }
+.catalog-count { flex: none; font-size: 13px; color: var(--color-text-subtle) }
+.browse .catalog-bar .category-toggle, .browse .catalog-bar :deep(.sel-btn),
 .browse .catalog-sheet :deep(.sel-btn) {
   display: inline-flex;
   align-items: center;
@@ -205,12 +187,11 @@ watch(() => props.categoryKey ?? props.category, close)
   font-size: 14px;
   font-weight: 600;
 }
-.catalog-back { flex: none; width: var(--touch-target); padding: 0 }
 .browse .catalog-bar .category-toggle, .browse .catalog-sort.active :deep(.sel-btn) {
   background: var(--color-primary-soft);
   color: var(--color-primary-hover);
 }
-.browse .catalog-bar .category-toggle { min-width: 0; max-width: 45% }
+.browse .catalog-bar .category-toggle { flex: none }
 .catalog-sort { flex: none; display: flex }
 .browse .category-open.catalog-sheet {
   display: flex; flex-direction: column; gap: 0; overflow: hidden;
@@ -301,18 +282,14 @@ watch(() => props.categoryKey ?? props.category, close)
 }
 .browse :deep(.source-filter .sel-btn) { max-width: 100% }
 @media (hover: hover) {
-  .catalog-back:hover, .catalog-bar :deep(.sel-btn:hover), .browse .catalog-bar .category-toggle:hover {
+  .catalog-bar :deep(.sel-btn:hover), .browse .catalog-bar .category-toggle:hover {
     background: var(--primary-line);
     color: var(--color-primary-hover);
   }
 }
-@media (min-width: 768px) {
-  .browse .browse-heading.catalog-bar { flex-wrap: wrap; justify-content: flex-start }
-}
-@media (max-width: 767px) {
-  .browse .browse-heading.catalog-bar { gap: 8px }
-  .browse .catalog-sort :deep(.sel-btn) { width: var(--touch-target); padding: 0 }
-  .browse .catalog-bar .category-toggle { flex: none; max-width: 43%; padding-inline: 12px; gap: 5px }
+@media (max-width: 760px) {
+  .browse .catalog-bar .category-toggle, .browse .catalog-sort :deep(.sel-btn) { padding-inline: 10px; gap: 4px; font-size: 13px }
+  .catalog-source .browse-title { font-size: 16px }
 }
 @media (max-width: 359px) {
   .sheet-content :deep(.category-group) { grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)) }
@@ -320,12 +297,14 @@ watch(() => props.categoryKey ?? props.category, close)
   .browse .browse-heading.catalog-bar { gap: 6px }
   .browse .catalog-bar .category-toggle { padding-inline: 6px; gap: 2px; font-size: 13px }
   .catalog-source .browse-title { font-size: 14px }
-  .catalog-bar .category-toggle > svg:first-child { display: none }
+  .catalog-bar .category-toggle > svg:first-child, .catalog-sort :deep(svg) { display: none }
 }
 @media (max-width: 639px) {
   .browse { padding: 12px; gap: 10px; }
   .browse-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
   .browse-title { max-width: 52%; }
+  .catalog-source { display: block }
+  .catalog-count { display: block; margin-top: 2px; font-size: 12px }
   .category-toggle {
     display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 42px;
     padding-inline: 12px; border-radius: 12px; color: var(--primary);

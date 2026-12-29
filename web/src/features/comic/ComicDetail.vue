@@ -3,6 +3,7 @@ import MediaCard from '@/components/MediaCard.vue'
 import ComicImage from '@/components/ComicImage.vue'
 import ComicPreview from '@/components/ComicPreview.vue'
 import PageNav from '@/components/PageNav.vue'
+import ChapterDirectory from '@/components/ChapterDirectory.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import ComicChapterGroupPicker from '@/components/ComicChapterGroupPicker.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
@@ -17,6 +18,7 @@ const { shelf } = props.model.library
 const {
   openComic, curComic, detail, episodes, recentEp, directory, chapterGroup, chapterPage,
   canJumpPreview, descending, chapterPages, chapterIndices, selectChapterGroup, changeChapterPage,
+  chapterQuery, setChapterQuery, shownChapterCount,
   setChapterOrder, curComicSourceName, tagGroups, tagResults, tagBusy, closeTags, findTag,
   historyStack, retryDetail,
 } = props.model.book
@@ -73,40 +75,36 @@ const { backHome } = props.model
     </section>
     <div v-else class="skel h-56"></div>
 
-    <section v-if="detail" class="card c-chapters">
-      <div class="c-block-head chapter-heading flex-wrap scroll-mt-24">
-        <h2 class="h-sec">章节目录</h2>
-        <span class="text-[12.5px] text-faint">{{ episodes.length }} 话</span>
-        <div v-if="episodes.length>1" class="flex gap-1 ml-auto">
-          <button v-for="(label,i) in ['正序','倒序']" :key="label" class="btn btn-sm"
-            :class="descending===!!i?'btn-soft':'btn-ghost'" :aria-pressed="descending===!!i" @click="setChapterOrder(!!i)">{{label}}</button>
+    <section v-if="detail" class="card p-6 max-sm:p-4 chapter-heading scroll-mt-24">
+      <ChapterDirectory :query="chapterQuery" :descending="descending" :shown-chapter-count="shownChapterCount"
+        @update:query="setChapterQuery" @update:descending="setChapterOrder">
+        <ComicChapterGroupPicker v-if="!chapterQuery.trim()" class="c-directory-groups mb-3" :groups="directory.groups" :selected="chapterGroup" @change="selectChapterGroup"/>
+        <div v-if="episodes.length && !shownChapterCount" class="empty !py-8">没有匹配的章节</div>
+        <div v-else-if="episodes.length" class="toc-list c-eps">
+          <button
+            v-for="index in chapterIndices"
+            :key="index"
+            class="c-ep"
+            :aria-current="recentEp === episodes[index] ? 'true' : undefined"
+            :title="episodes[index].title"
+            @click="openReader(episodes[index])"
+          >
+            {{curComic&&shelf.positions.value[episodeKey(curComic,episodes[index])]!=null?"✓ ":""}}{{ chapterQuery.trim() && episodes[index].group ? episodes[index].group + ' · ' : '' }}{{ episodes[index].title || `第 ${index + 1} 话` }}
+          </button>
         </div>
-      </div>
-      <ComicChapterGroupPicker class="c-directory-groups mb-3" :groups="directory.groups" :selected="chapterGroup" @change="selectChapterGroup"/>
-      <div v-if="episodes.length" class="c-eps">
-        <button
-          v-for="index in chapterIndices"
-          :key="index"
-          class="c-ep"
-          :class="{ on: recentEp === episodes[index] }"
-          :title="episodes[index].title"
-          @click="openReader(episodes[index])"
-        >
-          {{curComic&&shelf.positions.value[episodeKey(curComic,episodes[index])]!=null?"✓ ":""}}{{ episodes[index].group ? episodes[index].group + ' · ' : '' }}{{ episodes[index].title || `第 ${index + 1} 话` }}
-        </button>
-      </div>
-      <div v-else class="empty !py-8">
-        <span>这个书源没有返回章节</span>
-        <!-- 旧源没有 chapters 字段时仍允许按漫画 ID 直接阅读。 -->
-        <button
-          v-if="curComic && detail?.chapters === undefined"
-          class="btn btn-sm mt-1"
-          @click="openReader({ id: curComic.comicId, title: detail?.title || '正文' })"
-        >
-          直接阅读
-        </button>
-      </div>
-      <PageNav :page="chapterPage" :pages="chapterPages" jumpable @change="changeChapterPage"/>
+        <div v-else class="empty !py-8">
+          <span>这个书源没有返回章节</span>
+          <!-- 旧源没有 chapters 字段时仍允许按漫画 ID 直接阅读。 -->
+          <button
+            v-if="curComic && detail?.chapters === undefined"
+            class="btn btn-sm mt-1"
+            @click="openReader({ id: curComic.comicId, title: detail?.title || '正文' })"
+          >
+            直接阅读
+          </button>
+        </div>
+        <PageNav v-if="chapterPages > 1" :page="chapterPage" :pages="chapterPages" jumpable @change="changeChapterPage"/>
+      </ChapterDirectory>
     </section>
 
     <ComicPreview v-if="detail && curComic && (detail.hasThumbnailLoader || (Array.isArray(detail.thumbnails) && detail.thumbnails.length))"
@@ -218,50 +216,6 @@ const { backHome } = props.model
 .c-chapters {
   padding: 20px clamp(20px, 4vw, 28px);
 }
-.c-eps {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-
-}
-@media (min-width: 640px) {
-  .c-eps {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-@media (min-width: 1024px) {
-  .c-eps {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-.c-ep {
-  overflow: hidden;
-  padding: 9px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--color-text-muted);
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.c-ep:hover {
-  border-color: var(--primary-line);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.c-ep.on {
-  border-color: var(--color-primary);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  font-weight: 700;
-}
-
 @media (max-width: 639px) {
   .c-detail { gap: 12px; }
   .c-info, .c-chapters { padding: 16px; }
@@ -276,7 +230,5 @@ const { backHome } = props.model
   .c-info-actions button { flex: 1; min-height: 46px; justify-content: center; }
   .c-info-tags button { min-height: 36px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
   .c-info-desc { overflow-wrap: anywhere; }
-  .c-eps { margin-top: 12px; }
-  .c-ep { min-height: 46px; }
 }
 </style>

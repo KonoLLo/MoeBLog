@@ -3,7 +3,8 @@ import { computed, nextTick, onBeforeUnmount, ref, toRaw } from 'vue'
 import { toast } from '@/lib/toast'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import { callSource, type Chapter, type Comic } from '@/lib/comicWorker'
-import { chapterDirectory, chapterGroupPages, chapterGroupSlice, chapterLocation } from '@/lib/comicChapterDirectory'
+import { searchChapters } from '@/lib/chapterSearch'
+import { chapterDirectory, chapterLocation, chapterPageSlice } from '@/lib/comicChapterDirectory'
 import { comicMapTagEntries } from '@/lib/comicMapTags'
 import { episodeKey, type ReaderContext, type ComicNavigation } from './navigation'
 import type { ComicSourcesModel } from './useComicSources'
@@ -32,8 +33,21 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
   const directory=computed(()=>chapterDirectory(toRaw(episodes.value)))
   const descending = ref(false)
   try { descending.value = localStorage.getItem('comic.chapter.desc') === '1' } catch {}
-  const chapterPages = computed(()=>chapterGroupPages(directory.value,chapterGroup.value,CHAPTER_PAGE_SIZE))
-  const chapterIndices = computed(()=>chapterGroupSlice(directory.value,chapterGroup.value,chapterPage.value,CHAPTER_PAGE_SIZE,descending.value))
+  const chapterQuery = ref('')
+  function setChapterQuery(value: string) {
+    chapterQuery.value = value
+    chapterPage.value = 1
+  }
+  // 搜索覆盖所有分卷。只对目录索引进行排序和分页，保留阅读器使用的原始章节顺序。
+  const matches = computed(() => {
+    const query = chapterQuery.value.trim()
+    if (!query) return null
+    const rows = toRaw(episodes.value).map((ep, index) => ({ name: ep.title || '第 ' + (index + 1) + ' 话', index }))
+    return searchChapters(rows, query).map(row => row.index)
+  })
+  const indices = computed(() => matches.value ?? directory.value.groups[chapterGroup.value]?.indices ?? [])
+  const chapterPages = computed(() => Math.ceil(indices.value.length / CHAPTER_PAGE_SIZE))
+  const chapterIndices = computed(() => chapterPageSlice(indices.value, chapterPage.value, CHAPTER_PAGE_SIZE, descending.value))
   function selectChapterGroup(group:number){
     if(group<0||group>=directory.value.groups.length||!Number.isSafeInteger(group))return
     chapterGroup.value=group
@@ -50,7 +64,18 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     try { localStorage.setItem('comic.chapter.desc',reverse?'1':'0') } catch {}
   }
   function locateEpisode(ep?:Chapter|null){
-    const position=chapterLocation(directory.value,ep?episodes.value.indexOf(ep):-1,CHAPTER_PAGE_SIZE,descending.value)
+    const index = ep ? episodes.value.indexOf(ep) : -1
+    const filtered = matches.value
+    if (filtered) {
+      const offset = filtered.indexOf(index)
+      if (offset >= 0) {
+        chapterGroup.value = directory.value.locations[index].group
+        chapterPage.value = 1 + Math.floor((descending.value ? filtered.length - 1 - offset : offset) / CHAPTER_PAGE_SIZE)
+        return
+      }
+      chapterQuery.value = ''
+    }
+    const position=chapterLocation(directory.value,index,CHAPTER_PAGE_SIZE,descending.value)
     chapterGroup.value=position.group
     chapterPage.value=position.page
   }
@@ -126,7 +151,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
   }
 
   function detailPosition() {
-    return {top:window.scrollY, group:chapterGroup.value, page:chapterPage.value, chapters:document.querySelector('.c-eps')?.scrollTop ?? 0}
+    return {top:window.scrollY, query:chapterQuery.value, group:chapterGroup.value, page:chapterPage.value, chapters:document.querySelector('.c-eps')?.scrollTop ?? 0}
   }
   function restorePosition(position: ReturnType<typeof detailPosition>) {
     const target = stage.value
@@ -137,7 +162,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
       window.scrollTo({top:position.top,behavior:'instant'})
     })
   }
-  let beforeDetail = {top:0, group:0, page:1, chapters:0}
+  let beforeDetail = {top:0, query:'', group:0, page:1, chapters:0}
   const historyStack: {ctx:ReaderContext; info:Comic; chapters:Chapter[]; tags:TagResults|null; position:ReturnType<typeof detailPosition>}[] = []
 
   let openToken = 0
@@ -161,6 +186,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     closeTags()
     window.scrollTo({top:0,behavior:'instant'})
     detail.value = null
+    chapterQuery.value = ''
     episodes.value = []
     err.value = ''
     curComic.value = { sourceKey, comicId }
@@ -219,6 +245,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
       curComic.value = previous.ctx
       detail.value = previous.info
       episodes.value = previous.chapters
+      chapterQuery.value = previous.position.query
       chapterGroup.value=Math.min(previous.position.group,Math.max(0,directory.value.groups.length-1))
       chapterPage.value=Math.min(previous.position.page||1,Math.max(1,chapterPages.value))
       tagResults.value = previous.tags
@@ -246,6 +273,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
   return {
     openComic, curComic, detail, episodes, recentEp, directory, chapterGroup, chapterPage,
     locateEpisode, specificEligible, canJumpPreview, pauseTags, detailPosition, restorePosition,
+    chapterQuery, setChapterQuery, shownChapterCount: computed(() => indices.value.length),
     backHome, descending, chapterPages, chapterIndices, selectChapterGroup,
     changeChapterPage, setChapterOrder, curComicSourceName, tagGroups, tagResults, relatedPanel, tagBusy, closeTags,
     findTag, historyStack, retryDetail,

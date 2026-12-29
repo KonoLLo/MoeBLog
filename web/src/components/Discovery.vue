@@ -8,17 +8,23 @@ import {ChevronRight,BookOpen,Bookmark} from 'lucide-vue-next'
 import ShelfPanel from './ShelfPanel.vue'
 import type { LibraryTools, Picture, ShelfItem } from '@/lib/shelfUpdates'
 import SearchBar from './SearchBar.vue'
+import CatalogSearch from './CatalogSearch.vue'
 import SelectMenu from './SelectMenu.vue'
 import LazyImage from './LazyImage.vue'
-const props=defineProps<{kind?:string,snapshotSourceId?:number,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:ShelfItem[],tools:LibraryTools,suggestions?:readonly {value:string;label:string;detail:string}[],searchComponent?:Component}>()
-const emit=defineEmits(['restored','library','retry','browse','search','pick','saved','resume','more','picture'])
+const props=defineProps<{kind?:string,catalog?:boolean,snapshotSourceId?:number,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:ShelfItem[],tools:LibraryTools,suggestions?:readonly {value:string;label:string;detail:string}[],searchComponent?:Component}>()
+const emit=defineEmits(['home','restored','library','retry','browse','search','pick','saved','resume','more','picture'])
 const query=defineModel<string>('query',{required:true})
 const source=defineModel<string|number>('source',{required:true})
-function pickSource(value: string | number) {
-  if (value!==source.value) library.value=false
-  source.value=value
-}
 const library=ref(false)
+function showHome(shelf: boolean) {
+  library.value = shelf
+  if (props.catalog) emit('home')
+}
+function browse() {
+  if (props.catalog) return
+  library.value = false
+  emit('browse')
+}
 const shelfQuery=ref('')
 const shelfGroup=ref('')
 const groupNames=computed(()=>[...new Set(props.shelf.map(item=>item.group).filter((g):g is string=>!!g))])
@@ -87,17 +93,18 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
 <section class="discovery">
  <div class="d-head browse-hero card">
    <div class="d-nav"><h1>{{kind||"漫画"}}</h1>
-     <button :class="{active:!library}" :aria-pressed="!library" @click="library=false">精选</button>
-     <button v-if="canBrowse" @click="emit('browse')">分类</button>
-     <button :class="{active:library}" :aria-pressed="library" @click="library=true"><Bookmark :size="16"/>我的书架<span v-if="shelf.length">{{shelf.length}}</span></button>
+     <button :class="{active:!library && !catalog}" :aria-pressed="!library && !catalog" @click="showHome(false)">精选</button>
+     <button v-if="canBrowse || catalog" :class="{active:catalog}" :aria-pressed="catalog" @click="browse">分类</button>
+     <button :class="{active:library}" :aria-pressed="library" @click="showHome(true)"><Bookmark :size="16"/>我的书架<span v-if="shelf.length">{{shelf.length}}</span></button>
    </div>
    <SearchBar v-if="library" v-model="shelfQuery" placeholder="搜索书架" @submit="submitShelfSearch">
      <SelectMenu :model-value="shelfGroup" :options="groupOptions" sr-label="书架分组" @update:model-value="shelfGroup=String($event)"/>
    </SearchBar>
-   <component v-else :is="searchComponent||SearchBar" v-model="query" :suggestions="suggestions" :placeholder="'搜索'+(kind||'漫画')" @submit="emit('search')"><SelectMenu v-if="options.length" :model-value="source" :options="options" @update:model-value="pickSource"/></component>
+   <CatalogSearch v-else v-model:query="query" v-model:source="source" :defer-source="catalog"
+     :kind="kind || '漫画'" :options="options" :search-component="searchComponent" :suggestions="suggestions" @search="emit('search')" />
  </div>
 
- <div v-if="!library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">
+ <div v-if="!catalog && !library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">
    <span>{{ error }}{{ previous.length ? ' · 显示本机上次加载的栏目' : '' }}</span>
    <a :href="originals[snapshotKind]" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站榜单</a>
    <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button>
@@ -110,6 +117,7 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
     </ShelfPanel>
     <input ref="fileInput" hidden type="file" accept=".json,application/json" @change="restoreBackup">
  </div>
+ <div v-else-if="catalog" class="d-catalog"><slot name="catalog" /></div>
  <div v-else-if="displayed.length" class="bookcase" :class="{split}">
   <section v-for="row in displayed" :key="row.key" :class="{rail:split&&!row.ranked, paired:row.items.length>=5}">
    <div class="ed-heading">

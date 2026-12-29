@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { chapterKey } from '@/lib/chapterChoice'
-import { ArrowUpDown, Loader2, Search } from 'lucide-vue-next'
+import ChapterDirectory from '@/components/ChapterDirectory.vue'
+import { Loader2 } from 'lucide-vue-next'
 import PageNav from '@/components/PageNav.vue'
 import DetailActions from '@/components/DetailActions.vue'
 import LazyImage from '@/components/LazyImage.vue'
@@ -89,67 +90,43 @@ function toggleShelf() {
     </section>
 
     <section :ref="model.directory.tocStart" class="card p-6 scroll-mt-24">
-      <div class="toc-tools">
-        <div class="toc-heading">
-          <h2 class="h-sec">目录</h2>
-          <button class="btn btn-ghost btn-sm" :aria-pressed="tocDesc" @click="tocDesc = !tocDesc">
-            <ArrowUpDown class="size-3.5" />{{ tocDesc ? '倒序' : '正序' }}
-          </button>
+      <ChapterDirectory v-model:query="tocQuery" v-model:descending="tocDesc" :shown-chapter-count="shownChapterCount">
+        <p v-if="tocIssue && chapters.length" role="status" class="my-3 text-sm text-dim">
+          {{ tocIssue }}；已显示成功加载的章节。
+          <button class="btn btn-soft btn-sm" @click="retryToc">重试目录</button>
+        </p>
+        <div v-if="err" class="empty">
+          {{ err }}
+          <template v-if="book && /^https:\/\/ixdzs8\.com\/read\//i.test(book.url)">
+            <a :href="book.url" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站目录</a>
+            <button v-if="book.name && sources.length > 1" class="btn btn-soft btn-sm" @click="findOtherEdition">搜索同名书</button>
+          </template>
+          <button v-if="book" class="btn btn-soft btn-sm" @click="retryToc">重试目录</button>
         </div>
-        <div class="toc-search relative">
-          <Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-faint" />
-          <input v-model="tocQuery" type="search" class="inp !pl-9" placeholder="搜索章名或章号"
-            aria-label="搜索章名或章号" enterkeyhint="search" @keydown.enter="($event.target as HTMLInputElement).blur()" />
+        <div v-else-if="!chapters.length" class="skel h-40"></div>
+        <div v-else-if="!shownChapters.length" class="empty !py-8">没有匹配的章节</div>
+        <div v-else class="toc-list">
+          <template v-for="c in visibleChapters" :key="chapterKey(c)">
+            <h3 v-if="c.isVolume" data-toc-row data-volume class="col-span-full mt-2 px-2 text-[13px] font-semibold text-dim break-words">{{c.name}}</h3>
+            <button v-else data-toc-row
+              :aria-current="recentChapter?.url === c.url ? 'true' : undefined"
+              :title="c.name"
+              :disabled="chapterKind(c)==='audio' || (chapterKind(c)==='image' && !imageAllowed(c))"
+              @click="read(c)"
+            >
+              {{c.name}}
+            </button>
+          </template>
         </div>
-        <div v-if="tocQuery.trim()" class="toc-range">
-          <span role="status" class="text-[12.5px] text-faint">
-            找到 {{ shownChapterCount }} 章
-          </span>
-          <button v-if="tocQuery" class="text-sm text-primary-deep" @click="tocQuery = ''">清空</button>
-        </div>
-      </div>
-      <p v-if="tocIssue && chapters.length" role="status" class="my-3 text-sm text-dim">
-        {{ tocIssue }}；已显示成功加载的章节。
-        <button class="btn btn-soft btn-sm" @click="retryToc">重试目录</button>
-      </p>
-      <div v-if="err" class="empty">
-        {{ err }}
-        <template v-if="book && /^https:\/\/ixdzs8\.com\/read\//i.test(book.url)">
-          <a :href="book.url" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站目录</a>
-          <button v-if="book.name && sources.length > 1" class="btn btn-soft btn-sm" @click="findOtherEdition">搜索同名书</button>
-        </template>
-        <button v-if="book" class="btn btn-soft btn-sm" @click="retryToc">重试目录</button>
-      </div>
-      <div v-else-if="!chapters.length" class="skel h-40"></div>
-      <div v-else-if="!shownChapters.length" class="empty !py-8">没有匹配的章节</div>
-      <div v-else class="toc-list grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-        <template v-for="c in visibleChapters" :key="chapterKey(c)">
-          <h3 v-if="c.isVolume" data-toc-row data-volume class="col-span-full mt-2 px-2 text-[13px] font-semibold text-dim break-words">{{c.name}}</h3>
-          <button v-else data-toc-row
-          :aria-current="recentChapter?.url === c.url ? 'true' : undefined"
-          :class="{ 'bg-primary-soft text-primary-deep': recentChapter?.url === c.url }"
-          class="truncate rounded-[var(--r-s)] border border-line px-3 py-2.5 text-left text-[13.5px] font-medium transition-all hover:border-primary-line hover:bg-primary-soft hover:text-primary-deep"
-          :title="c.name"
-          :disabled="chapterKind(c)==='audio' || (chapterKind(c)==='image' && !imageAllowed(c))"
-          @click="read(c)"
-        >
-          {{c.name}}
-          </button>
-        </template>
-      </div>
-      <p v-if="chapters.length && !chapterCount" role="status" class="text-dim text-sm mt-3">仅有分卷标题，没有可阅读章节。</p>
-      <PageNav v-if="tocPages > 1" :page="tocPage" :pages="tocPages" jumpable @change="goToTocPage" />
+        <p v-if="chapters.length && !chapterCount" role="status" class="text-dim text-sm mt-3">仅有分卷标题，没有可阅读章节。</p>
+        <PageNav v-if="tocPages > 1" :page="tocPage" :pages="tocPages" jumpable @change="goToTocPage" />
+      </ChapterDirectory>
     </section>
   </div>
 </template>
 
 <style scoped>
 .intro-toggle { display: none; }
-.toc-tools, .toc-range, .toc-heading { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.toc-tools { margin-bottom: 14px; }
-.toc-search { min-width: 0; flex: 1 1 220px; }
-.toc-search input { width: 100%; height: 44px; font-size: 16px; }
-.toc-range > button, .toc-heading button { min-height: 44px; }
 @media (max-width: 639px) {
   .book-detail > section { padding: 16px; margin-block: 12px 0; }
   .book-detail > :deep(.detail-actions) { margin-bottom: 0; }
@@ -159,16 +136,5 @@ function toggleShelf() {
   .book-actions .btn { flex: 1; min-height: 46px; justify-content: center; }
   .intro-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .intro-toggle { display: block; font-weight: 600; color: var(--primary-deep); min-height: 40px; }
-  .toc-tools { display: grid; grid-template-columns: minmax(0,1fr); margin-bottom: 6px; }
-  .toc-heading { gap: 6px; flex-wrap: nowrap; }
-  .toc-heading h2 { flex-shrink: 0; margin-right: auto; }
-  .toc-heading > button { flex-shrink: 0; padding-inline: 9px; }
-  .toc-range { justify-content: space-between; gap: 6px; }
-  .toc-list { gap: 0; }
-  .toc-list button {
-    min-height: 48px; padding-inline: 4px; white-space: normal; overflow-wrap: anywhere;
-    border: 0; border-bottom: 1px solid var(--line); border-radius: 0; font-size: 14px;
-  }
-  .toc-list button[aria-current] { padding-inline: 10px; border-radius: 10px; }
 }
 </style>
