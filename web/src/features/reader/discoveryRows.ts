@@ -4,6 +4,24 @@ export function isFeaturedChart(title: string) {
   return /排行|最热|最熱|热榜|熱榜|榜單|榜单|畅销|暢銷|[周季年月日週总總气氣票销銷藏读讀击擊荐薦分评評赏賞]榜|\brankings?\b/i.test(title)
 }
 
+const updates = /更新|上架|新着|updates/i
+const recommendations = /推荐|推薦|精选|精選|全部/
+
+// 只调整精选页的展示顺序和预览数量，保留原栏目供「查看全部」使用。
+export function featuredPanels<Row extends { title: string; ranked: boolean; items: unknown[] }>(
+  rows: readonly Row[],
+): { row: Row; rail: boolean; items: Row['items'][number][] }[] {
+  const split = rows.length === 2
+  const reverse = split && !rows[0].ranked &&
+    (rows[1].ranked || (updates.test(rows[0].title) && recommendations.test(rows[1].title)))
+  const ordered = reverse ? [rows[1], rows[0]] : rows
+  return ordered.map((row, index) => ({
+    row,
+    rail: split && index === 1,
+    items: row.items.slice(0, split && index === 0 ? 3 : 6),
+  }))
+}
+
 // 只对精选预览选栏，分类菜单仍使用书源声明的完整列表。
 export function featuredOrder<T>(
   entries: T[],
@@ -11,7 +29,7 @@ export function featuredOrder<T>(
 ) {
   const pending = entries.map(entry => {
     const { title, ranked } = describe(entry)
-    const priority = /更新|上架|新着|updates/i.test(title) ? 2 : /推荐|推薦|精选|精選|全部/.test(title) ? 1 : 0
+    const priority = updates.test(title) ? 2 : recommendations.test(title) ? 1 : 0
     return { entry, ranked: ranked || isFeaturedChart(title), priority }
   })
   const regular = pending.filter(x => !x.ranked)

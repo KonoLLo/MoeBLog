@@ -192,10 +192,10 @@ test('分区仍在加载时切回立即显示已成功的栏目，配置更新�
   assert.equal(model.sections.value.length, 0)
 })
 
-test('默认筛选复用预览，筛选失败后仅重试当前参数，切源清空筛选', async t => {
+test('默认筛选复用预览，筛选失败后仅重试当前参数，切源自动打开新源的默认分类', async t => {
   let failed = false
-  const { model, registry, calls } = await mount(t, 'A', ({ method, args }) => {
-    if (method === '__categoryParts') return category('全部')
+  const { model, registry, calls, nav } = await mount(t, 'A', ({ method, args, sourceKey }) => {
+    if (method === '__categoryParts') return category(sourceKey + '全部')
     if (method === '__explorePages') return []
     if (method === '__categoryOptions') return [{ label: '状态', choices: [], value: '连载' }]
     const state = args[3][0]
@@ -215,9 +215,117 @@ test('默认筛选复用预览，筛选失败后仅重试当前参数，切源�
   assert.equal(model.catError.value, '')
   assert.equal(calls.filter(c => c.method === '__categoryOptions').length, 1)
   assert.deepEqual(calls.filter(c => c.method === '__categoryComics').map(c => c.args[3][0]), ['连载', '完结', '完结'])
+  model.browseSort.value = 'name'
   registry.srcKey.value = 'B'
   assert.equal(model.catFilters.value.length, 0)
   assert.equal(model.catItems.value.length, 0)
+  assert.equal(model.loadingCat.value, true)
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(nav.stage.value, 'browse')
+  assert.equal(model.browseSort.value, 'default')
+  assert.equal(model.curCat.value, model.catParts.value[0].items[0])
+  assert.equal(model.curCat.value.label, 'B全部')
+  assert.equal(model.catFilters.value[0].value, '连载')
+  assert.equal(model.catItems.value[0].sourceKey, 'B')
+  assert.equal(model.catPage.value, 1)
+  assert.equal(model.loadingCat.value, false)
+  assert.deepEqual(calls.filter(c => c.sourceKey === 'B' && c.method === '__categoryComics').map(c => c.args), [['B全部', null, 1, ['连载']]])
+})
+
+test('查看全部中切源合并请求，切回缓存分类取消旧源补页，提交搜索不会再打开分类', async t => {
+  const late = Promise.withResolvers()
+  const { model, registry, calls, nav } = await mount(t, 'A', ({ method, sourceKey, args }) => {
+    if (method === '__categoryParts') return { parts: [] }
+    if (method === '__explorePages') return [{ index: 0, type: 'page', title: sourceKey }]
+    if (sourceKey === 'B') return args[1] === 1 ? { ...feed('B'), maxPage: 2 } : late.promise
+    return feed(sourceKey)
+  }, ['A', 'B', 'C'])
+  model.onMore(model.sections.value[0])
+  await flush()
+  registry.srcKey.value = 'C'
+  registry.srcKey.value = 'B'
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(model.catItems.value[0].id, 'B')
+  assert.equal(nav.stage.value, 'section')
+  const pending = calls.find(c => c.method === '__loadExplore' && c.args[1] === 2)
+  registry.srcKey.value = 'A'
+  assert.ok(calls.some(c => c.cmd === 'cancel' && c.targetId === pending.id))
+  late.resolve(feed('迟到'))
+  await flush()
+  assert.deepEqual(model.catItems.value.map(c => c.id), ['A'])
+  assert.equal(calls.filter(c => c.sourceKey === 'A' && c.method === '__loadExplore').length, 1)
+  registry.srcKey.value = 'C'
+  nav.stage.value = 'results'
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(calls.some(c => c.sourceKey === 'C'), false)
+  assert.equal(nav.stage.value, 'results')
+  nav.stage.value = 'home'
+  await flush()
+  assert.equal(nav.stage.value, 'home')
+  assert.equal(model.sections.value[0].src.key, 'C')
+  assert.equal(model.curCat.value, null)
+})
+
+test('全部书源优先显示已有结果，分类筛选内指定来源后同步搜索范围', async t => {
+  const late = Promise.withResolvers()
+  const { model, registry, calls, nav } = await mount(t, 'A', ({ method, sourceKey }) => {
+    if (method === '__categoryParts') return { parts: [] }
+    if (method === '__explorePages') return [{ index: 0, type: 'page', title: sourceKey }]
+    return sourceKey === 'B' ? late.promise : feed(sourceKey)
+  }, ['B', 'A'])
+  model.openBrowseCat()
+  await flush()
+  registry.srcKey.value = ''
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(registry.srcKey.value, '')
+  assert.equal(model.catSource.value.key, 'A')
+  assert.equal(model.catItems.value[0].id, 'A')
+  late.resolve(feed('B'))
+  await flush()
+  assert.equal(model.curCat.value.label, 'A')
+  model.switchCatalog('B')
+  assert.equal(registry.srcKey.value, 'B')
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(nav.stage.value, 'browse')
+  assert.equal(model.catSource.value.key, 'B')
+  assert.equal(model.catItems.value[0].id, 'B')
+  assert.equal(calls.filter(c => c.method === '__loadExplore').length, 2)
+})
+
+test('切到无分类源显示空态，首个栏目失败时可在分类页重试，不自动重复请求', async t => {
+  let failed = true
+  const { model, registry, calls, nav } = await mount(t, 'A', ({ method, sourceKey }) => {
+    if (method === '__categoryParts') return { parts: [] }
+    if (method === '__explorePages') return sourceKey === 'B' ? [] : [{ index: 0, type: 'page', title: sourceKey }]
+    if (sourceKey === 'C' && failed) throw Error('HTTP 429')
+    return feed(sourceKey)
+  }, ['A', 'B', 'C'])
+  model.openBrowseCat()
+  await flush()
+  registry.srcKey.value = 'B'
+  t.mock.timers.tick(100)
+  await flush()
+  assert.equal(model.loadingCat.value, false)
+  assert.equal(model.catError.value, '')
+  assert.match(model.browseEmpty.value, /暂无可浏览的分类/)
+  registry.srcKey.value = 'C'
+  t.mock.timers.tick(100)
+  await flush()
+  assert.ok(model.catError.value)
+  assert.equal(model.curCat.value, null)
+  assert.equal(calls.filter(c => c.sourceKey === 'C' && c.method === '__loadExplore').length, 1)
+  failed = false
+  await model.retryCategory()
+  await flush()
+  assert.equal(nav.stage.value, 'browse')
+  assert.equal(model.catError.value, '')
+  assert.equal(model.catItems.value[0].id, 'C')
+  assert.equal(calls.filter(c => c.sourceKey === 'C' && c.method === '__loadExplore').length, 2)
 })
 
 test('漫画分类先显示已有结果，补页失败后仅重试失败的上游页', async t => {

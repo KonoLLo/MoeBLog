@@ -51,7 +51,12 @@ const { openBook, openSaved, backHome } = props.model
     @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"
   >
     <template #catalog>
-      <BrowsePanel
+      <p v-if="!activeCategory && loadingSections" class="empty" role="status">正在加载分类…</p>
+      <p v-else-if="!activeCategory && sectionsErr" class="empty" role="status">
+        {{ sectionsErr }}
+        <button v-if="curSource?.enabledExplore !== false && curSource?.ruleExplore?.bookList" type="button" class="btn btn-ghost btn-sm" @click="retryHome">重试</button>
+      </p>
+      <BrowsePanel v-else
         :title="activeCategory ? sourceName(activeCategory.srcIndex) : '浏览全部小说'"
         :category="activeCategory?.name || '全部'"
         :category-key="activeCategory?.key"
@@ -89,7 +94,7 @@ const { openBook, openSaved, backHome } = props.model
           <MediaCard
             v-for="(b, i) in browseShown"
               v-cover-card="b"
-            :key="b.url"
+            :key="JSON.stringify([b.srcIndex, b.url])"
             :title="b.name"
             :cover="b.cover"
             :sub="b.author"

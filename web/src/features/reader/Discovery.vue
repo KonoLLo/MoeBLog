@@ -3,7 +3,7 @@ import {confirmDialog} from '@/lib/confirm'
 import {readBackup,importBackup,backupBookmarks} from './readerBackup'
 import {toast} from '@/lib/toast'
 import {originals,snapshot,type SnapshotKind} from './sourceSnapshot'
-import {isFeaturedChart} from './discoveryRows'
+import {featuredPanels,isFeaturedChart} from './discoveryRows'
 import {computed,ref,watch,type Component} from 'vue'
 import {ChevronRight,BookOpen,Bookmark,History} from 'lucide-vue-next'
 import ShelfPanel from './ShelfPanel.vue'
@@ -125,15 +125,13 @@ watch(()=>[props.snapshotKind,props.snapshotSourceId,source.value,props.loading,
   if(props.loading ? props.sections.length : !props.sections.length && !props.error) return
   try{previous.value=snapshot(props.snapshotKind,source.value,props.sections,localStorage,props.snapshotSourceId)}catch{}
 },{immediate:true})
-// 旧缓存可能只保留栏目名。只在精选页把榜单排在前面，分类仍按源顺序浏览。
+// 旧缓存可能只保留栏目名，按标题补齐榜单标识。
 const displayed=computed(()=>{
   const rows=props.sections.length ? props.sections : previous.value.map(row=>({
     ...row,ranked:row.ranked||isFeaturedChart(row.title),
   }))
-  return rows.length===2 && rows[1].ranked && !rows[0].ranked ? [rows[1],rows[0]] : rows
+  return featuredPanels(rows)
 })
-const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked &&
-  !displayed.value[1].ranked && displayed.value[0].items.length>=3)
 </script>
 <template>
 <section class="discovery">
@@ -150,7 +148,7 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
    <SearchBar v-else-if="library" v-model="shelfQuery" placeholder="搜索书架" @submit="submitShelfSearch">
      <SelectMenu :model-value="shelfGroup" :options="groupOptions" sr-label="书架分组" @update:model-value="shelfGroup=String($event)"/>
    </SearchBar>
-   <CatalogSearch v-else v-model:query="query" v-model:source="source" :defer-source="catalog"
+   <CatalogSearch v-else v-model:query="query" v-model:source="source"
      :kind="kind || '漫画'" :options="options" :search-component="searchComponent" :suggestions="suggestions" @search="emit('search')" />
  </div>
 
@@ -181,14 +179,14 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
     <input ref="fileInput" hidden type="file" accept=".json,application/json" @change="restoreBackup">
  </div>
  <div v-else-if="catalog" class="d-catalog"><slot name="catalog" /></div>
- <div v-else-if="displayed.length" class="bookcase" :class="{split}">
-  <section v-for="row in displayed" :key="row.key" :class="{rail:split&&!row.ranked, paired:row.items.length>=5}">
+ <div v-else-if="displayed.length" class="bookcase" :class="{split: displayed.length === 2}">
+  <section v-for="{row, rail, items} in displayed" :key="row.key" :class="{rail, paired:items.length>=5}">
    <div class="ed-heading">
     <h2>{{row.title}}<small>{{row.sourceName}}</small></h2>
     <button v-if="sections.length" @click="emit('more',row)">查看全部<ChevronRight :size="15"/></button>
    </div>
    <div class="volumes">
-    <button v-for="(b,i) in row.items.slice(0,split?(row.ranked?3:6):6)" :key="b.id" @click="pick(b)">
+    <button v-for="(b,i) in items" :key="b.id" @click="pick(b)">
      <span class="jacket">
       <slot v-if="b.cover && (sections.length || !loading) && !broken.has(b.cover)" name="cover" :item="b">
         <LazyImage :src="b.cover" alt="" class="h-full w-full object-cover" @error="broken.add(b.cover)"/>
@@ -231,7 +229,8 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
 .caption small{margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .caption{max-width:100%}
 em{font-style:normal;font-weight:750;font-size:18px;font-variant-numeric:tabular-nums;color:var(--soft-type)}
-:not(.rail)>.volumes em{position:absolute;top:0;left:0;border-radius:9px 0;background:#142633db;color:white;padding:3px 10px}
+.volumes em{position:absolute;top:0;left:0;border-radius:9px 0;background:#142633db;color:white;padding:3px 10px}
+.rail .volumes em{grid-area:1/1;font-size:11px;border-radius:6px 0;padding:1px 5px}
 .rail .volumes{display:flex;flex-direction:column;gap:14px}
 .rail .volumes button{display:grid;grid-template-columns:clamp(48px,5.1vw,76px) 1fr;align-items:center}
 .rail .jacket{grid-area:1/1;border-radius:6px}

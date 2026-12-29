@@ -1,4 +1,4 @@
-import { loadFeatured } from '@/features/reader/discoveryRows'
+import { featuredOrder, loadFeatured } from '@/features/reader/discoveryRows'
 import { loadSiteConfig } from '@/lib/siteConfig'
 import { measure, within } from '@/lib/mediaRuntime'
 import { bookLoadFailure, bookLoadMessage, doNotRetryBookLoad, type BookLoadState } from './bookLoadStatus'
@@ -42,10 +42,13 @@ export function useBookDiscovery(
     expires: number; index: number; filters: BookCategory[]; rows: BookSection[]
   }>()
   let paused = false
+  const describeCategory = (cat: BookCategory) => ({ title: cat.name, ranked: cat.ranked })
 
   async function pickCatSource(fresh = false, switching = false) {
     const signal = pickScope.next()
-    paused = false
+    const view = nav.stage.value === 'browse' || nav.stage.value === 'section' ? nav.stage.value : null
+    // 分类换源只取当前分类。等用户切回精选时，才补齐其他栏目的预览。
+    paused = !!view
     searchScope.abort()
     invalidateSearch()
     resetCategory()
@@ -73,7 +76,9 @@ export function useBookDiscovery(
         if (!fresh && saved && saved.index === index && saved.expires > Date.now()) {
           categories.value = saved.filters
           sections.value = saved.rows
-          void fillMissingCovers(saved.rows.flatMap(row => row.items), signal)
+          paused = false
+          if (view) openCategory(saved.rows[0].category, view)
+          else void fillMissingCovers(saved.rows.flatMap(row => row.items), signal)
           return
         }
         try {
@@ -98,10 +103,16 @@ export function useBookDiscovery(
             srcIndex: index,
             ranked: category.ranked === true,
           }))
-          if (filters.length) categories.value = filters
+          if (!filters.length) continue
+          categories.value = filters
+          if (view) {
+            const { regular, charts } = featuredOrder(filters, describeCategory)
+            openCategory((regular[0] ?? charts[0]).entry, view)
+            return
+          }
           let blocked = false
 
-          await loadFeatured(filters, signal, cat => ({ title: cat.name, ranked: cat.ranked }), async category => {
+          await loadFeatured(filters, signal, describeCategory, async category => {
             if (blocked) return null
             let list: BookItem[]
             try {
@@ -142,7 +153,7 @@ export function useBookDiscovery(
           if (state) states.push(state)
         }
       }
-      sectionsErr.value = (candidates.length ? bookLoadMessage('精选', states) : '当前书源未启用或未配置发现') + '，可切换书源或使用搜索'
+      sectionsErr.value = (candidates.length ? bookLoadMessage(view ? '分类' : '精选', states) : '当前书源未启用或未配置发现') + '，可切换书源或使用搜索'
     } finally {
       if (!signal.aborted) loadingSections.value = false
     }
@@ -188,14 +199,15 @@ export function useBookDiscovery(
   onSourceChange(() => { void pickCatSource(false, true) })
 
   // 离开精选时停止探测新栏目和补封面。返回时只恢复中途离开的空页。
-  watch(nav.stage, stage => {
+  watch(nav.stage, (stage, previous) => {
+    if (stage === 'results' && (previous === 'browse' || previous === 'section')) invalidateCategory()
     if (stage === 'home') {
       if (paused) void pickCatSource()
       else if (sections.value.length) {
         void fillMissingCovers(sections.value.flatMap(row => row.items), pickScope.next())
       }
     } else if (pickScope.signal) {
-      paused = loadingSections.value && !sections.value.length
+      paused ||= loadingSections.value && !sections.value.length
       pickScope.abort()
       loadingSections.value = false
     }

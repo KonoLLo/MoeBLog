@@ -64,7 +64,11 @@ function changeFilter(index: number, value: string | number) {
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
     </template>
     <template #catalog>
-      <BrowsePanel :title="catSource?.name || catalogTitle" :category-key="curCat"
+      <p v-if="!catCatalog.length" class="empty" role="status">
+        {{ loadingCat ? '正在加载分类…' : catError || browseEmpty }}
+        <button v-if="catError" type="button" class="btn btn-ghost btn-sm" @click="retryCategory">重试</button>
+      </p>
+      <BrowsePanel v-else :title="catSource?.name || catalogTitle" :category-key="curCat"
         :category="curCat?.kind==='ranking' ? catalogTitle+' · '+curCat.label : curCat?.label || '全部'"
         catalog
         :count="browseShown.length + ' 部'"
@@ -106,7 +110,7 @@ function changeFilter(index: number, value: string | number) {
           </template>
         </template>
 
-        <div v-if="catError && curCat" class="text-sm text-dim" role="status">
+        <div v-if="catError" class="text-sm text-dim" role="status">
           {{ catError }}
           <button class="btn btn-ghost btn-sm" @click="retryCategory">重试</button>
         </div>

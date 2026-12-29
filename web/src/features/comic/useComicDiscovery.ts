@@ -40,16 +40,16 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
   })
   const catSource = ref<LoadedSource | null>(null)
   function switchCatalog(key: string | number) {
-    const entry = catCatalog.value.find(x => x.src.key === key)
-    if (!entry || entry.src.key === catSource.value?.key) return
-    catSource.value = entry.src
-    openBrowseCat()
+    if (catCatalog.value.some(entry => entry.src.key === key)) srcKey.value = String(key)
   }
   const curCat = ref<CategoryItem | null>(null)
 
   const catItems = ref<ListedComic[]>([])
-  const catError = ref('')
-  const loadingCat = ref(false)
+  const pageError = ref('')
+  const loadingPage = ref(false)
+  const awaitingCategory = computed(() => !curCat.value && (stage.value === 'browse' || stage.value === 'section'))
+  const catError = computed(() => awaitingCategory.value ? homeErr.value : pageError.value)
+  const loadingCat = computed(() => awaitingCategory.value ? loadingHome.value : loadingPage.value)
   const catPage = ref(1)
   const catHasNext = ref(false)
 
@@ -64,6 +64,15 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
     catCatalog.value = entries
     if (!catSource.value || !entries.some(entry => entry.src.key === catSource.value?.key)) {
       catSource.value = entries[0]?.src ?? null
+    }
+  }
+
+  function showRows(rows: SectionRow[]) {
+    sections.value = rows
+    // 切源后复用首个可用栏目的默认筛选和第一页。迟到的栏目不能覆盖用户已选的分类。
+    if (awaitingCategory.value && rows.length) {
+      catSource.value = rows[0].src
+      openBrowseCat()
     }
   }
 
@@ -85,7 +94,7 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
       publishRows(rows) {
         if (owner.aborted) return
         received = true
-        sections.value = rows
+        showRows(rows)
         loadingHome.value = false
         remember(false)
       },
@@ -120,9 +129,9 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
   let retryWithPool = false
 
   function retryCategory() {
-    if (curCat.value && catError.value && !loadingCat.value) {
-      return loadCategory(curCat.value, failedPage, { keepPool: retryWithPool, retainFilters: retryWithPool })
-    }
+    if (!catError.value || loadingCat.value) return
+    if (!curCat.value) return retryHome()
+    return loadCategory(curCat.value, failedPage, { keepPool: retryWithPool, retainFilters: retryWithPool })
   }
 
   function canExploreMore(src: LoadedSource | null): boolean {
@@ -164,13 +173,13 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
         if (signal.aborted || seq!==catSeq || previousStage!==stage.value || catSource.value?.key!==src.key || srcKey.value!==src.key) return
         levels.value=latest
         if (!canExploreMore(src)) {
-          loadingCat.value=false
+          loadingPage.value=false
           toast('此书源当前不可使用查看更多', 'info')
           return
         }
       } catch (error) {
         if (!signal.aborted && seq===catSeq) {
-          loadingCat.value=false
+          loadingPage.value=false
           toast('无法确认书源状态，请重试', 'info')
         }
         return
@@ -178,7 +187,7 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
     }
     const reset = !opts?.keepPool || curCat.value !== item
     curCat.value = item
-    catError.value = ''
+    pageError.value = ''
     if (reset) {
       if (stage.value !== 'section') stage.value = 'browse'
       fromStage.value = 'home'
@@ -189,7 +198,7 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
       catItems.value = []
       window.scrollTo({ top: 0, behavior: 'instant' })
     }
-    loadingCat.value = true
+    loadingPage.value = true
     let started = false
     try {
       if (reset && !opts?.retainFilters && !item.kind) {
@@ -221,10 +230,10 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
       if (seq === catSeq) {
         failedPage = page
         retryWithPool = started
-        catError.value = catItems.value.length ? '部分内容未能加载' : '此栏目暂时不可用，请重试或切换栏目'
+        pageError.value = catItems.value.length ? '部分内容未能加载' : '此栏目暂时不可用，请重试或切换栏目'
       }
     } finally {
-      if (seq === catSeq && !signal.aborted) loadingCat.value = false
+      if (seq === catSeq && !signal.aborted) loadingPage.value = false
     }
   }
 
@@ -244,6 +253,7 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
       : list
   })
   const browseEmpty = computed(() => {
+    if (!curCat.value && !catCatalog.value.length) return '暂无可浏览的分类，试试搜索作品或切换书源。'
     if (!catItems.value.length) return '这个分类没有内容'
     if (!browseShown.value.length) return '当前筛选下没有内容'
     return ''
@@ -274,12 +284,10 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
   function cancelLists() {
     categoryScope.abort()
     catSeq += 1
-    loadingCat.value = false
+    loadingPage.value = false
   }
   function leaveResults() {
-    categoryScope.abort()
-    catSeq += 1
-    loadingCat.value = false
+    cancelLists()
     catItems.value = []
     curCat.value = null
     query.clearResults()
@@ -304,7 +312,8 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
       catFilters.value = []
       catPage.value = 1
       catHasNext.value = false
-      catError.value = ''
+      pageError.value = ''
+      browseSort.value = 'default'
       catPresetSource = null
     }
     homeErr.value = ''
@@ -315,7 +324,7 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
     const cached = recent.get(key)
     if (!fresh && cached) {
       showCatalogs(cached.catalogs)
-      sections.value = cached.rows
+      showRows(cached.rows)
       if (cached.complete) return
     }
     if (stage.value === 'results') {
@@ -344,7 +353,9 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
   }, { flush: 'sync' })
 
   watch(stage, current => {
-    if (current === 'results' && pending) {
+    if (current === 'results') {
+      cancelLists()
+      if (!pending) return
       clearTimeout(switchTimer)
       homeScope.abort()
       pending = loadingHome.value = false

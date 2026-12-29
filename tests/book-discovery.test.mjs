@@ -108,6 +108,80 @@ test('搜索时终止未完成的精选，旧响应不覆盖界面，返回后�
   assert.equal(calls.length, 2)
 })
 
+function mockScroll(t) {
+  const oldWindow = globalThis.window
+  globalThis.window = { scrollTo() {} }
+  t.after(() => { if (oldWindow) globalThis.window = oldWindow; else delete globalThis.window })
+}
+
+function staticSource(id, titles = ['更新']) {
+  const src = source(id, titles)
+  src.exploreUrl = src.exploreUrl.replaceAll('/{{page}}', '')
+  return src
+}
+
+test('分类换源立即清空列表，慢源不能覆盖新源，返回精选再补其余栏目', async t => {
+  mockScroll(t)
+  const slow = Promise.withResolvers()
+  let pending
+  const sources = [staticSource(51), staticSource(52), staticSource(53, ['排行', '最近更新']), staticSource(54)]
+  const { nav, registry, catalog, home, calls } = setup(t, sources, (url, init) => {
+    if (url.hostname === 'books-52.example') {
+      pending = init.signal
+      return slow.promise
+    }
+    return list(url.hostname + url.pathname)
+  })
+  registry.srcIndex.value = 0
+  await until(() => home.sections.value.length && !home.loadingSections.value)
+  home.openBrowse()
+  await until(() => catalog.catItems.value.length)
+  catalog.browseSort.value = 'name'
+  registry.srcIndex.value = 1
+  await nextTick()
+  assert.equal(nav.stage.value, 'browse')
+  assert.deepEqual(catalog.catItems.value, [])
+  assert.equal(catalog.activeCategory.value, null)
+  assert.equal(catalog.browseSort.value, 'default')
+  await until(() => pending)
+  registry.srcIndex.value = 3
+  await nextTick()
+  registry.srcIndex.value = 2
+  await until(() => catalog.activeCategory.value?.srcIndex === 2 && !catalog.loadingCat.value)
+  assert.equal(pending.aborted, true)
+  slow.resolve(list('迟到的旧数据'))
+  await wait(15)
+  assert.equal(catalog.catPage.value, 1)
+  assert.equal(catalog.activeCategory.value.name, '最近更新')
+  assert.deepEqual(catalog.catItems.value.map(x => x.name), ['books-53.example/1'])
+  assert.deepEqual(calls, ['books-51.example/0', 'books-52.example/0', 'books-53.example/1'])
+  nav.stage.value = 'home'
+  await until(() => home.sections.value.length === 2)
+  assert.ok(home.sections.value.every(row => row.srcIndex === 2))
+  assert.equal(calls.at(-1), 'books-53.example/0')
+})
+
+test('查看全部换到无分类的源会提示，再切回有缓存的源仍可浏览', async t => {
+  mockScroll(t)
+  const { nav, registry, catalog, home, calls } = setup(t,
+    [staticSource(55), { ...staticSource(56), enabledExplore: false }], () => list('原列表'))
+  registry.srcIndex.value = 0
+  await until(() => home.sections.value.length && !home.loadingSections.value)
+  home.onMore(home.sections.value[0])
+  await until(() => catalog.catItems.value.length)
+  registry.srcIndex.value = 1
+  await nextTick()
+  assert.equal(nav.stage.value, 'section')
+  assert.match(home.sectionsErr.value, /未启用或未配置/)
+  assert.equal(catalog.catItems.value.length, 0)
+  assert.equal(catalog.categories.value.length, 0)
+  registry.srcIndex.value = 0
+  await until(() => catalog.catItems.value.length)
+  assert.equal(catalog.activeCategory.value.srcIndex, 0)
+  assert.equal(home.sectionsErr.value, '')
+  assert.equal(calls.length, 1)
+})
+
 test('小说分类补页失败保留已到达的条目，手动重试只补失败页', async t => {
   let failed = false
   const { calls, catalog, registry } = setup(t, [source(20)], (url, init) => {
@@ -123,9 +197,7 @@ test('小说分类补页失败保留已到达的条目，手动重试只补失�
     return list()
   })
   registry.selectSource(0)
-  const oldWindow = globalThis.window
-  globalThis.window = { scrollTo() {} }
-  t.after(() => { if (oldWindow) globalThis.window = oldWindow; else delete globalThis.window })
+  mockScroll(t)
   catalog.openCategory({ name: '更新', srcIndex: 0, url: 'https://books-20.example/0/{{page}}', key: '0-0' })
   await until(() => !catalog.loadingCat.value)
   assert.ok(catalog.categoryMessage.value)
