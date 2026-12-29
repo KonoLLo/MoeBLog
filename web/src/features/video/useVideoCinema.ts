@@ -113,8 +113,12 @@ export function useVideoCinema(sideTab: Ref<Tab>, epsMenu: Ref<boolean>, setting
     else return
     event.preventDefault()
   }
-  watch([settingsOpen, webFull], ([settings, full]) => {
+  watch([settingsOpen, webFull], ([settings, full], [wasOpen]) => {
     if (settings || full) dismissFloating()
+    // 对话框关闭时，等播放器解除 inert，再恢复 Shaka 控件和键盘操作。
+    if (wasOpen && !settings) void nextTick(() => {
+      if (slot.value?.mount.isConnected) slot.value.show()
+    })
   })
   onMounted(() => {
     document.addEventListener('keydown', escape)

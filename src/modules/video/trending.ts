@@ -1,9 +1,11 @@
-import type { Context } from 'hono'
+import type { Context, Hono } from 'hono'
 import type { VideoTrendingItem, VideoTrendingResponse } from '../../../shared/media/videoTrending'
 import { readBoundedBody } from '../../lib/net'
 import type { Bindings } from '../../lib/types'
+import { parseCredential, saveTmdb, tmdbCredential, tmdbStatus, type TmdbCredential } from './tmdb'
 
-const CACHE_KEY = 'https://moehub-cache.internal/video-trending-v1/zh-CN/week'
+type VideoEnv = { Bindings: Bindings }
+const cacheKey = (revision: string) => 'https://moehub-cache.internal/video-trending-v2/zh-CN/week/' + revision
 
 function text(value: unknown, limit: number) {
   return typeof value === 'string' ? value.trim().slice(0, limit) : ''
@@ -41,42 +43,72 @@ function normalize(results: unknown): VideoTrendingItem[] {
   return items
 }
 
-async function fetchWeek(token: string, apiKey: string): Promise<VideoTrendingItem[]> {
+async function fetchWeek({ kind, value }: TmdbCredential): Promise<VideoTrendingItem[]> {
   const url = new URL('https://api.themoviedb.org/3/trending/all/week?language=zh-CN')
   const headers = new Headers({ Accept: 'application/json' })
-  if (token) headers.set('Authorization', 'Bearer ' + token)
-  else url.searchParams.set('api_key', apiKey)
+  if (kind === 'token') headers.set('Authorization', 'Bearer ' + value)
+  else url.searchParams.set('api_key', value)
   const res = await fetch(url.href, { headers, signal: AbortSignal.timeout(5000), redirect: 'error' })
   if (!res.ok) {
     void res.body?.cancel().catch(() => undefined)
-    return []
+    if (res.status === 401 || res.status === 403) throw new Error('rejected')
+    throw new Error('unavailable')
   }
   const bytes = await readBoundedBody(res, 256 * 1024, 5000)
   return normalize(JSON.parse(new TextDecoder().decode(bytes))?.results)
 }
 
+function cacheWeek(c: Context<VideoEnv>, revision: string, items: VideoTrendingItem[]) {
+  try {
+    const response = Response.json({ items }, {
+      headers: { 'Cache-Control': 'public, max-age=' + (items.length ? 10800 : 90) },
+    })
+    c.executionCtx.waitUntil(caches.default.put(cacheKey(revision), response).catch(() => undefined))
+  } catch { /* 缓存不可用不影响首页降级 */ }
+}
+
+// 已在 requireAdmin() 之后注册。验证通过才覆盖配置，校验结果复用作首份海报数据。
+export function installTmdbAdmin(admin: Hono<VideoEnv>) {
+  admin.get('/tmdb', async c => c.json(await tmdbStatus(c.env, true)))
+  admin.put('/tmdb', async c => {
+    if (c.req.header('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+      return c.json({ error: '需要 JSON 请求' }, 415)
+    const body = await c.req.json<{ key?: unknown }>().catch(() => null)
+    const input = parseCredential(body?.key)
+    if (!input) return c.json({ error: '请输入有效的 TMDB API Key 或 API Read Access Token' }, 400)
+    let items: VideoTrendingItem[]
+    try {
+      items = await fetchWeek(input)
+    } catch (err) {
+      if (err instanceof Error && err.message === 'rejected') return c.json({ error: 'TMDB 未接受此密钥，请核对后重试' }, 400)
+      return c.json({ error: '暂时无法验证 TMDB，请稍后重试。原配置已保留。' }, 502)
+    }
+    if (!items.length) return c.json({ error: 'TMDB 未返回可用的横版海报，原配置已保留。' }, 502)
+    const status = await saveTmdb(c.env, input)
+    cacheWeek(c, status.revision, items)
+    return c.json(status)
+  })
+  admin.delete('/tmdb', async c => c.json(await saveTmdb(c.env, null)))
+}
+
 /** 一次拉取电影和剧集，不补请求详情或图片。边缘只保存整理过的展示数据。 */
-export async function videoTrending(c: Context<{ Bindings: Bindings }>) {
-  const token = c.env.TMDB_READ_TOKEN?.trim() || ''
-  const key = c.env.TMDB_API_KEY?.trim() || ''
+export async function videoTrending(c: Context<VideoEnv>) {
   c.header('Cache-Control', 'public, max-age=60')
-  if (!token && !key) return c.json({ items: [] })
+  const status = await tmdbStatus(c.env).catch(() => null)
+  if (!status?.kind) return c.json({ items: [] })
 
   let data: VideoTrendingResponse | undefined
   try {
-    const hit = await caches.default.match(CACHE_KEY)
+    const hit = await caches.default.match(cacheKey(status.revision))
     if (hit) data = await hit.json<VideoTrendingResponse>()
   } catch { /* 本地开发或边缘缓存不可用 */ }
   if (!data) {
     // 失败时短暂缓存空结果，避免故障期间每个访客都重复回源。不记录带密钥的请求或异常。
-    const items = await fetchWeek(token, key).catch(() => [])
+    const input = await tmdbCredential(c.env, status.revision).catch(() => null)
+    if (!input) return c.json({ items: [] })
+    const items = await fetchWeek(input).catch(() => [])
     data = { items }
-    try {
-      const response = Response.json(data, {
-        headers: { 'Cache-Control': 'public, max-age=' + (items.length ? 10800 : 90) },
-      })
-      c.executionCtx.waitUntil(caches.default.put(CACHE_KEY, response).catch(() => undefined))
-    } catch { /* 缓存不可用不影响首页降级 */ }
+    cacheWeek(c, status.revision, items)
   }
   if (data.items.length) c.header('Cache-Control', 'public, max-age=600, stale-while-revalidate=1800')
   return c.json(data)

@@ -122,6 +122,8 @@ test('超长剧从中间续播只请求当前集附近，不跨空档跳集', as
 test('续播缺少系列和季时仅补查一次当前集，不取整季播放信息', async () => {
   const { client, calls } = fixture(3)
   const queue = useEmbyEpisodes(client, { Id: '1', Type: 'Episode', Name: '第一集' })
+  await queue.load()
+  assert.equal(queue.series.value, 'show')
   assert.equal(await queue.next(), true)
   assert.equal(queue.current.value.Id, '2')
   assert.deepEqual(calls.map(call => call.path), ['/Users/test/Items/1', '/Shows/show/Episodes'])

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, shallowReactive, watch } from 'vue'
-import { ArrowLeft, Film, Play, X } from 'lucide-vue-next'
+import { ArrowLeft, Film, Heart, Play, X } from 'lucide-vue-next'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import MediaRow from '@/components/MediaRow.vue'
@@ -9,9 +9,11 @@ import SearchBar from '@/components/SearchBar.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import { RequestScope } from '@/lib/abort'
 import type { EmbyClient } from './client'
-import { browse, episodes, itemDetail, libraries, resumeItems, seasons, timeLabel, type EmbyItem } from './catalog'
+import { browse, episodes, itemDetail, libraries, nextUp, resumeItems, seasons, timeLabel, unwatched, type EmbyItem } from './catalog'
+import EmbyFollow from './EmbyFollow.vue'
+import type { EmbyFollows } from './follows'
 
-const props = defineProps<{ client: EmbyClient }>()
+const props = defineProps<{ client: EmbyClient; follows: EmbyFollows }>()
 const emit = defineEmits<{ play: [item: EmbyItem] }>()
 
 // 每块内容独立取消、重试。即便请求已经完成，切换后的旧结果也不能覆盖新状态。
@@ -54,6 +56,10 @@ function resource<T>() {
 const views = resource<EmbyItem[]>()
 const recent = resource<EmbyItem[]>()
 const results = resource<Awaited<ReturnType<typeof browse>>>()
+const upcoming = resource<Map<string, EmbyItem>>()
+const following = ref(false)
+let previous: { library: string; input: string; term: string; page: number } | undefined
+let refreshFollowing = false
 const detail = resource<EmbyItem>()
 const seasonList = resource<EmbyItem[]>()
 const episodeList = resource<Awaited<ReturnType<typeof episodes>>>()
@@ -64,6 +70,11 @@ const page = ref(1)
 const selected = ref('')
 const season = ref('')
 const episodePage = ref(1)
+const emptyMessage = computed(() => {
+  if (results.data?.items.length) return ''
+  if (term.value || library.value) return following.value ? '没有匹配的追剧' : '没有匹配的影片'
+  return following.value ? '暂无追剧，在剧集详情或播放页点击「追剧」即可加入' : '暂无影片'
+})
 const libraryOptions = computed(() => [
   { label: '全部媒体库', value: '' },
   ...(views.data || []).map(item => ({ label: item.Name, value: item.Id })),
@@ -76,9 +87,34 @@ function loadViews() {
 function loadRecent() {
   void recent.load(signal => resumeItems(props.client, signal), true)
 }
-function loadPage(n = 1) {
+async function loadPage(n = 1) {
   page.value = n
-  void results.load(signal => browse(props.client, library.value, term.value, n, signal))
+  const result = await results.load(signal => browse(props.client, library.value, term.value, n, signal, following.value))
+  if (!result || !following.value) return
+  if (n > 1 && !result.items.length) {
+    void loadPage(result.pages && result.pages < n ? result.pages : 1)
+    return
+  }
+  if (result.items.length && !upcoming.data && !upcoming.pending && !upcoming.failed) {
+    void upcoming.load(signal => nextUp(props.client, signal))
+  }
+}
+function switchList(showFollows: boolean) {
+  if (showFollows === following.value) return
+  following.value = showFollows
+  refreshFollowing = false
+  upcoming.reset()
+  if (showFollows) {
+    previous = { library: library.value, input: input.value, term: term.value, page: page.value }
+    library.value = input.value = term.value = ''
+    void loadPage()
+  } else if (previous) {
+    library.value = previous.library
+    input.value = previous.input
+    term.value = previous.term
+    void loadPage(previous.page)
+    previous = undefined
+  }
 }
 function search(value: string) {
   input.value = term.value = value.trim()
@@ -107,13 +143,17 @@ async function loadDetail() {
 }
 
 let scrollTop = 0
+const seriesDetail = ref(false)
+defineExpose({ seriesDetail, back })
 function open(item: EmbyItem) {
   scrollTop = window.scrollY
+  seriesDetail.value = item.Type === 'Series'
   selected.value = item.Id
   window.scrollTo({ top: 0, behavior: 'instant' })
   void loadDetail()
 }
 function clearDetail() {
+  seriesDetail.value = false
   detail.reset()
   seasonList.reset()
   episodeList.reset()
@@ -121,15 +161,27 @@ function clearDetail() {
 }
 function back() {
   clearDetail()
+  if (following.value && refreshFollowing) {
+    refreshFollowing = false
+    void loadPage(page.value)
+  }
   void nextTick(() => window.scrollTo({ top: scrollTop, behavior: 'instant' }))
 }
 
 let inactive = false
+watch(() => props.follows.revision.value, () => {
+  if (!following.value) return
+  if (selected.value || inactive) refreshFollowing = true
+  else void loadPage(page.value)
+})
 watch(() => props.client, () => {
   clearDetail()
   views.reset()
   recent.reset()
   results.reset()
+  upcoming.reset()
+  following.value = refreshFollowing = false
+  previous = undefined
   library.value = input.value = term.value = ''
   page.value = 1
   if (!inactive) {
@@ -144,7 +196,11 @@ onActivated(() => {
   inactive = false
   loadRecent()
   if (!views.data) loadViews()
-  if (!results.data) loadPage(page.value)
+  if (following.value) {
+    upcoming.reset()
+    refreshFollowing = !!selected.value
+    if (!selected.value) void loadPage(page.value)
+  } else if (!results.data) void loadPage(page.value)
   if (season.value) loadEpisodes(episodePage.value, true)
   else if (selected.value) void loadDetail()
 })
@@ -173,6 +229,10 @@ function episodeLabel(item: EmbyItem) {
   const e = item.IndexNumber
   return [s != null ? `第 ${s} 季` : '', e != null ? `第 ${e} 集` : '', item.Name].filter(Boolean).join(' · ')
 }
+function cardSubtitle(item: EmbyItem) {
+  const next = following.value && upcoming.data?.get(item.Id)
+  return next ? '下一集 · ' + episodeLabel(next) : [kind(item), item.ProductionYear].filter(Boolean).join(' · ')
+}
 function episodeStatus(item: EmbyItem) {
   const number = item.IndexNumber != null ? `第 ${item.IndexNumber} 集` : ''
   const status = position(item) ? '续播 ' + position(item) : item.UserData?.Played ? '已看完' : timeLabel(item.RunTimeTicks)
@@ -187,7 +247,14 @@ function description(item: EmbyItem) {
 <template>
   <div class="emby-library">
     <div v-show="!selected" class="space-y-7">
-      <SearchBar v-model="input" placeholder="搜索电影、剧集或视频" @submit="search(input)">
+      <div class="flex flex-wrap items-center gap-2" role="group" aria-label="影库内容">
+        <button type="button" class="btn btn-sm" :class="{ 'btn-ghost': following }" :aria-pressed="!following"
+          @click="switchList(false)"><Film class="size-4" />浏览影库</button>
+        <button type="button" class="btn btn-sm" :class="{ 'btn-ghost': !following }" :aria-pressed="following"
+          @click="switchList(true)"><Heart class="size-4" />我的追剧</button>
+        <span v-if="following" class="text-xs text-dim">与当前 Emby 账号的剧集收藏同步</span>
+      </div>
+      <SearchBar v-model="input" :placeholder="following ? '搜索我的追剧' : '搜索电影、剧集或视频'" @submit="search(input)">
         <div class="col-span-full min-w-0 sm:w-56">
           <SelectMenu :model-value="library" :options="libraryOptions" sr-label="媒体库" block @update:model-value="pickLibrary" />
         </div>
@@ -196,7 +263,7 @@ function description(item: EmbyItem) {
         媒体库选项加载失败。<button class="btn btn-ghost btn-sm" @click="loadViews">重试</button>
       </p>
 
-      <template v-if="!term && !library">
+      <template v-if="!following && !term && !library">
         <p v-if="recent.failed" role="alert" class="text-sm text-dim">
           继续观看加载失败。<button class="btn btn-ghost btn-sm" @click="loadRecent">重试</button>
         </p>
@@ -211,15 +278,15 @@ function description(item: EmbyItem) {
 
       <section ref="grid" class="scroll-mt-24">
         <div class="mb-4 flex items-center justify-between gap-2">
-          <h2 class="h-sec min-w-0"><span class="truncate">{{ term ? `“${term}” 的搜索结果` : '浏览影片' }}</span></h2>
+          <h2 class="h-sec min-w-0"><span class="truncate">{{ term ? `“${term}” 的搜索结果` : following ? '在追剧集' : '浏览影片' }}</span></h2>
           <button v-if="term" class="btn btn-ghost btn-sm shrink-0" @click="search('')"><X class="size-4" />清除搜索</button>
         </div>
         <div v-if="results.failed" class="empty" role="alert">
           影片加载失败。<button class="btn btn-soft" @click="loadPage(page)">重试</button>
         </div>
-        <MediaGrid v-else :loading="results.pending" :empty="results.data?.items.length ? '' : term ? '没有匹配的影片' : '暂无影片'">
+        <MediaGrid v-else :loading="results.pending" :empty="emptyMessage">
           <MediaCard v-for="item in results.data?.items" :key="item.Id" :title="item.Name"
-            :sub="[kind(item), item.ProductionYear].filter(Boolean).join(' · ')" :score="item.CommunityRating"
+            :sub="cardSubtitle(item)" :score="following ? null : item.CommunityRating" :tag="following ? unwatched(item) : ''"
             :action="item.Type === 'Series' ? '选集' : '查看详情'" @click="open(item)">
             <template #cover><Poster :item="item" /></template>
           </MediaCard>
@@ -230,7 +297,7 @@ function description(item: EmbyItem) {
     </div>
 
     <section v-if="selected" class="space-y-5">
-      <button class="btn btn-ghost" @click="back"><ArrowLeft class="size-4" />返回{{ term ? '搜索结果' : '影库' }}</button>
+      <button v-if="!seriesDetail" class="btn btn-ghost" @click="back"><ArrowLeft class="size-4" />返回{{ term ? '搜索结果' : following ? '我的追剧' : '影库' }}</button>
       <div v-if="detail.pending && !detail.data" class="skel h-60" aria-busy="true" />
       <div v-else-if="detail.failed" class="empty" role="alert">
         影片详情加载失败。<button class="btn btn-soft" @click="loadDetail">重试</button>
@@ -240,7 +307,8 @@ function description(item: EmbyItem) {
         <div class="min-w-0 space-y-3">
           <h2 class="text-xl font-bold sm:text-2xl">{{ detail.data.Name }}</h2>
           <p class="text-sm text-dim">{{ description(detail.data) }}</p>
-          <button v-if="detail.data.Type !== 'Series'" class="btn" :disabled="detail.pending" @click="emit('play', detail.data)">
+          <EmbyFollow v-if="detail.data.Type === 'Series'" :follows="follows" :item="detail.data" />
+          <button v-else class="btn" :disabled="detail.pending" @click="emit('play', detail.data)">
             <Play class="size-4" />{{ position(detail.data) ? '续播 ' + position(detail.data) : '播放' }}
           </button>
         </div>

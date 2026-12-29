@@ -101,14 +101,15 @@ export function useVideoShelf(owner: Owner, history: Ref<ProgressItem[]>, levels
     }
   }
 
-  function edit(item: VideoShelfItem, patch: Pick<VideoShelfItem, 'status' | 'group'>) {
+  function edit(item: VideoShelfItem, patch: { status: VideoShelfItem['status']; group?: string }) {
     if (!canSave(item)) return false
-    if (item.status === patch.status && item.group === patch.group.trim()) return true
+    const group = patch.group?.trim()
+    if (item.status === patch.status && (group === undefined || item.group === group)) return true
     const id = key(item)
     return commit(latest => {
       const row = latest.get(id)
       if (!row || row.addedAt !== item.addedAt) return []
-      return [{ key: id, value: { ...row, status: patch.status, group: patch.group.trim() } }]
+      return [{ key: id, value: { ...row, status: patch.status, group: group ?? row.group } }]
     })
   }
 

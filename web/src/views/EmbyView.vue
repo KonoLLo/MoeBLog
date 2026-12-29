@@ -8,6 +8,7 @@ import { AUTH_CHANGED } from '@/lib/guestHint'
 import { within } from '@/lib/mediaRuntime'
 import { EmbyClient, type EmbyAccess } from '@/features/emby/client'
 import type { EmbyItem } from '@/features/emby/catalog'
+import { createEmbyFollows, type EmbyFollows } from '@/features/emby/follows'
 
 const EmbyLibrary = defineAsyncComponent(() => import('@/features/emby/EmbyLibrary.vue'))
 const EmbyPlayer = defineAsyncComponent(() => import('@/features/emby/EmbyPlayer.vue'))
@@ -19,7 +20,9 @@ const phase = ref<'loading' | 'guest' | 'unavailable' | 'ready'>('loading')
 const busy = ref(false)
 const error = ref('')
 const client = shallowRef<EmbyClient>()
+const follows = shallowRef<EmbyFollows>()
 const playing = shallowRef<EmbyItem>()
+const library = ref<InstanceType<typeof EmbyLibrary>>()
 const player = ref<InstanceType<typeof EmbyPlayer>>()
 const checking = new RequestScope()
 const loading = new RequestScope()
@@ -32,6 +35,8 @@ function disconnect() {
   error.value = ''
   void player.value?.stop()
   playing.value = undefined
+  follows.value?.dispose()
+  follows.value = undefined
   client.value?.forget()
   client.value = undefined
 }
@@ -83,6 +88,7 @@ async function connect() {
       disconnect()
       error.value = 'Emby 授权已失效，请在后台重新绑定账号'
     })
+    follows.value = createEmbyFollows(connection)
     client.value = connection
   } catch (e) {
     if (signal.aborted) return
@@ -151,7 +157,10 @@ onBeforeUnmount(() => {
 <template>
   <div class="emby-page">
     <header v-if="!playing" class="emby-heading">
-      <RouterLink class="btn btn-ghost btn-sm" to="/video/"><ArrowLeft :size="16" />返回视频</RouterLink>
+      <button v-if="library?.seriesDetail" type="button" class="btn btn-ghost btn-sm" @click="library.back()">
+        <ArrowLeft :size="16" />返回影库
+      </button>
+      <RouterLink v-else class="btn btn-ghost btn-sm" to="/video/"><ArrowLeft :size="16" />返回视频</RouterLink>
       <h1><LibraryBig :size="22" />Emby 影库</h1>
       <div v-if="server && phase === 'ready'" class="account">
         <span v-if="client" :title="client.name">{{ client.name }}</span>
@@ -164,11 +173,11 @@ onBeforeUnmount(() => {
         </a>
       </div>
     </header>
-    <div v-if="client" :key="selected">
+    <div v-if="client && follows" :key="selected">
       <KeepAlive>
-        <EmbyLibrary v-if="!playing" :client="client" @play="open" />
+        <EmbyLibrary v-if="!playing" ref="library" :client="client" :follows="follows" @play="open" />
       </KeepAlive>
-      <EmbyPlayer v-if="playing" ref="player" :client="client" :item="playing" :server-name="server?.name" @back="back" />
+      <EmbyPlayer v-if="playing" ref="player" :client="client" :follows="follows" :item="playing" :server-name="server?.name" @back="back" />
     </div>
     <section v-else class="card access">
       <div v-if="phase === 'loading'" class="hint" role="status"><Loader2 class="animate-spin" :size="18" />正在读取影库设置…</div>

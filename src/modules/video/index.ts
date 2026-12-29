@@ -8,6 +8,7 @@ import { cacheJson, cached } from '../../lib/cache'
 import { parsePublicHttpUrl } from '../../lib/net'
 import { doubanTags } from './douban'
 import { videoTrending } from './trending'
+import { tmdbStatus } from './tmdb'
 
 const video = new Hono<{ Bindings: Bindings }>()
 
@@ -386,10 +387,10 @@ video.get('/browse', async (c) => {
 
 /** 启用的采集站（公开，只给名称，前端用来显示来源） */
 video.get('/sites', async (c) => {
-  const sites = (await loadPublicSites(c.env)).map((s) => ({ id: s.id, name: s.name, is_special: s.is_special ?? 0 }))
-  c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
-  const trendingEnabled = !!(c.env.TMDB_READ_TOKEN?.trim() || c.env.TMDB_API_KEY?.trim())
-  return c.json({ sites, trendingEnabled })
+  const [rows, tmdb] = await Promise.all([loadPublicSites(c.env), tmdbStatus(c.env).catch(() => null)])
+  const sites = rows.map(s => ({ id: s.id, name: s.name, is_special: s.is_special ?? 0 }))
+  c.header('Cache-Control', 'public, max-age=300')
+  return c.json({ sites, trendingEnabled: !!tmdb?.kind, trendingRevision: tmdb?.revision })
 })
 
 video.get('/source-levels', async c => {

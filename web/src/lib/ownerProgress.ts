@@ -1,6 +1,7 @@
 import { computed, onUnmounted, shallowRef, ref } from 'vue'
 import { toast } from './toast'
 import type { Bookmark } from './shelfTypes'
+import type { VideoIdentity } from '../features/video/videoHistory'
 import type { VideoShelfItem } from '@shared/media/videoShelf'
 import { api, ApiError, post } from './api'
 import { AUTH_CHANGED, knownGuest } from './guestHint'
@@ -185,6 +186,8 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     const next=[entry,...rows.value.filter(r=>rowId(r)!==rowId(change))]
     let n=0
     rows.value=next.filter(r=>r.slot!==change.slot || ++n<=(change.slot==='position'?500:kind==='video'?20:100))
+    // Map.set alone keeps the original insertion order when revisiting an episode.
+    if (kind === 'video' && change.slot === 'recent') pending.delete(rowId(change))
     pending.set(rowId(change),change)
     schedule()
   }
@@ -205,8 +208,14 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   function rememberPosition(key:string,value:number) {
     if(Number.isFinite(value)&&value>=0)record({slot:'position',key,value})
   }
-  async function clear(videoKey?: string) {
-    if (!active.value || clearing || (videoKey !== undefined && kind !== 'video')) return false
+  function clear(videoKey?: string) {
+    return clearHistory(videoKey)
+  }
+  function removeVideo({ site_name, video_id }: VideoIdentity) {
+    return clearHistory({ site_name, video_id })
+  }
+  async function clearHistory(target?: string | VideoIdentity) {
+    if (!active.value || clearing || (target !== undefined && kind !== 'video')) return false
     const auth = authRevision
     if (kind !== 'video' || [...pending.values()].some(change => change.slot === 'shelf')) {
       await flush()
@@ -218,12 +227,21 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
       // stay queued until the server confirms the clear.
       await flushing
       if (!active.value || auth !== authRevision) return false
-      if (videoKey !== undefined) {
-        await boundedRequest(signal=>post(path,{op:'remove',generation,key:videoKey},{signal}))
+      if (target !== undefined) {
+        const request = typeof target === 'string'
+          ? { op: 'remove', generation, key: target }
+          : { op: 'removeVideo', generation, ...target }
+        await boundedRequest(signal=>post(path,request,{signal}))
         if (auth !== authRevision) return false
-        // An unsent position from the player must not recreate the deleted episode.
-        pending.delete(rowId({slot:'recent',key:videoKey,value:null}))
-        rows.value=rows.value.filter(r=>r.slot!=='recent' || r.key!==videoKey)
+        // Only discard queued progress after confirmation, including episodes outside the visible list.
+        const matches = (row: Change) => {
+          if (row.slot !== 'recent') return false
+          if (typeof target === 'string') return row.key === target
+          const video = row.value as VideoIdentity
+          return video.site_name === target.site_name && video.video_id === target.video_id
+        }
+        for (const [id, row] of pending) if (matches(row)) pending.delete(id)
+        rows.value=rows.value.filter(row => !matches(row))
         revision++
         return true
       }
@@ -275,5 +293,5 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     disposed=true
     clearTimeout(timer)
   })
-  return { active, mode, deferUntilChecked, shelf, videoShelf, saveShelf, syncError, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear }
+  return { active, mode, deferUntilChecked, shelf, videoShelf, saveShelf, syncError, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear, removeVideo }
 }

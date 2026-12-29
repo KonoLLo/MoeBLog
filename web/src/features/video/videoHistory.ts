@@ -13,7 +13,13 @@ export interface ProgressItem {
 
 export const historyKey = (item: ProgressItem) => JSON.stringify([item.site_name,item.video_id,item.episode])
 
-/** 首页仅展示每个视频最近一集，历史页仍使用未分组的逐集记录。 */
+export type VideoIdentity = Pick<ProgressItem, 'site_name' | 'video_id'>
+
+export function withoutVideo(rows: ProgressItem[], item: VideoIdentity) {
+  return rows.filter(row => row.site_name !== item.site_name || row.video_id !== item.video_id)
+}
+
+/** 历史列表按最近观看顺序每部剧取一集，底层保留逐集续播进度。 */
 export function latestVideos(rows: ProgressItem[]) {
   const seen = new Set<string>()
   return rows.filter(row => {

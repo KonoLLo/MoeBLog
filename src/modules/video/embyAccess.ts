@@ -1,33 +1,12 @@
 import type { Hono } from 'hono'
-import { getSecret } from '../../lib/secret'
+import { credentialVault } from '../../lib/credentialVault'
 import type { Bindings } from '../../lib/types'
 
 type Account = { userId: string; name: string; token: string }
 type Server = { id: string; url: string; credential: string | null }
-const text = new TextEncoder()
 
-// 从站点密钥派生独立用途的密钥。每条授权绑定服务器 ID 和地址，不能移到别的服务器。
-async function vault(env: Bindings, server: Server) {
-  const secret = await getSecret(env, env.DB, 'session')
-  const base = await crypto.subtle.importKey('raw', text.encode(secret), 'HKDF', false, ['deriveKey'])
-  const key = await crypto.subtle.deriveKey({
-    name: 'HKDF', hash: 'SHA-256', salt: text.encode(server.id), info: text.encode('MoeBLog/Emby/v1'),
-  }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
-  const additionalData = text.encode(server.url)
-  return {
-    async seal(account: Account) {
-      const iv = crypto.getRandomValues(new Uint8Array(12))
-      const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData }, key,
-        text.encode(JSON.stringify(account)))
-      return btoa(String.fromCharCode(...iv, ...new Uint8Array(encrypted)))
-    },
-    async open(value: string): Promise<Account> {
-      const data = Uint8Array.from(atob(value), c => c.charCodeAt(0))
-      const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(0, 12), additionalData },
-        key, data.subarray(12))
-      return JSON.parse(new TextDecoder().decode(raw))
-    },
-  }
+function vault(env: Bindings, server: Server) {
+  return credentialVault<Account>(env, 'Emby', server.id, server.url)
 }
 
 // 只挂在 requireAdmin() 之后。列表和普通视频配置均不返回授权信息。

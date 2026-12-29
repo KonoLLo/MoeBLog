@@ -11,7 +11,7 @@ const movie = { id: 'm', title: '电影', poster: 'https://img.example/m?a=1&b=2
 const anime = { id: 'a', title: '新番', cover: '/a.jpg', score: null, url: null }
 const trend = { id: 7, title: '热门', type: 'tv', backdrop: '/7.jpg', poster: null, overview: '简介', year: '2026', rating: 8.36 }
 
-test('继续观看按站点和视频分组，保留最近播放的一集和原始逐集历史', () => {
+test('历史页按站点和影片合并，回看较早集数时保留最新进度，不修改逐集记录', () => {
   const row = { site_name: '甲', video_id: '1', title: '同名', episode: '2', position_sec: 10, duration_sec: 300 }
   const rows = [row, { ...row, site_name: '乙' }, { ...row, episode: '9' }, { ...row, video_id: '2' }]
   const original = structuredClone(rows)
@@ -50,7 +50,7 @@ function fixture(t, trending) {
   t.mock.method(globalThis, 'fetch', async path => {
     const url = new URL(path, 'https://example.test')
     calls.push(url.pathname === '/api/video/douban' ? url.searchParams.get('type') : path)
-    if (path === '/api/video/trending') return trending
+    if (url.pathname === '/api/video/trending') return trending
     if (path === '/api/extra/schedule?source=bangumi') {
       const weekday = new Date().getDay() || 7
       return Response.json({ days: [{ weekday: weekday % 7 + 1, items: [] }, { weekday, items: [anime] }] })
@@ -79,17 +79,32 @@ test('首页和热门各自仅请求一次，热门和剧集失败仍展示电�
   assert.deepEqual(feeds.spotlight.value.map(it => it.key), ['douban-m', 'anime-a'])
 })
 
-test('热门慢响应不阻塞首页，返回后自动替换已有焦点图', async t => {
+test('周榜慢响应不阻塞下方栏目，不先加载豆瓣竖图，返回后直接显示横幅', async t => {
   const pending = Promise.withResolvers()
   const { feeds } = fixture(t, pending.promise)
   const loaded = feeds.loadTrending()
   feeds.loadHomeFeeds()
   await setImmediate()
   assert.equal(feeds.loading.value, false)
-  assert.equal(feeds.spotlight.value[0].key, 'douban-m')
+  assert.equal(feeds.douban.value[0].items[0].title, movie.title)
+  assert.equal(feeds.pendingTrending.value, true)
+  assert.deepEqual(feeds.spotlight.value, [])
   pending.resolve(Response.json({ items: [trend] }))
   await loaded
   assert.deepEqual(feeds.spotlight.value.map(it => it.key), ['tmdb-tv-7'])
+})
+
+test('配置更新按版本取一次周榜，清除密钥后拒绝迟到的旧海报', async t => {
+  const pending = Promise.withResolvers()
+  const { feeds, calls } = fixture(t, pending.promise)
+  const request = feeds.loadTrending('updated')
+  await feeds.loadTrending('updated')
+  await feeds.loadTrending(null)
+  pending.resolve(Response.json({ items: [trend] }))
+  await request
+  assert.equal(feeds.pendingTrending.value, false)
+  assert.deepEqual(calls, ['/api/video/trending?v=updated'])
+  assert.deepEqual(feeds.spotlight.value, [])
 })
 
 test('卸载后忽略不响应取消信号的请求结果', async t => {

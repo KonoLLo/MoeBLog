@@ -4,20 +4,22 @@ import { Loader2, Play, RotateCcw, SlidersHorizontal } from 'lucide-vue-next'
 import { RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import VideoWorkspace from '@/features/video/VideoWorkspace.vue'
-import VideoSettings from '@/features/video/VideoSettings.vue'
 import { useEmbySettings } from './useEmbySettings'
 import { useEmbyEpisodes } from './useEmbyEpisodes'
+import EmbyFollow from './EmbyFollow.vue'
+import type { EmbyFollows } from './follows'
 import type { ShakaSession } from '@/features/video/shakaSession'
 import type { EmbyClient } from './client'
 import type { EmbyItem } from './catalog'
 import { negotiate, type MediaSource, type MediaStream, type PlaybackChoice, type PlaybackPlan } from './playback'
 import { secondsFromTicks, trackPlayback } from './progress'
 
-const props = defineProps<{ client: EmbyClient; item: EmbyItem; serverName?: string }>()
+const props = defineProps<{ client: EmbyClient; follows: EmbyFollows; item: EmbyItem; serverName?: string }>()
 const emit = defineEmits<{ back: [] }>()
 const box = ref<HTMLDivElement>()
 const episodes = useEmbyEpisodes(props.client, props.item)
 const { current, items, busy, error, hasMore } = episodes
+const followItem = computed(() => current.value.SeriesId ? current.value : { ...current.value, SeriesId: episodes.series.value })
 const epIndex = computed(() => items.value.findIndex(e => e.Id === current.value.Id))
 const epLabels = computed(() => items.value.map((e,i) => ({
   name: e.Type === 'Episode' ? '第' + (e.IndexNumber ?? (i + 1)) + '集' : '正片', title: e.Name,
@@ -50,7 +52,7 @@ let stopping: Promise<unknown> = Promise.resolve()
 let closed = false
 const settings = useEmbySettings(() => session, box, problem, () => current.value.SeriesId || current.value.Id, () => current.value.Id)
 const { bind, seekStep, player, startAt } = settings
-const { webFull, settingsOpen } = player
+const { settingsOpen } = player
 const modeLabel = computed(() => method.value === 'DirectStream' ? '直连' : 'HLS')
 const positions = new Map<string, number>()
 
@@ -210,6 +212,7 @@ function selectEpisode(index: number) {
   if (!episodes.select(index) && index === epIndex.value) void play(choice.value, 0)
 }
 function switchVersion(sourceId: string) {
+  settingsOpen.value = false
   workspace.value?.dismissFloating()
   void play({ sourceId, compatible: choice.value.compatible })
 }
@@ -222,44 +225,41 @@ onMounted(() => { void play({}) })
 </script>
 
 <template>
-  <VideoWorkspace ref="workspace" v-model:side-tab="sideTab" v-model:settings-open="settingsOpen" v-model:web-full="webFull"
+  <VideoWorkspace ref="workspace" class="emby-workspace" v-model:side-tab="sideTab" :player="player" private-library
     :source-label="[serverName || 'Emby', source?.Name].filter(Boolean).join(' · ')"
     :title="title" :episodes="epLabels" :ep-index="epIndex"
     :source-count="sources.length" :content="current.Overview"
     :mode="method ? 'direct' : ''" :mode-label="modeLabel" :has-more="hasMore"
     @back="emit('back')" @select="selectEpisode">
     <template #metadata>
+      <EmbyFollow v-if="current.Type === 'Episode'" :follows="follows" :item="followItem" />
       <span class="chip">{{ serverName || 'Emby' }}<template v-if="source?.Name"> · {{ source.Name }}</template></span>
       <span v-if="method" class="text-sm text-dim">{{ method === 'DirectStream' ? '原画直连' : '兼容播放 · HLS' }}</span>
       <span class="chip">{{ epLabels[epIndex]?.name }}<template v-if="current.SeriesName && current.Name"> · {{ current.Name }}</template></span>
     </template>
     <template #player>
-      <div class="player" :class="{ 'v-web-full': webFull }">
-        <div ref="box" class="v-player-box aspect-video w-full" :inert="settingsOpen || phase !== 'ready'"
-          @open-video-settings="settingsOpen = true" />
-        <button v-if="phase !== 'ready' && !settingsOpen" type="button" class="v-settings-trigger"
-          aria-label="播放设置与诊断" aria-haspopup="dialog" @click="settingsOpen = true">
-          <SlidersHorizontal class="size-5" />
-        </button>
-        <button v-if="webFull" class="v-exit" @click="webFull = false">退出网页全屏</button>
-        <div v-if="phase === 'loading'" class="v-feedback" role="status">
-          <Loader2 class="animate-spin" :size="22" />正在准备播放…
+      <div ref="box" class="v-player-box aspect-video w-full" :inert="settingsOpen || phase !== 'ready'"
+        @open-video-settings="settingsOpen = true" />
+      <button v-if="phase !== 'ready' && !settingsOpen" type="button" class="v-settings-trigger"
+        aria-label="播放设置与诊断" aria-haspopup="dialog" @click="settingsOpen = true">
+        <SlidersHorizontal class="size-5" />
+      </button>
+      <div v-if="phase === 'loading'" class="v-feedback" role="status">
+        <Loader2 class="animate-spin" :size="22" />正在准备播放…
+      </div>
+      <div v-else-if="phase === 'blocked'" class="v-feedback v-tap">
+        <button class="btn btn-primary" @click="resume"><Play :size="16" />点击播放</button>
+      </div>
+      <div v-else-if="phase === 'ended'" class="v-feedback">
+        <button class="btn btn-primary" @click="play(choice, 0)"><RotateCcw :size="16" />重播</button>
+      </div>
+      <div v-else-if="phase === 'error'" class="v-feedback" role="alert">
+        <strong>{{ problem }}</strong>
+        <div class="flex flex-wrap justify-center gap-2">
+          <button class="btn btn-primary btn-sm" @click="play(choice)">重试本集</button>
+          <button class="btn btn-soft btn-sm" @click="workspace?.openSources()">选择线路</button>
+          <button class="btn btn-soft btn-sm" @click="emit('back')">返回列表</button>
         </div>
-        <div v-else-if="phase === 'blocked'" class="v-feedback v-tap">
-          <button class="btn btn-primary" @click="resume"><Play :size="16" />点击播放</button>
-        </div>
-        <div v-else-if="phase === 'ended'" class="v-feedback">
-          <button class="btn btn-primary" @click="play(choice, 0)"><RotateCcw :size="16" />重播</button>
-        </div>
-        <div v-else-if="phase === 'error'" class="v-feedback" role="alert">
-          <strong>{{ problem }}</strong>
-          <div class="flex flex-wrap justify-center gap-2">
-            <button class="btn btn-primary btn-sm" @click="play(choice)">重试本集</button>
-            <button class="btn btn-soft btn-sm" @click="workspace?.openSources()">选择线路</button>
-            <button class="btn btn-soft btn-sm" @click="emit('back')">返回列表</button>
-          </div>
-        </div>
-        <VideoSettings :player="player" private-library />
       </div>
     </template>
     <template #after-episodes>
@@ -308,6 +308,8 @@ onMounted(() => { void play({}) })
 </template>
 
 <style scoped>
+.emby-workspace :deep(.v-topbar) { flex-wrap:wrap }
+.emby-workspace :deep(.v-topbar .chip) { max-width:100%; overflow:hidden; text-overflow:ellipsis }
 .more-episodes { grid-column:1 / -1 }
 .choices { display:grid; gap:10px; margin:0 0 16px; min-width:0 }
 .choices label { display:grid; grid-template-columns:62px minmax(0,1fr); gap:8px; align-items:center; font-size:13px }

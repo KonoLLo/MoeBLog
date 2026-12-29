@@ -2,13 +2,15 @@
 body:has(.v-work.cinema) { overflow: hidden; }
 body:has(.v-work.cinema) .back-top { display: none; }
 .v-work .shaka-controls-button-panel > .v-cinema-slot { display: none; }
-.v-work.cinema {
+.v-work {
   --cinema-accent: #87e4d3;
   --cinema-panel: #171d28;
+}
+.v-work.cinema {
   --cinema-width: clamp(308px, 26vw, 370px);
   --cinema-top: max(12px, env(safe-area-inset-top));
-  --cinema-right: max(18px, env(safe-area-inset-right));
-  --cinema-bottom: max(92px, calc(82px + env(safe-area-inset-bottom)));
+  --cinema-right: max(8px, env(safe-area-inset-right));
+  --cinema-bottom: calc(72px + env(safe-area-inset-bottom));
   position: fixed;
   inset: 0;
   z-index: 110;
@@ -125,7 +127,7 @@ body:has(.v-work.cinema) .back-top { display: none; }
 
 /* 浮层仅占影片一角。固定后移入网格，视频保持原始宽高比。 */
 .v-work.cinema .v-side:not(.open) { display: none; }
-.v-work.cinema .v-side {
+.v-work.cinema .v-side, .v-work .vs-tools {
   --color-surface: var(--cinema-panel);
   --color-surface-muted: #293244;
   --color-border: #364052;
@@ -141,6 +143,9 @@ body:has(.v-work.cinema) .back-top { display: none; }
   --ok-soft: #24403d;
   --warn: #ffe0ac;
   --warn-soft: #463723;
+  color: var(--color-text);
+}
+.v-work.cinema .v-side {
   position: absolute;
   z-index: 6;
   right: var(--cinema-right);
@@ -187,10 +192,14 @@ body:has(.v-work.cinema) .back-top { display: none; }
 .v-work.cinema .v-panel-bar .v-ico { width: 36px; height: 36px; }
 .v-work.cinema .v-eps { grid-template-columns: repeat(4,minmax(0,1fr)); max-height: min(42dvh, 360px); }
 .v-work.cinema.is-pinned :is(.v-eps,.v-alts) { max-height: none; }
-.v-work.cinema .ep:not(.on) { background: var(--color-surface-muted); border-color: transparent; }
-.v-work.cinema .ep:not(.on):hover { border-color: var(--primary-line); }
-.v-work.cinema .v-side select { background: var(--color-surface-muted); color: var(--color-text); }
-.v-work.cinema .v-side .btn-soft { color: var(--color-primary); background: var(--color-primary-soft); }
+:is(.v-work.cinema .v-side, .v-work .vs-tools) .ep:not(.on) { background: var(--color-surface-muted); border-color: transparent; }
+:is(.v-work.cinema .v-side, .v-work .vs-tools) .ep:not(.on):hover { border-color: var(--primary-line); }
+:is(.v-work.cinema .v-side, .v-work .vs-tools) select { background: var(--color-surface-muted); color: var(--color-text); }
+:is(.v-work.cinema .v-side, .v-work .vs-tools) .btn-soft { color: var(--color-primary); background: var(--color-primary-soft); }
+.v-work .vs-tools .v-eps { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.v-work .vs-tools :is(.v-eps,.v-alts) { max-height: none; }
+.v-work .vs-tools .v-subbar { margin-bottom: 10px; }
+.v-work .vs-tools > div:has(.v-menu) { min-height: 120px; }
 
 @media (max-width: 900px), (max-height: 500px) {
   .v-cinema-title { display: grid; gap: 1px; }

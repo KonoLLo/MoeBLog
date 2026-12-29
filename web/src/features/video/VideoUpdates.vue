@@ -56,9 +56,9 @@ function subtitle(item: VideoShelfItem) {
 .update { text-align:left; gap:clamp(10px,1.2vw,16px); min-width:0; }
 .update-poster {
   position:relative; display:grid; place-items:center; flex:none; border-radius:10px;
-  width:clamp(82px,8.4vw,122px); aspect-ratio:1.42; background:var(--color-surface-muted); overflow:hidden;
+  width:clamp(48px,4.5vw,66px); aspect-ratio:2 / 3; background:var(--color-surface-muted); overflow:hidden;
 }
-.update-poster :deep(img) { width:100%; height:100%; position:absolute; inset:0; object-fit:cover; object-position:50% 30%; }
+.update-poster :deep(img) { width:100%; height:100%; position:absolute; inset:0; object-fit:contain; }
 .summary { min-width:0; display:grid; gap:4px; }
 .summary b,.summary small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .summary b { font-size:15px; font-weight:650; }

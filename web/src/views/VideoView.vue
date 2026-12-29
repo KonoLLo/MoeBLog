@@ -11,7 +11,6 @@ import {
   Gauge,
   SlidersHorizontal,
   Play,
-  Trash2,
 } from 'lucide-vue-next'
 import { measure, within } from '@/lib/mediaRuntime'
 import { sameEdition, editionLabel } from '@/features/video/videoEdition'
@@ -23,9 +22,8 @@ import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { useVideoPlayer, type VideoDetail } from '@/features/video/useVideoPlayer'
 import VideoWorkspace from '@/features/video/VideoWorkspace.vue'
-import VideoSettings from '@/features/video/VideoSettings.vue'
 import type { LinePreference } from '@/features/video/videoQuality'
-import { HISTORY_KEY, readVideoSetting, writeVideoSetting, historyKey, latestVideos, videoPoster, mergeHistory, readLocalHistory, sameVideoProgress, saveLocalHistory, type ProgressItem } from '@/features/video/videoHistory'
+import { HISTORY_KEY, readVideoSetting, writeVideoSetting, historyKey, latestVideos, withoutVideo, videoPoster, mergeHistory, readLocalHistory, sameVideoProgress, saveLocalHistory, type ProgressItem } from '@/features/video/videoHistory'
 import { VideoLineQueue, type VideoSource } from '@/features/video/videoLines'
 import { resumeCandidates, resumeTarget } from '@/features/video/videoResume'
 import { searchKey } from '@/features/video/videoResults'
@@ -49,7 +47,6 @@ import { useVideoShelf, type VideoShelfItem } from '@/features/video/useVideoShe
 import type { SpotlightItem } from '@/features/video/videoSpotlight'
 import { useVideoResults } from '@/features/video/useVideoResults'
 import MediaGrid from '@/components/MediaGrid.vue'
-import RecentList from '@/features/video/RecentList.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 
 type ListStage = VideoTab | 'search'
@@ -80,7 +77,8 @@ watch([ownerProgress.mode,ownerProgress.recent],()=>{
 }, { immediate: true })
 
 const videoShelf = useVideoShelf(ownerProgress, history, levels)
-const { anime, douban, loading, loadHomeFeeds, spotlight, loadTrending } = useVideoFeeds(mountSignal)
+const { anime, douban, loading, loadHomeFeeds, spotlight, pendingTrending, loadTrending } = useVideoFeeds(mountSignal)
+const posterReady = ref(false)
 const {
   browseSite, browseItems, browsePage, browseHasNext, browseLoading, browseErr,
   browseSort, browseYear, browseYearOptions, browseCategory, catalogLoading, catalogNames,
@@ -90,26 +88,17 @@ const {
 
 function showPage(n:number){resultPage.value=n;window.scrollTo(0,0)}
 
-const resolvingPosters = new Set<string>()
-const posters = ref(new Map<string, string>())
-const posterKey = (item: ProgressItem) => JSON.stringify([item.site_name, item.video_id])
-watch(ownerProgress.mode, () => {
-  resolvingPosters.clear()
-  posters.value.clear()
-})
 function historyEntry(it: ProgressItem) {
   return {
     site: it.site_name,
     key: historyKey(it),
-    cover: posters.value.get(posterKey(it)) || videoPoster(it.cover),
+    cover: videoPoster(it.cover),
     title: it.title || it.video_id,
     sub: [it.episode, '上次到 ' + fmtPos(it.position_sec)].filter(Boolean).join(' · '),
-    meta: `${pct(it)}%`,
     progress: pct(it),
   }
 }
-const historyEntries = computed(() => history.value.map(historyEntry))
-const recentEntries = computed(() => latestVideos(history.value).map(historyEntry))
+const historyEntries = computed(() => latestVideos(history.value).map(historyEntry))
 const detail = ref<VideoDetail | null>(null)
 const resumePoint = computed(() => detail.value ? videoShelf.progress(detail.value) : undefined)
 watch([detail,levels,ownerProgress.mode], ([d]) => { if (d) videoShelf.observe(d) })
@@ -154,7 +143,7 @@ const player = useVideoPlayer({
   onProgress: recordVideo,
 })
 const {
-  settingsOpen, webFull, mode, playerBox, waitingForPlay, tapToPlay, failure,
+  settingsOpen, mode, playerBox, waitingForPlay, tapToPlay, failure,
   play, currentTime, currentDuration, destroy, stopWithError, retry, isTried,
 } = player
 
@@ -175,7 +164,10 @@ watch(ownerProgress.mode, (_, previous) => {
   }
 }, { flush: 'sync' })
 
-function syncGuestHistory(event: StorageEvent) {
+function syncVideoStorage(event: StorageEvent) {
+  if (event.key === 'moe.tmdb.changed') {
+    void Promise.resolve(pendingSites).then(() => { if (!mountSignal.aborted) void loadSites() })
+  }
   if (ownerProgress.mode.value === 'guest' && (event.key === HISTORY_KEY || event.key === null)) {
     history.value = readLocalHistory()
   }
@@ -211,15 +203,19 @@ function loadSites() {
 
 async function fetchSites(signal: AbortSignal) {
   try {
-    const r = await api<{ sites: (SourceLevel & { name: string })[]; trendingEnabled?: boolean }>('/api/video/sites?v=3', { signal })
+    const change = readVideoSetting('moe.tmdb.changed')
+    const path = '/api/video/sites?v=4' + (change && /^(?:[\da-f-]{36}|off|worker)$/.test(change) ? '&tmdb=' + change : '')
+    const r = await api<{ sites: (SourceLevel & { name: string })[]; trendingEnabled?: boolean; trendingRevision?: string }>(path, { signal })
     if (!signal?.aborted) {
-      if (r.trendingEnabled) void loadTrending()
+      void loadTrending(r.trendingEnabled ? r.trendingRevision || '' : null)
       siteList.value=r.sites||[]
       levels.value=levelMap(siteList.value)
       if (browseSite.value !== 'all' && !siteList.value.some(s => s.id === browseSite.value)) browseSite.value = 'all'
     }
   } catch {
     if (!signal?.aborted) siteList.value = []
+  } finally {
+    if (!signal.aborted) posterReady.value = true
   }
 }
 
@@ -495,18 +491,21 @@ async function switchSource(i: number, automatic = false) {
     ? recovery.item.duration_sec : 0)
   const keep = same && curEp.value ? matchEpisode(alt.detail.episodes, curEp.value.name) : -1
   const hadEpisode = !!curEp.value
-  destroy(keep >= 0)
+  destroy(keep >= 0 || settingsOpen.value)
   detail.value = alt.detail
   latency.value = alt.latency
   syncAlternatives()
   if (keep < 0) {
     epIndex.value = -1
     mode.value = ''
-    sideTab.value = 'eps'
+    workspace.value?.showEpisodes()
     if (same && hadEpisode) toast('新源没有你正在看的这一集，请重新选集', 'info')
     return
   }
-  if (!automatic) workspace.value?.dismissFloating()
+  if (!automatic) {
+    settingsOpen.value = false
+    workspace.value?.dismissFloating()
+  }
   const across = current.siteId !== alt.detail.siteId || current.vodId !== alt.detail.vodId
   void play(keep, at, true, across && at > 0 ? duration : undefined)
 }
@@ -565,29 +564,6 @@ const bareName = (s: string) => String(s || '').toLowerCase().replace(/[^\p{L}\p
 
 function historySite(name: string) {
   return siteList.value.find(s => s.name === name) ?? siteList.value.find(s => bareName(s.name) === bareName(name))
-}
-
-// Resolve visible legacy records once per site and film. Never write progress
-// when loading a poster, since that would reorder history or undo a deletion.
-async function resolvePoster(key: string) {
-  const item = history.value.find(row => historyKey(row) === key)
-  if (!item) return
-  const id = posterKey(item)
-  if (resolvingPosters.has(id)) return
-  resolvingPosters.add(id)
-  const mode = ownerProgress.mode.value
-  if (!siteList.value.length) await loadSites()
-  const site = historySite(item.site_name)
-  if (!site || mountSignal.aborted || ownerProgress.mode.value !== mode) return
-  try {
-    const query = new URLSearchParams({site:String(site.id), id:item.video_id, cover:'1'})
-    const result = await within(mountSignal, 8000, signal =>
-      api<{pic: string | null}>('/api/video/detail?' + query, {signal}))
-    const cover = videoPoster(result.pic)
-    if (cover && ownerProgress.mode.value === mode && history.value.some(row=>posterKey(row)===id)) {
-      posters.value.set(id, cover)
-    }
-  } catch { /* Keep the play icon available when a source is offline. */ }
 }
 
 async function playRecord(item: ProgressItem, originalSite?: number) {
@@ -660,7 +636,7 @@ async function resume(it: ProgressItem) {
   const site = historySite(it.site_name)
   const seq = detailSeq + 1
   const sources = site ? [{ siteId: site.id, siteName: site.name, vodId: it.video_id }] : []
-  await openDetail(sources, from, posters.value.get(posterKey(it)) || it.cover, false)
+  await openDetail(sources, from, it.cover, false)
   const signal = detailScope.signal
   if (!signal || signal.aborted || seq !== detailSeq || epIndex.value >= 0) return
   recovery = { item: it, siteId: site?.id, special: !site || !!site.is_special }
@@ -684,8 +660,8 @@ async function clearHistory(key?: string) {
   const item = key === undefined ? undefined : history.value.find(row => historyKey(row) === key)
   if (key !== undefined && !item) return
   const confirmed = await confirmDialog(item ? {
-    title: '删除这条观看记录？',
-    text: ['《' + (item.title || item.video_id) + '》',item.episode,item.site_name].filter(Boolean).join(' · '),
+    title: '删除这部影片的观看记录？',
+    text: '将删除《' + (item.title || item.video_id) + '》在「' + item.site_name + '」的全部集数进度，保留追剧收藏。',
     okText: '删除', danger: true,
   } : {
     title: '清空全部观看记录？', text: '所有影片的续播进度都将删除。', okText: '清空全部', danger: true,
@@ -694,9 +670,10 @@ async function clearHistory(key?: string) {
   deletingHistory.value = true
   try {
     if (ownerProgress.active.value) {
-      if (!await ownerProgress.clear(key)) return
+      const removed = item ? await ownerProgress.removeVideo(item) : await ownerProgress.clear()
+      if (!removed) return
     } else {
-      const next = item ? readLocalHistory().filter(row => historyKey(row) !== key) : []
+      const next = item ? withoutVideo(readLocalHistory(), item) : []
       if (!saveLocalHistory(next)) throw Error('无法修改本机观看记录，请检查浏览器存储权限')
       history.value = next
     }
@@ -793,7 +770,7 @@ watch(stage, (s, previous) => {
 })
 
 onMounted(() => {
-  window.addEventListener('storage', syncGuestHistory)
+  window.addEventListener('storage', syncVideoStorage)
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
   const kw = new URLSearchParams(location.search).get('q')
   if (kw) {
@@ -806,7 +783,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('storage', syncGuestHistory)
+  window.removeEventListener('storage', syncVideoStorage)
   speedScope.abort()
   mountScope.abort()
   animeScope.abort()
@@ -833,8 +810,8 @@ onBeforeUnmount(() => {
   <!-- ===== 首页 ===== -->
   <div v-if="stage === 'home'" class="flex flex-col gap-7">
     <div class="v-featured">
-      <VideoSpotlight :items="spotlight" @select="chooseSpotlight">
-        <div v-if="loading" class="skel absolute inset-0" role="status" aria-label="正在加载推荐" />
+      <VideoSpotlight :items="posterReady ? spotlight : []" @select="chooseSpotlight">
+        <div v-if="!posterReady || loading || pendingTrending" class="skel absolute inset-0" role="status" aria-label="正在加载推荐" />
         <div v-else class="v-pick">
           <h2>发现影片</h2>
           <button class="btn btn-soft" @click="visit('browse')">浏览全部视频</button>
@@ -842,22 +819,6 @@ onBeforeUnmount(() => {
       </VideoSpotlight>
       <VideoUpdates :shelf="videoShelf" @open="openSaved" @shelf="visit('shelf')" @browse="visit('browse')" />
     </div>
-    <RecentList
-      v-if="history.length"
-      title="继续观看"
-      :items="recentEntries"
-      :icon="Play"
-      :busy="deletingHistory"
-      @select="resumeRecent"
-      @remove="clearHistory"
-      @need-cover="resolvePoster"
-    >
-      <template #action>
-        <button class="btn btn-ghost btn-sm text-err" :disabled="deletingHistory" @click="clearHistory()">
-          <Trash2 class="size-3.5" />清空全部
-        </button>
-      </template>
-    </RecentList>
 
     <div v-if="loading && !anime.length && !douban.length" class="flex flex-col gap-7">
       <div v-for="r in 3" :key="r" class="flex flex-col gap-4">
@@ -953,10 +914,6 @@ onBeforeUnmount(() => {
 
   <!-- ===== 按站点浏览 ===== -->
   <div v-else-if="stage === 'browse'" class="flex flex-col gap-7">
-    <BrowseBar back-label="返回" @back="backHome">
-      <span class="text-[12.5px] text-faint">第 {{ browsePage }} 页</span>
-    </BrowseBar>
-
     <BrowsePanel title="浏览视频" category-key="video" :category="browseCategory || '全部分类'">
       <template #pills="{ close, inSheet }">
         <div class="category-group flex gap-2" role="group" aria-label="视频站点">
@@ -1034,7 +991,7 @@ onBeforeUnmount(() => {
   </template>
 
   <!-- ===== 播放工作区 ===== -->
-  <VideoWorkspace v-else-if="stage==='play'" ref="workspace" v-model:settings-open="settingsOpen" v-model:web-full="webFull"
+  <VideoWorkspace v-else-if="stage==='play'" ref="workspace" :player="player"
     :source-label="detail ? [detail.siteName, detail.srcName].filter(Boolean).join(' · ') : ''"
     v-model:side-tab="sideTab" :title="detail?.name || (probing ? '加载中…' : '暂无可用线路')"
     :source-count="alternatives.length + (detail ? 1 : 0)" :episodes="detail?.episodes" :ep-index="epIndex"
@@ -1056,31 +1013,27 @@ onBeforeUnmount(() => {
       </div>
     </template>
     <template #player>
-      <div class="player" :class="{ 'v-web-full': webFull }">
-        <div ref="playerBox" class="v-player-box aspect-video w-full" :inert="settingsOpen" @open-video-settings="settingsOpen = true"></div>
-        <button v-if="detail && (!curEp || failure) && !settingsOpen" class="v-settings-trigger" type="button"
-          aria-label="播放设置与诊断" aria-haspopup="dialog" @click="settingsOpen = true">
-          <SlidersHorizontal class="size-5" />
-        </button>
-        <button v-if="webFull" class="v-exit" @click="webFull = false">退出网页全屏</button>
-        <div v-if="pendingFailure" class="v-feedback" role="status">
-          正在等待其他线路…
+      <div ref="playerBox" class="v-player-box aspect-video w-full" :inert="settingsOpen" @open-video-settings="settingsOpen = true"></div>
+      <button v-if="detail && (!curEp || failure) && !settingsOpen" class="v-settings-trigger" type="button"
+        aria-label="播放设置与诊断" aria-haspopup="dialog" @click="settingsOpen = true">
+        <SlidersHorizontal class="size-5" />
+      </button>
+      <div v-if="pendingFailure" class="v-feedback" role="status">
+        正在等待其他线路…
+      </div>
+      <div v-else-if="failure" class="v-feedback" role="alert">
+        <strong>{{ curEp?.name }} · {{ failure }}</strong>
+        <div class="flex flex-wrap justify-center gap-2">
+          <button class="btn btn-primary btn-sm" @click="retry">重试本集</button>
+          <button v-if="alternatives.length" class="btn btn-soft btn-sm" @click="chooseAlternative">选择线路</button>
+          <button class="btn btn-soft btn-sm" @click="backFromPlay(true)">返回列表</button>
         </div>
-        <div v-else-if="failure" class="v-feedback" role="alert">
-          <strong>{{ curEp?.name }} · {{ failure }}</strong>
-          <div class="flex flex-wrap justify-center gap-2">
-            <button class="btn btn-primary btn-sm" @click="retry">重试本集</button>
-            <button v-if="alternatives.length" class="btn btn-soft btn-sm" @click="chooseAlternative">选择线路</button>
-            <button class="btn btn-soft btn-sm" @click="backFromPlay(true)">返回列表</button>
-          </div>
-        </div>
-        <div v-else-if="waitingForPlay" class="v-feedback v-tap">
-          <button class="btn btn-primary" @click="tapToPlay"><Play class="size-4" />点击播放</button>
-        </div>
-        <div v-else-if="!curEp" class="v-feedback">
-          {{ picking ? '获取可用线路…' : '选一集开始播放' }}
-        </div>
-        <VideoSettings v-if="detail" :player="player" />
+      </div>
+      <div v-else-if="waitingForPlay" class="v-feedback v-tap">
+        <button class="btn btn-primary" @click="tapToPlay"><Play class="size-4" />点击播放</button>
+      </div>
+      <div v-else-if="!curEp" class="v-feedback">
+        {{ picking ? '获取可用线路…' : '选一集开始播放' }}
       </div>
     </template>
     <template #sources>

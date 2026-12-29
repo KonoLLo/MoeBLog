@@ -14,9 +14,10 @@ const {
   autoNext, skipStart, skipEnd, seekStep, bufferMode, webFull, settingsOpen, showDiagnostics,
   stats, metrics, video, mode, direct = ref(''), episodeKey, localChange, embeddedActive, copyLink = async () => '', playerBox, failure,
 } = props.player
-const sections = ['播放', '字幕与外播', '诊断'] as const
+const sections = ['播放', '字幕与外播', '诊断', '选集', '换源'] as const
 const section = ref<typeof sections[number]>('播放')
 const panel = ref<HTMLElement>()
+defineExpose({ showEpisodes() { section.value = '选集' } })
 watchEffect(() => { showDiagnostics.value = settingsOpen.value && section.value === '诊断' })
 watch(settingsOpen, async open => {
   await nextTick()
@@ -30,7 +31,7 @@ function toggleWebFull() {
 }
 
 function moveFocus(event: KeyboardEvent) {
-  const controls = Array.from(panel.value?.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select, a[href]') || [])
+  const controls = Array.from(panel.value?.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled, a[href]') || [])
     .filter(el => el.getClientRects().length)
   const i = controls.indexOf(document.activeElement as HTMLElement)
   if (event.shiftKey && i <= 0) {
@@ -50,7 +51,8 @@ function moveFocus(event: KeyboardEvent) {
       @keydown.stop @keydown.esc.prevent="settingsOpen = false" @keydown.tab="moveFocus">
       <header class="vs-head">
         <button v-for="name in sections" :key="name" type="button" :aria-pressed="section === name" @click="section = name">
-          {{ privateLibrary && name === '字幕与外播' ? '字幕' : name }}
+          <template v-if="name === '字幕与外播'">字幕<span v-if="!privateLibrary" class="vs-external">与外播</span></template>
+          <template v-else>{{ name }}</template>
         </button>
         <button class="vs-close" type="button" aria-label="关闭播放设置" @click="settingsOpen = false"><X class="size-4" /></button>
       </header>
@@ -82,6 +84,12 @@ function moveFocus(event: KeyboardEvent) {
           </template>
         </dl>
       </div>
+      <div v-if="settingsOpen && section === '选集'" class="vs-body vs-tools">
+        <slot name="episodes" />
+      </div>
+      <div v-if="settingsOpen && section === '换源'" class="vs-body vs-tools">
+        <slot name="sources" />
+      </div>
     </section>
   </div>
 </template>
@@ -93,16 +101,17 @@ function moveFocus(event: KeyboardEvent) {
   z-index: 10;
   display: flex;
   justify-content: flex-end;
-  align-items: center;
-  padding: 10px;
+  align-items: flex-end;
+  padding: 8px;
   background: rgb(0 0 0 / 18%);
 }
 .vs-panel {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  width: min(316px, 100%);
+  width: min(340px, 100%);
   max-height: 100%;
+  container-type: inline-size;
   border-radius: 14px;
   color-scheme: dark;
   color: #fff;
@@ -124,7 +133,7 @@ function moveFocus(event: KeyboardEvent) {
   gap: 2px;
   border-bottom: 1px solid #ffffff1c;
 }
-.vs-panel :is(button, a, input:not([type=checkbox]), select) {
+.vs-panel :where(.vs-head,.vs-body:not(.vs-tools)) :is(button, a, input:not([type=checkbox]), select) {
   min-height: 34px;
   padding: 5px 10px;
   background: #ffffff16;
@@ -134,17 +143,25 @@ function moveFocus(event: KeyboardEvent) {
   flex-shrink: 0;
 }
 .vs-panel :is(button, input):disabled { opacity: .45; }
-.vs-panel :is(button:enabled, a):hover { background: #ffffff24; }
+.vs-panel :where(.vs-head,.vs-body:not(.vs-tools)) :is(button:enabled, a):hover { background: #ffffff24; }
 .vs-panel :focus-visible { outline: 2px solid #b4dafe; outline-offset: 1px; }
-.vs-panel .vs-head button { color: #c4c6ce; background: transparent; }
+.vs-panel .vs-head button { padding-inline: 8px; white-space: nowrap; color: #c4c6ce; background: transparent; }
 .vs-panel .vs-head [aria-pressed=true] { background: #ffffff20; color: white; font-weight: 650; }
 .vs-close { margin-left: auto; }
+@container (max-width: 318px) {
+  .vs-external { display: none; }
+  .vs-panel .vs-head button { padding-inline: 5px; }
+}
+@container (max-width: 245px) {
+  .vs-head { overflow-x: auto; padding-inline: 3px; }
+}
 .vs-body {
   padding: 6px 16px 14px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
+.vs-tools { padding: 10px 12px 14px; max-height: min(calc(100dvh - 64px), 420px); }
 .vs-row { justify-content: space-between; min-height: 42px; }
 .vs-row dd { text-align: right; overflow-wrap: anywhere; }
 .vs-row dt { flex-shrink: 0; color: #c4c6ce; }

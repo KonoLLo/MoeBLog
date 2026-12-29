@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { ArrowLeft, ArrowUpDown, ChevronDown, ChevronUp, EyeOff, ListVideo, MoreHorizontal, Pin, PinOff, SkipForward, Tv, X } from 'lucide-vue-next'
+import { computed, ref, watch } from 'vue'
+import { ArrowLeft, ChevronDown, ChevronUp, EyeOff, ListVideo, Pin, PinOff, SkipForward, Tv, X } from 'lucide-vue-next'
 import { useVideoCinema } from './useVideoCinema'
-import { episodeLabel } from './videoQuality'
+import VideoEpisodes from './VideoEpisodes.vue'
+import VideoSettings from './VideoSettings.vue'
 
 const props = defineProps<{
+  player: InstanceType<typeof VideoSettings>['$props']['player']
+  privateLibrary?: boolean
   title: string
   episodes?: { name: string; title?: string }[]
   epIndex: number
@@ -17,8 +20,7 @@ const props = defineProps<{
   hasMore?: boolean
 }>()
 const emit = defineEmits<{ back: []; select: [index: number] }>()
-const settingsOpen = defineModel<boolean>('settingsOpen', { required: true })
-const webFull = defineModel<boolean>('webFull', { required: true })
+const { settingsOpen, webFull } = props.player
 const sideTab = defineModel<'eps' | 'src'>('sideTab', { default: 'eps' })
 const introOpen = ref(false)
 const introLong = computed(() => (props.content?.length || 0) > 180)
@@ -27,32 +29,25 @@ const {
   cinema, entry, main, side, drawerOpen, canPin, pinned, toolbar, clean,
   attachControls, enter, leave, closePanel, dismissFloating, toggleTab, openSources, togglePin, hideControls, wake, onPlayerClick,
 } = useVideoCinema(sideTab, epsMenu, settingsOpen, webFull)
-defineExpose({ closePanel, dismissFloating, openSources })
+const settings = ref<InstanceType<typeof VideoSettings>>()
+function showEpisodes() {
+  sideTab.value = 'eps'
+  if (settingsOpen.value) settings.value?.showEpisodes()
+}
+defineExpose({ closePanel, dismissFloating, openSources, showEpisodes })
 const epsDesc = ref(false)
-const epList = ref<HTMLElement>()
 const curEp = computed(() => props.episodes?.[props.epIndex])
-const epEntries = computed(() => {
-  const list = (props.episodes || []).map((e, i) => ({ e, i }))
-  return epsDesc.value ? list.reverse() : list
-})
+const episodeProps = computed(() => ({
+  episodes: props.episodes, epIndex: props.epIndex, mode: props.mode,
+  modeLabel: props.modeLabel, hasMore: props.hasMore,
+}))
 
 watch(() => props.empty, empty => { if (empty && cinema.value) leave() })
-watch([drawerOpen, sideTab, epsDesc], () => {
-  if (drawerOpen.value && sideTab.value === 'eps') void locateCurrent(false)
-})
 watch(sideTab, () => { epsMenu.value = false })
 watch(() => props.content, () => { introOpen.value = false })
-watch(() => props.epIndex, () => { void locateCurrent(false) }, { immediate: true })
-async function locateCurrent(smooth: boolean) {
-  epsMenu.value = false
-  await nextTick()
-  if (!cinema.value || (drawerOpen.value && sideTab.value === 'eps')) {
-    epList.value?.querySelector('.ep.on')?.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'instant' })
-  }
-}
 
 function choose(index: number) {
-  epsMenu.value = false
+  settingsOpen.value = false
   dismissFloating()
   emit('select', index)
 }
@@ -73,7 +68,18 @@ function choose(index: number) {
     <div v-if="!empty" class="v-grid">
       <!-- 播放器列 -->
       <div ref="main" class="v-main" :tabindex="cinema ? -1 : undefined" @click.capture="onPlayerClick">
-        <slot name="player" />
+        <div class="player" :class="{ 'v-web-full': webFull }">
+          <slot name="player" />
+          <button v-if="webFull" class="v-exit" @click="webFull = false">退出网页全屏</button>
+          <VideoSettings v-if="episodes" ref="settings" :player="player" :private-library="privateLibrary">
+            <template #episodes>
+              <VideoEpisodes v-bind="episodeProps" active v-model:descending="epsDesc" @select="choose">
+                <slot name="after-episodes" />
+              </VideoEpisodes>
+            </template>
+            <template #sources><slot name="sources" /></template>
+          </VideoSettings>
+        </div>
         <div v-if="cinema && !settingsOpen && !webFull" class="v-cinema-top">
           <button type="button" class="v-cinema-exit" aria-label="退出影院" title="退出影院 (Esc)" @click="leave">
             <ArrowLeft :size="21" />
@@ -134,59 +140,10 @@ function choose(index: number) {
             </template>
           </div>
 
-          <div v-show="sideTab === 'eps'">
-            <div class="v-subbar">
-              <span class="v-subinfo">
-                <template v-if="episodes">
-                  {{ hasMore ? '已加载' : '共' }} {{ episodes.length }} 集<template v-if="curEp"> · 当前 {{ curEp.name }}</template>
-                </template>
-                <template v-else>选集</template>
-                <span v-if="mode" class="v-mode" :class="mode">{{ modeLabel || (mode === 'direct' ? '直连' : '代理') }}</span>
-              </span>
-              <div class="v-subactions">
-                <button
-                  class="v-ico"
-                  type="button"
-                  :aria-label="epsDesc ? '改为正序' : '改为倒序'"
-                  :title="epsDesc ? '当前倒序，点击改正序' : '当前正序，点击改倒序'"
-                  @click="epsDesc = !epsDesc"
-                >
-                  <ArrowUpDown class="size-4" />
-                </button>
-                <div class="v-menu-wrap">
-                  <button
-                    class="v-ico"
-                    type="button"
-                    aria-label="更多选集操作"
-                    :aria-expanded="epsMenu"
-                    @click="epsMenu = !epsMenu"
-                  >
-                    <MoreHorizontal class="size-4" />
-                  </button>
-                  <div v-if="epsMenu" class="v-menu">
-                    <button type="button" :disabled="epIndex < 0" @click="locateCurrent(true)">定位当前集</button>
-                    <button type="button" :disabled="!episodes?.length" @click="choose(0)">从第一集播放</button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div v-if="!episodes" class="skel h-40"></div>
-            <div v-else-if="!episodes.length" class="empty !py-8">没有播放地址</div>
-            <div v-else ref="epList" v-oscroll class="v-eps">
-              <button
-                v-for="{ e, i } in epEntries"
-                :key="i"
-                class="ep"
-                :class="{ on: i === epIndex }"
-                :title="e.title || e.name"
-                @click="choose(i)"
-              >
-                {{ episodeLabel(e.name, i) }}
-              </button>
-              <slot name="after-episodes" />
-            </div>
-          </div>
+          <VideoEpisodes v-show="sideTab === 'eps'" v-bind="episodeProps" v-model:descending="epsDesc"
+            v-model:menu="epsMenu" :active="sideTab === 'eps' && (!cinema || drawerOpen) && !settingsOpen" @select="choose">
+            <slot name="after-episodes" />
+          </VideoEpisodes>
 
           <div v-show="sideTab === 'src'">
             <slot name="sources" />

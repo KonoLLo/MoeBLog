@@ -10,6 +10,7 @@ import { videoFeed } from '../subscriptions/videoFeed'
 import { searchSite, type SiteRow } from './sites'
 import { diagnoseVideoSources } from './diagnostics'
 import { embyRoutes } from './emby'
+import { installTmdbAdmin } from './trending'
 
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, last_checked_at, last_latency_ms, is_special'
 
@@ -30,11 +31,16 @@ function readSite(body: Record<string, unknown>) {
 
 export function adminRoutes() {
   const admin = new Hono<{ Bindings: Bindings }>()
+  admin.use('/tmdb', async (c, next) => {
+    await next()
+    c.header('Cache-Control', 'private, no-store')
+  })
   admin.use('/emby/*', async (c, next) => {
     await next()
     c.header('Cache-Control', 'private, no-store')
   })
   admin.use('*', requireAdmin())
+  installTmdbAdmin(admin)
   admin.route('/emby', embyRoutes())
   admin.post('/diagnostics', diagnoseVideoSources)
   admin.route('/subscriptions', subscriptionRoutes('video'))

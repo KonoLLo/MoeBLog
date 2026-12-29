@@ -104,6 +104,17 @@ progress.post('/:kind', bodyLimit({maxSize: 48_000, onError:c=>c.json({error:'�
   const epoch = body.generation
   if (epoch !== await generation(c.env.DB, kind)) return c.json({error:'进度已变更'},409)
   const db=c.env.DB
+  if (body.op === 'removeVideo' && kind === 'video') {
+    if (!text(body.site_name, 200) || !text(body.video_id, 2048)) return c.json({error:'缺少影片标识'},400)
+    // validRow 强制逐集键为 JSON.stringify([站名, 影片 ID, 集数])。完整前两项加逗号精确匹配该剧。
+    const prefix = JSON.stringify([body.site_name, body.video_id]).slice(0, -1) + ','
+    const result = await db.prepare(
+      `DELETE FROM owner_media_progress WHERE kind='video' AND slot='recent' AND instr(item_key,?)=1
+       AND COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind='video'),0)=?`
+    ).bind(prefix,epoch).run()
+    if (!result.meta.changes && epoch !== await generation(db, kind)) return c.json({error:'进度已变更'},409)
+    return c.json({ok:true,generation:epoch})
+  }
   if (body.op === 'remove' && kind === 'video') {
     if (!text(body.key, 4096)) return c.json({error:'缺少播放记录标识'},400)
     // The key identifies one episode. Keep the epoch and other episodes intact.
@@ -140,14 +151,15 @@ progress.post('/:kind', bodyLimit({maxSize: 48_000, onError:c=>c.json({error:'�
     }
   }
   const now=Date.now()
-  const statements=rows.map(row=>row!.slot==='shelf' && row!.value===null ? db.prepare(
+  // 一批最多八条，保留同批观看顺序，避免刷新后按集名排序选错最新一集。
+  const statements=rows.map((row,index)=>row!.slot==='shelf' && row!.value===null ? db.prepare(
     `DELETE FROM owner_media_progress WHERE kind=? AND slot='shelf' AND item_key=?
       AND COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind=?),0)=?`
   ).bind(kind,row!.key,kind,epoch) : db.prepare(
     `INSERT INTO owner_media_progress(kind,slot,item_key,payload,updated_at,generation)
       SELECT ?,?,?,?,?,? WHERE COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind=?),0)=?
       ON CONFLICT(kind,slot,item_key) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at,generation=excluded.generation`
-  ).bind(kind,row!.slot,row!.key,JSON.stringify(row!.value),now,epoch,kind,epoch))
+  ).bind(kind,row!.slot,row!.key,JSON.stringify(row!.value),kind==='video' && row!.slot==='recent' ? now+index : now,epoch,kind,epoch))
   for (const slot of ['recent','position']) if (rows.some(r=>r?.slot===slot)) statements.push(db.prepare(
     `DELETE FROM owner_media_progress WHERE kind=? AND slot=? AND item_key IN
       (SELECT item_key FROM owner_media_progress WHERE kind=? AND slot=? ORDER BY updated_at DESC,item_key LIMIT -1 OFFSET ?)

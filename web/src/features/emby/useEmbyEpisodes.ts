@@ -10,7 +10,7 @@ export function useEmbyEpisodes(client: EmbyClient, initial: EmbyItem) {
   const hasMore = ref(false)
   const controller = new AbortController()
   const { signal } = controller
-  let series = initial.SeriesId
+  const series = ref(initial.SeriesId)
   let season = initial.SeasonId || initial.ParentIndexNumber
   let page = 0
   let pending: Promise<void> | undefined
@@ -26,14 +26,14 @@ export function useEmbyEpisodes(client: EmbyClient, initial: EmbyItem) {
     busy.value = true
     error.value = ''
     try {
-      if (!series || season == null) {
+      if (!series.value || season == null) {
         const info = await itemDetail(client, initial.Id, signal)
         if (signal.aborted) return
-        series ||= info.SeriesId
+        series.value ||= info.SeriesId
         season ??= info.SeasonId || info.ParentIndexNumber
-        if (!series || season == null) throw new Error('缺少剧集信息')
+        if (!series.value || season == null) throw new Error('缺少剧集信息')
       }
-      const batch = await episodes(client, series, season, startItemId ? 1 : page + 1, signal, startItemId)
+      const batch = await episodes(client, series.value, season, startItemId ? 1 : page + 1, signal, startItemId)
       if (signal.aborted) return
       if (startItemId) {
         const index = batch.items.findIndex(item => item.Id === startItemId)
@@ -108,5 +108,5 @@ export function useEmbyEpisodes(client: EmbyClient, initial: EmbyItem) {
   }
 
   void load()
-  return { current, items, busy, error, load, more, hasMore, select, next }
+  return { current, series, items, busy, error, load, more, hasMore, select, next }
 }

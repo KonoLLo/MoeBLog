@@ -117,6 +117,10 @@ export class EmbyClient {
     return this.request<T>('POST', path, undefined, body, signal)
   }
 
+  delete<T>(path: string, signal?: AbortSignal) {
+    return this.request<T>('DELETE', path, undefined, undefined, signal)
+  }
+
   report(event: 'start' | 'progress' | 'stop', data: object) {
     const suffix = { start: '', progress: '/Progress', stop: '/Stopped' }[event]
     return this.request<void>('POST', '/Sessions/Playing' + suffix, undefined, data, undefined, event === 'stop')

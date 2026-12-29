@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
 import { loadModule } from './load-module.mjs'
 
@@ -79,6 +80,8 @@ test('访客按来源收藏，状态和分组跨标签同步，进度与收藏�
   store.set(localKey, JSON.stringify([{ ...find(1), group: '家庭' }]))
   window.dispatchEvent(Object.assign(new Event('storage'), { key: localKey }))
   assert.equal(find(1).group, '家庭')
+  assert.equal(shelf.edit(find(1), { status: 'want' }), true)
+  assert.deepEqual([find(1).status, find(1).group], ['want', '家庭'])
   assert.equal(find(2), undefined)
   history.value = [historyItem]
   const removing = shelf.toggle(source)
@@ -160,10 +163,15 @@ test('停止查更后不再发请求，迟到结果不覆盖用户编辑或恢�
   assert.equal(shelf.items.value[0].episodeCount, 7)
 })
 
-test('管理员追剧通过原进度接口同步，历史清空保留分组和集数，退出登录只显示访客收藏', async t => {
+async function progressWorker(t) {
   const { default: worker } = await loadModule('src/index.ts')
   const sql = new DatabaseSync(':memory:')
   t.after(() => sql.close())
+  // Worker 复用建表检查结果，每个测试的独立内存库都需预置进度表。
+  for (const file of ['0001_init.sql', '0019_owner_media_progress.sql']) {
+    sql.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'))
+  }
+  sql.exec('ALTER TABLE video_sites ADD COLUMN is_special INTEGER NOT NULL DEFAULT 0')
   const DB = {
     prepare(query, args = []) {
       const all = () => {
@@ -187,6 +195,57 @@ test('管理员追剧通过原进度接口同步，历史清空保留分组和�
   let cookie = login.headers.get('set-cookie').split(';')[0]
   sql.exec("INSERT INTO video_sites(id,name,api_url,created_at,is_special) VALUES (1,'甲','https://one.example.org/',0,0), (3,'乙','https://three.example.org/',0,1)")
   const request = (url, init) => worker.request(url, { ...init, headers: { ...init?.headers, cookie } }, env)
+  return { request, logout: () => { cookie = '' } }
+}
+
+test('删除整剧仅移除本站该影片各集，保留其他续播和收藏，单集删除仍有效', async t => {
+  const { historyKey, latestVideos, withoutVideo } = await loadModule('@/features/video/videoHistory.ts')
+  const first = { ...historyItem, site_name: '甲,"_%' }
+  const second = { ...first, episode: '02' }
+  const other = { ...first, video_id: first.video_id + '0' }
+  const rows = [second, other, first, historyItem]
+  assert.deepEqual(withoutVideo(rows, first), [other, historyItem])
+  assert.deepEqual(latestVideos(rows), [second, other, historyItem])
+  const { request } = await progressWorker(t)
+  const { owner } = await mount(t, request)
+  owner.saveShelf([{ key: videoShelfKey(sample), value: sample }])
+  await owner.flush()
+  for (const item of [other, historyItem, second, first, second]) owner.rememberRecent(historyKey(item), item)
+  await owner.flush()
+  await owner.refresh()
+  assert.deepEqual(latestVideos(Object.values(owner.recent.value)).map(i => i.episode), ['02', '01', '01'])
+  assert.equal(await owner.clear(historyKey(second)), true)
+  await owner.refresh()
+  assert.ok(owner.recent.value[historyKey(first)])
+  assert.equal(owner.recent.value[historyKey(second)], undefined)
+  owner.rememberRecent(historyKey(second), second)
+  await owner.flush()
+  const pending = { ...first, episode: '03' }
+  owner.rememberRecent(historyKey(pending), pending)
+  owner.rememberRecent(historyKey(other), { ...other, position_sec: 99 })
+  const before = fetch.mock.callCount()
+  assert.equal(await owner.removeVideo(second), true)
+  assert.equal(fetch.mock.callCount(), before + 1)
+  assert.equal(Object.keys(owner.recent.value).length, 2)
+  await owner.flush()
+  await owner.refresh()
+  assert.deepEqual(Object.keys(owner.recent.value).sort(), [historyKey(historyItem), historyKey(other)].sort())
+  assert.equal(owner.recent.value[historyKey(other)].position_sec, 99)
+  assert.equal(owner.videoShelf.value.length, 1)
+  assert.equal(await owner.clear(), true)
+  owner.rememberRecent(historyKey(first), first)
+  await owner.flush()
+  const stale = await request(path, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ op: 'removeVideo', generation: 0, ...first }),
+  })
+  assert.equal(stale.status, 409)
+  await owner.refresh()
+  assert.ok(owner.recent.value[historyKey(first)])
+})
+
+test('管理员追剧通过原进度接口同步，历史清空保留分组和集数，退出登录只显示访客收藏', async t => {
+  const { request, logout } = await progressWorker(t)
   const guest = { ...sample, vodId: 'guest', name: '访客收藏' }
   const { owner, shelf, store } = await mount(t, request, [guest])
   assert.equal(owner.active.value, true)
@@ -224,7 +283,7 @@ test('管理员追剧通过原进度接口同步，历史清空保留分组和�
   assert.deepEqual((await snapshot()).rows.map(row => row.slot), ['recent'])
   await shelf.toggle(source)
   await owner.flush()
-  cookie = ''
+  logout()
   await owner.refresh()
   assert.equal(owner.active.value, false)
   assert.deepEqual(shelf.items.value, [guest])

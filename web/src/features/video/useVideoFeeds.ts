@@ -32,17 +32,26 @@ export function useVideoFeeds(mountSignal: AbortSignal) {
   const anime = ref<AnimeItem[]>([])
   const douban = ref<{ title: string; items: DoubanItem[] }[]>([])
   const trending = ref<VideoTrendingItem[]>([])
-  const spotlight = computed(() => spotlightItems(trending.value, douban.value, anime.value))
-  let trendingStarted = false
+  const pendingTrending = ref(false)
+  // 周榜未返回时只占位海报，避免先下载一张竖图再替换。下方栏目独立渲染。
+  const spotlight = computed(() => pendingTrending.value ? [] : spotlightItems(trending.value, douban.value, anime.value))
+  let currentRevision: string | null | undefined
+  let requestId = 0
 
-  async function loadTrending() {
-    if (trendingStarted || mountSignal.aborted) return
-    trendingStarted = true
+  async function loadTrending(revision: string | null = '') {
+    if (currentRevision === revision || mountSignal.aborted) return
+    currentRevision = revision
+    const id = ++requestId
+    trending.value = []
+    pendingTrending.value = revision !== null
+    if (revision === null) return
     try {
+      const path = '/api/video/trending' + (revision ? '?v=' + encodeURIComponent(revision) : '')
       const data = await within(mountSignal, 6500, signal =>
-        api<VideoTrendingResponse>('/api/video/trending', { signal }))
-      if (!mountSignal.aborted && Array.isArray(data.items)) trending.value = data.items
+        api<VideoTrendingResponse>(path, { signal }))
+      if (!mountSignal.aborted && id === requestId && Array.isArray(data.items)) trending.value = data.items
     } catch { /* 不影响新番和豆瓣内容。 */ }
+    finally { if (id === requestId) pendingTrending.value = false }
   }
 
   async function loadDouban(signal: AbortSignal) {
@@ -81,5 +90,5 @@ export function useVideoFeeds(mountSignal: AbortSignal) {
     })
   }
 
-  return { anime, douban, loading, loadHomeFeeds, spotlight, loadTrending }
+  return { anime, douban, loading, loadHomeFeeds, spotlight, pendingTrending, loadTrending }
 }

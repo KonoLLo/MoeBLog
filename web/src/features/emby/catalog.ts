@@ -12,7 +12,7 @@ export interface EmbyItem {
   Genres?: string[]
   CommunityRating?: number
   RunTimeTicks?: number
-  UserData?: { PlaybackPositionTicks?: number; Played?: boolean }
+  UserData?: { PlaybackPositionTicks?: number; Played?: boolean; IsFavorite?: boolean; UnplayedItemCount?: number }
   SeriesName?: string
   SeriesId?: string
   SeasonId?: string
@@ -78,17 +78,53 @@ export async function resumeItems(client: EmbyClient, signal: AbortSignal) {
   return rows(result, types)
 }
 
-export async function browse(client: EmbyClient, library: string, term: string, page: number, signal: AbortSignal) {
-  const types = ['Movie', 'Series', 'Video']
+export async function browse(client: EmbyClient, library: string, term: string, page: number, signal: AbortSignal,
+  following = false) {
+  const types = following ? ['Series'] : ['Movie', 'Series', 'Video']
   const result = await client.get<QueryResult>(`/Users/${id(client.userId)}/Items`, {
     ParentId: library === '' ? undefined : id(library),
     SearchTerm: term.trim() || undefined,
+    ...(following ? { IsFavorite: true } : {}),
     Recursive: true,
     IncludeItemTypes: types.join(','),
     SortBy: 'SortName', SortOrder: 'Ascending',
     EnableUserData: true, ...images, ...pagination(page),
   }, signal)
-  return paged(result, types)
+  const batch = paged(result, types)
+  if (following) batch.items = batch.items.filter(item => item.UserData?.IsFavorite !== false)
+  return batch
+}
+
+export async function nextUp(client: EmbyClient, signal: AbortSignal) {
+  const result = await client.get<QueryResult>('/Shows/NextUp', {
+    UserId: id(client.userId), Limit: 50, EnableImages: false, EnableUserData: false,
+  }, signal)
+  const bySeries = new Map<string, EmbyItem>()
+  for (const episode of rows(result, ['Episode'])) {
+    if (validId(episode.SeriesId) && !bySeries.has(episode.SeriesId)) bySeries.set(episode.SeriesId, episode)
+  }
+  return bySeries
+}
+
+export function seriesId(item: EmbyItem) {
+  if (item.Type === 'Episode' && item.SeriesId === item.Id) return undefined
+  const value = item.Type === 'Series' ? item.Id : item.Type === 'Episode' ? item.SeriesId : undefined
+  return validId(value) ? value : undefined
+}
+
+export function unwatched(item: EmbyItem) {
+  const count = item.UserData?.UnplayedItemCount
+  if (item.Type !== 'Series' || count == null || !Number.isSafeInteger(count) || count < 0) return ''
+  return count ? count + ' 集未看' : '已看完'
+}
+
+export async function setFavorite(client: EmbyClient, series: string, enabled: boolean, signal: AbortSignal) {
+  const path = `/Users/${id(client.userId)}/FavoriteItems/${id(series)}`
+  type Result = { IsFavorite?: boolean; ItemId?: string } | undefined
+  const result = enabled ? await client.post<Result>(path, undefined, signal) : await client.delete<Result>(path, signal)
+  if (result && ((result.ItemId && result.ItemId !== series) || result.IsFavorite !== enabled)) {
+    throw new Error('Emby 未确认追剧状态')
+  }
 }
 
 export async function itemDetail(client: EmbyClient, itemId: string, signal: AbortSignal) {

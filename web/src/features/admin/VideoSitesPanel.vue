@@ -2,6 +2,7 @@
 import '@/styles/source-admin.css'
 import SiteSettingsPanel from './SiteSettingsPanel.vue'
 import SourceSubscriptions from './SourceSubscriptions.vue'
+import TmdbSettings from './TmdbSettings.vue'
 import VideoSourceDiagnostics from './VideoSourceDiagnostics.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
@@ -553,6 +554,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </div>
       </details>
     </template>
+
+    <TmdbSettings @unauthorized="emit('unauthorized')" />
 
     <details class="card src-card src-fold" @toggle="embyVisited = true">
       <summary>

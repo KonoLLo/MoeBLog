@@ -194,7 +194,7 @@ export function sanitizeCoverAlbumName(value:unknown):string|null {
 export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(cfg ?? {})) {
-    if (k === 'live2d_base' || RETIRED_SITE_CONFIG.has(k)) continue
+    if (k === 'live2d_base' || k === '_video_tmdb' || RETIRED_SITE_CONFIG.has(k)) continue
     if (isMetingConfigKey(k)) {
       const safe = sanitizeMetingValue(k, v)
       if (safe !== null) out[k] = safe

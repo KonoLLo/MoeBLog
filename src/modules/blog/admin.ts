@@ -15,6 +15,7 @@ const REDACTED_CONFIG_KEYS = new Set([
   'session_epoch',
   '_schema_version',
   '_blog_revision',
+  '_video_tmdb',
   'session_secret',
   'stream_secret',
   'gemini_key',
@@ -302,7 +303,7 @@ export function adminRoutes() {
   /** 站点配置读写：音乐、看板娘、随机图源、AI 上限都走这里 */
   admin.get('/config', async (c) => {
     const { results } = await c.env.DB.prepare(
-      `SELECT key, value FROM site_config WHERE key <> 'live2d_base'
+      `SELECT key, value FROM site_config WHERE key <> 'live2d_base' AND key <> '_video_tmdb'
        AND key NOT IN (${RETIRED_SITE_CONFIG_KEYS.map(() => '?').join(',')}) ORDER BY key`,
     ).bind(...RETIRED_SITE_CONFIG_KEYS).all<{ key: string; value: string }>()
     const config = (results ?? []).map((row) =>

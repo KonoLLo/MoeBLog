@@ -13,7 +13,7 @@ export type Bindings = {
   SESSION_SECRET?: string
   /** 播放地址签名密钥，上线用 wrangler secret 设置 */
   STREAM_SECRET?: string
-  /** TMDB 周榜，仅通过 Worker secret 配置。两者都存在时优先使用只读令牌。 */
+  /** TMDB 周榜未在后台配置时的备用凭据。两者都存在时优先使用只读令牌。 */
   TMDB_READ_TOKEN?: string
   TMDB_API_KEY?: string
   /** 环境变量兜底；后台「AI 接入」填写后以后台配置优先 */
