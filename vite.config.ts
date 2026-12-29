@@ -43,10 +43,15 @@ function routeHints(): Plugin {
     apply: 'build',
     transformIndexHtml(html, { bundle }) {
       if (!bundle) return html
+      // 入口脚本、样式及其 modulepreload 已由 Vite 写入 HTML。
+      const initial = new Set(Array.from(html.matchAll(/(?:src|href)="\/(assets\/[^"]+)"/g), m => m[1]))
       const routes: Record<string, string[]> = {}
       for (const chunk of Object.values(bundle)) {
-        if (chunk.type !== 'chunk' || !chunk.isDynamicEntry) continue
-        const view = chunk.facadeModuleId?.match(/\/views\/(\w+)View\.vue$/)?.[1]?.toLowerCase()
+        if (chunk.type !== 'chunk' || chunk.isEntry || !chunk.isDynamicEntry) continue
+        // Vue 有时将页面入口合入无 facade 的共享包，按实际模块查找。
+        const viewId = [chunk.facadeModuleId, ...Object.keys(chunk.modules)]
+          .find(id => id && /\/views\/\w+View\.vue$/.test(id))
+        const view = viewId?.match(/\/views\/(\w+)View\.vue$/)?.[1]?.toLowerCase()
         if (!view) continue
         const files = new Set<string>()
         function collect(file: string) {
@@ -57,7 +62,7 @@ function routeHints(): Plugin {
           item.imports.forEach(collect)
         }
         collect(chunk.fileName)
-        routes['/' + (aliases[view] ?? view)] = [...files]
+        routes['/' + (aliases[view] ?? view)] = [...files].filter(file => !initial.has(file))
       }
       const script = `(function () {
         const files = ${JSON.stringify(routes)}[location.pathname.replace(/\\/+$/, '')]
@@ -114,6 +119,11 @@ export default defineConfig(() => {
           // 把不相关的语法带到首页、阅读器等前台页面。
           onlyExplicitManualChunks: true,
           manualChunks(id) {
+            // 共享控件按业务分包，图标由下方的最小分包体积合并，避免首页引入整站图标。
+            if (/\/features\/admin\/(Dnshe|Drive|Monitor|Security)Panel\.vue/.test(id)) return 'admin-tools'
+            if (id.includes('/features/music/')) return 'music'
+            if (/\/(MediaGrid|PageNav|BrowsePanel|BrowseBar|SearchBar|MediaCard|LazyImage|ReaderImage|SelectMenu)\.vue/.test(id)
+              || /\/web\/src\/(styles\/(polish|edition)\.css|lib\/(ownerProgress|mediaRuntime)\.ts)$/.test(id)) return 'media'
             const mode = id.match(/\/@codemirror\/legacy-modes\/mode\/([\w-]+)\.js$/)
             if (mode) return 'editor-' + mode[1]
           },

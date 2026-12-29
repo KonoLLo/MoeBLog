@@ -10,6 +10,12 @@ export interface ProgressItem {
 
 export const historyKey = (item: ProgressItem) => JSON.stringify([item.site_name,item.video_id,item.episode])
 
+export function sameVideoProgress(latest: ProgressItem | undefined, item: ProgressItem) {
+  return !!latest && historyKey(latest) === historyKey(item)
+    && latest.position_sec === item.position_sec && latest.duration_sec === item.duration_sec
+    && latest.title === item.title && latest.cover === item.cover
+}
+
 export function videoPoster(value?: string | null) {
   if (typeof value !== 'string' || !value || value.length > 4096) return
   try {

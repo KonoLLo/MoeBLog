@@ -33,8 +33,17 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
       return listed?.cover || (await callSource<Comic>(entry.source,'loadComicDetails',[entry.id],undefined,signal))?.cover
     })
   }
+  // 同时兼容早期只按 comicId 存储的记录。最近阅读已降序，同一作品保留第一条。
+  const byWork = computed(() => {
+    const records = new Map<string, ProgressItem>()
+    for (const row of recent.value) {
+      const key = JSON.stringify([row.sourceKey, row.comicId])
+      if (!records.has(key)) records.set(key, row)
+    }
+    return records
+  })
   const displayShelf = computed(()=>shelf.items.value.map(item=>{
-    const progress=recent.value.find(r=>r.sourceKey===item.source&&r.comicId===item.id)
+    const progress=byWork.value.get(JSON.stringify([item.source, item.id]))
     return {...item,readKey:progress?.epKey,readAt:progress?.at,readTitle:progress?.ep,resume:!!progress}
   }))
   function readProgress(): Record<string, ProgressItem> {
@@ -50,14 +59,14 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
   }
 
   function saveProgress(comicId: string, data: Partial<ProgressItem>) {
-    if (ownerProgress.deferUntilChecked('recent:'+comicId, ()=>saveProgress(comicId,data))) return
+    const key=JSON.stringify([data.sourceKey,comicId])
+    if (ownerProgress.deferUntilChecked('recent:'+key, ()=>saveProgress(comicId,data))) return
     if (ownerProgress.active.value) {
-      ownerProgress.rememberRecent(JSON.stringify([data.sourceKey,comicId]), {...data,at:Date.now()} as ProgressItem)
+      ownerProgress.rememberRecent(key, {...data,at:Date.now()} as ProgressItem)
       loadRecent()
       return
     }
     const all = readProgress()
-    const key=JSON.stringify([data.sourceKey,comicId])
     if(all[comicId]?.sourceKey===data.sourceKey)delete all[comicId]
     all[key]={...data,at:Date.now()} as ProgressItem
     try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch {

@@ -45,27 +45,29 @@ extra.get('/schedule', async (c) => {
 extra.get('/albums', async (c) => {
   const name = sanitizeCoverAlbumName(c.req.query('name') ?? '')
   if (name === null) return c.json({ error: '相册名无效或超过 24 字符' }, 400)
-  const before = Math.max(0, Math.trunc(Number(c.req.query('before'))) || 0)
-  const cacheKey = `albums:v3:${before}:${name ? 'n:' + encodeURIComponent(name) : '*'}`
-  const data = await cached(
-    c.env,
-    cacheKey,
-    300,
-    async () => {
-      const where = 'WHERE 1=1' + (name ? ' AND a.name = ?' : '') + (before ? ' AND a.id < ?' : '')
-      const binds = [...(name ? [name] : []), ...(before ? [before] : [])]
-
-      const [images, names] = await c.env.DB.batch([
-        c.env.DB.prepare(
-          `SELECT a.id, a.name, i.url, i.thumb_url, i.mime, i.size, a.created_at
-           FROM albums a JOIN images i ON i.id = a.image_id
-           ${where} ORDER BY a.id DESC LIMIT 121`,
-        ).bind(...binds),
-        c.env.DB.prepare('SELECT a.name, COUNT(*) AS n FROM albums a JOIN images i ON i.id=a.image_id GROUP BY a.name ORDER BY n DESC'),
-      ])
-      return { images: images.results.slice(0,120), more: images.results.length > 120, folders: names.results ?? [] }
-    },
-    { shouldCache: (value) => !before && (!name || value.images.length > 0) },
+  const before = Number(c.req.query('before') ?? 0)
+  if (!Number.isSafeInteger(before) || before < 0) return c.json({ error: '分页游标无效' }, 400)
+  async function loadPage() {
+    const where = 'WHERE 1=1' + (name ? ' AND a.name = ?' : '') + (before ? ' AND a.id < ?' : '')
+    const binds = [...(name ? [name] : []), ...(before ? [before] : [])]
+    const page = c.env.DB.prepare(
+      `SELECT a.id, a.name, i.url, i.thumb_url, i.mime, i.size, a.created_at
+       FROM albums a JOIN images i ON i.id = a.image_id
+       ${where} ORDER BY a.id DESC LIMIT 121`,
+    ).bind(...binds)
+    // 追加图片沿用首屏的文件夹计数，旧客户端仍可获取完整结果。
+    const [images, names] = before && c.req.query('folders') === '0'
+      ? [await page.all()]
+      : await c.env.DB.batch([
+          page,
+          c.env.DB.prepare('SELECT a.name, COUNT(*) AS n FROM albums a JOIN images i ON i.id=a.image_id GROUP BY a.name ORDER BY n DESC'),
+        ])
+    return { images: images.results.slice(0, 120), more: images.results.length > 120, folders: names?.results }
+  }
+  // 相册和图床更新时主动失效。每个热门首屏按小时保底刷新，游标页完全跳过 KV。
+  const data = before ? await loadPage() : await cached(
+    c.env, `albums:v3:0:${name ? 'n:' + encodeURIComponent(name) : '*'}`, 3600, loadPage,
+    { shouldCache: (value) => !name || value.images.length > 0 },
   )
 
   /** 相册只在后台增删，前台给 5 分钟缓存；后台读的是 /admin/albums，不受影响 */

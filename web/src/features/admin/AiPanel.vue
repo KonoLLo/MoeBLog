@@ -38,37 +38,55 @@ const apiBase = ref('')
 const model = ref('')
 const dailyLimit = ref('200')
 
-async function load() {
-  loading.value = true
+async function load(submitted?: Record<string, string>) {
+  loading.value = !submitted
   err.value = ''
   try {
     const u = await api<Usage>('/api/ai/usage')
+    // 只回填未编辑的字段或仍等于本次提交值的字段，保留另一组草稿和请求期间的新输入。
+    const previous = usage.value
+    const unchanged = (key: string, draft: string, original: string) =>
+      !previous || draft === (submitted?.[key] ?? original)
+    if (unchanged('gemini_base', apiBase.value.trim(), previous?.ai?.base ?? '')) apiBase.value = u.ai?.base ?? ''
+    if (unchanged('ai_model', model.value.trim(), previous?.ai?.model ?? '')) model.value = u.ai?.model ?? ''
+    if (unchanged('ai_daily_limit', limitValue(dailyLimit.value), String(previous?.totalLimit))) dailyLimit.value = String(u.totalLimit)
+    for (const { category, limit } of u.items) {
+      const original = previous?.items.find(item => item.category === category)?.limit
+      if (original == null || unchanged('ai_limit_' + category, limitValue(limits.value[category]), String(original))) {
+        limits.value[category] = limit
+      }
+    }
     usage.value = u
-    limits.value = Object.fromEntries(u.items.map((it) => [it.category, it.limit]))
-    apiBase.value = u.ai?.base ?? ''
-    model.value = u.ai?.model ?? ''
-    dailyLimit.value = u.ai?.dailyLimit ?? '200'
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
+    if (submitted) return toast('保存成功，但用量刷新失败', 'err')
     err.value = e instanceof Error ? e.message : '加载失败'
   } finally {
     loading.value = false
   }
 }
 
-/** 密钥留空表示不改：填错的 key 一旦覆盖，AI 就整个不能用了 */
+function limitValue(raw: unknown) {
+  return String(Math.max(0, Math.min(9999, Math.trunc(Number(raw) || 0))))
+}
+
+/** 仅写入修改过的配置，避免将环境变量或默认上限固化到数据库。 */
 async function saveCfg() {
+  if (!usage.value || savingCfg.value || saving.value) return
+  const values: Record<string, string> = {}
+  const current = usage.value
+  if (apiKey.value.trim()) values.gemini_key = apiKey.value.trim()
+  if (apiBase.value.trim() !== (current.ai?.base ?? '')) values.gemini_base = apiBase.value.trim()
+  if (model.value.trim() !== (current.ai?.model ?? '')) values.ai_model = model.value.trim()
+  const limit = limitValue(dailyLimit.value)
+  if (limit !== String(current.totalLimit)) values.ai_daily_limit = limit
+  if (!Object.keys(values).length) return toast('配置没有变化')
   savingCfg.value = true
   try {
-    if (apiKey.value.trim()) {
-      await put('/api/blog/admin/config/gemini_key', { value: apiKey.value.trim() })
-      apiKey.value = ''
-    }
-    await put('/api/blog/admin/config/gemini_base', { value: apiBase.value.trim() })
-    await put('/api/blog/admin/config/ai_model', { value: model.value.trim() })
-    await put('/api/blog/admin/config/ai_daily_limit', { value: String(Math.max(0, Math.min(9999, Math.trunc(Number(dailyLimit.value) || 0)))) })
+    await put('/api/blog/admin/config', { values })
+    if (values.gemini_key === apiKey.value.trim()) apiKey.value = ''
     toast('已保存', 'ok')
-    await load()
+    await load(values)
   } catch (e) {
     toast(e instanceof Error ? e.message : '保存失败', 'err')
   } finally {
@@ -90,15 +108,18 @@ async function test() {
 }
 
 async function save() {
-  saving.value = true
+  if (!usage.value || saving.value || savingCfg.value) return
   const values: Record<string, string> = {}
-  for (const [cat, v] of Object.entries(limits.value)) {
-    values['ai_limit_' + cat] = String(Math.max(0, Math.min(9999, Math.trunc(Number(v) || 0))))
+  for (const { category, limit } of usage.value.items) {
+    const next = limitValue(limits.value[category])
+    if (next !== String(limit)) values['ai_limit_' + category] = next
   }
+  if (!Object.keys(values).length) return toast('上限没有变化')
+  saving.value = true
   try {
     await put('/api/blog/admin/config', { values })
     toast('上限已保存', 'ok')
-    await load()
+    await load(values)
   } catch (e) {
     toast(e instanceof Error ? e.message : '保存失败', 'err')
   } finally {
@@ -135,7 +156,7 @@ onMounted(load)
               <PlugZap v-else class="size-4" />
               测试
             </button>
-            <button class="btn btn-sm" :disabled="savingCfg" @click="saveCfg">
+            <button class="btn btn-sm" :disabled="savingCfg || saving" @click="saveCfg">
               <Loader2 v-if="savingCfg" class="size-4 animate-spin" />
               <Save v-else class="size-4" />
               保存
@@ -202,7 +223,7 @@ onMounted(load)
           </div>
 
           <div class="mt-4 flex items-center gap-3">
-            <button class="btn btn-sm" :disabled="saving" @click="save">
+            <button class="btn btn-sm" :disabled="saving || savingCfg" @click="save">
               <Loader2 v-if="saving" class="size-4 animate-spin" />
               <Save v-else class="size-4" />
               保存上限

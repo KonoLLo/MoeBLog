@@ -87,9 +87,11 @@ export function buildRssXml(channel: RssChannel): string {
 }
 
 const rss = new Hono<{ Bindings: Bindings }>()
+// SQLite 默认只去除普通空格。与 buildRssXml 的 String.trim() 对齐，兼容旧文章的空白摘要。
+const trimChars = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
 
 rss.get('/rss.xml', async (c) => {
-  const cfg = await getPublicSiteConfig(c.env)
+  const cfg = c.get('publicConfig') ?? (await getPublicSiteConfig(c.env))
   if (!siteEnabled(cfg.rss_enabled, true)) {
     return new Response('RSS 已关闭', {
       status: 404,
@@ -107,11 +109,12 @@ rss.get('/rss.xml', async (c) => {
   const origin = normalizeSiteUrl(cfg.site_url) || new URL(c.req.url).origin
   const xml = await cachedBlog<string>(c.env, c.executionCtx, `blog-posts:rss:${limit}:${encodeURIComponent(origin)}`, 300, async () => {
     const { results } = await c.env.DB.prepare(
-      `SELECT slug, title, excerpt, substr(content, 1, 4000) AS content, category, tags,
+      `SELECT slug, title, excerpt,
+              CASE WHEN trim(excerpt, ?) <> '' THEN '' ELSE substr(content, 1, 4000) END AS content, category, tags,
               created_at, updated_at
        FROM posts WHERE status = 'published' ORDER BY created_at DESC LIMIT ?`,
     )
-      .bind(limit)
+      .bind(trimChars, limit)
       .all<RssPostRow>()
 
     return buildRssXml({

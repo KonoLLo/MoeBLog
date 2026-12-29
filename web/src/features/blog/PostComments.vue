@@ -55,12 +55,12 @@ async function submit() {
 
   sending.value = true
   try {
-    const result = await post<{ message?: string }>(path, { author: author.value.trim(), content })
+    const result = await post<{ message?: string; pending?: boolean }>(path, { author: author.value.trim(), content })
     // 提交期间可能已经切换文章，或开始写下一条评论。
     if (!section.value) return
     toast(result.message || '已提交', 'ok')
     if (text.value === draft) text.value = ''
-    await load(true)
+    if (!result.pending) await load(true)
   } catch (e) {
     if (section.value) toast(e instanceof Error ? e.message : '发送失败', 'err')
   } finally {

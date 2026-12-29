@@ -1,7 +1,7 @@
 import { mediaPages } from '@/lib/mediaPages'
 import { measure, within, problem } from '@/lib/mediaRuntime'
 import { runSources } from '@/lib/mediaTasks'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { isAbortError } from '@/lib/abort'
 import { search as searchBooks, type BookItem } from './source'
 import { chooseSearchSources, loadSearchLevels } from '@/lib/sourceSearch'
@@ -112,7 +112,6 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
       results.value = list
       searchPage.value = page
       searchHasNext.value = more
-      void fillMissingCovers(results.value, signal)
       if (stage.value === 'results') {
         err.value = list.length ? '' : searchIssues.value.length === targets.length
           ? '暂时无法搜索，请稍后重试或切换书源'
@@ -160,6 +159,14 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
       list=list.filter(b=>{const k=workKey(b);if(!b.author)return true;if(seen.has(k))return false;seen.add(k);return true})
     }
     return resultSort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh')) : list
+  })
+
+  // 缺封面的书可能要逐本请求详情。只为当前展示的版本补图，切换筛选或离开结果页时取消。
+  watch([() => stage.value, searching, results, resultSrcFilter, grouped], (_, __, onCleanup) => {
+    if (stage.value !== 'results' || searching.value || !resultItems.value.length) return
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    void fillMissingCovers(resultItems.value, controller.signal)
   })
 
   /** 清除搜索筛选，回到原来的首页内容 */

@@ -102,7 +102,7 @@ onBeforeUnmount(() => {
 
     <div v-if="!configured" class="px-2.5">
       <p class="px-3 text-[13px] leading-relaxed text-faint">
-        {{ errText || '暂无音乐。在后台「首页设置」配置公开 Meting 歌单。' }}
+        {{ errText || '暂无音乐。在后台「扩展服务 → 音乐播放器」配置歌单。' }}
       </p>
     </div>
 

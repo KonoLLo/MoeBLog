@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RequestScope } from '@/lib/abort'
 import { Check, Loader2, Trash2 } from 'lucide-vue-next'
 import { api, del, put } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
@@ -16,34 +17,37 @@ interface AdminComment {
   ai_verdict: string | null
 }
 
-const emit = defineEmits<{ changed: []; unauthorized: [] }>()
+const emit = defineEmits<{ pendingTotal: [count: number]; unauthorized: [] }>()
 
 const list = ref<AdminComment[]>([])
 const filter = ref('')
 const page = ref(1)
 const total = ref(0)
 const pageSize = 30
-let sequence = 0
+const scope = new RequestScope()
+let disposed = false
 const loading = ref(true)
 const err = ref('')
 
 async function load() {
-  const current = ++sequence
+  if (disposed) return
+  const signal = scope.next()
   loading.value = true
   err.value = ''
   try {
     const params = new URLSearchParams({ page: String(page.value), size: String(pageSize) })
     if (filter.value === 'pending') params.set('pending', '1')
-    const r = await api<{ comments: AdminComment[]; total: number }>('/api/blog/admin/comments?' + params)
-    if (current !== sequence) return
+    const r = await api<{ comments: AdminComment[]; total: number; pendingTotal: number }>('/api/blog/admin/comments?' + params, { signal })
+    if (signal.aborted) return
+    emit('pendingTotal', r.pendingTotal)
     total.value = r.total
     list.value = r.comments
   } catch (e: any) {
-    if (current !== sequence) return
+    if (signal.aborted) return
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
   } finally {
-    if (current === sequence) loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
@@ -51,7 +55,6 @@ async function approve(id: number) {
   try {
     await put('/api/blog/admin/comments/' + id)
     toast('已通过', 'ok')
-    emit('changed')
     if (filter.value === 'pending' && list.value.length === 1 && page.value > 1) page.value--
     else await load()
   } catch (e) {
@@ -64,7 +67,6 @@ async function remove(id: number) {
   try {
     await del('/api/blog/admin/comments/' + id)
     toast('已删除', 'ok')
-    emit('changed')
     if (list.value.length === 1 && page.value > 1) page.value--
     else await load()
   } catch (e) {
@@ -75,6 +77,10 @@ async function remove(id: number) {
 watch(filter, () => { if (page.value === 1) void load(); else page.value = 1 })
 watch(page, load)
 onMounted(load)
+onBeforeUnmount(() => {
+  disposed = true
+  scope.abort()
+})
 </script>
 
 <template>

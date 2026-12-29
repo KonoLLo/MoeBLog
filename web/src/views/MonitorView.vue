@@ -14,6 +14,7 @@ import { api } from '@/lib/api'
 import { RequestScope } from '@/lib/abort'
 import { fmtAgo, fmtSize } from '@/lib/format'
 import Sparkline from '@/features/monitor/Sparkline.vue'
+import { appendSample } from '@/features/monitor/trend'
 import { publicAssetUrl } from '@/lib/assets'
 import { useSiteConfig } from '@/lib/siteConfig'
 
@@ -22,6 +23,7 @@ interface Node {
   name: string
   note: string | null
   last_seen: number | null
+  previous_ts?: number | null
   interval_sec?: number
   ts: number | null
   cpu: number | null
@@ -59,6 +61,8 @@ const active = ref<Node | null>(null)
 const records = ref<Rec[]>([])
 const loadingRec = ref(false)
 const recordsErr = ref('')
+let sampledAt = 0
+let sampleStep = 0
 
 const METRICS = [
   { id: 'cpu', label: 'CPU', unit: '%' },
@@ -77,7 +81,9 @@ const RANGES = [
 const metric = ref<(typeof METRICS)[number]['id']>('cpu')
 const hours = ref(1)
 
+const POLL_MS = 45_000
 let timer: number | undefined
+let nextPoll = 0
 
 // 保持旧探针 180 秒判定；120 秒探针额外容纳 60 秒的正常间隔。
 const online = (n: Node) => !!n.last_seen && now.value - n.last_seen < 120 + Math.min(120, Math.max(60, n.interval_sec ?? 60))
@@ -124,11 +130,15 @@ const nodesScope = new RequestScope()
 const recordsScope = new RequestScope()
 
 async function loadNodes() {
+  nextPoll = Date.now() + POLL_MS
+  clearTimeout(timer)
+  if (!document.hidden) timer = window.setTimeout(syncPolling, POLL_MS)
   const signal = nodesScope.next()
   try {
-    const d = await api<{ nodes: Node[] }>('/api/monitor/nodes', { signal })
+    const d = await api<{ nodes: Node[]; sampledAt?: number }>('/api/monitor/nodes', { signal })
     if (signal.aborted) return
     nodes.value = d.nodes
+    sampledAt = d.sampledAt ?? 0
     now.value = Math.floor(Date.now() / 1000)
     err.value = ''
     if (active.value) {
@@ -150,8 +160,11 @@ async function loadRecords() {
   loadingRec.value = true
   recordsErr.value = ''
   try {
-    const d = await api<{ records: Rec[] }>(`/api/monitor/records?id=${n.id}&hours=${hours.value}`, { signal })
-    if (!signal.aborted) records.value = d.records
+    const d = await api<{ records: Rec[]; step?: number }>(`/api/monitor/records?id=${n.id}&hours=${hours.value}`, { signal })
+    if (!signal.aborted) {
+      records.value = d.records
+      sampleStep = d.step ?? 0
+    }
   } catch (e) {
     if (!signal.aborted) {
       records.value = []
@@ -173,6 +186,14 @@ watch([() => active.value?.id, () => active.value?.last_seen, hours], ([id, , ra
   // 七天查询较重，只在切换时立即读；持续观看时最多每15分钟一次。
   if (range === 168 && id === previousId && range === previousRange && Date.now() - lastLongRefresh < 900_000) return
   if (range === 168) lastLongRefresh = Date.now()
+  const node = active.value
+  if (range !== 168 && id === previousId && range === previousRange && !loadingRec.value && node?.ts != null) {
+    const updated = appendSample<Rec>(records.value, { ...node, ts: node.ts }, sampledAt, range, sampleStep)
+    if (updated) {
+      records.value = updated
+      return
+    }
+  }
   void loadRecords()
 })
 async function manualRefresh() {
@@ -184,10 +205,12 @@ async function manualRefresh() {
 }
 
 function syncPolling() {
-  clearInterval(timer)
+  clearTimeout(timer)
   if (document.hidden) return
-  void loadNodes()
-  timer = window.setInterval(loadNodes, 45_000)
+  // 短暂切换标签页不重置间隔，超过刷新时间后回到页面立即取一次。
+  const delay = nextPoll - Date.now()
+  if (delay > 0) timer = window.setTimeout(syncPolling, delay)
+  else void loadNodes()
 }
 
 onMounted(() => {
@@ -197,7 +220,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', syncPolling)
-  clearInterval(timer)
+  clearTimeout(timer)
   nodesScope.abort()
   recordsScope.abort()
 })

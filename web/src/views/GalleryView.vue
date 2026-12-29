@@ -48,15 +48,22 @@ async function load(name = cur.value, append = false) {
   loading.value = true
   err.value = ''
   try {
-    const d = await api<{ more: boolean; images: AlbumImage[]; folders: FolderRow[] }>(
-      '/api/extra/albums' + (name ? '?name=' + encodeURIComponent(name) : '') + (append ? (name ? '&' : '?') + 'before=' + images.value.at(-1)?.id : ''),
+    const params = new URLSearchParams()
+    if (name) params.set('name', name)
+    if (append) {
+      params.set('before', String(images.value.at(-1)!.id))
+      params.set('folders', '0')
+    }
+    const query = params.toString()
+    const d = await api<{ more: boolean; images: AlbumImage[]; folders?: FolderRow[] }>(
+      '/api/extra/albums' + (query ? '?' + query : ''),
       { signal },
     )
     if (signal.aborted) return
     hasMore.value = d.more
     images.value = append ? images.value.concat(d.images) : d.images
     if (append) shown.value += PAGE
-    folders.value = d.folders || []
+    if (d.folders) folders.value = d.folders
     await nextTick()
     if (signal.aborted) return
     watchMore()

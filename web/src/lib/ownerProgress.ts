@@ -2,12 +2,7 @@ import { computed, onUnmounted, shallowRef, ref } from 'vue'
 import { toast } from './toast'
 import type { Bookmark } from './shelfTypes'
 import { api, ApiError, post } from './api'
-
-// Notification contains no token or reading data; every tab rechecks its cookie.
-const AUTH_CHANGED = 'moe.owner.auth-changed'
-export function notifyOwnerAuthChanged() {
-  try { localStorage.setItem(AUTH_CHANGED, String(Date.now())) } catch {}
-}
+import { AUTH_CHANGED, knownGuest } from './guestHint'
 
 async function boundedRequest<T>(run:(signal:AbortSignal)=>Promise<T>, timeout=8000):Promise<T> {
   const controller=new AbortController()
@@ -174,7 +169,9 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     refreshing=run().finally(()=>{refreshing=undefined})
     return refreshing
   }
-  const ready=refresh(false)
+  // 只跳过首次确定为访客的读取。跨标签登录、恢复可见、手动同步仍以服务端为准。
+  if (knownGuest()) guest()
+  const ready = mode.value === 'guest' ? Promise.resolve() : refresh(false)
 
   function record(change:Change) {
     if (!active.value || clearing || disposed) return

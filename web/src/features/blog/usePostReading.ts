@@ -1,5 +1,4 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { highlight } from './prism'
 
 /** 进度以正文滚出第一行和显示最后一行为起止点，不受评论、侧栏或页脚高度影响。 */
 export function usePostReading() {
@@ -50,7 +49,11 @@ export function usePostReading() {
 
   onMounted(() => {
     const root = prose.value!
-    highlight(root)
+    if (root.querySelector('code[data-lang]')) {
+      void import('./prism').then(({ highlight }) => {
+        if (prose.value === root && root.isConnected) highlight(root)
+      }).catch(() => { /* 高亮模块不可用时仍保留可读、可复制的源码。 */ })
+    }
     headings = Array.from(root.querySelectorAll<HTMLElement>('h1[id],h2[id],h3[id]'))
       .filter(heading => heading.textContent?.trim() || heading.querySelector('img[alt]'))
     window.addEventListener('scroll', schedule, { passive: true })

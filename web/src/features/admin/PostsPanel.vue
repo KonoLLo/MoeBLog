@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { RequestScope } from '@/lib/abort'
 import { Loader2 } from 'lucide-vue-next'
 import { api, del } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
@@ -16,33 +17,43 @@ interface AdminPost {
   pinned: boolean
 }
 
-const emit = defineEmits<{ edit: [post: AdminPost]; unauthorized: [] }>()
+const emit = defineEmits<{ edit: [post: AdminPost]; pendingTotal: [count: number]; unauthorized: [] }>()
 
 const posts = ref<AdminPost[]>([])
 const filter = ref('')
 const page = ref(1)
 const total = ref(0)
 const pageSize = 30
-let sequence = 0
+const listScope = new RequestScope()
+const editScope = new RequestScope()
+let includePending = true
+let disposed = false
 const loading = ref(true)
 const err = ref('')
 
 async function load() {
-  const current = ++sequence
+  if (disposed) return
+  const signal = listScope.next()
+  editScope.abort()
   loading.value = true
   err.value = ''
   try {
     const params = new URLSearchParams({ page: String(page.value), size: String(pageSize), status: filter.value })
-    const r = await api<{ posts: AdminPost[]; total: number }>('/api/blog/admin/posts?' + params)
-    if (current !== sequence) return
+    if (includePending) params.set('includePending', '1')
+    const r = await api<{ posts: AdminPost[]; total: number; pendingTotal?: number }>('/api/blog/admin/posts?' + params, { signal })
+    if (signal.aborted) return
+    if (r.pendingTotal != null) {
+      emit('pendingTotal', r.pendingTotal)
+      includePending = false
+    }
     total.value = r.total
     posts.value = r.posts
   } catch (e: any) {
-    if (current !== sequence) return
+    if (signal.aborted) return
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
   } finally {
-    if (current === sequence) loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
@@ -51,6 +62,7 @@ async function remove(id: number) {
   try {
     await del('/api/blog/admin/posts/' + id)
     toast('已删除', 'ok')
+    includePending = true // 同时删除了这篇文章下的评论。
     if (posts.value.length === 1 && page.value > 1) page.value--
     else await load()
   } catch (e) {
@@ -59,17 +71,23 @@ async function remove(id: number) {
 }
 
 async function edit(id: number) {
+  const signal = editScope.next()
   try {
-    const r = await api<{ post: AdminPost }>('/api/blog/admin/posts/' + id)
-    emit('edit', r.post)
+    const r = await api<{ post: AdminPost }>('/api/blog/admin/posts/' + id, { signal })
+    if (!signal.aborted) emit('edit', r.post)
   } catch (e) {
-    toast(e instanceof Error ? e.message : '读取失败', 'err')
+    if (!signal.aborted) toast(e instanceof Error ? e.message : '读取失败', 'err')
   }
 }
 
 watch(filter, () => { if (page.value === 1) void load(); else page.value = 1 })
 watch(page, load)
 onMounted(load)
+onBeforeUnmount(() => {
+  disposed = true
+  listScope.abort()
+  editScope.abort()
+})
 </script>
 
 <template>

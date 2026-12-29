@@ -109,7 +109,7 @@ interface ProxyRule {
 }
 
 async function loadRules(env: Bindings): Promise<ProxyRule[]> {
-  return cached(env, 'proxy-rules', 600, async () => {
+  return cached(env, 'proxy-rules', 3600, async () => {
     const { results } = await env.DB.prepare(
       'SELECT domain, referer, origin, user_agent FROM proxy_rules ORDER BY LENGTH(domain) DESC, id',
     ).all<ProxyRule>()

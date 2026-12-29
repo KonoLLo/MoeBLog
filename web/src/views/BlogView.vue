@@ -1,27 +1,17 @@
 <script setup lang="ts">
 import { preloadRoute } from '@/router'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { RequestScope } from '@/lib/abort'
 import { Calendar, Eye, Hash, LayoutGrid, MessageSquare, Pin, Rows3, Search, X } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { fmtCount, fmtDate } from '@/lib/format'
-import { blogPage, blogPageCount } from '@/lib/pageJump'
+import { blogPage } from '@/lib/pageJump'
+import { usePostList } from '@/features/blog/usePostList'
+import PostCover from '@/features/blog/PostCover.vue'
 import { prefs } from '@/lib/prefs'
 import Pager from '@/components/Pager.vue'
 
-interface Post {
-  slug: string
-  title: string
-  excerpt: string
-  category: string | null
-  tags: string[]
-  pinned: boolean
-  views: number
-  comments: number
-  cover: string | null
-  createdAt: number
-}
 interface Meta {
   categories: { category: string; n: number }[]
   tags: { name: string }[]
@@ -30,12 +20,7 @@ interface Meta {
 const route = useRoute()
 const router = useRouter()
 
-const posts = ref<Post[]>([])
-const total = ref(0)
-const size = ref(10)
-const meta = ref<Meta>({ categories: [], tags: [] })
-const loading = ref(true)
-const err = ref('')
+const meta = shallowRef<Meta>({ categories: [], tags: [] })
 const q = ref(String(route.query.q || ''))
 
 const filter = computed(() => ({
@@ -45,7 +30,6 @@ const filter = computed(() => ({
   page: blogPage(route.query.page),
 }))
 
-const pages = computed(() => blogPageCount(total.value, size.value))
 const hasFilter = computed(() => !!(filter.value.q || filter.value.category || filter.value.tag))
 
 const heading = computed(() => {
@@ -86,40 +70,16 @@ function clearFilter() {
   router.push({ path: '/blog/' })
 }
 
-const loadScope = new RequestScope()
-const metaScope = new RequestScope()
-
-async function load() {
-  const signal = loadScope.next()
-  loading.value = true
-  err.value = ''
+const { posts, total, pages, loading, err } = usePostList(() => {
+  if (route.name !== 'blog') return ''
   const f = filter.value
-  try {
-    if (f.q) {
-      const r = await api<{ posts: Post[] }>('/api/blog/search?q=' + encodeURIComponent(f.q), { signal })
-      if (signal.aborted) return
-      posts.value = r.posts
-      total.value = r.posts.length
-      size.value = Math.max(1, r.posts.length)
-    } else {
-      const r = await api<{ posts: Post[]; total: number; size: number }>(
-        '/api/blog/posts?page=' + f.page + (f.category ? '&category=' + encodeURIComponent(f.category) : '') + (f.tag ? '&tag=' + encodeURIComponent(f.tag) : ''),
-        { signal },
-      )
-      if (signal.aborted) return
-      posts.value = r.posts
-      total.value = r.total
-      size.value = r.size
-    }
+  if (f.q) return '/api/blog/search?q=' + encodeURIComponent(f.q)
+  return '/api/blog/posts?page=' + f.page
+    + (f.category ? '&category=' + encodeURIComponent(f.category) : '')
+    + (f.tag ? '&tag=' + encodeURIComponent(f.tag) : '')
+})
 
-  } catch (e) {
-    if (signal.aborted) return
-    err.value = e instanceof Error ? e.message : '加载失败'
-    posts.value = []
-  } finally {
-    if (!signal.aborted) loading.value = false
-  }
-}
+const metaScope = new RequestScope()
 
 async function loadMeta() {
   const signal = metaScope.next()
@@ -130,20 +90,10 @@ async function loadMeta() {
   }
 }
 
-watch(
-  () => route.fullPath,
-  () => {
-    q.value = String(route.query.q || '')
-    load()
-  },
-  { immediate: true },
-)
+watch(() => filter.value.q, value => { q.value = value })
 
 loadMeta()
-onBeforeUnmount(() => {
-  loadScope.abort()
-  metaScope.abort()
-})
+onBeforeUnmount(() => metaScope.abort())
 </script>
 
 <template>
@@ -255,7 +205,7 @@ onBeforeUnmount(() => {
     <!-- 网格布局：封面优先 -->
     <section v-else class="stagger grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <RouterLink
-        v-for="p in posts"
+        v-for="(p, index) in posts"
         :key="p.slug"
         :to="{ path: '/blog/post', query: { slug: p.slug } }"
         @mouseenter="preloadRoute('/blog/post')"
@@ -264,7 +214,7 @@ onBeforeUnmount(() => {
         class="card cell"
       >
         <span v-if="p.cover" class="c-cover">
-          <img :src="p.cover" :alt="p.title" loading="lazy" referrerpolicy="no-referrer" />
+          <PostCover :src="p.cover" :alt="p.title" :first="index === 0" />
         </span>
         <span v-else class="c-cover c-none"><Calendar class="size-6" /></span>
 

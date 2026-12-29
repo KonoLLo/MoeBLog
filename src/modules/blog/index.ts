@@ -59,8 +59,9 @@ blog.get('/posts', async (c) => {
         binds.push(tag)
       }
       const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
-      // content_head 只截正文开头：列表页要拿它找封面图，整篇正文没必要传
-      const listSql = `SELECT ${POST_PUBLIC_COLUMNS}, substr(content, 1, 4000) AS content_head,
+      // 仅缺少自定义封面的文章需要从正文提取第一张图。
+      const listSql = `SELECT ${POST_PUBLIC_COLUMNS},
+           CASE WHEN COALESCE(cover, '') = '' THEN substr(content, 1, 4000) END AS content_head,
            (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.approved = 1) AS comment_count
      FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ? OFFSET ?`
 
@@ -76,7 +77,8 @@ blog.get('/posts', async (c) => {
         size,
       }
     },
-    { shouldCache: (data) => data.posts.length > 0 },
+    // 新站尚无文章时也缓存默认首页。发布时版本号会变，任意筛选产生的空页不入缓存。
+    { shouldCache: (data) => data.posts.length > 0 || (page === 1 && size === perPage && !category && !tag) },
   )
 
   c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
@@ -141,7 +143,8 @@ blog.get('/search', async (c) => {
     300,
     async () => {
       const { results } = await c.env.DB.prepare(
-        `SELECT p.${POST_PUBLIC_COLUMNS.split(', ').join(', p.')}, substr(p.content, 1, 4000) AS content_head
+        `SELECT p.${POST_PUBLIC_COLUMNS.split(', ').join(', p.')},
+                CASE WHEN COALESCE(p.cover, '') = '' THEN substr(p.content, 1, 4000) END AS content_head
          FROM posts_fts f
          JOIN posts p ON p.id = f.post_id
          WHERE posts_fts MATCH ? AND p.status = 'published'
@@ -162,15 +165,10 @@ blog.get('/search', async (c) => {
 /** 分类、标签和站点统计。走 KV 缓存 5 分钟，文章变更时由后台清掉 */
 blog.get('/meta', async (c) => {
   const data = await cached(c.env, 'blog-meta:v2', 300, async () => {
-    // 一次 D1 往返。侧栏沿用最近 20 篇（置顶优先）的口径，无需下载 20 篇摘要和封面。
-    const [cats, tagRows, totals, popular] = await c.env.DB.batch<Record<string, string | number | null>>([
+    // 复用标签统计必读的行，分类和站点统计无需再扫描两遍文章。正文只在 D1 中计字。
+    const [rows, popular] = await c.env.DB.batch([
       c.env.DB.prepare(
-        "SELECT category, COUNT(*) AS n FROM posts WHERE status = 'published' AND category IS NOT NULL GROUP BY category ORDER BY n DESC",
-      ),
-      c.env.DB.prepare("SELECT tags FROM posts WHERE status = 'published' AND tags IS NOT NULL"),
-      c.env.DB.prepare(
-        `SELECT COUNT(*) AS posts, COALESCE(SUM(length(content)), 0) AS chars,
-                MAX(created_at) AS last, MIN(created_at) AS first
+        `SELECT category, tags, length(content) AS chars, created_at
          FROM posts WHERE status = 'published'`,
       ),
       c.env.DB.prepare(
@@ -180,21 +178,24 @@ blog.get('/meta', async (c) => {
          ) ORDER BY views DESC, pinned DESC, created_at DESC LIMIT 5`,
       ),
     ])
-    const stats = totals.results[0]
+    const categories = new Map<string, number>()
     const counts = new Map<string, number>()
-    for (const r of tagRows.results) {
-      for (const t of parseTags(String(r.tags))) counts.set(t, (counts.get(t) ?? 0) + 1)
+    let chars = 0
+    let since: number | null = null
+    let lastActive: number | null = null
+    type StatRow = Pick<PostRow, 'category' | 'tags' | 'created_at'> & { chars: number }
+    for (const r of rows.results as StatRow[]) {
+      if (r.category !== null) categories.set(r.category, (categories.get(r.category) ?? 0) + 1)
+      for (const t of parseTags(r.tags)) counts.set(t, (counts.get(t) ?? 0) + 1)
+      chars += r.chars
+      if (since === null || r.created_at < since) since = r.created_at
+      if (lastActive === null || r.created_at > lastActive) lastActive = r.created_at
     }
     return {
-      categories: cats.results,
+      categories: [...categories].map(([category, n]) => ({ category, n })).sort((a, b) => b.n - a.n),
       tags: [...counts.entries()].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n),
       hot: popular.results,
-      stats: {
-        posts: stats?.posts ?? 0,
-        chars: stats?.chars ?? 0,
-        lastActive: stats?.last ?? null,
-        since: stats?.first ?? null,
-      },
+      stats: { posts: rows.results.length, chars, lastActive, since },
     }
   })
   c.header('Cache-Control', 'public, max-age=60')
@@ -204,26 +205,30 @@ blog.get('/meta', async (c) => {
 /** 评论列表：只返回已通过审核的 */
 blog.get('/posts/:slug/comments', async (c) => {
   const slug = c.req.param('slug')
+  const cfg = c.get('publicConfig') ?? (await getPublicSiteConfig(c.env))
+  if (!siteEnabled(cfg.comments_enabled, true)) {
+    // 仍要区分未发布文章和已关闭评论的文章，无需读取评论和缓存版本。
+    const post = await c.env.DB.prepare("SELECT 1 FROM posts WHERE slug = ? AND status = 'published'").bind(slug).first()
+    return post ? c.json({ comments: [] }) : c.json({ error: '文章不存在' }, 404)
+  }
+  type Comment = { id: number; author: string; content: string; created_at: number }
   type CommentData =
     | { missing: true }
-    | { missing: false; comments: { id: number; author: string; content: string; created_at: number }[] }
+    | { missing: false; comments: Comment[] }
   // 前缀沿用 blog-posts:，后台改文章/审核评论时现有 invalidatePrefix 会顺带清掉评论缓存
   const data = await cachedPost<CommentData>(c, `blog-posts:comments:${slug}`, 300, async () => {
-    const post = await c.env.DB.prepare('SELECT id FROM posts WHERE slug = ? AND status = ?')
-      .bind(slug, 'published')
-      .first<{ id: number }>()
-    if (!post) return { missing: true }
+    // LEFT JOIN 保留没有已审核评论的文章，此时只有一行且评论字段全为 NULL。
     const { results } = await c.env.DB.prepare(
-      'SELECT id, author, content, created_at FROM comments WHERE post_id = ? AND approved = 1 ORDER BY created_at DESC LIMIT 50',
+      `SELECT cm.id, cm.author, cm.content, cm.created_at
+       FROM posts p LEFT JOIN comments cm ON cm.post_id = p.id AND cm.approved = 1
+       WHERE p.slug = ? AND p.status = 'published' ORDER BY cm.created_at DESC LIMIT 50`,
     )
-      .bind(post.id)
-      .all<{ id: number; author: string; content: string; created_at: number }>()
-    return { missing: false, comments: results ?? [] }
+      .bind(slug)
+      .all<Comment | { id: null }>()
+    if (!results.length) return { missing: true }
+    return { missing: false, comments: results.filter((row): row is Comment => row.id !== null) }
   }, { shouldCache: (value) => !value.missing })
   if (data.missing) return c.json({ error: '文章不存在' }, 404)
-  const cfg = c.get('publicConfig') ?? (await getPublicSiteConfig(c.env))
-  if (!siteEnabled(cfg.comments_enabled, true)) return c.json({ comments: [] })
-
   return c.json({ comments: data.comments })
 })
 

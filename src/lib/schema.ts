@@ -45,6 +45,7 @@ const STATEMENTS: string[] = [
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, approved, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_pending ON comments(created_at DESC, id DESC, post_id) WHERE approved = 0`,
 
   /* ---------- 视频 ---------- */
   `CREATE TABLE IF NOT EXISTS video_sites (
@@ -271,7 +272,7 @@ const NEED_COLUMNS: [string, string, string][] = [
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '9'
+const SCHEMA_VERSION = '10'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 

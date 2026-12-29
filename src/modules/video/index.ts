@@ -22,7 +22,7 @@ async function siteVersion(sites: SiteRow[]) {
 
 /** 启用的采集站列表进 KV，后台站点增删改后清键。 */
 async function loadPublicSites(env: Bindings): Promise<SiteRow[]> {
-  return cached<SiteRow[]>(env, 'video-sites-v2', 600, async () => {
+  return cached<SiteRow[]>(env, 'video-sites-v2', 3600, async () => {
     const { results } = await env.DB.prepare(
       `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY COALESCE(sort_order, id), id`,
     ).all<SiteRow>()

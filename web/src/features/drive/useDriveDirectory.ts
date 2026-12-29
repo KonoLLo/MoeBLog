@@ -43,10 +43,11 @@ export function useDriveDirectory() {
   })
 
   /** 目录排前面，其余按名称自然排序（数字段按数值比，2 排在 10 前面） */
+  const byName = new Intl.Collator('zh-CN', { numeric: true })
   const sorted = computed(() =>
     [...files.value].sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-      return a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+      return byName.compare(a.name, b.name)
     }),
   )
 

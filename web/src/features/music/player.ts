@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue'
-import { loadSiteConfig, type SiteConfig } from '@/lib/siteConfig'
+import { loadSiteConfig, useSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { identity, mediaUrl, directMediaUrl, metingMediaUrl, type Song } from './tracks'
 import { sanitizeMetingValue } from '@shared/media/metingConfig'
 import { parseLrc, seekSeconds, sliderRatio, type LrcLine } from './timing'
@@ -75,6 +75,12 @@ let playRequested = false
 let remainingFallbacks = 0
 let homeRequest:AbortController|undefined
 let lyricRequest:AbortController|undefined
+
+// 音频跨路由播放。若在后台关闭了播放器，已卸载的侧栏无法再提供停止控件。
+const siteConfig = useSiteConfig()
+watch(() => siteConfig.value.music_api, endpoint => {
+  if (!endpoint) stop()
+})
 
 // 侧栏跟随首页挂载，音频和队列由模块持有。离页时仅清理视图状态，
 // 未取得歌单则中止初始化，避免离开后才触发自动播放。

@@ -109,17 +109,23 @@ export function adminRoutes() {
 
     const size = Math.max(1, Math.min(100, Number(c.req.query('size')) || 100)) | 0
     const page = Math.max(1, Math.min(100000, Number(c.req.query('page')) || 1)) | 0
+    // 首次打开后台时顺带取待审数，翻页时不需要再查。
+    const pendingSql = c.req.query('includePending') === '1'
+      ? ', (SELECT COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id WHERE c.approved = 0) AS pendingTotal'
+      : ''
     const [list, count] = await c.env.DB.batch([
       c.env.DB.prepare(
       `SELECT id, slug, title, excerpt, category, tags, status, pinned, views, cover, created_at, updated_at
        FROM posts ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
       ).bind(...binds, size, (page - 1) * size),
-      c.env.DB.prepare(`SELECT COUNT(*) AS total FROM posts ${where}`).bind(...binds),
+      // 单独的标量子查询可保留 SQLite 对无筛选 COUNT(*) 的快速计数。
+      c.env.DB.prepare(`SELECT (SELECT COUNT(*) FROM posts ${where}) AS total${pendingSql}`).bind(...binds),
     ])
 
+    const { total, pendingTotal } = count.results[0] as { total: number; pendingTotal?: number }
     return c.json({
       posts: ((list.results ?? []) as unknown as PostRow[]).map((r) => ({ ...shapePost(r), status: r.status, updatedAt: r.updated_at })),
-      page, size, total: Number((count.results?.[0] as { total?: number } | undefined)?.total ?? 0),
+      page, size, total, pendingTotal,
     })
   })
 
@@ -256,9 +262,11 @@ export function adminRoutes() {
        FROM comments c JOIN posts p ON p.id = c.post_id
        ${where} ORDER BY c.created_at DESC, c.id DESC LIMIT ? OFFSET ?`,
       ).bind(size, (page - 1) * size),
-      c.env.DB.prepare(`SELECT COUNT(*) AS total FROM comments c JOIN posts p ON p.id = c.post_id ${where}`),
+      c.env.DB.prepare(`SELECT COUNT(*) AS total${onlyPending ? '' : ', COUNT(*) FILTER (WHERE c.approved = 0) AS pendingTotal'}
+        FROM comments c JOIN posts p ON p.id = c.post_id ${where}`),
     ])
-    return c.json({ comments: list.results ?? [], page, size, total: Number((count.results?.[0] as { total?: number } | undefined)?.total ?? 0) })
+    const { total, pendingTotal = total } = count.results[0] as { total: number; pendingTotal?: number }
+    return c.json({ comments: list.results ?? [], page, size, total, pendingTotal })
   })
 
   admin.put('/comments/:id', async (c) => {

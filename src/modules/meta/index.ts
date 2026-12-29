@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { cached } from '../../lib/cache'
-import { getPublicSiteConfig, sanitizeSiteConfig, readSiteConfig, sanitizeCoverAlbumName } from '../../lib/site'
+import { getPublicSiteConfig, readSiteConfig, sanitizeCoverAlbumName } from '../../lib/site'
 import { publicImageUrl } from '../../../shared/image/imageVariants'
 
 const meta = new Hono<{ Bindings: Bindings }>()
@@ -20,7 +20,8 @@ function isAsset(u: unknown): u is string {
 }
 
 async function loadCoverUrls(env: Bindings): Promise<string[]> {
-  return cached<string[]>(env, 'cover-urls', 600, async () => {
+  // 手动图源、相册和图床变更都会清理这个键。
+  return cached<string[]>(env, 'cover-urls', 3600, async () => {
     const config=await readSiteConfig(env.DB,['cover_album','cover_urls'])
     const album=sanitizeCoverAlbumName(config.cover_album??'')
     if(album){
@@ -67,10 +68,9 @@ meta.get('/cover-list', async (c) => {
  */
 meta.get('/site-config', async (c) => {
   const cfg = await getPublicSiteConfig(c.env)
-  const safe = sanitizeSiteConfig(cfg)
   /** 每个页面都要这份配置，给 60 秒浏览器缓存；后台改了最迟一分钟生效，不至于卡在导航上 */
   c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=600')
-  return c.json(safe)
+  return c.json(cfg)
 })
 
 export default meta

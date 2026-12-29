@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
 import {
   BookOpen,
   Cloud,
@@ -19,14 +19,15 @@ import {
 } from 'lucide-vue-next'
 import Avatar from '@/components/Avatar.vue'
 import Hitokoto from '@/components/Hitokoto.vue'
-import MusicCard from '@/features/music/MusicCard.vue'
 import { api, put } from '@/lib/api'
 import { RequestScope } from '@/lib/abort'
 import { whenPageLoaded } from '@/lib/postLoad'
+import { knownGuest } from '@/lib/guestHint'
 import { prefs } from '@/lib/prefs'
 import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
+const MusicCard = defineAsyncComponent(() => import('@/features/music/MusicCard.vue'))
 
 /**
  * 后台配了地址才显示，没配的图标不占位。
@@ -102,6 +103,7 @@ async function cycleStatus() {
 let unmounted = false
 const meScope = new RequestScope()
 onMounted(async () => {
+  if (knownGuest() || !statusOn.value) return
   await whenPageLoaded()
   if (unmounted) return
   const signal = meScope.next()
@@ -214,7 +216,11 @@ onBeforeUnmount(() => {
 
 
     <Hitokoto />
-    <MusicCard />
+    <MusicCard v-if="cfg.music_api" />
+    <section v-else class="card card-soft pb-4">
+      <h2 class="h-side">音乐</h2>
+      <p class="px-5 text-[13px] text-faint">暂无音乐。在后台「扩展服务 → 音乐播放器」配置歌单。</p>
+    </section>
   </div>
 </template>
 

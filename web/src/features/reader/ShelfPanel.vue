@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { CloudUpload, Play, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Upload } from 'lucide-vue-next'
-import { useShelfUpdates, type LibraryTools, type ShelfItem } from './shelfUpdates'
+import { CloudUpload, Play, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, FolderInput, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
+import { compareShelfRows, useShelfUpdates, type LibraryTools, type ShelfItem } from './shelfUpdates'
 import type { Bookmark, Picture } from '@/lib/shelfTypes'
 import LazyImage from '@/components/LazyImage.vue'
 
@@ -48,15 +48,20 @@ const filtered=computed(()=>{
   return rows.value.filter(row=>{
     if (group.value && group.value!==row.group) return false
     return !q || [row.title,row.author,row.sub,row.readTitle,...row.tags??[]].some(v=>v?.toLowerCase().includes(q))
-  }).sort((a,b)=>{
-    return Number(!!b.pinned)-Number(!!a.pinned) || (b.addedAt||0)-(a.addedAt||0) || a.index-b.index
-  })
+  }).sort(compareShelfRows)
 })
-watch([query,group,editing],()=>selected.value.clear())
-watch(rows,list=>{
+const allSelected = computed(() => filtered.value.length > 0 && selected.value.size === filtered.value.length)
+const allPinned = computed(() => selected.value.size > 0 &&
+  filtered.value.every(row => !selected.value.has(row.key) || row.pinned))
+watch([query,group,editing],()=>{
+  selected.value.clear()
+  target.value=''
+})
+watch(filtered,list=>{
+  if (!selected.value.size && rows.value.length) return
   const keys=new Set(list.map(x=>x.key))
   for(const key of selected.value) if(!keys.has(key))selected.value.delete(key)
-  if (!list.length) editing.value=false
+  if (!rows.value.length) editing.value=false
 })
 function change(keys:Set<string>,patch:Partial<Bookmark>) {
   return props.tools.shelf.edit(keys,b=>({...b,...patch}))
@@ -65,6 +70,7 @@ function move(clear=false) {
   const label=target.value.trim()
   if (!label&&!clear) return
   if (change(selected.value,{group:clear?undefined:label})) {
+    if (more.value) more.value.open=false
     selected.value.clear()
     target.value=''
   }
@@ -83,12 +89,11 @@ function drop(key:string,picture:Picture) {
 
 <template>
   <section v-if="rows.length" class="shelf" aria-label="我的书架">
-    <div class="commands" role="group" aria-label="书架工具">
+    <div v-if="!editing" class="commands" role="group" aria-label="书架工具">
       <button v-if="!busy" class="sync" @click="check()"><RefreshCw :size="16"/>一键追更</button>
       <button v-else class="sync" @click="cancel">取消检查</button>
-      <button class="manage" :aria-pressed="editing" @click="editing=!editing">
-        <Check v-if="editing" :size="17" aria-hidden="true"/><ListChecks v-else :size="17" aria-hidden="true"/>
-        {{editing?'完成管理':'批量管理'}}
+      <button class="manage" @click="editing=true">
+        <ListChecks :size="17" aria-hidden="true"/>批量管理
       </button>
       <button class="view icon" :aria-label="covers?'列表视图':'封面视图'" :title="covers?'列表视图':'封面视图'" @click="covers=!covers">
         <List v-if="covers" :size="19"/><LayoutGrid v-else :size="19"/>
@@ -102,31 +107,57 @@ function drop(key:string,picture:Picture) {
         </div>
       </details>
     </div>
-    <p v-if="status" role="status" class="note">{{status}}</p>
-    <div v-if="editing" class="tools batch">
-      <button @click="selected.size===filtered.length?selected.clear():selected=keys()">{{selected.size===filtered.length?'取消全选':'全选当前'}} · {{selected.size}}</button>
-      <input class="inp" v-model="target" list="shelf-groups" maxlength="32" aria-label="分组名称" placeholder="新建或选择分组" @keyup.enter="selected.size&&move()">
-      <datalist id="shelf-groups"><option v-for="name of labels" :key="name" :value="name"/></datalist>
-      <button :disabled="!selected.size||!target.trim()" @click="move()">移入分组</button>
-      <button :disabled="!selected.size" @click="move(true)">取消分组</button>
-      <button :disabled="!selected.size" @click="change(selected,{pinned:true})">置顶</button>
-      <button :disabled="!selected.size" @click="change(selected,{pinned:false})">取消置顶</button>
-      <button :disabled="!selected.size||busy" @click="check(selected,true)">刷新选中</button>
-      <button :disabled="!selected.size||busy" @click="mark(selected)">标为已读</button>
-      <button :disabled="!selected.size||busy" @click="remove">移除</button>
+    <div v-else class="batch" role="group" aria-label="批量管理书架">
+      <label class="select-all">
+        <input type="checkbox" :checked="allSelected" :indeterminate="selected.size>0 && !allSelected"
+          :disabled="!filtered.length" @change="allSelected ? selected.clear() : selected=keys()">
+        全选
+      </label>
+      <span class="count" role="status">已选 <b>{{selected.size}}</b> / {{filtered.length}}</span>
+      <div class="batch-actions">
+        <details class="more groups" @toggle="trackMore" @keydown.esc.prevent="closeMore">
+          <summary :aria-disabled="!selected.size" @click="!selected.size && $event.preventDefault()">
+            <FolderInput :size="17"/>分组
+          </summary>
+          <div class="popup">
+            <label for="shelf-target">移入分组</label>
+            <input id="shelf-target" v-model="target" class="inp" maxlength="32" placeholder="输入新分组或选择已有分组"
+              @keyup.enter="selected.size && move()">
+            <div v-if="labels.length" class="group-list">
+              <button v-for="name in labels" :key="name" :aria-pressed="target===name" @click="target=name">{{name}}</button>
+            </div>
+            <div class="group-buttons">
+              <button :disabled="!selected.size" @click="move(true)">取消分组</button>
+              <button :disabled="!selected.size||!target.trim()" @click="move()">确认移入</button>
+            </div>
+          </div>
+        </details>
+        <button :disabled="!selected.size" @click="change(selected,{pinned:!allPinned})">
+          <PinOff v-if="allPinned" :size="17"/><Pin v-else :size="17"/>{{allPinned?'取消置顶':'置顶'}}
+        </button>
+        <button v-if="busy" @click="cancel"><RefreshCw :size="17" class="animate-spin"/>取消检查</button>
+        <button v-else :disabled="!selected.size" @click="check(selected,true)"><RefreshCw :size="17"/>刷新</button>
+        <button :disabled="!selected.size||busy" @click="mark(selected)"><CheckCheck :size="17"/>标为已读</button>
+        <button class="remove" :disabled="!selected.size||busy" @click="remove"><Trash2 :size="17"/>移除</button>
+      </div>
+      <button class="done" @click="editing=false"><Check :size="17"/>完成</button>
     </div>
+    <p v-if="status" role="status" class="note">{{status}}</p>
     <div v-if="filtered.length" class="entries" :class="{covers}">
       <article v-for="row of filtered" :key="row.key" :class="{chosen:selected.has(row.key)}">
-        <label v-if="editing" class="pick"><input type="checkbox" v-model="selected" :value="row.key" :aria-label="'选择 '+row.title">选择</label>
         <div class="shelf-set">
-          <div class="open">
+          <label v-if="editing" class="pick">
+            <input type="checkbox" v-model="selected" :value="row.key" :aria-label="'选择 '+row.title">
+            <span><Check :size="17" :stroke-width="3" aria-hidden="true"/></span>
+          </label>
+          <div class="open" :inert="editing">
             <button class="art" type="button" :aria-label="(row.resume?'继续阅读':'查看作品')+'《'+row.title+'》'"
               @click="emit('open',row.index,!!row.resume)">
               <slot v-if="row.cover&&!broken.has(row.cover)" name="cover" :item="row">
                 <LazyImage :src="row.cover" alt="" class="h-full w-full object-cover" @error="broken.add(row.cover)"/>
               </slot>
               <BookOpen v-else :size="27"/>
-              <span v-if="row.resume" class="resume-hint" aria-hidden="true"><Play :size="17" fill="currentColor"/></span>
+              <span v-if="row.resume && !editing" class="resume-hint" aria-hidden="true"><Play :size="17" fill="currentColor"/></span>
               <span class="badges">
                 <span v-if="checking.has(row.key)" class="badge" role="status" title="检查中">
                   <RefreshCw :size="14" class="animate-spin"/><span class="sr-only">检查中</span>
@@ -157,7 +188,7 @@ function drop(key:string,picture:Picture) {
               <small v-if="!covers && row.readTitle" class="chapter" :title="row.readTitle">{{row.readTitle}}</small>
             </span>
           </div>
-          <details class="more item-menu" @toggle="trackMore" @keydown.esc.prevent="closeMore">
+          <details v-if="!editing" class="more item-menu" @toggle="trackMore" @keydown.esc.prevent="closeMore">
             <summary :aria-label="row.title+'的更多操作'" title="更多操作"><Ellipsis :size="19"/></summary>
             <div class="popup" @click="closeMore">
               <div v-if="row.issue||row.snapshot||row.finished" class="summary">
@@ -178,7 +209,7 @@ function drop(key:string,picture:Picture) {
             </div>
           </details>
         </div>
-        <details v-if="comic&&row.pictures?.length">
+        <details v-if="!editing&&comic&&row.pictures?.length">
           <summary>图片收藏 · {{row.pictures.length}}</summary>
           <div class="tools" v-for="p of row.pictures" :key="p.chapter+'/'+p.page">
             <button @click="emit('open',row.index,false,p)">{{p.label}} · 第 {{p.page+1}} 张</button>
@@ -201,14 +232,12 @@ function drop(key:string,picture:Picture) {
 
 <style scoped>
 .shelf{display:grid;min-width:0;gap:16px}
-.tools,.pick{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
-.note,.pick,details{color:var(--dim);font-size:13px;font-weight:400}
-.tools button,.pick,summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.tools{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.note,details{color:var(--dim);font-size:13px;font-weight:400}
+.tools button,summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .tools button:disabled,.popup button:disabled{opacity:.45;cursor:default}
 .tools button:not(.btn):hover,.tools button[aria-pressed=true],details button:first-child{color:var(--primary-deep)}
-.inp{min-height:44px;font-size:14px}
-input.inp{flex:1 1 200px;min-width:0}
-.icon,.batch{border-radius:var(--radius-control);background:var(--tint)}
+.icon{border-radius:var(--radius-control);background:var(--tint)}
 .commands,.commands .icon,.commands button,.empty-tools button{display:flex;align-items:center;justify-content:center;gap:6px}
 .commands .icon{width:44px;height:44px;list-style:none;color:var(--ed-blue)}
 .commands{justify-content:flex-end}
@@ -218,8 +247,7 @@ input.inp{flex:1 1 200px;min-width:0}
 .sync{background:var(--primary);color:var(--on-primary)}
 .sync:hover{background:var(--primary-deep)}
 .manage{color:var(--primary-deep);background:var(--primary-soft)}
-.manage:hover,.manage[aria-pressed=true]{background:color-mix(in srgb,var(--primary) 10%,var(--primary-soft))}
-.manage[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--primary)}
+.manage:hover{background:color-mix(in srgb,var(--primary) 10%,var(--primary-soft))}
 .commands .icon:hover,.more[open] .icon,.popup button:hover{background:var(--primary-soft)}
 .empty-tools{color:var(--ed-blue)}
 .more{position:relative}
@@ -227,12 +255,68 @@ input.inp{flex:1 1 200px;min-width:0}
 .shelf .popup button{display:flex;align-items:center;min-height:44px;border:0;border-radius:10px;padding:0 12px;font-size:14px;width:100%;justify-content:flex-start;gap:12px;color:var(--text);font-weight:450}
 .popup button svg{color:var(--ed-blue)}
 .empty-tools{justify-content:center;margin-top:12px;font-size:14px}
-.batch{padding:12px;font-size:14px}
+.batch {
+  display:flex; align-items:center; gap:12px;
+  padding:7px 9px 7px 16px; border-radius:var(--r-l);
+  background:var(--surface); border:1px solid var(--line); box-shadow:var(--sh-1);
+  font-size:14px; font-weight:550;
+}
+.batch-actions,.select-all,.batch-actions>button,.groups summary,.done {
+  display:flex; align-items:center; justify-content:center; gap:7px; white-space:nowrap;
+}
+.select-all { min-height:42px; cursor:pointer; user-select:none; }
+.select-all input { width:17px; height:17px; accent-color:var(--primary); }
+.count { font-size:13px; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.count b { color:var(--primary); }
+.batch-actions { margin-left:auto; gap:3px; }
+.batch-actions>button,.groups summary,.done {
+  min-height:42px; padding:0 12px; border-radius:var(--r-s); line-height:1.3;
+}
+.groups summary { list-style:none; color:var(--text); font-size:14px; font-weight:550; }
+.batch-actions>button:enabled:hover,.groups[open] summary,.groups summary:not([aria-disabled=true]):hover {
+  color:var(--primary); background:var(--primary-soft);
+}
+.batch-actions>button:disabled,.groups summary[aria-disabled=true] { color:var(--faint); opacity:.65; cursor:default; }
+.batch-actions .remove:enabled { color:var(--err); }
+.batch-actions .remove:enabled:hover { background:var(--err-soft); }
+.done { background:var(--primary); color:var(--on-primary); padding-inline:16px; }
+.done:hover { background:var(--primary-deep); }
+.groups .popup { width:min(306px,calc(100vw - 60px)); padding:14px; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.groups label { font-size:15px; font-weight:650; color:var(--text); }
+.groups .inp { width:100%; min-width:0; font-size:16px; }
+.group-list { display:flex; flex-wrap:wrap; gap:6px; max-height:124px; overflow:auto; }
+.groups .group-list button { width:auto; max-width:100%; min-height:34px; overflow-wrap:anywhere; background:var(--tint); }
+.groups .group-list button[aria-pressed=true] { background:var(--primary-soft); color:var(--primary); }
+.group-buttons { display:flex; gap:8px; }
+.groups .group-buttons button { justify-content:center; }
+.groups .group-buttons button:last-child { color:var(--on-primary); background:var(--primary); }
+@media(max-width:870px) {
+  .batch { display:grid; grid-template-columns:auto 1fr auto; gap:4px 12px; padding:6px 10px 5px; }
+  .batch-actions { grid-column:1/-1; grid-row:2; display:grid; grid-template-columns:repeat(5,minmax(0,1fr));
+    margin:0; border-top:1px solid var(--line); padding-top:4px; }
+  .batch-actions>button,.groups summary { flex-direction:column; gap:4px; font-size:12px; min-height:50px; padding:0; }
+  .groups .popup { left:0; right:auto; }
+  .done { min-height:36px; padding-inline:12px; }
+}
+@media(max-width:355px) {
+  .batch-actions>button,.groups summary { font-size:11px; }
+}
 .entries{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:18px 30px}
 article{border-top:1px solid var(--rule);padding-top:16px;min-width:0;overflow-wrap:anywhere}
 .chosen{border-color:var(--primary)}
-.pick{justify-content:flex-start}
-.pick input{width:18px;height:18px;accent-color:var(--primary)}
+.pick { position:absolute; inset:0; z-index:1; cursor:pointer; border-radius:10px; }
+.pick input { position:absolute; width:1px; height:1px; opacity:0; }
+.pick span {
+  display:grid; place-items:center; position:absolute; top:9px; right:9px;
+  width:25px; height:25px; border-radius:50%; border:2px solid #fff; color:white;
+  background:#17203155; box-shadow:0 1px 5px #10172355;
+}
+.pick input:not(:checked)+span svg { visibility:hidden; }
+.pick input:checked+span { background:var(--primary); color:var(--on-primary); }
+.pick:has(input:focus-visible) { outline:2px solid var(--primary); outline-offset:6px; }
+.chosen .art { outline:3px solid var(--primary); outline-offset:2px; }
+.chosen .entry-title { color:var(--primary-deep); }
+.chosen .art::after { content:''; position:absolute; inset:0; background:color-mix(in srgb,var(--primary) 12%,transparent); }
 .shelf-set{position:relative}
 .open{display:flex;align-items:stretch;gap:15px}
 .art{position:relative;display:grid;place-items:center;overflow:hidden;width:92px;aspect-ratio:8/11;align-self:flex-start;background:var(--tint);border-radius:10px;flex:none;color:var(--ed-blue)}

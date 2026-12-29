@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '@/styles/source-admin.css'
 import SiteSettingsPanel from './SiteSettingsPanel.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
@@ -38,7 +39,7 @@ const sites = ref<VideoSite[]>([])
 const rules = ref<ProxyRule[]>([])
 const loading = ref(true)
 const err = ref('')
-const checking = ref(0)
+const checking = ref(new Set<number>())
 
 const name = ref('')
 const apiUrl = ref('')
@@ -58,17 +59,19 @@ const modalTab = ref<'manual' | 'sub'>('manual')
 const filter = ref<FilterKey>('all')
 const query = ref('')
 
-async function load() {
+async function load(target: 'all' | 'sites' | 'rules' = 'sites') {
   loading.value = true
   err.value = ''
   try {
     const [s, r] = await Promise.all([
-      api<{ sites: VideoSite[] }>(VAPI + '/sites'),
-      api<{ rules: ProxyRule[] }>(VAPI + '/rules'),
+      target === 'rules' ? null : api<{ sites: VideoSite[] }>(VAPI + '/sites'),
+      target === 'sites' ? null : api<{ rules: ProxyRule[] }>(VAPI + '/rules'),
     ])
-    sites.value = s.sites
-    rules.value = r.rules
-    pruneSelected()
+    if (s) {
+      sites.value = s.sites
+      pruneSelected()
+    }
+    if (r) rules.value = r.rules
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -202,18 +205,20 @@ function onTimeoutChange(s: VideoSite, e: Event) {
 }
 
 async function check(s: VideoSite) {
-  checking.value = s.id
+  if (checking.value.has(s.id)) return
+  checking.value.add(s.id)
   try {
-    const r = await api<{ ok: boolean; count?: number; latency?: number; error?: string }>(
+    const r = await api<{ ok: boolean; count: number; latency: number; error?: string }>(
       VAPI + '/sites/' + s.id + '/check',
       { method: 'POST' },
     )
+    const current = sites.value.find(site => site.id === s.id)
+    if (current) current.last_latency_ms = r.ok ? r.latency : null
     toast(r.ok ? `可用，${r.count} 条结果，${r.latency}ms` : `不可用：${r.error}`, r.ok ? 'ok' : 'err')
   } catch (e) {
     toast(e instanceof Error ? e.message : '检测失败', 'err')
   } finally {
-    checking.value = 0
-    await load()
+    checking.value.delete(s.id)
   }
 }
 
@@ -266,7 +271,7 @@ async function addRule() {
     ruleOrigin.value = ''
     userAgent.value = ''
     toast('已添加', 'ok')
-    await load()
+    await load('rules')
   } catch (e) {
     toast(e instanceof Error ? e.message : '添加失败', 'err')
   }
@@ -285,14 +290,14 @@ async function removeRule(r: ProxyRule) {
   try {
     await del(VAPI + '/rules/' + r.id)
     toast('已删除', 'ok')
-    await load()
+    await load('rules')
   } catch (e) {
     toast(e instanceof Error ? e.message : '删除失败', 'err')
   }
 }
 
 onMounted(() => {
-  load()
+  load('all')
   window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
@@ -437,7 +442,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     <button
                       type="button"
                       class="src-btn icon-only"
-                      :disabled="sites.indexOf(s) === 0"
+                      :disabled="s === sites[0]"
                       title="上移"
                       :aria-label="'上移 ' + s.name"
                       @click="move(s, -1)"
@@ -447,15 +452,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     <button
                       type="button"
                       class="src-btn icon-only"
-                      :disabled="sites.indexOf(s) === sites.length - 1"
+                      :disabled="s === sites[sites.length - 1]"
                       title="下移"
                       :aria-label="'下移 ' + s.name"
                       @click="move(s, 1)"
                     >
                       <ChevronDown class="size-3.5" />
                     </button>
-                    <button type="button" class="src-btn accent" :disabled="checking === s.id" @click="check(s)">
-                      <template v-if="checking === s.id"><Loader2 class="size-4 animate-spin" /><span class="sr-only">检测中</span></template>
+                    <button type="button" class="src-btn accent" :disabled="checking.has(s.id)" @click="check(s)">
+                      <template v-if="checking.has(s.id)"><Loader2 class="size-4 animate-spin" /><span class="sr-only">检测中</span></template>
                       <template v-else>检测</template>
                     </button>
                     <button type="button" class="src-btn danger" title="删除" :aria-label="'删除 ' + s.name" @click="removeSite(s.id)">

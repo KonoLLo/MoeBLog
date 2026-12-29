@@ -13,7 +13,7 @@ function siteBase(siteUrl: string | undefined, requestUrl: string): string {
 }
 
 seo.get('/robots.txt', async (c) => {
-  const cfg = await getPublicSiteConfig(c.env)
+  const cfg = c.get('publicConfig') ?? (await getPublicSiteConfig(c.env))
   const base = siteBase(cfg.site_url, c.req.url)
   const body = [
     'User-agent: *',
@@ -32,7 +32,7 @@ seo.get('/robots.txt', async (c) => {
 })
 
 seo.get('/sitemap.xml', async (c) => {
-  const cfg = await getPublicSiteConfig(c.env)
+  const cfg = c.get('publicConfig') ?? (await getPublicSiteConfig(c.env))
   const base = siteBase(cfg.site_url, c.req.url)
   const xml = await cachedBlog<string>(c.env, c.executionCtx, `blog-posts:sitemap:${encodeURIComponent(base)}`, 600, async () => {
     const { results } = await c.env.DB.prepare(

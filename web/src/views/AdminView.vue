@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { notifyOwnerAuthChanged } from '@/lib/ownerProgress'
-import '@/styles/source-admin.css'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch, type Component } from "vue"
+import { notifyOwnerAuthChanged } from '@/lib/guestHint'
+import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
   Activity,
   ArrowLeft,
@@ -32,18 +31,17 @@ import SiteLogo from '@/components/SiteLogo.vue'
 import { useDraftGuard } from '@/features/admin/draft'
 import AdminNav from '@/features/admin/AdminNav.vue'
 import PostsPanel from '@/features/admin/PostsPanel.vue'
-const WritePanel = defineAsyncComponent(() => import("@/features/admin/WritePanel.vue"))
 import CommentsPanel from '@/features/admin/CommentsPanel.vue'
-import VideoSitesPanel from '@/features/admin/VideoSitesPanel.vue'
-import DrivePanel from '@/features/admin/DrivePanel.vue'
-import ImagesPanel from '@/features/admin/ImagesPanel.vue'
-import ComicSourcesPanel from '@/features/admin/ComicSourcesPanel.vue'
-import BookSourcesPanel from '@/features/admin/BookSourcesPanel.vue'
-import AiPanel from '@/features/admin/AiPanel.vue'
-import MonitorPanel from '@/features/admin/MonitorPanel.vue'
-import DnshePanel from '@/features/admin/DnshePanel.vue'
-import SecurityPanel from '@/features/admin/SecurityPanel.vue'
-import SiteSettingsPanel from '@/features/admin/SiteSettingsPanel.vue'
+
+// 文章和评论列表随后台入口加载，其他工作区按需下载。
+function lazyPanel(loader: () => Promise<{ default: Component }>) {
+  return defineAsyncComponent({
+    loader,
+    loadingComponent: () => h('div', { class: 'empty', role: 'status' }, '正在加载面板…'),
+    errorComponent: () => h('div', { class: 'empty', role: 'alert' }, '面板加载失败，请刷新重试'),
+  })
+}
+const SiteSettingsPanel = lazyPanel(() => import('@/features/admin/SiteSettingsPanel.vue'))
 
 interface MenuItem {
   id: string
@@ -92,22 +90,22 @@ const MENU: MenuGroup[] = [
   },
 ]
 
-const PANELS: Record<string, any> = {
+const PANELS: Record<string, Component> = {
   posts: PostsPanel,
-  write: WritePanel,
+  write: lazyPanel(() => import('@/features/admin/WritePanel.vue')),
   cmt: CommentsPanel,
-  vsites: VideoSitesPanel,
-  drive: DrivePanel,
-  img: ImagesPanel,
-  csrc: ComicSourcesPanel,
-  bsrc: BookSourcesPanel,
-  monitor: MonitorPanel,
-  dnshe: DnshePanel,
-  security: SecurityPanel,
+  vsites: lazyPanel(() => import('@/features/admin/VideoSitesPanel.vue')),
+  drive: lazyPanel(() => import('@/features/admin/DrivePanel.vue')),
+  img: lazyPanel(() => import('@/features/admin/ImagesPanel.vue')),
+  csrc: lazyPanel(() => import('@/features/admin/ComicSourcesPanel.vue')),
+  bsrc: lazyPanel(() => import('@/features/admin/BookSourcesPanel.vue')),
+  monitor: lazyPanel(() => import('@/features/admin/MonitorPanel.vue')),
+  dnshe: lazyPanel(() => import('@/features/admin/DnshePanel.vue')),
+  security: lazyPanel(() => import('@/features/admin/SecurityPanel.vue')),
   site: SiteSettingsPanel,
   extensions: SiteSettingsPanel,
   maintenance: SiteSettingsPanel,
-  ai: AiPanel,
+  ai: lazyPanel(() => import('@/features/admin/AiPanel.vue')),
 }
 
 const canLeave = useDraftGuard()
@@ -126,6 +124,7 @@ watch(collapsed, (v) => localStorage.setItem('moehub-adm-side', v ? '1' : '0'))
 
 const pwd = ref('')
 const logging = ref(false)
+const loggingOut = ref(false)
 const loginMsg = ref('')
 
 const SOURCE_TABS = ['vsites', 'csrc', 'bsrc']
@@ -140,7 +139,6 @@ async function checkAuth() {
   try {
     const me = await api<{ admin: boolean }>('/api/auth/me')
     admin.value = me.admin
-    if (me.admin) await refreshPending()
   } catch {
     admin.value = false
   } finally {
@@ -148,16 +146,8 @@ async function checkAuth() {
   }
 }
 
-async function refreshPending() {
-  try {
-    const r = await api<{ comments: unknown[] }>('/api/blog/admin/comments?pending=1')
-    pending.value = r.comments.length
-  } catch {
-    pending.value = 0
-  }
-}
-
 async function login() {
+  if (logging.value) return
   if (!pwd.value) return (loginMsg.value = '先填密码')
   logging.value = true
   loginMsg.value = '验证中…'
@@ -175,10 +165,24 @@ async function login() {
 }
 
 async function logout() {
-  if (!await canLeave()) return
-  await post('/api/auth/logout').then(notifyOwnerAuthChanged).catch(() => {})
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    if (!await canLeave()) return
+    await post('/api/auth/logout')
+  } catch {
+    toast('未能确认退出登录，请重试', 'err')
+    return
+  } finally {
+    loggingOut.value = false
+  }
+  notifyOwnerAuthChanged()
   admin.value = false
   drawer.value = false
+  // 下次登录从文章列表重新获取待审数，不沿用上一会话的编辑状态。
+  editing.value = null
+  tab.value = 'posts'
+  pending.value = 0
   toast('已退出')
 }
 
@@ -274,7 +278,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <RouterLink to="/" class="adm-foot-item" title="返回前台">
           <ArrowLeft class="size-4 shrink-0" /><span v-if="!collapsed">返回前台</span>
         </RouterLink>
-        <button class="adm-foot-item" type="button" title="退出登录" @click="logout">
+        <button class="adm-foot-item" type="button" title="退出登录" :disabled="loggingOut" @click="logout">
           <LogOut class="size-4 shrink-0" /><span v-if="!collapsed">退出登录</span>
         </button>
       </div>
@@ -298,7 +302,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           @saved="onSaved"
           @cancel="select('posts')"
           @edit="select('write', $event)"
-          @changed="refreshPending"
+          @pending-total="pending = $event"
           @unauthorized="onUnauthorized"
         />
       </main>
@@ -319,7 +323,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             <RouterLink to="/" class="adm-foot-item" title="返回前台">
               <ArrowLeft class="size-4 shrink-0" /><span>返回前台</span>
             </RouterLink>
-            <button class="adm-foot-item" type="button" title="退出登录" @click="logout">
+            <button class="adm-foot-item" type="button" title="退出登录" :disabled="loggingOut" @click="logout">
               <LogOut class="size-4 shrink-0" /><span>退出登录</span>
             </button>
           </div>

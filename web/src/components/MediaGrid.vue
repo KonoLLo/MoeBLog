@@ -1,4 +1,8 @@
 <script setup lang="ts">
+// 小说、漫画和视频共用的样式随网格分包并行加载，不再单独阻塞路由。
+import '@/styles/polish.css'
+import '@/styles/edition.css'
+
 withDefaults(
   defineProps<{
     loading?: boolean

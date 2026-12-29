@@ -181,6 +181,11 @@ export function clearSessionCookie(c: Context<Env>): void {
   deleteCookie(c, COOKIE, { path: '/' })
 }
 
+/** 仅用来排除确定没有会话的访客，不代表已登录。 */
+export function hasSessionCookie(c: Context<Env>): boolean {
+  return !!getCookie(c, COOKIE)
+}
+
 export async function isAdmin(c: Context<Env>): Promise<boolean> {
   return validSession(c.env, c.env.DB, getCookie(c, COOKIE))
 }

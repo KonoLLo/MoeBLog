@@ -6,6 +6,7 @@ import { ensureSchema } from './lib/schema'
 import {
   bumpSessionEpoch,
   clearSessionCookie,
+  hasSessionCookie,
   isAdmin,
   issueSession,
   setPassword,
@@ -310,12 +311,13 @@ app.notFound(async (c) => {
   if (!config || status !== 200 || !res.ok || c.req.method !== 'GET') return html
 
   // 复用维护模式检查读过的公开配置。只在首页默认页提前请求列表，和入口 JS 并行。
-  const head = siteBootstrap(config, path === '/' && !c.req.query('page'))
+  const head = siteBootstrap(config, path === '/' && !c.req.query('page'), !hasSessionCookie(c))
   if (!head) return html
   html.headers.delete('ETag')
   html.headers.delete('Content-Length')
   return new HTMLRewriter()
-    .on('head', { element(el) { el.append(head, { html: true }) } })
+    // 放在 viewport 之后、阻塞渲染的样式和入口脚本之前。
+    .on('meta[name="theme-color"]', { element(el) { el.after(head, { html: true }) } })
     .transform(html)
 })
 

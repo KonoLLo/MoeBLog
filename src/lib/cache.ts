@@ -44,6 +44,8 @@ function staleValue(key: string): { hit: true; value: unknown } | { hit: false }
 
 export interface CacheOptions<T> {
   shouldCache?: (value: T) => boolean
+  /** 已写入短时内存缓存的值，也可按结果跳过 KV 写入。 */
+  shouldWriteKV?: (value: T) => boolean
   memoryOnly?: boolean
 }
 
@@ -92,7 +94,7 @@ export async function cached<T>(
       const existing = memCache.get(key)
       if (existing && Date.now() < existing.freshUntil) return existing.value as T
       remember(key, value, ttlSec)
-      if (kv) {
+      if (kv && (!opts?.shouldWriteKV || opts.shouldWriteKV(value))) {
         try {
           await kv.put(key, JSON.stringify(value), { expirationTtl: ttlSec })
         } catch {

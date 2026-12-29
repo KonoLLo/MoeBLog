@@ -4,7 +4,7 @@ import { RouterLink } from 'vue-router'
 import { prefs } from '@/lib/prefs'
 import { RequestScope } from '@/lib/abort'
 import { publicAssetUrl } from '@/lib/assets'
-import { whenPageLoaded } from '@/lib/postLoad'
+import { useAmbientPolicy } from '@/lib/ambientPolicy'
 import {
   SITE_DEFAULTS,
   assetDisplayUrl,
@@ -51,71 +51,45 @@ function skySources(url:string) {
     publicAssetUrl('/deco/hero-sky-hd.webp') + ' 2172w'
 }
 /** Built-in responsive sky images retain the original JPEG fallback. */
-function fallbackSkySource(event: Event): void {
-  (event.target as HTMLImageElement)?.removeAttribute('srcset')
+function onCoverError(event: Event, index: number): void {
+  const img = event.target as HTMLImageElement
+  if (img.hasAttribute('srcset')) img.removeAttribute('srcset')
+  else failed.value[index] = true
 }
 const covers = ref<string[]>([])
 const loaded = ref<boolean[]>([])
 const cur = ref(0)
 const ready = ref(false)
-let timer: number | undefined
-let unmounted = false
-let nextCoverToken = 0
-
-function ensureCover(index: number) {
-  if (index < 0 || index >= covers.value.length || loaded.value[index]) return
-  loaded.value[index] = true
-}
-
-function scheduleNextCover() {
-  const token = ++nextCoverToken
-  void whenPageLoaded().then(() => {
-    if (unmounted || token !== nextCoverToken) return
-    if (!prefs.carousel || covers.value.length <= 1) return
-    ensureCover((cur.value + 1) % covers.value.length)
-  })
-}
-
-/** 全屏壁纸：头图铺满视口并固定在底下，内容浮在它上面 */
-const fullscreen = computed(() => prefs.wallpaper === 'full' || prefs.wallpaper === 'transparent')
-
-/* ---------- 波浪 ----------
-   三层 SVG，路径用 Q + T（二次贝塞尔 + 平滑反射），周期起点切线天然连续，
-   所以横向循环时没有接缝。动画改的是 viewBox 的 x，不是 transform，
-   这样 SVG 视口不动，内容在视口里滚，边缘不会露出亚像素缝。 */
-const waveEls = ref<(SVGSVGElement | null)[]>([])
-const WAVE_SPEEDS = [18, 12, 8]
-let raf = 0
-let waveRunning = false
-let waveStarted = false
-let inView = true
+const { visible, reduced, saveData } = useAmbientPolicy()
 const heroEl = ref<HTMLElement | null>(null)
+const inView = ref(true)
+const animate = computed(() => visible.value && inView.value && !reduced.value && !saveData.value)
+const fullscreen = computed(() => prefs.wallpaper === 'full' || prefs.wallpaper === 'transparent')
 let observer: IntersectionObserver | undefined
 
-function stepWave() {
-  const t = performance.now() / 1000
-  waveEls.value.forEach((svg, i) => {
-    svg?.setAttribute('viewBox', `${((t / WAVE_SPEEDS[i]) % 1) * 2880} 0 1440 200`)
-  })
-  if (waveRunning) raf = requestAnimationFrame(stepWave)
-}
-
-function startWave() {
-  if (waveRunning) return
-  waveRunning = true
-  raf = requestAnimationFrame(stepWave)
-}
-
-function stopWave() {
-  waveRunning = false
-  cancelAnimationFrame(raf)
-}
-
-function onVisibility() {
-  // 页面切到后台就停掉，回来再续上
-  if (document.hidden || !inView || !prefs.wave) stopWave()
-  else if (waveStarted) startWave()
-}
+// 只在头图可见时、临近换图才准备下一张，未加载完成前保留当前图片。
+const decoded = ref<boolean[]>([])
+const failed = ref<boolean[]>([])
+const next = computed(() => {
+  if (!prefs.carousel || !animate.value) return -1
+  for (let offset = 1; offset < covers.value.length; offset++) {
+    const i = (cur.value + offset) % covers.value.length
+    if (!failed.value[i]) return i
+  }
+  return -1
+})
+const due = ref(false)
+watch([cur, next, carouselSec], ([, index, seconds], _, onCleanup) => {
+  due.value = false
+  if (index < 0) return
+  const interval = Math.round(seconds * 1000)
+  const prepare = window.setTimeout(() => { loaded.value[index] = true }, interval - Math.min(1500, interval / 2))
+  const rotate = window.setTimeout(() => { due.value = true }, interval)
+  onCleanup(() => { clearTimeout(prepare); clearTimeout(rotate) })
+})
+watch(() => due.value && next.value >= 0 && decoded.value[next.value], canSwitch => {
+  if (canSwitch) cur.value = next.value
+})
 
 const SPARKS = [
   { left: '12%', top: '22%', size: 18, delay: '0s' },
@@ -149,63 +123,27 @@ async function loadCovers() {
   } catch {
     /* 没有配图就用默认渐变底 */
   }
-  if (unmounted || signal.aborted) return
+  if (signal.aborted) return
   covers.value = urls
   loaded.value = urls.map(() => false)
   cur.value = 0
-  if (urls.length) ensureCover(0)
-  scheduleNextCover()
+  if (urls.length) loaded.value[0] = true
   ready.value = true
 }
 
 onMounted(() => {
   loadCovers()
-  startTimer()
   if (heroEl.value && typeof IntersectionObserver !== 'undefined') {
     observer = new IntersectionObserver(([entry]) => {
-      inView = entry.isIntersecting
-      onVisibility()
+      inView.value = entry.isIntersecting
     })
     observer.observe(heroEl.value)
   }
-  void whenPageLoaded().then(() => {
-    if (unmounted) return
-    waveStarted = true
-    onVisibility()
-  })
-  document.addEventListener('visibilitychange', onVisibility)
 })
-
-function startTimer() {
-  clearInterval(timer)
-  timer = window.setInterval(() => {
-    if (document.hidden || !covers.value.length || !prefs.carousel) return
-    cur.value = (cur.value + 1) % covers.value.length
-  }, Math.round(carouselSec.value * 1000))
-}
-
-watch(carouselSec, startTimer)
-watch(() => prefs.wave, onVisibility)
-
-watch(cur, (index) => {
-  ensureCover(index)
-  scheduleNextCover()
-})
-
-watch(
-  () => prefs.carousel,
-  (on) => {
-    if (on) scheduleNextCover()
-  },
-)
 
 onBeforeUnmount(() => {
-  unmounted = true
   observer?.disconnect()
   coverScope.abort()
-  clearInterval(timer)
-  stopWave()
-  document.removeEventListener('visibilitychange', onVisibility)
 })
 </script>
 
@@ -227,7 +165,8 @@ onBeforeUnmount(() => {
           :srcset="skySources(u)"
           sizes="100vw"
           :data-sky="isSky(u) || undefined"
-          @error="fallbackSkySource"
+          @load="decoded[i] = true"
+          @error="onCoverError($event, i)"
           alt=""
           referrerpolicy="no-referrer"
           decoding="async"
@@ -341,8 +280,8 @@ onBeforeUnmount(() => {
     <!-- 三层波浪。全部用自上而下的透明度渐变填充，边缘渐隐、能透出头图内容，
          只在最贴底的位置加深到页面底色，和下方内容衔接不出硬边 -->
     <!-- 波浪只是效果层：横幅和全屏壁纸都画，位置贴各自容器的底边 -->
-    <div v-if="prefs.wave" class="wave" aria-hidden="true">
-      <svg :ref="(el) => (waveEls[0] = el as SVGSVGElement)" viewBox="0 0 1440 200" preserveAspectRatio="none">
+    <div v-if="prefs.wave" class="wave" :class="{ paused: !animate }" aria-hidden="true">
+      <svg viewBox="0 0 4320 200" preserveAspectRatio="none">
         <defs>
           <linearGradient id="wave-g1" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.05" />
@@ -356,8 +295,7 @@ onBeforeUnmount(() => {
         />
       </svg>
       <svg
-        :ref="(el) => (waveEls[1] = el as SVGSVGElement)"
-        viewBox="0 0 1440 200"
+        viewBox="0 0 4320 200"
         preserveAspectRatio="none"
         style="opacity: 0.7"
       >
@@ -373,8 +311,7 @@ onBeforeUnmount(() => {
         />
       </svg>
       <svg
-        :ref="(el) => (waveEls[2] = el as SVGSVGElement)"
-        viewBox="0 0 1440 200"
+        viewBox="0 0 4320 200"
         preserveAspectRatio="none"
         style="opacity: 0.55"
       >
@@ -443,7 +380,7 @@ onBeforeUnmount(() => {
 }
 
 /* 三层波浪叠在头图底部，SVG 各自铺满容器。
-   路径周期 1440、内容画了三个周期，动画把 viewBox 的 x 从 0 滚到 2880 再循环。 */
+   三条路径均在横移 2880 后重复。用合成层平移，避免每帧重写 SVG viewBox。 */
 .wave {
   position: absolute;
   left: 0;
@@ -461,8 +398,16 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 0;
   bottom: 0;
-  width: 100%;
+  width: 300%;
+  max-width: none;
   height: 100%;
+  animation: drift-wave 18s linear infinite;
+}
+.wave svg:nth-child(2) { animation-duration: 12s; }
+.wave svg:nth-child(3) { animation-duration: 8s; }
+.wave.paused svg { animation-play-state: paused; }
+@keyframes drift-wave {
+  to { transform: translateX(-66.6666667%); }
 }
 /* 手机上头图和波浪同步压矮，避免 120px 的大波浪盖住整张头图 */
 @media (max-width: 640px) {

@@ -53,7 +53,7 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
 
   const displayShelf=computed(()=>shelf.items.value.map(item=>{
     const progress=shelfProgress(item)
-    return {...item,cover:shencouCover(item.id) || item.cover,resume:!!progress,
+    return {...item,cover:shencouCover(item.id) || item.cover,resume:!!(progress?.chapter || progress?.chapterUrl),
       readAt:progress?.at,readTitle:progress?.chapter,
       readKey:progress?.chapterUrl ? bookPositionKey(item.source,progress.chapterUrl) : undefined}
   }))
@@ -69,17 +69,25 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
       return {}
     }
   }
-  function saveProgress(bookUrl: string, data: Partial<ProgressItem>) {
-    if (ownerProgress.deferUntilChecked('recent:'+bookUrl, ()=>saveProgress(bookUrl,data))) return
+  function saveProgress(bookUrl: string, data: Partial<ProgressItem>, image = false) {
+    const source = String(data.sourceId ?? sourceKey.value)
+    const key = bookPositionKey(source, bookUrl)
+    if (ownerProgress.deferUntilChecked('recent:'+key, ()=>saveProgress(bookUrl,data,image))) return
     if (ownerProgress.active.value) {
-      if (data.sourceId != null) ownerProgress.rememberRecent(bookPositionKey(String(data.sourceId),bookUrl), {...data,at:Date.now()} as ProgressItem)
+      if (data.sourceId != null) ownerProgress.rememberRecent(key, {...data,at:Date.now()} as ProgressItem)
       loadRecent()
       return
     }
+    if (image && !shelf.contains(source, bookUrl)) return
     const all = readProgress()
     const old=all[bookUrl]
-    if(old && (old.sourceId==null?old.srcIndex===data.srcIndex:old.sourceId===data.sourceId)) delete all[bookUrl]
-    all[posKey(bookUrl)] = { ...data, at: Date.now() } as ProgressItem
+    const legacy=old && (old.sourceId==null?old.srcIndex===data.srcIndex:old.sourceId===data.sourceId) ? old : undefined
+    if(legacy) delete all[bookUrl]
+    // 访客图片章节只更新已收藏作品的阅读时间，不落盘图片地址，也不覆盖已有文字章节。
+    const record = image ? all[key] ?? legacy ?? {
+      sourceId:data.sourceId, srcIndex:data.srcIndex, bookUrl, title:data.title, chapter:'',
+    } : data
+    all[key] = { ...record, at: Date.now() } as ProgressItem
     try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch {
       toast('本机空间不足或浏览器禁止保存，未能记录阅读进度','err')
       return

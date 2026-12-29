@@ -1,64 +1,21 @@
 <script setup lang="ts">
 import { preloadRoute } from '@/router'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { RequestScope } from '@/lib/abort'
 import { Calendar, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
-import { api } from '@/lib/api'
+import { usePostList } from '@/features/blog/usePostList'
+import PostCover from '@/features/blog/PostCover.vue'
 import { fmtCount, fmtDate } from '@/lib/format'
-import { blogPage, blogPageCount } from '@/lib/pageJump'
+import { blogPage } from '@/lib/pageJump'
 import Pager from '@/components/Pager.vue'
 import SideProfile from '@/components/SideProfile.vue'
 
-interface Post {
-  slug: string
-  title: string
-  excerpt: string
-  category: string | null
-  tags: string[]
-  pinned: boolean
-  views: number
-  comments: number
-  cover: string | null
-  createdAt: number
-}
-
 const route = useRoute()
-
-const posts = ref<Post[]>([])
-const total = ref(0)
-const size = ref(10)
-const loading = ref(true)
-const err = ref('')
-
-const page = () => blogPage(route.query.page)
-const pages = () => blogPageCount(total.value, size.value)
+const page = computed(() => blogPage(route.query.page))
+const { posts, pages, loading, err } = usePostList(() =>
+  route.name === 'home' ? '/api/blog/posts?page=' + page.value : '',
+)
 const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } : {} })
-
-const loadScope = new RequestScope()
-
-async function load() {
-  const signal = loadScope.next()
-  loading.value = true
-  err.value = ''
-  try {
-    const r = await api<{ posts: Post[]; total: number; size: number }>('/api/blog/posts?page=' + page(), { signal })
-    if (signal.aborted) return
-    posts.value = r.posts
-    total.value = r.total
-    size.value = r.size
-  } catch (e) {
-    if (signal.aborted) return
-    err.value = e instanceof Error ? e.message : '加载失败'
-    posts.value = []
-  } finally {
-    if (!signal.aborted) loading.value = false
-  }
-}
-
-watch(() => route.query.page, load)
-onMounted(load)
-onBeforeUnmount(() => loadScope.abort())
 </script>
 
 <template>
@@ -107,20 +64,13 @@ onBeforeUnmount(() => loadScope.abort())
 
             <!-- 封面：有就右图，没有就不占位（不用大色块顶替） -->
             <span v-if="p.cover" class="e-cover">
-              <img
-                :src="p.cover"
-                :alt="p.title"
-                :loading="index === 0 ? 'eager' : 'lazy'"
-                decoding="async"
-                :fetchpriority="index === 0 ? 'auto' : 'low'"
-                referrerpolicy="no-referrer"
-              />
+              <PostCover :src="p.cover" :alt="p.title" :first="index === 0" />
             </span>
           </RouterLink>
         </template>
       </section>
 
-      <Pager :page="page()" :pages="pages()" :to="pageTo" />
+      <Pager :page="page" :pages="pages" :to="pageTo" />
     </main>
   </div>
 </template>

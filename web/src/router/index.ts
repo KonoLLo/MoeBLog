@@ -166,6 +166,7 @@ function faviconType(href: string): string {
 
 function setFavicon(href: string) {
   let el = document.head.querySelector<HTMLLinkElement>('link[rel="icon"]')
+  if (el?.getAttribute('href') === href) return
   if (!el) {
     el = document.createElement('link')
     el.setAttribute('rel', 'icon')
@@ -235,7 +236,12 @@ watch(siteConfig, () => {
  */
 const preloading = new Map<string, Promise<void>>()
 
-export function preloadRoute(path: string): Promise<void> {
+export function preloadRoute(to: string): Promise<void> {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+  if (connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType || '')) return Promise.resolve()
+  // 菜单可填写省略末尾斜线的路径或带筛选参数的链接，按路由记录去重。
+  const path = router.resolve(to).matched.at(-1)?.path
+  if (!path || path === '/:pathMatch(.*)*') return Promise.resolve()
   const existing = preloading.get(path)
   if (existing) return existing
   const rec = routes.find((r) => r.path === path)

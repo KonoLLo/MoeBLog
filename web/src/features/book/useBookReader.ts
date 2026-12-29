@@ -123,11 +123,11 @@ export function useBookReader(
     toast('登录状态已变化，请重新打开作品','info')
   })
 
-  function rememberChapter(chapter: Chapter) {
+  function rememberChapter(chapter: Chapter, image = false) {
     const b = book.value
     if (!b) return
     saveProgress(b.url,{sourceId:curSource.value?.sourceId,srcIndex:srcIndex.value,
-      bookUrl:b.url,title:b.name,chapter:chapter.name,chapterUrl:chapter.url,segments:directory.trail.history()})
+      bookUrl:b.url,title:b.name,chapter:chapter.name,chapterUrl:chapter.url,segments:directory.trail.history()},image)
   }
 
   async function loadText(chapter:Chapter, signal:AbortSignal, fresh=false): Promise<StreamChapter> {
@@ -195,7 +195,7 @@ export function useBookReader(
         if(seq!==readSeq||signal.aborted)return
         restorePosition(offset)
         recordPosition()
-        if(ownerProgress.active.value) rememberChapter(chapter)
+        rememberChapter(chapter, true)
         return
       }
       const keys = chapterUrls(chapter).map(posKey)
@@ -247,7 +247,7 @@ export function useBookReader(
       activeKey.value = posKey(chapter.url)
       shelf.remember(activeKey.value,offset)
     }
-    if (!body.images.length || ownerProgress.active.value) rememberChapter(chapter)
+    rememberChapter(chapter, !!body.images.length)
     await nextTick()
     if (seq !== readSeq || stage.value !== 'reader') return
     restorePosition(offset)

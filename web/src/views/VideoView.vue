@@ -27,7 +27,7 @@ import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { useVideoPlayer, type VideoDetail } from '@/features/video/useVideoPlayer'
-import { historyKey, videoPoster, mergeHistory, readLocalHistory, saveLocalHistory, type ProgressItem } from '@/features/video/videoHistory'
+import { historyKey, videoPoster, mergeHistory, readLocalHistory, sameVideoProgress, saveLocalHistory, type ProgressItem } from '@/features/video/videoHistory'
 import { searchKey } from '@/features/video/videoResults'
 import { aggregateSearch, loadVideoSearchScope, type GroupedVideo } from '@/features/video/videoSearch'
 import { levelMap, sourceLabel, type SourceLevel, type SourceLevels } from '@/lib/sourceSearch'
@@ -70,7 +70,7 @@ watch([ownerProgress.mode,ownerProgress.recent],()=>{
   history.value=ownerProgress.active.value
     ? Object.values(ownerProgress.recent.value).sort((a,b)=>b.at-a.at).slice(0,20)
     : ownerProgress.mode.value === 'guest' ? readLocalHistory() : []
-})
+}, { immediate: true })
 
 const { anime, douban, loading, loadHomeFeeds } = useVideoFeeds(mountSignal)
 const {
@@ -157,6 +157,11 @@ function recordVideo(item: ProgressItem, force: boolean) {
   const key = historyKey(item)
   if (ownerProgress.deferUntilChecked(key, () => recordVideo(item,force))) return
   if (ownerProgress.active.value) {
+    // 暂停、隐藏和销毁可能连着触发。已有的最新进度只需催送队列，避免再次入队。
+    if (sameVideoProgress(Object.values(ownerProgress.recent.value)[0], item)) {
+      if (force) void ownerProgress.flush()
+      return
+    }
     ownerProgress.rememberRecent(key,item,force)
   } else {
     history.value=mergeHistory([item],history.value)

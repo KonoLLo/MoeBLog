@@ -210,13 +210,15 @@ export function sanitizeSiteConfig(cfg: Record<string, string>): Record<string, 
   return out
 }
 
+const publicKeysSql = [...PUBLIC_SITE_CONFIG_KEYS, 'live2d_base'].map((k) => `'${k}'`).join(',')
+// 与内存缓存中的配置对象同寿命。失效后新对象会重新清洗，维护模式不另设 TTL。
+const visibleConfigs = new WeakMap<Record<string, string>, Record<string, string>>()
+
 /** 公开站点配置：整份进 KV 缓存 10 分钟，后台保存时清 site-config 键。 */
 export async function getPublicSiteConfig(env: Bindings): Promise<Record<string, string>> {
-  const keys = [...PUBLIC_SITE_CONFIG_KEYS, 'live2d_base']
-  const keysSql = keys.map((k) => `'${k}'`).join(',')
   const config = await cached<Record<string, string>>(env, 'site-config', 600, async () => {
     const { results } = await env.DB.prepare(
-      `SELECT key, value FROM site_config WHERE key IN (${keysSql})`,
+      `SELECT key, value FROM site_config WHERE key IN (${publicKeysSql})`,
     ).all<{ key: string; value: string }>()
 
     const raw: Record<string, string> = {}
@@ -240,21 +242,13 @@ export async function getPublicSiteConfig(env: Bindings): Promise<Record<string,
         // 旧配置清理失败不影响本次下发，读取时仍会持续清洗
       }
     }
+    visibleConfigs.set(clean, clean)
     return clean
   })
-  // A previous deployment's cached config may still contain retired values.
-  // Filter at read time rather than mutating historical D1/KV rows.
-  if (Object.keys(config).some(key => RETIRED_SITE_CONFIG.has(key) || isMetingConfigKey(key))) {
-    const visible = { ...config }
-    for (const key of Object.keys(visible)) {
-      if (RETIRED_SITE_CONFIG.has(key)) delete visible[key]
-      else if (isMetingConfigKey(key)) {
-        const safe = sanitizeMetingValue(key, visible[key])
-        if (safe === null) delete visible[key]
-        else visible[key] = safe
-      }
-    }
-    return visible
-  }
-  return config
+  // 旧版本的 KV 仍可能带有已退役的字段，只在首次取到这份对象时清理。
+  const visible = visibleConfigs.get(config)
+  if (visible) return visible
+  const clean = sanitizeSiteConfig(config)
+  visibleConfigs.set(config, clean)
+  return clean
 }

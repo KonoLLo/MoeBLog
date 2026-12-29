@@ -133,6 +133,8 @@ export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: numb
       if (row.preamble && /^\s*class\s+JM\s+extends\s+ComicSource\b/.test(row.preamble)) result.comicProfile = 'jm'
       return { row: result }
     },
+    // 失效的源只在本实例短暂记忆，避免每个缺失 ID 都占用一次 KV 写入。
+    { shouldWriteKV: ({ row }) => row !== null },
   )
   return data.row ? {headers:JSON.stringify(publicBookHeaders(data.row.headers)), comicProfile:data.row.comicProfile} : null
 }

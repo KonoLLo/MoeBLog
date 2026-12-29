@@ -16,6 +16,9 @@ import 'prismjs/components/prism-java'
 import 'prismjs/components/prism-c'
 import 'prismjs/components/prism-rust'
 
+// 只由阅读器处理当前文章，跳过 Prism 默认的整页自动扫描。
+Prism.manual = true
+
 /** 给正文里的代码块上色。语言没登记的块会原样保留，不报错 */
 export function highlight(root: ParentNode) {
   Prism.highlightAllUnder(root as HTMLElement)

@@ -57,7 +57,7 @@ export function adminRoutes() {
   admin.use('*', requireAdmin())
 
   /**
-   * 代理规则整份进 KV，改完必须立刻清键，否则最长 10 分钟内播放还按旧规则走。
+   * 代理规则整份进 KV，改完必须立刻清键，否则最长 1 小时内播放还按旧规则走。
    * 只挂在 /rules* 上：站点增删和规则无关，别为此白耗 KV 删除额度。
    */
   admin.use('/rules*', async (c, next) => {
@@ -68,6 +68,8 @@ export function adminRoutes() {
   /** 采集站列表也进了 KV，后台增删改站点后立刻清掉，保存马上生效。 */
   admin.use('/sites*', async (c, next) => {
     await next()
+    // 健康检查只改后台直接读取的检测时间与延迟，两个公开缓存均不含这些字段。
+    if (c.req.method === 'POST' && /\/sites\/[^/]+\/check$/.test(c.req.path)) return
     if (c.req.method !== 'GET' && c.res.status < 400) {
       await Promise.all([invalidate(c.env, 'video-sites-v2'), invalidate(c.env, 'video-home')])
     }

@@ -8,6 +8,7 @@ import SiteLogo from '@/components/SiteLogo.vue'
 import { api } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
 import { parseNavMenu } from '@/lib/nav'
+import { preloadRoute } from '@/router'
 import {
   PROJECT_REPOSITORY, SITE_DEFAULTS, assetDisplayUrl, hasRss, linkUrl, siteCoverUrls, useSiteConfig,
 } from '@/lib/siteConfig'
@@ -69,7 +70,7 @@ onUnmounted(() => request.abort())
             <SiteLogo v-else class="size-full" />
           </div>
           <div class="actions flex flex-wrap justify-end gap-2">
-            <RouterLink to="/blog/" class="action read"><BookOpen />读文章</RouterLink>
+            <RouterLink to="/blog/" class="action read" @mouseenter="preloadRoute('/blog/')" @focus="preloadRoute('/blog/')" @pointerdown="preloadRoute('/blog/')"><BookOpen />读文章</RouterLink>
             <a v-if="hasRss(cfg)" href="/rss.xml" class="action"><Rss />订阅 RSS</a>
           </div>
         </div>
@@ -103,6 +104,7 @@ onUnmounted(() => request.abort())
         <h2 class="heading"><Compass />站内漫游</h2>
         <nav aria-label="站内漫游" class="places mt-5 grid grid-cols-3 gap-2">
           <RouterLink v-for="(place, i) in places" :key="i" :to="place.to"
+            @mouseenter="preloadRoute(place.to)" @focus="preloadRoute(place.to)" @pointerdown="preloadRoute(place.to)"
             :target="place.newTab ? '_blank' : undefined" rel="noopener noreferrer">
             <component :is="place.icon" />{{ place.label }}
           </RouterLink>

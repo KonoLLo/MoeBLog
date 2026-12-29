@@ -77,19 +77,21 @@ monitor.post('/report', async (c) => {
 /* ---------- 公开读取 ---------- */
 /** 节点列表，每台带上最新一条上报 */
 monitor.get('/nodes', async (c) => {
-  const data = await cacheJson(c.executionCtx, 'monitor-nodes', 45, async () => {
+  const data = await cacheJson(c.executionCtx, 'monitor-nodes:v2', 45, async () => {
+    // /report 在同一事务里更新 last_seen 和采样，直接按主键读最新一条。
+    // 原来查 MAX(ts) 的索引查询改为取前一条时间，供图表检查中间有无漏点。
     const { results } = await c.env.DB.prepare(
       `SELECT n.id, n.name, n.note, n.last_seen, n.interval_sec, n.created_at,
+            (SELECT MAX(ts) FROM monitor_records WHERE node_id = n.id AND ts < n.last_seen) AS previous_ts,
             r.ts, r.cpu, r.load1, r.load5, r.load15,
             r.mem_used, r.mem_total, r.swap_used, r.swap_total,
             r.disk_used, r.disk_total, r.net_in, r.net_out, r.uptime
      FROM monitor_nodes n
      LEFT JOIN monitor_records r
-       ON r.node_id = n.id
-      AND r.ts = (SELECT MAX(ts) FROM monitor_records WHERE node_id = n.id)
+       ON r.node_id = n.id AND r.ts = n.last_seen
      ORDER BY n.id`,
     ).all()
-    return { nodes: results ?? [] }
+    return { nodes: results ?? [], sampledAt: Math.floor(Date.now() / 1000) }
   })
   return c.json(data)
 })
@@ -101,20 +103,21 @@ monitor.get('/records', async (c) => {
   const rawHours = Number(c.req.query('hours') || 1)
   const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.trunc(rawHours))) : 1
 
-  const data = await cacheJson(c.executionCtx, `monitor-records:${id}:${hours}`, 30, async () => {
+  const data = await cacheJson(c.executionCtx, `monitor-records:v2:${id}:${hours}`, 30, async () => {
     const since = Math.floor(Date.now() / 1000) - hours * 3600
+    // 按固定时间桶降采样，滑动窗口时旧数据和增量数据可以直接合并。
     const step = Math.max(1, Math.ceil(hours * 3600 / 2000))
     const { results } = await c.env.DB.prepare(
       `SELECT ts, cpu, load1, mem_used, mem_total, swap_used, swap_total,
             disk_used, disk_total, net_in, net_out
      FROM monitor_records WHERE node_id = ? AND ts IN (
        SELECT MAX(ts) FROM monitor_records WHERE node_id = ? AND ts >= ?
-       GROUP BY CAST((ts - ?) / ? AS INTEGER)
+       GROUP BY CAST(ts / ? AS INTEGER)
      ) ORDER BY ts ASC`,
     )
-      .bind(id, id, since, since, step)
+      .bind(id, id, since, step)
       .all()
-    return { records: results ?? [] }
+    return { records: results ?? [], step }
   })
 
   return c.json(data)

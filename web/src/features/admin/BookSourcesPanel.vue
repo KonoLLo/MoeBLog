@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '@/styles/source-admin.css'
 import DefaultSource from "./DefaultSource.vue"
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
@@ -403,7 +404,7 @@ onMounted(() => {
                     <button
                       type="button"
                       class="src-btn icon-only"
-                      :disabled="sources.indexOf(s) === 0"
+                      :disabled="s === sources[0]"
                       title="上移"
                       :aria-label="'上移 ' + s.name"
                       @click="move(s, -1)"
@@ -413,7 +414,7 @@ onMounted(() => {
                     <button
                       type="button"
                       class="src-btn icon-only"
-                      :disabled="sources.indexOf(s) === sources.length - 1"
+                      :disabled="s === sources[sources.length - 1]"
                       title="下移"
                       :aria-label="'下移 ' + s.name"
                       @click="move(s, 1)"
