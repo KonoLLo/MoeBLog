@@ -1,10 +1,11 @@
 import { loadFeatured } from '@/features/reader/discoveryRows'
 import { loadSiteConfig } from '@/lib/siteConfig'
 import { measure, within } from '@/lib/mediaRuntime'
-import { bookLoadFailure, bookLoadMessage, type BookLoadState } from './bookLoadStatus'
-import { computed, ref } from 'vue'
-import { isAbortError } from '@/lib/abort'
-import { explore as exploreCategory, parseExploreUrl, type BookItem, type ExploreCategory } from './source'
+import { bookLoadFailure, bookLoadMessage, doNotRetryBookLoad, type BookLoadState } from './bookLoadStatus'
+import { computed, ref, watch } from 'vue'
+import { isAbortError, onAbort } from '@/lib/abort'
+import { TTL } from '@/lib/sessionCache'
+import { explore as exploreCategory, parseExploreUrl, type BookItem, type BookSource, type ExploreCategory } from './source'
 import { levelMap } from '@/lib/sourceSearch'
 import type { BookNavigation } from './useBookNavigation'
 import type { BookSources } from './useBookSources'
@@ -36,8 +37,15 @@ export function useBookDiscovery(
   const sectionsErr = ref('')
   const booting = ref(true)
 
-  async function pickCatSource(fresh = false) {
+  // 只在本页复用已成功的预览。重新导入或重排后，不能用旧的书源下标打开作品。
+  const previews = new WeakMap<BookSource, {
+    expires: number; index: number; filters: BookCategory[]; rows: BookSection[]
+  }>()
+  let paused = false
+
+  async function pickCatSource(fresh = false, switching = false) {
     const signal = pickScope.next()
+    paused = false
     searchScope.abort()
     invalidateSearch()
     resetCategory()
@@ -60,7 +68,24 @@ export function useBookDiscovery(
     const states: BookLoadState[] = []
     try {
       for (const { src, index } of candidates) {
+        if (signal.aborted) return
+        const saved = previews.get(src)
+        if (!fresh && saved && saved.index === index && saved.expires > Date.now()) {
+          categories.value = saved.filters
+          sections.value = saved.rows
+          void fillMissingCovers(saved.rows.flatMap(row => row.items), signal)
+          return
+        }
         try {
+          // 快速连续切源时仅最后一次发出请求。已有缓存和初次打开不等待。
+          if (switching) {
+            switching = false
+            await new Promise<void>(resolve => {
+              const timer = setTimeout(() => { off(); resolve() }, 100)
+              const off = onAbort(signal, () => { clearTimeout(timer); resolve() })
+            })
+            if (signal.aborted) return
+          }
           const declared = await measure('小说', src.sourceId ?? 0, '分类定义',
             () => within(signal, 9500, active => parseExploreUrl(src, { signal: active, fresh })),
             items => items.length > 0)
@@ -73,9 +98,11 @@ export function useBookDiscovery(
             srcIndex: index,
             ranked: category.ranked === true,
           }))
-          if (selected !== -1) categories.value = filters
+          if (filters.length) categories.value = filters
+          let blocked = false
 
           await loadFeatured(filters, signal, cat => ({ title: cat.name, ranked: cat.ranked }), async category => {
+            if (blocked) return null
             let list: BookItem[]
             try {
               list = await measure('小说', src.sourceId ?? 0, '发现',
@@ -83,6 +110,7 @@ export function useBookDiscovery(
                 items => items.length > 0)
             } catch (error) {
               const state = bookLoadFailure(error)
+              if (doNotRetryBookLoad(state)) blocked = true
               if (!signal.aborted && state) states.push(state)
               throw error
             }
@@ -104,6 +132,7 @@ export function useBookDiscovery(
           })
           if (signal.aborted) return
           if (sections.value.length) {
+            previews.set(src, { index, filters, rows: sections.value, expires: Date.now() + TTL.explore })
             try { localStorage.setItem('moe.explore.last', String(src.sourceId)) } catch {}
             return
           }
@@ -156,10 +185,29 @@ export function useBookDiscovery(
     ...row, items: row.items.map(book => ({ ...book, id: book.url, title: book.name, sourceKey: book.srcIndex, subTitle: book.author })),
   })))
 
-  onSourceChange(pickCatSource)
+  onSourceChange(() => { void pickCatSource(false, true) })
+
+  // 离开精选时停止探测新栏目和补封面。返回时只恢复中途离开的空页。
+  watch(nav.stage, stage => {
+    if (stage === 'home') {
+      if (paused) void pickCatSource()
+      else if (sections.value.length) {
+        void fillMissingCovers(sections.value.flatMap(row => row.items), pickScope.next())
+      }
+    } else if (pickScope.signal) {
+      paused = loadingSections.value && !sections.value.length
+      pickScope.abort()
+      loadingSections.value = false
+    }
+  })
+
+  function retryHome() {
+    if (sources.value.length) void pickCatSource(true)
+    else void boot(true)
+  }
 
   return {
-    booting, boot, sections, loadingSections, sectionsErr, openBrowse, onMore, bookRows,
+    booting, boot, retryHome, sections, loadingSections, sectionsErr, openBrowse, onMore, bookRows,
     invalidateLists: invalidateCategory,
   }
 }

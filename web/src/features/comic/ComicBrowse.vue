@@ -10,6 +10,8 @@ import ComicTagSearchBar from './ComicTagSearchBar.vue'
 import { selectedPublicSearchValues } from './comicPublicSearch'
 import MediaGrid from '@/components/MediaGrid.vue'
 import Discovery from '@/features/reader/Discovery.vue'
+import SearchStatus from '@/features/reader/SearchStatus.vue'
+import SearchResult from '@/features/reader/SearchResult.vue'
 import { PAGE_SIZE } from '@/lib/mediaPages'
 import type { ComicPageModel } from './useComicPage'
 
@@ -18,13 +20,14 @@ const { stage, err } = props.model.nav
 const { sources, srcKey, thumbWorker, sourceName, sourceOptions, booting } = props.model.registry
 const {
   q, submitSearch, searchedScope, searching, searchPage, searchMaxPage, searchHasNext,
-  resultSort, resultSrcFilter, searchSourceKeys, resultItems, searchOptionsOpen, searchDraft,
+  progress, searchNotice, searchIssues, retryFailed, canFillPage,
+  resultSort, resultSrcFilter, searchSourceKeys, multiSource, grouped, resultGroups, resultItems, searchOptionsOpen, searchDraft,
   publicSearchGroups, publicSearchDefaults, openSearchOptions, pickSearchChoice, applySearchOptions,
   cancelSearchOptions, comicBlocked, search, gotoSearchPage,
 } = props.model.query
 const {
   sections, leaveResults, loadingHome, homeErr, catFilters, catCatalog, catParts, catSource,
-  switchCatalog, curCat, catItems, loadingCat, catPage, catHasNext, retryHome,
+  switchCatalog, curCat, catItems, loadingCat, catPage, catHasNext, retryHome, retryCategory,
   catalogTitle, catError, onMore, canExploreMore, openExploreMore, loadCategory, gotoCatPage, browseSort, browseShown,
   browseEmpty, openBrowseCat, SORT_OPTIONS, localTagSuggestions,
 } = props.model.catalog
@@ -51,6 +54,7 @@ function changeFilter(index: number, value: string | number) {
     :error="err || homeErr" @retry="retryHome" :canBrowse="!!catCatalog.length"
     :sections="sections"
     :tools="model.library" :shelf="displayShelf" @picture="openSaved"
+    @history="model.openEntry"
     @browse="openBrowseCat()" @search="submitSearch"
     @pick="(key,id)=>openComic(key,id)"
     @saved="openSaved" @resume="openSaved($event, true)" @more="onMore"
@@ -102,11 +106,11 @@ function changeFilter(index: number, value: string | number) {
           </template>
         </template>
 
-        <div v-if="catError && curCat" class="empty" role="status">
+        <div v-if="catError && curCat" class="text-sm text-dim" role="status">
           {{ catError }}
-          <button class="btn btn-ghost btn-sm" @click="loadCategory(curCat)">重试</button>
+          <button class="btn btn-ghost btn-sm" @click="retryCategory">重试</button>
         </div>
-        <MediaGrid v-else :loading="loadingCat" :empty="browseEmpty">
+        <MediaGrid v-if="!catError || catItems.length" :loading="loadingCat && !catItems.length" :empty="browseEmpty">
           <MediaCard
             v-for="(c, i) in browseShown"
             :key="c.sourceKey + '-' + c.id"
@@ -135,16 +139,15 @@ function changeFilter(index: number, value: string | number) {
           v-if="!loadingCat && catItems.length"
           :page="catPage"
           :pages="0"
-          :has-next="catHasNext"
+          :has-next="!catError && catHasNext"
           @change="gotoCatPage"
         />
       </BrowsePanel>
     </template>
   </Discovery>
   <!-- ===== 搜索结果：直接替换主内容区 ===== -->
-  <div v-else class="flex flex-col gap-7">
+  <div v-else class="comic-results flex flex-col gap-7">
     <BrowseBar back-label="返回首页" @back="leaveResults">
-      <span class="text-[12.5px] text-faint" role="status">{{ searching ? '搜索中，已找到' : '共' }} {{ resultItems.length }} 部</span>
       <span v-if="q.trim()" class="chip on">{{ q.trim() }}</span>
       <span class="text-[12.5px] text-faint">
         搜索范围：{{ searchedScope || '普通书源' }}
@@ -188,43 +191,57 @@ function changeFilter(index: number, value: string | number) {
       </template>
 
       <template #filters>
+        <button v-if="multiSource && !resultSrcFilter" class="chip" :class="{ on: grouped }"
+          :aria-pressed="grouped" @click="grouped = !grouped">合并同名</button>
         <SelectMenu v-model="resultSort" :options="SORT_OPTIONS" />
-        <button class="btn btn-ghost btn-sm" @click="leaveResults">清除筛选</button>
+        <button v-if="resultSrcFilter || resultSort !== 'default' || (multiSource && !grouped)" class="btn btn-ghost btn-sm"
+          @click="resultSrcFilter = ''; resultSort = 'default'; grouped = true">清除筛选</button>
       </template>
 
+      <SearchStatus :searching="searching" :progress="progress" :issues="searchIssues"
+        :notice="searchSourceKeys.length ? searchNotice : ''" :count="resultItems.length" unit="部" @retry="retryFailed" />
       <MediaGrid
+        :stagger="false"
         :loading="searching && !resultItems.length"
-        :empty="!resultItems.length ? err || '这些书源都没搜到相关内容' : ''"
+        :empty="resultItems.length ? '' : searchSourceKeys.length ? '本页没有这个书源的结果，请切换书源' : searchNotice || err || '这些书源都没搜到相关内容'"
       >
-        <MediaCard
-          v-for="c in resultItems"
-          :key="c.sourceKey + '-' + c.id"
-          :title="c.title || c.id"
-          :cover="c.cover"
-          :sub="c.subTitle"
-          :tag="sourceName(c.sourceKey)"
-          @click="openComic(c.sourceKey, c.id)"
+        <SearchResult
+          v-for="{ item: c, versions } in resultGroups"
+          :key="JSON.stringify([c.sourceKey, c.id])"
+          :title="c.title || c.id" :current="c.sourceKey" :versions="versions"
+          :source="v => v.sourceKey" :source-name="sourceName"
+          @pick="v => openComic(v.sourceKey, v.id)"
         >
-          <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
-            <ReaderImage
-              :src="c.cover"
-              worker
-              thumb
-              :source-key="c.sourceKey"
-              :comic-id="c.id"
-              ep-id=""
-              wrap-class="h-full"
-              img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
-            />
-          </template>
-        </MediaCard>
+          <MediaCard
+            :title="c.title || c.id"
+            :cover="c.cover"
+            :sub="c.subTitle"
+            :tag="versions.length === 1 ? sourceName(c.sourceKey) : ''"
+            @click="openComic(c.sourceKey, c.id)"
+          >
+            <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
+              <ReaderImage
+                :src="c.cover"
+                worker
+                thumb
+                :source-key="c.sourceKey"
+                :comic-id="c.id"
+                ep-id=""
+                wrap-class="h-full"
+                img-class="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+              />
+            </template>
+          </MediaCard>
+        </SearchResult>
       </MediaGrid>
 
+      <button v-if="!searching && canFillPage" class="btn btn-soft self-center"
+        @click="gotoSearchPage(searchPage)">继续加载本页</button>
       <PageNav
-        v-if="!searching && resultItems.length"
+        v-if="!searching && searchSourceKeys.length"
         :page="searchPage"
         :pages="searchMaxPage"
-        :has-next="searchHasNext"
+        :has-next="searchHasNext && !canFillPage"
         @change="gotoSearchPage"
       />
     </BrowsePanel>
@@ -233,4 +250,6 @@ function changeFilter(index: number, value: string | number) {
 
 <style scoped>
 .category-group > span { overflow-wrap: anywhere }
+.comic-results :deep(.browse-pills) { flex-wrap: nowrap; overflow-x: auto; }
+.comic-results :deep(.browse-pills button) { flex: none; }
 </style>

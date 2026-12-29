@@ -3,7 +3,7 @@ import { ArrowLeft, Bookmark, Check } from 'lucide-vue-next'
 
 defineProps<{ origin: string; unit: '书架' | '收藏'; saved: boolean; ready: boolean }>()
 defineEmits<{ back: []; toggle: [] }>()
-const origins: Record<string,string> = { home:'首页', results:'搜索结果', browse:'分类', section:'列表', detail:'上一部' }
+const origins: Record<string,string> = { home:'首页', results:'搜索结果', browse:'分类', section:'列表', detail:'上一部', history:'阅读历史' }
 </script>
 
 <template>

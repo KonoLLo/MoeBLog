@@ -34,7 +34,7 @@ function toggleShelf() {
 <template>
   <!-- ===== 目录 ===== -->
   <div class="book-detail space-y-5">
-    <DetailActions :origin="fromStage" unit="书架" :ready="!!book && !!chapterCount"
+    <DetailActions :origin="model.library.history.active.value && fromStage==='home' ? 'history' : fromStage" unit="书架" :ready="!!book && !!chapterCount"
       :saved="!!book && shelf.contains(sourceKey,book.url)" @back="backFromBook"
       @toggle="toggleShelf" />
     <section class="card p-6">

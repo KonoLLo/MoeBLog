@@ -74,9 +74,9 @@ async function chapterFlags(ctx:RuleCtx,root:any,baseUrl:string){
 const pendingFields = new WeakMap<Chapter, Record<string,string>>()
 
 /** Preserve existing rule evaluation order, but a marked volume is metadata only. */
-async function readChapterRow(row:RuleCtx,root:any,name:string,pageUrl:string):Promise<Chapter>{
+async function readChapterRow(row:RuleCtx,root:any,name:string,pageUrl:string,anchorUrl?:string):Promise<Chapter>{
   if (row.chapter) row.chapter.title = name
-  const rawUrl=await pick(row,root,row.src.ruleToc?.chapterUrl,pageUrl)
+  const rawUrl=anchorUrl ?? await pick(row,root,row.src.ruleToc?.chapterUrl,pageUrl)
   const flags=await chapterFlags(row,root,pageUrl)
   if(flags.isVolume)return {name:name.trim().slice(0,256),url:'',isVolume:true}
   const url = chapterAddress(rawUrl, pageUrl)
@@ -131,9 +131,19 @@ async function readChapters(ctx: RuleCtx, doc: Document, pageUrl: string): Promi
   const list = await Promise.all(
     items.map(async (el) => {
       const row = rowContext(ctx)
-      const raw = await pickMetadata(row, el, rt.chapterName, pageUrl)
+      // Jsoup 的 a@text / a@href 也匹配目录行本身。浏览器只查找后代。
+      // 只恢复普通同源章节链接，章节名后接的净化规则仍只执行一次。
+      const anchor = el?.localName === 'a' && /^(?:@css:\s*)?a@href$/i.test(rt.chapterUrl?.trim() ?? '')
+      const nameRule = anchor ? rt.chapterName?.replace(/^(?:@css:\s*)?a@(?=(?:text|title)(?:$|@js:|<js>|##))/i, '@') : rt.chapterName
+      const raw = await pickMetadata(row, el, nameRule, pageUrl)
       const name=/^(?:@?text)?$/i.test(rt.chapterName?.trim() || '') ? chapterLabel(el, raw) : raw
-      return readChapterRow(row,el,name,pageUrl)
+      let anchorUrl
+      if (anchor) {
+        const href = el.getAttribute('href')?.trim() ?? ''
+        const url = abs(href,pageUrl)
+        anchorUrl = href && !href.startsWith('#') && ordinaryInterleaveTarget(url,pageUrl) ? url : ''
+      }
+      return readChapterRow(row,el,name,pageUrl,anchorUrl)
     }),
   )
   const valid=list.filter(directoryRow)

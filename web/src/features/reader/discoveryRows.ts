@@ -5,12 +5,9 @@ export function isFeaturedChart(title: string) {
 }
 
 // 只对精选预览选栏，分类菜单仍使用书源声明的完整列表。
-export async function loadFeatured<T, Row extends { ranked: boolean }>(
-  entries: T[], signal: AbortSignal,
+export function featuredOrder<T>(
+  entries: T[],
   describe: (entry: T) => { title: string; ranked: boolean },
-  load: (entry: T) => Promise<Row | null>,
-  signature: (row: Row) => string,
-  publish: (rows: Row[], added: Row) => void,
 ) {
   const pending = entries.map(entry => {
     const { title, ranked } = describe(entry)
@@ -22,6 +19,17 @@ export async function loadFeatured<T, Row extends { ranked: boolean }>(
   const main = preferred < 0 ? regular.findIndex(x => x.priority === 1) : preferred
   if (main > 0) regular.unshift(...regular.splice(main, 1))
   const charts = pending.filter(x => x.ranked)
+  return { regular, charts }
+}
+
+export async function loadFeatured<T, Row extends { ranked: boolean }>(
+  entries: T[], signal: AbortSignal,
+  describe: (entry: T) => { title: string; ranked: boolean },
+  load: (entry: T) => Promise<Row | null>,
+  signature: (row: Row) => string,
+  publish: (rows: Row[], added: Row) => void,
+) {
+  const { regular, charts } = featuredOrder(entries, describe)
   const order = [...regular, ...charts]
   const ready = new Map<T, Row>()
   const seen = new Set<string>()

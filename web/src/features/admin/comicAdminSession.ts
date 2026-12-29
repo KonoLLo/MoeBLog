@@ -6,6 +6,7 @@ import type { LoadedSource } from '@/features/comic/comicWorker'
 import { patchComicSourceScript } from '@shared/media/sourcePatch'
 
 export interface AdminComicSource {
+  enabled: number
   source_key: string
   script: string
   is_special?: number
@@ -13,7 +14,8 @@ export interface AdminComicSource {
 }
 
 export type SourceCapabilities = Record<'search' | 'declaredSearch' | 'category' | 'ranking' | 'rankingReady' |
-  'explore' | 'detail' | 'chapters' | 'images' | 'thumbnails' | 'unsupportedSettings' | 'newer', boolean>
+  'explore' | 'detail' | 'chapters' | 'images' | 'thumbnails' | 'unsupportedSettings' | 'newer' |
+  'account' | 'favorites' | 'comments', boolean>
 export type AdminSource = LoadedSource & { capabilities?: SourceCapabilities }
 export interface SourcePrompt {
   kind: 'input' | 'select' | 'confirm' | 'dialog'
@@ -28,7 +30,10 @@ export const errors = {
   limit: '诊断请求次数已达上限',
   version: '最低版本不兼容，当前兼容 1.6.0',
   unsupported: '接口未适配',
-  network: '网络或上游请求失败',
+  network: '网络请求失败',
+  upstream: '源站服务异常',
+  limited: '请求受限，已停止',
+  denied: '需要登录或源站拒绝访问',
   script: '脚本执行失败',
   timeout: '操作超时，已停止',
   decode: '图片解码失败',
@@ -138,7 +143,7 @@ export class ComicAdminSession {
     })
   }
 
-  async load(source: AdminComicSource) {
+  async load(source: AdminComicSource, requestLimit = 40) {
     this.configured = source.source_key
     const input = withRuntime({
       key: this.configured, script: patchComicSourceScript(source.script),
@@ -146,7 +151,7 @@ export class ComicAdminSession {
       publicCategoryPresets: source.is_special === 0,
     })
     const out = await this.request<{ loaded: AdminSource[]; failed: { reason?: string }[] }>(
-      { cmd:'load', mode:this.mode, sources:[input] }, 15000)
+      { cmd:'load', mode:this.mode, requestLimit, sources:[input] }, 15000)
     const loaded = out.loaded[0]
     if (!loaded) throw issue(out.failed[0]?.reason)
     this.sourceKey = loaded.key

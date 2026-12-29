@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import '@/styles/source-admin.css'
 import DefaultSource from "./DefaultSource.vue"
+import SourceSubscriptions from './SourceSubscriptions.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -37,6 +38,8 @@ const emit = defineEmits<{ unauthorized: [] }>()
 const BAPI = '/api/read/admin'
 
 const sources = ref<BookSourceRow[]>([])
+const SourceDiagnostics = defineAsyncComponent(() => import('./SourceDiagnostics.vue'))
+const diagnosticTargets = ref<BookSourceRow[]>([])
 const editor=ref<BookSourceRow>()
 const exceptionsOnly=ref(false)
 function editRule(id:number){editor.value=sources.value.find(s=>s.id===id)}
@@ -258,6 +261,7 @@ onMounted(() => {
       </div>
       <div class="src-head-actions">
         <DefaultSource kind="book" :items="sources" />
+        <SourceSubscriptions kind="book" @changed="load" @unauthorized="emit('unauthorized')" />
         <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
       </div>
     </div>
@@ -278,6 +282,7 @@ onMounted(() => {
       <p v-if="(importResult.issues?.length || 0)===100 || (importResult.warnings?.length || 0)===100" class="text-dim">最多显示 100 条跳过原因及 100 条提醒。</p>
     </section>
 
+    <SourceDiagnostics v-if="diagnosticTargets.length" kind="book" :targets="diagnosticTargets" @close="diagnosticTargets = []; refreshDiagnostics()" />
     <BookRuleEditor v-if="editor" :target="editor" @close="editor=undefined" @saved="editor=undefined;load()" @unauthorized="emit('unauthorized')" />
 
     <details v-if="!loading && !err" class="card p-4">
@@ -347,6 +352,7 @@ onMounted(() => {
           <span>已选 <b>{{ selected.size }}</b> 个</span>
           <button type="button" class="src-btn" @click="batch('enable')">启用</button>
           <button type="button" class="src-btn" @click="batch('disable')">停用</button>
+          <button type="button" class="src-btn" @click="diagnosticTargets = sources.filter(s => selected.has(s.id))">批量诊断</button>
           <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
           <span class="src-spacer"></span>
           <button type="button" class="src-btn" @click="clearSel">取消选择</button>
@@ -421,7 +427,10 @@ onMounted(() => {
                     >
                       <ChevronDown class="size-3.5" />
                     </button>
-                    <button type="button" class="src-btn" @click="editRule(s.id)">编辑规则</button>
+                    <button type="button" class="src-btn" @click="diagnosticTargets = [s]">诊断</button>
+                    <button type="button" class="src-btn" aria-label="编辑规则" @click="editRule(s.id)">
+                      <span><span class="hidden min-[380px]:inline">编辑</span>规则</span>
+                    </button>
                     <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 ' + s.name" @click="openConfig(s)">
                       <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
                       <Settings2 v-else class="size-3.5" />配置

@@ -1,5 +1,6 @@
 import { onMounted } from 'vue'
 import { toast } from '@/lib/toast'
+import type { HistoryRow } from '@/features/reader/readingHistory'
 import { useBookSwitch } from './useBookSwitch'
 import { useBookNavigation } from './useBookNavigation'
 import { useBookSources } from './useBookSources'
@@ -36,10 +37,17 @@ export function useBookPage() {
 
   async function openSaved(i:number,resume=false){
     const entry=shelf.items.value[i]
+    if (entry) await openEntry(entry, resume)
+  }
+  async function openEntry(entry: Pick<HistoryRow, 'source'|'id'|'title'>, resume:boolean) {
     const idx=sources.value.findIndex(s=>String(s.sourceId)===entry.source)
     if(idx<0)return toast('书源不可用','err')
+    const mode = library.ownerProgress.mode.value
     await openBook(idx,entry.id,entry.title)
-    if(resume && stage.value==='detail' && sourceKey.value===entry.source && book.value?.url===entry.id && recentChapter.value)resumeBook()
+    if (!resume || stage.value !== 'detail' || sourceKey.value !== entry.source ||
+        book.value?.url !== entry.id || mode !== library.ownerProgress.mode.value) return
+    if (recentChapter.value) resumeBook()
+    else if (!nav.err.value) toast('未找到上次阅读的章节，请从目录选择', 'info')
   }
 
   function backFromBook() {
@@ -54,7 +62,7 @@ export function useBookPage() {
 
   return {
     stage, switcher,
-    browse: { nav, registry, query, catalog, discovery, library, openBook, openSaved, backHome },
+    browse: { nav, registry, query, catalog, discovery, library, openBook, openSaved, openEntry, backHome },
     detail: { nav, registry, library, directory, detail, reader, switcher, backFromBook, findOtherEdition },
     reader: { nav, registry, library, detail, directory, session, prefs, reader, layout, switcher, findOtherEdition },
   }

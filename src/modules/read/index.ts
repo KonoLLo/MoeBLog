@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { subscriptionRoutes } from '../subscriptions'
 import { editBookRule } from '../../../shared/book/bookRuleFields'
 import { cached, invalidate } from '../../lib/cache'
 import { setSourceSpecial } from '../../lib/sourceLevel'
@@ -90,6 +91,7 @@ read.post('/sign', async (c) => {
 
 const admin = new Hono<{ Bindings: Bindings }>()
 admin.use('*', requireAdmin())
+admin.route('/subscriptions', subscriptionRoutes('book'))
 admin.use('*', async(c,next)=>{ await next(); c.header('Cache-Control','private, no-store') })
 /** 写操作后统一清源缓存，挂中间件是为了让以后新增的写接口自动生效 */
 admin.use('*', async (c, next) => {

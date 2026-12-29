@@ -60,6 +60,10 @@ export function useBookLayout(
       const key=curChapter.value.url
       if(!imagePositions.has(key)&&imagePositions.size>=64)imagePositions.delete(imagePositions.keys().next().value!)
       imagePositions.set(key,ratio)
+      if (!ownerProgress.active.value && detail.book.value) {
+        const visit = library.guestImages.value.get(posKey(detail.book.value.url))
+        if (visit?.chapterUrl === key) visit.offset = ratio
+      }
       if(ownerProgress.active.value && shelf.positions.value[posKey(key)]!==ratio) shelf.remember(posKey(key),ratio)
       return
     }
@@ -309,7 +313,7 @@ export function useBookLayout(
   onBeforeUnmount(() => removeEventListener('scroll', onScroll))
 
   const playback=useBookPlayback(nav,prefs,session,readerPaged,()=>turnPage(1),
-    ()=>!stream.enabled.value || !!stream.failed.value || (!stream.next.value && !stream.loading.value))
+    ()=>!stream.enabled.value || stream.nextFailed.value || (!stream.next.value && !stream.loading.value))
   watch(stage,(value)=>{
     if (value!=='reader') { clearTimeout(scrollTimer); scrollTimer=undefined; touch=null }
   })

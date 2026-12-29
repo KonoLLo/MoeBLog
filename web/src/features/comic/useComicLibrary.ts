@@ -1,4 +1,5 @@
 import { useShelf } from '@/features/reader/readerLocal'
+import { positionLabel, useReadingHistory } from '@/features/reader/readingHistory'
 import { useComicScan } from './comicShelfScan'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useOwnerProgress } from '@/lib/ownerProgress'
@@ -24,6 +25,14 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
   const ownerProgress=useOwnerProgress<ProgressItem>('comic')
   const shelf=useShelf('comic',ownerProgress)
   const recent = ref<ProgressItem[]>([])
+  const history = useReadingHistory('comic', ownerProgress.mode, () => {
+    const names = new Map(sources.value.map(s => [s.key, s.name]))
+    return recent.value.map(p => ({
+      source:p.sourceKey, id:p.comicId, title:p.title, chapter:p.ep, at:p.at,
+      sourceName:names.get(p.sourceKey) || p.sourceKey, available:names.has(p.sourceKey),
+      position:positionLabel('comic', p.epKey ? shelf.positions.value[p.epKey] : undefined),
+    }))
+  })
   function fillCovers(){
     void shelf.restoreCovers(async(entry,signal)=>{
       if(!sources.value.some(x=>x.key===entry.source)) await waitForSources()
@@ -89,7 +98,7 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
   onMounted(loadRecent)
 
   return {
-    ownerProgress, shelf, fillCovers, loadRecent, displayShelf, saveProgress, recent,scan:useComicScan(registry),
+    ownerProgress, shelf, history, fillCovers, loadRecent, displayShelf, saveProgress, recent,scan:useComicScan(registry),
   }
 }
 

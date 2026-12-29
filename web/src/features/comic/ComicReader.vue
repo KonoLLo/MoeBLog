@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ArrowLeft, Bookmark, Pause, Play, ChevronsLeft, ChevronsRight, LayoutGrid, Loader2, Settings2, X } from 'lucide-vue-next'
+import { ArrowLeft, ArrowLeftRight, Bookmark, Pause, Play, ChevronsLeft, ChevronsRight, LayoutGrid, Loader2, Settings2, X } from 'lucide-vue-next'
+import ComicSwitchDialog from './ComicSwitchDialog.vue'
 import ReaderSlider from '@/features/reader/ReaderSlider.vue'
 import ReaderSettings from '@/features/reader/ReaderSettings.vue'
 import ReaderImage from '@/features/reader/ReaderImage.vue'
@@ -14,6 +15,7 @@ import type { ComicPageModel } from './useComicPage'
 
 const props = defineProps<{ model: ComicPageModel['reader'] }>()
 const { err } = props.model.nav
+const { switching } = props.model
 const { shelf } = props.model.library
 const { curComic, detail, episodes, directory, specificEligible } = props.model.book
 const {
@@ -76,6 +78,8 @@ function moveTouch(event: TouchEvent) {
           <span v-if="images.length" class="rd-page" aria-live="polite">
             <b>{{ pageLabel }}</b><span class="total">/{{ images.length }}</span>
           </span>
+          <button v-if="switching.available.value" class="rd-top-btn" aria-label="智能换源" title="智能换源"
+            :disabled="loadingEp" @click="switching.open"><ArrowLeftRight /></button>
           <button class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
         </div>
       </div>
@@ -96,6 +100,12 @@ function moveTouch(event: TouchEvent) {
     <div v-else class="c-content" @click="comicTap" @touchstart.passive="beginTouch"
       @wheel.passive="($event.deltaY < 0) && flow.readUp()" @touchmove.passive="moveTouch"
       @touchend="swipeEnd" @touchcancel.passive="cancelSwipe">
+      <!-- 顶部入口在加载和失败时等高，插入上一话时由 keepAnchor 一起补偿。 -->
+      <div v-if="flow.continuous.value && epIndex > 0 && !flow.adjacent(-1)" class="c-edge" role="status">
+        <button type="button" class="c-chip" :disabled="flow.loadingPrevious.value" @click="flow.retryPrevious">
+          {{ flow.loadingPrevious.value ? '正在准备上一话…' : flow.previousError.value ? '上一话加载失败，点击重试' : '载入上一话' }}
+        </button>
+      </div>
       <div class="overflow-x-auto" :class="{ 'c-paged': rprefs.pages, zoomed: rprefs.zoom !== 100, 'vertical-page-fit': verticalPageActive }">
         <div :ref="props.model.reader.strip" class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
           <ReaderImage
@@ -124,9 +134,10 @@ function moveTouch(event: TouchEvent) {
           />
         </div>
       </div>
-      <div v-if="flow.continuous.value && (flow.loadingNext.value || flow.nextError.value)" class="c-next" role="status">
-        <button v-if="flow.nextError.value" type="button" class="c-chip" @click="flow.retryNext">下一话加载失败，点击重试</button>
-        <span v-else>正在准备下一话…</span>
+      <div v-if="flow.continuous.value && (flow.loadingNext.value || flow.nextError.value)" class="c-edge" role="status">
+        <button type="button" class="c-chip" :disabled="flow.loadingNext.value" @click="flow.retryNext">
+          {{ flow.loadingNext.value ? '正在准备下一话…' : '下一话加载失败，点击重试' }}
+        </button>
       </div>
     </div>
 
@@ -183,6 +194,7 @@ function moveTouch(event: TouchEvent) {
       </div>
     </Transition>
 
+    <ComicSwitchDialog v-if="switching.visible.value" :model="switching" />
     <ReaderSettings v-model="setOpen">
       <section aria-label="画面">
         <div class="rs-segment" role="group" aria-label="阅读模式">
@@ -394,7 +406,8 @@ function moveTouch(event: TouchEvent) {
   flex-direction: column;
   align-items: center;
 }
-.c-next { text-align: center; padding: 16px; color: var(--rd-muted); font-size: 13px; }
+.c-edge { text-align: center; padding: 8px; color: var(--rd-muted); font-size: 13px; }
+.c-edge .c-chip:disabled { cursor: wait; color: var(--rd-muted); }
 .c-pages :deep(img) { filter: var(--image-filter); }
 .c-pages > [data-chapter-label]::before {
   content: attr(data-chapter-label);

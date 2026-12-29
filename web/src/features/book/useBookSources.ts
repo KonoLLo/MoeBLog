@@ -1,19 +1,15 @@
 import { within } from '@/lib/mediaRuntime'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch, type ObjectDirective } from 'vue'
 import { api } from '@/lib/api'
-import { isAbortError } from '@/lib/abort'
+import { onAbort } from '@/lib/abort'
+import { observeVisibleOnce } from '@/lib/observeVisibleOnce'
+import { bookLoadFailure, doNotRetryBookLoad } from './bookLoadStatus'
 import { cached, TTL } from '@/lib/sessionCache'
 import { shencouCover } from './source/shencouCover'
 import { bookInfo as loadBookInfo, sourceMediaKind, type BookItem, type BookSource } from './source'
 import { sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
-
-interface SourceRow {
-  id: number
-  name: string
-  source_url?: string
-  rule_json: string
-  is_special?: number
-}
+import { canSearchBook } from './source/search'
+import { bookSourceFromRow, type SourceRow } from './source/fromRow'
 
 // 书源列表、选中项、分级和列表缺失封面的补全。
 export function useBookSources() {
@@ -30,6 +26,7 @@ export function useBookSources() {
           { value: -1, label: '全部书源（搜索普通源）' },
           ...sources.value.map((s, i) => ({
             value: i,
+            browseOnly: !canSearchBook(s) || levels.value.get(s.sourceId ?? 0) === true,
             label: sourceLabel(s.bookSourceName || s.name || `书源 ${i + 1}`, levels.value.get(s.sourceId ?? 0)),
           })),
         ]
@@ -67,62 +64,69 @@ export function useBookSources() {
       TTL.sources,
       async (runSignal) => {
         const d = await api<{ sources: SourceRow[] }>('/api/read/sources?v=2', { signal: runSignal })
-        return (d.sources || []).map((s) => {
-          let rule: Record<string, unknown> = {}
-          try {
-            rule = JSON.parse(s.rule_json) as Record<string, unknown>
-          } catch {
-            /* 规则损坏就当空规则 */
-          }
-          // The site's /top/lastupdate page returns the same data as allvisit.
-          if(s.source_url==='https://www.sudugu.cc'&&typeof rule.exploreUrl==='string')
-            rule.exploreUrl=rule.exploreUrl.replace('/top/lastupdate/{{page}}.html','/')
-          if(s.source_url==='https://m.shencou.com'&&typeof rule.exploreUrl==='string')
-            rule.exploreUrl=rule.exploreUrl.replaceAll('http://m.shencou.com/','https://m.shencou.com/')
-          return {
-            ...rule,
-            bookSourceName: (rule.bookSourceName as string) || s.name,
-            bookSourceUrl: String(rule.bookSourceUrl || s.source_url || ''),
-            sourceId: s.id,
-            isSpecial: s.is_special === 1,
-          } as BookSource
-        }).filter(s=>sourceMediaKind(s)!=='audio')
+        return (d.sources || []).map(s => bookSourceFromRow(s)).filter(s => sourceMediaKind(s) !== 'audio')
       },
       signal,
       (list) => list.length > 0,
     )
   }
 
-  /** 列表页完全不提供封面字段时（例如台湾小说网），逐本进详情页按 ruleBookInfo.coverUrl 补封面 */
+  // 缺图时可能需要逐本代理请求详情。让搜索、分类页只为接近视口的卡片补图。
+  const cards = new WeakMap<BookItem, Element>()
+  const coverCard: ObjectDirective<Element, BookItem> = {
+    mounted(el, { value }) { cards.set(value, el) },
+    updated(el, { value, oldValue }) {
+      if (oldValue && oldValue !== value) cards.delete(oldValue)
+      cards.set(value, el)
+    },
+    beforeUnmount(_, { value }) { cards.delete(value) },
+  }
+
   async function fillMissingCovers(items: (BookItem & { srcIndex: number })[], signal: AbortSignal) {
-    const queue = items.filter((b) => {
+    const missing = items.filter((b) => {
       if (b.staticListOnly || b.cover || !/^https?:\/\//i.test(b.url) || shencouCover(b.url)) return false
       const src = sources.value[b.srcIndex]
       return !!src?.ruleBookInfo?.coverUrl && !src.ruleExplore?.coverUrl && !src.ruleSearch?.coverUrl
     })
-    if (!queue.length) return
-    let next = 0
-    const worker = async () => {
-      while (next < queue.length) {
-        if (signal.aborted) return
-        const b = queue[next++]
+    if (!missing.length) return
+    await nextTick()
+    if (signal.aborted) return
+    const blocked = new Set<number>()
+    const queue: typeof missing = []
+    let running = 0
+    async function worker() {
+      running++
+      while (queue.length && !signal.aborted) {
+        const b = queue.shift()!
         const src = sources.value[b.srcIndex]
-        if (!src) continue
+        if (!src || b.cover || blocked.has(b.srcIndex)) continue
         try {
           const info = await within(signal, 12000, (active) => loadBookInfo(src, b.url, { signal: active }))
           if (signal.aborted || !info?.cover) continue
           b.cover = info.cover
         } catch (e) {
-          if (isAbortError(e) || signal.aborted) return
+          if (doNotRetryBookLoad(bookLoadFailure(e))) blocked.add(b.srcIndex)
         }
       }
+      running--
     }
-    await Promise.all(Array.from({ length: Math.min(4, queue.length) }, () => worker()))
+    const stops: Array<() => void> = []
+    for (const book of missing) {
+      const enqueue = () => {
+        queue.push(book)
+        if (running < 4) void worker()
+      }
+      const card = cards.get(book)
+      if (card && typeof IntersectionObserver !== 'undefined') {
+        stops.push(observeVisibleOnce(card, '240px', enqueue))
+      } else enqueue()
+    }
+    if (stops.length) onAbort(signal, () => stops.forEach(stop => stop()))
   }
 
   return {
     sources, srcIndex, levels, curSource, sourceOptions, sourceName, selectSource,
-    onSourceChange, loadSourceList, fillMissingCovers,
+    onSourceChange, loadSourceList, fillMissingCovers, coverCard,
   }
 }
 

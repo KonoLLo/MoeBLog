@@ -35,7 +35,10 @@ export function useComicSources({ err }: ComicNavigation) {
     sources.value.length
       ? [
           { value: '', label: '全部书源（搜索普通源）' },
-          ...sources.value.map((s) => ({ value: s.key, label: sourceLabel(s.name || s.key, levels.value.get(sourceIds.get(s.key) ?? 0)) })),
+          ...sources.value.map(s => {
+            const special = levels.value.get(sourceIds.get(s.key) ?? 0)
+            return { value: s.key, label: sourceLabel(s.name || s.key, special), browseOnly: special || s.canSearch === false }
+          }),
         ]
       : [],
   )

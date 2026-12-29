@@ -1,9 +1,10 @@
-import { mediaPages } from '@/lib/mediaPages'
-import { measure, within, problem } from '@/lib/mediaRuntime'
-import { runSources } from '@/lib/mediaTasks'
+import { useSearchPages, type SearchMode } from '@/features/reader/useSearchPages'
+import { groupResults, searchAuthor } from '@/features/reader/searchGroups'
+import { measure, within } from '@/lib/mediaRuntime'
 import { computed, ref, watch } from 'vue'
 import { isAbortError } from '@/lib/abort'
 import { search as searchBooks, type BookItem } from './source'
+import { canSearchBook, hasSearchPagination } from './source/search'
 import { chooseSearchSources, loadSearchLevels } from '@/lib/sourceSearch'
 import type { BookNavigation } from './useBookNavigation'
 import type { BookSources } from './useBookSources'
@@ -15,24 +16,15 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
   const { sources, srcIndex, levels, sourceName, fillMissingCovers } = registry
   const { resetCategory } = catalog
 
-  const searchPool=mediaPages<BookItem & {srcIndex:number}>(x=>JSON.stringify([x.srcIndex,x.url]))
+  const pool = useSearchPages<BookItem & { srcIndex: number }>(x => JSON.stringify([x.srcIndex, x.url]), stage, b => b.name)
+  const { results, searchPage, searchHasNext, searchIssues, progress } = pool
 
   const searchedScope = ref('')
 
   const q = ref('')
 
   const searching = ref(false)
-  const searchIssues = ref<string[]>([])
-
-  const results = ref<(BookItem & { srcIndex: number })[]>([])
-
-  const searchPage = ref(1)
-  const searchHasNext = ref(false)
-
-  /**
-   * 搜索。默认所有书源一起搜——不少书源压根没实现 search，或者搜索规则是 JS，
-   * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
-   */
+  const searchNotice = ref('')
   const resultQuery = ref('')
   function repeatSearch() {
     if (!resultQuery.value.trim()) return
@@ -44,22 +36,24 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
   let lastSearchScope = ''
 
   const excludedSource = ref(-1)
-  async function search(page = 1, exclude = -1) {
+  async function search(page = 1, exclude = -1, mode: SearchMode = page === 1 ? 'new' : 'page') {
     const kw = q.value.trim()
     if (!kw || !sources.value.length) return
+    // 在等待分级清单时，用户仍可从上一页打开详情，详情会临时切换当前书源。
+    const selected = sources.value[srcIndex.value]?.sourceId
     const seq = ++searchSeq
     const signal = searchScope.next()
     searching.value = true
-    searchIssues.value = []
-    if (page === 1) {
+    progress.value = null
+    searchNotice.value = ''
+    if (mode === 'new') {
+      pool.reset()
+      searchedScope.value = ''
       excludedSource.value = exclude
       resultQuery.value = kw
-      searchPage.value = 1
-      searchHasNext.value = false
       resultSrcFilter.value = -1
       stage.value = 'results'
       err.value = ''
-      results.value = []
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
 
@@ -67,66 +61,63 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
       const latest = await loadSearchLevels('read', signal)
       if (seq !== searchSeq || signal.aborted) return
       levels.value = latest
-      const selected = sources.value[srcIndex.value]?.sourceId
-      const targets = chooseSearchSources(sources.value, s => s.sourceId, latest, selected, {
+      const targets = chooseSearchSources(sources.value.filter(canSearchBook), s => s.sourceId, latest, selected, {
         exclude: sources.value[excludedSource.value]?.sourceId,
       })
+      const signature = JSON.stringify([kw, targets.map(s => s.sourceId)])
+      if (mode !== 'new' && signature !== lastSearchScope) {
+        if (mode === 'retry') {
+          searchNotice.value = '书源范围已变化，请重新搜索。'
+          return
+        }
+        pool.reset()
+        resultSrcFilter.value = -1
+        page = 1
+      }
       searchedScope.value = targets.length === 1 ? sourceName(sources.value.indexOf(targets[0])) : '普通书源'
-      const signature = JSON.stringify(targets.map(s => s.sourceId))
-      if (page > 1 && signature !== lastSearchScope) { void search(1, excludedSource.value); return }
       lastSearchScope = signature
       if (!targets.length) {
         searchHasNext.value = false
-        err.value = '没有可参与搜索的普通书源。'
+        if (stage.value === 'results') err.value = '没有可参与搜索的普通书源。'
         return
       }
-      const {items:list,more}=await searchPool(page,signal,async batchNo=>{
-      const list: (BookItem & { srcIndex: number })[] = []
-      await runSources(targets, signal, async src => {
-        try {
-          return await measure('小说', src.sourceId ?? 0, '搜索',
-            () => within(signal, 15000, active => searchBooks(src, kw, batchNo, { signal: active })),
-            items => items.length > 0)
-        } catch (error) {
-          if (!signal.aborted && seq === searchSeq && !isAbortError(error)) {
-            const reason = problem(error)
-            searchIssues.value.push(sourceName(sources.value.indexOf(src)) + ' · ' +
-              (reason === '访问被拒' ? '源站限制访问' : reason))
-          }
-          throw error
-        }
-      }, (books, src) => {
+      await pool.read(page, signal, targets.map(src => {
         const idx = sources.value.indexOf(src)
-        for (const item of books) if (item.name) list.push({ ...item, srcIndex: idx })
-      })
-        return {items:list,more:list.length>0}
-      })
+        return {
+          id: src.sourceId!,
+          name: sourceName(idx) || '书源 ' + (idx + 1),
+          async load(batchNo: number) {
+            const books = await measure('小说', src.sourceId!, '搜索',
+              () => within(signal, 15000, active => searchBooks(src, kw, batchNo, { signal: active })),
+              items => items.length > 0)
+            const items = books.filter(b => b.name).map(b => ({ ...b, srcIndex: idx }))
+            return { items, more: !!items.length && hasSearchPagination(src) }
+          },
+        }
+      }), mode)
       if (seq !== searchSeq || signal.aborted) return
 
-      // 翻过头了：结果留着，只是不再给下一页
-      if (!list.length && page > 1) {
-        searchHasNext.value = false
-        return
-      }
-
-      results.value = list
-      searchPage.value = page
-      searchHasNext.value = more
       if (stage.value === 'results') {
-        err.value = list.length ? '' : searchIssues.value.length === targets.length
+        err.value = results.value.length ? '' : searchIssues.value.length === targets.length
           ? '暂时无法搜索，请稍后重试或切换书源'
           : searchIssues.value.length ? '可用书源中没有匹配的书籍' : '这些书源都没搜到相关内容'
       }
     } catch (error) {
-      if (seq === searchSeq && !signal.aborted && !isAbortError(error)) err.value = '搜索失败，请重试：' + (error instanceof Error ? error.message : String(error))
+      if (seq === searchSeq && !signal.aborted && stage.value === 'results' && !isAbortError(error)) {
+        searchNotice.value = '暂时无法搜索，请稍后重试。'
+      }
     } finally {
       if (seq === searchSeq) searching.value = false
     }
   }
 
   function gotoSearchPage(page: number) {
-    search(page, excludedSource.value)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    void search(page, excludedSource.value, 'page')
+    if (page !== searchPage.value) window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function retryFailed() {
+    if (!searching.value && searchIssues.value.length) return search(searchPage.value, excludedSource.value, 'retry')
   }
 
   /* ---------- 搜索结果页 ---------- */
@@ -145,21 +136,22 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
     return [...seen]
   })
 
-  function workKey(b:BookItem) {
-    return JSON.stringify([b.name.trim(),b.author?.trim()||''])
+  // 只在已经按书名分出的候选组内比较，详情快捷换源和搜索卡片使用一致的标准。
+  function editionKey(b:BookItem) {
+    return JSON.stringify([searchAuthor(b.author), b.mediaKind ?? 'text'])
   }
-  const grouped=ref(true)
-
-  const resultItems = computed(() => {
-    let list: (BookItem & { srcIndex: number })[] = results.value
-    if (resultSrcFilter.value !== -1) {
-      list = list.filter((b) => b.srcIndex === resultSrcFilter.value)
-    } else if(grouped.value) {
-      const seen=new Set<string>()
-      list=list.filter(b=>{const k=workKey(b);if(!b.author)return true;if(seen.has(k))return false;seen.add(k);return true})
-    }
-    return resultSort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh')) : list
+  const grouped = ref(true)
+  const resultGroups = computed(() => {
+    const all = resultSrcFilter.value === -1
+    const list = all ? results.value : results.value.filter(b => b.srcIndex === resultSrcFilter.value)
+    const rows = groupResults(list, {
+      enabled: all && grouped.value, namedResults: pool.namedResults,
+      title: b => b.name, source: b => b.srcIndex,
+      edition: editionKey,
+    })
+    return resultSort.value === 'name' ? rows.sort((a, b) => a.item.name.localeCompare(b.item.name, 'zh')) : rows
   })
+  const resultItems = computed(() => resultGroups.value.map(row => row.item))
 
   // 缺封面的书可能要逐本请求详情。只为当前展示的版本补图，切换筛选或离开结果页时取消。
   watch([() => stage.value, searching, results, resultSrcFilter, grouped], (_, __, onCleanup) => {
@@ -171,12 +163,11 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
 
   /** 清除搜索筛选，回到原来的首页内容 */
   function clearResults() {
-    searchScope.abort()
     invalidateSearch()
     resetCategory()
     stage.value = 'home'
     q.value = ''
-    results.value = []
+    pool.reset()
     err.value = ''
     resultSrcFilter.value = -1
     resultSort.value = 'default'
@@ -184,15 +175,16 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
   }
 
   function invalidateSearch() {
+    searchScope.abort()
     searchSeq += 1
     searching.value = false
   }
 
   return {
-    q, results, searchedScope, searching, searchIssues, searchPage, searchHasNext, resultQuery,
+    q, results, searchedScope, searching, searchIssues, progress, searchNotice, retryFailed, searchPage, searchHasNext, resultQuery,
     repeatSearch, search, gotoSearchPage, resultSort, SORT_OPTIONS, resultSrcFilter,
-    searchSourceIdxs, grouped, resultItems, excludedSource, clearResults, workKey,
-    invalidateSearch,
+    searchSourceIdxs, grouped, resultGroups, resultItems, namedResults: pool.namedResults, multiSource: pool.multiSource, excludedSource, clearResults, editionKey,
+    invalidateSearch, canFillPage: pool.canFillPage,
   }
 }
 

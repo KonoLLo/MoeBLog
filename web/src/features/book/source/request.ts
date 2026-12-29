@@ -36,6 +36,7 @@ async function fetchKey(
       body: JSON.stringify(body),
       signal: sharedSignal,
     })
+    if (isolated && !r.ok) throw new Error('签名失败 HTTP ' + r.status)
     const d = await r.json()
     if (!r.ok) throw new Error(d.error || '申请转发密钥失败')
     if(!isolated){
@@ -74,6 +75,7 @@ export async function getText(
 interface ReqOptions {
   method: 'GET' | 'POST'
   body?: string
+  charset?: 'gbk'
   headers: Record<string, string>
 }
 
@@ -165,6 +167,7 @@ export function splitUrlOptions(tpl: string): { url: string; opts: ReqOptions } 
     url: tpl.slice(0, i),
     opts: {
       method,
+      ...(/^gb(?:k|2312)$/i.test(String(o.charset ?? '').trim()) ? { charset:'gbk' as const } : {}),
       body: o?.body != null ? String(o.body) : undefined,
       headers,
     },
@@ -317,15 +320,16 @@ export function abs(u: string, base: string): string {
   }
 }
 
-export function fillUrl(tpl: string | undefined, key: string, page: number): string {
+export function fillUrl(tpl: string | undefined, key: string, page: number, encode:(key:string)=>string = encodeURIComponent): string {
+  const encoded = encode(key)
   return String(tpl || '')
     .replace(
       /\{\{\s*java\.(?:encodeURIComponent|encodeURI)\(\s*(?:key|keyword|searchKey)\s*\)\s*\}\}/g,
-      encodeURIComponent(key),
+      encoded,
     )
-    .replace(/\{\{\s*(key|keyword|searchKey)\s*\}\}/g, encodeURIComponent(key))
+    .replace(/\{\{\s*(key|keyword|searchKey)\s*\}\}/g, encoded)
     .replace(/\{\{\s*page\s*\}\}/g, String(page))
-    .replace(/([?&=\/])\{key\}(?=[&#/]|$)/g, '$1' + encodeURIComponent(key))
+    .replace(/([?&=\/])\{key\}(?=[&#/]|$)/g, '$1' + encoded)
 }
 
 export const HAS_KEY_SLOT = /\{\{\s*(?:java\.(?:encodeURIComponent|encodeURI)\(\s*)?(?:key|keyword|searchKey)\s*\)?\s*\}\}/

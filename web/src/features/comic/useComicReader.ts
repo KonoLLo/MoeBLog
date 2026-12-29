@@ -74,12 +74,14 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
   }
   let beforeReader = {top:0, query:'', group:0, page:1, chapters:0}
   let readerSeq = 0
+  let failedStart: { fromEnd: boolean; savedPage?: number } | undefined
   function jumpPreview(index:number){
     if(!canJumpPreview.value||!Number.isSafeInteger(index)||index<0)return
     void openReader(episodes.value[0],false,false,index)
   }
 
-  async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex?:number, savedPage?:number) {
+  async function openReader(ep: Chapter, resume=false, fromEnd=false, previewIndex?:number, savedPage?:number,
+    preparedImages?: Awaited<ReturnType<ComicImagesModel['loadImages']>>) {
     stopAuto()
     saveImagePosition()
     readingKey.value=''
@@ -92,6 +94,7 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
     const entering = stage.value !== 'reader'||!specificPrepared.value
     if(entering)specificPrepared.value=false
     const seq = ++readerSeq
+    failedStart = undefined
     const signal = media.beginEpisode()
     if (stage.value === 'detail') beforeReader = detailPosition()
     pauseTags()
@@ -111,7 +114,7 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
         applyReaderSpecific(specificEligible.value?key:null)
         specificPrepared.value=true
       }
-      const [r, pipelineReady] = await media.loadImages(ctx, ep, signal)
+      const [r, pipelineReady] = preparedImages ?? await media.loadImages(ctx, ep, signal)
       if (seq !== readerSeq || signal.aborted) return
       if (!r?.images?.length) throw new Error('书源未返回有效图片，请重试或切换章节。')
       if (savedPage!==undefined && (!Number.isSafeInteger(savedPage)||savedPage<0||savedPage>=r.images.length)) {
@@ -144,7 +147,7 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
       positionReader(fraction)
       if (!rprefs.pages) flow.measure()
     } catch (e) {
-      if (isAbortError(e) || signal.aborted || seq !== readerSeq) return
+      if (signal.aborted || seq !== readerSeq || stage.value !== 'reader') return
       if (previewIndex !== undefined) {
         loadingEp.value = false
         stage.value = 'detail'
@@ -152,7 +155,8 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
         toast('无法确认此预览对应的公开正文页，请重试或使用普通阅读入口。','err')
         return
       }
-      if (seq === readerSeq) err.value = e instanceof Error ? e.message : '加载图片失败'
+      failedStart = { fromEnd, savedPage }
+      err.value = !isAbortError(e) && e instanceof Error && e.message || '本话加载失败，请重试。'
     } finally {
       if (seq === readerSeq && !signal.aborted) loadingEp.value = false
     }
@@ -168,8 +172,9 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
   })
 
   function retryEpisode() {
+    if (!curEp.value || loadingEp.value || !failedStart) return
     media.discardPrefetch()
-    if (curEp.value) void openReader(curEp.value, true)
+    void openReader(curEp.value, true, failedStart.fromEnd, undefined, failedStart.savedPage)
   }
   let prepared = false
   function maybePrepareNext() {

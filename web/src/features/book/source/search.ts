@@ -4,9 +4,9 @@ import { hashText, cacheDelete, cached, TTL } from '@/lib/sessionCache'
 import { parseSigmaPage } from './sigmaPage'
 import { ctxOf } from './sigmaRuleContext'
 import { pickBooks, pickBookList } from './lists'
-import { abs, HAS_KEY_SLOT, rememberDirectPage } from './request'
+import { abs, fillUrl, HAS_KEY_SLOT, rememberDirectPage, splitUrlOptions } from './request'
 import { fetchBookList } from './listRequest'
-import { pickList } from './rules'
+import { isJsRule, pickList } from './rules'
 import type { BookItem, BookSource, BookFetchOptions } from './types'
 
 // 有些站会把精确搜索直接重定向到小说详情。仅识别明确的书籍元数据。
@@ -29,6 +29,24 @@ function directBook(doc: Document, base: string, query: string): BookItem | unde
   }
 }
 
+function searchTemplate(src: BookSource) {
+  const fallback = src.ruleExplore?.url
+  return src.ruleSearch?.url || src.searchUrl || (fallback && HAS_KEY_SLOT.test(fallback) ? fallback : '')
+}
+
+// 缺搜索地址的源仍可浏览。不能要求必须有列表规则，精确搜索也可能直达详情。
+export function canSearchBook(src: BookSource) {
+  const tpl = searchTemplate(src)
+  return typeof tpl === 'string' && !!tpl.trim() && !/^@webjs:/i.test(tpl.trim()) && sourceMediaKind(src) !== 'audio'
+}
+
+// 静态地址和 POST 正文都不随页码变化时，第二页只会重复第一条请求。
+export function hasSearchPagination(src: BookSource) {
+  const { url, opts } = splitUrlOptions(searchTemplate(src))
+  return isJsRule(url) || fillUrl(url, '', 1) !== fillUrl(url, '', 2) ||
+    fillUrl(opts.body, '', 1) !== fillUrl(opts.body, '', 2)
+}
+
 async function searchRaw(
   src: BookSource,
   key: string,
@@ -42,8 +60,7 @@ async function searchRaw(
 
   // 「阅读」的书源有几套写法：搜索地址可能在 ruleSearch.url，也可能是旧版的顶层 searchUrl；
   // 还有些书源没单独配搜索，直接复用发现页的地址和规则
-  let urlTpl = rs.url || src.searchUrl || ''
-  if (!urlTpl && re.url && HAS_KEY_SLOT.test(re.url)) urlTpl = re.url
+  const urlTpl = searchTemplate(src)
   if (!urlTpl) throw new Error('这个书源没有配置搜索地址')
 
   // 规则同理：搜索规则优先，缺的字段用发现规则补

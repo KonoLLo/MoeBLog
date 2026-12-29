@@ -26,7 +26,7 @@ const {
 const { rprefs, isNight, toggleNight } = props.model.prefs
 const { openSettings, pendingStep, cancelTurn, read, previousReadable, nextReadable, stepChapter, openToc, backToDetail } = props.model.reader
 const { findOtherEdition, switcher } = props.model
-const { enabled:continuous, rows, loading:streamLoading, failed, previous, next, extend, nearEdge } = props.model.reader.stream
+const { enabled:continuous, rows, loading:streamLoading, previousFailed, nextFailed, previous, next, extend, nearEdge } = props.model.reader.stream
 const proseStyle=computed(()=>({
   maxWidth:rprefs.margin ? 'min(100%, '+(800-rprefs.margin*2)+'px)' : undefined,
   '--gap':rprefs.spacing+'em', '--indent':(rprefs.indent<0 ? indent.value : rprefs.indent)+'em',
@@ -87,14 +87,14 @@ function streamTouchMove(e:TouchEvent) {
       <div v-else-if="continuous" :ref="model.session.pageBox" class="chapter-stream"
         @wheel.passive="nearEdge($event.deltaY<0)" @touchstart.passive="streamTouchStart" @touchmove.passive="streamTouchMove">
         <button v-if="previous" class="stream-edge" :disabled="!!streamLoading" @click="extend(-1)">
-          {{ streamLoading===-1 ? '正在载入上一章…' : failed===-1 ? '重试上一章' : '载入上一章' }}
+          {{ streamLoading===-1 ? '正在载入上一章…' : previousFailed ? '上一章加载失败，点击重试' : '载入上一章' }}
         </button>
         <section v-for="(row,i) in rows" :key="row.chapter.url" class="stream-chapter" :data-chapter="row.chapter.url">
           <h2>{{ row.title || row.chapter.name }}</h2>
           <div class="prose" :style="proseStyle" v-html="streamDisplay[i]"></div>
         </section>
         <button v-if="next" class="stream-edge" :disabled="!!streamLoading" @click="extend(1)">
-          {{ streamLoading===1 ? '正在载入下一章…' : failed===1 ? '重试下一章' : '载入下一章' }}
+          {{ streamLoading===1 ? '正在载入下一章…' : nextFailed ? '下一章加载失败，点击重试' : '载入下一章' }}
         </button>
       </div>
       <div v-else

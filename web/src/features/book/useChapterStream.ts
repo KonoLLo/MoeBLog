@@ -17,18 +17,20 @@ export interface StreamChapter {
 
 export function useChapterStream(nav: BookNavigation, session: BookReaderState, prefs: BookPreferences,
   neighbor: (chapter: Chapter, dir: number) => Chapter | undefined,
-  fetchBody: (chapter: Chapter, signal: AbortSignal) => Promise<StreamChapter>,
+  fetchBody: (chapter: Chapter, signal: AbortSignal, fresh?: boolean) => Promise<StreamChapter>,
   current: () => StreamChapter | undefined, focus: (item: StreamChapter) => void) {
   const enabled = computed(()=>nav.stage.value==='reader' && prefs.rprefs.continuous && !prefs.rprefs.pages && !!session.html.value)
   const rows = shallowRef<StreamChapter[]>([])
   const loading = ref(0)
-  const failed = ref(0)
+  const previousFailure = ref<string>()
+  const nextFailure = ref<string>()
   const scope = new RequestScope()
   let changing = false
   function reset() {
     scope.abort()
     rows.value = []
-    failed.value = loading.value = 0
+    previousFailure.value = nextFailure.value = undefined
+    loading.value = 0
     changing = false
   }
   function start() {
@@ -82,15 +84,20 @@ export function useChapterStream(nav: BookNavigation, session: BookReaderState, 
   }
   const previous=computed(()=>edge(-1))
   const next=computed(()=>edge(1))
+  // 滚动窗口回收一端时，原失败记录不能跟到新的边界章节。
+  const previousFailed=computed(()=>!!previous.value && previousFailure.value===previous.value.url)
+  const nextFailed=computed(()=>!!next.value && nextFailure.value===next.value.url)
   async function extend(dir:number) {
     if (!enabled.value || loading.value || changing || nav.switching.value) return
     const ch=edge(dir)
     if (!ch || rows.value.some(row=>row.chapter.url===ch.url)) return
     const signal=scope.next()
     loading.value=dir
-    failed.value=0
+    const failure=dir<0 ? previousFailure : nextFailure
+    const retry=failure.value===ch.url
+    failure.value=undefined
     try {
-      const body=await fetchBody(ch,signal)
+      const body=await fetchBody(ch,signal,retry)
       if (signal.aborted || !enabled.value) return
       const old=section()
       const oldTop=old?.getBoundingClientRect().top
@@ -109,13 +116,13 @@ export function useChapterStream(nav: BookNavigation, session: BookReaderState, 
       if (old?.isConnected && oldTop!==undefined)
         window.scrollBy({top:old.getBoundingClientRect().top-oldTop,behavior:'instant'})
     } catch {
-      if (!signal.aborted) failed.value=dir
+      if (!signal.aborted) failure.value=ch.url
     } finally {
       if (!signal.aborted) { loading.value=0; changing=false }
     }
   }
   function nearEdge(up:boolean) {
-    if (!enabled.value || loading.value || failed.value || changing || document.hidden || nav.showSet.value ||
+    if (!enabled.value || loading.value || (up ? previousFailed.value : nextFailed.value) || changing || document.hidden || nav.showSet.value ||
         nav.showToc.value || nav.cleaning.value || nav.switching.value || nav.annotating.value) return
     const el=section()
     if (!el) return
@@ -124,6 +131,6 @@ export function useChapterStream(nav: BookNavigation, session: BookReaderState, 
     if (up && el===all[0] && rect.top > -innerHeight*.75) void extend(-1)
     else if (!up && el===all.at(-1) && rect.bottom < innerHeight*1.6) void extend(1)
   }
-  return {enabled,rows,start,reset,syncVisible,nearEdge,extend,section,content,ratio,seek,previous,next,loading,failed}
+  return {enabled,rows,start,reset,syncVisible,nearEdge,extend,section,content,ratio,seek,previous,next,loading,previousFailed,nextFailed}
 }
 export type ChapterStream = ReturnType<typeof useChapterStream>

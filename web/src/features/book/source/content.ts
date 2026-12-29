@@ -74,6 +74,29 @@ function validChapterTitle(value:unknown):string {
   return value.trim()
 }
 
+// 简单 CSS 正文规则明确要求纯文字。保留段内换行，防止转义后的标签
+// 在分段时重新成为 HTML。复杂选择器和 @html 仍使用原有解析器。
+function cssParagraphs(doc:Document, rule:string|undefined) {
+  const selector = rule?.trim().match(/^@css:\s*([.#][a-z_][\w-]*)@text$/i)?.[1]
+  if (!selector || selector.length > 128) return
+  const rows = doc.querySelectorAll(selector)
+  if (rows.length > 2048) return
+  const hidden = '[hidden],script,style,noscript,template'
+  const lines:string[] = []
+  for (const row of rows) {
+    if (row.closest(hidden) || row.parentElement?.closest(selector)) continue
+    if (!row.childElementCount) {
+      lines.push(row.textContent?.trim() ?? '')
+      continue
+    }
+    const copy = row.cloneNode(true) as Element
+    copy.querySelectorAll(hidden).forEach(el => el.remove())
+    copy.querySelectorAll('br').forEach(br => br.replaceWith('\n'))
+    lines.push(copy.textContent?.trim() ?? '')
+  }
+  return lines.filter(Boolean).join('\n')
+}
+
 // 只优化整段脚本自行按章节地址请求正文的情况。分页、依赖原文或外部库时仍先取页面。
 function usesChapterAddressOnly(src: BookSource) {
   const rc = src.ruleContent
@@ -174,13 +197,12 @@ async function contentRaw(
       next = await pick(ctx, data, nextRule, baseUrl,true)
       } else {
         const doc=parsed.root
-        const xpathLayout=sourceMediaKind(src)==='text'&&runtimeMediaKind(ctx.book.type)==='text'&&/^https?:\/\//i.test(url)
-          ?resolveSigmaXPathElementLayout(doc,rc.content,textOnlyLayout):undefined
+        const ordinaryText = sourceMediaKind(src)==='text' && runtimeMediaKind(ctx.book.type)==='text' && /^https?:\/\//i.test(url)
+        const xpathLayout=ordinaryText ? resolveSigmaXPathElementLayout(doc,rc.content,textOnlyLayout) : undefined
         if(xpathLayout!==undefined)staticAll=true
-        const hybridText=sourceMediaKind(src)==='text'&&runtimeMediaKind(ctx.book.type)==='text'&&/^https?:\/\//i.test(url)
-          ?resolveStaticHybridText(doc,rc.content):undefined
-        if(hybridText!==undefined)plainInterleave=true
-        html=interleaved??xpathLayout??hybridText??await pick(ctx,doc,rc.content,baseUrl,true)
+        const plainText=ordinaryText ? resolveStaticHybridText(doc,rc.content) ?? cssParagraphs(doc,rc.content) : undefined
+        if (plainText!==undefined) plainInterleave=true
+        html=interleaved??xpathLayout??plainText??await pick(ctx,doc,rc.content,baseUrl,true)
         next=await pick(ctx,doc,nextRule,baseUrl,true)
       }
     }

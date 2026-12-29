@@ -27,7 +27,7 @@ export function useBookDetail(
 ) {
   const { stage, err, detailScope, readerScope, prefetchScope, stopPageRequests } = nav
   const { sources, srcIndex, curSource, selectSource } = registry
-  const { results, workKey, q, search } = query
+  const { editionKey, q, search } = query
   const { invalidateLists } = discovery
   const { chapters, tocIssue, tocPage, tocQuery, locateChapter } = directory
   const { ownerProgress, progressAll, posKey } = library
@@ -164,9 +164,14 @@ export function useBookDetail(
 
   /** 目录页的「继续阅读」：优先匹配章节地址，旧记录仅在标题唯一时恢复 */
   const recentChapter = computed(() => {
-    if(isImageBook.value && !ownerProgress.active.value)return imageRecent.value
     const b = book.value
     if (!b) return null
+    if (isImageBook.value && !ownerProgress.active.value) {
+      if (imageRecent.value) return imageRecent.value
+      const saved = library.guestImages.value.get(posKey(b.url))
+      const found = saved && findChapter(chapters.value, saved.chapter, saved.chapterUrl)
+      return found && imageAllowed(found) ? found : null
+    }
     const legacy=progressAll.value[b.url]
     const rec = progressAll.value[posKey(b.url)] ?? (legacy && (legacy.sourceId==null?legacy.srcIndex===srcIndex.value:legacy.sourceId===curSource.value?.sourceId) ? legacy : null)
     if (!rec) return null
@@ -175,8 +180,9 @@ export function useBookDetail(
   })
 
   const otherBooks=computed(()=>{
-    const b=results.value.find(x=>x.url===book.value?.url && x.srcIndex===srcIndex.value)
-    return b?results.value.filter(x=>x.srcIndex!==b.srcIndex&&workKey(b)===workKey(x)):[]
+    const matches = query.namedResults(book.value?.name ?? '')
+    const b = matches.find(x=>x.url===book.value?.url && x.srcIndex===srcIndex.value)
+    return b ? matches.filter(x=>x.srcIndex!==b.srcIndex && editionKey(b)===editionKey(x)) : []
   })
   function installEdition(edition: Edition, list: Chapter[]) {
     ++detailSeq

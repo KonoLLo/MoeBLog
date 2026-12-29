@@ -2,6 +2,7 @@
 import MediaCard from '@/components/MediaCard.vue'
 import ReaderImage from '@/features/reader/ReaderImage.vue'
 import ComicPreview from './ComicPreview.vue'
+import ComicSwitchDialog from './ComicSwitchDialog.vue'
 import PageNav from '@/components/PageNav.vue'
 import ChapterDirectory from '@/features/reader/ChapterDirectory.vue'
 import DetailActions from '@/features/reader/DetailActions.vue'
@@ -23,13 +24,13 @@ const {
   historyStack, retryDetail,
 } = props.model.book
 const { openReader, resumeComic, readFirst, jumpPreview } = props.model.reader
-const { backHome } = props.model
+const { backHome, switching } = props.model
 </script>
 
 <template>
   <!-- ===== 详情 ===== -->
   <div class="c-detail">
-    <DetailActions :origin="historyStack.length ? 'detail' : fromStage" unit="书架"
+    <DetailActions :origin="historyStack.length ? 'detail' : model.library.history.active.value && fromStage==='home' ? 'history' : fromStage" unit="书架"
       :ready="!!curComic && !!detail && !err" :saved="!!curComic && shelf.contains(curComic.sourceKey,curComic.comicId)"
       @back="backHome" @toggle="curComic && detail && shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName,cover:detail.cover,...comicLabels(detail)})" />
 
@@ -67,9 +68,10 @@ const { backHome } = props.model
         <p v-if="tagBusy" role="status" class="mt-2 text-sm text-faint">正在查找同源作品…</p>
         <p v-if="detail.description" class="c-info-desc">{{ detail.description }}</p>
 
-        <div v-if="episodes.length" class="c-info-actions">
+        <div v-if="episodes.length || switching.available.value" class="c-info-actions">
           <button v-if="recentEp" class="btn" @click="resumeComic">继续阅读</button>
-          <button class="btn" :class="{ 'btn-soft': recentEp }" @click="readFirst">{{ recentEp ? '从头阅读' : '开始阅读' }}</button>
+          <button v-if="episodes.length" class="btn" :class="{ 'btn-soft': recentEp }" @click="readFirst">{{ recentEp ? '从头阅读' : '开始阅读' }}</button>
+          <button v-if="switching.available.value" class="btn btn-soft" @click="switching.open">智能换源</button>
         </div>
       </div>
     </section>
@@ -130,6 +132,7 @@ const { backHome } = props.model
       <PageNav v-if="!tagBusy" :page="tagResults.page" :pages="tagResults.max"
         :has-next="tagResults.more" @change="p => findTag('', '', p)" />
     </section>
+    <ComicSwitchDialog v-if="switching.visible.value" :model="switching" />
   </div>
 </template>
 

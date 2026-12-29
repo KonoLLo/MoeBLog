@@ -1,6 +1,7 @@
-import { mediaPages } from '@/lib/mediaPages'
+import { useSearchPages, type SearchMode } from '@/features/reader/useSearchPages'
+import { groupResults, searchAuthor } from '@/features/reader/searchGroups'
+import { comicLabels } from './comicShelfScan'
 import { measure, within } from '@/lib/mediaRuntime'
-import { runSources } from '@/lib/mediaTasks'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import { callSource, type Comic } from './comicWorker'
@@ -9,17 +10,32 @@ import { chooseSearchSources, loadSearchLevels } from '@/lib/sourceSearch'
 import type { ComicNavigation } from './navigation'
 import type { ComicSourcesModel } from './useComicSources'
 
+export function comicAuthors(comic: Comic & { author?: string }) {
+  const authors = [searchAuthor(comic.author), searchAuthor(comicLabels(comic).author)].filter(Boolean)
+  if (Array.isArray(comic.tags)) {
+    for (const tag of comic.tags) {
+      if (typeof tag === 'string' && /^(?:作者|author)\s*[:：]/i.test(tag)) authors.push(searchAuthor(tag))
+    }
+  }
+  return [...new Set(authors)].sort()
+}
+
+function comicEdition(comic: Comic & { subtitle?: string }) {
+  const authors = comicAuthors(comic)
+  // 部分源只在副标题里署名。没有明确作者时保留副标题差异，避免把不同版本合并。
+  return JSON.stringify(authors.length ? authors : [searchAuthor(comic.subTitle || comic.subtitle)])
+}
+
 export function useComicSearch({ stage, err }: ComicNavigation, registry: ComicSourcesModel) {
   const { sources, sourceIds, sourceLoginHints, srcKey, levels, sourceName, searchDefaults, waitForSources } = registry
-  const searchPool=mediaPages<Comic & {sourceKey:string}>(x=>JSON.stringify([x.sourceKey,x.id]))
+  const pool = useSearchPages<Comic & { sourceKey: string }>(x => JSON.stringify([x.sourceKey, x.id]), stage, c => c.title)
+  const { results, searchPage, searchHasNext, searchIssues, progress } = pool
   const searchScope = new RequestScope()
   const searchedScope = ref('')
   const q = ref('')
   const searching = ref(false)
-  const results = ref<(Comic & { sourceKey: string })[]>([])
-  const searchPage = ref(1)
+  const searchNotice = ref('')
   const searchMaxPage = ref(0)
-  const searchHasNext = ref(false)
   /* ---------- 搜索结果页 ---------- */
 
   const resultSort = ref<'default' | 'name'>('default')
@@ -31,15 +47,19 @@ export function useComicSearch({ stage, err }: ComicNavigation, registry: ComicS
     return [...seen]
   })
 
-  const resultItems = computed(() => {
-    let list: (Comic & { sourceKey: string })[] = results.value
-    if (resultSrcFilter.value) {
-      list = list.filter((c) => c.sourceKey === resultSrcFilter.value)
-    }
+  const grouped = ref(true)
+  const resultGroups = computed(() => {
+    const all = !resultSrcFilter.value
+    const list = all ? results.value : results.value.filter(c => c.sourceKey === resultSrcFilter.value)
+    const rows = groupResults(list, {
+      enabled: all && grouped.value, namedResults: pool.namedResults,
+      title: c => c.title, source: c => c.sourceKey, edition: comicEdition,
+    })
     return resultSort.value === 'name'
-      ? [...list].sort((a, b) => (a.title || a.id).localeCompare(b.title || b.id, 'zh'))
-      : list
+      ? rows.sort(({ item: a }, { item: b }) => (a.title || a.id).localeCompare(b.title || b.id, 'zh'))
+      : rows
   })
+  const resultItems = computed(() => resultGroups.value.map(row => row.item))
 
   function cancelSearch() {
     searchScope.abort()
@@ -53,17 +73,13 @@ export function useComicSearch({ stage, err }: ComicNavigation, registry: ComicS
     cancelSearch()
     stage.value = 'home'
     q.value = ''
-    results.value = []
+    pool.reset()
     err.value = ''
     resultSrcFilter.value = ''
     resultSort.value = 'default'
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
-  /**
-   * 搜索。默认所有书源一起搜——不少书源压根没实现 search，
-   * 只试一个源的话经常什么都搜不到。分批并发，失败或没结果的源直接跳过。
-   * 翻页时每个源各取自己的第 N 页。
-   */
+  /** 公开搜索选项只用于当前选中的普通、免登录单源。 */
   const queryOverride = ref<{key:string; keyword:string; values:(string|null)[]}|null>(null)
   const searchOptionsOpen=ref(false)
   const searchDraft=ref<(string|null)[]>([])
@@ -115,24 +131,25 @@ export function useComicSearch({ stage, err }: ComicNavigation, registry: ComicS
   const otherSources = ref(false)
   const comicBlocked = ref(false)
 
-  async function search(page = 1, others = false) {
+  async function search(page = 1, others = false, mode: SearchMode = page === 1 ? 'new' : 'page') {
     const kw = q.value.trim()
     if (!kw || !sources.value.length) return
     const seq = ++searchSeq
     const signal = searchScope.next()
     searching.value = true
-    if (page === 1) {
+    progress.value = null
+    searchNotice.value = ''
+    if (mode === 'new') {
+      pool.reset()
+      searchedScope.value = ''
       if(others) resetPublicSearch()
       cancelSearchOptions()
       otherSources.value = others
       comicBlocked.value = false
-      searchPage.value = 1
-      searchHasNext.value = false
       searchMaxPage.value = 0
       resultSrcFilter.value = ''
       stage.value = 'results'
       err.value = ''
-      results.value = []
       window.scrollTo({ top: 0, behavior: 'smooth' })
     }
 
@@ -143,12 +160,11 @@ export function useComicSearch({ stage, err }: ComicNavigation, registry: ComicS
       levels.value = latest
       const selected = sourceIds.get(srcKey.value)
       if (otherSources.value || selected == null || !latest.has(selected) ||
-          latest.get(selected)) await waitForSources()
+          latest.get(selected) || sources.value.find(s => s.key === srcKey.value)?.canSearch === false) await waitForSources()
       if (seq !== searchSeq || signal.aborted) return
-      const targets = chooseSearchSources(sources.value, s => sourceIds.get(s.key), latest, selected, {
+      const targets = chooseSearchSources(sources.value.filter(s => s.canSearch !== false), s => sourceIds.get(s.key), latest, selected, {
         exclude: otherSources.value ? sourceIds.get('comicabc') : undefined,
       })
-      searchedScope.value = targets.length === 1 ? sourceName(targets[0].key) : '普通书源'
       singleSearchKey.value=targets.length===1&&targets[0].key===srcKey.value&&!others?srcKey.value:''
       const activeOverride=queryOverride.value
       const override=activeOverride&&activeOverride.key===singleSearchKey.value&&activeOverride.keyword===kw&&publicSearchDefaults.value
@@ -157,61 +173,72 @@ export function useComicSearch({ stage, err }: ComicNavigation, registry: ComicS
       const filtersFor=(key:string)=>override&&key===singleSearchKey.value?override:searchDefaults.get(key)??[]
       const filters=new Map(targets.map(src=>[src.key,filtersFor(src.key).slice()]))
       const signature = JSON.stringify([kw,targets.map(s => [sourceIds.get(s.key),filters.get(s.key)])])
-      if (page > 1 && signature !== lastSearchScope) { void search(1, otherSources.value); return }
+      if (mode !== 'new' && signature !== lastSearchScope) {
+        if (mode === 'retry') {
+          searchNotice.value = '书源或搜索选项已变化，请重新搜索。'
+          return
+        }
+        pool.reset()
+        comicBlocked.value = false
+        resultSrcFilter.value = ''
+        page = 1
+      }
+      searchedScope.value = targets.length === 1 ? sourceName(targets[0].key) : '普通书源'
       lastSearchScope = signature
       if (!targets.length) {
         searchHasNext.value = false
-        err.value = '没有可参与搜索的普通书源。'
+        if (stage.value === 'results') err.value = '没有可参与搜索的普通书源。'
         return
       }
-      const {items:list,more}=await searchPool(page,signal,async batchNo=>{
-        const list: (Comic & { sourceKey: string })[] = []
-        let anyMore = false
-        await runSources(targets, signal, (src) =>
-          measure('漫画',sourceIds.get(src.key)??0,'搜索',()=>within(signal,15000,active=>callSource<SearchOut>(src.key, 'search', [kw, filters.get(src.key)??[], batchNo], undefined, active)),r=>!!r?.comics?.length).catch(e=>{
-            if(seq===searchSeq && !signal.aborted && src.key==='comicabc' && srcKey.value==='comicabc' && /浏览器验证|403/.test(String(e)))
-              comicBlocked.value=true
-            throw e
-          }),
-        (value, src) => {
-          const got = (value?.comics ?? []).filter((item) => item.id)
-          for (const item of got) list.push({ ...item, sourceKey: src.key })
-          const mp = value?.maxPage
-          if (got.length && (mp == null || batchNo < mp)) anyMore = true
-        })
-        return {items:list,more:anyMore}
-      })
+      if (mode === 'retry') comicBlocked.value = false
+      await pool.read(page, signal, targets.map(({ key }) => ({
+        id: sourceIds.get(key)!,
+        name: sourceName(key),
+        async load(batchNo: number) {
+          const value = await measure('漫画', sourceIds.get(key)!, '搜索',
+            () => within(signal, 15000, active => callSource<SearchOut>(
+              key, 'search', [kw, filters.get(key) ?? [], batchNo], undefined, active,
+            )), r => !!r?.comics?.length).catch(error => {
+              if (seq === searchSeq && !signal.aborted && key === 'comicabc' && srcKey.value === key &&
+                  /浏览器验证|403/.test(String(error))) comicBlocked.value = true
+              throw error
+            })
+          const items = (value?.comics ?? []).filter(item => item.id).map(item => ({ ...item, sourceKey: key }))
+          return { items, more: !!items.length && (value?.maxPage == null || batchNo < value.maxPage) }
+        },
+      })), mode)
       if (seq !== searchSeq || signal.aborted) return
 
-      // 翻过头了：结果留着，只是不再给下一页
-      if (!list.length && page > 1) {
-        searchHasNext.value = false
-        return
+      if (stage.value === 'results') {
+        err.value = results.value.length ? '' : comicBlocked.value ? '无限动漫要求浏览器验证，本站未取得搜索结果'
+          : searchIssues.value.length === targets.length ? '暂时无法搜索，请稍后重试或切换书源'
+          : searchIssues.value.length ? '可用漫画源中没有匹配的漫画' : '这些书源都没搜到相关内容'
       }
-
-      results.value = list
-      searchPage.value = page
-      searchMaxPage.value = 0
-      searchHasNext.value = more
-      if (stage.value === 'results') err.value = list.length ? '' : comicBlocked.value ? '无限动漫要求浏览器验证，本站未取得搜索结果' : '这些书源都没搜到相关内容'
     } catch (error) {
-      if (seq === searchSeq && !signal.aborted && !isAbortError(error)) err.value = '搜索失败，请重试：' + (error instanceof Error ? error.message : String(error))
+      if (seq === searchSeq && !signal.aborted && stage.value === 'results' && !isAbortError(error)) {
+        searchNotice.value = '暂时无法搜索，请稍后重试。'
+      }
     } finally {
       if (seq === searchSeq) searching.value = false
     }
   }
 
   function gotoSearchPage(page: number) {
-    search(page, otherSources.value)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    void search(page, otherSources.value, 'page')
+    if (page !== searchPage.value) window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  function retryFailed() {
+    if (!searching.value && searchIssues.value.length) return search(searchPage.value, otherSources.value, 'retry')
   }
 
   return {
+    results, namedResults: pool.namedResults, multiSource: pool.multiSource, grouped, resultGroups,
     q, resetPublicSearch, cancelSearch, submitSearch, clearResults,
-    searchedScope, searching, searchPage, searchMaxPage, searchHasNext, resultSort,
+    searchedScope, searching, searchIssues, progress, searchNotice, retryFailed, searchPage, searchMaxPage, searchHasNext, resultSort,
     resultSrcFilter, searchSourceKeys, resultItems, searchOptionsOpen, searchDraft, publicSearchGroups,
     publicSearchDefaults, openSearchOptions, pickSearchChoice, applySearchOptions, cancelSearchOptions,
-    comicBlocked, search, gotoSearchPage,
+    comicBlocked, search, gotoSearchPage, canFillPage: pool.canFillPage,
   }
 }
 

@@ -11,8 +11,12 @@ export type Edition = Awaited<ReturnType<typeof loadEdition>> & {
 export type PreparedBody = { html: string; title: string; images: string[]; sourceName: string; sourceId?: number }
 
 export async function loadEdition(source: BookSource, url: string, signal: AbortSignal, fresh = false) {
-  const info = source.ruleBookInfo ? await bookInfo(source,url,{signal,fresh}) : null
-  const result = await tocResult(source,url,info?.tocUrl || undefined,{signal,fresh})
+  // 和详情页一致。目录地址从详情解析时串行，其余源并行读取，由底层合并相同页面的在途请求。
+  const detail = source.ruleBookInfo ? bookInfo(source, url, {signal, fresh}) : Promise.resolve(null)
+  const directory = source.ruleBookInfo?.tocUrl
+    ? detail.then(info => tocResult(source, url, info?.tocUrl || undefined, {signal, fresh}))
+    : tocResult(source, url, undefined, {signal, fresh})
+  const [info, result] = await Promise.all([detail, directory])
   if (result.warning || !result.chapters.some(isReadableChapter)) throw Error('目录未能完整载入')
   const list = result.chapters
   const latest = info?.lastChapter || list.slice().reverse().find(isReadableChapter)?.name

@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { subscriptionRoutes } from '../subscriptions'
 import { cached, invalidate } from '../../lib/cache'
 import { publicSourceLevels, setSourceSpecial } from '../../lib/sourceLevel'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
@@ -103,6 +104,7 @@ comic.post('/sign', async (c) => {
 
 const admin = new Hono<{ Bindings: Bindings }>()
 admin.use('*', requireAdmin())
+admin.route('/subscriptions', subscriptionRoutes('comic'))
 /**
  * 写操作后统一清源缓存。挂在这里而不是逐个路由里加，
  * 是为了让以后新增的写接口自动也生效，不会漏。

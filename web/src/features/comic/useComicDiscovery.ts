@@ -1,6 +1,5 @@
-import { loadFeatured } from '@/features/reader/discoveryRows'
 import { mediaPages } from '@/lib/mediaPages'
-import { runSources } from '@/lib/mediaTasks'
+import { TTL } from '@/lib/sessionCache'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { toast } from '@/lib/toast'
 import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
@@ -8,7 +7,7 @@ import { callSource, type LoadedSource } from './comicWorker'
 import { comicTagSuggestions } from './comicTagSuggestions'
 import { mergeCategoryPreset } from './comicCategoryPreset'
 import { loadSearchLevels } from '@/lib/sourceSearch'
-import { previewRow, readBatch, readCatalog, type Catalog, type ListedComic, type SectionRow } from './comicCatalog'
+import { discoverComics, readBatch, type Catalog, type ListedComic, type SectionRow } from './comicCatalog'
 import type { ComicNavigation } from './navigation'
 import type { ComicSourcesModel } from './useComicSources'
 import type { ComicSearchModel } from './useComicSearch'
@@ -54,36 +53,49 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
   const catPage = ref(1)
   const catHasNext = ref(false)
 
-  async function loadHome(signal: AbortSignal, fresh: boolean) {
-    const targets = srcKey.value ? sources.value.filter(s => s.key === srcKey.value) : sources.value
-    const entries = new Map<string, Catalog>()
-    await runSources(targets, signal, src => readCatalog(src, signal, fresh), entry => {
-      if (entry.parts.length) entries.set(entry.src.key, entry)
+  // 只在本次路由、当前书源配置中复用成功结果。底层请求仍由 callSource 按源版本去重。
+  type Home = { at: number; catalogs: Catalog[]; rows: SectionRow[]; complete: boolean }
+  const recent = new Map<string, Home>()
+  let session: AbortSignal | undefined
+  let suspended = false
+  let pending = false
+  let switchTimer: ReturnType<typeof setTimeout> | undefined
+  function showCatalogs(entries: Catalog[]) {
+    catCatalog.value = entries
+    if (!catSource.value || !entries.some(entry => entry.src.key === catSource.value?.key)) {
+      catSource.value = entries[0]?.src ?? null
+    }
+  }
+
+  async function loadHome(signal: AbortSignal, fresh: boolean, key: string) {
+    const owner = bootScope.signal
+    if (!owner || owner.aborted || signal.aborted) return
+    const at = Date.now()
+    function remember(complete: boolean) {
+      recent.set(key, { at, catalogs: catCatalog.value, rows: sections.value, complete })
+    }
+    let received = false
+    const result = await discoverComics({
+      sources: () => key ? sources.value.filter(src => src.key === key) : sources.value,
+      remaining: key ? undefined : waitForSources(),
+      sourceIds, signal, fresh,
+      publishCatalogs(entries) {
+        if (!owner.aborted) showCatalogs(entries)
+      },
+      publishRows(rows) {
+        if (owner.aborted) return
+        received = true
+        sections.value = rows
+        loadingHome.value = false
+        remember(false)
+      },
     })
     throwIfAborted(signal)
-    catCatalog.value = targets.flatMap(src => entries.get(src.key) ?? [])
-    catSource.value = catCatalog.value[0]?.src ?? null
-    const jobs = catCatalog.value.flatMap(({ src, parts }) =>
-      parts.flatMap(part => part.items).map((item, index) => ({ src, item, index })))
-    let verification = false
-    const describe = ({ item }: typeof jobs[number]) => ({
-      title: item.kind === 'ranking' ? item.category + ' · ' + item.label : item.label,
-      ranked: item.kind === 'ranking',
-    })
-    await loadFeatured(jobs, signal, describe, async job => {
-      const { src, item, index } = job
-      try {
-        const result = await previewRow(src, sourceIds.get(src.key) ?? 0, item, signal, fresh)
-        return result && {
-          ...result, ...describe(job), key: JSON.stringify([src.key, index]), src, sourceName: src.name,
-        }
-      } catch (error) {
-        if (String(error).includes('浏览器验证')) verification = true
-        return null
-      }
-    }, row => JSON.stringify([row.src.key, row.items.map(x => x.id)]), rows => { sections.value = rows })
-    throwIfAborted(signal)
-    if (!sections.value.length && jobs.length) homeErr.value = verification ? '源站要求浏览器验证，请切换漫画源' : '书源暂未返回可用内容'
+    if (owner.aborted || owner !== bootScope.signal) return
+    if (!sections.value.length && (result.hasCatalog || result.failed)) {
+      homeErr.value = result.verification ? '源站要求浏览器验证，请切换漫画源' : '书源暂未返回可用内容'
+    }
+    if (received) remember(!result.failed)
   }
 
   async function retryHome() {
@@ -104,6 +116,14 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
   const pages = mediaPages<ListedComic>(comic => JSON.stringify([comic.sourceKey, String(comic.id)]), true)
   let catPresetSource: string | null = null
   let catSeq = 0
+  let failedPage = 1
+  let retryWithPool = false
+
+  function retryCategory() {
+    if (curCat.value && catError.value && !loadingCat.value) {
+      return loadCategory(curCat.value, failedPage, { keepPool: retryWithPool, retainFilters: retryWithPool })
+    }
+  }
 
   function canExploreMore(src: LoadedSource | null): boolean {
     const id=src ? sourceIds.get(src.key) : undefined
@@ -170,6 +190,7 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
       window.scrollTo({ top: 0, behavior: 'instant' })
     }
     loadingCat.value = true
+    let started = false
     try {
       if (reset && !opts?.retainFilters && !item.kind) {
         const filters = await callSource<CategoryFilter[]>(src.key, '__categoryOptions', [item.category, item.param], undefined, signal)
@@ -185,17 +206,22 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
         }
       }
       const filters = catFilters.value.map(f => f.value)
-      const batch = await pages(page, signal, n => readBatch(src, item, n, signal, filters), reset)
+      started = true
+      const batch = await pages(page, signal, n => readBatch(src, item, n, signal, filters), reset, items => {
+        catItems.value = items
+        catPage.value = page
+      })
       if (seq !== catSeq || signal.aborted) return
       catHasNext.value = batch.more
       if (!batch.items.length && page > 1) return
       catItems.value = batch.items
       catPage.value = page
-    } catch (e) {
-      if (isAbortError(e) || signal.aborted) return
+    } catch {
+      if (signal.aborted) return
       if (seq === catSeq) {
-        if (page === 1) catError.value = '此栏目暂时不可用，请重试或切换栏目'
-        else toast('加载失败，请重试翻页', 'err')
+        failedPage = page
+        retryWithPool = started
+        catError.value = catItems.value.length ? '部分内容未能加载' : '此栏目暂时不可用，请重试或切换栏目'
       }
     } finally {
       if (seq === catSeq && !signal.aborted) loadingCat.value = false
@@ -259,50 +285,88 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
     query.clearResults()
   }
   // 换源后首页分区和分类都跟着换；旧源的在途请求一并中止
-  async function reloadHome(fresh = false) {
+  function reloadHome(fresh = false, switching = false) {
+    clearTimeout(switchTimer)
     const signal = homeScope.next()
-    cancelLists()
-    cancelSearch()
-    sections.value = []
-    catCatalog.value = []
-    catSource.value = null
-    catItems.value = []
-    curCat.value = null
-    catFilters.value = []
-    catPage.value = 1
-    catHasNext.value = false
-    homeErr.value = ''
-    loadingHome.value = true
-    try {
-      if (!srcKey.value) await waitForSources()
-      if (signal.aborted || !bootScope.signal || bootScope.signal.aborted) return
-      await loadHome(signal, fresh)
-    } catch (error) {
-      if (!signal.aborted && !isAbortError(error)) homeErr.value = '分区加载失败'
-    } finally {
-      if (!signal.aborted) loadingHome.value = false
+    const key = srcKey.value
+    if (session !== bootScope.signal) {
+      recent.clear()
+      session = bootScope.signal
     }
+    if (switching) {
+      cancelLists()
+      cancelSearch()
+      sections.value = []
+      catCatalog.value = []
+      catSource.value = null
+      catItems.value = []
+      curCat.value = null
+      catFilters.value = []
+      catPage.value = 1
+      catHasNext.value = false
+      catError.value = ''
+      catPresetSource = null
+    }
+    homeErr.value = ''
+    pending = suspended = loadingHome.value = false
+    for (const [name, home] of recent) {
+      if (Date.now() - home.at >= TTL.explore) recent.delete(name)
+    }
+    const cached = recent.get(key)
+    if (!fresh && cached) {
+      showCatalogs(cached.catalogs)
+      sections.value = cached.rows
+      if (cached.complete) return
+    }
+    if (stage.value === 'results') {
+      suspended = true
+      return
+    }
+    loadingHome.value = !sections.value.length
+    pending = true
+    async function start() {
+      try {
+        await loadHome(signal, fresh, key)
+      } catch (error) {
+        if (!signal.aborted && !isAbortError(error) && !sections.value.length) homeErr.value = '分区加载失败'
+      } finally {
+        if (!signal.aborted) pending = loadingHome.value = false
+      }
+    }
+    // 连续切源只向最后一个源发送请求。分类页切源后立即提交搜索也能取消这次预览。
+    if (switching) switchTimer = setTimeout(start, 100)
+    else void start()
   }
 
   watch(srcKey, () => {
     resetPublicSearch()
-    if(!booting.value)void reloadHome()
-  })
+    if (!booting.value) reloadHome(false, true)
+  }, { flush: 'sync' })
+
+  watch(stage, current => {
+    if (current === 'results' && pending) {
+      clearTimeout(switchTimer)
+      homeScope.abort()
+      pending = loadingHome.value = false
+      suspended = true
+    } else if (current === 'home' && suspended && !booting.value) reloadHome()
+  }, { flush: 'sync' })
 
   onBeforeUnmount(() => {
+    clearTimeout(switchTimer)
     homeScope.abort()
     categoryScope.abort()
   })
   onMounted(async () => {
     await boot()
     if (!bootScope.signal || bootScope.signal.aborted) return
-    await reloadHome()
+    reloadHome()
   })
 
   return {
     sections, cancelLists, leaveResults, loadingHome, homeErr,
     catFilters, catCatalog, catParts, catSource, switchCatalog, curCat, catItems, loadingCat, catPage,
-    catHasNext, retryHome, catError, catalogTitle, onMore, canExploreMore, openExploreMore, loadCategory, gotoCatPage,
+    catHasNext, retryHome, retryCategory, catError, catalogTitle, onMore, canExploreMore, openExploreMore, loadCategory, gotoCatPage,
     browseSort, browseShown, browseEmpty, openBrowseCat, SORT_OPTIONS, localTagSuggestions,
   }
 }

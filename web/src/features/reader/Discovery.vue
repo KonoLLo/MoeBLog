@@ -5,25 +5,30 @@ import {toast} from '@/lib/toast'
 import {originals,snapshot,type SnapshotKind} from './sourceSnapshot'
 import {isFeaturedChart} from './discoveryRows'
 import {computed,ref,watch,type Component} from 'vue'
-import {ChevronRight,BookOpen,Bookmark} from 'lucide-vue-next'
+import {ChevronRight,BookOpen,Bookmark,History} from 'lucide-vue-next'
 import ShelfPanel from './ShelfPanel.vue'
+import ReadingHistory from './ReadingHistory.vue'
+import type { ReadingHistory as HistoryModel } from './readingHistory'
 import type { Picture } from '@/lib/shelfTypes'
 import type { LibraryTools, ShelfItem } from './shelfUpdates'
 import SearchBar from '@/components/SearchBar.vue'
 import CatalogSearch from './CatalogSearch.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import LazyImage from '@/components/LazyImage.vue'
-const props=defineProps<{kind?:string,catalog?:boolean,snapshotSourceId?:number,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:ShelfItem[],tools:LibraryTools,suggestions?:readonly {value:string;label:string;detail:string}[],searchComponent?:Component}>()
-const emit=defineEmits(['home','restored','library','retry','browse','search','pick','saved','resume','more','picture'])
+const props=defineProps<{kind?:string,catalog?:boolean,snapshotSourceId?:number,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:ShelfItem[],tools:LibraryTools & {history: HistoryModel},suggestions?:readonly {value:string;label:string;detail:string}[],searchComponent?:Component}>()
+const emit=defineEmits(['home','restored','library','retry','browse','search','pick','saved','resume','more','picture','history'])
 const query=defineModel<string>('query',{required:true})
 const source=defineModel<string|number>('source',{required:true})
 const library=ref(false)
-function showHome(shelf: boolean) {
+const {active:history,query:historyQuery} = props.tools.history
+function showHome(shelf: boolean, recent=false) {
+  history.value = recent
   library.value = shelf
   if (props.catalog) emit('home')
 }
 function browse() {
   if (props.catalog) return
+  history.value = false
   library.value = false
   emit('browse')
 }
@@ -116,7 +121,8 @@ watch(source,()=>broken.value.clear())
 const previous=ref<any[]>([])
 watch(()=>[props.snapshotKind,props.snapshotSourceId,source.value,props.loading,props.sections,props.error],()=>{
   previous.value=[]
-  if(!props.snapshotKind || props.loading || source.value==null || (!props.sections.length&&!props.error))return
+  if(!props.snapshotKind || source.value==null) return
+  if(props.loading ? props.sections.length : !props.sections.length && !props.error) return
   try{previous.value=snapshot(props.snapshotKind,source.value,props.sections,localStorage,props.snapshotSourceId)}catch{}
 },{immediate:true})
 // 旧缓存可能只保留栏目名。只在精选页把榜单排在前面，分类仍按源顺序浏览。
@@ -133,23 +139,36 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
 <section class="discovery">
  <div class="d-head browse-hero card">
    <div class="d-nav"><h1>{{kind||"漫画"}}</h1>
-     <button :class="{active:!library && !catalog}" :aria-pressed="!library && !catalog" @click="showHome(false)">精选</button>
+     <button :class="{active:!library && !catalog && !history}" :aria-pressed="!library && !catalog && !history" @click="showHome(false)">精选</button>
      <button v-if="canBrowse || catalog" :class="{active:catalog}" :aria-pressed="catalog" @click="browse">分类</button>
      <button :class="{active:library}" :aria-pressed="library" @click="showHome(true)"><Bookmark :size="16"/>我的书架<span v-if="shelf.length">{{shelf.length}}</span></button>
+     <button :class="{active:history}" :aria-pressed="history" aria-label="阅读历史" title="阅读历史" @click="showHome(false,true)">
+       <History :size="17"/><span class="history-caption">历史</span>
+     </button>
    </div>
-   <SearchBar v-if="library" v-model="shelfQuery" placeholder="搜索书架" @submit="submitShelfSearch">
+   <SearchBar v-if="history" v-model="historyQuery" placeholder="搜索阅读历史" @submit="submitShelfSearch" />
+   <SearchBar v-else-if="library" v-model="shelfQuery" placeholder="搜索书架" @submit="submitShelfSearch">
      <SelectMenu :model-value="shelfGroup" :options="groupOptions" sr-label="书架分组" @update:model-value="shelfGroup=String($event)"/>
    </SearchBar>
    <CatalogSearch v-else v-model:query="query" v-model:source="source" :defer-source="catalog"
      :kind="kind || '漫画'" :options="options" :search-component="searchComponent" :suggestions="suggestions" @search="emit('search')" />
  </div>
 
- <div v-if="!catalog && !library && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">
+ <p v-if="!catalog && !library && !history && loading && previous.length" role="status" class="mt-3 text-sm text-dim">正在更新，暂时显示上次加载的栏目</p>
+ <div v-if="!catalog && !library && !history && !loading && snapshotKind && !sections.length && error" role="status" class="flex flex-wrap gap-2 items-center text-sm text-dim">
    <span>{{ error }}{{ previous.length ? ' · 显示本机上次加载的栏目' : '' }}</span>
    <a :href="originals[snapshotKind]" target="_blank" rel="noopener noreferrer" class="btn btn-soft btn-sm">原站榜单</a>
    <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button>
  </div>
- <div v-if="library" class="d-library">
+ <div v-if="history" class="d-library">
+    <div v-if="owner?.syncError.value" role="status" class="text-sm text-err">
+      {{owner.syncError.value}} <button class="btn btn-soft btn-sm" @click="owner.refresh()">重试</button>
+    </div>
+    <ReadingHistory v-if="owner?.mode.value !== 'checking'" :history="tools.history" :loading="loading"
+      @open="(row,resume)=>emit('history',row,resume)" />
+    <p v-else-if="!owner?.syncError.value" role="status" class="empty">加载阅读历史…</p>
+ </div>
+ <div v-else-if="library" class="d-library">
     <div v-if="owner?.syncError.value" class="tools text-sm text-err" role="status">
       {{owner.syncError.value}} <button class="btn btn-soft btn-sm" @click="owner.refresh()">重试</button>
     </div>
@@ -171,7 +190,7 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
    <div class="volumes">
     <button v-for="(b,i) in row.items.slice(0,split?(row.ranked?3:6):6)" :key="b.id" @click="pick(b)">
      <span class="jacket">
-      <slot v-if="b.cover&&!broken.has(b.cover)" name="cover" :item="b">
+      <slot v-if="b.cover && (sections.length || !loading) && !broken.has(b.cover)" name="cover" :item="b">
         <LazyImage :src="b.cover" alt="" class="h-full w-full object-cover" @error="broken.add(b.cover)"/>
       </slot>
       <span v-else class="paper"><BookOpen :size="20"/><b>{{b.title}}</b></span>
@@ -187,6 +206,13 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
 </section>
 </template>
 <style scoped>
+.d-nav { min-width:0; overflow-x:auto; scrollbar-width:none }
+.d-nav > * { flex-shrink:0 }
+.d-nav button .history-caption { background:none; color:inherit; padding:0; font-size:inherit }
+@media(max-width:480px), (min-width:761px) and (max-width:970px) {
+  .d-nav .history-caption { display:none }
+}
+@media(max-width:420px) { .discovery .d-head .d-nav { gap:clamp(3px,calc(15vw - 45px),14px) } }
 
 .bookcase{display:grid;gap:36px;margin-top:32px}
 .bookcase.split{grid-template-columns:1.83fr 1fr;gap:4%}

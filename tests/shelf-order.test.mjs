@@ -54,7 +54,7 @@ async function mountLibrary(t, kind, owner) {
   let library, rows
   app = renderer.createApp({
     setup() {
-      const registry = { sources: ref([{ sourceId: 1 }, { sourceId: 2 }]), curSource: ref({ sourceId: 1 }) }
+      const registry = { sources: ref([1,2].map(sourceId => ({sourceId, key:String(sourceId), name:'源'+sourceId}))), curSource: ref({ sourceId: 1 }) }
       library = (kind === 'book' ? useBookLibrary : useComicLibrary)(registry, { sections: ref([]) })
       rows = useShelfUpdates(library, () => library.displayShelf.value).rows
       return () => null
@@ -69,6 +69,54 @@ async function mountLibrary(t, kind, owner) {
 }
 
 for (const kind of ['book', 'comic']) {
+  test(kind + ' 历史独立于书架，按源去重，筛选、隐藏和再读不额外请求', async t => {
+    const { library, storage, historyKey, entries } = await mountLibrary(t, kind, false)
+    const { history, shelf } = library
+    const previous = storage.get('moe.shelf.' + kind)
+    const id = 'outside'
+    const chapterKey = JSON.stringify(['1', kind === 'comic' ? id : 'chapter', ...(kind === 'comic' ? ['chapter'] : [])])
+    const data = kind === 'book'
+      ? { title:'山海', sourceId:1, srcIndex:0, bookUrl:id, chapter:'第三章', chapterUrl:'chapter' }
+      : { title:'山海', sourceKey:'1', comicId:id, ep:'第三章', epKey:chapterKey }
+    let clock = 100
+    t.mock.method(Date, 'now', () => ++clock)
+    const before = fetch.mock.callCount()
+    shelf.remember(chapterKey, kind === 'book' ? 0.39 : 8.3)
+    library.saveProgress(id, data)
+    history.active.value = true
+    assert.equal(history.count.value,2)
+    assert.equal(history.rows.value[0].sourceName, '源1')
+    assert.equal(history.rows.value[0].position,kind === 'book' ? '本章 39%' : '第 9 页')
+    history.query.value = '第三章'
+    assert.deepEqual(history.rows.value.map(r=>r.id),[id])
+    const saved = storage.get(historyKey)
+    history.hide(history.rows.value)
+    assert.equal(history.rows.value.length,0)
+    history.active.value = false
+    history.active.value = true
+    assert.equal(history.count.value,1)
+    assert.equal(storage.get(historyKey),saved)
+    assert.equal(storage.get('moe.shelf.'+kind),previous)
+    assert.equal(shelf.items.value.length,entries.length)
+    library.saveProgress(id,data)
+    assert.deepEqual(history.rows.value.map(r=>r.id),[id,'A'])
+    assert.equal(fetch.mock.callCount(),before)
+  })
+  test(kind + ' 云端历史仅展示管理员记录，隐藏标记不含书名和来源地址，访客数据不变', async t => {
+    const { library, storage, historyKey, serverRead } = await mountLibrary(t,kind,true)
+    const { history } = library
+    const guest = storage.get(historyKey)
+    history.active.value = true
+    serverRead({id:'cloud-id',source:'1',title:'云端阅读'},90)
+    await library.ownerProgress.refresh()
+    await nextTick()
+    assert.deepEqual(history.rows.value.map(r=>r.id),['cloud-id','B'])
+    history.hide([history.rows.value[0]])
+    assert.deepEqual(history.rows.value.map(r=>r.id),['B'])
+    assert.doesNotMatch(storage.get('moe.history.hidden.'+kind+'.owner'),/cloud-id|云端阅读/)
+    assert.equal(storage.get(historyKey),guest)
+    assert.equal(storage.has('moe.history.hidden.'+kind+'.guest'),false)
+  })
   test(kind + ' 访客同名 ID 按来源区分，重读后立即刷新，保留原书架下标', async t => {
     const { library, order, read, storage, historyKey, entries } = await mountLibrary(t, kind, false)
     let clock = 100
@@ -106,6 +154,7 @@ test('访客图片小说仅更新已收藏作品的时间，不持久化图片�
   const data = { sourceId: 1, srcIndex: 0, title: '图书', chapter: '一', chapterUrl: 'temp-image' }
   library.saveProgress('B', data, true)
   library.saveProgress('other', data, true)
+  assert.equal(library.history.rows.value.some(row=>row.id==='other' && row.chapter==='一'), true)
   assert.deepEqual(order(), [2, 1, 0])
   assert.equal(library.displayShelf.value[2].resume, false)
   assert.doesNotMatch(storage.get(historyKey), /temp-image|other/)

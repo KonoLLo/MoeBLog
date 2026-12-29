@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import '@/styles/source-admin.css'
 import DefaultSource from "./DefaultSource.vue"
+import SourceSubscriptions from './SourceSubscriptions.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown, ChevronUp, Download, Loader2, Search, Settings2, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from './sourceOrder'
-import ComicSourceDiagnostics from './ComicSourceDiagnostics.vue'
 import ComicSourceOptions from './ComicSourceOptions.vue'
 import SourceConfigModal from './SourceConfigModal.vue'
 
@@ -36,7 +36,8 @@ interface ComicSourceDetail extends ComicSourceRow {
 
 const emit = defineEmits<{ unauthorized: [] }>()
 
-const diagnosticTarget = ref<ComicSourceRow>()
+const SourceDiagnostics = defineAsyncComponent(() => import('./SourceDiagnostics.vue'))
+const diagnosticTargets = ref<ComicSourceRow[]>([])
 const optionsTarget = ref<ComicSourceRow>()
 const CAPI = '/api/comic/admin'
 
@@ -256,6 +257,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </div>
       <div class="src-head-actions">
         <DefaultSource kind="comic" :items="sources" />
+        <SourceSubscriptions kind="comic" @changed="load" @unauthorized="emit('unauthorized')" />
         <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
       </div>
     </div>
@@ -304,6 +306,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <span>已选 <b>{{ selected.size }}</b> 个</span>
           <button type="button" class="src-btn" @click="batch('enable')">启用</button>
           <button type="button" class="src-btn" @click="batch('disable')">停用</button>
+          <button type="button" class="src-btn" @click="diagnosticTargets = sources.filter(s => selected.has(s.id))">批量诊断</button>
           <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
           <span class="src-spacer"></span>
           <button type="button" class="src-btn" @click="clearSel">取消选择</button>
@@ -387,7 +390,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     <button type="button" class="src-btn accent" aria-label="书源选项" @click="optionsTarget = s">
                       <span><span class="hidden min-[380px]:inline">书源</span>选项</span>
                     </button>
-                    <button type="button" class="src-btn" @click="diagnosticTarget = s">诊断</button>
+                    <button type="button" class="src-btn" @click="diagnosticTargets = [s]">诊断</button>
                     <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 ' + s.name" @click="openConfig(s)">
                       <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
                       <Settings2 v-else class="size-3.5" />配置
@@ -424,7 +427,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div class="src-fold-body">
           <p class="src-hint">
             从订阅导入会把订阅里所有 <code>.js</code> 脚本拉下来导入，标识重复的跳过。一次最多 20 个，剩下的再点一次导入。
-            导入时会预检脚本里用到的接口。不支持的（XPath、JS 规则、登录、收藏）会在运行时提示。
+            导入后可在「诊断」查看脚本声明的接口，按需验证搜索、分类和正文图片。
           </p>
         </div>
       </details>
@@ -476,7 +479,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 </label>
               </div>
               <p class="src-modal-note">
-                导入时会预检脚本里用到的接口。不支持的（XPath、JS 规则、登录、收藏）会在运行时提示。
+                导入后可在「诊断」查看脚本声明的接口，按需验证搜索、分类和正文图片。
               </p>
             </div>
             <div v-show="modalTab === 'sub'" class="src-tab-panel" role="tabpanel">
@@ -511,7 +514,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </div>
     </div>
 
-    <ComicSourceDiagnostics v-if="diagnosticTarget" :id="diagnosticTarget.id" :name="diagnosticTarget.name" @close="diagnosticTarget = undefined" />
+    <SourceDiagnostics v-if="diagnosticTargets.length" kind="comic" :targets="diagnosticTargets" @close="diagnosticTargets = []" />
     <ComicSourceOptions v-if="optionsTarget" :source-key="optionsTarget.source_key" :id="optionsTarget.id" :name="optionsTarget.name" @close="optionsTarget = undefined" />
     <SourceConfigModal
       v-if="configTarget"

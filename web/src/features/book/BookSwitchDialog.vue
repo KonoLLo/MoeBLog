@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeftRight, Check, Loader2, X } from 'lucide-vue-next'
 import { isReadableChapter } from './chapterChoice'
-import { volumeNames } from './editionMatch'
+import { chapterFilter, volumeNames } from './editionMatch'
 import type { BookSwitch, SwitchRange } from './useBookSwitch'
 
 const props = defineProps<{ model: BookSwitch }>()
@@ -21,12 +21,12 @@ const filter = ref('')
 const limit = ref(40)
 const volumes = computed(()=>volumeNames(edition.value?.list || []))
 const labels = computed(()=>edition.value?.list.map((c,i)=>[volumes.value[i],c.name].filter(Boolean).join(' · ')) || [])
+const filterChapters = computed(()=>chapterFilter(edition.value?.list || [],labels.value))
 const options = computed(()=>{
   const list = edition.value?.list || []
-  const q = filter.value.trim().normalize('NFKC').toLowerCase()
-  const ranked = q ? [] : match.value?.ranked || []
-  const other = list.flatMap((c,i)=>isReadableChapter(c) && !ranked.includes(i) &&
-    (!q || labels.value[i].normalize('NFKC').toLowerCase().includes(q)) ? [i] : [])
+  if (filter.value.trim()) return filterChapters.value(filter.value)
+  const ranked = match.value?.ranked || []
+  const other = list.flatMap((c,i)=>isReadableChapter(c) && !ranked.includes(i) ? [i] : [])
   return [...ranked,...other]
 })
 watch([filter,edition],()=>{ limit.value = 40 })

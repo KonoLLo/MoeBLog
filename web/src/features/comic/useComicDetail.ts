@@ -11,6 +11,7 @@ import type { ComicSourcesModel } from './useComicSources'
 import type { ComicLibraryModel } from './useComicLibrary'
 import type { ComicImagesModel } from './useComicImages'
 import { categoryRequest, type CategoryItem } from './category'
+import { loadComicEdition, type ComicEdition } from './comicEdition'
 
 export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel, library: ComicLibraryModel, media: ComicImagesModel) {
   const { stage, fromStage, err } = nav
@@ -19,13 +20,6 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
   const detailScope = new RequestScope()
   const detail = ref<Comic | null>(null)
   const episodes = ref<Chapter[]>([])
-  // Only reverse clearly descending feeds. Preserve specials, grouped volumes and stable source IDs.
-  function readingOrder(list:Chapter[]){
-    if(list.some(x=>x.group))return list
-    const nums=list.map(x=>Number(x.title?.normalize('NFKC').match(/(?:第\s*)?(\d+(?:\.\d+)?)\s*[話话章回集]/)?.[1])).filter(Number.isFinite)
-    if(nums.length>=2&&nums[0]>nums[nums.length-1]&&nums.every((n,i)=>!i||n<=nums[i-1]))return list.slice().reverse()
-    return list
-  }
   const chapterPage = ref(1)
   const chapterGroup = ref(0)
   // Episodes are replaced as whole snapshots; avoid reactive subscriptions for
@@ -167,7 +161,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
 
   let openToken = 0
 
-  async function openComic(sourceKey: string, comicId: string, retry = false) {
+  async function openComic(sourceKey: string, comicId: string, retry = false, prepared?: ComicEdition) {
     // 从分区页/结果页/浏览页点进来的，返回时还回原列表，不把人丢回首页
     const token = ++openToken
     const signal = detailScope.next()
@@ -191,11 +185,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     err.value = ''
     curComic.value = { sourceKey, comicId }
     try {
-      const callOpts = retry ? { fresh: true } : undefined
-      const [d, eps] = await Promise.all([
-        callSource<Comic>(sourceKey, 'loadComicDetails', [comicId], undefined, signal, callOpts),
-        callSource<{ episodes: Chapter[] }>(sourceKey, 'loadEpisodes', [comicId], undefined, signal, callOpts),
-      ])
+      const edition = prepared ?? await loadComicEdition(sourceKey, comicId, signal, retry)
       if (
         token !== openToken ||
         signal.aborted ||
@@ -203,8 +193,8 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
         curComic.value?.comicId !== comicId
       )
         return
-      detail.value = d
-      episodes.value = readingOrder(eps?.episodes ?? [])
+      detail.value = edition.info
+      episodes.value = edition.list
       locateEpisode(recentEp.value)
     } catch (e) {
       if (isAbortError(e) || signal.aborted || token !== openToken) return

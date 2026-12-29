@@ -7,7 +7,7 @@ const props = defineProps<{
   kind: string
   deferSource?: boolean
   searchComponent?: Component
-  options: SelectOption[]
+  options: (SelectOption & { browseOnly?: boolean })[]
   suggestions?: readonly { value: string; label: string; detail: string }[]
 }>()
 const query = defineModel<string>('query', { required: true })
@@ -31,7 +31,8 @@ async function submit() {
 
 <template>
   <component :is="searchComponent || SearchBar" v-model="query"
-    :placeholder="'搜索' + kind" :suggestions="selected === source ? suggestions : undefined" @submit="submit">
+    :placeholder="options.find(item => item.value === selected)?.browseOnly ? '仅浏览，搜索其他普通源' : '搜索' + kind"
+    :suggestions="selected === source ? suggestions : undefined" @submit="submit">
     <SelectMenu v-if="options.length" :model-value="selected" :options="options" sr-label="搜索来源" @update:model-value="pick" />
   </component>
 </template>

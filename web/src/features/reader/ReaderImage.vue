@@ -195,11 +195,12 @@ function scheduleRetry(current: number, configFailed=false) {
 }
 
 function retryNow() {
+  if (!broken.value) return
   if(!props.publicOnly)props.pageCache?.take(props.cacheKey ?? props.src)
-  start(false)
+  start(false, true)
 }
 
-function start(keepAttempt = false) {
+function start(keepAttempt = false, manual = false) {
   if (!keepAttempt) {
     resetState()
   } else {
@@ -247,7 +248,7 @@ function start(keepAttempt = false) {
           scheduleRetry(current)
         })
       }else if (props.worker && props.sourceKey && (!props.directFirst || keepAttempt)) {
-        loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal, attempt > 0)
+        loadImage(props.sourceKey, src, props.comicId, props.epId, props.thumb, ctrl.signal, manual || attempt > 0)
           .then((buf) => {
             if (current !== token || ctrl.signal.aborted) return
             ensureBlobDecode(current)
@@ -463,7 +464,7 @@ function onLoad(event: Event) {
 <template>
   <div ref="wrap" class="relative w-full" :class="props.wrapClass || 'min-h-[120px]'">
     <div
-      v-if="(props.pageCache || props.publicOnly) && !props.paged && !loaded && (!broken || props.loadingRank != null)"
+      v-if="(props.pageCache || props.publicOnly) && !props.paged && !loaded"
       aria-hidden="true"
       class="mx-auto w-full"
       :style="{ aspectRatio: aspect, maxWidth: props.maxWidth + 'px' }"
@@ -486,7 +487,7 @@ function onLoad(event: Event) {
     <button
       v-else-if="broken"
       type="button"
-      :class="{ 'absolute inset-0': props.loadingRank != null }"
+      :class="{ 'absolute inset-0': (props.pageCache || props.publicOnly) && !props.paged }"
       class="flex min-h-[120px] w-full flex-col items-center justify-center gap-1.5 px-2 py-6 text-[13px] text-faint transition-colors hover:text-dim"
       @click="retryNow"
     >

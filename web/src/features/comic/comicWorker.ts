@@ -23,6 +23,7 @@ export interface PublicSearchGroup {
 }
 
 export interface LoadedSource {
+  canSearch?: boolean
   configuredKey?: string
   key: string
   name: string

@@ -189,13 +189,15 @@ export function useBookReader(
         if(seq!==readSeq||signal.aborted)return
         imagePages.value=pages.urls
         imageRecent.value=chapter
-        const offset=fromEnd?1:resume?(ownerProgress.active.value ? shelf.positions.value[posKey(chapter.url)]??0 : imagePositions.get(chapter.url)??0):0
+        const visit = library.guestImages.value.get(posKey(b.url))
+        const previous = visit?.chapterUrl === chapter.url ? visit.offset : undefined
+        const offset=fromEnd?1:resume?(ownerProgress.active.value ? shelf.positions.value[posKey(chapter.url)]??0 : imagePositions.get(chapter.url)??previous??0):0
         loadingChapter.value=false
         await nextTick()
         if(seq!==readSeq||signal.aborted)return
         restorePosition(offset)
-        recordPosition()
         rememberChapter(chapter, true)
+        recordPosition()
         return
       }
       const keys = chapterUrls(chapter).map(posKey)
@@ -216,8 +218,8 @@ export function useBookReader(
       updateReading()
       stream.nearEdge(false)
     } catch (e) {
-      if (isAbortError(e) || signal.aborted || seq !== readSeq) return
-      if (seq === readSeq) err.value = e instanceof Error ? e.message : '正文加载失败'
+      if (signal.aborted || seq !== readSeq || stage.value !== 'reader') return
+      err.value = !isAbortError(e) && e instanceof Error && e.message || '正文加载失败，请重试或换源。'
     } finally {
       if (seq === readSeq && !signal.aborted) loadingChapter.value = false
     }
@@ -258,7 +260,7 @@ export function useBookReader(
   function prefetchNext(chapter: Chapter) {
     const index = chapters.value.indexOf(chapter)
     const next = nextReadableChapter(chapters.value,index,1)
-    if (stream.enabled.value && (stream.loading.value===1 || stream.rows.value.some(row=>row.chapter.url===next?.url))) return
+    if (stream.enabled.value && (stream.loading.value===1 || stream.nextFailed.value || stream.rows.value.some(row=>row.chapter.url===next?.url))) return
     if (!next || next.url === chapter.url || chapterKind(next)!=='text' || chapterUrls(next).some(url => saved.value.some(x => x.key === bodyKey(next,url)))) return
     const src = sourceFor(next)
     if (!src) return

@@ -24,6 +24,8 @@ export function useComicStrip(
   const continuous = computed(() => !prefs.pages && prefs.continuous)
   const before = new RequestScope()
   const after = new RequestScope()
+  const loadingPrevious = ref(false)
+  const previousError = ref(false)
   const loadingNext = ref(false)
   const nextError = ref(false)
   const first = ref(0), last = ref(0), left = ref(0), right = ref(0)
@@ -51,6 +53,8 @@ export function useComicStrip(
   function cancelLoading() {
     before.abort()
     after.abort()
+    loadingPrevious.value = false
+    previousError.value = false
     loadingNext.value = false
     nextError.value = false
   }
@@ -112,15 +116,18 @@ export function useComicStrip(
     })
   }
 
-  async function prepare(delta: -1 | 1) {
+  async function prepare(delta: -1 | 1, manual = false) {
     const book = ctx.value
     const target = index.value + delta
     const ep = chapters.value[target]
     const scope = delta === 1 ? after : before
+    const loading = delta === 1 ? loadingNext : loadingPrevious
+    const failed = delta === 1 ? nextError : previousError
     if (!book || !ep || !continuous.value || document.hidden ||
-        (scope.signal && !scope.signal.aborted) || (delta === 1 ? following.value : previous.value)) return
+        loading.value || (failed.value && !manual) || (delta === 1 ? following.value : previous.value)) return
     const signal = scope.next()
-    if (delta === 1) { loadingNext.value = true; nextError.value = false }
+    loading.value = true
+    failed.value = false
     try {
       const data = await media.fetchEpisode(book, ep, signal)
       if (!data?.images?.length) throw Error('empty')
@@ -134,15 +141,18 @@ export function useComicStrip(
         if (anchor) keepAnchor(anchor, () => { previous.value = block })
       }
     } catch {
-      if (!signal.aborted && delta === 1) nextError.value = true
+      if (!signal.aborted) failed.value = true
     } finally {
-      if (!signal.aborted && delta === 1) loadingNext.value = false
+      if (!signal.aborted) loading.value = false
     }
   }
 
+  function retryPrevious() {
+    void prepare(-1, true)
+  }
+
   function retryNext() {
-    after.abort()
-    void prepare(1)
+    void prepare(1, true)
   }
 
   function readUp() {
@@ -191,7 +201,7 @@ export function useComicStrip(
     }
     onVisible(current.value, local, force)
     if (!continuous.value || document.hidden) return
-    if (near && !nextError.value) void prepare(1)
+    if (near) void prepare(1)
     if (direction < 0 && row.i <= 1 && !previous.value) void prepare(-1)
   }
 
@@ -221,5 +231,8 @@ export function useComicStrip(
     cleanup(() => observer.disconnect())
   })
   onUnmounted(() => { reset(); setReaderImageLimit(6) })
-  return { rows, rank, continuous, nextError, loadingNext, retryNext, readUp, reset, onScroll, measure, schedule, element, adjacent }
+  return {
+    rows, rank, continuous, previousError, loadingPrevious, retryPrevious, nextError, loadingNext, retryNext,
+    readUp, reset, onScroll, measure, schedule, element, adjacent,
+  }
 }

@@ -4,6 +4,7 @@ import { bookLoadFailure, bookLoadMessage } from './bookLoadStatus'
 import { bounded } from './bookPaging'
 import { chapterUrls, isReadableChapter } from './chapterChoice'
 import { search, sourceMediaKind, type Chapter } from './source'
+import { canSearchBook } from './source/search'
 import { chooseSearchSources, loadSearchLevels } from '@/lib/sourceSearch'
 import { within } from '@/lib/mediaRuntime'
 import { runSources } from '@/lib/mediaTasks'
@@ -55,7 +56,7 @@ export function useBookSwitch(page: {
       ? reader.temporarySource.value+'（仅本章，原来源为'+source+'）' : source
   })
   const work = computed(() => {
-    const hit = query.results.value.find(b=>b.srcIndex===srcIndex.value && b.url===book.value?.url)
+    const hit = query.namedResults(book.value?.name ?? '').find(b=>b.srcIndex===srcIndex.value && b.url===book.value?.url)
     return { name:book.value?.name || '', author:info.value?.author || hit?.author }
   })
   const identity = computed(() => {
@@ -63,7 +64,7 @@ export function useBookSwitch(page: {
     return e && workMatch(work.value,{name:e.info?.name || e.item.name,author:e.info?.author || e.item.author})
   })
   const match = computed(() => edition.value && anchor.value &&
-    matchEdition(chapters.value,anchor.value,edition.value.list))
+    matchEdition(chapters.value,anchor.value,edition.value.list,eligible))
   const target = computed(()=>edition.value?.list[chosen.value])
   function eligible(ch: Chapter) {
     if (!edition.value || !isReadableChapter(ch)) return false
@@ -122,10 +123,13 @@ export function useBookSwitch(page: {
       const available = chooseSearchSources(sources.value,s=>s.sourceId,levels,undefined,
         {exclude:(current.value || curSource.value)?.sourceId})
         .filter(src=>['text','image'].includes(sourceMediaKind(src)))
-      for (const item of query.results.value) if (available.includes(sources.value[item.srcIndex])) add(item)
+      // 合并同名时可能直接打开缓存中另一页的作品，优先使用已有结果，避免再发搜索。
+      for (const item of query.namedResults(work.value.name)) if (available.includes(sources.value[item.srcIndex])) add(item)
       const hit = candidates.value.find(c=>c.srcIndex===preferred?.srcIndex && c.url===preferred.url)
       if (hit) void inspect(hit)
-      const pending = available.filter(src=>!candidates.value.some(c=>sources.value[c.srcIndex]===src))
+      // 有可选版本时先交给读者选择，需要更多来源再用面板的重新查找。
+      if (!refresh && candidates.value.length) return
+      const pending = available.filter(src=>canSearchBook(src) && !candidates.value.some(c=>sources.value[c.srcIndex]===src))
       let failures = 0
       await runSources(pending,signal,async src=>{
         try { return await within(signal,12000,s=>search(src,work.value.name,1,{signal:s})) }

@@ -10,10 +10,22 @@ import { digestBytes, hmacBytes } from '/vendor/venera-digest-4.2.0.js'
 const rawFetch = self.fetch.bind(self)
 // Public proxy/sign requests must never carry the browser's site session.
 let remainingRequests = Infinity
-const nativeFetch = (input, init = {}) => {
-  if (remainingRequests <= 0) throw Error('诊断请求已达上限')
+let diagnosticFailure
+const nativeFetch = async (input, init = {}) => {
+  if (diagnosticFailure) throw diagnosticFailure
+  if (remainingRequests <= 0) {
+    diagnosticFailure = Error('诊断请求已达上限')
+    throw diagnosticFailure
+  }
   remainingRequests--
-  return rawFetch(input, { ...init, credentials: 'omit' })
+  const res = await rawFetch(input, { ...init, credentials: 'omit' })
+  // 诊断用独立 Worker。被限流或拒绝后即便脚本吞掉异常也不再发起请求。
+  if (remainingRequests !== Infinity && [401, 403, 429].includes(res.status)) {
+    void res.body?.cancel().catch(() => {})
+    diagnosticFailure = Error('HTTP ' + res.status)
+    throw diagnosticFailure
+  }
+  return res
 }
 const respond = self.postMessage.bind(self)
 // 仅宿主模块可创建固定地址的计算线程，漫画源仍看不到 Worker 构造函数。
@@ -595,7 +607,8 @@ async function fetchKey(url, referer, sourceKey) {
   if (!p) {
     p = (async () => {
       let lastError = null
-      for (let attempt = 0; attempt < 3; attempt++) {
+      const attempts = remainingRequests === Infinity ? 3 : 1
+      for (let attempt = 0; attempt < attempts; attempt++) {
         let r
         const signController = new AbortController()
         const signTimer = setTimeout(() => signController.abort(), 10000)
@@ -608,7 +621,7 @@ async function fetchKey(url, referer, sourceKey) {
           })
         } catch (e) {
           lastError = e
-          if (attempt < 2) {
+          if (attempt + 1 < attempts) {
             await sleep(350 * (attempt + 1))
             continue
           }
@@ -619,7 +632,7 @@ async function fetchKey(url, referer, sourceKey) {
         if (!r.ok) {
           lastError = new Error(`申请转发密钥失败（${r.status}）`)
           const retryable = r.status === 429 || r.status >= 500
-          if (!retryable || attempt >= 2) throw lastError
+          if (!retryable || attempt + 1 >= attempts) throw lastError
           const ra = Number(r.headers.get('retry-after') || '')
           await sleep(Number.isFinite(ra) && ra > 0 ? Math.min(2500, ra * 1000) : 400 * (attempt + 1))
           continue
@@ -632,7 +645,7 @@ async function fetchKey(url, referer, sourceKey) {
         }
         if (!d || typeof d.key !== 'string' || !d.key) {
           lastError = new Error('申请转发密钥失败')
-          if (attempt < 2) {
+          if (attempt + 1 < attempts) {
             await sleep(400 * (attempt + 1))
             continue
           }
@@ -826,7 +839,7 @@ function createNetwork(sourceKey) {
     }
 
     // GET 请求遇到限流 / 临时网关错误时退避重试；重试带 no-cache 绕过边缘缓存。
-    const maxAttempts = isPost ? 1 : 3
+    const maxAttempts = isPost || remainingRequests !== Infinity ? 1 : 3
     let lastError = null
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -1372,9 +1385,15 @@ function rankingBoards(src) {
   return Array.isArray(raw) ? raw : raw ? [raw] : []
 }
 
+function cursorLoader(raw, preferNext = false) {
+  const primary = preferNext ? raw?.loadNext : raw?.loadWithNext
+  if (typeof primary === 'function') return primary
+  return preferNext ? raw?.loadWithNext : raw?.loadNext
+}
+
 function readyBoard(board) {
   return Array.isArray(board?.options) && board.options.length > 0 &&
-    (typeof board.load === 'function' || typeof board.loadWithNext === 'function')
+    (typeof board.load === 'function' || typeof cursorLoader(board) === 'function')
 }
 
 function appendCategory(src, p, cats, c, i, items) {
@@ -1478,6 +1497,12 @@ async function categoryParts(src, signal) {
   return { title: String(cat?.title ?? ''), parts, failure }
 }
 
+function supportsSearch(inst) {
+  const search = inst.search
+  return (typeof search === 'function' && search !== ComicSource.prototype.search) ||
+    typeof search?.load === 'function' || typeof search?.loadNext === 'function' || typeof search?.loadWithNext === 'function'
+}
+
 function sourceCapabilities(inst) {
   const legacy = method => typeof inst[method] === 'function' && inst[method] !== ComicSource.prototype[method]
   const boards = rankingBoards(inst)
@@ -1486,7 +1511,10 @@ function sourceCapabilities(inst) {
   const unsupportedSettings = Object.values(inst.settings ?? {}).some(item =>
     !['switch','select','input','callback'].includes(item?.type))
   return {
-    search: legacy('search') || typeof search?.load === 'function' || typeof search?.loadNext === 'function',
+    search: supportsSearch(inst),
+    account: !!inst.account || legacy('login'),
+    favorites: !!inst.favorites || legacy('getFavorites'),
+    comments: typeof inst.comic?.loadComments === 'function' || typeof inst.comic?.loadChapterComments === 'function' || legacy('loadComments'),
     category: !!inst.category?.parts?.length,
     ranking: boards.length > 0 && inst.category?.enableRankingPage !== false,
     rankingReady: boards.some(readyBoard),
@@ -1504,6 +1532,9 @@ function sourceCapabilities(inst) {
 function failureKind(error) {
   const message = String(error?.message ?? error)
   if (message === '诊断请求已达上限') return 'limit'
+  if (/\b429\b|限流|请求受限/.test(message)) return 'limited'
+  if (/\b40[13]\b|需要登录|浏览器验证|拒绝访问/.test(message)) return 'denied'
+  if (/\b5\d\d\b|源站服务异常/.test(message)) return 'upstream'
   if (/无效图片|不是有效图片|图片处理结果为空/.test(message)) return 'decode'
   if (/minAppVersion|需要 Venera/.test(message)) return 'version'
   if (/没有实现|未适配|不支持|is not a function|没有 load|not defined|未实现/.test(message)) return 'unsupported'
@@ -1595,8 +1626,17 @@ async function cursorPage(key, page, load, signal) {
     pages.set(i+1,nextToken)
     if(!more)state.endPage=i
     if(pages.size>100)pages.delete(pages.keys().next().value)
-    if(i===page)return {comics:result?.comics??[],maxPage:more?state.endPage:i}
+    if(i===page)return {comics:comicPage(result)?.comics??[],maxPage:more?state.endPage:i}
   }
+}
+
+// Old method sources return a bare array or a page with a list field.
+// A bare array does not declare a next page.
+function comicPage(out) {
+  if (Array.isArray(out)) return { comics:out, maxPage:1 }
+  if (out == null || Array.isArray(out.comics) || Array.isArray(out.parts)) return out ?? null
+  if (Array.isArray(out.list)) return { comics:out.list, maxPage:out.maxPage ?? out.totalPages ?? 1 }
+  return out
 }
 
 function normalizeExplore(out) {
@@ -1836,6 +1876,14 @@ const publicSearchOrder = [
   ['popular','popularity','人气','人氣','热门','熱門'],
   ['relevance','相关度','相關度'], ['title','name','名称','名稱','标题','標題'],
 ]
+// Older catalogs use short sort codes, or an empty field for "all".
+// Only admit known literal value-label pairs in their own select group.
+const publicSearchCodes = new Map([
+  ['排序', ['mr-最新','mv-總排行','mv-总排行','mv_m-月排行','mv_w-周排行','mv_w-週排行',
+    'mv_t-日排行','mp-最多圖片','mp-最多图片','tf-最多喜欢','tf-最多喜歡']],
+  ['范围', ['all-全部','originals-正式連載','originals-正式连载','canvas-CANVAS']],
+  ['搜索选项', ['-全部','name-名称','name-名稱','author-作者','local-汉化组','local-漢化組']],
+])
 function staticPublicSearchOptions(src) {
   try {
     if (!instanceMeta.get(src)?.publicCategoryPresets || storeOf(src).logged) return undefined
@@ -1864,14 +1912,15 @@ function staticPublicSearchOptions(src) {
       const l=label.toLowerCase()
       const table=['language','lang','语言','語言','语种','語種'].includes(l)?publicSearchLanguage:
         ['sort','order','排序','顺序','順序','sort by','order by'].includes(l)?publicSearchOrder:null
-      if(!table) throw Error('unknown group')
+      const codes=kind==='select'?publicSearchCodes.get(label):undefined
+      if(!table&&!codes) throw Error('unknown group')
       const raw=dataArray(own(group,'options'),16), choices=[], stars=[]
       if(!raw.length) throw Error('empty group')
       for(const r of raw) {
         if(typeof r!=='string'||!r.length||r.length>64) throw Error('choice')
         const {value,label:text}=parseChoice(r)
-        if(!value||choices.some(c=>c.value===value)||
-          !table.some(aliases=>aliases.includes(value.toLowerCase())&&aliases.includes(text.toLowerCase()))) throw Error('unknown choice')
+        if(choices.some(c=>c.value===value)||(!codes?.includes(r.replace(/^\*/,''))&&
+          !table?.some(aliases=>aliases.includes(value.toLowerCase())&&aliases.includes(text.toLowerCase())))) throw Error('unknown choice')
         choices.push({value,label:text})
         if(r.startsWith('*')) stars.push(value)
       }
@@ -1939,7 +1988,19 @@ function optionGroups(list, category) {
      (!Array.isArray(o.notShowWhen) || !o.notShowWhen.includes(category))))).map(o => {
     const raw = Array.isArray(o.options) ? o.options : []
     const choices = raw.map(parseChoice)
-    const stars = raw.filter(v => String(v).startsWith('*')).map(v => parseChoice(v).value)
+    const stars = []
+    const ascending = new Set()
+    if (category != null) choices.forEach(({value, label}, i) => {
+      if (/正序|升序/.test(label) && !String(raw[i]).startsWith('*')) ascending.add(value)
+    })
+    for (const [index, option] of raw.entries()) {
+      if (!String(option).startsWith('*')) continue
+      const choice = choices[index]
+      // 旧分类用 *field 表示倒序，field 表示正序。只有成对出现才是排序符号。
+      if (ascending.has(choice.value) && /倒序|降序/.test(choice.label)) {
+        choice.value = '-' + choice.value
+      } else stars.push(choice.value)
+    }
     let value = o.default != null ? String(o.default) : stars[0] ?? choices[0]?.value ?? ''
     if (category == null && o.type === 'multi-select') {
       let selected = o.default ?? stars
@@ -2005,11 +2066,17 @@ function postResult(...args) {
 
 async function handleMessage(msg, callSignal) {
   const reply = (...args) => {
-    if (!callSignal?.aborted) postResult(...args)
+    if (callSignal?.aborted) return
+    if (diagnosticFailure && msg.cmd === 'call') {
+      postResult({ id: msg.id, ok: false, reason: failureKind(diagnosticFailure), error: '书源操作失败' })
+    } else postResult(...args)
   }
   try {
     if (msg.cmd === 'load') {
-      remainingRequests = msg.mode === 'diagnose' ? 40 : Infinity
+      diagnosticFailure = undefined
+      remainingRequests = msg.mode === 'diagnose'
+        ? (Number.isInteger(msg.requestLimit) ? Math.max(0, Math.min(msg.requestLimit, 40)) : 40)
+        : Infinity
       const generation = ++sourceLoadGeneration
       const clearSources = () => {
         sources.clear()
@@ -2062,13 +2129,18 @@ async function handleMessage(msg, callSignal) {
             let settings = []
             // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
             try { settings = sourceSettings(inst, s.settings, store) } catch {}
-            await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
+            if (msg.mode !== 'diagnose' || msg.requestLimit !== 0) {
+              await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
+              if (diagnosticFailure) throw diagnosticFailure
+            }
             checkGeneration()
             if (inst.key !== key) throw new Error('漫画源初始化时修改了标识')
             validateSourceVersion(inst)
             if (msg.mode === 'options') settings = sourceSettings(inst, {}, store)
             const publicSearchOptions = staticPublicSearchOptions(inst)
             const result = { ...(publicSearchOptions ? {publicSearchOptions} : {}), configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings, ...(sourceTagSuggestions(inst) ? { tagSuggestions: true } : {}) }
+            // 旧脚本的动态 getter 可能依赖初始化上下文，无法判定时保留原调用路径。
+            try { result.canSearch = supportsSearch(inst) } catch {}
             if (msg.mode) {
               try {
                 result.capabilities = sourceCapabilities(inst)
@@ -2119,7 +2191,8 @@ async function handleMessage(msg, callSignal) {
       if (msg.method === '__loadExplore') {
         const [index, page] = msg.args ?? []
         const item = Array.isArray(src.explore) ? src.explore[index] : null
-        if (!item || (typeof item.load !== 'function' && typeof item.loadNext !== 'function')) throw new Error('这个分类没有 load 方法')
+        const next = typeof item?.load !== 'function' ? cursorLoader(item,true) : undefined
+        if (!item || (typeof item.load !== 'function' && typeof next !== 'function')) throw new Error('这个分类没有 load 方法')
         const pageNumber = page ?? 1
         if (!Number.isSafeInteger(pageNumber) || pageNumber < 1) throw Error('页码无效')
         const singlePage = item.type === 'multiPartPage' || item.type === 'singlePageWithMultiPart'
@@ -2135,7 +2208,7 @@ async function handleMessage(msg, callSignal) {
           return
         }
         const out = typeof item.load !== 'function'
-          ? await cursorPage(JSON.stringify([msg.sourceKey,'explore',index,msg.referer || '']),pageNumber,t=>item.loadNext(t),callSignal)
+          ? await cursorPage(JSON.stringify([msg.sourceKey,'explore',index,msg.referer || '']),pageNumber,t=>next.call(item,t),callSignal)
           : await item.load(item.type==='mixed'?pageNumber-1:pageNumber)
         reply({ id: msg.id, ok: true, result: normalizeExplore(out) })
         return
@@ -2204,7 +2277,7 @@ async function handleMessage(msg, callSignal) {
         const out = await fn.apply(comic?.loadEp ? comic : src, msg.args ?? [])
         const rows = Array.isArray(out) ? out : out?.images ?? out?.pages ?? out?.urls
         const images = Array.isArray(rows) ? rows.map(row => {
-          const value = typeof row === 'string' ? row : row?.url ?? row?.src ?? row?.imageUrl
+          const value = typeof row === 'string' ? row : row?.url ?? row?.src ?? row?.imageUrl ?? row?.image
           if (typeof value !== 'string') return ''
           const url = value.trim()
           return url.startsWith('//') ? 'https:' + url : url
@@ -2242,7 +2315,7 @@ async function handleMessage(msg, callSignal) {
         const result = typeof ranking.load === 'function'
           ? await ranking.load(option, page)
           : await cursorPage(JSON.stringify([msg.sourceKey,'ranking',board,option,msg.referer || '']), page,
-              token => ranking.loadWithNext(option, token), callSignal)
+              token => cursorLoader(ranking).call(ranking, option, token), callSignal)
         reply({id:msg.id, ok:true, result:normalizeExplore(result)})
         return
       }
@@ -2267,28 +2340,38 @@ async function handleMessage(msg, callSignal) {
 
       if (msg.method === '__categoryComics') {
         const [category, param, page, selected] = msg.args ?? []
-        const raw = src.categoryComics
+        const raw = src.categoryComics ?? (src.loadCategory !== ComicSource.prototype.loadCategory ? src.loadCategory : null)
         const fn = typeof raw === 'function' ? raw : raw?.load
-        if (typeof fn !== 'function' && typeof raw?.loadWithNext !== 'function') throw new Error('书源没有实现分类加载')
+        const next = typeof fn !== 'function' ? cursorLoader(raw) : undefined
+        if (typeof fn !== 'function' && typeof next !== 'function') throw new Error('书源没有实现分类加载')
         const filters = selected ?? (await categoryOptions(raw, category, param)).map(o => o.value)
         callSignal?.throwIfAborted()
         const out = typeof fn === 'function'
           ? await fn.call(typeof raw === 'function' ? src : raw, category, param, filters, page ?? 1)
           : await cursorPage(JSON.stringify([msg.sourceKey,'category',category,param,filters,msg.referer || '']), page ?? 1,
-              token => raw.loadWithNext(category, param, filters, token), callSignal)
-        reply({ id: msg.id, ok: true, result: out ?? null })
+              token => next.call(raw, category, param, filters, token), callSignal)
+        reply({ id: msg.id, ok: true, result: comicPage(out) })
         return
       }
 
       // 新版书源把 search 写成 { load } 对象，老版是方法，两种都认
-      if (msg.method==='search' && typeof src.search==='object' && src.search) {
+      if (msg.method==='search') {
         const [keyword,options,page]=msg.args??[]
-        const filters=options?.length?options:optionGroups(src.search.optionList).map(o => o.value)
-        const result=typeof src.search.load==='function'
-          ? await src.search.load(keyword,filters,page??1)
-          : await cursorPage(JSON.stringify([msg.sourceKey,'search',keyword,filters,msg.referer || '']),page??1,
-            token=>src.search.loadNext(keyword,filters,token),callSignal)
-        reply({id:msg.id,ok:true,result:Array.isArray(result)?{comics:result,maxPage:1}:result})
+        const search=src.search
+        let result
+        if (typeof search==='function') {
+          result=await search.apply(src,msg.args??[])
+        } else {
+          const filters=options?.length?options:optionGroups(search?.optionList).map(o => o.value)
+          if(typeof search?.load==='function') result=await search.load(keyword,filters,page??1)
+          else {
+            const next=cursorLoader(search,true)
+            if(typeof next!=='function')throw Error('书源没有实现搜索')
+            result=await cursorPage(JSON.stringify([msg.sourceKey,'search',keyword,filters,msg.referer || '']),page??1,
+              token=>next.call(search,keyword,filters,token),callSignal)
+          }
+        }
+        reply({id:msg.id,ok:true,result:comicPage(result)})
         return
       }
       const raw = src[msg.method]

@@ -130,6 +130,25 @@ const STATEMENTS: string[] = [
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_book_sources_enabled ON book_sources(enabled)`,
+  `CREATE TABLE IF NOT EXISTS source_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK(kind IN ('book', 'comic')),
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    UNIQUE(kind, url)
+  )`,
+  `CREATE TABLE IF NOT EXISTS book_source_backups (
+    source_id INTEGER PRIMARY KEY REFERENCES book_sources(id) ON DELETE CASCADE,
+    previous TEXT NOT NULL,
+    applied_hash TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS comic_source_backups (
+    source_id INTEGER PRIMARY KEY REFERENCES comic_sources(id) ON DELETE CASCADE,
+    previous TEXT NOT NULL,
+    applied_hash TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
   /* ---------- AI 额度 ---------- */
   `CREATE TABLE IF NOT EXISTS ai_usage (
     day TEXT NOT NULL,
@@ -272,7 +291,7 @@ const NEED_COLUMNS: [string, string, string][] = [
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '10'
+const SCHEMA_VERSION = '11'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 

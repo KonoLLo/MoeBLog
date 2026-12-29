@@ -1,5 +1,6 @@
 import { ComicAdminSession, ComicIssue, errors, readAdminSource, type AdminComicSource, type Issue, type SourceCapabilities } from './comicAdminSession'
 import type { Chapter } from '@/features/comic/comicWorker'
+import { capability, revisionOf, type CheckReport } from './sourceChecks'
 
 export const steps = {
   script:'脚本加载', search:'搜索', category:'分类', ranking:'排行', explore:'探索',
@@ -18,7 +19,8 @@ type Result = { comics?:Entry[]; parts?:{comics?:Entry[]}[] } | Entry[] | null
 function problem(reason:Issue):never { throw new ComicIssue(reason) }
 
 // 诊断只返回固定状态、耗时、数量和页码，不回显脚本异常、响应正文、地址或搜索内容。
-export async function diagnoseComic(id:number, keyword:string, sample:string, rows:DiagnosticRow[], signal:AbortSignal) {
+export async function diagnoseComic(report: CheckReport, keyword:string, sample:string, signal:AbortSignal, budget: number) {
+  const { target: { id }, rows } = report
   let source:AdminComicSource
   let session:ComicAdminSession | undefined
   let caps:SourceCapabilities | undefined
@@ -49,6 +51,7 @@ export async function diagnoseComic(id:number, keyword:string, sample:string, ro
       row.text=message
     } catch(e) {
       const reason=signal.aborted ? 'canceled' : e instanceof ComicIssue ? e.kind : 'script'
+      if (['limited','denied','limit'].includes(reason)) session?.close()
       row.status=reason==='missing' || reason==='canceled' ? 'skip' : 'fail'
       row.text=errors[reason]
     } finally { row.elapsed=Math.round(performance.now()-start) }
@@ -67,12 +70,26 @@ export async function diagnoseComic(id:number, keyword:string, sample:string, ro
   try {
     await step('script',true,async ()=>{
       source=await readAdminSource(id,signal)
+      if (!source.enabled || !report.target.enabled) {
+        budget = 0
+        report.notice = '已停用，仅检查配置'
+      }
+      report.revision = revisionOf(source.script)
       session=new ComicAdminSession('diagnose',signal)
-      caps=(await session.load(source)).capabilities
+      caps=(await session.load(source, budget)).capabilities
       if(!caps) problem('unsupported')
+      report.abilities = [
+        capability('搜索', caps.declaredSearch || caps.search, caps.search, !!source.is_special),
+        capability('分类', caps.category), capability('排行', caps.ranking, caps.rankingReady),
+        capability('探索', caps.explore), capability('详情', caps.detail), capability('章节', caps.chapters),
+        capability('正文图片', caps.images), capability('预览图', caps.thumbnails),
+        capability('登录', caps.account, false), capability('源站收藏', caps.favorites, false),
+        capability('评论', caps.comments, false),
+      ]
       return [caps.newer ? 'JM 专项适配，通用版本仍为 1.6.0' : '已加载 · 兼容 1.6.0',
         caps.unsupportedSettings ? '部分选项未适配或已隐藏' : ''].filter(Boolean).join('，')
     })
+    if (!budget) return
     await step('search',caps?.search,()=>list('search',[keyword.trim(),source.preferences?.search ?? [],1]),
       caps?.declaredSearch ? 'unsupported' : 'missing')
     await step('category',caps?.category,async ()=>{

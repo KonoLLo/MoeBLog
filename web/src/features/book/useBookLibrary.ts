@@ -1,5 +1,6 @@
 import type { Bookmark } from '@/lib/shelfTypes'
 import { useShelf, type SavedEntry } from '@/features/reader/readerLocal'
+import { positionLabel, useReadingHistory } from '@/features/reader/readingHistory'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useOwnerProgress } from '@/lib/ownerProgress'
 import { toast } from '@/lib/toast'
@@ -35,6 +36,24 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
   const saved=ref<SavedEntry[]>([])
   const sourceKey=computed(()=>String(curSource.value?.sourceId??''))
   const posKey=(url:string)=>bookPositionKey(sourceKey.value,url)
+
+  // 访客图片章节只在当前路由保留，临时图片地址不写入持久存储或书架备份。
+  const guestImages = ref(new Map<string, ProgressItem & { offset?: number }>())
+  watch(ownerProgress.mode, () => guestImages.value.clear(), { flush:'sync' })
+  const history = useReadingHistory('book', ownerProgress.mode, () => {
+    const names = new Map(sources.value.map(s => [String(s.sourceId), s.bookSourceName || s.name]))
+    const visits = [...guestImages.value.values(), ...Object.values(progressAll.value)]
+    return visits.map(p => {
+      const source = String(p.sourceId ?? sources.value[p.srcIndex]?.sourceId ?? 'legacy-' + p.srcIndex)
+      const image = guestImages.value.get(bookPositionKey(source, p.bookUrl))
+      const position = image === p ? image.offset : p.chapterUrl ? shelf.positions.value[bookPositionKey(source, p.chapterUrl)] : undefined
+      return {
+        source, id:p.bookUrl, title:p.title, chapter:p.chapter, at:p.at,
+        sourceName:names.get(source) || (source.startsWith('legacy-') ? '旧书源' : '书源 ' + source),
+        position:positionLabel('book', position), available:names.has(source),
+      }
+    })
+  })
 
   function fillCovers(){
     void shelf.restoreCovers(async(entry,signal)=>{
@@ -78,7 +97,12 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
       loadRecent()
       return
     }
-    if (image && !shelf.contains(source, bookUrl)) return
+    guestImages.value.delete(key)
+    if (image) {
+      if (guestImages.value.size >= 64) guestImages.value.delete(guestImages.value.keys().next().value!)
+      guestImages.value.set(key, { ...data, bookUrl, at: Date.now() } as ProgressItem)
+      if (!shelf.contains(source, bookUrl)) return
+    }
     const all = readProgress()
     const old=all[bookUrl]
     const legacy=old && (old.sourceId==null?old.srcIndex===data.srcIndex:old.sourceId===data.sourceId) ? old : undefined
@@ -87,7 +111,7 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
     const record = image ? all[key] ?? legacy ?? {
       sourceId:data.sourceId, srcIndex:data.srcIndex, bookUrl, title:data.title, chapter:'',
     } : data
-    all[key] = { ...record, at: Date.now() } as ProgressItem
+    all[key] = { ...record, at: guestImages.value.get(key)?.at ?? Date.now() } as ProgressItem
     try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch {
       toast('本机空间不足或浏览器禁止保存，未能记录阅读进度','err')
       return
@@ -105,7 +129,7 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
   }
 
   return {
-    ownerProgress, shelf, saved, sourceKey, posKey, progressAll, displayShelf, fillCovers,
+    ownerProgress, shelf, saved, sourceKey, posKey, progressAll, displayShelf, fillCovers, history, guestImages,
     loadRecent, saveProgress, scan: useBookScan(registry, entry=>shelfProgress(entry)?.segments),
   }
 }
