@@ -78,14 +78,15 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="adm-head">
+    <div class="adm-head adm-list-head">
       <div>
         <p>共 {{ total }} 篇</p>
       </div>
-      <div class="adm-tools">
-        <button class="chip" :class="{ on: filter === '' }" @click="filter = ''">全部</button>
-        <button class="chip" :class="{ on: filter === 'published' }" @click="filter = 'published'">已发布</button>
-        <button class="chip" :class="{ on: filter === 'draft' }" @click="filter = 'draft'">草稿</button>
+      <div class="adm-tools" role="group" aria-label="文章状态和设置">
+        <button class="chip" :aria-pressed="filter === ''" :class="{ on: filter === '' }" @click="filter = ''">全部</button>
+        <button class="chip" :aria-pressed="filter === 'published'" :class="{ on: filter === 'published' }" @click="filter = 'published'">已发布</button>
+        <button class="chip" :aria-pressed="filter === 'draft'" :class="{ on: filter === 'draft' }" @click="filter = 'draft'">草稿</button>
+        <span class="adm-tool-divider" aria-hidden="true"></span>
         <button type="button" class="btn btn-soft" :aria-expanded="settingsOpen" title="文章设置" aria-label="文章设置"
           @click="visited = true; settingsOpen = !settingsOpen"><Settings class="size-4" /></button>
       </div>
@@ -98,7 +99,7 @@ onMounted(load)
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <div v-else class="card overflow-x-auto">
-      <table class="tbl">
+      <table class="tbl adm-list">
         <thead>
           <tr>
             <th>标题</th>
@@ -112,19 +113,21 @@ onMounted(load)
         <tbody>
           <tr v-for="p in posts" :key="p.id">
             <td>
-              <b class="font-bold">{{ p.title }}</b>
+              <b class="font-semibold">{{ p.title }}</b>
               <span v-if="p.pinned" class="ml-2 chip on !h-5 !px-2 !text-[11px]">置顶</span>
             </td>
-            <td class="hidden md:table-cell"><span class="chip">{{ p.category || '未分类' }}</span></td>
-            <td class="hidden md:table-cell text-[13px] text-dim">{{ fmtDate(p.createdAt) }}</td>
+            <td class="hidden md:table-cell text-dim">
+              <span class="block max-w-[9em] truncate" :title="p.category || '未分类'">{{ p.category || '未分类' }}</span>
+            </td>
+            <td class="hidden md:table-cell whitespace-nowrap text-[13px] text-dim">{{ fmtDate(p.createdAt) }}</td>
             <td class="hidden md:table-cell text-[13px] text-dim">{{ p.views }}</td>
             <td>
-              <span class="chip" :class="p.status === 'published' ? 'text-ok' : 'text-warn'">
+              <span class="adm-state" :class="p.status === 'published' ? 'text-ok' : 'text-warn'">
                 {{ p.status === 'published' ? '已发布' : '草稿' }}
               </span>
             </td>
             <td>
-              <div class="flex gap-1">
+              <div class="adm-row-actions">
                 <button class="btn btn-ghost btn-sm" @click="edit(p.id)">编辑</button>
                 <button class="btn btn-ghost btn-sm text-err" @click="remove(p.id)">删除</button>
               </div>

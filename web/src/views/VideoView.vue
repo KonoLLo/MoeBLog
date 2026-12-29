@@ -27,7 +27,7 @@ import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
 import { useVideoPlayer, type VideoDetail } from '@/composables/useVideoPlayer'
-import { mergeHistory, readLocalHistory, saveLocalHistory, type ProgressItem } from '@/lib/videoHistory'
+import { historyKey, videoPoster, mergeHistory, readLocalHistory, saveLocalHistory, type ProgressItem } from '@/lib/videoHistory'
 import { searchKey } from '@/lib/videoResults'
 import { aggregateSearch, loadVideoSearchScope, type GroupedVideo } from '@/lib/videoSearch'
 import { levelMap, sourceLabel, type SourceLevel, type SourceLevels } from '@/lib/sourceSearch'
@@ -180,10 +180,19 @@ const browseEmpty = computed(() => {
   if (!filteredBrowseItems.value.length) return '当前筛选下没有内容'
   return ''
 })
+const resolvingPosters = new Set<string>()
+const posters = ref(new Map<string, string>())
+const posterKey = (item: ProgressItem) => JSON.stringify([item.site_name, item.video_id])
+watch(ownerProgress.mode, () => {
+  resolvingPosters.clear()
+  posters.value.clear()
+})
 const historyEntries = computed(() =>
-  history.value.slice(0, 6).map((it) => ({
+  history.value.map((it) => ({
+    key: historyKey(it),
+    cover: posters.value.get(posterKey(it)) || videoPoster(it.cover),
     title: it.title || it.video_id,
-    sub: `${it.episode} · 上次到 ${fmtPos(it.position_sec)}`,
+    sub: [it.episode, '上次到 ' + fmtPos(it.position_sec)].filter(Boolean).join(' · '),
     meta: `${pct(it)}%`,
     progress: pct(it),
   })),
@@ -234,7 +243,7 @@ const { bufferMode, skipStart, skipEnd, stats, mode, playerBox, play, warm, curr
 })
 
 function recordVideo(item: ProgressItem, force: boolean) {
-  const key = JSON.stringify([item.site_name,item.video_id,item.episode])
+  const key = historyKey(item)
   if (ownerProgress.deferUntilChecked(key, () => recordVideo(item,force))) return
   if (ownerProgress.active.value) {
     ownerProgress.rememberRecent(key,item,force)
@@ -500,6 +509,7 @@ let detailSeq = 0
 async function openDetail(
   sources: { siteId: number; siteName: string; vodId: string }[],
   back: Stage = 'home',
+  fallbackCover?: string | null,
   warmFirst = true,
 ) {
   pendingFailure.value = ''
@@ -534,6 +544,7 @@ async function openDetail(
           '/api/video/detail?compact=1&site='+s.siteId+'&id='+encodeURIComponent(s.vodId), {signal:active})))
       if (seq !== detailSeq || signal.aborted || !r.detail?.sources?.length) return
       const { sources:lines, proxy, ...meta } = r.detail
+      meta.pic = videoPoster(meta.pic) || videoPoster(fallbackCover)
       const elapsed = Math.round(performance.now()-t0)
       const items = lines.map((line,index)=>({
         latency: elapsed,
@@ -641,18 +652,45 @@ function giveUp(reason: string) {
 /** 站名匹配时去掉 emoji 和分隔符：采集站名常带前缀，旧记录里可能没带 */
 const bareName = (s: string) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
+function historySite(name: string) {
+  return siteList.value.find(s => s.name === name) ?? siteList.value.find(s => bareName(s.name) === bareName(name))
+}
+
+// Resolve visible legacy records once per site and film. Never write progress
+// when loading a poster, since that would reorder history or undo a deletion.
+async function resolvePoster(key: string) {
+  const item = history.value.find(row => historyKey(row) === key)
+  if (!item) return
+  const id = posterKey(item)
+  if (resolvingPosters.has(id)) return
+  resolvingPosters.add(id)
+  const mode = ownerProgress.mode.value
+  if (!siteList.value.length) await loadSites()
+  const site = historySite(item.site_name)
+  if (!site || mountSignal.aborted || ownerProgress.mode.value !== mode) return
+  try {
+    const query = new URLSearchParams({site:String(site.id), id:item.video_id, cover:'1'})
+    const result = await within(mountSignal, 8000, signal =>
+      api<{pic: string | null}>('/api/video/detail?' + query, {signal}))
+    const cover = videoPoster(result.pic)
+    if (cover && ownerProgress.mode.value === mode && history.value.some(row=>posterKey(row)===id)) {
+      posters.value.set(id, cover)
+    }
+  } catch { /* Keep the play icon available when a source is offline. */ }
+}
+
 /** 继续观看：按记录里的站点和片名重新拉详情，找到那一集，从上次的位置接着播 */
 async function resume(it: ProgressItem) {
   const isHome = () => stage.value === 'home'
   const before = detailSeq
   if (!siteList.value.length) await loadSites()
   if (mountSignal.aborted || before !== detailSeq || !isHome()) return
-  const want = bareName(it.site_name)
-  const site = siteList.value.find((s) => bareName(s.name) === want)
+  const site = historySite(it.site_name)
   if (!site) return toast('这个源已经不在了', 'err')
 
   const seq = detailSeq + 1
-  await openDetail([{ siteId: site.id, siteName: site.name, vodId: it.video_id }], 'home', false)
+  await openDetail([{ siteId: site.id, siteName: site.name, vodId: it.video_id }], 'home',
+    posters.value.get(posterKey(it)) || it.cover, false)
   if (seq !== detailSeq || stage.value !== 'play' || !detail.value) return
   await nextTick()
   if (seq !== detailSeq || stage.value !== 'play' || !detail.value) return
@@ -672,21 +710,39 @@ async function resume(it: ProgressItem) {
   await play(idx, it.position_sec)
 }
 
-function resumeRecent(index: number) {
-  const it = history.value.slice(0, 6)[index]
-  if (it) void resume(it)
+const deletingHistory = ref(false)
+function resumeRecent(key: string) {
+  const it = history.value.find(row => historyKey(row) === key)
+  if (it && !deletingHistory.value) void resume(it)
 }
 
-async function clearHistory() {
-  if (!(await confirmDialog({ title: '清除播放记录', text: '清除全部播放记录？', okText: '清除', danger: true }))) return
+async function clearHistory(key?: string) {
+  const mode = ownerProgress.mode.value
+  if (deletingHistory.value || mode === 'checking') return
+  const item = key === undefined ? undefined : history.value.find(row => historyKey(row) === key)
+  if (key !== undefined && !item) return
+  const confirmed = await confirmDialog(item ? {
+    title: '删除这条观看记录？',
+    text: ['《' + (item.title || item.video_id) + '》',item.episode,item.site_name].filter(Boolean).join(' · '),
+    okText: '删除', danger: true,
+  } : {
+    title: '清空全部观看记录？', text: '所有影片的续播进度都将删除。', okText: '清空全部', danger: true,
+  })
+  if (!confirmed || mode !== ownerProgress.mode.value || mountSignal.aborted) return
+  deletingHistory.value = true
   try {
-    if(ownerProgress.active.value) {
-      if(!await ownerProgress.clear())return
-    } else saveLocalHistory([])
-    history.value=[]
-    toast('已清除', 'ok')
+    if (ownerProgress.active.value) {
+      if (!await ownerProgress.clear(key)) return
+    } else {
+      const next = item ? readLocalHistory().filter(row => historyKey(row) !== key) : []
+      if (!saveLocalHistory(next)) throw Error('无法修改本机观看记录，请检查浏览器存储权限')
+      history.value = next
+    }
+    toast(item ? '已删除观看记录' : '已清空观看记录', 'ok')
   } catch (e) {
-    toast(e instanceof Error ? e.message : '清除失败', 'err')
+    toast(e instanceof Error ? e.message : '删除失败', 'err')
+  } finally {
+    deletingHistory.value = false
   }
 }
 
@@ -748,7 +804,7 @@ async function openAnime(it: AnimeItem) {
       if (it.url) window.open(it.url, '_blank', 'noopener')
       return
     }
-    await openDetail(hit.sources)
+    await openDetail(hit.sources, 'home', hit.pic || it.cover)
   } catch (e) {
     if (isAbortError(e) || signal?.aborted) return
     toast(e instanceof Error ? e.message : '找播放源失败', 'err')
@@ -844,11 +900,14 @@ onBeforeUnmount(() => {
       title="继续观看"
       :items="historyEntries"
       :icon="Play"
+      :busy="deletingHistory"
       @select="resumeRecent"
+      @remove="clearHistory"
+      @need-cover="resolvePoster"
     >
       <template #action>
-        <button class="btn btn-ghost btn-sm text-err" @click="clearHistory">
-          <Trash2 class="size-3.5" />清除
+        <button class="btn btn-ghost btn-sm text-err" :disabled="deletingHistory" @click="clearHistory()">
+          <Trash2 class="size-3.5" />清空全部
         </button>
       </template>
     </RecentList>
@@ -916,7 +975,7 @@ onBeforeUnmount(() => {
           :cover="v.pic ?? ''"
           :sub="(v.year ? v.year + ' · ' : '') + (v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? '')"
           :tag="v.sources.length > 1 ? `${v.sources.length} 源` : ''"
-          @click="openDetail(v.sources, 'search')"
+          @click="openDetail(v.sources, 'search', v.pic)"
         />
       </MediaGrid>
       <PageNav :page="resultPage" :pages="Math.ceil(results.length/PAGE_SIZE)" @change="showPage"/>
@@ -978,7 +1037,7 @@ onBeforeUnmount(() => {
           :cover="it.pic"
           :sub="[it.category, it.remarks || it.year].filter(Boolean).join(' · ')"
           :tag="it.siteName"
-          @click="openDetail([{ siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }], 'browse')"
+          @click="openDetail([it], 'browse', it.pic)"
         />
       </MediaGrid>
 

@@ -2,7 +2,7 @@ import { onBeforeUnmount, ref, type Ref } from 'vue'
 import { isAppleTouch } from '@/lib/iosPresentation'
 import { qualityKey, rememberQuality, targetBuffer } from '@/lib/videoQuality'
 import { within } from '@/lib/mediaRuntime'
-import type { ProgressItem } from '@/lib/videoHistory'
+import { videoPoster, type ProgressItem } from '@/lib/videoHistory'
 import { api } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { createAdFilteringHlsLoader } from '@/lib/hlsAdFilter'
@@ -16,6 +16,7 @@ export interface Episode {
 }
 
 export interface VideoDetail {
+  pic?: string | null
   actors?: string | null
   language?: string | null
   line?: number
@@ -380,6 +381,7 @@ export function useVideoPlayer(opts: {
         lastPosition = position
         opts.onProgress({
           site_name: current.siteName, video_id: current.vodId, title: current.name,
+          cover: videoPoster(current.pic),
           episode: raw.name, position_sec: position, duration_sec: Math.floor(video.duration),
         },force)
       }

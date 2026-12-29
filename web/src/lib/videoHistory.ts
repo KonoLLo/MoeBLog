@@ -5,13 +5,24 @@ export interface ProgressItem {
   duration_sec: number
   video_id: string
   site_name: string
+  cover?: string
+}
+
+export const historyKey = (item: ProgressItem) => JSON.stringify([item.site_name,item.video_id,item.episode])
+
+export function videoPoster(value?: string | null) {
+  if (typeof value !== 'string' || !value || value.length > 4096) return
+  try {
+    const url = new URL(value.replace(/^\/\//, 'https://'))
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href
+  } catch { /* The source did not supply a usable poster. */ }
 }
 
 // 与 watch_progress 的唯一键一致。保留本次播放的位置，包括用户主动回退的情况。
 export function mergeHistory(latest: ProgressItem[], older: ProgressItem[]) {
   const rows = new Map<string, ProgressItem>()
   for (const row of [...latest, ...older]) {
-    const id = JSON.stringify([row.site_name, row.video_id, row.episode])
+    const id = historyKey(row)
     if (!rows.has(id)) rows.set(id, row)
     if (rows.size === 20) break
   }

@@ -18,7 +18,7 @@ const emit = defineEmits<{ select: [id: string] }>()
 </script>
 
 <template>
-  <nav class="adm-nav" :class="{ collapsed }" aria-label="后台导航">
+  <nav v-oscroll class="adm-nav" :class="{ collapsed }" aria-label="后台导航">
     <button class="btn w-full" type="button" title="新建文章" aria-label="新建文章" @click="emit('select', 'write')">
       <Plus class="size-4 shrink-0" /><span v-if="!collapsed">新建文章</span>
     </button>
@@ -45,17 +45,22 @@ const emit = defineEmits<{ select: [id: string] }>()
 
 <style scoped>
 .adm-nav {
-  padding: 10px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 12px 10px;
 }
 /* 折叠成图标栏时不留左右内边距，图标自己居中 */
 .adm-nav.collapsed {
-  padding: 8px 6px;
+  padding: 14px 8px 10px;
 }
 
 .adm-group {
-  padding: 12px 12px 6px;
-  font-size: 11.5px;
-  font-weight: 700;
+  padding: 14px 12px 5px;
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--color-text-subtle);
 }
@@ -70,13 +75,13 @@ const emit = defineEmits<{ select: [id: string] }>()
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-height: var(--touch-target);
   padding: 8px 12px;
   border-radius: var(--radius-control);
   color: var(--dim);
   font-size: var(--type-callout);
-  font-weight: 600;
+  font-weight: 500;
   transition:
     background 0.18s ease,
     color 0.18s ease;
@@ -88,7 +93,7 @@ const emit = defineEmits<{ select: [id: string] }>()
 .mitem.on {
   background: var(--primary-soft);
   color: var(--primary-deep);
-  font-weight: 700;
+  font-weight: 600;
 }
 .adm-nav.collapsed .mitem {
   justify-content: center;
@@ -121,7 +126,9 @@ const emit = defineEmits<{ select: [id: string] }>()
   font-size: 10.5px;
 }
 @media (min-width: 1024px) and (pointer: fine) {
-  .mitem { min-height: 36px; padding-block: 6px; }
-  .adm-group { padding-block: 10px 4px; }
+  .mitem { min-height: clamp(40px, 4.4dvh, 46px); padding-block: 6px; }
+}
+@media (min-height: 1000px) {
+  .adm-group { padding-block: 18px 7px; }
 }
 </style>

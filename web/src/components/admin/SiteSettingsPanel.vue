@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Loader2, Save } from 'lucide-vue-next'
+import { Check, Loader2, Save } from 'lucide-vue-next'
 import { trackDraft } from './draft'
 import type { SettingsScope } from './settings/fields'
 import BasicSettings from '@/components/admin/settings/BasicSettings.vue'
@@ -16,6 +16,8 @@ import { useSiteSettings } from './settings/useSiteSettings'
 
 const emit = defineEmits<{ unauthorized: [] }>()
 const props = withDefaults(defineProps<{ scope?: SettingsScope }>(), { scope: 'site' })
+// Embedded forms stay with their own controls when the parent collapses.
+const pageActions = ['site', 'extensions', 'maintenance'].includes(props.scope)
 const settings = useSiteSettings(emit, props.scope)
 trackDraft(() => settings.dirtyCount.value > 0)
 const {
@@ -25,38 +27,40 @@ const {
 </script>
 
 <template>
-  <div class="site-settings" :class="{ standalone: tabs.length > 1 }">
-    <div class="st-toolbar">
-      <div class="st-actions">
-        <span v-show="!loading && !err" class="st-status" :class="{ dirty: dirtyCount > 0 }" data-testid="settings-status">{{ saveHint }}</span>
-        <button class="btn btn-sm" type="button" :disabled="loading || !!err || saving || !dirtyCount" data-testid="settings-save-top" @click="save">
+  <div class="site-settings">
+    <Teleport to="#admin-page-actions" :disabled="!pageActions">
+      <div v-if="!loading && !err" class="st-actions" :class="{ embedded: !pageActions }">
+        <span class="sr-only" role="status" data-testid="settings-status">{{ saveHint }}</span>
+        <button class="btn st-save" type="button" :disabled="saving || !dirtyCount"
+          :title="saveHint" data-testid="settings-save-top" @click="save">
           <Loader2 v-if="saving" class="size-4 animate-spin" />
-          <Save v-else class="size-4" />
-          保存
+          <Save v-else-if="dirtyCount" class="size-4" />
+          <Check v-else class="size-4" />
+          {{ saving ? '保存中' : dirtyCount ? '保存更改' : '已保存' }}
         </button>
       </div>
+    </Teleport>
 
-      <div v-if="tabs.length > 1 && !loading && !err" class="st-tabs-wrap">
-        <div ref="tabListEl" class="st-tabs" role="tablist" :aria-label="scope === 'site' ? '站点设置分组' : '扩展服务分组'">
-          <button
-            v-for="(tab, i) in tabs"
-            :key="tab.id"
-            :id="`st-tab-${tab.id}`"
-            :data-tab="tab.id"
-            class="st-tab"
-            :class="{ 'is-active': activeTab === tab.id }"
-            type="button"
-            role="tab"
-            :aria-selected="activeTab === tab.id"
-            :aria-controls="`st-panel-${tab.id}`"
-            :tabindex="activeTab === tab.id ? 0 : -1"
-            @click="selectTab(tab.id)"
-            @keydown="onTabKeydown($event, i)"
-          >
-            <span>{{ tab.label }}</span>
-            <i v-if="dirtyTabs[tab.id]" class="st-tab-dot" aria-label="有未保存修改"></i>
-          </button>
-        </div>
+    <div v-if="tabs.length > 1 && !loading && !err" class="st-toolbar">
+      <div ref="tabListEl" class="st-tabs" role="tablist" :aria-label="scope === 'site' ? '站点设置分组' : '扩展服务分组'">
+        <button
+          v-for="(tab, i) in tabs"
+          :key="tab.id"
+          :id="`st-tab-${tab.id}`"
+          :data-tab="tab.id"
+          class="st-tab"
+          :class="{ 'is-active': activeTab === tab.id }"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === tab.id"
+          :aria-controls="`st-panel-${tab.id}`"
+          :tabindex="activeTab === tab.id ? 0 : -1"
+          @click="selectTab(tab.id)"
+          @keydown="onTabKeydown($event, i)"
+        >
+          <span>{{ tab.label }}</span>
+          <i v-if="dirtyTabs[tab.id]" class="st-tab-dot" aria-label="有未保存修改"></i>
+        </button>
       </div>
     </div>
 
@@ -85,29 +89,30 @@ const {
 
 <style scoped>
 .site-settings { container-type: inline-size; margin-bottom: 16px; }
-.standalone { display: flex; flex-direction: column; }
-.standalone .st-toolbar {
+.st-toolbar {
   position: sticky;
-  top: calc(60px + env(safe-area-inset-top, 0px));
+  top: var(--adm-bar-height);
   z-index: 5;
-  padding-block: 6px;
+  padding-block: 8px;
+  margin: -8px 0 12px;
   background: var(--color-page);
 }
-.st-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 16px;
+.st-actions { display: flex; justify-content: flex-end; }
+.st-actions.embedded { margin-bottom: 12px; }
+.st-save {
+  min-width: 104px;
+  padding-inline: 14px;
+  font-size: 14px;
 }
-.st-actions {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-left: auto;
-  order: 1;
+.st-save:disabled {
+  opacity: 1;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: default;
 }
-.st-tabs-wrap { flex: 1 1 auto; }
+@media (pointer: fine) and (min-width: 1024px) {
+  .st-save { min-height: 38px; padding-block: 6px; }
+}
 .st-tabs {
   display: flex;
   gap: 4px;
@@ -161,36 +166,15 @@ const {
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-primary) 20%, transparent);
 }
 .st-panel {
-  display: grid; gap: 16px; grid-template-columns: minmax(0,1fr);
+  display: grid; gap: 20px; grid-template-columns: minmax(0,1fr);
   min-width: 0;
 }
 .st-panel:focus-visible {
   outline: none;
 }
-.st-status {
-  font-size: 12.5px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-.st-status.dirty {
-  color: var(--color-primary);
-  font-weight: 600;
-}
-
 @container (max-width: 740px) {
-  .standalone .st-toolbar { display: contents; }
-  .standalone .st-actions {
-    position: sticky;
-    top: calc(60px + env(safe-area-inset-top, 0px));
-    z-index: 5;
-    margin-bottom: 12px;
-    padding-block: 8px;
-    background: var(--color-page);
-  }
-  .standalone .st-panel, .standalone .empty { order: 2; }
-  .st-tabs-wrap { flex: none; }
+  .st-toolbar { position: static; }
   .st-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .st-tab { padding: 0 2px; font-size: 13px; min-height: 44px; }
-  .st-actions { width: 100%; justify-content: space-between; }
 }
 </style>

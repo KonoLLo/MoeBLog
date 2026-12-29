@@ -57,6 +57,93 @@
     background: color-mix(in oklch, var(--color-primary-soft) 45%, transparent);
   }
 
+  .adm-list-head {
+    align-items: center;
+    margin-bottom: 20px;
+  }
+  .adm-list-head p { margin: 0; }
+  .adm-list-head .adm-tools {
+    padding: 4px;
+    gap: 4px;
+    flex-wrap: nowrap;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--r-s);
+  }
+  .adm-tool-divider {
+    height: 20px;
+    width: 1px;
+    background: var(--color-border);
+    margin-inline: 4px;
+  }
+  .adm-list-head button.chip {
+    min-height: var(--touch-target);
+    min-width: 76px;
+    justify-content: center;
+    padding-inline: 14px;
+    border-color: transparent;
+    border-radius: var(--radius-control);
+    background: transparent;
+    font-size: 14px;
+    color: var(--color-text-muted);
+  }
+  .adm-list-head button.chip:is(.on, :hover) {
+    color: var(--primary-deep);
+    background: var(--primary-soft);
+    border-color: transparent;
+  }
+  .adm-list-head button.chip.on { font-weight: 650; }
+  .adm-list-head .btn {
+    width: var(--touch-target);
+    padding: 0;
+  }
+  .adm-list-head .btn[aria-expanded=false]:not(:hover) {
+    color: var(--color-text-muted);
+    background: transparent;
+  }
+  .adm-row-actions { display: flex; gap: 8px; }
+  .adm-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .adm-state::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  @media (min-width: 768px) {
+    .adm-list th { padding: 15px 20px; font-size: 13px; }
+    .adm-list td { padding: 18px 20px; }
+    .adm-list td:first-child { font-size: 15px; overflow-wrap: anywhere; }
+    .adm-list .btn-sm { min-height: 38px; padding-inline: 14px; }
+  }
+  @media (min-width: 768px) and (max-width: 1439px) {
+    .adm-list :is(th, td) { padding-inline: 12px; }
+  }
+  @media (max-width: 767px) {
+    .adm-list-head { gap: 6px; margin-bottom: 14px; }
+    .adm-list-head .adm-tools { gap: 2px; padding: 3px; }
+    .adm-list-head button.chip { min-width: 44px; padding-inline: 8px; font-size: 13px; }
+    .adm-tool-divider { margin-inline: 2px; }
+    .adm-list, .adm-list tbody { display: block; }
+    .adm-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .adm-list tbody tr {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 12px;
+      padding: 16px;
+    }
+    .adm-list tbody tr + tr { border-top: 1px solid var(--color-border); }
+    .adm-list tbody td { padding: 0; border: 0; overflow-wrap: anywhere; }
+    .adm-list td:nth-last-child(n+3), .adm-list td[colspan] { grid-column: 1 / -1; }
+  }
+
   /* 表格里的选择框：原生控件只换主色和尺寸 */
   .adm-cb {
     width: 16px;

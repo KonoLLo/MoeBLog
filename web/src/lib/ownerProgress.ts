@@ -203,8 +203,9 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   function rememberPosition(key:string,value:number) {
     if(Number.isFinite(value)&&value>=0)record({slot:'position',key,value})
   }
-  async function clear() {
-    if (!active.value) return false
+  async function clear(videoKey?: string) {
+    if (!active.value || clearing || (videoKey !== undefined && kind !== 'video')) return false
+    const auth = authRevision
     if (kind !== 'video') {
       await flush()
       if (!active.value || pending.size) return false
@@ -214,13 +215,24 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
       // A previously started write must finish before clearing; unsent writes
       // stay queued until the server confirms the clear.
       await flushing
-      if (!active.value) return false
+      if (!active.value || auth !== authRevision) return false
+      if (videoKey !== undefined) {
+        await boundedRequest(signal=>post(path,{op:'remove',generation,key:videoKey},{signal}))
+        if (auth !== authRevision) return false
+        // An unsent position from the player must not recreate the deleted episode.
+        pending.delete(rowId({slot:'recent',key:videoKey,value:null}))
+        rows.value=rows.value.filter(r=>r.slot!=='recent' || r.key!==videoKey)
+        revision++
+        return true
+      }
       const result=await boundedRequest(signal=>post<{generation:number}>(path,{op:'clear',generation},{signal}))
+      if (auth !== authRevision) return false
       generation=result.generation
       clearTimeout(timer);timer=undefined
       pending.clear();rows.value=[];revision++
       return true
     } catch(e) {
+      if (auth !== authRevision) return false
       if(e instanceof ApiError&&e.status===401)guest()
       if(e instanceof ApiError&&e.status===409){pending.clear();revision++;void refresh(false)}
       throw e

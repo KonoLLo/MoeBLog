@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { requireAdmin } from '../../lib/auth'
 import { bookSegments } from '../../lib/bookSegments'
 import { mediaBookmark } from '../../lib/mediaShelf'
+import { parsePublicHttpUrl } from '../../lib/net'
 import type { Bindings } from '../../lib/types'
 
 type Kind = 'book' | 'comic' | 'video'
@@ -53,7 +54,8 @@ function validRow(kind: Kind, row: unknown): Row | null {
   if (!text(site_name, 200) || !text(video_id, 2048) || !text(title, 500, true) ||
       !text(episode, 500, true) || !number(position_sec, 10_000_000) || !number(duration_sec, 10_000_000) ||
       key !== JSON.stringify([site_name, video_id, episode])) return null
-  return { slot, key, value: { site_name, video_id, title, episode, position_sec, duration_sec } }
+  const cover = text(value.cover, 4096) ? parsePublicHttpUrl(value.cover)?.href : undefined
+  return { slot, key, value: { site_name, video_id, title, episode, position_sec, duration_sec, cover } }
 }
 
 const progress = new Hono<{ Bindings: Bindings }>()
@@ -95,6 +97,16 @@ progress.post('/:kind', bodyLimit({maxSize: 48_000, onError:c=>c.json({error:'�
   const epoch = body.generation
   if (epoch !== await generation(c.env.DB, kind)) return c.json({error:'进度已变更'},409)
   const db=c.env.DB
+  if (body.op === 'remove' && kind === 'video') {
+    if (!text(body.key, 4096)) return c.json({error:'缺少播放记录标识'},400)
+    // The key identifies one episode. Keep the epoch and other episodes intact.
+    const result = await db.prepare(
+      `DELETE FROM owner_media_progress WHERE kind='video' AND slot='recent' AND item_key=?
+       AND COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind='video'),0)=?`
+    ).bind(body.key,epoch).run()
+    if (!result.meta.changes && epoch !== await generation(db, kind)) return c.json({error:'进度已变更'},409)
+    return c.json({ok:true,generation:epoch})
+  }
   if (body.op === 'clear') {
     // Initialize the epoch row if necessary; deletion and epoch bump are atomic.
     const result=await db.batch([

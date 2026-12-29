@@ -83,13 +83,14 @@ onMounted(load)
 
 <template>
   <div>
-    <div class="adm-head">
+    <div class="adm-head adm-list-head">
       <div>
         <p>共 {{ total }} 条</p>
       </div>
-      <div class="adm-tools">
-        <button class="chip" :class="{ on: filter === '' }" @click="filter = ''">全部</button>
-        <button class="chip" :class="{ on: filter === 'pending' }" @click="filter = 'pending'">待审核</button>
+      <div class="adm-tools" role="group" aria-label="评论状态和设置">
+        <button class="chip" :aria-pressed="filter === ''" :class="{ on: filter === '' }" @click="filter = ''">全部</button>
+        <button class="chip" :aria-pressed="filter === 'pending'" :class="{ on: filter === 'pending' }" @click="filter = 'pending'">待审核</button>
+        <span class="adm-tool-divider" aria-hidden="true"></span>
         <button type="button" class="btn btn-soft" :aria-expanded="settingsOpen" title="评论设置" aria-label="评论设置"
           @click="visited = true; settingsOpen = !settingsOpen"><Settings class="size-4" /></button>
       </div>
@@ -102,7 +103,7 @@ onMounted(load)
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <div v-else class="card overflow-x-auto">
-      <table class="tbl">
+      <table class="tbl adm-list">
         <thead>
           <tr>
             <th>作者</th>
@@ -122,13 +123,13 @@ onMounted(load)
               <div class="mt-1 text-[12px] text-faint">{{ c.post_title }}</div>
             </td>
             <td class="align-top">
-              <span class="chip" :class="c.approved ? 'text-ok' : 'text-warn'">
+              <span class="adm-state" :class="c.approved ? 'text-ok' : 'text-warn'">
                 {{ c.approved ? '已通过' : '待审核' }}
               </span>
               <div class="mt-1 text-[12px] text-faint">预判：{{ c.ai_verdict || '—' }}</div>
             </td>
             <td class="align-top">
-              <div class="flex gap-1">
+              <div class="adm-row-actions">
                 <button v-if="!c.approved" class="btn btn-sm" @click="approve(c.id)">
                   <Check class="size-3.5" />通过
                 </button>

@@ -193,6 +193,11 @@ video.get('/detail', async (c) => {
     return c.json({ error: msg.slice(0, 80) }, 502)
   }
   if (!detail) return c.json({ error: '没找到这个影片' }, 404)
+  // Older history entries have no poster. They don't need playback URLs or signatures.
+  if (c.req.query('cover') === '1') {
+    const pic = detail.vodId === vodId && detail.pic ? detail.pic.replace(/^\/\//, 'https://') : ''
+    return c.json({ pic: parsePublicHttpUrl(pic)?.href ?? null })
+  }
 
   const cleanEpisodes = (list: typeof detail.episodes) => list.filter((e) => !!parsePublicHttpUrl(e.url))
   const cleanSources = detail.sources

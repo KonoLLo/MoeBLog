@@ -253,7 +253,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
   <!-- 后台：左栏全高可折叠，右侧内容直接铺满 -->
   <div v-else class="adm" :class="{ 'is-collapsed': collapsed }">
-    <aside v-oscroll class="adm-side">
+    <aside class="adm-side">
       <div class="adm-side-head">
         <span v-if="!collapsed" class="adm-brand">{{ siteName }}</span>
         <button
@@ -287,6 +287,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </button>
         <h1 class="adm-title">{{ currentLabel }}</h1>
         <span v-if="pending && tab !== 'cmt'" class="chip hidden sm:inline-flex">待审评论 {{ pending }}</span>
+        <div id="admin-page-actions"></div>
       </header>
 
       <main class="adm-main">
@@ -330,7 +331,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 /* 两栏铺满：左栏全高自己滚，右侧顶栏 + 内容区跟着页面滚 */
 .adm {
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
+  --adm-bar-height: calc(60px + env(safe-area-inset-top, 0px));
+  grid-template-columns: 232px minmax(0, 1fr);
   min-height: 100dvh;
 }
 .adm.is-collapsed {
@@ -343,7 +345,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   display: flex;
   flex-direction: column;
   height: 100dvh;
-  overflow-y: auto;
   border-right: 1px solid var(--color-border);
   background: var(--color-surface);
 }
@@ -352,8 +353,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 56px;
-  padding: 10px 10px 10px 18px;
+  min-height: var(--adm-bar-height);
+  padding: env(safe-area-inset-top, 0px) 10px 0 20px;
+  flex-shrink: 0;
   border-bottom: 1px solid var(--color-border);
 }
 .adm.is-collapsed .adm-side-head {
@@ -369,18 +371,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 .adm-side-foot {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-top: auto;
-  padding: 10px;
+  flex: none;
+  gap: 4px;
+  padding: 8px;
+  padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--color-border);
 }
 .adm-foot-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 6px 10px;
+  flex: 1;
+  justify-content: center;
+  gap: 7px;
+  min-height: var(--touch-target);
+  padding: 6px 4px;
   border-radius: var(--r-s);
   color: var(--color-text-muted);
   font-size: 13.5px;
@@ -394,10 +398,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   background: color-mix(in oklch, var(--color-primary) 10%, transparent);
   color: var(--color-text);
 }
-.adm.is-collapsed .adm-side .adm-foot-item {
-  justify-content: center;
-  padding-inline: 0;
-}
+.adm.is-collapsed .adm-side .adm-side-foot { flex-direction: column; }
 
 .ico {
   display: grid;
@@ -428,10 +429,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 56px;
-  padding: max(8px, env(safe-area-inset-top, 0px)) clamp(16px, 2.4vw, 28px) 8px;
+  min-height: var(--adm-bar-height);
+  padding: env(safe-area-inset-top, 0px) clamp(16px, 2.4vw, 28px) 0;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
+}
+#admin-page-actions {
+  display: flex;
+  margin-inline-start: auto;
 }
 .adm-title {
   font-size: var(--type-headline);
@@ -462,7 +467,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 .adm-main {
   min-width: 0;
-  padding: 20px clamp(16px, 2.4vw, 28px) 48px;
+  padding: 24px clamp(16px, 2.4vw, 28px) 48px;
 }
 
 /* 窄屏收起左栏，靠顶栏汉堡拉抽屉。
@@ -490,7 +495,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   flex-direction: column;
   width: min(280px, 84vw);
   height: 100%;
-  overflow-y: auto;
   border-right: 1px solid var(--color-border);
   background: var(--color-surface);
 }
@@ -498,6 +502,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 10px 4px 20px;
+  min-height: var(--adm-bar-height);
+  flex-shrink: 0;
+  padding: env(safe-area-inset-top, 0px) 10px 0 20px;
+  border-bottom: 1px solid var(--color-border);
 }
 </style>
