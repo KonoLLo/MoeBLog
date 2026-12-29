@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Loader2, Save } from 'lucide-vue-next'
-import { TABS } from './settings/fields'
+import { trackDraft } from './draft'
+import type { SettingsScope } from './settings/fields'
 import BasicSettings from '@/components/admin/settings/BasicSettings.vue'
 import ProfileSettings from '@/components/admin/settings/ProfileSettings.vue'
 import NavigationSettings from '@/components/admin/settings/NavigationSettings.vue'
@@ -14,35 +15,31 @@ import MaintenanceSettings from '@/components/admin/settings/MaintenanceSettings
 import { useSiteSettings } from './settings/useSiteSettings'
 
 const emit = defineEmits<{ unauthorized: [] }>()
-const settings = useSiteSettings(emit)
+const props = withDefaults(defineProps<{ scope?: SettingsScope }>(), { scope: 'site' })
+const settings = useSiteSettings(emit, props.scope)
+trackDraft(() => settings.dirtyCount.value > 0)
 const {
   dirtyCount, saveHint, saving, save, loading, err, activeTab, selectTab, onTabKeydown,
-  dirtyTabs, tabListEl,
+  tabs, dirtyTabs, tabListEl,
 } = settings
 </script>
 
 <template>
-  <div class="site-settings">
+  <div class="site-settings" :class="{ standalone: tabs.length > 1 }">
     <div class="st-toolbar">
-      <div class="adm-head">
-        <div>
-          <h2>站点设置</h2>
-          <p>按分组管理站点信息、首页外观、内容评论、代码注入与外部集成</p>
-        </div>
-        <div class="adm-tools">
-          <span class="st-status" :class="{ dirty: dirtyCount > 0 }" data-testid="settings-status">{{ saveHint }}</span>
-          <button class="btn btn-sm" type="button" :disabled="loading || !!err || saving" data-testid="settings-save-top" @click="save">
-            <Loader2 v-if="saving" class="size-4 animate-spin" />
-            <Save v-else class="size-4" />
-            保存
-          </button>
-        </div>
+      <div class="st-actions">
+        <span v-show="!loading && !err" class="st-status" :class="{ dirty: dirtyCount > 0 }" data-testid="settings-status">{{ saveHint }}</span>
+        <button class="btn btn-sm" type="button" :disabled="loading || !!err || saving || !dirtyCount" data-testid="settings-save-top" @click="save">
+          <Loader2 v-if="saving" class="size-4 animate-spin" />
+          <Save v-else class="size-4" />
+          保存
+        </button>
       </div>
 
-      <div v-if="!loading && !err" class="st-tabs-wrap">
-        <div ref="tabListEl" class="st-tabs" role="tablist" aria-label="站点设置分组">
+      <div v-if="tabs.length > 1 && !loading && !err" class="st-tabs-wrap">
+        <div ref="tabListEl" class="st-tabs" role="tablist" :aria-label="scope === 'site' ? '站点设置分组' : '扩展服务分组'">
           <button
-            v-for="(tab, i) in TABS"
+            v-for="(tab, i) in tabs"
             :key="tab.id"
             :id="`st-tab-${tab.id}`"
             :data-tab="tab.id"
@@ -68,57 +65,67 @@ const {
     </div>
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
-    <template v-else>
+    <div v-else class="st-panel" :id="`st-panel-${activeTab}`"
+      :role="tabs.length > 1 ? 'tabpanel' : undefined"
+      :aria-labelledby="tabs.length > 1 ? `st-tab-${activeTab}` : undefined">
       <BasicSettings v-if="activeTab === 'basic'" :model="settings.basic" />
-      <ProfileSettings v-if="activeTab === 'profile'" :model="settings.profile" />
-      <NavigationSettings v-if="activeTab === 'nav'" :model="settings.nav" />
-      <HomeSettings v-if="activeTab === 'home'" :model="settings.home" />
-      <AppearanceSettings v-if="activeTab === 'appearance'" :model="settings.appearance" />
+      <NavigationSettings v-if="activeTab === 'layout'" part="nav" :model="settings.nav" />
+      <HomeSettings v-if="activeTab === 'layout' || activeTab === 'music'" :part="activeTab" :model="settings.home" />
+      <ProfileSettings v-if="activeTab === 'basic' || activeTab === 'layout' || activeTab === 'quote'" :part="activeTab" :model="settings.profile" />
+      <NavigationSettings v-if="activeTab === 'layout'" part="footer" :model="settings.nav" />
+      <AppearanceSettings v-if="activeTab === 'appearance' || activeTab === 'live2d'" :part="activeTab" :model="settings.appearance" />
       <SeoSettings v-if="activeTab === 'seo'" :model="settings.seo" />
-      <ContentSettings v-if="activeTab === 'content'" :model="settings.content" />
-      <CodeSettings v-if="activeTab === 'code'" :model="settings.code" />
-      <IntegrationSettings v-if="activeTab === 'integrations'" :model="settings.integrations" />
+      <ContentSettings v-if="activeTab === 'posts' || activeTab === 'comments'" :part="activeTab" :model="settings.content" />
+      <CodeSettings v-if="activeTab === 'seo' || activeTab === 'code' || activeTab === 'video'" :part="activeTab" :model="settings.code" />
+      <IntegrationSettings v-if="activeTab === 'tavern' || activeTab === 'cdn' || activeTab === 'bangumi'" :part="activeTab" :model="settings.integrations" />
       <MaintenanceSettings v-if="activeTab === 'maintenance'" :model="settings.maintenance" />
-    </template>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.st-toolbar {
+.site-settings { container-type: inline-size; margin-bottom: 16px; }
+.standalone { display: flex; flex-direction: column; }
+.standalone .st-toolbar {
   position: sticky;
-  top: 56px;
+  top: calc(60px + env(safe-area-inset-top, 0px));
   z-index: 5;
-  display: flow-root;
+  padding-block: 6px;
   background: var(--color-page);
 }
-.st-tabs-wrap {
-  margin: 0 -2px 16px;
-  padding: 6px 2px;
-  border-bottom: 1px solid var(--color-border);
-}
-.st-tabs {
+.st-toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  padding: 4px;
-  scroll-padding-inline: 4px;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
 }
-.st-tabs::-webkit-scrollbar {
-  display: none;
+.st-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  order: 1;
+}
+.st-tabs-wrap { flex: 1 1 auto; }
+.st-tabs {
+  display: flex;
+  gap: 4px;
+  background: var(--color-surface);
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-s);
 }
 .st-tab {
   position: relative;
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 1;
+  justify-content: center;
   align-items: center;
   gap: 6px;
   min-height: var(--touch-target);
   min-width: var(--touch-target);
-  padding: 0 14px;
+  padding: 0 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   color: var(--color-text-muted);
@@ -138,16 +145,15 @@ const {
   background: color-mix(in oklch, var(--color-surface) 70%, transparent);
 }
 .st-tab.is-active {
-  border-color: var(--color-border);
-  color: var(--color-text);
-  background: var(--color-surface);
-  box-shadow: var(--sh-1);
+  background: var(--primary-soft);
+  color: var(--primary-deep);
 }
 .st-tab:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 .st-tab-dot {
+  position: absolute; top: 4px; right: 4px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -155,6 +161,7 @@ const {
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-primary) 20%, transparent);
 }
 .st-panel {
+  display: grid; gap: 16px; grid-template-columns: minmax(0,1fr);
   min-width: 0;
 }
 .st-panel:focus-visible {
@@ -170,17 +177,20 @@ const {
   font-weight: 600;
 }
 
-@media (max-width: 760px) {
-  .st-tabs-wrap {
-    margin-inline: -6px;
-    padding-inline: 6px;
+@container (max-width: 740px) {
+  .standalone .st-toolbar { display: contents; }
+  .standalone .st-actions {
+    position: sticky;
+    top: calc(60px + env(safe-area-inset-top, 0px));
+    z-index: 5;
+    margin-bottom: 12px;
+    padding-block: 8px;
+    background: var(--color-page);
   }
-  .st-tab {
-    padding: 0 12px;
-    font-size: 13px;
-  }
-  .adm-tools .st-status {
-    display: none;
-  }
+  .standalone .st-panel, .standalone .empty { order: 2; }
+  .st-tabs-wrap { flex: none; }
+  .st-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .st-tab { padding: 0 2px; font-size: 13px; min-height: 44px; }
+  .st-actions { width: 100%; justify-content: space-between; }
 }
 </style>

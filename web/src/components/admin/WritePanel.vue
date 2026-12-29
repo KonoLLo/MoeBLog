@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { trackDraft } from './draft'
 import { computed, onMounted, ref } from 'vue'
 import { ChevronDown, ImagePlus, Loader2, Sparkles } from 'lucide-vue-next'
 import { MdEditor, type ExposeParam } from 'md-editor-v3'
@@ -9,7 +10,7 @@ import { toast } from '@/lib/toast'
 import { imgBackend, uploadImage } from '@/lib/uploadImage'
 
 const props = defineProps<{ editing: any }>()
-const emit = defineEmits<{ saved: []; unauthorized: [] }>()
+const emit = defineEmits<{ saved: []; cancel: []; unauthorized: [] }>()
 
 const AI_TASKS = [
   { name: '续写', desc: '接着往下写 200–400 字' },
@@ -59,7 +60,7 @@ async function pickCover(e: Event) {
   coverUp.value = true
   try {
     if (!(await imgBackend())) {
-      toast('还没配图床后端，先到后台「图床」里配好', 'err')
+      toast('请先在「图片管理」中完成存储配置', 'err')
       return
     }
     cover.value = await uploadImage(file)
@@ -81,7 +82,7 @@ const editorTheme = computed(() => (prefs.dark ? 'dark' : 'light'))
 /** 编辑器里拖进来、粘贴或点图标选的图片直接进图床，不用再手动复制地址 */
 async function onUploadImg(files: File[], callback: (urls: string[]) => void) {
   if (!(await imgBackend())) {
-    toast('还没配图床后端，先到后台「图床」里配好', 'err')
+    toast('请先在「图片管理」中完成存储配置', 'err')
     return callback([])
   }
 
@@ -145,6 +146,10 @@ async function runTask(task: string) {
   }
 }
 
+const draft = () => JSON.stringify([title.value, category.value, tagsText.value, slug.value,
+  pinned.value, cover.value, excerpt.value, content.value])
+let initial = draft()
+trackDraft(() => initial !== draft())
 onMounted(() => {
   const p = props.editing
   if (p?.id) {
@@ -158,6 +163,7 @@ onMounted(() => {
     excerpt.value = p.excerpt || ''
     content.value = p.content || ''
   }
+  initial = draft()
 })
 </script>
 
@@ -165,14 +171,13 @@ onMounted(() => {
   <div class="wp">
     <div class="adm-head">
       <div>
-        <h2>{{ id ? '编辑文章' : '写文章' }}</h2>
         <p>点开上方条目填写文章信息，可在编辑器工具栏切换预览。</p>
       </div>
       <div class="adm-tools">
         <button class="btn btn-ghost btn-sm" @click="showAi = !showAi">
           <Sparkles class="size-4" />{{ showAi ? '收起助手' : '写作助手' }}
         </button>
-        <button class="btn btn-ghost btn-sm" @click="emit('saved')">取消</button>
+        <button class="btn btn-ghost btn-sm" @click="emit('cancel')">取消</button>
         <button class="btn btn-soft btn-sm" :disabled="saving" @click="save('draft')">存为草稿</button>
         <button class="btn btn-sm" :disabled="saving" @click="save('published')">
           <Loader2 v-if="saving" class="size-4 animate-spin" />

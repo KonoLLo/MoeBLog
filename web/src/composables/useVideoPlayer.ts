@@ -425,9 +425,12 @@ export function useVideoPlayer(opts: {
   }
 
   const flush = () => flushProgress?.()
-  window.addEventListener('pagehide', flush)
+  const flushHidden = () => { if (document.hidden) flush() }
+  document.addEventListener('visibilitychange', flushHidden, true)
+  window.addEventListener('pagehide', flush, true)
   onBeforeUnmount(() => {
-    window.removeEventListener('pagehide', flush)
+    document.removeEventListener('visibilitychange', flushHidden, true)
+    window.removeEventListener('pagehide', flush, true)
     destroy()
   })
 

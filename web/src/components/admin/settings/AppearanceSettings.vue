@@ -3,25 +3,19 @@ import { assetDisplayUrl } from '@/lib/siteConfig'
 import { DECOS } from './fields'
 import type { SiteModel } from './useSiteSettings'
 
-const props = defineProps<{ model: SiteModel['appearance'] }>()
+const props = defineProps<{ part: 'live2d' | 'appearance'; model: SiteModel['appearance'] }>()
 const {
   live2d, modelText, modelPreview, modelHint, form, hasAsset, defaultDark,
 } = props.model
 </script>
 
 <template>
-  <div
-    id="st-panel-appearance"
-    class="st-panel"
-    role="tabpanel"
-    aria-labelledby="st-tab-appearance"
-    tabindex="0"
-  >
-    <section class="card mb-4 p-5">
-      <h3 class="h-sec mb-4">看板娘</h3>
+    <section v-if="part === 'live2d'" class="card p-5">
+      <h3 class="h-sec mb-4">Live2D 看板娘</h3>
       <div class="kv">
         <span>看板娘</span>
         <button
+          aria-label="看板娘"
           class="sw"
           :class="{ on: live2d }"
           type="button"
@@ -47,7 +41,7 @@ const {
         <p class="mt-2 text-[12px] leading-relaxed text-faint">
           留空使用小鲸鱼（Whale）。支持站内根路径或完整
           http(s) 地址，填多个时点模型旁的换角色按钮可以轮流切换。仓库 <code>public/</code>
-          下的模型会自动映射到「集成与代理」里配置的资源 CDN 基址，未配置时走站内路径；旧版看板娘模型地址会被自动过滤。
+          下的模型会自动映射到「扩展服务 → CDN 加速」里配置的资源 CDN 基址，未配置时走站内路径；旧版看板娘模型地址会被自动过滤。
         </p>
         <div v-if="modelPreview.length" class="mt-2 flex flex-wrap gap-1.5">
           <span v-for="(u, i) in modelPreview" :key="i" class="chip" :title="u">
@@ -58,7 +52,7 @@ const {
       </div>
     </section>
 
-    <section class="card mb-4 p-5">
+    <section v-if="part === 'appearance'" class="card p-5">
       <h3 class="h-sec mb-4">装饰插画</h3>
       <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div v-for="f in DECOS" :key="f.key" class="field !mb-0">
@@ -90,11 +84,12 @@ const {
       </div>
     </section>
 
-    <section class="card p-5">
-      <h3 class="h-sec mb-4">默认外观</h3>
+    <section v-if="part === 'appearance'" class="card p-5">
+      <h3 class="h-sec mb-4">默认主题</h3>
       <div class="kv">
         <span>默认暗色模式</span>
         <button
+          aria-label="默认暗色模式"
           class="sw"
           :class="{ on: defaultDark }"
           type="button"
@@ -113,5 +108,4 @@ const {
         仅影响没有本地外观偏好的首次访问，已有访客自己保存的主题色和亮暗模式不会被覆盖。
       </p>
     </section>
-  </div>
 </template>

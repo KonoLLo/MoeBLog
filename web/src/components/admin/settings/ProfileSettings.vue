@@ -3,21 +3,14 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import { PROFILE_FIELDS, STATUS_OPTIONS, SOCIALS, HITOKOTO } from './fields'
 import type { SiteModel } from './useSiteSettings'
 
-const props = defineProps<{ model: SiteModel['profile'] }>()
+const props = defineProps<{ part: 'basic' | 'layout' | 'quote'; model: SiteModel['profile'] }>()
 const {
   form, statusOn, statusCur, curStatus,
 } = props.model
 </script>
 
 <template>
-  <div
-    id="st-panel-profile"
-    class="st-panel"
-    role="tabpanel"
-    aria-labelledby="st-tab-profile"
-    tabindex="0"
-  >
-    <section class="card mb-4 p-5">
+    <section v-if="part === 'basic'" class="card p-5">
       <h3 class="h-sec mb-4">个人资料</h3>
       <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div v-for="f in PROFILE_FIELDS" :key="f.key" class="field !mb-0">
@@ -36,8 +29,8 @@ const {
       </p>
     </section>
 
-    <section class="card mb-4 p-5">
-      <h3 class="h-sec mb-4">社交链接</h3>
+    <section v-if="part === 'basic'" class="card p-5">
+      <h3 class="h-sec mb-4">社交账号</h3>
       <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div v-for="f in SOCIALS" :key="f.key" class="field !mb-0">
           <label :for="`st-${f.key}`">{{ f.label }}</label>
@@ -55,11 +48,12 @@ const {
       </p>
     </section>
 
-    <section class="card mb-4 p-5">
+    <section v-if="part === 'layout'" class="card p-5">
       <h3 class="h-sec mb-4">在线状态</h3>
       <div class="kv">
         <span>显示状态徽章</span>
         <button
+          aria-label="显示状态徽章"
           class="sw"
           :class="{ on: statusOn }"
           type="button"
@@ -90,8 +84,8 @@ const {
       </p>
     </section>
 
-    <section class="card p-5">
-      <h3 class="h-sec mb-4">一言</h3>
+    <section v-if="part === 'quote'" class="card p-5">
+      <h3 class="h-sec mb-4">每日一言</h3>
       <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div v-for="f in HITOKOTO" :key="f.key" class="field !mb-0">
           <label :for="`st-${f.key}`">{{ f.label }}</label>
@@ -108,5 +102,4 @@ const {
         接口不通或超时就用「获取失败文案」顶上，侧栏不会出现空白块。
       </p>
     </section>
-  </div>
 </template>

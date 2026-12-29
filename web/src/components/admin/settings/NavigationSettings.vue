@@ -4,21 +4,14 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import { FOOTER_FIELDS, NAV_GROUP_OPTIONS } from './fields'
 import type { SiteModel } from './useSiteSettings'
 
-const props = defineProps<{ model: SiteModel['nav'] }>()
+const props = defineProps<{ part: 'nav' | 'footer'; model: SiteModel['nav'] }>()
 const {
   navItems, moveNavItem, removeNavItem, addNavItem, resetNav, form,
 } = props.model
 </script>
 
 <template>
-  <div
-    id="st-panel-nav"
-    class="st-panel"
-    role="tabpanel"
-    aria-labelledby="st-tab-nav"
-    tabindex="0"
-  >
-    <section class="card mb-4 p-5">
+    <section v-if="part === 'nav'" class="card p-5">
       <h3 class="h-sec mb-4">导航菜单</h3>
       <div class="nav-editor">
         <div v-for="(item, i) in navItems" :key="i" class="nav-row">
@@ -83,7 +76,7 @@ const {
       </p>
     </section>
 
-    <section class="card p-5">
+    <section v-if="part === 'footer'" class="card p-5">
       <h3 class="h-sec mb-4">页脚</h3>
       <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div v-for="f in FOOTER_FIELDS" :key="f.key" class="field !mb-0">
@@ -101,7 +94,6 @@ const {
         版权文案留空时自动按「© 建站年份–当前年 站点名」生成；ICP 备案号显示在页脚并链接到工信部备案系统。
       </p>
     </section>
-  </div>
 </template>
 
 <style scoped>

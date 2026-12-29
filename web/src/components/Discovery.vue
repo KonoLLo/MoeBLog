@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {readBackup,importBackup} from '@/lib/readerBackup'
+import {confirmDialog} from '@/lib/confirm'
+import {readBackup,importBackup,backupBookmarks} from '@/lib/readerBackup'
 import {toast} from '@/lib/toast'
 import {originals,snapshot,type SnapshotKind} from '@/lib/sourceSnapshot'
 import {isFeaturedChart} from '@/lib/discoveryRows'
@@ -34,6 +35,7 @@ const groupOptions=computed(()=>[
 ])
 watch(groupNames,names=>{if(!names.includes(shelfGroup.value))shelfGroup.value=''})
 watch(library,active=>{
+  if (active && props.tools.shelf.isOwner.value) void props.tools.shelf.owner?.refresh()
   if (!active) shelfQuery.value=shelfGroup.value=''
 })
 function submitShelfSearch(){
@@ -42,9 +44,35 @@ function submitShelfSearch(){
 }
 const backupKind = computed(()=>props.kind==='小说'?'book':'comic')
 const fileInput = ref<HTMLInputElement>()
+const owner = props.tools.shelf.owner
+const cloud = computed(() => !!owner?.active.value)
+const localEntries = ref(0)
+function checkLocal() {
+  localEntries.value = 0
+  if (!cloud.value || !library.value) return
+  try {
+    const current = new Set(props.shelf.map(b=>JSON.stringify([b.source,b.id])))
+    localEntries.value = readBackup(backupKind.value,localStorage).items
+      .filter(b=>!current.has(JSON.stringify([b.source,b.id]))).length
+  } catch { /* Guest data is never required to open the cloud shelf. */ }
+}
+watch([library,cloud,()=>props.shelf],checkLocal)
+async function mergeLocal() {
+  if (!cloud.value || !await confirmDialog({title:'合并本机收藏？',
+    text:'把本机书架中缺少的作品、分组和图片索引加入管理员云书架。本机收藏和访客进度会保留，已有云端记录不会被覆盖。',okText:'合并收藏'})) return
+  try {
+    await owner?.refresh()
+    const entries=readBackup(backupKind.value,localStorage).items
+    if (!cloud.value || !props.tools.shelf.mergeBookmarks(entries)) return
+    await owner?.flush()
+    if (cloud.value && !owner?.syncError.value) toast('本机收藏已合并到云书架','ok')
+  } catch { toast('本机收藏读取失败','err') }
+}
 function downloadBackup(){
   try {
-    const data = readBackup(backupKind.value,localStorage)
+    const data = cloud.value
+      ? { version:1, kind:backupKind.value, items:props.tools.shelf.items.value.map(({snapshot,issue,...item})=>item), positions:{}, history:{} }
+      : readBackup(backupKind.value,localStorage)
     const link = document.createElement('a')
     link.href = URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
     link.download = 'KLein-'+backupKind.value+'-'+new Date().toISOString().slice(0,10)+'.json'
@@ -59,7 +87,18 @@ async function restoreBackup(event:Event){
   if(!file)return
   if(file.size>8*1024*1024)return toast('文件超过 8 MB','err')
   try {
-    importBackup(backupKind.value,await file.text(),localStorage)
+    const wasCloud = cloud.value
+    const raw = await file.text()
+    if (wasCloud !== cloud.value || owner?.mode.value === 'checking') return toast('登录状态变化，请重新导入','err')
+    if (wasCloud) {
+      const entries = backupBookmarks(backupKind.value,raw)
+      if (!await confirmDialog({title:'导入到云书架？',text:'仅合并缺少的收藏，保留云端进度和本机记录。',okText:'导入'})) return
+      if (!cloud.value || !props.tools.shelf.mergeBookmarks(entries)) return
+      await owner?.flush()
+      if (cloud.value && !owner?.syncError.value) toast('云书架已合并','ok')
+      return
+    }
+    importBackup(backupKind.value,raw,localStorage)
     emit('restored')
     toast('已合并收藏和进度，重复项保留本机记录','ok')
   } catch(e){toast(e instanceof Error && !(e instanceof SyntaxError)?e.message:'无法读取备份文件','err')}
@@ -110,11 +149,15 @@ const split=computed(()=>displayed.value.length===2 && displayed.value[0].ranked
    <button class="btn btn-ghost btn-sm" @click="emit('retry')">重新加载</button>
  </div>
  <div v-if="library" class="d-library">
-    <ShelfPanel v-model:query="shelfQuery" v-model:group="shelfGroup" :labels="groupNames"
+    <div v-if="owner?.syncError.value" class="tools text-sm text-err" role="status">
+      {{owner.syncError.value}} <button class="btn btn-soft btn-sm" @click="owner.refresh()">重试</button>
+    </div>
+    <ShelfPanel v-if="owner?.mode.value !== 'checking' || shelf.length" :local-entries="localEntries" @merge="mergeLocal" v-model:query="shelfQuery" v-model:group="shelfGroup" :labels="groupNames"
       :tools="tools" :items="shelf" :comic="backupKind==='comic'" @open="openSaved"
       @backup="downloadBackup" @restore="fileInput?.click()">
       <template v-if="$slots.cover" #cover="{item}"><slot name="cover" :item="item"/></template>
     </ShelfPanel>
+    <p v-else-if="!owner?.syncError.value" class="empty">加载书架…</p>
     <input ref="fileInput" hidden type="file" accept=".json,application/json" @change="restoreBackup">
  </div>
  <div v-else-if="catalog" class="d-catalog"><slot name="catalog" /></div>

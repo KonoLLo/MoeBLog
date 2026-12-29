@@ -81,12 +81,12 @@ const siteList = ref<(SourceLevel & { name: string })[]>([])
 const levels = ref<SourceLevels>(new Map())
 const searchedScope = ref('')
 const results = ref<GroupedVideo[]>([])
-const history = ref<ProgressItem[]>(readLocalHistory())
+const history = ref<ProgressItem[]>([])
 const ownerProgress=useOwnerProgress<ProgressItem>('video')
-watch([ownerProgress.active,ownerProgress.recent],()=>{
+watch([ownerProgress.mode,ownerProgress.recent],()=>{
   history.value=ownerProgress.active.value
     ? Object.values(ownerProgress.recent.value).sort((a,b)=>b.at-a.at).slice(0,20)
-    : readLocalHistory()
+    : ownerProgress.mode.value === 'guest' ? readLocalHistory() : []
 })
 const anime = ref<AnimeItem[]>([])
 /** 首页只留「新番放送 + 热门电影 + 热门剧集」三块，豆瓣两行回来前先铺骨架 */
@@ -230,16 +230,19 @@ const { bufferMode, skipStart, skipEnd, stats, mode, playerBox, play, warm, curr
   detail,
   epIndex,
   onGiveUp: giveUp,
-  onProgress(item, force) {
-    if(ownerProgress.active.value) {
-      ownerProgress.rememberRecent(JSON.stringify([item.site_name,item.video_id,item.episode]),item,force)
-      history.value=mergeHistory([item],history.value)
-    } else {
-      history.value=mergeHistory([item],history.value)
-      saveLocalHistory(history.value)
-    }
-  },
+  onProgress: recordVideo,
 })
+
+function recordVideo(item: ProgressItem, force: boolean) {
+  const key = JSON.stringify([item.site_name,item.video_id,item.episode])
+  if (ownerProgress.deferUntilChecked(key, () => recordVideo(item,force))) return
+  if (ownerProgress.active.value) {
+    ownerProgress.rememberRecent(key,item,force)
+  } else {
+    history.value=mergeHistory([item],history.value)
+    saveLocalHistory(history.value)
+  }
+}
 
 /** 豆瓣榜单：首页的热门分区。采集站只有片名没有热度，榜单告诉人现在什么火 */
 interface DoubanItem {
@@ -833,6 +836,9 @@ onBeforeUnmount(() => {
       </template>
     </BrowseHero>
 
+    <p v-if="ownerProgress.syncError.value" role="status" class="text-sm text-err">
+      {{ownerProgress.syncError.value}} <button class="btn btn-soft btn-sm" @click="ownerProgress.refresh()">重试</button>
+    </p>
     <RecentList
       v-if="history.length"
       title="继续观看"

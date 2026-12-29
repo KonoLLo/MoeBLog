@@ -365,7 +365,6 @@ onBeforeUnmount(()=>{
   <div>
     <div class="adm-head">
       <div>
-        <h2>图床</h2>
         <p>文件存在外部后端，这里只管元数据</p>
       </div>
       <div class="adm-tools">
@@ -384,7 +383,7 @@ onBeforeUnmount(()=>{
       <!-- 后端配置：存数据库，不用改环境变量 -->
       <section class="card mb-4 p-5">
         <div class="mb-4 flex flex-wrap items-center gap-3">
-          <h3 class="h-sec">图床后端</h3>
+          <h3 class="h-sec">存储配置</h3>
           <span class="chip" :class="cfg.configured ? 'text-ok' : 'text-warn'">
             {{ cfg.configured ? '默认：' + cfg.backend : '还没配好' }}
           </span>
@@ -442,7 +441,7 @@ onBeforeUnmount(()=>{
 
         <p class="mt-3 border-t border-line pt-3 text-[12px] leading-relaxed text-faint">
           已配置：{{ cfg.configuredBackends.map(backendLabel).join('、') || '无' }}。R2 请注意免费额度。
-          首页头图和随机图清单已经移到「站点设置」里，那边是唯一的写入口。
+          首页轮播和随机图请在「站点设置 → 页面布局」中配置。
         </p>
       </section>
 

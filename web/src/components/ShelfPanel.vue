@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowRight, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Upload } from 'lucide-vue-next'
+import { CloudUpload, Play, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Upload } from 'lucide-vue-next'
 import { useShelfUpdates, type LibraryTools, type Picture, type ShelfItem } from '@/lib/shelfUpdates'
 import type { Bookmark } from '@/lib/readerLocal'
 import LazyImage from './LazyImage.vue'
 
-const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean;labels:string[]}>()
-const emit=defineEmits<{open:[index:number,resume:boolean,picture?:Picture];backup:[];restore:[]}>()
+const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean;labels:string[];localEntries?:number}>()
+const emit=defineEmits<{open:[index:number,resume:boolean,picture?:Picture];backup:[];restore:[];merge:[]}>()
+const cloud = props.tools.shelf.isOwner
 const more=ref<HTMLDetailsElement>()
 function trackMore(event:Event) {
   const menu=event.currentTarget as HTMLDetailsElement
@@ -46,7 +47,7 @@ const filtered=computed(()=>{
   const q=query.value.trim().toLowerCase()
   return rows.value.filter(row=>{
     if (group.value && group.value!==row.group) return false
-    return !q || [row.title,row.author,row.sub,...row.tags??[]].some(v=>v?.toLowerCase().includes(q))
+    return !q || [row.title,row.author,row.sub,row.readTitle,...row.tags??[]].some(v=>v?.toLowerCase().includes(q))
   }).sort((a,b)=>{
     return Number(!!b.pinned)-Number(!!a.pinned) || (b.addedAt||0)-(a.addedAt||0) || a.index-b.index
   })
@@ -95,8 +96,9 @@ function drop(key:string,picture:Picture) {
       <details class="more" @toggle="trackMore" @keydown.esc.prevent="closeMore">
         <summary class="icon" aria-label="更多书架操作" title="更多书架操作"><Ellipsis :size="21"/></summary>
         <div class="popup">
+          <button v-if="cloud && localEntries" @click="closeMore($event);emit('merge')"><CloudUpload :size="17"/>合并本机收藏 · {{localEntries}}</button>
           <button @click="closeMore($event);emit('restore')"><Upload :size="17"/>导入备份</button>
-          <button @click="closeMore($event);emit('backup')"><Download :size="17"/>导出收藏和进度</button>
+          <button @click="closeMore($event);emit('backup')"><Download :size="17"/>{{cloud?'导出云端收藏':'导出收藏和进度'}}</button>
         </div>
       </details>
     </div>
@@ -118,11 +120,13 @@ function drop(key:string,picture:Picture) {
         <label v-if="editing" class="pick"><input type="checkbox" v-model="selected" :value="row.key" :aria-label="'选择 '+row.title">选择</label>
         <div class="shelf-set">
           <div class="open">
-            <span class="art">
+            <button class="art" type="button" :aria-label="(row.resume?'继续阅读':'查看作品')+'《'+row.title+'》'"
+              @click="emit('open',row.index,!!row.resume)">
               <slot v-if="row.cover&&!broken.has(row.cover)" name="cover" :item="row">
                 <LazyImage :src="row.cover" alt="" class="h-full w-full object-cover" @error="broken.add(row.cover)"/>
               </slot>
               <BookOpen v-else :size="27"/>
+              <span v-if="row.resume" class="resume-hint" aria-hidden="true"><Play :size="17" fill="currentColor"/></span>
               <span class="badges">
                 <span v-if="checking.has(row.key)" class="badge" role="status" title="检查中">
                   <RefreshCw :size="14" class="animate-spin"/><span class="sr-only">检查中</span>
@@ -141,18 +145,16 @@ function drop(key:string,picture:Picture) {
                   <Flag :size="14" fill="currentColor"/>
                 </span>
               </span>
-            </span>
+            </button>
             <span class="info">
               <span class="entry-title">
                 <Pin v-if="row.pinned" :size="14" role="img" aria-label="已置顶"/>
                 <Clock v-if="row.later" :size="14" role="img" aria-label="稍后阅读"/>
-                <b :title="row.title">{{row.title}}</b>
+                <button type="button" :title="row.title" :aria-label="'查看详情《'+row.title+'》'" @click="emit('open',row.index,false)">{{row.title}}</button>
               </span>
               <small v-if="row.author" :title="row.author">{{row.author}}</small>
-              <small v-if="row.sub" :title="row.sub">{{row.sub}}</small>
-              <button type="button" class="shelf-action" @click="emit('open',row.index,!!row.resume)">
-                {{row.resume?'继续阅读':'查看作品'}}<span class="sr-only">《{{row.title}}》</span><ArrowRight :size="15"/>
-              </button>
+              <small v-if="row.sub || (covers && row.readTitle)" :title="row.sub">{{[row.sub, covers && row.readTitle].filter(Boolean).join(' · ')}}</small>
+              <small v-if="!covers && row.readTitle" class="chapter" :title="row.readTitle">{{row.readTitle}}</small>
             </span>
           </div>
           <details class="more item-menu" @toggle="trackMore" @keydown.esc.prevent="closeMore">
@@ -188,10 +190,11 @@ function drop(key:string,picture:Picture) {
     <p v-else class="empty">没有匹配的作品。<button class="text-primary-deep" @click="reset">清空筛选</button></p>
   </section>
   <div v-else class="empty">
-    <p>收藏喜欢的作品后，就能在这里找到它。</p>
+    <p>{{cloud?'云书架暂无收藏':'收藏喜欢的作品后，就能在这里找到它。'}}</p>
     <div class="tools empty-tools">
+      <button v-if="cloud && localEntries" @click="emit('merge')"><CloudUpload :size="16"/>合并本机收藏 · {{localEntries}}</button>
       <button @click="emit('restore')"><Upload :size="16"/>导入备份</button>
-      <button @click="emit('backup')"><Download :size="16"/>导出收藏和进度</button>
+      <button @click="emit('backup')"><Download :size="16"/>{{cloud?'导出云端收藏':'导出收藏和进度'}}</button>
     </div>
   </div>
 </template>
@@ -237,13 +240,23 @@ article{border-top:1px solid var(--rule);padding-top:16px;min-width:0;overflow-w
 .info{display:flex;flex:1;flex-direction:column;align-items:flex-start;min-width:0;gap:3px}
 .entry-title{display:flex;align-items:center;gap:4px;width:100%;padding-right:44px}
 .entry-title svg{flex:none;color:var(--primary-deep)}
-.info b,.info small{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.info b{font-size:18px;line-height:1.35}
+.entry-title button,.info small{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.entry-title button{font-size:18px;line-height:1.35}
 .info small{font-size:13px;line-height:1.35;color:var(--soft-type)}
-.shelf-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;margin-top:auto;padding:0 14px;border-radius:var(--radius-control);background:var(--primary-soft);color:var(--primary-deep);font-size:14px;font-weight:600}
-.shelf-action::after{content:'';position:absolute;inset:0}
-.shelf-action:active{background:var(--primary-line)}
-@media(hover:hover){.shelf-action:hover{background:var(--primary-line)}}
+.entry-title button{font-weight:700;text-align:left}
+.entries:not(.covers) .info{justify-content:center;gap:6px}
+.info .chapter{color:var(--ed-blue)}
+.art{padding:0;border:0}
+.resume-hint{position:absolute;bottom:8px;right:8px;display:grid;place-items:center;width:30px;height:30px;padding-left:2px;border-radius:50%;background:#10172365;border:1px solid #ffffff80;color:white;backdrop-filter:blur(6px);pointer-events:none}
+.covers .resume-hint{width:36px;height:36px;bottom:10px;right:10px}
+@media(hover:hover){
+  .entry-title button:hover{color:var(--ed-blue)}
+  .art:hover .resume-hint{background:#101723aa}
+}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+  .art :deep(img){transition:transform .24s ease-out}
+  .art:hover :deep(img){transform:scale(1.045)}
+}
 .badges{position:absolute;top:6px;left:6px;display:grid;justify-items:start;gap:4px}
 .badge{display:flex;align-items:center;justify-content:center;gap:3px;min-width:24px;height:24px;padding:0 5px;border-radius:12px;background:#263341e6;color:white;font-size:12px;font-weight:650;box-shadow:0 1px 4px #0003}
 .badge.unread{background:#0066d4}
@@ -258,7 +271,6 @@ article{border-top:1px solid var(--rule);padding-top:16px;min-width:0;overflow-w
 :global(#app>main:has(.shelf .more[open])){z-index:11}
 .summary{padding:6px 10px 10px;border-bottom:1px solid var(--rule);line-height:1.5}
 .covers .entry-title{padding-right:0}
-.covers .shelf-action{margin-top:6px;width:100%}
 .covers .item-menu summary svg{box-shadow:0 1px 5px #0002}
 summary{display:list-item;line-height:40px}
 details .tools{justify-content:space-between}
@@ -276,8 +288,8 @@ details .tools{justify-content:space-between}
   .covers{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
   .covers article:nth-child(odd) .item-menu .popup{right:-56px}
   .art{width:78px}
-  .info b{font-size:16px}
+  .entry-title button{font-size:16px}
+  .entries:not(.covers) .info{gap:4px}
   .info small{font-size:12px}
-  .shelf-action{min-height:38px;padding-inline:12px;font-size:13px}
 }
 </style>

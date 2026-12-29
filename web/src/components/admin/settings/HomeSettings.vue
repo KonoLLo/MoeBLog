@@ -5,7 +5,7 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import { HERO_FIELDS } from './fields'
 import type { SiteModel } from './useSiteSettings'
 
-const props = defineProps<{ model: SiteModel['home'] }>()
+const props = defineProps<{ part: 'layout' | 'music'; model: SiteModel['home'] }>()
 const {
   form, coverAlbum, coverAlbumOptions, syncing, coverAlbumsError, coverAlbumCount, coverText,
   coverPreview, listUrl, syncList, legacyConfigAvailable,
@@ -13,15 +13,8 @@ const {
 </script>
 
 <template>
-  <div
-    id="st-panel-home"
-    class="st-panel"
-    role="tabpanel"
-    aria-labelledby="st-tab-home"
-    tabindex="0"
-  >
-    <section class="card mb-4 p-5">
-      <h3 class="h-sec mb-4">首页文案</h3>
+    <section v-if="part === 'layout'" class="card p-5">
+      <h3 class="h-sec mb-4">首页横幅</h3>
       <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div v-for="f in HERO_FIELDS" :key="f.key" class="field !mb-0">
           <label :for="`st-${f.key}`">{{ f.label }}</label>
@@ -40,7 +33,7 @@ const {
       </p>
     </section>
 
-    <section class="card p-5">
+    <section v-if="part === 'layout'" class="card p-5">
       <h3 class="h-sec mb-4">首页轮播和随机图</h3>
       <div class="field">
         <label>图片来源</label>
@@ -103,9 +96,9 @@ const {
         </p>
       </div>
     </section>
-    <section v-if="legacyConfigAvailable" class="card mt-4 p-5">
-      <h3 class="h-sec mb-4">首页 Meting 播放器</h3>
-      <p class="mb-3 text-sm text-dim">仅首页小组件播放。填写您有权使用的公开 HTTPS 接口，留空关闭。</p>
+    <section v-if="part === 'music' && legacyConfigAvailable" class="card p-5">
+      <h3 class="h-sec mb-4">音乐播放器</h3>
+      <p class="mb-3 text-sm text-dim">填写您有权使用的公开 HTTPS 接口，留空关闭。</p>
       <div class="field"><label for="st-meting-api">Meting API</label><input id="st-meting-api" v-model="form.music_api" class="inp" maxlength="1024" placeholder="https://example.com/api?server=:server&amp;type=:type&amp;id=:id"/></div>
       <div class="grid gap-3 md:grid-cols-3">
         <div class="field"><label>平台</label><SelectMenu v-model="form.music_server" block :options="[{value:'netease',label:'网易云'},{value:'tencent',label:'QQ 音乐'},{value:'kugou',label:'酷狗'},{value:'xiami',label:'虾米'}]"/></div>
@@ -118,5 +111,5 @@ const {
         <div class="field"><label>自动播放</label><SelectMenu v-model="form.music_autoplay" block sr-label="自动播放" :options="[{value:'true',label:'开启'},{value:'false',label:'关闭'}]"/></div>
       </div>
     </section>
-  </div>
+    <p v-else-if="part === 'music'" class="card empty">音乐配置暂时无法读取，请稍后重试。</p>
 </template>

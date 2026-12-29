@@ -20,7 +20,8 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
-  PenLine,
+  Puzzle,
+  Wrench,
   Server,
   Settings,
   X,
@@ -28,6 +29,7 @@ import {
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { SITE_DEFAULTS, useSiteConfig } from '@/lib/siteConfig'
+import { useDraftGuard } from '@/components/admin/draft'
 import AdminNav from '@/components/admin/AdminNav.vue'
 import PostsPanel from '@/components/admin/PostsPanel.vue'
 const WritePanel = defineAsyncComponent(() => import("@/components/admin/WritePanel.vue"))
@@ -55,34 +57,35 @@ interface MenuGroup {
 
 const MENU: MenuGroup[] = [
   {
-    group: '内容',
+    group: '内容管理',
     items: [
-      { id: 'posts', label: '文章', icon: FileText },
-      { id: 'write', label: '写文章', icon: PenLine },
-      { id: 'cmt', label: '评论', icon: MessageSquare },
+      { id: 'posts', label: '文章管理', icon: FileText },
+      { id: 'cmt', label: '评论管理', icon: MessageSquare },
+      { id: 'img', label: '图片管理', icon: ImageIcon },
     ],
   },
   {
-    group: '内容源',
+    group: '媒体资源',
     items: [
-      { id: 'vsites', label: '视频源', icon: Film },
-      { id: 'csrc', label: '漫画源', icon: Server },
       { id: 'bsrc', label: '小说源', icon: BookOpen },
+      { id: 'csrc', label: '漫画源', icon: Server },
+      { id: 'vsites', label: '视频源', icon: Film },
     ],
   },
   {
-    group: '站点设置',
+    group: '服务与扩展',
+    items: [
+      { id: 'ai', label: 'AI 服务', icon: Bot },
+      { id: 'drive', label: '网盘服务', icon: Cloud },
+      { id: 'extensions', label: '扩展服务', icon: Puzzle },
+    ],
+  },
+  {
+    group: '系统管理',
     items: [
       { id: 'site', label: '站点设置', icon: Settings },
-      { id: 'img', label: '图床', icon: ImageIcon },
-      { id: 'drive', label: '网盘对接', icon: Cloud },
-      { id: 'ai', label: 'AI 接入', icon: Bot },
-    ],
-  },
-  {
-    group: '运维',
-    items: [
-      { id: 'monitor', label: '服务器监控', icon: Activity },
+      { id: 'maintenance', label: '系统维护', icon: Wrench },
+      { id: 'monitor', label: '探针监控', icon: Activity },
       { id: 'dnshe', label: '域名续期', icon: Globe },
       { id: 'security', label: '修改密码', icon: KeyRound },
     ],
@@ -102,14 +105,18 @@ const PANELS: Record<string, any> = {
   dnshe: DnshePanel,
   security: SecurityPanel,
   site: SiteSettingsPanel,
+  extensions: SiteSettingsPanel,
+  maintenance: SiteSettingsPanel,
   ai: AiPanel,
 }
 
+const canLeave = useDraftGuard()
 const checking = ref(true)
 const admin = ref(false)
 const cfg = useSiteConfig()
 const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
 const tab = ref('posts')
+watch(tab, () => window.scrollTo({ top: 0, behavior: 'instant' }))
 const pending = ref(0)
 const editing = ref<any>(null)
 const drawer = ref(false)
@@ -125,7 +132,7 @@ const SOURCE_TABS = ['vsites', 'csrc', 'bsrc']
 const panel = computed(() => PANELS[tab.value])
 const isSourceTab = computed(() => SOURCE_TABS.includes(tab.value))
 const currentLabel = computed(
-  () => MENU.flatMap((g) => g.items).find((m) => m.id === tab.value)?.label ?? '',
+  () => tab.value === 'write' ? (editing.value ? '编辑文章' : '新建文章') : MENU.flatMap((g) => g.items).find((m) => m.id === tab.value)?.label ?? '',
 )
 
 async function checkAuth() {
@@ -168,16 +175,19 @@ async function login() {
 }
 
 async function logout() {
+  if (!await canLeave()) return
   await post('/api/auth/logout').then(notifyOwnerAuthChanged).catch(() => {})
   admin.value = false
   drawer.value = false
   toast('已退出')
 }
 
-function select(id: string) {
-  if (id !== 'write') editing.value = null
-  tab.value = id
+async function select(id: string, article: unknown = null) {
   drawer.value = false
+  if (tab.value === id && (id !== 'write' || !editing.value)) return
+  if (!await canLeave()) return
+  editing.value = article
+  tab.value = id
 }
 
 function onSaved() {
@@ -282,9 +292,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <main class="adm-main">
         <component
           :is="panel"
-          :editing="tab === 'write' ? editing : null"
+          :key="tab === 'write' ? 'write-' + (editing?.id ?? 'new') : tab"
+          v-bind="tab === 'write' ? { editing } : panel === SiteSettingsPanel ? { scope: tab } : {}"
           @saved="onSaved"
-          @edit="(p: any) => { editing = p; tab = 'write' }"
+          @cancel="select('posts')"
+          @edit="select('write', $event)"
           @changed="refreshPending"
           @unauthorized="onUnauthorized"
         />
@@ -382,7 +394,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   background: color-mix(in oklch, var(--color-primary) 10%, transparent);
   color: var(--color-text);
 }
-.adm.is-collapsed .adm-foot-item {
+.adm.is-collapsed .adm-side .adm-foot-item {
   justify-content: center;
   padding-inline: 0;
 }

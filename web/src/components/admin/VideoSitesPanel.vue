@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SiteSettingsPanel from './SiteSettingsPanel.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -6,6 +7,8 @@ import { ChevronDown, ChevronUp, Download, Layers, Loader2, Plus, Search, Trash2
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from '@/lib/sourceOrder'
+
+const filterVisited = ref(false)
 
 type FilterKey = 'all' | 'enabled' | 'disabled'
 
@@ -299,9 +302,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   <div class="adm-src">
     <div class="src-head">
       <div class="src-head-copy">
-        <p class="src-eyebrow">Content Sources · 内容源</p>
-        <h1 class="src-title">视频源</h1>
-        <p class="src-lead">苹果 CMS 协议采集站，填接口地址即可，不用写适配器。管理接口地址、响应延迟与单源超时。 点击普通源 / 特殊源标识切换；特殊源不参与前台搜索；视频搜索默认聚合全部已启用的普通源。</p>
+        <p class="src-lead">支持苹果 CMS 接口。前台搜索聚合已启用的普通源。</p>
         <div class="src-stats" aria-label="视频源统计">
           <span class="src-stat"><b>{{ counts.all }}</b> 个采集站</span>
           <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
@@ -541,6 +542,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             播放地址由本站签名，签名无效的请求一律拒绝。规则按域名最长匹配生效：填了任意一条，代理就只放行名单内的域名；
             Referer / Origin / User-Agent 留空则用默认值。
           </p>
+        </div>
+      </details>
+      <details class="card src-card src-fold" @toggle="filterVisited = true">
+        <summary>
+          <span class="src-fold-title"><Layers class="size-4" />播放去广告</span>
+          <ChevronDown class="size-4 src-fold-chev" aria-hidden="true" />
+        </summary>
+        <div class="p-4">
+          <SiteSettingsPanel v-if="filterVisited" scope="video" @unauthorized="emit('unauthorized')" />
         </div>
       </details>
     </template>

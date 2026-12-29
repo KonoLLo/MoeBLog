@@ -108,3 +108,15 @@ export function importBackup(kind:Kind, raw:string, store:Store) {
     throw Error(restored ? '浏览器存储空间不足，导入已取消' : '导入中断且部分本地记录无法恢复，请保留备份文件')
   }
 }
+
+// Validate a file without staging private administrator data in guest storage.
+export function backupBookmarks(kind: Kind, raw: string): Bookmark[] {
+  const staged = new Map<string,string>()
+  const store: Store = {
+    getItem: k => staged.get(k) ?? null,
+    setItem: (k,v) => { staged.set(k,v) },
+    removeItem: k => { staged.delete(k) },
+  }
+  importBackup(kind, raw, store)
+  return localData(kind,store).items
+}

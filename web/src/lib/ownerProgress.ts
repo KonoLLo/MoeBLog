@@ -1,4 +1,6 @@
 import { computed, onUnmounted, shallowRef, ref } from 'vue'
+import { toast } from './toast'
+import type { Bookmark } from './readerLocal'
 import { api, ApiError, post } from './api'
 
 // Notification contains no token or reading data; every tab rechecks its cookie.
@@ -14,15 +16,12 @@ async function boundedRequest<T>(run:(signal:AbortSignal)=>Promise<T>, timeout=8
 }
 
 export type ProgressKind = 'book' | 'comic' | 'video'
-type Change = { slot: 'recent' | 'position'; key: string; value: unknown }
+type Change = { slot: 'recent' | 'position' | 'shelf'; key: string; value: unknown }
 type Stored = Change & { at: number }
 type Snapshot = { generation: number; rows: Stored[] }
 
-export interface OwnerPositions {
-  active: Readonly<{ value: boolean }>
-  positions: Readonly<{ value: Record<string, number> }>
-  rememberPosition(key: string, value: number): void
-}
+export type OwnerPositions = Pick<ReturnType<typeof useOwnerProgress>, 'active' | 'mode' | 'positions' |
+  'deferUntilChecked' | 'rememberPosition' | 'shelf' | 'saveShelf' | 'refresh' | 'flush' | 'syncError' | 'ready'>
 
 /**
  * The session cookie is the only authority. Owner data lives in memory, never
@@ -32,6 +31,15 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   const path = '/api/media-progress/' + kind
   const mode = ref<'checking' | 'owner' | 'guest'>('checking')
   const active = computed(() => mode.value === 'owner')
+  const shelf = shallowRef<Bookmark[]>([])
+  const syncError = ref('')
+  let readRetry: ReturnType<typeof setTimeout> | undefined
+  let readDelay = 3000
+  let singleWrites = false
+  function failed(message: string) {
+    if (!syncError.value) toast(message, 'err')
+    syncError.value = message
+  }
   const rows = shallowRef<Stored[]>([])
   const recent = computed(() => Object.fromEntries(rows.value.filter(r=>r.slot==='recent')
     .map(r=>[r.key,{...(r.value as T),at:r.at}])) as Record<string,T & {at:number}>)
@@ -49,13 +57,30 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   let clearing = false
   let retryDelay=3000
 
-  function guest() {
+  // Do not write to guest storage while the initial identity check is pending.
+  // Coalesce only events from this visit. Existing guest data is never replayed.
+  const deferred = new Map<string, () => void>()
+  function deferUntilChecked(key:string, save:()=>void) {
+    if (mode.value !== 'checking') return false
+    deferred.set(key, save)
+    return true
+  }
+  function replay() {
+    const saved = [...deferred.values()]
+    deferred.clear()
+    for (const save of saved) save()
+  }
+  function guest(checking=false) {
     clearTimeout(timer)
     timer=undefined
     retryDelay=3000
     pending.clear()
+    generation=0
     rows.value=[]
-    mode.value='guest'
+    shelf.value=[]
+    clearTimeout(readRetry)
+    syncError.value=''
+    mode.value=checking?'checking':'guest'
     revision++
   }
   function schedule() {
@@ -73,54 +98,77 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
         let size=0
         for (const change of pending.values()) {
           const bytes=new TextEncoder().encode(JSON.stringify(change)).length
-          if (batch.length && (size+bytes>39_000 || batch.length>=8)) break
+          if (batch.length && (singleWrites || size+bytes>39_000 || batch.length>=8)) break
           batch.push(change);size+=bytes
         }
         const epoch=generation
+        const auth=authRevision
         try {
           await boundedRequest(signal=>post(path,{op:'write',generation:epoch,rows:batch},{keepalive:true,signal}))
+          if (auth!==authRevision) return
+          syncError.value=''
           retryDelay=3000
           for (const change of batch) if (pending.get(rowId(change))===change) pending.delete(rowId(change))
         } catch(e) {
-          if (e instanceof ApiError && e.status===401) { guest(); return }
+          if (auth!==authRevision) return
+          if (e instanceof ApiError && e.status===401) { guest(); toast('登录已失效，请重新登录以同步进度','err'); return }
           else if (e instanceof ApiError && e.status===409) {
             // Another device cleared while this device was editing.
             pending.clear();revision++
             if (!disposed) void refresh(false)
-          } else if (e instanceof ApiError && e.status===400) {
-            // A malformed upstream item is not retried forever.
-            for (const change of batch) if(pending.get(rowId(change))===change)pending.delete(rowId(change))
+          } else if (e instanceof ApiError && (e.status===400 || e.status===413)) {
+            // Isolate the rejected item so a bad chapter cannot discard a valid bookmark.
+            if (batch.length>1) { singleWrites=true; continue }
+            const change=batch[0]
+            if (pending.get(rowId(change))===change) pending.delete(rowId(change))
+            failed('有一条记录未能同步，请检查作品信息或重新收藏')
+            continue
+          } else {
+            failed('云端保存失败，正在重试，请暂时不要关闭页面')
           }
           retryDelay=Math.min(60_000,retryDelay*2)
           break
         }
       }
     }
-    flushing=run().finally(()=>{flushing=undefined;schedule()})
+    flushing=run().finally(()=>{flushing=undefined;singleWrites=false;schedule()})
     return flushing
   }
   function refresh(drain=true): Promise<void> {
     if (disposed) return Promise.resolve()
     if (refreshing) return refreshing
     const run = async () => {
+      clearTimeout(readRetry)
       if (drain) await flush()
       const before=revision
       const authentication=authRevision
       try {
         const result=await boundedRequest(signal=>api<Snapshot>(path,{cache:'no-store',signal}))
         if (disposed || clearing || authentication!==authRevision || result.generation < generation) return
-        if (result.generation !== generation) {
-          pending.clear();revision++
+        if (!Number.isSafeInteger(result.generation) || !Array.isArray(result.rows)) throw Error('同步响应异常')
+        if (result.generation !== generation || (revision===before && !pending.size)) {
+          if (result.generation !== generation) { pending.clear(); revision++ }
           generation=result.generation
-          rows.value=result.rows
-        } else if (revision===before && !pending.size && !clearing) {
-          rows.value=result.rows
+          rows.value=result.rows.filter(r=>r.slot!=='shelf')
+          shelf.value=result.rows.filter(r=>r.slot==='shelf').map(r=>r.value as Bookmark)
+            .sort((a,b)=>(b.addedAt??0)-(a.addedAt??0))
+          syncError.value=''
         }
-        if (!clearing) mode.value='owner'
+        readDelay=3000
+        mode.value='owner'
+        replay()
       } catch(e) {
         if (disposed || authentication!==authRevision) return
-        if (e instanceof ApiError && e.status===401) guest()
-        else if (mode.value==='checking') mode.value='guest'
+        if (e instanceof ApiError && e.status===401) {
+          if (active.value) toast('登录已失效，请重新登录以同步进度','err')
+          guest()
+          replay()
+        }
+        else {
+          failed('云同步暂不可用，正在重试')
+          readRetry=setTimeout(()=>void refresh(),readDelay)
+          readDelay=Math.min(60_000,readDelay*2)
+        }
       }
     }
     refreshing=run().finally(()=>{refreshing=undefined})
@@ -138,6 +186,16 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     pending.set(rowId(change),change)
     schedule()
   }
+  function saveShelf(changes: { key: string; value: Bookmark | null }[]) {
+    if (!active.value || clearing || disposed) return false
+    for (const item of changes) {
+      const change: Change = { slot:'shelf', ...item }
+      pending.set(rowId(change),change)
+    }
+    revision++
+    void flush()
+    return true
+  }
   function rememberRecent(key:string,value:T,immediate=false) {
     record({slot:'recent',key,value})
     if(immediate)void flush()
@@ -147,6 +205,10 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   }
   async function clear() {
     if (!active.value) return false
+    if (kind !== 'video') {
+      await flush()
+      if (!active.value || pending.size) return false
+    }
     clearing=true
     try {
       // A previously started write must finish before clearing; unsent writes
@@ -169,27 +231,35 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     if (document.hidden) void flush()
     else void refresh()
   }
+  const onOnline=()=>{void refresh()}
+  const onPageShow=(event:PageTransitionEvent)=>{if(event.persisted)void refresh()}
   const onPageHide=()=>{void flush()}
   const onAuthStorage=(event:StorageEvent)=>{
     if(event.key!==AUTH_CHANGED)return
     // Do not expose a stale owner snapshot after logout in a second tab.
     authRevision++
-    guest()
+    deferred.clear()
+    guest(true)
     if(refreshing)void refreshing.finally(()=>refresh(false))
     else void refresh(false)
   }
   document.addEventListener('visibilitychange',onVisibility)
   window.addEventListener('pagehide',onPageHide)
+  window.addEventListener('online',onOnline)
+  window.addEventListener('pageshow',onPageShow)
   window.addEventListener('storage',onAuthStorage)
   const poll=setInterval(()=>{if(!document.hidden&&active.value)void refresh()},60_000)
   onUnmounted(()=>{
     document.removeEventListener('visibilitychange',onVisibility)
     window.removeEventListener('pagehide',onPageHide)
+    window.removeEventListener('online',onOnline)
+    window.removeEventListener('pageshow',onPageShow)
+    clearTimeout(readRetry)
     window.removeEventListener('storage',onAuthStorage)
     clearInterval(poll)
     void flush()
     disposed=true
     clearTimeout(timer)
   })
-  return { active, mode, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear }
+  return { active, mode, deferUntilChecked, shelf, saveShelf, syncError, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear }
 }

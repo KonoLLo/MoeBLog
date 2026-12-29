@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
+import SiteSettingsPanel from './SiteSettingsPanel.vue'
+import { Settings } from 'lucide-vue-next'
 import { onMounted, ref, watch } from 'vue'
 import { Check, Loader2, Trash2 } from 'lucide-vue-next'
 import { api, del, put } from '@/lib/api'
@@ -74,6 +76,8 @@ async function remove(id: number) {
 
 watch(filter, () => { if (page.value === 1) void load(); else page.value = 1 })
 watch(page, load)
+const settingsOpen = ref(false)
+const visited = ref(false)
 onMounted(load)
 </script>
 
@@ -81,14 +85,16 @@ onMounted(load)
   <div>
     <div class="adm-head">
       <div>
-        <h2>评论</h2>
         <p>共 {{ total }} 条</p>
       </div>
       <div class="adm-tools">
         <button class="chip" :class="{ on: filter === '' }" @click="filter = ''">全部</button>
         <button class="chip" :class="{ on: filter === 'pending' }" @click="filter = 'pending'">待审核</button>
+        <button type="button" class="btn btn-soft" :aria-expanded="settingsOpen" title="评论设置" aria-label="评论设置"
+          @click="visited = true; settingsOpen = !settingsOpen"><Settings class="size-4" /></button>
       </div>
     </div>
+    <SiteSettingsPanel v-if="visited" v-show="settingsOpen" scope="comments" @unauthorized="emit('unauthorized')" />
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载中…

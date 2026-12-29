@@ -2,10 +2,11 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { requireAdmin } from '../../lib/auth'
 import { bookSegments } from '../../lib/bookSegments'
+import { mediaBookmark } from '../../lib/mediaShelf'
 import type { Bindings } from '../../lib/types'
 
 type Kind = 'book' | 'comic' | 'video'
-type Row = { slot: 'recent' | 'position'; key: string; value: unknown }
+type Row = { slot: 'recent' | 'position' | 'shelf'; key: string; value: unknown }
 const kinds = new Set(['book', 'comic', 'video'])
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const text = (v: unknown, max: number, empty = false): v is string =>
@@ -20,6 +21,12 @@ function validRow(kind: Kind, row: unknown): Row | null {
   let parts: unknown
   try { parts = JSON.parse(key) } catch { return null }
   if (!Array.isArray(parts) || !parts.every((v,i) => text(v, 2048, kind==='video' && i===2) || (kind==='comic' && slot==='position' && i===2 && number(v,Number.MAX_SAFE_INTEGER)))) return null
+  if (slot === 'shelf' && kind !== 'video' && parts.length === 2 && key === JSON.stringify(parts)) {
+    if (value === null) return { slot, key, value }
+    const item = mediaBookmark(kind, value)
+    if (!item || key !== JSON.stringify([item.source,item.id])) return null
+    return { slot, key, value: item }
+  }
   if (slot === 'position' && kind !== 'video') {
     if (kind === 'book') {
       const paragraph = parts.length === 3 && parts[2] === 'paragraph'
@@ -93,7 +100,7 @@ progress.post('/:kind', bodyLimit({maxSize: 48_000, onError:c=>c.json({error:'�
     const result=await db.batch([
       db.prepare('INSERT OR IGNORE INTO owner_media_progress_epoch(kind,generation) VALUES (?,0)').bind(kind),
       db.prepare('UPDATE owner_media_progress_epoch SET generation=generation+1 WHERE kind=? AND generation=?').bind(kind,epoch),
-      db.prepare('DELETE FROM owner_media_progress WHERE kind=? AND generation<? AND (SELECT generation FROM owner_media_progress_epoch WHERE kind=?)=?').bind(kind,epoch+1,kind,epoch+1),
+      db.prepare("DELETE FROM owner_media_progress WHERE kind=? AND slot!='shelf' AND generation<? AND (SELECT generation FROM owner_media_progress_epoch WHERE kind=?)=?").bind(kind,epoch+1,kind,epoch+1),
     ])
     if (!result[1].meta.changes) return c.json({error:'进度已变更'},409)
     return c.json({ok:true,generation:epoch+1})
@@ -103,18 +110,23 @@ progress.post('/:kind', bodyLimit({maxSize: 48_000, onError:c=>c.json({error:'�
   const rows=body.rows.map(row=>validRow(kind,row))
   if (rows.some(row=>!row)) return c.json({error:'无效进度'},400)
   const now=Date.now()
-  const statements=rows.map(row=>db.prepare(
+  const statements=rows.map(row=>row!.slot==='shelf' && row!.value===null ? db.prepare(
+    `DELETE FROM owner_media_progress WHERE kind=? AND slot='shelf' AND item_key=?
+      AND COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind=?),0)=?`
+  ).bind(kind,row!.key,kind,epoch) : db.prepare(
     `INSERT INTO owner_media_progress(kind,slot,item_key,payload,updated_at,generation)
       SELECT ?,?,?,?,?,? WHERE COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind=?),0)=?
       ON CONFLICT(kind,slot,item_key) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at,generation=excluded.generation`
   ).bind(kind,row!.slot,row!.key,JSON.stringify(row!.value),now,epoch,kind,epoch))
-  for (const slot of ['recent','position']) statements.push(db.prepare(
+  for (const slot of ['recent','position']) if (rows.some(r=>r?.slot===slot)) statements.push(db.prepare(
     `DELETE FROM owner_media_progress WHERE kind=? AND slot=? AND item_key IN
       (SELECT item_key FROM owner_media_progress WHERE kind=? AND slot=? ORDER BY updated_at DESC,item_key LIMIT -1 OFFSET ?)
       AND COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind=?),0)=?`
   ).bind(kind,slot,kind,slot,slot==='position'?500:kind==='video'?20:100,kind,epoch))
   const ack=await db.batch(statements)
-  if (ack.slice(0,rows.length).some(r=>!r.meta.changes)) return c.json({error:'进度已变更'},409)
+  // A repeated deletion succeeds if the item was already absent.
+  if (ack.slice(0,rows.length).some(r=>!r.meta.changes) && epoch!==await generation(db,kind))
+    return c.json({error:'进度已变更'},409)
   return c.json({ok:true,generation:epoch})
 })
 export default progress

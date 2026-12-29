@@ -1,6 +1,7 @@
-import { computed, ref, onScopeDispose } from 'vue'
+import { computed, ref, onScopeDispose, watch } from 'vue'
 import type { OwnerPositions } from './ownerProgress'
-import { itemKey, type Picture, type Snapshot } from './shelfUpdates'
+import { mediaBookmark } from '../../../src/lib/mediaShelf'
+import { chapterId, itemKey, type Picture, type Snapshot } from './shelfUpdates'
 import { toast } from './toast'
 export type Bookmark = {
   source: string; id: string; title: string; sub: string; cover?: string
@@ -14,7 +15,24 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
   const localPositions = ref<Record<string, number>>({})
   const isOwner = computed(() => !!owner?.active.value)
   const positions = computed(() => owner?.active.value ? owner.positions.value : localPositions.value)
+  // Only the directory scan is cached per device. It can be much larger than
+  // the bookmark itself, and must not join guest backups or progress records.
+  const cacheKey = key + '.owner.scans'
+  type ScanCache = Record<string, Pick<Bookmark, 'snapshot' | 'issue' | 'addedAt'>>
+  function scans(): ScanCache {
+    try { return JSON.parse(localStorage.getItem(cacheKey) || '{}') || {} } catch { return {} }
+  }
   function reload() {
+    if (owner?.active.value) {
+      const cached = scans()
+      items.value = owner.shelf.value.map(row => {
+        const saved = cached[chapterId(itemKey(row))]
+        return saved && saved.addedAt === row.addedAt
+          ? { ...row, snapshot: saved.snapshot, issue: saved.issue } : row
+      })
+      return
+    }
+    if (owner?.mode.value === 'checking') { items.value = []; return }
     try {
       const rows = JSON.parse(localStorage.getItem(key) || '[]')
       if (Array.isArray(rows)) items.value = rows.filter(b => b && b.source && b.id)
@@ -24,14 +42,52 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
       if (saved && typeof saved==='object' && !Array.isArray(saved)) localPositions.value = saved
     } catch {}
   }
-  reload()
+  if (owner) watch([owner.mode,owner.shelf],reload,{ immediate:true, flush:'sync' })
+  else reload()
   const sync = (event:StorageEvent) => {
-    if(event.key===key || event.key===key+'.pos' || event.key===null) reload()
+    if(!isOwner.value && (event.key===key || event.key===key+'.pos' || event.key===null)) reload()
   }
   window.addEventListener('storage',sync)
   onScopeDispose(()=>window.removeEventListener('storage',sync))
   const contains = (source: string, id: string) => items.value.some((x) => x.source === source && x.id === id)
+  function writeOwner(update:(rows:Bookmark[])=>Bookmark[]) {
+    if (!owner?.active.value) return false
+    const previous = new Map(items.value.map(row => [itemKey(row),row]))
+    const next = update(items.value)
+    const changes: { key:string; value:Bookmark|null }[] = []
+    const cached: ScanCache = {}
+    for (const row of next) {
+      const id = itemKey(row), before = previous.get(id)
+      previous.delete(id)
+      if (row.snapshot || row.issue) cached[chapterId(id)] = { snapshot:row.snapshot, issue:row.issue, addedAt:row.addedAt }
+      if (before === row) continue
+      const value = mediaBookmark(kind,row)
+      if (!value || new TextEncoder().encode(JSON.stringify([id,value])).length > 38_000) {
+        toast('收藏信息无效或图片索引过多，本次更改未保存','err')
+        return false
+      }
+      if (!before || JSON.stringify(value) !== JSON.stringify(mediaBookmark(kind,before))) changes.push({ key:id, value })
+    }
+    for (const id of previous.keys()) changes.push({key:id,value:null})
+    if (changes.length && !owner.saveShelf(changes)) return false
+    try { localStorage.setItem(cacheKey, JSON.stringify(cached)) }
+    catch { toast('本机追更缓存未保存，请检查存储空间','err') }
+    items.value = next
+    return true
+  }
+  function mergeBookmarks(entries:Bookmark[]) {
+    if (!owner?.active.value) return false
+    const fresh = entries.filter(row => !contains(row.source,row.id))
+    return writeOwner(rows => [...rows,...fresh.map(row => ({
+      ...row, addedAt: row.addedAt ?? Date.now(), snapshot: undefined, issue: undefined,
+    }))])
+  }
   function write(update:(rows:Bookmark[])=>Bookmark[]) {
+    if (owner?.mode.value === 'checking') {
+      toast('正在确认登录状态，请稍后重试','info')
+      return false
+    }
+    if (isOwner.value) return writeOwner(update)
     try {
       const rows=JSON.parse(localStorage.getItem(key)||'[]')
       if (!Array.isArray(rows)) throw Error()
@@ -63,14 +119,14 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
     if (index < 0) return
     const {group,pinned,later,addedAt}=next[index]
     next[index] = {...item,group,pinned,later,addedAt}
-    localStorage.setItem(key, JSON.stringify(next))
-    items.value = next
+    if (!write(() => next)) throw Error('无法保存收藏')
   }
   // Resolve only missing covers on first shelf visit. Never restore a removed bookmark.
   const covers = new AbortController()
   onScopeDispose(()=>covers.abort())
   const attempted = new Set<string>()
   async function restoreCovers(resolve:(entry:Bookmark, signal:AbortSignal)=>Promise<string|undefined>){
+    const signedIn=isOwner.value
     const pending=items.value.filter(entry=>!entry.cover&&!entry.finished)
     async function next(){
       while(pending.length&&!covers.signal.aborted){
@@ -83,13 +139,8 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
           if(!cover || covers.signal.aborted)continue
           const current=items.value.find(x=>itemKey(x)===id)
           if(!current || current.cover || current.addedAt!==entry.addedAt)continue
-          const saved:Bookmark[]=JSON.parse(localStorage.getItem(key)||'[]')
-          const stored=saved.find(x=>x.id===entry.id&&x.source===entry.source)
-          if(stored&&!stored.cover&&stored.addedAt===entry.addedAt){
-            stored.cover=cover
-            localStorage.setItem(key,JSON.stringify(saved))
-            current.cover=cover
-          }
+          if (signedIn===isOwner.value) edit(new Set([id]),row =>
+            !row.cover && row.addedAt===entry.addedAt ? {...row,cover} : row)
         }catch{ /* keep the bookmark when its source is unavailable */ }
       }
     }
@@ -97,6 +148,7 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
   }
   function remember(id: string, pos: number) {
     if (!id || !Number.isFinite(pos)) return
+    if (owner?.deferUntilChecked('position:'+id, ()=>remember(id,pos))) return
     if(owner?.active.value) { owner.rememberPosition(id,pos); return }
     const map = localPositions.value
     delete map[id]
@@ -107,7 +159,7 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
       localStorage.setItem(key + '.pos', JSON.stringify(map))
     } catch {}
   }
-  return { reload, items, contains, toggle, edit, replace, restoreCovers, positions, remember, isOwner }
+  return { reload, items, mergeBookmarks, owner, contains, toggle, edit, replace, restoreCovers, positions, remember, isOwner }
 }
 
 export type SavedEntry = { key: string; title: string; at: number }

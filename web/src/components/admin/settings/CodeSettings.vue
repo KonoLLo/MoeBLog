@@ -2,25 +2,19 @@
 import { ANALYTICS_FIELDS, CUSTOM_FIELDS } from './fields'
 import type { SiteModel } from './useSiteSettings'
 
-const props = defineProps<{ model: SiteModel['code'] }>()
+const props = defineProps<{ part: 'seo' | 'code' | 'video'; model: SiteModel['code'] }>()
 const {
   analyticsOn, form, customCodeOn, adFilterCode,
 } = props.model
 </script>
 
 <template>
-  <div
-    id="st-panel-code"
-    class="st-panel"
-    role="tabpanel"
-    aria-labelledby="st-tab-code"
-    tabindex="0"
-  >
-    <section class="card mb-4 p-5">
+    <section v-if="part === 'seo'" class="card p-5">
       <h3 class="h-sec mb-4">统计代码</h3>
       <div class="kv">
         <span>在前台注入统计代码</span>
         <button
+          aria-label="在前台注入统计代码"
           class="sw"
           :class="{ on: analyticsOn }"
           type="button"
@@ -50,11 +44,12 @@ const {
       </p>
     </section>
 
-    <section class="card mb-4 p-5">
+    <section v-if="part === 'code'" class="card p-5">
       <h3 class="h-sec mb-4">自定义 CSS / JS</h3>
       <div class="kv">
         <span>在前台注入自定义样式和脚本</span>
         <button
+          aria-label="在前台注入自定义样式和脚本"
           class="sw"
           :class="{ on: customCodeOn }"
           type="button"
@@ -83,15 +78,15 @@ const {
       </p>
     </section>
 
-    <section class="card p-5">
-      <h3 class="h-sec mb-4">播放去广告</h3>
+    <section v-if="part === 'video'" class="card p-5">
+      <h3 class="h-sec mb-4">自定义过滤规则</h3>
       <p class="mb-3 text-[12.5px] leading-relaxed text-faint">
         内置规则已经在用：丢掉地址含广告关键字（sponsor、/ad/、/ads/、advert、advertisement、/adjump、redtraffic）的分段，
         并跳过 #EXT-X-DISCONTINUITY。填了这里就以你的代码为准，内置规则不再介入。
       </p>
 
       <div class="field">
-        <label :for="'st-ad-filter-code'">自定义规则（可选）</label>
+        <label :for="'st-ad-filter-code'">过滤脚本（可选）</label>
         <textarea
           id="st-ad-filter-code"
           v-model="adFilterCode"
@@ -111,5 +106,4 @@ const {
         </p>
       </div>
     </section>
-  </div>
 </template>

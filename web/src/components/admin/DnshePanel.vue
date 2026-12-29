@@ -24,7 +24,7 @@ onMounted(load)
 </script>
 <template>
   <div>
-    <div class="adm-head"><div><h2>DNSHE 域名续期</h2><p>每月 1 日 09:00（UTC+8）检查指定域名，只处理正常免费续期窗口内的域名。</p></div></div>
+    <div class="adm-head"><div><p>DNSHE 每月 1 日 09:00（UTC+8）检查指定域名，只处理正常免费续期窗口内的域名。</p></div></div>
     <div v-if="loading" class="card empty">加载中…</div>
     <div v-else-if="error" class="card empty">{{ error }} <button class="btn" @click="load">重试</button></div>
     <template v-else>

@@ -113,8 +113,7 @@ onMounted(load)
   <div>
     <div class="adm-head">
       <div>
-        <h2>AI 接入</h2>
-        <p>填密钥和模型；每日上限自己定，到上限就停止调用、不发请求</p>
+        <p>配置模型和每日调用上限，达到上限后自动暂停。</p>
       </div>
     </div>
 
@@ -126,7 +125,7 @@ onMounted(load)
     <template v-else-if="usage">
       <section class="card mb-4 p-5">
         <div class="mb-4 flex flex-wrap items-center gap-3">
-          <h3 class="h-sec">接入配置</h3>
+          <h3 class="h-sec">模型配置</h3>
           <span class="chip" :class="usage.ai?.keyConfigured ? 'text-ok' : 'text-warn'">
             {{ usage.ai?.keyConfigured ? (usage.ai.keyInDb ? '密钥已配（后台填的）' : '密钥来自环境变量') : '还没有密钥' }}
           </span>
@@ -188,7 +187,7 @@ onMounted(load)
         </section>
 
         <section class="card p-5">
-          <h3 class="h-sec mb-4">额度上限</h3>
+          <h3 class="h-sec mb-4">每日限额</h3>
 
           <div v-for="it in usage.items" :key="it.category" class="kv">
             <label :for="'limit-' + it.category">{{ LABELS[it.category] || it.category }}</label>
@@ -217,15 +216,15 @@ onMounted(load)
         </section>
       </div>
 
-      <section class="card p-5">
-        <h3 class="h-sec mb-4">能力一览</h3>
+      <details class="card p-5">
+        <summary class="h-sec cursor-pointer">AI 功能说明</summary>
         <div class="kv"><span>写作助手</span><b class="text-[13px] text-dim">续写、润色、缩写、扩写、改语气、标题建议、错别字检查</b></div>
         <div class="kv"><span>内容生成</span><b class="text-[13px] text-dim">摘要、标签、搜索描述（发布时自动生成一次，结果缓存）</b></div>
         <div class="kv"><span>评论审核</span><b class="text-[13px] text-dim">新评论入库时预判，疑似垃圾进待审队列</b></div>
         <p class="mt-3 text-[12px] leading-relaxed text-faint">
           只有文章正文和评论内容会发送给模型。后台数据、访问凭证、私人信息都不会外发。
         </p>
-      </section>
+      </details>
     </template>
   </div>
 </template>

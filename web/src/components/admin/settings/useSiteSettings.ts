@@ -6,10 +6,12 @@ import {
   refreshSiteConfig, siteCoverUrls, siteDark, siteFlag, SITE_DEFAULTS,
 } from '@/lib/siteConfig'
 import { DEFAULT_NAV_MENU, parseNavEntries, type NavMenuEntry } from '@/lib/nav'
-import { TABS, type TabId, STATUSES, ALL, METING_FIELDS, TAB_KEYS } from './fields'
+import { SCOPE_TABS, type SettingsScope, type TabId, STATUSES, ALL, METING_FIELDS, TAB_KEYS } from './fields'
 import { validateSettings } from './validation'
 
-export function useSiteSettings(emit: (event: 'unauthorized') => void) {
+export function useSiteSettings(emit: (event: 'unauthorized') => void, scope: SettingsScope) {
+  const tabs = SCOPE_TABS[scope]
+  const owned = new Set(tabs.flatMap(tab => TAB_KEYS[tab.id]))
   const form = reactive<Record<string, string>>({})
   const loading = ref(true)
   const saving = ref(false)
@@ -17,7 +19,7 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
   const syncing = ref(false)
   const clearing = ref(false)
   const err = ref('')
-  const activeTab = ref<TabId>('basic')
+  const activeTab = ref<TabId>(tabs[0].id)
   const tabListEl = ref<HTMLElement | null>(null)
   /** 上次加载或保存成功后的表单快照（响应式，用于计算未保存状态与分组圆点） */
   const snapshot = ref<Record<string, string>>({})
@@ -114,17 +116,18 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
   const currentValues = computed<Record<string, string>>(() => collectValues())
   const changedValues = computed<Record<string, string>>(() => {
     const out: Record<string, string> = {}
+    if (loading.value || err.value) return out
     const cur = currentValues.value
     const snap = snapshot.value
     for (const [k, v] of Object.entries(cur)) {
-      if ((snap[k] ?? '') !== v) out[k] = v
+      if (owned.has(k) && (snap[k] ?? '') !== v) out[k] = v
     }
     return out
   })
   const dirtyCount = computed(() => Object.keys(changedValues.value).length)
   const dirtyTabs = computed<Record<TabId, boolean>>(() => {
     const out = {} as Record<TabId, boolean>
-    for (const tab of TABS) {
+    for (const tab of tabs) {
       out[tab.id] = TAB_KEYS[tab.id].some((key) => key in changedValues.value)
     }
     return out
@@ -132,7 +135,7 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
   const saveHint = computed(() => {
     if (dirtyCount.value > 0) return `有 ${dirtyCount.value} 项未保存`
     if (lastSavedAt.value) return `已保存 · ${lastSavedAt.value}`
-    return '已同步当前配置'
+    return '没有未保存的更改'
   })
 
   function nowLabel(): string {
@@ -167,13 +170,13 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
 
   function onTabKeydown(e: KeyboardEvent, index: number) {
     let next = -1
-    if (e.key === 'ArrowRight') next = (index + 1) % TABS.length
-    else if (e.key === 'ArrowLeft') next = (index - 1 + TABS.length) % TABS.length
+    if (e.key === 'ArrowRight') next = (index + 1) % tabs.length
+    else if (e.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
     else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = TABS.length - 1
+    else if (e.key === 'End') next = tabs.length - 1
     if (next < 0) return
     e.preventDefault()
-    const id = TABS[next].id
+    const id = tabs[next].id
     activeTab.value = id
     scrollTabIntoView(id, true)
   }
@@ -205,7 +208,7 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
       const [cfg, music] = await Promise.all([
         api<Record<string, string>>('/api/site-config', { cache: 'no-store' }),
         // 旧配置接口不可用时，仍可编辑其他分组，避免用默认值覆盖未读取的配置。
-        api<Record<string, string>>('/api/blog/admin/config/music', { cache: 'no-store' })
+        scope !== 'extensions' ? null : api<Record<string, string>>('/api/blog/admin/config/music', { cache: 'no-store' })
           .catch((error) => {
             if (error?.status === 401 || error?.status === 403) throw error
             return null
@@ -213,17 +216,19 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
       ])
       legacyConfigAvailable.value = music !== null
       coverAlbum.value = cfg.cover_album ?? ''
-      try {
-        const result = await api<{ folders: { name: string; n: number }[] }>('/api/extra/admin/albums')
-        coverAlbumFolders.value = result.folders ?? []
-      } catch (error: any) {
-        if (error?.status === 401) throw error
-        coverAlbumsError.value = '暂时无法读取相册清单'
+      if (scope === 'site') {
+        try {
+          const result = await api<{ folders: { name: string; n: number }[] }>('/api/extra/admin/albums')
+          coverAlbumFolders.value = result.folders ?? []
+        } catch (error: any) {
+          if (error?.status === 401) throw error
+          coverAlbumsError.value = '暂时无法读取相册清单'
+        }
       }
       let coverUrls: string[]
       if (typeof cfg.cover_urls === 'string') {
         coverUrls = siteCoverUrls(cfg.cover_urls, 24)
-      } else if(coverAlbum.value) {
+      } else if(scope !== 'site' || coverAlbum.value) {
         coverUrls=[] // Never write the derived album list into manual configuration.
       } else {
         const cover = await api<{ urls: string[] }>('/api/cover-list')
@@ -263,7 +268,7 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
 
   async function save() {
     if (loading.value || err.value || saving.value) return
-    const issue = validateSettings(form, navItems.value)
+    const issue = validateSettings(form, navItems.value, changedValues.value)
     if (issue) {
       focusTab(issue.tab)
       return toast(issue.message, 'err')
@@ -284,8 +289,9 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
       snapshot.value = submitted
       lastSavedAt.value = nowLabel()
       void refreshSiteConfig()
-      toast('已保存，刷新页面就能看到', 'ok')
-    } catch (e) {
+      toast('设置已保存', 'ok')
+    } catch (e: any) {
+      if (e?.status === 401) return emit('unauthorized')
       toast(e instanceof Error ? e.message : '保存失败', 'err')
     } finally {
       saving.value = false
@@ -331,7 +337,7 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void) {
 
   return {
     dirtyCount, saveHint, saving, save, loading, err, activeTab, selectTab, onTabKeydown,
-    dirtyTabs, tabListEl,
+    tabs, dirtyTabs, tabListEl,
     basic: {
       form,
     },

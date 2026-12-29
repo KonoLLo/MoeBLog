@@ -234,15 +234,15 @@ export function useBookLayout(
   }
 
   onMounted(() => {
-    window.addEventListener('pagehide', recordPosition)
-    document.addEventListener('visibilitychange', visibilityChanged)
+    window.addEventListener('pagehide', recordPosition, true)
+    document.addEventListener('visibilitychange', visibilityChanged, true)
     window.addEventListener('keydown', readerKey)
   })
   onBeforeUnmount(() => {
     clearTimeout(scrollTimer)
     recordPosition()
-    window.removeEventListener('pagehide', recordPosition)
-    document.removeEventListener('visibilitychange', visibilityChanged)
+    window.removeEventListener('pagehide', recordPosition, true)
+    document.removeEventListener('visibilitychange', visibilityChanged, true)
     window.removeEventListener('keydown', readerKey)
   })
 

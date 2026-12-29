@@ -390,6 +390,7 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
     autoFrame = requestAnimationFrame(tick)
   }
 
+  let trailingPosition: ReturnType<typeof setTimeout> | undefined
   let lastWrite = 0
   let announced = ''
   function rememberVisible(offset: number, force: boolean) {
@@ -404,7 +405,11 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
       force = true
     }
     const now = performance.now()
-    if ((force || now - lastWrite >= 2500) && shelf.positions.value[key] !== offset) {
+    clearTimeout(trailingPosition)
+    if (!force && now - lastWrite < 2500 && shelf.positions.value[key] !== offset) {
+      // A short swipe may end inside the throttle window. Save its final page.
+      trailingPosition = setTimeout(() => recordPosition(true), 450)
+    } else if (shelf.positions.value[key] !== offset) {
       shelf.remember(key, offset)
       lastWrite = now
     }
@@ -552,16 +557,17 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
   watch(stage, (screen, _, cleanup) => {
     if (screen !== 'reader') return
     window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('pagehide', saveImagePosition)
-    document.addEventListener('visibilitychange', readerVisibility)
+    window.addEventListener('pagehide', saveImagePosition, true)
+    document.addEventListener('visibilitychange', readerVisibility, true)
     window.addEventListener('wheel', cancelResume, { passive: true })
     window.addEventListener('touchmove', cancelResume, { passive: true })
     window.addEventListener('pointerdown', cancelResume)
     window.addEventListener('keydown', cancelResume)
     cleanup(() => {
+      clearTimeout(trailingPosition)
       window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('pagehide', saveImagePosition)
-      document.removeEventListener('visibilitychange', readerVisibility)
+      window.removeEventListener('pagehide', saveImagePosition, true)
+      document.removeEventListener('visibilitychange', readerVisibility, true)
       window.removeEventListener('wheel', cancelResume)
       window.removeEventListener('touchmove', cancelResume)
       window.removeEventListener('pointerdown', cancelResume)

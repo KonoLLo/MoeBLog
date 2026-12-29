@@ -32,8 +32,7 @@ async function save() {
   <div>
     <div class="adm-head">
       <div>
-        <h2>修改密码</h2>
-        <p>改完之后存的是加盐哈希，环境变量里的 ADMIN_PASSWORD 都不再生效</p>
+        <p>修改后，其他设备需要重新登录。</p>
       </div>
     </div>
 
@@ -48,7 +47,7 @@ async function save() {
           <input v-model="next" class="inp" type="password" autocomplete="new-password" placeholder="至少 8 位" />
         </div>
         <div class="field !mb-0">
-          <label>再输一遍新密码</label>
+          <label>确认新密码</label>
           <input v-model="again" class="inp" type="password" autocomplete="new-password" />
         </div>
 

@@ -35,10 +35,10 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
   }
   const displayShelf = computed(()=>shelf.items.value.map(item=>{
     const progress=recent.value.find(r=>r.sourceKey===item.source&&r.comicId===item.id)
-    return {...item,readKey:progress?.epKey,readAt:progress?.at,readTitle:progress?.ep,
-      sub:progress?.ep ? item.sub+' · '+progress.ep:item.sub, resume:!!progress}
+    return {...item,readKey:progress?.epKey,readAt:progress?.at,readTitle:progress?.ep,resume:!!progress}
   }))
   function readProgress(): Record<string, ProgressItem> {
+    if (ownerProgress.mode.value === 'checking') return {}
     if (ownerProgress.active.value) return ownerProgress.recent.value
     try {
       const records = JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
@@ -50,6 +50,7 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
   }
 
   function saveProgress(comicId: string, data: Partial<ProgressItem>) {
+    if (ownerProgress.deferUntilChecked('recent:'+comicId, ()=>saveProgress(comicId,data))) return
     if (ownerProgress.active.value) {
       ownerProgress.rememberRecent(JSON.stringify([data.sourceKey,comicId]), {...data,at:Date.now()} as ProgressItem)
       loadRecent()
@@ -69,7 +70,7 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
   function syncProgress(event: StorageEvent) {
     if (event.key===PROG_KEY || event.key===null) loadRecent()
   }
-  watch([ownerProgress.active,ownerProgress.recent],()=>loadRecent())
+  watch([ownerProgress.mode,ownerProgress.recent],()=>loadRecent())
   onMounted(()=>window.addEventListener('storage',syncProgress))
   onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
   function loadRecent() {

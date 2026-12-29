@@ -10,18 +10,12 @@ const {
 </script>
 
 <template>
-  <div
-    id="st-panel-maintenance"
-    class="st-panel"
-    role="tabpanel"
-    aria-labelledby="st-tab-maintenance"
-    tabindex="0"
-  >
-    <section class="card mb-4 p-5">
+    <section class="card p-5">
       <h3 class="h-sec mb-4">维护模式</h3>
       <div class="kv">
         <span>开启维护模式</span>
         <button
+          aria-label="开启维护模式"
           class="sw"
           :class="{ on: maintenanceOn }"
           type="button"
@@ -78,5 +72,4 @@ const {
         </button>
       </div>
     </section>
-  </div>
 </template>

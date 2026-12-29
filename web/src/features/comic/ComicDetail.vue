@@ -29,7 +29,7 @@ const { backHome } = props.model
 <template>
   <!-- ===== 详情 ===== -->
   <div class="c-detail">
-    <DetailActions :origin="historyStack.length ? 'detail' : fromStage" unit="收藏"
+    <DetailActions :origin="historyStack.length ? 'detail' : fromStage" unit="书架"
       :ready="!!curComic && !!detail && !err" :saved="!!curComic && shelf.contains(curComic.sourceKey,curComic.comicId)"
       @back="backHome" @toggle="curComic && detail && shelf.toggle({source:curComic.sourceKey,id:curComic.comicId,title:detail.title,sub:curComicSourceName,cover:detail.cover,...comicLabels(detail)})" />
 

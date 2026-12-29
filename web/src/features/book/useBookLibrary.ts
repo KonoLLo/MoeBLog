@@ -53,12 +53,12 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
   const displayShelf=computed(()=>shelf.items.value.map(item=>{
     const progress=shelfProgress(item)
     return {...item,cover:shencouCover(item.id) || item.cover,resume:!!progress,
-      sub:progress?.chapter?[item.sub,progress.chapter].filter(Boolean).join(' · '):item.sub,
       readAt:progress?.at,readTitle:progress?.chapter,
       readKey:progress?.chapterUrl ? bookPositionKey(item.source,progress.chapterUrl) : undefined}
   }))
 
   function readProgress(): Record<string, ProgressItem> {
+    if (ownerProgress.mode.value === 'checking') return {}
     if (ownerProgress.active.value) return ownerProgress.recent.value
     try {
       const records = JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
@@ -69,8 +69,9 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
     }
   }
   function saveProgress(bookUrl: string, data: Partial<ProgressItem>) {
+    if (ownerProgress.deferUntilChecked('recent:'+bookUrl, ()=>saveProgress(bookUrl,data))) return
     if (ownerProgress.active.value) {
-      if (data.sourceId != null) ownerProgress.rememberRecent(posKey(bookUrl), {...data,at:Date.now()} as ProgressItem)
+      if (data.sourceId != null) ownerProgress.rememberRecent(bookPositionKey(String(data.sourceId),bookUrl), {...data,at:Date.now()} as ProgressItem)
       loadRecent()
       return
     }
@@ -87,7 +88,7 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
   function syncProgress(event: StorageEvent) {
     if (event.key===PROG_KEY || event.key===null) loadRecent()
   }
-  watch([ownerProgress.active,ownerProgress.recent],()=>loadRecent())
+  watch([ownerProgress.mode,ownerProgress.recent],()=>loadRecent())
   onMounted(()=>window.addEventListener('storage',syncProgress))
   onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
   function loadRecent() {

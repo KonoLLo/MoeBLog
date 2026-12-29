@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Plus } from 'lucide-vue-next'
 import type { Component } from 'vue'
 
 interface MenuItem {
@@ -18,6 +19,9 @@ const emit = defineEmits<{ select: [id: string] }>()
 
 <template>
   <nav class="adm-nav" :class="{ collapsed }" aria-label="后台导航">
+    <button class="btn w-full" type="button" title="新建文章" aria-label="新建文章" @click="emit('select', 'write')">
+      <Plus class="size-4 shrink-0" /><span v-if="!collapsed">新建文章</span>
+    </button>
     <template v-for="g in menu" :key="g.group">
       <div v-if="!collapsed" class="adm-group">{{ g.group }}</div>
       <div v-else class="adm-group-line"></div>
@@ -55,9 +59,7 @@ const emit = defineEmits<{ select: [id: string] }>()
   letter-spacing: 0.04em;
   color: var(--color-text-subtle);
 }
-.adm-group:first-child {
-  padding-top: 2px;
-}
+.adm-nav.collapsed .btn { padding-inline: 0; }
 .adm-group-line {
   height: 1px;
   margin: 10px 8px;
@@ -71,7 +73,7 @@ const emit = defineEmits<{ select: [id: string] }>()
   gap: 10px;
   min-height: var(--touch-target);
   padding: 8px 12px;
-  border-radius: var(--r-s);
+  border-radius: var(--radius-control);
   color: var(--dim);
   font-size: var(--type-callout);
   font-weight: 600;
@@ -117,5 +119,9 @@ const emit = defineEmits<{ select: [id: string] }>()
   height: 16px;
   padding-inline: 4px;
   font-size: 10.5px;
+}
+@media (min-width: 1024px) and (pointer: fine) {
+  .mitem { min-height: 36px; padding-block: 6px; }
+  .adm-group { padding-block: 10px 4px; }
 }
 </style>

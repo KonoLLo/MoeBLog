@@ -45,13 +45,23 @@ function validateNav(navItems: NavMenuEntry[]): string {
 export function validateSettings(
   form: Record<string, string>,
   navItems: NavMenuEntry[],
+  changed: Record<string, string>,
 ): { tab: TabId; message: string } | undefined {
-  const navError = validateNav(navItems)
-  if (navError) return { tab: 'nav', message: navError }
-
-  const integrationError = validateTavern(form)
-    || validateOptionalHttp(form, 'image_proxy', '图片代理地址')
-    || validateOptionalHttp(form, 'bangumi_api', 'Bangumi 接口地址')
-    || validateOptionalHttp(form, 'asset_cdn_base', '资源 CDN 基址')
-  if (integrationError) return { tab: 'integrations', message: integrationError }
+  if ('nav_menu' in changed) {
+    const message = validateNav(navItems)
+    if (message) return { tab: 'layout', message }
+  }
+  if ('tavern_url' in changed) {
+    const message = validateTavern(form)
+    if (message) return { tab: 'tavern', message }
+  }
+  for (const [key, label, tab] of [
+    ['image_proxy', '番剧封面代理', 'bangumi'],
+    ['bangumi_api', 'Bangumi 接口地址', 'bangumi'],
+    ['asset_cdn_base', '资源 CDN 基址', 'cdn'],
+  ] as const) {
+    if (!(key in changed)) continue
+    const message = validateOptionalHttp(form, key, label)
+    if (message) return { tab, message }
+  }
 }

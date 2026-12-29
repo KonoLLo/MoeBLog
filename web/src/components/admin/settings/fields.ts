@@ -1,20 +1,31 @@
-export const TABS = [
-  { id: 'basic', label: '基本设置' },
-  { id: 'profile', label: '个人资料' },
-  { id: 'nav', label: '导航与页脚' },
-  { id: 'home', label: '首页设置' },
-  { id: 'appearance', label: '外观设置' },
-  { id: 'seo', label: 'SEO 与验证' },
-  { id: 'content', label: '内容与评论' },
-  { id: 'code', label: '代码注入' },
-  { id: 'integrations', label: '集成与代理' },
-  { id: 'maintenance', label: '维护与缓存' },
-] as const
-export type TabId = (typeof TABS)[number]['id']
+export const SCOPE_TABS = {
+  site: [
+    { id: 'basic', label: '站点资料' },
+    { id: 'layout', label: '页面布局' },
+    { id: 'appearance', label: '主题外观' },
+    { id: 'seo', label: '搜索与统计' },
+    { id: 'code', label: '自定义代码' },
+  ],
+  extensions: [
+    { id: 'music', label: '音乐播放器' },
+    { id: 'quote', label: '每日一言' },
+    { id: 'live2d', label: 'Live2D' },
+    { id: 'bangumi', label: '番剧时刻表' },
+    { id: 'tavern', label: '酒馆' },
+    { id: 'cdn', label: 'CDN 加速' },
+  ],
+  maintenance: [{ id: 'maintenance', label: '系统维护' }],
+  posts: [{ id: 'posts', label: '文章设置' }],
+  comments: [{ id: 'comments', label: '评论设置' }],
+  video: [{ id: 'video', label: '播放去广告' }],
+} as const
+export type SettingsScope = keyof typeof SCOPE_TABS
+export type TabId = (typeof SCOPE_TABS)[SettingsScope][number]['id']
 
 export const BASIC_FIELDS = [
-  { key: 'site_name', label: '站点名', placeholder: 'MoeBLog', maxlength: 300 },
+  { key: 'site_name', label: '站点名称', placeholder: 'MoeBLog', maxlength: 300 },
   { key: 'site_slogan', label: '一句话介绍', placeholder: '一个人的二次元小站', maxlength: 300 },
+  { key: 'site_url', label: '站点地址', placeholder: 'https://example.com（用于 canonical / sitemap / robots）', maxlength: 300 },
   { key: 'site_logo_url', label: '站点 Logo', placeholder: 'https://… 或 /logo.png（留空用默认图标）', maxlength: 500 },
   { key: 'site_favicon_url', label: 'Favicon', placeholder: 'https://… 或 /favicon.svg（留空用默认）', maxlength: 500 },
 ]
@@ -66,7 +77,6 @@ export const DECOS = [
 export const SEO_FIELDS = [
   { key: 'site_description', label: '站点描述', placeholder: '用于 meta description，留空回退一句话介绍', maxlength: 300 },
   { key: 'site_keywords', label: '站点关键词', placeholder: '二次元, 博客, 个人站（留空不输出）', maxlength: 300 },
-  { key: 'site_url', label: '站点地址', placeholder: 'https://example.com（用于 canonical / sitemap / robots）', maxlength: 300 },
 ]
 
 export const FOOTER_FIELDS = [
@@ -141,7 +151,7 @@ export const INTEGRATION_FIELDS = [
   },
   {
     key: 'image_proxy',
-    label: '图片代理地址',
+    label: '番剧封面代理',
     placeholder: 'https://img-proxy.example.com（留空直连原图）',
     maxlength: 500,
     hint: '可选。填写后 Bangumi 系封面图会拼接为「代理地址/原图地址」，用于改善图片加载；留空则图片直连原地址。',
@@ -191,35 +201,24 @@ export const ALL = [
 export const METING_FIELDS=['music_api','music_server','music_type','music_id','music_autoplay','music_play_mode','music_volume'] as const
 
 export const TAB_KEYS: Record<TabId, readonly string[]> = {
-  basic: BASIC_FIELDS.map((f) => f.key),
-  profile: [
-    ...PROFILE_FIELDS.map((f) => f.key),
-    ...SOCIALS.map((f) => f.key),
-    'status_enable',
-    'status_current',
-    ...STATUSES.map((s) => s.key),
-    ...HITOKOTO.map((f) => f.key),
+  basic: [...BASIC_FIELDS, ...PROFILE_FIELDS, ...SOCIALS].map(f => f.key),
+  layout: [
+    'nav_menu', 'cover_urls', 'cover_album', 'hero_carousel_seconds', 'status_enable', 'status_current',
+    ...[...HERO_FIELDS, ...STATUSES, ...FOOTER_FIELDS].map(f => f.key),
   ],
-  nav: ['nav_menu', ...FOOTER_FIELDS.map((f) => f.key)],
-  home: [...HERO_FIELDS.map((f) => f.key), 'hero_carousel_seconds', 'cover_urls', 'cover_album', ...METING_FIELDS],
-  appearance: [
-    'live2d_enabled',
-    'live2d_model',
-    ...DECOS.map((f) => f.key),
-    'default_dark',
-    'default_hue',
-  ],
-  seo: [...SEO_FIELDS.map((f) => f.key), ...VERIFY_FIELDS.map((f) => f.key)],
-  content: [...BLOG_FIELDS.map((f) => f.key), 'comments_enabled', 'rss_enabled', 'rss_limit'],
-  code: [
-    'analytics_enabled',
-    ...ANALYTICS_FIELDS.map((f) => f.key),
-    'custom_code_enabled',
-    ...CUSTOM_FIELDS.map((f) => f.key),
-    'ad_filter_code',
-  ],
-  integrations: INTEGRATION_FIELDS.map((f) => f.key),
-  maintenance: ['maintenance_enabled', ...MAINT_FIELDS.map((f) => f.key)],
+  appearance: ['default_dark', ...[...APPEARANCE_FIELDS, ...DECOS].map(f => f.key)],
+  seo: ['analytics_enabled', ...[...SEO_FIELDS, ...VERIFY_FIELDS, ...ANALYTICS_FIELDS].map(f => f.key)],
+  code: ['custom_code_enabled', ...CUSTOM_FIELDS.map(f => f.key)],
+  posts: ['posts_per_page', 'rss_enabled', 'rss_limit'],
+  comments: ['comments_enabled', 'comment_max_length', 'comment_author_max_length'],
+  video: ['ad_filter_code'],
+  music: METING_FIELDS,
+  quote: HITOKOTO.map(f => f.key),
+  live2d: ['live2d_enabled', 'live2d_model'],
+  bangumi: ['bangumi_api', 'image_proxy'],
+  tavern: ['tavern_url'],
+  cdn: ['asset_cdn_base'],
+  maintenance: ['maintenance_enabled', ...MAINT_FIELDS.map(f => f.key)],
 }
 
 export const NAV_GROUP_OPTIONS = [

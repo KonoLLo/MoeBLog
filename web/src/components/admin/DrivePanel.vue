@@ -72,7 +72,6 @@ onMounted(load)
   <div>
     <div class="adm-head">
       <div>
-        <h2>网盘</h2>
         <p>本站通过接口读取 OpenList 的挂载列表，账号凭证由 OpenList 保管</p>
       </div>
       <div class="adm-tools">
@@ -144,20 +143,20 @@ onMounted(load)
         </section>
       </div>
 
-      <section class="card p-5">
-        <h3 class="h-sec mb-3">本地怎么起 OpenList</h3>
+      <details class="card p-5">
+        <summary class="h-sec cursor-pointer">OpenList 本地部署说明</summary>
         <div class="codebox">git clone https://github.com/OpenListTeam/OpenList-Worker
 cd OpenList-Worker && npm i
 npx wrangler dev --port 8788
 
-# 然后在 MoeBLog 后台「网盘对接」填入：
+# 然后在 MoeBLog 后台「网盘服务」填入：
 #   服务地址 http://127.0.0.1:8788
 #   访问令牌（或用户名 + 密码）
 # 环境变量 OPENLIST_URL / OPENLIST_TOKEN 仅作兜底，可留空</div>
         <p class="mt-3 text-[12px] text-faint">
           网盘账号（夸克、百度、S3、WebDAV）在 OpenList 自己的后台里挂载，MoeBLog 不碰凭证。
         </p>
-      </section>
+      </details>
     </template>
   </div>
 </template>
