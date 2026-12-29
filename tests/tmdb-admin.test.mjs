@@ -56,6 +56,7 @@ async function fixture(t, secrets = {}) {
     calls.push([target.searchParams.get('api_key'), authorization])
     assert.equal(target.origin + target.pathname, 'https://api.themoviedb.org/3/trending/all/week')
     if (target.searchParams.get('api_key') === rejected) return new Response(rejected, { status: 401 })
+    if (target.searchParams.get('api_key') === 'fixture-redirect') return Response.redirect('https://example.invalid/fixture-redirect', 302)
     if (target.searchParams.get('api_key') === 'fixture-unavailable') throw Error(url)
     if (target.searchParams.get('api_key') === 'fixture-no-posters') return Response.json({ results: [] })
     return Response.json({ results: [{
@@ -124,6 +125,16 @@ test('TMDB 仅限管理员设置，通用配置隔离密文，校验失败保留
   assert.equal((await sites()).trendingEnabled, false)
   assert.deepEqual(await week(), [])
   assert.equal(calls.length, 4)
+})
+
+test('TMDB 验证遇到跳转不再请求下一站，保留已有密钥和周榜', async t => {
+  const { request, stored, calls, week } = await fixture(t)
+  await request(admin, 'PUT', { key })
+  const before = stored()
+  await request(admin, 'PUT', { key: 'fixture-redirect' }, 502)
+  assert.equal(stored(), before)
+  assert.deepEqual(await week(), [1])
+  assert.deepEqual(calls, [[key, null], ['fixture-redirect', null]])
 })
 
 test('后台密钥优先，校验复用周榜，更新立即切换缓存，移除恢复 Worker Token', async t => {

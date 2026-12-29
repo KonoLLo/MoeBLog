@@ -48,7 +48,8 @@ async function fetchWeek({ kind, value }: TmdbCredential): Promise<VideoTrending
   const headers = new Headers({ Accept: 'application/json' })
   if (kind === 'token') headers.set('Authorization', 'Bearer ' + value)
   else url.searchParams.set('api_key', value)
-  const res = await fetch(url.href, { headers, signal: AbortSignal.timeout(5000), redirect: 'error' })
+  // 当前 Workers 兼容日期不支持 redirect: 'error'。手动接收 3xx，由下方 !res.ok 拒绝，绝不向跳转地址转发凭据。
+  const res = await fetch(url.href, { headers, signal: AbortSignal.timeout(5000), redirect: 'manual' })
   if (!res.ok) {
     void res.body?.cancel().catch(() => undefined)
     if (res.status === 401 || res.status === 403) throw new Error('rejected')

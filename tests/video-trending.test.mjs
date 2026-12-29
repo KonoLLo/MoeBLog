@@ -67,7 +67,7 @@ test('同一请求取中文电影和剧集，令牌优先，过滤成人、人�
   assert.equal(calls.length, 1)
   assert.equal(calls[0].url.href, 'https://api.themoviedb.org/3/trending/all/week?language=zh-CN')
   assert.equal(calls[0].init.headers.get('Authorization'), 'Bearer test-token')
-  assert.equal(calls[0].init.redirect, 'error')
+  assert.equal(calls[0].init.redirect, 'manual')
   assert.match(res.cache, /max-age=600/)
   assert.equal([...edge.values()][0].headers.get('cache-control'), 'public, max-age=10800')
 })
@@ -76,10 +76,12 @@ test('仅配置 API Key 时使用 v3 参数，公开结果不包含该参数', a
   const { request, calls } = fixture(t, () => Response.json({ results: [movie] }))
   assert.equal((await request({ TMDB_API_KEY: 'test-key' })).data.items.length, 1)
   assert.equal(calls[0].url.searchParams.get('api_key'), 'test-key')
+  assert.equal(calls[0].init.redirect, 'manual')
   assert.equal(calls[0].init.headers.has('Authorization'), false)
 })
 
 for (const [reason, reply] of [
+  ['重定向', () => Response.redirect('https://example.invalid/test-key', 307)],
   ['限流', () => new Response('test-key', { status: 429 })],
   ['异常', () => { throw Error('test-token') }],
   ['无效 JSON', () => new Response('test-token')],
