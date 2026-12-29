@@ -26,7 +26,12 @@
 | 小说 | `book/useBookPage.ts` 串联浏览与阅读。书源解析的公共入口在 `book/source/index.ts`，Legado 与 Sigma 解析实现位于同一目录 |
 | 漫画 | `comic/useComicPage.ts` 串联浏览与阅读，`comic/comicWorker.ts` 与独立的浏览器 Worker 通信 |
 | 共用阅读功能 | `reader/` 包含书架、备份、图片组件、手势及阅读偏好。跨小说、漫画和视频的进度同步位于 `web/src/lib/ownerProgress.ts` |
-| 视频 | `video/useVideoFeeds.ts` 加载首页榜单，`useVideoBrowse.ts` 管理浏览筛选与翻页，`useVideoPlayer.ts` 管理播放 |
+| 视频首页 | `video/VideoNav.vue` 管理栏目入口，`useVideoFeeds.ts` 加载首页榜单，`videoSpotlight.ts` 和 `VideoSpotlight.vue` 选择和展示横幅。`src/modules/video/trending.ts` 按配置请求 TMDB 周榜并使用边缘缓存 |
+| 视频搜索与详情 | `video/useVideoBrowse.ts` 管理分类筛选与翻页。`videoSearch.ts` 处理逐站响应和会话缓存，`useVideoResults.ts` 管理重试、筛选及本机搜索记录，`VideoDetailPanel.vue` 展示详情和选集 |
+| 视频追剧与历史 | `video/VideoShelf.vue`、`VideoUpdates.vue` 和 `useVideoShelf.ts` 负责收藏、分组和查更。`shared/media/videoShelf.ts` 统一校验收藏数据。`videoHistory.ts` 处理逐集进度与首页去重，`VideoHistoryList.vue` 展示历史 |
+| 视频播放 | `video/VideoWorkspace.vue` 和 `VideoSettings.vue` 是普通源和 Emby 共用的播放布局与设置。`useVideoCinema.ts` 和 `videoCinema.css` 管理影院浮层、固定面板和控件显隐。`videoLines.ts` 管理普通源候选队列，`videoResume.ts` 核对跨站续播条件，`useVideoPlayer.ts` 管理普通源播放和线路回退。选集后按需加载 `shakaSession.ts` |
+| Emby 私人影库 | `admin/EmbyServers.vue` 管理服务器和用户绑定。`src/modules/video/emby.ts` 与 `embyAccess.ts` 在视频管理路由下读写专用表和加密授权。`web/src/views/EmbyView.vue` 核验访问状态，`web/src/features/emby/` 负责浏览器直连、按季选集、播放协商和进度回传 |
+| 视频源管理 | `admin/VideoSitesPanel.vue` 接入订阅管理和批量诊断。Worker 在 `src/modules/subscriptions/video.ts` 处理差异、应用与回退，`src/modules/video/diagnostics.ts` 按需抽测播放链路 |
 | 音乐、网盘与相册 | `music/` 包含播放器与歌词，`drive/useDriveDirectory.ts` 管理目录请求和导航，`gallery/` 处理上传与缩略图 |
 | 监控与酒馆 | `monitor/` 包含图表组件，`tavern/` 包含嵌入页、过渡动画及相关配置工具 |
 

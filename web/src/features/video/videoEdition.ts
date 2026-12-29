@@ -5,7 +5,7 @@ type Edition = {
   year?: string | null
   actors?: string | null
   language?: string | null
-  episodes: { name: string }[]
+  episodes: { length: number }
 }
 
 // 保留语言、季数和版本，只移除清晰度等展示标签。

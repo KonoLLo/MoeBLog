@@ -122,6 +122,8 @@ export default defineConfig(() => {
             // 共享控件按业务分包，图标由下方的最小分包体积合并，避免首页引入整站图标。
             if (/\/features\/admin\/(Dnshe|Drive|Monitor|Security)Panel\.vue/.test(id)) return 'admin-tools'
             if (id.includes('/features/music/')) return 'music'
+            // 仅后台绑定和私人影库使用，避免打进普通视频和阅读器共享的模块。
+            if (id.endsWith('/features/emby/client.ts') || id.endsWith('/shared/media/emby.ts')) return 'emby-client'
             if (/\/(MediaGrid|PageNav|BrowsePanel|BrowseBar|SearchBar|MediaCard|LazyImage|ReaderImage|SelectMenu)\.vue/.test(id)
               || /\/web\/src\/(styles\/(polish|edition)\.css|lib\/(ownerProgress|mediaRuntime)\.ts)$/.test(id)) return 'media'
             const mode = id.match(/\/@codemirror\/legacy-modes\/mode\/([\w-]+)\.js$/)

@@ -1,72 +1,189 @@
 import { groupResults, searchAlternative, searchKey, type RawVideoItem, type GroupedVideo } from './videoResults'
 export type { GroupedVideo } from './videoResults'
 import { api } from '@/lib/api'
-import { isAbortError } from '@/lib/abort'
-import { loadSearchLevels } from '@/lib/sourceSearch'
+import { throwIfAborted } from '@/lib/abort'
+import { levelMap, type SourceLevel } from '@/lib/sourceSearch'
 
-/**
- * 视频搜索始终聚合服务器当前启用的源，与浏览选中的站点和旧的默认源设置无关。
- * 特殊源永不参与搜索；不依赖可能已经过期的浏览站点列表。
- */
-export async function loadVideoSearchScope(signal?: AbortSignal) {
-  const levels = await loadSearchLevels('video', signal)
-  const ids = [...levels].filter(([, special]) => !special).map(([id]) => id)
-  return { levels, ids }
+export interface VideoSearchIssue {
+  siteId: number
+  siteName: string
+  reason: 'timeout' | 'unavailable' | 'empty'
 }
 
-/**
- * 免费档「同时 6 条外部连接」的上限是按单次 Worker 请求算的，
- * 所以一批最多 6 个站；要同时跑更多站得由浏览器并发多个请求，而不是在一个请求里分批串行。
- */
-const BATCH = 6
+interface SearchOptions {
+  version?: string
+  retry?: boolean
+  onIssues?: (issues: VideoSearchIssue[]) => void
+  onRows?: (rows: RawVideoItem[], done: number, total: number) => void
+}
 
-/**
- * 聚合搜索：把站按 6 个一组并发请求，哪一组先回来就先渲染哪一组。
- *
- * onBatch 每完成一组回调一次（拿到的是当前已合并的结果），所以首屏不用等最慢的那批。
- * 单批失败只少一批结果，不会把整次搜索判死。
- */
+interface SiteResult {
+  siteId: number
+  site: string
+  ok: boolean
+  reason?: VideoSearchIssue['reason']
+  items: RawVideoItem[]
+}
+
+/** 搜索前始终重取启用状态、分级与普通源配置摘要。旧服务器没有摘要时禁用会话缓存。 */
+export async function loadVideoSearchScope(signal?: AbortSignal) {
+  const data = await api<{ sources: SourceLevel[]; version?: string }>(
+    '/api/video/source-levels', { signal, cache: 'no-store' })
+  const levels = levelMap(data.sources || [])
+  const ids = [...levels].filter(([, special]) => !special).map(([id]) => id)
+  return { levels, ids, version: data.version || '' }
+}
+
+const BATCH = 6
+const STORAGE = 'video.search.v1'
+const TTL = 120_000
+type SavedResult = SiteResult & { keyword: string; expires: number }
+
+// 只保存最近的成功响应。版本覆盖完整普通源集合，实际读取还须命中本轮指定的站点 ID。
+function readCache(version: string): SavedResult[] {
+  if (!version) return []
+  try {
+    const data = JSON.parse(sessionStorage.getItem(STORAGE) || 'null')
+    if (data?.version === version) {
+      return data.rows.filter((row: SavedResult) => row.ok && row.expires > Date.now()
+        && Array.isArray(row.items) && row.items.every(item => item.siteId === row.siteId && typeof item.name === 'string'))
+    }
+  } catch { /* 隐私模式或数据损坏时直接请求 */ }
+  return []
+}
+
+function saveCache(version: string, keyword: string, fresh: SiteResult[]) {
+  if (!version || !fresh.length) return
+  const ids = new Set(fresh.map(row => row.siteId))
+  const rows = readCache(version).filter(row => row.keyword !== keyword || !ids.has(row.siteId))
+  const expires = Date.now() + TTL
+  rows.push(...fresh.map(row => ({ ...row, keyword, expires })))
+  try {
+    sessionStorage.setItem(STORAGE, JSON.stringify({ version, rows: rows.slice(-100) }))
+  } catch { /* 超出会话存储额度不影响搜索 */ }
+}
+
+async function* responses(keyword: string, ids: number[], signal?: AbortSignal): AsyncGenerator<SiteResult> {
+  const url = '/api/video/search?q=' + encodeURIComponent(keyword) + '&ids=' + ids.join(',') + '&stream=1'
+  const res = await fetch(url, { signal, cache: 'no-store' })
+  if (!res.ok) throw new Error('搜索请求失败')
+  if (!res.headers.get('content-type')?.includes('application/x-ndjson')) {
+    const data: { items: RawVideoItem[]; sites?: Partial<SiteResult>[] } = await res.json()
+    // 旧批量响应只有站名，没有 ID。优先按条目归属，无法定位的错误不当作成功空列表缓存。
+    for (const siteId of ids) {
+      const items = data.items.filter(item => item.siteId === siteId)
+      const status = data.sites?.find(row => row.siteId === siteId)
+      const ok = status?.ok ?? (items.length > 0 || !data.sites?.some(row => row.ok === false))
+      yield { siteId, site: status?.site || items[0]?.siteName || '', items, ok, reason: status?.reason }
+    }
+    return
+  }
+
+  if (!res.body) return
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let pending = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      const lines = (pending + decoder.decode(value, { stream: !done })).split('\n')
+      pending = done ? '' : lines.pop()!
+      for (const line of lines) {
+        if (!line.trim()) continue
+        let row: SiteResult
+        try { row = JSON.parse(line) } catch { continue }
+        if (row && typeof row.ok === 'boolean' && Array.isArray(row.items)
+          && row.items.every(item => item?.siteId === row.siteId && typeof item.name === 'string')) yield row
+      }
+      if (done) return
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
+}
+
+async function* readChunk(keyword: string, ids: number[], signal?: AbortSignal) {
+  try {
+    yield* responses(keyword, ids, signal)
+  } catch {
+    // 网络错误由调用方对缺失站点补报，取消则终止整个搜索。
+    throwIfAborted(signal)
+  }
+}
+
+/** 每批最多六站，流式响应逐站回调。进度含去掉标点后的补搜，失败站只在用户重试时再查。 */
 export async function aggregateSearch(
   q: string,
   siteIds: number[],
-  onBatch?: (merged: GroupedVideo[], doneBatches: number, totalBatches: number) => void,
+  onBatch?: (merged: GroupedVideo[], done: number, total: number, raw: RawVideoItem[]) => void,
   signal?: AbortSignal,
+  options: SearchOptions = {},
 ): Promise<GroupedVideo[]> {
-  const chunks: number[][] = []
-  for (let i = 0; i < siteIds.length; i += BATCH) chunks.push(siteIds.slice(i, i + BATCH))
-
+  throwIfAborted(signal)
+  const ids = [...new Set(siteIds)]
+  const { version = '', retry, onIssues, onRows } = options
+  const issues = new Map<number, VideoSearchIssue>()
   const acc: RawVideoItem[] = []
-  let done = 0
-
-  const alternative = searchAlternative(q)
   const want = searchKey(q)
+  const alternative = searchAlternative(q)
+  let extra: number[] = []
   const merged = () => groupResults(acc).sort((a, b) =>
     Number(searchKey(b.name) === want) - Number(searchKey(a.name) === want))
+  let done = 0
+  let total = ids.length
 
-  async function round(keyword: string, retry: boolean) {
-    await Promise.all(chunks.map(async (ids) => {
-      try {
-        const r = await api<{ items: RawVideoItem[] }>(
-          '/api/video/search?q=' + encodeURIComponent(keyword) + '&ids=' + ids.join(','),
-          { signal },
-        )
-        const items = r.items || []
-        acc.push(...(retry ? items.filter(it => searchKey(it.name) === want) : items))
-      } catch (e) {
-        if (signal?.aborted || isAbortError(e)) throw e
+  async function round(keyword: string, targets: number[], supplement: boolean) {
+    const pending = new Set(targets)
+    const fresh: SiteResult[] = []
+    function accept(row: SiteResult) {
+      throwIfAborted(signal)
+      if (!pending.has(row.siteId)) return
+      const items = row.ok ? row.items.filter(item => item.siteId === row.siteId && item.vodId
+        && item.name && item.name !== '未命名' && (!supplement || searchKey(item.name) === want)) : []
+      pending.delete(row.siteId)
+      acc.push(...items)
+      if (items.length) issues.delete(row.siteId)
+      else if (!row.ok || !supplement || issues.has(row.siteId)) {
+        issues.set(row.siteId, { siteId: row.siteId, siteName: row.site || issues.get(row.siteId)?.siteName || '',
+          reason: row.ok ? 'empty' : row.reason === 'timeout' ? 'timeout' : 'unavailable' })
       }
-      if (signal?.aborted) return
       done++
-      if (done < chunks.length || retry) onBatch?.(merged(), done, chunks.length * (retry ? 2 : 1))
-    }))
+      if (!pending.size && !supplement && alternative && !acc.some(it => searchKey(it.name) === want)) {
+        extra = ids.filter(id => !issues.has(id) || issues.get(id)?.reason === 'empty')
+        total += extra.length
+      }
+      onIssues?.([...issues.values()])
+      onRows?.(acc.slice(), done, total)
+      onBatch?.(merged(), done, total, acc.slice())
+    }
+
+    if (!retry) {
+      for (const row of readCache(version)) if (row.keyword === keyword) accept(row)
+    }
+    const remaining = [...pending]
+    const chunks: number[][] = []
+    for (let i = 0; i < remaining.length; i += BATCH) chunks.push(remaining.slice(i, i + BATCH))
+    // 大型订阅也只并发三批，取消后不再启动排队中的 Worker 请求。
+    let next = 0
+    async function worker() {
+      while (next < chunks.length) {
+        throwIfAborted(signal)
+        const chunk = chunks[next++]
+        for await (const row of readChunk(keyword, chunk, signal)) {
+          if (!chunk.includes(row.siteId) || !pending.has(row.siteId)) continue
+          accept(row)
+          if (row.ok) fresh.push(row)
+        }
+        // HTTP 失败、断流和缺行只影响尚未收到响应的站点。
+        for (const siteId of chunk) if (pending.has(siteId)) accept({ siteId, site: '', ok: false, items: [] })
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, chunks.length) }, worker))
+    throwIfAborted(signal)
+    saveCache(version, keyword, fresh)
   }
 
-  await round(q, false)
-  const first = merged()
-  if (signal?.aborted) return []
-  const retry = alternative && !first.some(it => searchKey(it.name) === want)
-  onBatch?.(first, done, chunks.length * (retry ? 2 : 1))
-  if (!retry || signal?.aborted) return first
-  await round(alternative, true)
+  await round(q, ids, false)
+  if (extra.length) await round(alternative, extra, true)
   return merged()
 }

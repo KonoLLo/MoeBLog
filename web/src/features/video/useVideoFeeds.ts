@@ -1,5 +1,8 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { api } from '@/lib/api'
+import { within } from '@/lib/mediaRuntime'
+import { spotlightItems } from './videoSpotlight'
+import type { VideoTrendingResponse, VideoTrendingItem } from '@shared/media/videoTrending'
 
 export interface AnimeItem {
   id: string
@@ -28,6 +31,19 @@ export function useVideoFeeds(mountSignal: AbortSignal) {
   const loading = ref(true)
   const anime = ref<AnimeItem[]>([])
   const douban = ref<{ title: string; items: DoubanItem[] }[]>([])
+  const trending = ref<VideoTrendingItem[]>([])
+  const spotlight = computed(() => spotlightItems(trending.value, douban.value, anime.value))
+  let trendingStarted = false
+
+  async function loadTrending() {
+    if (trendingStarted || mountSignal.aborted) return
+    trendingStarted = true
+    try {
+      const data = await within(mountSignal, 6500, signal =>
+        api<VideoTrendingResponse>('/api/video/trending', { signal }))
+      if (!mountSignal.aborted && Array.isArray(data.items)) trending.value = data.items
+    } catch { /* 不影响新番和豆瓣内容。 */ }
+  }
 
   async function loadDouban(signal: AbortSignal) {
     await Promise.allSettled(DOUBAN_SECTIONS.map(async (s) => {
@@ -65,5 +81,5 @@ export function useVideoFeeds(mountSignal: AbortSignal) {
     })
   }
 
-  return { anime, douban, loading, loadHomeFeeds }
+  return { anime, douban, loading, loadHomeFeeds, spotlight, loadTrending }
 }

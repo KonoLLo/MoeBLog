@@ -1,25 +1,4 @@
-.video-categories {
-  margin-top: 6px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-}
-
-/* ---- 首页 ---- */
-.v-hint {
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-}
-.v-discover {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-}
-
-/* ---- 搜索结果 ---- */
-.v-topbar {
+:where(.v-work) .v-topbar {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -31,33 +10,33 @@
   flex-direction: column;
   gap: 16px;
 }
-.v-title {
+:where(.v-work) .v-title {
   overflow: hidden;
   font-size: 18px;
   font-weight: 800;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.v-grid {
+:where(.v-work) .v-grid {
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(260px, 3fr);
   gap: 20px;
   /* 用 stretch 而不是 start：右栏要撑到和左栏一样高，播放源卡片才贴得住播放器下沿 */
   align-items: stretch;
 }
-.v-main {
+:where(.v-work) .v-main {
   display: flex;
   min-width: 0;
   flex-direction: column;
   gap: 16px;
 }
-.v-side {
+:where(.v-work) .v-side {
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
-.player {
+:where(.v-work) .player {
   position: relative;
   overflow: hidden;
   border-radius: var(--radius-panel-lg);
@@ -65,49 +44,114 @@
   background: #0b0d12;
 }
 
-.v-controls {
+:where(.v-work) .v-player-box .shaka-video-container,
+:where(.v-work) .v-player-box video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+:where(.v-work) .v-player-box[inert] .shaka-controls-container,
+:where(.v-work) .v-player-box[inert] .video-touch-lock {
+  visibility: hidden;
+}
+:where(.v-work) .player.v-web-full,
+:where(.v-work) .player:fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: black;
+}
+:where(.v-work) .v-web-full .v-player-box,
+:where(.v-work) .player:fullscreen .v-player-box {
+  height: 100%;
+}
+:where(.v-work) .v-exit {
+  position: absolute;
+  z-index: 5;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  padding: 7px 12px;
+  border-radius: 8px;
+  color: white;
+  background: rgb(0 0 0 / 60%);
+  font-size: 13px;
+}
+:where(.v-work) .v-feedback {
+  position: absolute;
+  inset: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 12px;
+  padding: 12px;
+  color: #d3dae7;
+  text-align: center;
+  font-size: 14px;
+  overflow-wrap: anywhere;
 }
-.v-actions {
+:where(.v-work) .v-tap { pointer-events: none; }
+:where(.v-work) .v-tap button { pointer-events: auto; }
+:where(.v-work) .v-settings-trigger {
+  position: absolute;
+  z-index: 4;
+  bottom: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 10%);
+}
+:where(.v-work) .v-line-tools {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
-}
-.v-mode {
-  display: inline-flex;
   align-items: center;
-  height: 28px;
-  padding-inline: 10px;
+  margin-bottom: 12px;
+}
+:where(.v-work) .v-line-tools .input {
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  height: 36px;
+}
+:where(.v-work) .v-speed-note {
+  margin-bottom: 12px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+:where(.v-work) .v-mode {
+  margin-left: 6px;
+  padding: 2px 6px;
   border-radius: var(--radius-tag);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
 }
-.v-mode.direct {
+:where(.v-work) .v-mode.direct {
   background: var(--ok-soft);
   color: var(--ok);
 }
-.v-mode.proxy {
+:where(.v-work) .v-mode.proxy {
   background: var(--warn-soft);
   color: var(--warn);
 }
-.v-mode.idle {
-  background: var(--color-surface-muted);
-  color: var(--color-text-subtle);
-}
 
-.v-intro {
+:where(.v-work) .v-intro {
   padding: 20px 24px;
 }
-.v-intro p {
+:where(.v-work) .v-intro p {
   font-size: 14px;
   line-height: 1.75;
   color: var(--color-text-muted);
 }
-.v-more {
+:where(.v-work) .v-more {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -117,11 +161,11 @@
   color: var(--color-primary);
 }
 
-.v-panel {
+:where(.v-work) .v-panel {
   position: relative;
   padding: 18px 20px;
 }
-.v-panel-head {
+:where(.v-work) .v-panel-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -130,12 +174,12 @@
 }
 
 /* 选集 / 换源页签：等宽平分，底部主色下划线 */
-.v-tabs {
+:where(.v-work) .v-tabs {
   display: flex;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--color-border);
 }
-.v-tabs button {
+:where(.v-work) .v-tabs button {
   position: relative;
   display: inline-flex;
   flex: 1 1 0;
@@ -149,7 +193,7 @@
   color: var(--color-text-subtle);
   transition: color var(--dur-fast) var(--ease-out);
 }
-.v-tabs button::after {
+:where(.v-work) .v-tabs button::after {
   content: '';
   position: absolute;
   left: 0;
@@ -160,16 +204,16 @@
   background: transparent;
   transition: background var(--dur-fast) var(--ease-out);
 }
-.v-tabs button:hover {
+:where(.v-work) .v-tabs button:hover {
   color: var(--color-text-muted);
 }
-.v-tabs button.on {
+:where(.v-work) .v-tabs button.on {
   color: var(--color-primary);
 }
-.v-tabs button.on::after {
+:where(.v-work) .v-tabs button.on::after {
   background: var(--color-primary);
 }
-.v-tab-count {
+:where(.v-work) .v-tab-count {
   min-width: 20px;
   padding-inline: 5px;
   height: 18px;
@@ -181,19 +225,19 @@
   text-align: center;
   color: var(--color-text-subtle);
 }
-.v-tabs button.on .v-tab-count {
+:where(.v-work) .v-tabs button.on .v-tab-count {
   background: var(--color-primary-soft);
   color: var(--color-primary);
 }
 
 /* 页签下的子行：左侧当前集/源信息，右侧排序与更多操作 */
-.v-subbar {
+:where(.v-work) .v-subbar {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
 }
-.v-subinfo {
+:where(.v-work) .v-subinfo {
   min-width: 0;
   flex: 1;
   overflow: hidden;
@@ -202,13 +246,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.v-subactions {
+:where(.v-work) .v-subactions {
   display: flex;
   flex: none;
   align-items: center;
   gap: 2px;
 }
-.v-ico {
+:where(.v-work) .v-ico {
   display: grid;
   place-items: center;
   width: 28px;
@@ -219,17 +263,17 @@
     background var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
-.v-ico:hover:not(:disabled) {
+:where(.v-work) .v-ico:hover:not(:disabled) {
   background: var(--color-surface-muted);
   color: var(--color-text);
 }
-.v-ico:disabled {
+:where(.v-work) .v-ico:disabled {
   opacity: 0.4;
 }
-.v-menu-wrap {
+:where(.v-work) .v-menu-wrap {
   position: relative;
 }
-.v-menu {
+:where(.v-work) .v-menu {
   position: absolute;
   top: 32px;
   right: 0;
@@ -243,7 +287,7 @@
   background: var(--color-surface);
   box-shadow: var(--sh-2);
 }
-.v-menu button {
+:where(.v-work) .v-menu button {
   padding: 8px 10px;
   border-radius: var(--radius-tag);
   font-size: 12.5px;
@@ -251,14 +295,14 @@
   text-align: left;
   color: var(--color-text-muted);
 }
-.v-menu button:hover:not(:disabled) {
+:where(.v-work) .v-menu button:hover:not(:disabled) {
   background: var(--color-primary-soft);
   color: var(--color-primary);
 }
-.v-menu button:disabled {
+:where(.v-work) .v-menu button:disabled {
   opacity: 0.4;
 }
-.v-note {
+:where(.v-work) .v-note {
   margin-top: 12px;
   font-size: 12px;
   line-height: 1.6;
@@ -266,14 +310,14 @@
 }
 
 /* 选集：紧凑网格，长列表在面板内滚动，不无限拉长页面 */
-.v-eps {
+:where(.v-work) .v-eps {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   max-height: 320px;
   overflow-y: auto;
 }
-.ep {
+:where(.v-work) .ep {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -288,19 +332,19 @@
     border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
-.ep:hover {
+:where(.v-work) .ep:hover {
   border-color: var(--primary-line);
   background: var(--color-primary-soft);
   color: var(--color-primary);
 }
-.ep.on {
+:where(.v-work) .ep.on {
   border-color: var(--color-primary);
   background: var(--color-primary);
   color: var(--on-primary);
 }
 
 /* 播放源：状态条目，最快源和备用源一眼能分开 */
-.src {
+:where(.v-work) .src {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -311,17 +355,17 @@
   text-align: left;
   transition: border-color var(--dur-fast) var(--ease-out);
 }
-.src + .src {
+:where(.v-work) .src + .src {
   margin-top: 8px;
 }
-.src:hover {
+:where(.v-work) .src:hover {
   border-color: var(--primary-line);
 }
-.src.on {
+:where(.v-work) .src.on {
   border-color: var(--color-primary);
   background: var(--color-primary-soft);
 }
-.src-name {
+:where(.v-work) .src-name {
   min-width: 0;
   flex: 1;
   overflow: hidden;
@@ -330,15 +374,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.src.on .src-name {
+:where(.v-work) .src.on .src-name {
   color: var(--color-primary-hover);
 }
-.src-state {
+:where(.v-work) .src-state {
   flex: none;
   font-size: 12px;
   color: var(--color-text-subtle);
 }
-.src-ms {
+:where(.v-work) .src-ms {
   flex: none;
   font-size: 12px;
   font-weight: 600;
@@ -346,12 +390,12 @@
 }
 
 /* 展开的备用源在卡片内滚，不把右栏顶出去 */
-.v-alts {
+:where(.v-work) .v-alts {
   max-height: 232px;
   margin-top: 8px;
   overflow-y: auto;
 }
-.v-alts-toggle {
+:where(.v-work) .v-alts-toggle {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -367,71 +411,28 @@
     border-color var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
-.v-alts-toggle:hover {
+:where(.v-work) .v-alts-toggle:hover {
   border-color: var(--primary-line);
   color: var(--color-primary);
 }
 
-/* ---- 影院模式 ---- */
-.v-work.cinema {
-  max-width: 1680px;
-  margin-inline: auto;
-  padding-inline: clamp(16px, 3vw, 36px);
-}
-/* 影院模式下右栏收进抽屉，播放器吃满整行 */
-.v-work.cinema .v-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-.v-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 4px;
-}
-.v-side.is-drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  z-index: 130;
-  width: min(380px, 92vw);
-  height: 100dvh;
-  padding: 18px 16px 24px;
-  overflow-y: auto;
-  background: var(--color-page);
-  border-left: 1px solid var(--color-border);
-  transform: translateX(100%);
-  transition: transform var(--dur-normal) var(--ease-out);
-}
-.v-side.is-drawer.open {
-  transform: translateX(0);
-}
-.v-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(12, 14, 28, 0.45);
-}
-
 /* ---- 平板与手机 ---- */
 @media (max-width: 1100px) {
-  .v-grid {
+  :where(.v-work) .v-grid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .v-eps {
+  .v-work:not(.cinema) .v-main { display: contents; }
+  :where(.v-work) .v-intro { order: 1; }
+  :where(.v-work) .v-eps {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 }
 @media (max-width: 640px) {
-  .v-eps {
+  :where(.v-work) .v-eps {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
-  .v-topbar { flex-wrap: wrap; gap: 8px; }
-  .v-topbar .btn, .v-actions .btn { min-height: 42px; }
-  .v-topbar .v-title { order: 1; flex: 0 0 100%; white-space: normal; overflow-wrap: anywhere; }
-  .v-topbar > span { order: 2; max-width: 100%; overflow-wrap: anywhere; height: auto; min-height: 28px; white-space: normal; }
-  .v-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
-}
-@media (min-width: 440px) and (max-width: 640px) {
-  .v-actions { grid-template-columns: repeat(4, minmax(0,1fr)); }
-  .v-actions .btn { padding-inline: 5px; }
+  :where(.v-work) .v-topbar { flex-wrap: wrap; gap: 8px; }
+  :where(.v-work) .v-topbar .btn, :where(.v-work) .v-line-tools :is(.btn, .input) { min-height: 42px; }
+  :where(.v-work) .v-topbar .v-title { order: 1; flex: 0 0 100%; white-space: normal; overflow-wrap: anywhere; }
+  :where(.v-work) .v-topbar > span { order: 2; max-width: 100%; overflow-wrap: anywhere; height: auto; min-height: 28px; white-space: normal; }
 }

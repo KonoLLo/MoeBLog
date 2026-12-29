@@ -12,8 +12,8 @@ import SubscriptionCheck from './SubscriptionCheck.vue'
 const props = defineProps<{ kind: SubscriptionKind }>()
 const emit = defineEmits<{ changed: []; unauthorized: [] }>()
 const client = subscriptionApi(props.kind)
-const label = props.kind === 'book' ? '小说源' : '漫画源'
-const format = props.kind === 'book' ? '「阅读」书源 JSON' : 'Venera 配置 JSON'
+const label = { book: '小说源', comic: '漫画源', video: '视频源' }[props.kind]
+const format = { book: '「阅读」书源 JSON', comic: 'Venera 配置 JSON', video: 'TVBox 苹果 CMS 配置 JSON' }[props.kind]
 type View =
   | { page: 'list' }
   | { page: 'edit'; draft: SubscriptionDraft }
@@ -112,7 +112,7 @@ async function submit() {
     <template v-if="view.page === 'list'">
       <p v-if="loading" role="status">正在读取订阅…</p>
       <template v-else-if="!error">
-        <p class="src-modal-note">支持{{ format }}。点击「检查更新」可查看远程版本，再勾选要导入或更新的源。</p>
+        <p class="src-modal-note">支持{{ format }}。点击「检查更新」可查看差异，再勾选要导入或更新的源。</p>
         <details v-if="backups.length">
           <summary class="cursor-pointer font-semibold">可回退的{{ label }}（{{ backups.length }}）</summary>
           <div v-for="b in backups" :key="b.sourceId" class="subscription-row">
@@ -146,12 +146,16 @@ async function submit() {
           placeholder="https://example.com/index.json" autocomplete="off" spellcheck="false" />
       </label>
       <p class="src-modal-note">请填写可信的公开 HTTP 或 HTTPS 地址，不要包含登录信息。保存后需手动检查更新。</p>
+      <p v-if="kind === 'video'" class="src-modal-note">支持 api_site 映射、数组及 sites 中的 type 1 接口。仅解析苹果 CMS JSON，跳过 XML 接口。关联固定标识后可以跟踪换址，没有标识时只按接口地址匹配。</p>
+      <p v-if="kind === 'video' && view.draft.id" class="src-modal-note">更换订阅地址将解除原有站点关联，已导入的采集站和回退备份都会保留。</p>
     </template>
     <p v-else-if="view.page === 'remove'" class="wrap-anywhere">
       删除订阅「{{ view.subscription.name }}」？已导入的源会保留。
     </p>
     <p v-else-if="view.page === 'rollback'" class="wrap-anywhere">
-      将「{{ view.backup.name }}」回退到上次更新前的版本？当前{{ kind === 'book' ? '规则' : '脚本' }}会被覆盖，独立配置会保留。
+      将「{{ view.backup.name }}」回退到上次更新前的版本？
+      <template v-if="kind === 'video'">只恢复名称、接口地址和协议，保留启用状态、源等级、排序和超时设置。</template>
+      <template v-else>当前{{ kind === 'book' ? '规则' : '脚本' }}会被覆盖，独立配置会保留。</template>
     </p>
     <template #footer>
       <template v-if="view.page === 'list'">

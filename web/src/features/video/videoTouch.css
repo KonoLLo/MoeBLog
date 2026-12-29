@@ -1,0 +1,21 @@
+.shaka-mobile > .video-touch-lock {
+  position: absolute;
+  z-index: 2;
+  top: 45%;
+  left: max(8px, env(safe-area-inset-left));
+  transform: translateY(-50%);
+  width: 48px;
+  height: 44px;
+  border: 0;
+  border-radius: 14px;
+  color: white;
+  background: rgb(0 0 0 / 55%);
+  font-size: 13px;
+  touch-action: manipulation;
+}
+
+.shaka-mobile:not(.video-touch-locked):has(> .shaka-controls-container:not([shown])) > .video-touch-lock,
+.shaka-mobile:not(.video-touch-locked):has(:is(.shaka-settings-menu, .shaka-overflow-menu, .shaka-sub-menu):not(.shaka-hidden)) > .video-touch-lock,
+.shaka-mobile.video-touch-locked > .shaka-controls-container {
+  display: none;
+}

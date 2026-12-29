@@ -3,6 +3,8 @@ import { bodyLimit } from 'hono/body-limit'
 import { requireAdmin } from '../../lib/auth'
 import { bookSegments } from '../../../shared/book/bookSegments'
 import { mediaBookmark } from '../../../shared/media/mediaShelf'
+import { savedVideoEdition } from '../../../shared/media/videoEdition'
+import { videoBookmark, videoShelfKey, type VideoShelfItem } from '../../../shared/media/videoShelf'
 import { parsePublicHttpUrl } from '../../lib/net'
 import type { Bindings } from '../../lib/types'
 
@@ -22,8 +24,12 @@ function validRow(kind: Kind, row: unknown): Row | null {
   let parts: unknown
   try { parts = JSON.parse(key) } catch { return null }
   if (!Array.isArray(parts) || !parts.every((v,i) => text(v, 2048, kind==='video' && i===2) || (kind==='comic' && slot==='position' && i===2 && number(v,Number.MAX_SAFE_INTEGER)))) return null
-  if (slot === 'shelf' && kind !== 'video' && parts.length === 2 && key === JSON.stringify(parts)) {
+  if (slot === 'shelf' && parts.length === 2 && key === JSON.stringify(parts)) {
     if (value === null) return { slot, key, value }
+    if (kind === 'video') {
+      const item = videoBookmark(value)
+      return item && key === videoShelfKey(item) ? { slot, key, value: item } : null
+    }
     const item = mediaBookmark(kind, value)
     if (!item || key !== JSON.stringify([item.source,item.id])) return null
     return { slot, key, value: item }
@@ -55,7 +61,8 @@ function validRow(kind: Kind, row: unknown): Row | null {
       !text(episode, 500, true) || !number(position_sec, 10_000_000) || !number(duration_sec, 10_000_000) ||
       key !== JSON.stringify([site_name, video_id, episode])) return null
   const cover = text(value.cover, 4096) ? parsePublicHttpUrl(value.cover)?.href : undefined
-  return { slot, key, value: { site_name, video_id, title, episode, position_sec, duration_sec, cover } }
+  const edition = savedVideoEdition(value.edition)
+  return { slot, key, value: { site_name, video_id, title, episode, position_sec, duration_sec, cover, edition } }
 }
 
 const progress = new Hono<{ Bindings: Bindings }>()
@@ -121,6 +128,17 @@ progress.post('/:kind', bodyLimit({maxSize: 48_000, onError:c=>c.json({error:'�
     return c.json({error:'请求格式错误'},400)
   const rows=body.rows.map(row=>validRow(kind,row))
   if (rows.some(row=>!row)) return c.json({error:'无效进度'},400)
+  if (kind === 'video') {
+    // 只在追剧写入时复核站点，普通进度上报不增加查询。已停用的旧收藏仍可移除。
+    const ids = new Set(rows.filter(row => row?.slot === 'shelf' && row.value)
+      .map(row => (row!.value as VideoShelfItem).siteId))
+    if (ids.size) {
+      const sites = await db.prepare(
+        'SELECT id FROM video_sites WHERE enabled=1 AND is_special=0 AND id IN (SELECT value FROM json_each(?))',
+      ).bind(JSON.stringify([...ids])).all()
+      if (sites.results.length !== ids.size) return c.json({error:'仅支持已启用的普通视频源'},400)
+    }
+  }
   const now=Date.now()
   const statements=rows.map(row=>row!.slot==='shelf' && row!.value===null ? db.prepare(
     `DELETE FROM owner_media_progress WHERE kind=? AND slot='shelf' AND item_key=?

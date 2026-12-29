@@ -2,40 +2,16 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { invalidate } from '../../lib/cache'
-import { fetchWithTimeout, parsePublicHttpUrl } from '../../lib/net'
-import { searchSite, type SiteRow } from './sites'
-
 import { setSourceSpecial } from '../../lib/sourceLevel'
+import { subscriptionRoutes } from '../subscriptions'
+import { downloadIndex, message, subscriptionUrl } from '../subscriptions/download'
+import { clearVideoSites } from '../subscriptions/video'
+import { videoFeed } from '../subscriptions/videoFeed'
+import { searchSite, type SiteRow } from './sites'
+import { diagnoseVideoSources } from './diagnostics'
+import { embyRoutes } from './emby'
 
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, last_checked_at, last_latency_ms, is_special'
-
-async function fetchSubscription(initial: URL): Promise<Response> {
-  let current = initial
-  for (let hop = 0; hop <= 4; hop++) {
-    const res = await fetchWithTimeout(
-      current.toString(),
-      { headers: { Accept: 'application/json' }, redirect: 'manual' },
-      15_000,
-    )
-    const location = res.headers.get('location')
-    if ([301, 302, 303, 307, 308].includes(res.status) && location) {
-      res.body?.cancel().catch(() => undefined)
-      if (hop === 4) throw new Error('重定向过多')
-      let next: URL
-      try {
-        next = new URL(location, current)
-      } catch {
-        throw new Error('重定向地址无效')
-      }
-      const safe = parsePublicHttpUrl(next.toString())
-      if (!safe) throw new Error('重定向地址不是公开地址')
-      current = safe
-      continue
-    }
-    return res
-  }
-  throw new Error('重定向过多')
-}
 
 function readSite(body: Record<string, unknown>) {
   const name = String(body.name ?? '').trim().slice(0, 40)
@@ -54,7 +30,14 @@ function readSite(body: Record<string, unknown>) {
 
 export function adminRoutes() {
   const admin = new Hono<{ Bindings: Bindings }>()
+  admin.use('/emby/*', async (c, next) => {
+    await next()
+    c.header('Cache-Control', 'private, no-store')
+  })
   admin.use('*', requireAdmin())
+  admin.route('/emby', embyRoutes())
+  admin.post('/diagnostics', diagnoseVideoSources)
+  admin.route('/subscriptions', subscriptionRoutes('video'))
 
   /**
    * 代理规则整份进 KV，改完必须立刻清键，否则最长 1 小时内播放还按旧规则走。
@@ -68,10 +51,10 @@ export function adminRoutes() {
   /** 采集站列表也进了 KV，后台增删改站点后立刻清掉，保存马上生效。 */
   admin.use('/sites*', async (c, next) => {
     await next()
-    // 健康检查只改后台直接读取的检测时间与延迟，两个公开缓存均不含这些字段。
-    if (c.req.method === 'POST' && /\/sites\/[^/]+\/check$/.test(c.req.path)) return
+    // 健康检查只改后台检测数据，导入则在确有新增时自行清缓存。
+    if (c.req.method === 'POST' && /\/sites\/(?:[^/]+\/check|import)$/.test(c.req.path)) return
     if (c.req.method !== 'GET' && c.res.status < 400) {
-      await Promise.all([invalidate(c.env, 'video-sites-v2'), invalidate(c.env, 'video-home')])
+      await clearVideoSites(c.env)
     }
   })
 
@@ -154,58 +137,40 @@ export function adminRoutes() {
       return c.json({ error: '请求格式错误' }, 400)
     }
 
-    const url = String(body.url ?? '').trim()
-    const safeUrl = parsePublicHttpUrl(url)
-    if (!safeUrl) return c.json({ error: '订阅地址必须是公开的 http/https 完整地址' }, 400)
-
-    let data: { api_site?: unknown }
+    const url = subscriptionUrl(body?.url)
+    if (!url) return c.json({ error: '订阅地址必须是公开的 http/https 完整地址' }, 400)
+    let list
     try {
-      const res = await fetchSubscription(safeUrl)
-      if (!res.ok) return c.json({ error: `订阅返回 ${res.status}` }, 502)
-      data = (await res.json()) as { api_site?: unknown }
+      list = videoFeed((await downloadIndex(url)).data)
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '未知错误'
-      return c.json({ error: '拉不到订阅：' + msg.slice(0, 80) }, 502)
+      return c.json({ error: message(e) }, 502)
     }
+    if (!list.length) return c.json({ error: '订阅应包含 api_site 或 sites 采集站列表' }, 400)
 
-    const raw = data?.api_site
-    const list = (Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : []) as Array<{
-      name?: unknown
-      key?: unknown
-      api?: unknown
-      url?: unknown
-    }>
-
-    if (!list.length) return c.json({ error: '订阅里没有采集站（api_site 字段是空的）' }, 400)
-
-    const now = Math.floor(Date.now() / 1000)
-    const existing = new Set(
-      ((await c.env.DB.prepare('SELECT api_url FROM video_sites').all<{ api_url: string }>()).results ?? []).map(
-        (r) => r.api_url,
-      ),
-    )
-
-    let added = 0
-    let skipped = 0
-
-    for (const s of list) {
-      const apiUrl = String(s?.api ?? s?.url ?? '').trim()
-      if (!parsePublicHttpUrl(apiUrl) || existing.has(apiUrl)) {
-        skipped++
-        continue
+    const db = c.env.DB
+    const existing = await db.prepare('SELECT api_url FROM video_sites').all<{ api_url: string }>()
+    const seen = new Set(existing.results.map(row => subscriptionUrl(row.api_url)))
+    const additions = []
+    for (const { name, api, protocol, reason } of list) {
+      if (reason || seen.has(api)) continue
+      additions.push([name || new URL(api).host.slice(0, 40), api, protocol || 'json'])
+      seen.add(api)
+    }
+    const added = additions.length
+    const skipped = list.length - added
+    if (added) {
+      const now = Math.floor(Date.now() / 1000)
+      const statements = []
+      for (let i = 0; i < added; i += 50) {
+        statements.push(db.prepare(
+          `INSERT INTO video_sites (name, api_url, protocol, enabled, timeout_ms, created_at)
+           SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), 1, 6000, ?
+           FROM json_each(?)`,
+        ).bind(now, JSON.stringify(additions.slice(i, i + 50))))
       }
-
-      const name = String(s?.name ?? s?.key ?? '').trim().slice(0, 40) || new URL(apiUrl).host
-      await c.env.DB.prepare(
-        'INSERT INTO video_sites (name, api_url, protocol, enabled, timeout_ms, created_at) VALUES (?, ?, ?, 1, 6000, ?)',
-      )
-        .bind(name, apiUrl, 'json', now)
-        .run()
-
-      existing.add(apiUrl)
-      added++
+      await db.batch(statements)
+      await clearVideoSites(c.env)
     }
-
     return c.json({ ok: true, added, skipped, total: list.length })
   })
 
@@ -214,6 +179,18 @@ export function adminRoutes() {
     const result = await setSourceSpecial(c.env.DB, 'video_sites', Number(c.req.param('id')), body?.special)
     if (result === 'invalid') return c.json({ error: '源 ID 或特殊标识无效' }, 400)
     if (result === 'missing') return c.json({ error: '采集站不存在' }, 404)
+    return c.json({ ok: true })
+  })
+
+  admin.put('/sites/:id/timeout', async c => {
+    const id = Number(c.req.param('id'))
+    const body = await c.req.json<{ timeoutMs?: number }>().catch(() => null)
+    const ms = body?.timeoutMs
+    if (!Number.isSafeInteger(id) || id < 1) return c.json({ error: 'ID 无效' }, 400)
+    if (typeof ms !== 'number' || !Number.isInteger(ms) || ms < 1000 || ms > 10000)
+      return c.json({ error: '超时时间须为 1000 至 10000 毫秒' }, 400)
+    const result = await c.env.DB.prepare('UPDATE video_sites SET timeout_ms = ? WHERE id = ?').bind(ms, id).run()
+    if (!result.meta.changes) return c.json({ error: '采集站不存在' }, 404)
     return c.json({ ok: true })
   })
 

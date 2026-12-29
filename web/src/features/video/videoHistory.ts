@@ -1,3 +1,5 @@
+import type { SavedVideoEdition } from '@shared/media/videoEdition'
+
 export interface ProgressItem {
   title: string
   episode: string
@@ -6,14 +8,27 @@ export interface ProgressItem {
   video_id: string
   site_name: string
   cover?: string
+  edition?: SavedVideoEdition
 }
 
 export const historyKey = (item: ProgressItem) => JSON.stringify([item.site_name,item.video_id,item.episode])
+
+/** 首页仅展示每个视频最近一集，历史页仍使用未分组的逐集记录。 */
+export function latestVideos(rows: ProgressItem[]) {
+  const seen = new Set<string>()
+  return rows.filter(row => {
+    const key = JSON.stringify([row.site_name, row.video_id])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
 
 export function sameVideoProgress(latest: ProgressItem | undefined, item: ProgressItem) {
   return !!latest && historyKey(latest) === historyKey(item)
     && latest.position_sec === item.position_sec && latest.duration_sec === item.duration_sec
     && latest.title === item.title && latest.cover === item.cover
+    && JSON.stringify(latest.edition) === JSON.stringify(item.edition)
 }
 
 export function videoPoster(value?: string | null) {
@@ -36,7 +51,7 @@ export function mergeHistory(latest: ProgressItem[], older: ProgressItem[]) {
 }
 
 
-const HISTORY_KEY = 'moehub_video_history_v1'
+export const HISTORY_KEY = 'moehub_video_history_v1'
 
 export function readVideoSetting(key: string): string | null {
   try { return localStorage.getItem(key) } catch { return null }
@@ -51,6 +66,7 @@ export function readLocalHistory(): ProgressItem[] {
     return rows.filter(row => row && typeof row.site_name === 'string' &&
       typeof row.video_id === 'string' && typeof row.episode === 'string' &&
       Number.isFinite(row.position_sec) && Number.isFinite(row.duration_sec)).slice(0, 20)
+      .map(row => ({ ...row, title: typeof row.title === 'string' ? row.title : '' }))
   } catch { return [] }
 }
 export function saveLocalHistory(rows: ProgressItem[]): boolean {

@@ -41,6 +41,12 @@ const routes: RouteRecordRaw[] = [
     meta: { hero: 'slim', title: '视频' },
   },
   {
+    path: '/video/emby/',
+    name: 'emby',
+    component: () => import('@/views/EmbyView.vue'),
+    meta: { hero: 'slim', title: 'Emby 影库' },
+  },
+  {
     path: '/drive/',
     name: 'drive',
     component: () => import('@/views/DriveView.vue'),

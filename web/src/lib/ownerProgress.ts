@@ -1,6 +1,7 @@
 import { computed, onUnmounted, shallowRef, ref } from 'vue'
 import { toast } from './toast'
 import type { Bookmark } from './shelfTypes'
+import type { VideoShelfItem } from '@shared/media/videoShelf'
 import { api, ApiError, post } from './api'
 import { AUTH_CHANGED, knownGuest } from './guestHint'
 
@@ -27,6 +28,7 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   const mode = ref<'checking' | 'owner' | 'guest'>('checking')
   const active = computed(() => mode.value === 'owner')
   const shelf = shallowRef<Bookmark[]>([])
+  const videoShelf = shallowRef<VideoShelfItem[]>([])
   const syncError = ref('')
   let readRetry: ReturnType<typeof setTimeout> | undefined
   let readDelay = 3000
@@ -73,6 +75,7 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     generation=0
     rows.value=[]
     shelf.value=[]
+    videoShelf.value=[]
     clearTimeout(readRetry)
     syncError.value=''
     mode.value=checking?'checking':'guest'
@@ -145,8 +148,10 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
           if (result.generation !== generation) { pending.clear(); revision++ }
           generation=result.generation
           rows.value=result.rows.filter(r=>r.slot!=='shelf')
-          shelf.value=result.rows.filter(r=>r.slot==='shelf').map(r=>r.value as Bookmark)
+          const saved=result.rows.filter(r=>r.slot==='shelf').map(r=>r.value as Bookmark | VideoShelfItem)
             .sort((a,b)=>(b.addedAt??0)-(a.addedAt??0))
+          if (kind === 'video') videoShelf.value = saved as VideoShelfItem[]
+          else shelf.value = saved as Bookmark[]
           syncError.value=''
         }
         readDelay=3000
@@ -183,7 +188,7 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     pending.set(rowId(change),change)
     schedule()
   }
-  function saveShelf(changes: { key: string; value: Bookmark | null }[]) {
+  function saveShelf(changes: { key: string; value: Bookmark | VideoShelfItem | null }[]) {
     if (!active.value || clearing || disposed) return false
     for (const item of changes) {
       const change: Change = { slot:'shelf', ...item }
@@ -203,7 +208,7 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   async function clear(videoKey?: string) {
     if (!active.value || clearing || (videoKey !== undefined && kind !== 'video')) return false
     const auth = authRevision
-    if (kind !== 'video') {
+    if (kind !== 'video' || [...pending.values()].some(change => change.slot === 'shelf')) {
       await flush()
       if (!active.value || pending.size) return false
     }
@@ -270,5 +275,5 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     disposed=true
     clearTimeout(timer)
   })
-  return { active, mode, deferUntilChecked, shelf, saveShelf, syncError, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear }
+  return { active, mode, deferUntilChecked, shelf, videoShelf, saveShelf, syncError, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear }
 }

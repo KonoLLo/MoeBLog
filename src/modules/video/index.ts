@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { stream } from 'hono/streaming'
 import type { Bindings } from '../../lib/types'
 import { detailSite, latestSite, resolvePlayUrl, searchSite, siteCategories, type SiteRow, type VideoItem } from './sites'
 import { makeStreamKey } from './proxy'
@@ -6,9 +7,11 @@ import { adminRoutes } from './admin'
 import { cacheJson, cached } from '../../lib/cache'
 import { parsePublicHttpUrl } from '../../lib/net'
 import { doubanTags } from './douban'
-import { publicSourceLevels } from '../../lib/sourceLevel'
+import { videoTrending } from './trending'
 
 const video = new Hono<{ Bindings: Bindings }>()
+
+video.get('/trending', videoTrending)
 
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, is_special'
 const MAX_EPISODES = 60
@@ -156,24 +159,29 @@ video.get('/search', async (c) => {
   ).bind(...ids).all<SiteRow>()
   const wanted = new Set(ids)
   const sites = (results ?? []).filter(s => wanted.has(s.id) && !s.is_special)
-  const payload = await cacheJson(c.executionCtx, `video-search:v3:${await siteVersion(sites)}:${q}:${ids.join('.')}`, 300, async () => {
-    const settled = await Promise.allSettled(sites.map((s) => searchSite(s, q)))
-
-    const items: VideoItem[] = []
-    const status = settled.map((r, i) => {
-      const name = sites[i].name
-      if (r.status === 'fulfilled') {
-        items.push(...r.value)
-        return { site: name, ok: true, count: r.value.length }
-      }
-      const reason = r.reason instanceof Error ? r.reason.message : String(r.reason)
-      return { site: name, ok: false, count: 0, error: reason.slice(0, 60) }
-    })
-
-    return { items, sites: status, query: q }
+  // 只缓存正常返回的单站结果（含确实无匹配）。失败在缓存外转为固定状态，避免泄露上游信息。
+  const tasks = sites.map(async site => {
+    const info = { siteId: site.id, site: site.name }
+    try {
+      const items = await cacheJson(c.executionCtx, `video-search:v4:${await siteVersion([site])}:${q}`,
+        300, () => searchSite(site, q))
+      return { ...info, items, ok: true, count: items.length, reason: items.length ? undefined : 'empty' }
+    } catch (e) {
+      const timeout = e instanceof Error && e.name === 'TimeoutError'
+      return { ...info, items: [], ok: false, count: 0, reason: timeout ? 'timeout' : 'unavailable',
+        error: timeout ? '搜索超时' : '站点不可用' }
+    }
   })
 
-  return c.json(payload)
+  c.header('Cache-Control', 'private, no-store, no-transform')
+  if (c.req.query('stream') === '1') {
+    c.header('Content-Type', 'application/x-ndjson; charset=utf-8')
+    return stream(c, async output => {
+      await Promise.all(tasks.map(async task => output.writeln(JSON.stringify(await task))))
+    })
+  }
+  const rows = await Promise.all(tasks)
+  return c.json({ items: rows.flatMap(row => row.items), sites: rows.map(({ items, ...status }) => status), query: q })
 })
 
 /** 详情：解析播放地址，并为每个剧集生成签名代理地址 */
@@ -380,12 +388,19 @@ video.get('/browse', async (c) => {
 video.get('/sites', async (c) => {
   const sites = (await loadPublicSites(c.env)).map((s) => ({ id: s.id, name: s.name, is_special: s.is_special ?? 0 }))
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
-  return c.json({ sites })
+  const trendingEnabled = !!(c.env.TMDB_READ_TOKEN?.trim() || c.env.TMDB_API_KEY?.trim())
+  return c.json({ sites, trendingEnabled })
 })
 
 video.get('/source-levels', async c => {
   c.header('Cache-Control', 'private, no-store')
-  return c.json({ sources: await publicSourceLevels(c.env.DB, 'video_sites') })
+  // 同一份实时快照计算普通源配置版本，公开响应只含分级与摘要。
+  const { results } = await c.env.DB.prepare(
+    `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id`,
+  ).all<SiteRow>()
+  const rows = results ?? []
+  const version = await siteVersion(rows.filter(s => !s.is_special))
+  return c.json({ sources: rows.map(({ id, is_special }) => ({ id, is_special })), version })
 })
 
 /** 播放记录列表 */

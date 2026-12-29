@@ -34,6 +34,9 @@ export interface PlaySource {
 
 export interface VideoDetail extends VideoItem {
   actors: string | null
+  director: string | null
+  area: string | null
+  score: number | null
   language: string | null
   content: string | null
   /** 第一个源，兼容旧调用 */
@@ -48,7 +51,7 @@ export interface VideoDetail extends VideoItem {
  * 有些订阅把 api 写成「中转地址?url=真实采集站」，中转只认 url 这一个参数，
  * 所以 ac/wd/pg 得先拼到真实采集站上，再整体塞回 url 里。
  */
-function buildUrl(apiUrl: string, params: Record<string, string>): string {
+export function buildUrl(apiUrl: string, params: Record<string, string>): string {
   const u = new URL(apiUrl)
 
   const inner = u.searchParams.get('url')
@@ -78,7 +81,10 @@ async function fetchJsonUrl(url: string, signal: AbortSignal): Promise<any> {
     headers: { Accept: 'application/json', 'User-Agent': CHROME_UA },
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  const text = await res.text()
+  return parseCmsJson(await res.text())
+}
+
+export function parseCmsJson(text: string): any {
   if (/^\s*暂不支持搜索/.test(text)) throw new Error(SEARCH_UNSUPPORTED)
   // 部分站用 18 位整数做编号，直接解析为 JS 数字会丢掉末位，导致详情查无此片。
   return JSON.parse(text.replace(/("(?:vod_id|id)"\s*:\s*)(\d{16,})(?=\s*[,}])/g, '$1"$2"'))
@@ -99,20 +105,24 @@ function cmsOrigin(apiUrl: string): string | null {
   }
 }
 
+export function searchList(data: any): any[] {
+  if (Array.isArray(data?.list) && (data.list.length || data.code == null || [1, 200].includes(Number(data.code)))) return data.list
+  if (!data?.list?.length && /暂无数据|没有找到|未找到|无相关|无匹配/.test(String(data?.msg))) return []
+  throw new Error('搜索接口未返回有效列表')
+}
+
 /**
  * 有些采集站接口明确关闭了关键词搜索（返回「暂不支持搜索」），
  * 但站点自己的 AJAX 联想搜索和按 ids 取详情都能用，借这两步还原出搜索结果。
  */
 async function searchViaSuggest(site: SiteRow, query: string, signal: AbortSignal): Promise<VideoItem[]> {
   const origin = cmsOrigin(site.api_url)
-  if (!origin) return []
+  if (!origin) throw new Error(SEARCH_UNSUPPORTED)
   const data = await fetchJsonUrl(
     `${origin}/index.php/ajax/suggest?mid=1&wd=${encodeURIComponent(query)}&format=json`,
     signal,
   )
-  const hits: Array<{ vodId: string; name: string; pic: string | null }> = (
-    Array.isArray(data?.list) ? data.list : []
-  )
+  const hits: Array<{ vodId: string; name: string; pic: string | null }> = searchList(data)
     .slice(0, 20)
     .map((v: any) => ({
       vodId: str(v?.id) ?? '',
@@ -186,7 +196,7 @@ export async function searchSite(site: SiteRow, query: string): Promise<VideoIte
       if (!(e instanceof Error) || e.message !== SEARCH_UNSUPPORTED) throw e
       return await searchViaSuggest(site, query, ctrl.signal)
     }
-    const list = Array.isArray(data?.list) ? data.list : []
+    const list = searchList(data)
 
     return list.slice(0, 20).map((v: any) => ({
       siteId: site.id,
@@ -196,8 +206,15 @@ export async function searchSite(site: SiteRow, query: string): Promise<VideoIte
       pic: str(v?.vod_pic),
       remarks: str(v?.vod_remarks),
       year: str(v?.vod_year),
-      category: str(v?.vod_class),
+      category: str(v?.vod_class) || str(v?.type_name),
     }))
+  } catch (error) {
+    if (ctrl.signal.aborted) {
+      const timeout = new Error('搜索超时')
+      timeout.name = 'TimeoutError'
+      throw timeout
+    }
+    throw error
   } finally {
     clearTimeout(timer)
   }
@@ -241,11 +258,11 @@ export function parsePlaySources(from: string | null, url: string | null): PlayS
     .filter((s) => s.episodes.length)
 }
 
-/** 有些站把 m3u8 只写在简介里（vod_content），播放源字段是空的。MoonTV 也认这条路 */
-const M3U8_IN_CONTENT = /(https?:\/\/[^"'\s]+?\.m3u8)/g
+/** 有些站把播放清单只写在简介里（vod_content），播放源字段是空的。MoonTV 也认这条路 */
+const MANIFEST_IN_CONTENT = /(https?:\/\/[^"'\s<>]+?\.(?:m3u8|mpd)(?:\?[^"'\s<>]*)?)/gi
 
-function episodesFromContent(content: string | null): Episode[] {
-  const hits = content?.match(M3U8_IN_CONTENT) ?? []
+export function episodesFromContent(content: string | null): Episode[] {
+  const hits = content?.match(MANIFEST_IN_CONTENT) ?? []
   return hits.map((url, i) => ({ name: `第 ${i + 1} 集`, url }))
 }
 
@@ -294,6 +311,16 @@ export async function latestSite(site: SiteRow, page = 1, typeId?: string): Prom
   }
 }
 
+// CMS 常用 0.0 表示暂无评分。只接受明确的十分制数字，不把站内评分标成豆瓣评分。
+function detailScore(...values: unknown[]): number | null {
+  for (const value of values) {
+    if (typeof value !== 'string' && typeof value !== 'number') continue
+    const text = String(value).trim()
+    if (/^\d{1,2}(?:\.\d+)?$/.test(text) && Number(text) > 0 && Number(text) <= 10) return Number(text)
+  }
+  return null
+}
+
 export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDetail | null> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 6000)
@@ -323,10 +350,14 @@ export async function detailSite(site: SiteRow, vodId: string): Promise<VideoDet
       pic: str(v.vod_pic),
       remarks: str(v.vod_remarks),
       year: str(v.vod_year),
-      category: str(v.vod_class),
-      actors: str(v.vod_actor)?.slice(0, 240) || null,
-      language: str(v.vod_lang)?.slice(0, 50) || null,
-      content: plain(v.vod_content),
+      category: str(v.vod_class) || str(v.type_name),
+      actors: plain(v.vod_actor)?.slice(0, 240) || null,
+      director: plain(v.vod_director)?.slice(0, 120) || null,
+      area: plain(v.vod_area)?.slice(0, 60) || null,
+      score: detailScore(v.vod_douban_score, v.vod_score),
+      language: plain(v.vod_lang)?.slice(0, 50) || null,
+      // 先从原始简介提取线路，再从显示文案中移除清单地址及其签名。
+      content: plain(v.vod_content)?.replace(MANIFEST_IN_CONTENT, '').trim() || null,
       episodes: best.episodes,
       sources,
     }
@@ -386,7 +417,7 @@ export async function resolvePlayUrl(url: string, referer: string): Promise<stri
   if (!initial) throw new Error('播放地址不合法')
   const baseUrl = initial.toString()
   const base = baseUrl.split('?')[0].replace(/\/+$/, '')
-  if (/\.(m3u8|mp4|webm|flv|ts|m4v)$/i.test(base)) return baseUrl
+  if (/\.(m3u8|mpd|mp4|webm|flv|ts|m4v|mov|ogg)$/i.test(base)) return baseUrl
 
   let html = ''
   let finalUrl = baseUrl
@@ -404,7 +435,7 @@ export async function resolvePlayUrl(url: string, referer: string): Promise<stri
   }
 
   const hit =
-    html.match(/["'](https?:\/\/[^"'\s]+\.m3u8(?:\?[^"'\s]+)?)["']/) ||
+    html.match(/["'](https?:\/\/[^"'\s]+\.(?:m3u8|mpd)(?:\?[^"'\s]+)?)["']/) ||
     html.match(/["'](https?:\/\/[^"'\s]+\.(?:mp4|webm|flv)(?:\?[^"'\s]+)?)["']/)
   if (hit) {
     const safe = accept(hit[1])
@@ -420,7 +451,7 @@ export async function resolvePlayUrl(url: string, referer: string): Promise<stri
   }
   if (origin) {
     const rel =
-      html.match(/["'](\/[^"'\s]*?\.m3u8(?:\?[^"'\s]*)?)["']/) ||
+      html.match(/["'](\/[^"'\s]*?\.(?:m3u8|mpd)(?:\?[^"'\s]*)?)["']/) ||
       html.match(/["'](\/[^"'\s]*?\.(?:mp4|flv|webm)(?:\?[^"'\s]*)?)["']/)
     if (rel?.[1]) {
       try {

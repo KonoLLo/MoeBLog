@@ -267,6 +267,7 @@ const SPA_ROUTES = new Set([
   'blog',
   'blog/post',
   'video',
+  'video/emby',
   'drive',
   'comic',
   'tavern',
@@ -300,6 +301,10 @@ app.notFound(async (c) => {
     return c.json({ error: '资源不存在' }, 404)
   }
 
+  if (path.replace(/\/+$/, '').toLowerCase() === '/video/emby') {
+    c.header('Cache-Control', 'private, no-store')
+    if (!await isAdmin(c)) return c.redirect('/video/', 302)
+  }
   const res = await c.env.ASSETS.fetch(new Request(new URL('/index.html', c.req.url)))
   const headers = new Headers(res.headers)
   // 旧 index.html 会指向本次构建已经删除的 /assets/* 入口，缓存旧 HTML 会直接白屏

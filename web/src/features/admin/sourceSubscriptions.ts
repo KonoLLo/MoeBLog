@@ -2,7 +2,7 @@ import { api, del, post, put } from '@/lib/api'
 import { SUBSCRIPTION_BATCH_SIZE, type SourceSubscription, type SubscriptionBackup,
   type SubscriptionItem, type SubscriptionResult } from '@shared/media/subscriptions'
 
-export type SubscriptionKind = 'book' | 'comic'
+export type SubscriptionKind = 'book' | 'comic' | 'video'
 export type SubscriptionDraft = Omit<SourceSubscription, 'id'> & { id?: number }
 export type CheckedItem = Omit<SubscriptionItem, 'status'> & {
   status: SubscriptionItem['status'] | SubscriptionResult['status']
@@ -13,7 +13,7 @@ export function canApply(item: CheckedItem) {
 }
 
 export function subscriptionApi(kind: SubscriptionKind) {
-  const base = '/api/' + (kind === 'book' ? 'read' : 'comic') + '/admin/subscriptions'
+  const base = '/api/' + (kind === 'book' ? 'read' : kind) + '/admin/subscriptions'
   type Saved = { subscription: SourceSubscription }
   return {
     list: (signal: AbortSignal) => api<{subscriptions: SourceSubscription[]; backups: SubscriptionBackup[]}>(

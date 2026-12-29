@@ -48,6 +48,14 @@ const STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_comments_pending ON comments(created_at DESC, id DESC, post_id) WHERE approved = 0`,
 
   /* ---------- 视频 ---------- */
+  `CREATE TABLE IF NOT EXISTS emby_servers (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL UNIQUE,
+    credential TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0, 1) AND is_default <= enabled)
+  )`,
   `CREATE TABLE IF NOT EXISTS video_sites (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -62,6 +70,25 @@ const STATEMENTS: string[] = [
     created_at INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_video_sites_enabled ON video_sites(enabled)`,
+  `CREATE TABLE IF NOT EXISTS video_subscriptions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK(kind = 'video'),
+    name TEXT NOT NULL,
+    url TEXT NOT NULL UNIQUE
+  )`,
+  `CREATE TABLE IF NOT EXISTS video_subscription_sites (
+    subscription_id INTEGER NOT NULL REFERENCES video_subscriptions(id) ON DELETE CASCADE,
+    site_key TEXT NOT NULL,
+    source_id INTEGER NOT NULL REFERENCES video_sites(id) ON DELETE CASCADE,
+    PRIMARY KEY(subscription_id, site_key),
+    UNIQUE(subscription_id, source_id)
+  )`,
+  `CREATE TABLE IF NOT EXISTS video_source_backups (
+    source_id INTEGER PRIMARY KEY REFERENCES video_sites(id) ON DELETE CASCADE,
+    previous TEXT NOT NULL,
+    applied TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS watch_progress (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_key TEXT NOT NULL,
@@ -291,7 +318,7 @@ const NEED_COLUMNS: [string, string, string][] = [
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '11'
+const SCHEMA_VERSION = '13'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 

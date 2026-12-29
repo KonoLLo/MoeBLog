@@ -108,7 +108,7 @@ interface ProxyRule {
   user_agent: string | null
 }
 
-async function loadRules(env: Bindings): Promise<ProxyRule[]> {
+export async function loadRules(env: Bindings): Promise<ProxyRule[]> {
   return cached(env, 'proxy-rules', 3600, async () => {
     const { results } = await env.DB.prepare(
       'SELECT domain, referer, origin, user_agent FROM proxy_rules ORDER BY LENGTH(domain) DESC, id',
@@ -117,7 +117,7 @@ async function loadRules(env: Bindings): Promise<ProxyRule[]> {
   })
 }
 
-function matchRule(rules: ProxyRule[], host: string): ProxyRule | null {
+export function matchRule(rules: ProxyRule[], host: string): ProxyRule | null {
   const h = host.toLowerCase()
   return rules.find((r) => h === r.domain || h.endsWith('.' + r.domain)) ?? null
 }

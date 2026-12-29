@@ -1,5 +1,5 @@
 /**
- * HLS 去广告（客户端侧）：用自定义 hls.js loader 只拦 manifest / level 两种响应，
+ * HLS 去广告（客户端侧）：只过滤 Shaka 已经请求的 HLS 清单，
  * 在 hls 解析之前把播放列表改写掉，所以分片本身不用动，直连和走本站代理两条路都自动生效。
  *
  * 默认规则：分段地址命中广告关键字的连同前面的 #EXTINF 一起丢掉，
@@ -67,27 +67,10 @@ export function filterAdsFromM3U8(m3u8: string, customCode?: string): string {
   return filteredLines.join('\n')
 }
 
-/**
- * 生成带去广告的 hls.js loader 类。基类只能从动态 import 的 Hls 上拿，
- * 所以返回类型写 any——硬标 hls.js 的 Loader 会因为缺成员而编译不过。
- */
-export function createAdFilteringHlsLoader(HlsLib: any, getCode?: () => string): any {
-  return class AdFilterHlsLoader extends HlsLib.DefaultConfig.loader {
-    constructor(config: any) {
-      super(config)
-      const load = this.load.bind(this)
-      this.load = function (context: any, cfg: any, callbacks: any) {
-        if (context?.type === 'manifest' || context?.type === 'level') {
-          const onSuccess = callbacks.onSuccess
-          callbacks.onSuccess = function (response: any, stats: any, ctx: any, net: any) {
-            if (response.data && typeof response.data === 'string') {
-              response.data = filterAdsFromM3U8(response.data, getCode?.())
-            }
-            return onSuccess(response, stats, ctx, net)
-          }
-        }
-        load(context, cfg, callbacks)
-      }
-    }
-  }
+/** Shaka 的响应过滤器接收二进制清单，未修改的清单保持原始字节和编码。 */
+export function filterHlsResponse(response: { data: ArrayBuffer | ArrayBufferView }, customCode?: string) {
+  const raw = new TextDecoder().decode(response.data)
+  if (!raw.trimStart().startsWith('#EXTM3U')) return
+  const filtered = filterAdsFromM3U8(raw, customCode)
+  if (filtered !== raw) response.data = new TextEncoder().encode(filtered)
 }

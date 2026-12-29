@@ -37,7 +37,7 @@ function yearKey(item: RawVideoItem) {
 }
 
 /** 同名结果合并成一条，源多的排前面（能播的概率更高） */
-export function groupResults(items: RawVideoItem[]): GroupedVideo[] {
+export function groupResults(items: RawVideoItem[], merge = true): GroupedVideo[] {
   const map = new Map<string, GroupedVideo>()
 
   // 先看完所有批次中的已知年份，避免按返回顺序把无年份结果并进某个翻拍版。
@@ -48,7 +48,7 @@ export function groupResults(items: RawVideoItem[]): GroupedVideo[] {
     if (year) years.set(title, (years.get(title) ?? year) === year ? year : '')
   }
   for (const { it, title, year } of rows) {
-    const key = title && JSON.stringify([title, year || years.get(title) || ''])
+    const key = title && JSON.stringify(merge ? [title, year || years.get(title) || ''] : [it.siteId, it.vodId])
     if (!key) continue
 
     const src = { siteId: it.siteId, siteName: it.siteName, vodId: it.vodId }
@@ -74,4 +74,39 @@ export function groupResults(items: RawVideoItem[]): GroupedVideo[] {
   }
 
   return [...map.values()].sort((a, b) => b.sources.length - a.sources.length)
+}
+
+export interface ResultFilters {
+  year: string
+  category: string
+  site: number | ''
+  merge: boolean
+}
+
+export function resultOptions(items: RawVideoItem[]) {
+  const years = new Set<string>()
+  const categories = new Set<string>()
+  const sites = new Map<number, string>()
+  for (const item of items) {
+    const year = yearKey(item)
+    if (year) years.add(year)
+    if (item.category) categories.add(item.category)
+    sites.set(item.siteId, item.siteName)
+  }
+  const option = (value: string) => ({ label: value, value })
+  return {
+    years: [{ label: '全部年份', value: '' }, ...[...years].sort().reverse().map(option)],
+    categories: [{ label: '全部类型', value: '' }, ...[...categories].sort().map(option)],
+    sites: [{ label: '全部来源', value: '' }, ...[...sites].map(([value, label]) => ({ value, label }))],
+  }
+}
+
+// 在合并前筛选，避免甲站的分类、海报或入口被带到乙站。
+export function filterResults(items: RawVideoItem[], keyword: string, filters: ResultFilters) {
+  const want = searchKey(keyword)
+  const matches = items.filter(it => (!filters.year || yearKey(it) === filters.year)
+    && (!filters.category || it.category === filters.category)
+    && (!filters.site || it.siteId === filters.site))
+  return groupResults(matches, filters.merge).sort((a, b) =>
+    Number(searchKey(b.name) === want) - Number(searchKey(a.name) === want))
 }

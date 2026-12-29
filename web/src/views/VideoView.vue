@@ -2,32 +2,32 @@
 import { confirmDialog } from '@/lib/confirm'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  ArrowLeft,
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
-  Compass,
-  Link2,
+  Bookmark,
+  BookmarkCheck,
   Loader2,
-  Maximize2,
-  MoreHorizontal,
-  PictureInPicture2,
+  Gauge,
+  SlidersHorizontal,
   Play,
   Trash2,
-  Tv,
-  X,
 } from 'lucide-vue-next'
 import { measure, within } from '@/lib/mediaRuntime'
 import { sameEdition, editionLabel } from '@/features/video/videoEdition'
-import { canApplyProbe, coolingDown, episodeLabel, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality } from '@/features/video/videoQuality'
+import { canApplyProbe, coolingDown, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality } from '@/features/video/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
 import { api } from '@/lib/api'
 import { useOwnerProgress } from '@/lib/ownerProgress'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
-import { immersive } from '@/lib/immersive'
 import { useVideoPlayer, type VideoDetail } from '@/features/video/useVideoPlayer'
-import { historyKey, videoPoster, mergeHistory, readLocalHistory, sameVideoProgress, saveLocalHistory, type ProgressItem } from '@/features/video/videoHistory'
+import VideoWorkspace from '@/features/video/VideoWorkspace.vue'
+import VideoSettings from '@/features/video/VideoSettings.vue'
+import type { LinePreference } from '@/features/video/videoQuality'
+import { HISTORY_KEY, readVideoSetting, writeVideoSetting, historyKey, latestVideos, videoPoster, mergeHistory, readLocalHistory, sameVideoProgress, saveLocalHistory, type ProgressItem } from '@/features/video/videoHistory'
+import { VideoLineQueue, type VideoSource } from '@/features/video/videoLines'
+import { resumeCandidates, resumeTarget } from '@/features/video/videoResume'
 import { searchKey } from '@/features/video/videoResults'
 import { aggregateSearch, loadVideoSearchScope, type GroupedVideo } from '@/features/video/videoSearch'
 import { levelMap, sourceLabel, type SourceLevel, type SourceLevels } from '@/lib/sourceSearch'
@@ -38,32 +38,39 @@ import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
-import BrowseHero from '@/components/BrowseHero.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
-import SearchBar from '@/components/SearchBar.vue'
+import VideoNav, { type VideoTab } from '@/features/video/VideoNav.vue'
+import VideoSpotlight from '@/features/video/VideoSpotlight.vue'
+import VideoUpdates from '@/features/video/VideoUpdates.vue'
+import VideoHistoryList from '@/features/video/VideoHistoryList.vue'
+import VideoDetailPanel from '@/features/video/VideoDetailPanel.vue'
+import VideoShelf from '@/features/video/VideoShelf.vue'
+import { useVideoShelf, type VideoShelfItem } from '@/features/video/useVideoShelf'
+import type { SpotlightItem } from '@/features/video/videoSpotlight'
+import { useVideoResults } from '@/features/video/useVideoResults'
 import MediaGrid from '@/components/MediaGrid.vue'
 import RecentList from '@/features/video/RecentList.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 
-type Stage = 'home' | 'search' | 'browse' | 'play'
+type ListStage = VideoTab | 'search'
+type Stage = ListStage | 'detail' | 'play'
+const viewing = (s: Stage) => s === 'detail' || s === 'play'
 
 const stage = ref<Stage>('home')
 const mountScope = new RequestScope()
 const mountSignal = mountScope.next()
-const searchScope = new RequestScope()
 const detailScope = new RequestScope()
+const animeScope = new RequestScope()
 const q = ref('')
-const searching = ref(false)
 const err = ref('')
-/** 分批回来的进度，用来在慢源还没返回时告诉用户「不是卡住了」 */
-const searchDone = ref(0)
-const searchTotal = ref(0)
+const {
+  keywords, keyword, removeKeyword, running, searching, searchError, remaining, failures, issues,
+  resultPage, filters, options, results, clearFilters, runSearch, retrySearch, abortSearch,
+} = useVideoResults(map => { levels.value = map })
 
 /** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
 const siteList = ref<(SourceLevel & { name: string })[]>([])
 const levels = ref<SourceLevels>(new Map())
-const searchedScope = ref('')
-const results = ref<GroupedVideo[]>([])
 const history = ref<ProgressItem[]>([])
 const ownerProgress=useOwnerProgress<ProgressItem>('video')
 watch([ownerProgress.mode,ownerProgress.recent],()=>{
@@ -72,7 +79,8 @@ watch([ownerProgress.mode,ownerProgress.recent],()=>{
     : ownerProgress.mode.value === 'guest' ? readLocalHistory() : []
 }, { immediate: true })
 
-const { anime, douban, loading, loadHomeFeeds } = useVideoFeeds(mountSignal)
+const videoShelf = useVideoShelf(ownerProgress, history, levels)
+const { anime, douban, loading, loadHomeFeeds, spotlight, loadTrending } = useVideoFeeds(mountSignal)
 const {
   browseSite, browseItems, browsePage, browseHasNext, browseLoading, browseErr,
   browseSort, browseYear, browseYearOptions, browseCategory, catalogLoading, catalogNames,
@@ -80,15 +88,6 @@ const {
   gotoBrowsePage, clearBrowseFilters, abortBrowse,
 } = useVideoBrowse(mountSignal, () => { stage.value = 'browse' })
 
-async function searchTargets(signal?: AbortSignal) {
-  const scope = await loadVideoSearchScope(signal)
-  if (signal?.aborted) return { ids: [] }
-  levels.value = scope.levels
-  searchedScope.value = '全部普通视频源'
-  return { ids: scope.ids }
-}
-
-const resultPage=ref(1)
 function showPage(n:number){resultPage.value=n;window.scrollTo(0,0)}
 
 const resolvingPosters = new Set<string>()
@@ -98,17 +97,22 @@ watch(ownerProgress.mode, () => {
   resolvingPosters.clear()
   posters.value.clear()
 })
-const historyEntries = computed(() =>
-  history.value.map((it) => ({
+function historyEntry(it: ProgressItem) {
+  return {
+    site: it.site_name,
     key: historyKey(it),
     cover: posters.value.get(posterKey(it)) || videoPoster(it.cover),
     title: it.title || it.video_id,
     sub: [it.episode, '上次到 ' + fmtPos(it.position_sec)].filter(Boolean).join(' · '),
     meta: `${pct(it)}%`,
     progress: pct(it),
-  })),
-)
+  }
+}
+const historyEntries = computed(() => history.value.map(historyEntry))
+const recentEntries = computed(() => latestVideos(history.value).map(historyEntry))
 const detail = ref<VideoDetail | null>(null)
+const resumePoint = computed(() => detail.value ? videoShelf.progress(detail.value) : undefined)
+watch([detail,levels,ownerProgress.mode], ([d]) => { if (d) videoShelf.observe(d) })
 const epIndex = ref(-1)
 /** 备选源：同一时间只放最快的那个，其余留在这里 */
 const alternatives = ref<{ detail: VideoDetail; latency: number }[]>([])
@@ -116,44 +120,69 @@ const alternatives = ref<{ detail: VideoDetail; latency: number }[]>([])
 const latency = ref(0)
 const picking = ref(false)
 const pendingFailure = ref('')
-/** 首个源已上屏、但其余源还在后台测速 */
+/** 首个源已上屏，其余源还在读取详情。只在用户点击测速时采样分片。 */
 const probing = ref(false)
 
-/** 影院模式：收起导航、放大播放器、选集和播放源收进右侧抽屉 */
-const cinema = ref(false)
-const drawerOpen = ref(false)
-const introOpen = ref(false)
-/** 备用播放源默认折叠：11 个源全展开会把右栏拉到比播放器还高 */
-const altsOpen = ref(false)
+const workspace = ref<InstanceType<typeof VideoWorkspace>>()
+/** 备用线路在卡片内部滚动，默认可见。 */
+const altsOpen = ref(true)
 /** 右栏只有一张卡：用页签在「选集 / 换源」之间切换 */
 const sideTab = ref<'eps' | 'src'>('eps')
-/** 选集正序/倒序；换源按延迟从快到慢或从慢到快 */
-const epsDesc = ref(false)
 const srcSort = ref<'asc' | 'desc'>('asc')
-/** 选集子行的「更多」菜单 */
-const epsMenu = ref(false)
 /** 从哪里进的播放页，返回时回到对应列表 */
-const playBack = ref<Stage>('home')
-
-const epList = ref<HTMLElement>()
+const playBack = ref<ListStage>('home')
+let viaDetail = false
+let listPosition = 0
+let detailPosition = 0
+const similar = computed<GroupedVideo[]>(() => {
+  if (playBack.value === 'search') return results.value
+  if (playBack.value === 'browse') return filteredBrowseItems.value.map(it => ({
+    name: it.name, pic: it.pic || null, remarks: it.remarks || null, year: it.year || null,
+    category: it.category || null, sources: [it],
+  }))
+  return videoShelf.items.value.filter(videoShelf.canSave).map(it => ({
+    name:it.name, pic:it.pic, year:it.year || null, remarks:null, category:null, sources:[it],
+  }))
+})
 
 const curEp = computed(() => detail.value?.episodes[epIndex.value] || null)
-/** 选集网格按正/倒序展示，但按钮记的是原数组下标，播放不受排序影响 */
-const epEntries = computed(() => {
-  const list = (detail.value?.episodes || []).map((e, i) => ({ e, i }))
-  return epsDesc.value ? [...list].reverse() : list
-})
-/** 简介太长才折叠，短的不需要按钮 */
-const introLong = computed(() => (detail.value?.content?.length || 0) > 180)
 
-const { bufferMode, skipStart, skipEnd, stats, mode, playerBox, play, warm, currentTime, destroy, isTried, copyLink, togglePip, toggleFull } = useVideoPlayer({
+const player = useVideoPlayer({
   detail,
   epIndex,
   onGiveUp: giveUp,
   onProgress: recordVideo,
 })
+const {
+  settingsOpen, webFull, mode, playerBox, waitingForPlay, tapToPlay, failure,
+  play, currentTime, currentDuration, destroy, stopWithError, retry, isTried,
+} = player
+
+// 身份改变后先停止旧播放。销毁播放器时同步发出的最后一条进度不能写入新身份。
+let switchingIdentity = false
+watch(ownerProgress.mode, (_, previous) => {
+  if (previous === 'checking') return
+  ++detailSeq
+  animeScope.abort()
+  if (!viewing(stage.value)) return
+  switchingIdentity = true
+  try {
+    recovery = null
+    openedResult = null
+    backHome()
+  } finally {
+    switchingIdentity = false
+  }
+}, { flush: 'sync' })
+
+function syncGuestHistory(event: StorageEvent) {
+  if (ownerProgress.mode.value === 'guest' && (event.key === HISTORY_KEY || event.key === null)) {
+    history.value = readLocalHistory()
+  }
+}
 
 function recordVideo(item: ProgressItem, force: boolean) {
+  if (switchingIdentity) return
   const key = historyKey(item)
   if (ownerProgress.deferUntilChecked(key, () => recordVideo(item,force))) return
   if (ownerProgress.active.value) {
@@ -164,7 +193,7 @@ function recordVideo(item: ProgressItem, force: boolean) {
     }
     ownerProgress.rememberRecent(key,item,force)
   } else {
-    history.value=mergeHistory([item],history.value)
+    history.value=mergeHistory([item],readLocalHistory())
     saveLocalHistory(history.value)
   }
 }
@@ -182,8 +211,9 @@ function loadSites() {
 
 async function fetchSites(signal: AbortSignal) {
   try {
-    const r = await api<{ sites: (SourceLevel & { name: string })[] }>('/api/video/sites?v=2', { signal })
+    const r = await api<{ sites: (SourceLevel & { name: string })[]; trendingEnabled?: boolean }>('/api/video/sites?v=3', { signal })
     if (!signal?.aborted) {
+      if (r.trendingEnabled) void loadTrending()
       siteList.value=r.sites||[]
       levels.value=levelMap(siteList.value)
       if (browseSite.value !== 'all' && !siteList.value.some(s => s.id === browseSite.value)) browseSite.value = 'all'
@@ -193,50 +223,30 @@ async function fetchSites(signal: AbortSignal) {
   }
 }
 
-let searchSeq = 0
+function chooseSpotlight(item: SpotlightItem) {
+  if (item.anime) void openAnime(item.anime)
+  else searchByName(item.name)
+}
 
-async function search() {
-  const kw = q.value.trim()
-  if (!kw) return
-  const seq = ++searchSeq
-  const signal = searchScope.next()
-  searching.value = true
-  stage.value = 'search'
-  err.value = ''
-  resultPage.value=1
-  results.value = []
-  searchDone.value = 0
-  searchTotal.value = 0
-
-  try {
-    const { ids } = await searchTargets(signal)
-    if (seq !== searchSeq || signal.aborted) return
-    if (!ids.length) {
-      err.value = levels.value.size ? '没有可参与搜索的普通视频源。' : '还没有启用任何采集站，去后台「视频源」里添加'
-      return
-    }
-
-    await aggregateSearch(
-      kw,
-      ids,
-      (merged, done, total) => {
-        if (seq !== searchSeq || signal.aborted) return
-        results.value = merged
-        searchDone.value = done
-        searchTotal.value = total
-        // 第一批回来就撤骨架屏：剩下的源在下面那行进度里补
-        if (merged.length || done === total) searching.value = false
-      },
-      signal,
-    )
-    if (seq !== searchSeq || signal.aborted) return
-    if (!results.value.length) err.value = '没搜到，换个片名试试'
-  } catch (e) {
-    if (isAbortError(e) || signal.aborted) return
-    if (seq === searchSeq) err.value = e instanceof Error ? e.message : '搜索失败'
-  } finally {
-    if (seq === searchSeq) searching.value = false
+function visit(tab: VideoTab) {
+  if (stage.value === tab) return
+  if (tab === 'browse') {
+    if (!siteList.value.length) void loadSites()
+    if (browseItems.value.length && !browseLoading.value) stage.value = 'browse'
+    else pickBrowseSite(browseSite.value)
+  } else {
+    if (tab === 'shelf' && !siteList.value.length) void loadSites()
+    stage.value = tab
   }
+  window.scrollTo(0,0)
+}
+
+function search() {
+  const query = q.value.trim()
+  if (!query) return
+  stage.value = 'search'
+  window.scrollTo(0,0)
+  void runSearch(query)
 }
 
 /** 已经拿到详情的全部源。播放源列表由它派生，所以后台补回来会自动上榜 */
@@ -249,10 +259,16 @@ let probed: { detail: VideoDetail; latency: number }[] = []
 
 /** 当前源之外的都算备用，按耗时排序 */
 type Choice = (typeof probed)[number]
-const score = (x: Choice) => rank(qualityKey(x.detail), x.latency, x.detail.episodes[0]?.direct ?? '')
+const savedPreference = readVideoSetting('video.linePreference')
+const linePreference = ref<LinePreference>(savedPreference === 'quality' || savedPreference === 'smooth' ? savedPreference : 'balanced')
+const score = (x: Choice) => rank(qualityKey(x.detail), x.latency, x.detail.episodes[0]?.direct ?? '', linePreference.value)
+watch(linePreference, value => {
+  writeVideoSetting('video.linePreference', value)
+  syncAlternatives()
+})
 const measuring = ref(false)
 const speedNote = ref('')
-let speedScope = new RequestScope()
+const speedScope = new RequestScope()
 async function checkSpeed() {
   const signal = speedScope.next()
   measuring.value = true
@@ -292,104 +308,162 @@ async function checkSpeed() {
 
 function syncAlternatives() {
   alternatives.value = probed
-    .filter(x => x.detail.siteId !== detail.value?.siteId || x.detail.line !== detail.value?.line)
+    .filter(x => x.detail.siteId !== detail.value?.siteId || x.detail.vodId !== detail.value?.vodId || x.detail.line !== detail.value?.line)
     .sort((a, b) => (srcSort.value === 'asc' ? score(a) - score(b) : score(b) - score(a)))
 }
 
 watch(srcSort, syncAlternatives)
 
-/** 选集「更多」菜单：定位当前集 / 从第一集开播 */
-async function locateCurrent() {
-  epsMenu.value = false
-  await nextTick()
-  epList.value?.querySelector('.ep.on')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-}
-
-function playFirst() {
-  epsMenu.value = false
-  if (detail.value?.episodes.length) playEpisode(0)
-}
-
 function playEpisode(i: number) {
+  recovery = null
+  canFindOther.value = false
   pendingFailure.value = ''
-  epsMenu.value = false
   play(i)
 }
 
-watch(sideTab, () => (epsMenu.value = false))
-
-/**
- * 打开播放页。
- *
- * 不再等所有源到齐：11 个源全回来要十几秒，而用户点进来第一件事是想立刻看到选集。
- * 所以谁先回来谁先上屏，其余源在后台陆续补进播放源列表——先上屏的那个通常也就是
- * 响应最快的；只有在用户还没选集时遇到更快的，才换下来，避免打断已经在播的东西。
- */
 let detailSeq = 0
+const lineQueue = ref(new VideoLineQueue())
+let coverHint: string | null | undefined
+let openedResult: GroupedVideo | null = null
+let recovery: { item: ProgressItem; siteId?: number; special: boolean } | null = null
+const canFindOther = ref(false)
+
+function openResult(result: GroupedVideo) {
+  const back = stage.value === 'detail' ? playBack.value : 'search'
+  void openDetail(result.sources, back, result.pic)
+  if (back === 'search') openedResult = result
+}
+
+function openSaved(item: VideoShelfItem) {
+  void openDetail([item], stage.value === 'home' ? 'home' : 'shelf', item.pic)
+}
+
+async function startFromDetail(index?: number) {
+  const current = detail.value
+  if (!current || stage.value !== 'detail') return
+  const record = index === -1 ? resumePoint.value : undefined
+  detailPosition = window.scrollY
+  viaDetail = true
+  if (index !== undefined) chosenEdition = current
+  sideTab.value = index === undefined ? 'src' : 'eps'
+  stage.value = 'play'
+  await nextTick()
+  if (current !== detail.value || !playerBox.value) return
+  window.scrollTo(0,0)
+  if (index === undefined) return
+  if (record) {
+    recovery = { item:record, siteId:current.siteId, special:levels.value.get(current.siteId) !== false }
+    const signal = detailScope.signal
+    if (await playRecord(record, current.siteId)) return
+    if (probing.value) {
+      await pendingLines
+      if (signal?.aborted || detail.value !== current || !recovery || !playerBox.value) return
+      if (await playRecord(record, current.siteId)) return
+    }
+    if (signal?.aborted || detail.value !== current || !playerBox.value || epIndex.value >= 0) return
+    if (recovery && !recovery.special && record.title) return findOtherLines()
+    toast('当前线路缺少上次观看的剧集，请重新选择', 'info')
+    return
+  }
+  playEpisode(Math.max(0,index))
+}
+
+// 点进快源以后，晚到的同名结果只加入候选，不主动请求详情。
+watch([results, running], () => {
+  if (!viewing(stage.value) || !openedResult) return
+  const first = openedResult.sources[0]
+  const group = results.value.find(r => r.sources.some(s => s.siteId === first.siteId && s.vodId === first.vodId))
+  if (group) lineQueue.value.add(group.sources)
+  if (probing.value) return
+  if (pendingFailure.value) giveUp(pendingFailure.value)
+  else if (!detail.value && lineQueue.value.remaining) void loadLines()
+})
 
 async function openDetail(
-  sources: { siteId: number; siteName: string; vodId: string }[],
-  back: Stage = 'home',
+  sources: VideoSource[],
+  back: ListStage = 'home',
   fallbackCover?: string | null,
-  warmFirst = true,
+  showDetail = true,
 ) {
   pendingFailure.value = ''
   speedScope.abort()
   measuring.value = false
   speedNote.value = ''
-  const seq = ++detailSeq
-  const signal = detailScope.next()
-  stage.value = 'play'
-  playBack.value = back === 'play' ? 'home' : back
+  ++detailSeq
+  detailScope.next()
+  openedResult = null
+  recovery = null
+  canFindOther.value = false
+  coverHint = fallbackCover
+  lineQueue.value = new VideoLineQueue()
+  lineQueue.value.add(sources)
+  if (!viewing(stage.value)) listPosition = window.scrollY
+  viaDetail = false
+  stage.value = showDetail ? 'detail' : 'play'
+  playBack.value = back
+  window.scrollTo(0,0)
   detail.value = null
   latency.value = 0
   epIndex.value = -1
   err.value = ''
   alternatives.value = []
-  altsOpen.value = false
-  introOpen.value = false
-  epsMenu.value = false
+  altsOpen.value = true
+  workspace.value?.closePanel()
   sideTab.value = 'eps'
   picking.value = true
-  probing.value = true
+  probing.value = false
   chosenEdition = null
   probed = []
   destroy()
+  await loadLines()
+}
 
-  await runSources(sources, signal, async (s) => {
-    const t0 = performance.now()
-    try {
-      type Line = {name:string;episodes:{name:string;url:string}[]}
-      const r = await measure('视频', s.siteId, '详情', () => within(signal, 12000, active =>
-        api<{ detail:VideoDetail & {sources:Line[];proxy:string} }>(
-          '/api/video/detail?compact=1&site='+s.siteId+'&id='+encodeURIComponent(s.vodId), {signal:active})))
-      if (seq !== detailSeq || signal.aborted || !r.detail?.sources?.length) return
-      const { sources:lines, proxy, ...meta } = r.detail
-      meta.pic = videoPoster(meta.pic) || videoPoster(fallbackCover)
-      const elapsed = Math.round(performance.now()-t0)
-      const items = lines.map((line,index)=>({
-        latency: elapsed,
-        detail: {...meta, line:index, srcName:line.name, episodes:orderedEpisodes(line.episodes.map((e,i)=>({
-          sourceIndex:i, name:e.name, direct:e.url, proxy:!index && !i ? proxy : '',
-        })))},
-      })).filter(x=>x.detail.episodes.length).sort((a,b)=>b.detail.episodes.length-a.detail.episodes.length || score(a)-score(b))
-      if (!items.length) return
-      probed.push(...items)
-      const item = items[0]
-      if (!detail.value || (epIndex.value === -1 && !chosenEdition && compatible(item.detail) && score(item)<score({detail:detail.value,latency:latency.value}))) {
-        detail.value = item.detail
-        latency.value = item.latency
-        picking.value = false
-        if (warmFirst && !coolingDown(item.detail)) warm(0)
+let pendingLines: Promise<void> | undefined
+function loadLines() {
+  const signal = detailScope.signal
+  if (probing.value || !signal || signal.aborted) return
+  return pendingLines = collectLines(signal)
+}
+
+async function collectLines(signal: AbortSignal) {
+  probing.value = true
+  picking.value = !detail.value
+  err.value = ''
+  do {
+    await runSources(lineQueue.value.take(), signal, async (s) => {
+      const t0 = performance.now()
+      try {
+        type Line = {name:string;episodes:{name:string;url:string}[]}
+        const r = await measure('视频', s.siteId, '详情', () => within(signal, 12000, active =>
+          api<{ detail:VideoDetail & {sources:Line[];proxy:string} }>(
+            '/api/video/detail?compact=1&site='+s.siteId+'&id='+encodeURIComponent(s.vodId), {signal:active})))
+        if (signal.aborted || !r.detail?.sources?.length) return
+        const { sources:lines, proxy, ...meta } = r.detail
+        meta.pic = videoPoster(meta.pic) || videoPoster(coverHint)
+        const elapsed = Math.round(performance.now()-t0)
+        const items = lines.map((line,index)=>({
+          latency: elapsed,
+          detail: {...meta, line:index, srcName:line.name, episodes:orderedEpisodes(line.episodes.map((e,i)=>({
+            sourceIndex:i, name:e.name, direct:e.url, proxy:!index && !i ? proxy : '',
+          })))},
+        })).filter(x=>x.detail.episodes.length).sort((a,b)=>b.detail.episodes.length-a.detail.episodes.length || score(a)-score(b))
+        if (!items.length) return
+        probed.push(...items)
+        const item = items[0]
+        if (!detail.value || (stage.value === 'play' && epIndex.value === -1 && !chosenEdition && compatible(item.detail) && score(item)<score({detail:detail.value,latency:latency.value}))) {
+          detail.value = item.detail
+          latency.value = item.latency
+          picking.value = false
+        }
+        syncAlternatives()
+        if (pendingFailure.value) giveUp(pendingFailure.value)
+      } catch {
+        /* 单个源挂了不影响其余源继续补进来；中止时也不回写 */
       }
-      syncAlternatives()
-      if (pendingFailure.value) giveUp(pendingFailure.value)
-    } catch {
-      /* 单个源挂了不影响其余源继续补进来；中止时也不回写 */
-    }
-  })
+    })
+    if (signal.aborted) return
+  } while (!detail.value && lineQueue.value.remaining)
 
-  if (seq !== detailSeq || signal.aborted) return
   picking.value = false
   probing.value = false
   syncAlternatives()
@@ -413,12 +487,15 @@ async function switchSource(i: number, automatic = false) {
     })
     if (!ok || detail.value !== current || stage.value !== 'play') return
   }
+  if (!automatic) { recovery = null; canFindOther.value = false }
   chosenEdition = same ? chosenEdition ?? current : alt.detail
   pendingFailure.value = ''
   const at = currentTime()
+  const duration = currentDuration() || (recovery && curEp.value && matchEpisode(current.episodes, recovery.item.episode) === epIndex.value
+    ? recovery.item.duration_sec : 0)
   const keep = same && curEp.value ? matchEpisode(alt.detail.episodes, curEp.value.name) : -1
   const hadEpisode = !!curEp.value
-  destroy()
+  destroy(keep >= 0)
   detail.value = alt.detail
   latency.value = alt.latency
   syncAlternatives()
@@ -429,7 +506,9 @@ async function switchSource(i: number, automatic = false) {
     if (same && hadEpisode) toast('新源没有你正在看的这一集，请重新选集', 'info')
     return
   }
-  void play(keep, at, true)
+  if (!automatic) workspace.value?.dismissFloating()
+  const across = current.siteId !== alt.detail.siteId || current.vodId !== alt.detail.vodId
+  void play(keep, at, true, across && at > 0 ? duration : undefined)
 }
 
 /**
@@ -439,7 +518,7 @@ async function switchSource(i: number, automatic = false) {
 function giveUp(reason: string) {
   // 用户调整列表顺序不会改变自动回退顺序。保留近期失败线路作为最后选择。
   const best = alternatives.value
-    .filter(a => compatible(a.detail) && !isTried(a.detail.siteId, a.detail.line)
+    .filter(a => compatible(a.detail) && !isTried(a.detail)
       && (!curEp.value || matchEpisode(a.detail.episodes, curEp.value.name) >= 0))
     .sort((a, b) => score(a) - score(b))[0]
   const next = best ? alternatives.value.indexOf(best) : -1
@@ -449,25 +528,36 @@ function giveUp(reason: string) {
   }
 
   // 当前线路失败时，其他采集站的详情可能尚未返回。
-  if (next === -1 && probing.value) {
+  if (next === -1 && (probing.value || lineQueue.value.remaining || (openedResult && running.value))) {
     pendingFailure.value = reason
+    if (!probing.value && lineQueue.value.remaining) void loadLines()
+    return
+  }
+  if (next === -1 && recovery && !recovery.special && recovery.siteId && recovery.item.title) {
+    pendingFailure.value = reason
+    void findOtherLines()
     return
   }
   pendingFailure.value = ''
   if (next === -1) {
-    destroy()
+    if (recovery?.special && recovery.item.title) canFindOther.value = true
+    stopWithError(reason)
     if (alternatives.value.some(a => !compatible(a.detail))) {
       sideTab.value = 'src'
       altsOpen.value = true
       return toast('同版本线路不可用，可手动选择其他版本', 'info')
     }
-    toast('这些源都放不了这一集（' + reason + '），换一集或回列表挑别的片子', 'err')
     return
   }
 
   toast('这个源放不了，正在换源…', 'info')
   /** 保住 epIndex：switchSource 会带着当前集和进度在新源上重开 */
   void switchSource(next, true)
+}
+
+function chooseAlternative() {
+  altsOpen.value = true
+  workspace.value?.openSources()
 }
 
 /** 站名匹配时去掉 emoji 和分隔符：采集站名常带前缀，旧记录里可能没带 */
@@ -500,35 +590,86 @@ async function resolvePoster(key: string) {
   } catch { /* Keep the play icon available when a source is offline. */ }
 }
 
-/** 继续观看：按记录里的站点和片名重新拉详情，找到那一集，从上次的位置接着播 */
+async function playRecord(item: ProgressItem, originalSite?: number) {
+  const seq = detailSeq
+  await nextTick()
+  if (seq !== detailSeq || stage.value !== 'play' || epIndex.value >= 0 || !detail.value) return false
+  for (const choice of [{ detail: detail.value, latency: latency.value }, ...alternatives.value]) {
+    const target = resumeTarget(item, choice.detail, originalSite)
+    if (!target) continue
+    detail.value = choice.detail
+    latency.value = choice.latency
+    chosenEdition = choice.detail
+    syncAlternatives()
+    void play(target.index, item.position_sec, false, target.expectedDuration)
+    return true
+  }
+  return false
+}
+
+/** 只有原条目缺失、目标集缺失或原线路耗尽才查其他普通源。老记录无法核对版本时交给用户选集。 */
+async function findOtherLines() {
+  const signal = detailScope.signal
+  if (!recovery || !signal || signal.aborted || probing.value) return
+  const original = recovery
+  const { item, siteId } = original
+  const manual = canFindOther.value
+  recovery = null
+  canFindOther.value = false
+  probing.value = true
+  picking.value = !detail.value
+  err.value = ''
+  const failedPlayback = !!pendingFailure.value
+  try {
+    const { ids, version } = await loadVideoSearchScope(signal)
+    if (signal.aborted) return
+    if (!manual && siteId && !ids.includes(siteId)) {
+      // 播放期间源可能被删除或调整分级，等用户主动选择再交给其他站点搜索。
+      probing.value = picking.value = false
+      recovery = { ...original, special: true }
+      canFindOther.value = true
+      if (pendingFailure.value) giveUp(pendingFailure.value)
+      return
+    }
+    const found = await aggregateSearch(item.title, ids.filter(id => id !== siteId), undefined, signal, { version })
+    if (signal.aborted) return
+    lineQueue.value.add(resumeCandidates(item, found))
+  } catch {
+    if (signal.aborted) return
+  }
+  probing.value = false
+  picking.value = false
+  if (lineQueue.value.remaining) await loadLines()
+  else if (pendingFailure.value) giveUp(pendingFailure.value)
+  if (signal.aborted || failedPlayback || epIndex.value >= 0) return
+  if (!detail.value) {
+    err.value = '原源不可用，其他普通源也没有找到可播放的同名影片'
+    return
+  }
+  if (await playRecord(item, siteId) || signal.aborted || epIndex.value >= 0) return
+  if (alternatives.value.length || lineQueue.value.remaining) sideTab.value = 'src'
+  toast('无法确认《' + item.title + '》' + item.episode + ' 的版本，请手动选择线路和集数', 'info')
+}
+
 async function resume(it: ProgressItem) {
-  const isHome = () => stage.value === 'home'
+  const from = stage.value
+  if (from !== 'home' && from !== 'history') return
   const before = detailSeq
   if (!siteList.value.length) await loadSites()
-  if (mountSignal.aborted || before !== detailSeq || !isHome()) return
+  if (mountSignal.aborted || before !== detailSeq || stage.value !== from) return
   const site = historySite(it.site_name)
-  if (!site) return toast('这个源已经不在了', 'err')
-
   const seq = detailSeq + 1
-  await openDetail([{ siteId: site.id, siteName: site.name, vodId: it.video_id }], 'home',
-    posters.value.get(posterKey(it)) || it.cover, false)
-  if (seq !== detailSeq || stage.value !== 'play' || !detail.value) return
-  await nextTick()
-  if (seq !== detailSeq || stage.value !== 'play' || !detail.value) return
-
-  if (epIndex.value >= 0) return
-  const match = [detail.value, ...alternatives.value.map(x=>x.detail)].find(
-    d => compatible(d) && matchEpisode(d.episodes, it.episode) >= 0,
-  )
-  if (match && match !== detail.value) {
-    latency.value = alternatives.value.find(x=>x.detail===match)?.latency ?? 0
-    detail.value = match
-    syncAlternatives()
-  }
-  const idx = matchEpisode(detail.value.episodes,it.episode)
-  if (idx < 0) return toast('没找到这一集，可能已经下架', 'err')
-
-  await play(idx, it.position_sec)
+  const sources = site ? [{ siteId: site.id, siteName: site.name, vodId: it.video_id }] : []
+  await openDetail(sources, from, posters.value.get(posterKey(it)) || it.cover, false)
+  const signal = detailScope.signal
+  if (!signal || signal.aborted || seq !== detailSeq || epIndex.value >= 0) return
+  recovery = { item: it, siteId: site?.id, special: !site || !!site.is_special }
+  if (await playRecord(it, site?.id) || signal.aborted || epIndex.value >= 0) return
+  if (it.title && site && !site.is_special) return findOtherLines()
+  // 已删除的站点无法核对源等级。由用户确认后才把片名交给普通源查询。
+  canFindOther.value = !!it.title
+  if (detail.value) toast('原源没有匹配的剧集，请手动选集', 'info')
+  else err.value = '原视频源不可用'
 }
 
 const deletingHistory = ref(false)
@@ -568,8 +709,9 @@ async function clearHistory(key?: string) {
 }
 
 function backHome() {
+  q.value = ''
   abortBrowse()
-  searchScope.abort()
+  abortSearch()
   detailScope.abort()
   speedScope.abort()
   pendingFailure.value = ''
@@ -578,14 +720,22 @@ function backHome() {
   stage.value = 'home'
 }
 
-/** 从播放页返回：搜索来的回搜索页，浏览来的回浏览页，其余回首页 */
-function backFromPlay() {
-  detailScope.abort()
+/** 从详情选集时保留同一份详情，返回时不重新请求线路。 */
+function backFromPlay(list = false) {
   speedScope.abort()
   pendingFailure.value = ''
   destroy()
+  if (stage.value === 'play' && viaDetail && detail.value && !list) {
+    viaDetail = false
+    epIndex.value = -1
+    stage.value = 'detail'
+    void nextTick(() => window.scrollTo(0, detailPosition))
+    return
+  }
+  detailScope.abort()
   detail.value = null
-  stage.value = playBack.value === 'search' || playBack.value === 'browse' ? playBack.value : 'home'
+  stage.value = playBack.value
+  void nextTick(() => window.scrollTo(0, listPosition))
 }
 
 /**
@@ -593,12 +743,13 @@ function backFromPlay() {
  * 命中就进站内播放页。确实一部都没有才退回 Bangumi 条目页。
  */
 async function openAnime(it: AnimeItem) {
-  const signal = mountScope.signal
-  if (signal?.aborted) return
+  const signal = animeScope.next()
   toast('在采集站里找这部…', 'info')
   try {
-    const { ids } = await searchTargets(signal)
-    const found = await aggregateSearch(it.title, ids, undefined, signal)
+    const { ids, version, levels: scopeLevels } = await loadVideoSearchScope(signal)
+    if (signal.aborted) return
+    levels.value = scopeLevels
+    const found = await aggregateSearch(it.title, ids, undefined, signal, { version })
     if (signal?.aborted) return
     const want = searchKey(it.title)
     const hit = found.find(x => searchKey(x.name) === want)
@@ -625,27 +776,24 @@ function fmtPos(sec: number) {
   return m + ':' + String(s).padStart(2, '0')
 }
 
-// 影院模式借用沉浸外壳隐藏导航和头图；离开播放页或离开页面都要复位
-watch(cinema, (on) => (immersive.value = on && stage.value === 'play'))
-watch(stage, (s) => {
-  if (s === 'home') loadHomeFeeds()
+watch(stage, (s, previous) => {
+  if (previous === 'search' && !viewing(s)) q.value = ''
+  if (s === 'home') {
+    if (!siteList.value.length) void loadSites()
+    loadHomeFeeds()
+  }
+  if (s !== 'home') animeScope.abort()
   if (s !== 'play') {
-    cinema.value = false
-    immersive.value = false
-    detailScope.abort()
+    if (!viewing(s)) detailScope.abort()
     speedScope.abort()
+    measuring.value = false
   }
   if (s !== 'browse') abortBrowse()
-  if (s !== 'search') searchScope.abort()
-})
-
-// 当前集自动滚进可视区域，长集数列表不用手动找
-watch(epIndex, async () => {
-  await nextTick()
-  epList.value?.querySelector('.ep.on')?.scrollIntoView({ block: 'nearest' })
+  if (s !== 'search' && !(viewing(s) && playBack.value === 'search')) abortSearch()
 })
 
 onMounted(() => {
+  window.addEventListener('storage', syncGuestHistory)
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
   const kw = new URLSearchParams(location.search).get('q')
   if (kw) {
@@ -658,42 +806,46 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('storage', syncGuestHistory)
   speedScope.abort()
   mountScope.abort()
+  animeScope.abort()
   abortBrowse()
-  searchScope.abort()
+  abortSearch()
   detailScope.abort()
-  immersive.value = false
 })
 </script>
 
 <template>
+<div class="v-page">
+  <VideoNav v-if="stage !== 'detail' && stage !== 'play'" v-model="q" :stage="stage"
+    :admin="ownerProgress.active.value"
+    :keywords="keywords" :count="videoShelf.items.value.length" :updates="videoShelf.updates.value.length"
+    :busy="running && q.trim() === keyword" @search="search" @remove="removeKeyword" @tab="visit" />
+  <p v-if="ownerProgress.syncError.value && stage!=='play'" role="status" class="mb-4 text-sm text-err">
+    {{ ownerProgress.syncError.value }} <button class="btn btn-soft btn-sm" @click="ownerProgress.refresh()">重试</button>
+  </p>
+
+  <KeepAlive>
+    <VideoShelf v-if="stage==='shelf'" :shelf="videoShelf" @open="openSaved" />
+  </KeepAlive>
+
   <!-- ===== 首页 ===== -->
   <div v-if="stage === 'home'" class="flex flex-col gap-7">
-    <BrowseHero title="视频" description="默认聚合全部普通视频源。播放优先直连，被拦才走代理。">
-      <template #form>
-        <SearchBar v-model="q" placeholder="搜索片名…" :busy="searching" @submit="search" />
-      </template>
-
-      <template #meta>
-
-        <div class="v-discover">
-          <button class="btn btn-soft btn-sm" type="button" :disabled="!siteList.length" @click="pickBrowseSite('all')">
-            <Compass class="size-4" />浏览全部视频
-          </button>
-          <span>不知道看什么？按采集站翻最新上架，不用搜片名。</span>
-          <span v-if="!siteList.length" class="v-hint">还没有启用任何采集站</span>
+    <div class="v-featured">
+      <VideoSpotlight :items="spotlight" @select="chooseSpotlight">
+        <div v-if="loading" class="skel absolute inset-0" role="status" aria-label="正在加载推荐" />
+        <div v-else class="v-pick">
+          <h2>发现影片</h2>
+          <button class="btn btn-soft" @click="visit('browse')">浏览全部视频</button>
         </div>
-      </template>
-    </BrowseHero>
-
-    <p v-if="ownerProgress.syncError.value" role="status" class="text-sm text-err">
-      {{ownerProgress.syncError.value}} <button class="btn btn-soft btn-sm" @click="ownerProgress.refresh()">重试</button>
-    </p>
+      </VideoSpotlight>
+      <VideoUpdates :shelf="videoShelf" @open="openSaved" @shelf="visit('shelf')" @browse="visit('browse')" />
+    </div>
     <RecentList
       v-if="history.length"
       title="继续观看"
-      :items="historyEntries"
+      :items="recentEntries"
       :icon="Play"
       :busy="deletingHistory"
       @select="resumeRecent"
@@ -744,33 +896,55 @@ onBeforeUnmount(() => {
     </template>
   </div>
 
+  <VideoHistoryList v-else-if="stage==='history'" :busy="deletingHistory" :items="historyEntries"
+    @select="resumeRecent" @remove="clearHistory" />
+
   <!-- ===== 搜索结果 ===== -->
   <div v-else-if="stage === 'search'" class="flex flex-col gap-7">
-    <BrowseBar back-label="返回" @back="backHome">
-      <SearchBar v-model="q" placeholder="搜索片名…" :busy="searching" @submit="search" />
-    </BrowseBar>
+    <BrowseBar back-label="返回精选" @back="backHome" />
 
     <BrowsePanel title="搜索结果">
       <template #filters>
-        <span class="text-[12.5px] text-faint">搜索「{{ q.trim() }}」· {{ searchedScope }} · 找到 {{ results.length }} 部</span>
-        <span v-if="searchDone < searchTotal" class="text-[12.5px] text-faint">
-          还有 {{ searchTotal - searchDone }} 批源在返回
+        <template v-if="options.sites.length > 1">
+          <SelectMenu v-if="options.years.length > 1" v-model="filters.year" :options="options.years" sr-label="年份" />
+          <SelectMenu v-if="options.categories.length > 1" v-model="filters.category" :options="options.categories" sr-label="类型" />
+          <SelectMenu v-model="filters.site" :options="options.sites" sr-label="来源" />
+          <label class="flex items-center gap-1.5 text-sm cursor-pointer">
+            <input v-model="filters.merge" type="checkbox" />合并同名
+          </label>
+          <button v-if="filters.year || filters.category || filters.site" class="btn btn-ghost btn-sm" @click="clearFilters">清除筛选</button>
+        </template>
+        <span role="status" class="text-[12.5px] text-faint">
+          「{{ keyword }}」· {{ results.length }} 部<template v-if="remaining"> · 还有 {{ remaining }} 个源在搜索</template>
         </span>
       </template>
 
+      <div v-if="issues.length" class="flex flex-wrap items-center gap-2 text-[13px] text-dim">
+        <span v-if="issues.length > failures.length">{{ issues.length - failures.length }} 个源无匹配</span>
+        <details v-if="failures.length">
+          <summary class="cursor-pointer">{{ failures.length }} 个源搜索失败</summary>
+          <div v-for="issue in failures" :key="issue.siteId" class="flex items-center gap-2">
+            {{ issue.siteName || '源 ' + issue.siteId }} · {{ issue.reason === 'timeout' ? '超时' : '暂不可用' }}
+            <button class="btn btn-ghost btn-sm" :disabled="running" @click="retrySearch(issue)">重试该源</button>
+          </div>
+        </details>
+        <button v-if="failures.length" class="btn btn-soft btn-sm" :disabled="running" @click="retrySearch()">重试失败源</button>
+      </div>
+      <p v-if="searchError && results.length" class="text-sm text-err">{{ searchError }}</p>
+
       <MediaGrid
         :loading="searching"
-        :error="!results.length ? err : ''"
-        :empty="!results.length && !err ? '没有找到相关内容' : ''"
+        :error="!results.length ? searchError : ''"
+        :empty="!results.length && !searchError ? (options.sites.length > 1 ? '没有符合筛选条件的影片' : failures.length ? '暂未找到影片，可重试失败源' : '没搜到，换个片名试试') : ''"
       >
         <MediaCard
           v-for="v in results.slice((resultPage-1)*PAGE_SIZE,resultPage*PAGE_SIZE)"
-          :key="JSON.stringify([v.name,v.year])"
+          :key="JSON.stringify([v.name,v.year,v.sources[0].siteId,v.sources[0].vodId])"
           :title="v.name"
           :cover="v.pic ?? ''"
           :sub="(v.year ? v.year + ' · ' : '') + (v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? '')"
-          :tag="v.sources.length > 1 ? `${v.sources.length} 源` : ''"
-          @click="openDetail(v.sources, 'search', v.pic)"
+          :tag="v.sources.length > 1 ? `${v.sources.length} 源` : v.sources[0].siteName"
+          @click="openResult(v)"
         />
       </MediaGrid>
       <PageNav :page="resultPage" :pages="Math.ceil(results.length/PAGE_SIZE)" @change="showPage"/>
@@ -846,251 +1020,163 @@ onBeforeUnmount(() => {
     </BrowsePanel>
   </div>
 
+  <template v-else-if="stage === 'detail'">
+    <VideoDetailPanel v-if="detail" :key="JSON.stringify([detail.siteId,detail.vodId])"
+      :detail="detail" :loading="probing" :saved="videoShelf.has(detail)" :resume="resumePoint"
+      :can-save="videoShelf.canSave(detail)" :similar="similar"
+      @save="videoShelf.toggle(detail)" @source="startFromDetail()" @play="startFromDetail"
+      @back="backFromPlay()" @open="openResult" />
+    <div v-else class="flex flex-col gap-5">
+      <BrowseBar @back="backFromPlay()" />
+      <div v-if="probing" class="skel h-72" role="status" aria-label="正在获取影片详情"></div>
+      <div v-else class="empty card">{{ err || '暂无影片详情' }}</div>
+    </div>
+  </template>
+
   <!-- ===== 播放工作区 ===== -->
-  <div v-else class="v-work" :class="{ cinema }">
-    <div class="v-topbar">
-      <button class="btn btn-ghost btn-sm" @click="backFromPlay"><ArrowLeft class="size-4" />返回</button>
-      <h1 class="v-title">{{ detail?.name || (probing ? '加载中…' : '暂无可用线路') }}</h1>
+  <VideoWorkspace v-else-if="stage==='play'" ref="workspace" v-model:settings-open="settingsOpen" v-model:web-full="webFull"
+    :source-label="detail ? [detail.siteName, detail.srcName].filter(Boolean).join(' · ') : ''"
+    v-model:side-tab="sideTab" :title="detail?.name || (probing ? '加载中…' : '暂无可用线路')"
+    :source-count="alternatives.length + (detail ? 1 : 0)" :episodes="detail?.episodes" :ep-index="epIndex"
+    :content="detail?.content" :mode="mode" :empty="!detail && !probing" @back="backFromPlay()" @select="playEpisode">
+    <template #metadata>
       <span v-if="detail" class="chip">{{ detail.siteName }} · {{ detail.srcName }}</span>
       <span v-if="detail" class="text-sm text-dim">{{ editionLabel(detail) }}</span>
       <span v-if="curEp" class="chip">{{ curEp.name }}</span>
-      <button class="btn btn-ghost btn-sm ml-auto" @click="cinema = !cinema">
-        <Tv class="size-4" />{{ cinema ? '退出影院' : '影院模式' }}
+      <button v-if="videoShelf.canSave(detail)" class="btn btn-ghost btn-sm" :aria-pressed="videoShelf.has(detail)"
+        @click="videoShelf.toggle(detail)">
+        <BookmarkCheck v-if="videoShelf.has(detail)" :size="16" /><Bookmark v-else :size="16" />
+        {{ videoShelf.has(detail) ? '已收藏' : '收藏' }}
       </button>
-      <button v-if="cinema" class="btn btn-soft btn-sm" @click="drawerOpen = true">播放源 / 选集</button>
-    </div>
-
-    <div v-if="err" class="card empty">{{ err }}</div>
-
-    <div v-if="detail || probing" class="v-grid">
-      <!-- 播放器列 -->
-      <div class="v-main">
-        <div class="player">
-          <div ref="playerBox" class="aspect-video w-full"></div>
-          <div v-if="pendingFailure" class="absolute inset-0 grid place-items-center text-sm text-faint" role="status">
-            正在等待其他线路…
-          </div>
-          <div v-else-if="!curEp" class="absolute inset-0 grid place-items-center text-[14px] text-faint">
-            {{ picking ? '获取可用线路…' : '选一集开始播放' }}
+    </template>
+    <template #notice>
+      <div v-if="err || canFindOther" class="card empty">
+        {{ err }}
+        <button v-if="canFindOther" type="button" class="btn btn-soft btn-sm" @click="findOtherLines">在普通源中查找同名影片</button>
+      </div>
+    </template>
+    <template #player>
+      <div class="player" :class="{ 'v-web-full': webFull }">
+        <div ref="playerBox" class="v-player-box aspect-video w-full" :inert="settingsOpen" @open-video-settings="settingsOpen = true"></div>
+        <button v-if="detail && (!curEp || failure) && !settingsOpen" class="v-settings-trigger" type="button"
+          aria-label="播放设置与诊断" aria-haspopup="dialog" @click="settingsOpen = true">
+          <SlidersHorizontal class="size-5" />
+        </button>
+        <button v-if="webFull" class="v-exit" @click="webFull = false">退出网页全屏</button>
+        <div v-if="pendingFailure" class="v-feedback" role="status">
+          正在等待其他线路…
+        </div>
+        <div v-else-if="failure" class="v-feedback" role="alert">
+          <strong>{{ curEp?.name }} · {{ failure }}</strong>
+          <div class="flex flex-wrap justify-center gap-2">
+            <button class="btn btn-primary btn-sm" @click="retry">重试本集</button>
+            <button v-if="alternatives.length" class="btn btn-soft btn-sm" @click="chooseAlternative">选择线路</button>
+            <button class="btn btn-soft btn-sm" @click="backFromPlay(true)">返回列表</button>
           </div>
         </div>
-
-        <!-- 播放控制：直连/代理是播放方式，采集站才是播放源 -->
-        <div class="v-controls">
-          <span v-if="mode" class="v-mode" :class="mode">
-            {{ mode === 'direct' ? '直连播放（不消耗本站额度）' : '经代理播放' }}
-          </span>
-          <span v-else class="v-mode idle">未播放</span>
-
-          <div class="v-actions">
-            <button class="btn btn-soft btn-sm" @click="copyLink('direct')"><Link2 class="size-4" />直链</button>
-            <button class="btn btn-soft btn-sm" @click="copyLink('proxy')"><Link2 class="size-4" />代理链接</button>
-            <button class="btn btn-ghost btn-sm" @click="togglePip"><PictureInPicture2 class="size-4" />小窗</button>
-            <button class="btn btn-ghost btn-sm" @click="toggleFull"><Maximize2 class="size-4" />全屏</button>
-          </div>
+        <div v-else-if="waitingForPlay" class="v-feedback v-tap">
+          <button class="btn btn-primary" @click="tapToPlay"><Play class="size-4" />点击播放</button>
         </div>
-
-        <details v-if="detail" class="card p-3 text-sm">
-          <summary class="cursor-pointer">播放设置与诊断 · {{ stats || '等待播放' }}</summary>
-          <div class="mt-3 flex flex-wrap gap-3 items-center">
-            <label>缓冲 <select v-model.number="bufferMode" class="input !w-auto">
-              <option :value="0">自动</option>
-              <option v-for="sec in [15,30,60,120]" :key="sec" :value="sec">{{ sec }} 秒</option>
-            </select></label>
-            <label>跳片头 <input v-model.number="skipStart" class="input !w-20" type="number" min="0" max="600"> 秒</label>
-            <label>跳片尾 <input v-model.number="skipEnd" class="input !w-20" type="number" min="0" max="600"> 秒</label>
-            <button class="btn btn-soft btn-sm" :disabled="measuring" @click="checkSpeed">{{ measuring ? '直测中…' : '直测前两条线路' }}</button>
-          </div>
-          <p class="v-note">直测只采样首段，选集前可自动优选同版本线路。播放失败的线路降级 5 分钟，仍可手动重试。缓冲设置下次播放生效。</p>
-          <p role="status">{{ speedNote }}</p>
-        </details>
-        <section v-if="detail?.content" class="card v-intro">
-          <h2 class="h-sec mb-3">简介</h2>
-          <p :class="{ 'line-clamp-3': introLong && !introOpen }">{{ detail.content }}</p>
-          <button v-if="introLong" class="v-more" @click="introOpen = !introOpen">
-            {{ introOpen ? '收起' : '展开' }}
-            <ChevronUp v-if="introOpen" class="size-3.5" />
-            <ChevronDown v-else class="size-3.5" />
+        <div v-else-if="!curEp" class="v-feedback">
+          {{ picking ? '获取可用线路…' : '选一集开始播放' }}
+        </div>
+        <VideoSettings v-if="detail" :player="player" />
+      </div>
+    </template>
+    <template #sources>
+      <div class="v-subbar">
+        <span class="v-subinfo">
+          <template v-if="detail">共 {{ alternatives.length + 1 }} 条线路 · {{ srcSort === 'asc' ? '推荐顺序' : '推荐倒序' }}</template>
+          <template v-else>播放源</template>
+        </span>
+        <div class="v-subactions">
+          <button
+            class="v-ico"
+            type="button"
+            :aria-label="srcSort === 'asc' ? '反转推荐顺序' : '恢复推荐顺序'"
+            :title="srcSort === 'asc' ? '当前按播放质量推荐' : '当前按推荐顺序倒排'"
+            @click="srcSort = srcSort === 'asc' ? 'desc' : 'asc'"
+          >
+            <ArrowUpDown class="size-4" />
           </button>
-        </section>
+        </div>
       </div>
 
-      <!-- 右栏：选集 + 播放源（影院模式下收进抽屉） -->
-      <aside class="v-side" :class="{ 'is-drawer': cinema, open: drawerOpen }">
-        <div v-if="cinema" class="v-drawer-head">
-          <b>播放源 / 选集</b>
-          <button class="ico" aria-label="关闭" @click="drawerOpen = false"><X class="size-4" /></button>
+      <div v-if="picking" class="flex items-center gap-2 py-2 text-[13.5px] text-faint">
+        <Loader2 class="size-4 animate-spin" />获取可用线路…
+      </div>
+
+      <template v-else-if="detail">
+        <div class="v-line-tools">
+          <select v-model="linePreference" class="input" aria-label="线路优选">
+            <option value="balanced">综合推荐</option>
+            <option value="quality">画质优先</option>
+            <option value="smooth">流畅优先</option>
+          </select>
+          <button type="button" class="btn btn-soft btn-sm" :disabled="measuring" title="仅手动直测当前和首条可用的备用线路" @click="checkSpeed">
+            <Gauge class="size-4" />{{ measuring ? '测速中…' : '线路测速' }}
+          </button>
+        </div>
+        <p v-if="speedNote" class="v-speed-note" role="status">{{ speedNote }}</p>
+        <div class="src on">
+          <span class="src-name">{{ detail.siteName }} · {{ detail.srcName }}</span>
+          <span class="src-state">{{ mode === 'direct' ? '直连播放' : mode === 'proxy' ? '经代理播放' : '正在使用' }}</span>
+          <span class="src-ms">{{ latency }} ms</span>
         </div>
 
-        <!-- 选集和换源合成一张卡：等宽页签 + 子行操作 + 按钮网格 -->
-        <section class="card v-panel">
-          <div class="v-tabs" role="tablist" aria-label="选集与换源">
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="sideTab === 'eps'"
-              :class="{ on: sideTab === 'eps' }"
-              @click="sideTab = 'eps'"
-            >
-              选集
-              <span class="v-tab-count">{{ detail?.episodes.length || 0 }}</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              :aria-selected="sideTab === 'src'"
-              :class="{ on: sideTab === 'src' }"
-              @click="sideTab = 'src'"
-            >
-              换源
-              <span class="v-tab-count">{{ alternatives.length + (detail ? 1 : 0) }}</span>
-            </button>
-          </div>
+        <div v-if="alternatives.length && altsOpen" v-oscroll class="v-alts">
+          <button
+            v-for="(alt, i) in alternatives"
+            :key="JSON.stringify([alt.detail.siteId, alt.detail.vodId, alt.detail.line])"
+            class="src"
+            @click="switchSource(i)"
+          >
+            <span class="src-name">
+              {{ alt.detail.siteName }} · {{ alt.detail.srcName }}
+              <small class="block whitespace-normal">{{ alt.detail.name }} · {{ editionLabel(alt.detail) }}</small>
+            </span>
+            <span class="src-state">{{ !compatible(alt.detail) ? '手选版本' : coolingDown(alt.detail) ? '近期失败' : '同版本' }}</span>
+            <span class="src-ms">详情 {{ alt.latency }} ms</span>
+          </button>
+        </div>
 
-          <div v-show="sideTab === 'eps'">
-            <div class="v-subbar">
-              <span class="v-subinfo">
-                <template v-if="detail">
-                  共 {{ detail.episodes.length }} 集<template v-if="curEp"> · 当前 {{ curEp.name }}</template>
-                </template>
-                <template v-else>选集</template>
-              </span>
-              <div class="v-subactions">
-                <button
-                  class="v-ico"
-                  type="button"
-                  :aria-label="epsDesc ? '改为正序' : '改为倒序'"
-                  :title="epsDesc ? '当前倒序，点击改正序' : '当前正序，点击改倒序'"
-                  @click="epsDesc = !epsDesc"
-                >
-                  <ArrowUpDown class="size-4" />
-                </button>
-                <div class="v-menu-wrap">
-                  <button
-                    class="v-ico"
-                    type="button"
-                    aria-label="更多选集操作"
-                    :aria-expanded="epsMenu"
-                    @click="epsMenu = !epsMenu"
-                  >
-                    <MoreHorizontal class="size-4" />
-                  </button>
-                  <div v-if="epsMenu" class="v-menu">
-                    <button type="button" :disabled="epIndex < 0" @click="locateCurrent">定位当前集</button>
-                    <button type="button" :disabled="!detail?.episodes.length" @click="playFirst">从第一集播放</button>
-                  </div>
-                </div>
-              </div>
-            </div>
+        <button
+          v-if="alternatives.length"
+          class="v-alts-toggle"
+          :aria-expanded="altsOpen"
+          @click="altsOpen = !altsOpen"
+        >
+          <ChevronUp v-if="altsOpen" class="size-4" />
+          <ChevronDown v-else class="size-4" />
+          {{ altsOpen ? '收起备用源' : '展开其余 ' + alternatives.length + ' 个备用源' }}
+        </button>
 
-            <div v-if="!detail" class="skel h-40"></div>
-            <div v-else-if="!detail.episodes.length" class="empty !py-8">没有播放地址</div>
-            <div v-else ref="epList" v-oscroll class="v-eps">
-              <button
-                v-for="{ e, i } in epEntries"
-                :key="i"
-                class="ep"
-                :class="{ on: i === epIndex }"
-                :title="e.name"
-                @click="playEpisode(i)"
-              >
-                {{ episodeLabel(e.name, i) }}
-              </button>
-            </div>
+        <p v-if="probing" class="v-note" role="status">正在查找其他线路…</p>
+        <button v-else-if="lineQueue.remaining" type="button" class="v-alts-toggle" @click="loadLines()">
+          加载更多线路（剩余 {{ lineQueue.remaining }} 个源）
+        </button>
+      </template>
 
-            <p class="v-note">直连优先：源站允许跨域时浏览器直接请求，不经过服务器。被拦时才走代理。</p>
-          </div>
-
-          <div v-show="sideTab === 'src'">
-            <div class="v-subbar">
-              <span class="v-subinfo">
-                <template v-if="detail">当前：{{ detail.siteName }} · {{ detail.srcName }} · 详情 {{ latency }} ms</template>
-                <template v-else>播放源</template>
-              </span>
-              <div class="v-subactions">
-                <button
-                  class="v-ico"
-                  type="button"
-                  :aria-label="srcSort === 'asc' ? '反转推荐顺序' : '恢复推荐顺序'"
-                  :title="srcSort === 'asc' ? '当前按播放质量推荐' : '当前按推荐顺序倒排'"
-                  @click="srcSort = srcSort === 'asc' ? 'desc' : 'asc'"
-                >
-                  <ArrowUpDown class="size-4" />
-                </button>
-                <button
-                  class="v-ico"
-                  type="button"
-                  aria-label="展开备用源"
-                  :aria-expanded="altsOpen"
-                  :disabled="!alternatives.length"
-                  @click="altsOpen = !altsOpen"
-                >
-                  <MoreHorizontal class="size-4" />
-                </button>
-              </div>
-            </div>
-
-            <div v-if="picking" class="flex items-center gap-2 py-2 text-[13.5px] text-faint">
-              <Loader2 class="size-4 animate-spin" />获取可用线路…
-            </div>
-
-            <template v-else-if="detail">
-              <div class="src on">
-                <span class="src-name">{{ detail.siteName }} · {{ detail.srcName }}</span>
-                <span class="src-state">正在使用</span>
-                <span class="src-ms">{{ latency }} ms</span>
-              </div>
-
-              <div v-if="altsOpen" v-oscroll class="v-alts">
-                <button
-                  v-for="(alt, i) in alternatives"
-                  :key="JSON.stringify([alt.detail.siteId, alt.detail.vodId, alt.detail.line])"
-                  class="src"
-                  @click="switchSource(i)"
-                >
-                  <span class="src-name">
-                    {{ alt.detail.siteName }} · {{ alt.detail.srcName }}
-                    <small class="block whitespace-normal">{{ alt.detail.name }} · {{ editionLabel(alt.detail) }}</small>
-                  </span>
-                  <span class="src-state">{{ !compatible(alt.detail) ? '手选版本' : coolingDown(alt.detail) ? '近期失败' : '同版本' }}</span>
-                  <span class="src-ms">详情 {{ alt.latency }} ms</span>
-                </button>
-              </div>
-
-              <button
-                v-if="alternatives.length"
-                class="v-alts-toggle"
-                :aria-expanded="altsOpen"
-                @click="altsOpen = !altsOpen"
-              >
-                <ChevronUp v-if="altsOpen" class="size-4" />
-                <ChevronDown v-else class="size-4" />
-                {{ altsOpen ? '收起备用源' : '展开其余 ' + alternatives.length + ' 个备用源' }}
-              </button>
-
-              <p v-if="probing" class="v-note">其余线路还在加载，回来一个补一个…</p>
-              <p v-else-if="!alternatives.length" class="v-note">只有这一个源能用</p>
-            </template>
-
-            <div v-else class="empty !py-8">还没有可用的播放源</div>
-          </div>
-        </section>
-      </aside>
-    </div>
-
-    <!-- 影院模式：右栏收成抽屉，点遮罩关闭 -->
-    <div v-if="cinema && drawerOpen" class="v-mask" @click="drawerOpen = false"></div>
-  </div>
+      <div v-else class="empty !py-8">还没有可用的播放源</div>
+    </template>
+  </VideoWorkspace>
+</div>
 </template>
 
-<style scoped src="../features/video/video.css"></style>
+<style scoped>
+.video-categories {
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
 
-<style>
-/* 网页全屏时 Artplayer 会移到 body 下，只针对本站 iOS 视频隐藏重复的原生控件。 */
-video[data-inline-player="true"]:not([controls])::-webkit-media-controls {
-  display: none !important;
+/* ---- 首页 ---- */
+.v-featured {
+  display:grid;
+  grid-template-columns:minmax(0,1.62fr) minmax(265px,1fr);
+  gap:clamp(18px,2vw,30px);
 }
-video[data-inline-player="true"]:not([controls])::-webkit-media-controls-start-playback-button {
-  display: none !important;
-}
+.v-pick { padding:32px; }
+.v-pick h2 { font-size:28px; margin-bottom:18px; font-weight:750; }
+@media(max-width:760px) { .v-featured { grid-template-columns:1fr; gap:14px; } }
 </style>

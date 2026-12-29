@@ -33,7 +33,8 @@ export function targetBuffer(mode: number, stalls: number, bandwidth: number) {
   return stalls >= 2 ? 60 : bandwidth > 6000000 && !stalls ? 15 : 30
 }
 
-type Quality = { ms: number; stalls: number; kbps: number; at: number; failed: boolean; probe?: boolean }
+type Quality = { ms: number; stalls: number; kbps: number; at: number; failed: boolean; probe?: boolean; height?: number }
+export type LinePreference = 'balanced' | 'quality' | 'smooth'
 type Line = { siteId: number; srcName: string; line?: number }
 // 不同影片的线路顺序可能相反。用站点和线路名匹配，不保存片名、链接或签名。
 export function qualityKey(d: Line) {
@@ -66,12 +67,18 @@ export function rememberQuality(id: string, sample: Omit<Quality, 'at'>) {
     localStorage.setItem('media.quality.' + id, JSON.stringify({ probe: false, ...sample, at: Date.now() }))
   } catch {}
 }
-export function rank(id: string, detailMs: number, url: string) {
+export function rank(id: string, detailMs: number, url: string, preference: LinePreference = 'balanced') {
   const q = recent(id)
   const cost = Math.min(12000, detailMs) * 0.1
   if (q?.failed) return 60000 + cost
-  if (q) return Math.min(30000, q.ms * 0.6 + q.stalls * 1200 + 1200000 / Math.max(500, q.kbps || 1500)) + cost
-  const direct = /^https:\/\/[^?#]+\.(m3u8|mp4|webm|mov|m4v|ogg)(?:[?#]|$)/i.test(url)
+  if (q) {
+    // 只复用最近实际播放的数据，不为推荐顺序提前下载各条线路的分片。
+    const height = Number.isFinite(q.height) ? Math.min(4320, Math.max(0, q.height!)) : 0
+    const bonus = preference === 'quality' ? height * 2 : 0
+    const delay = q.stalls * (preference === 'smooth' ? 3600 : 1200)
+    return Math.min(30000, q.ms * 0.6 + delay + 1200000 / Math.max(500, q.kbps || 1500)) + cost - bonus
+  }
+  const direct = /^https:\/\/[^?#]+\.(m3u8|mpd|mp4|webm|mov|m4v|ogg)(?:[?#]|$)/i.test(url)
   return (direct ? 3000 : 5500) + cost
 }
 

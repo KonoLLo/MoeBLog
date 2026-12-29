@@ -20,24 +20,31 @@ const review = ref(false)
 const error = ref('')
 const summary = ref('')
 const statuses = {
-  new: ['可导入', 'info'], changed: ['有变更', 'warn'], compare: ['待比对', 'warn'],
+  new: ['可导入', 'info'], changed: ['有变更', 'warn'], compare: props.kind === 'video' ? ['可关联', 'info'] : ['待比对', 'warn'],
   same: ['无变化', ''], invalid: ['不可用', 'bad'], failed: ['失败', 'bad'],
   added: ['已导入', 'ok'], updated: ['已更新', 'ok'],
 }
 
 function identifier(key: string) {
   if (key.startsWith('invalid:')) return ''
+  if (props.kind === 'video') return key.startsWith('key:') ? key.slice(4) : ''
   if (props.kind === 'comic') return key
   try { return new URL(key).host } catch { return '' }
 }
 
 const filtered = computed(() => {
   const word = query.value.trim().toLowerCase()
-  return word ? items.value.filter(item => (item.name + ' ' + identifier(item.key)).toLowerCase().includes(word)) : items.value
+  return word ? items.value.filter(item => {
+    const fields = [item.name, identifier(item.key)]
+    if (props.kind === 'video') fields.push(item.localVersion, item.remoteVersion)
+    return fields.join(' ').toLowerCase().includes(word)
+  }) : items.value
 })
 const available = computed(() => filtered.value.filter(canApply))
 const chosen = computed(() => items.value.filter(item => canApply(item) && selected.value.includes(item.key)))
 const additions = computed(() => chosen.value.filter(item => item.status === 'new').length)
+const links = computed(() => props.kind === 'video' ? chosen.value.filter(item => item.status === 'compare').length : 0)
+const updates = computed(() => chosen.value.length - additions.value - links.value)
 watch(query, () => { shown.value = pageSize })
 
 function report(e: unknown) {
@@ -74,7 +81,8 @@ async function apply() {
     await client.apply(props.subscription.id, batch)
     const count = (status: CheckedItem['status']) => batch.filter(s => s.status === status).length
     if (count('added') || count('updated')) emit('changed')
-    summary.value = `已导入 ${count('added')}，已更新 ${count('updated')}，无变化 ${count('same')}，失败 ${count('failed')}`
+    const same = props.kind === 'video' ? '已关联' : '无变化'
+    summary.value = `已导入 ${count('added')}，已更新 ${count('updated')}，${same} ${count('same')}，失败 ${count('failed')}`
     if (count('failed')) summary.value += '。请查看失败原因后重新检查。'
     selected.value = []
     query.value = ''
@@ -89,7 +97,7 @@ async function apply() {
 </script>
 
 <template>
-  <SourceModal :key="String(review)" :title="review ? '确认导入和更新' : '检查更新'"
+  <SourceModal :key="String(review)" :title="review ? '确认所选操作' : '检查更新'"
     :busy="saving" @close="emit('close')">
     <p class="wrap-anywhere"><strong>{{ subscription.name }}</strong></p>
     <p v-if="error" role="alert" class="src-cfg-err">{{ error }}</p>
@@ -97,8 +105,14 @@ async function apply() {
     <p v-else-if="!items.length && !error" class="src-empty">此订阅没有可检查的源。</p>
     <template v-if="items.length">
       <p v-if="review" class="src-modal-note">
-        将导入 {{ additions }} 个新源，检查并更新 {{ chosen.length - additions }} 个已有源。
-        <template v-if="chosen.length > additions">更新只替换{{ kind === 'book' ? '规则' : '脚本' }}，保留独立配置。每个源只保留上一次更新前的版本，可在订阅管理中回退。</template>
+        将导入 {{ additions }} 个新源，检查并更新 {{ updates }} 个已有源。
+        <template v-if="links">另有 {{ links }} 个已有源只关联标识，保留原配置和备份。</template>
+        <template v-if="kind === 'video' && additions">新源默认启用，设为普通源。</template>
+        <template v-if="updates">
+          <template v-if="kind === 'video'">更新只替换名称、接口地址和协议，保留启用状态、源等级、排序和超时设置。</template>
+          <template v-else>更新只替换{{ kind === 'book' ? '规则' : '脚本' }}，保留独立配置。</template>
+          每个源只保留上一次更新前的版本，可在订阅管理中回退。
+        </template>
       </p>
       <template v-else>
         <p v-if="summary" role="status" class="text-sm">{{ summary }}</p>
@@ -122,8 +136,12 @@ async function apply() {
             <strong>{{ item.name || '未命名源' }}</strong>
             <span class="src-pill" :class="statuses[item.status][1]">{{ statuses[item.status][0] }}</span>
           </span>
-          <span class="src-mono">{{ identifier(item.key) }}</span>
-          <span class="versions src-modal-note">
+          <span v-if="identifier(item.key)" class="src-mono">{{ identifier(item.key) }}</span>
+          <span v-if="kind === 'video'" class="grid gap-1 src-modal-note">
+            <span v-if="item.localVersion">本地 · {{ item.localVersion }}</span>
+            <span v-if="item.remoteVersion">订阅 · {{ item.remoteVersion }}</span>
+          </span>
+          <span v-else class="versions src-modal-note">
             <span>当前版本 {{ item.localVersion || (item.status === 'new' ? '未导入' : '—') }}</span>
             <span>远程版本 {{ item.remoteVersion || '—' }}</span>
           </span>
@@ -147,7 +165,7 @@ async function apply() {
         <button type="button" class="btn" @click="emit('back')">返回</button>
         <button type="button" class="btn" :disabled="checking" @click="check">重新检查</button>
         <button v-if="items.length" type="button" class="btn src-primary" :disabled="!chosen.length"
-          @click="review = true">导入或更新（{{ chosen.length }}）</button>
+          @click="review = true">{{ kind === 'video' ? '核对所选项' : '导入或更新' }}（{{ chosen.length }}）</button>
       </template>
     </template>
   </SourceModal>

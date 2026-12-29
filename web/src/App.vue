@@ -67,8 +67,9 @@ function syncDeco() {
 if (decoQuery.addEventListener) decoQuery.addEventListener('change', syncDeco)
 else decoQuery.addListener(syncDeco)
 
-/** 纯色背景不画头图；阅读器和后台都不画 */
-const showHero = computed(() => shell.value === 'public' && hero.value !== 'none' && prefs.wallpaper !== 'solid')
+// 影院只隐藏已加载的头图，退出时不重新请求封面列表。隐藏后视口监听会暂停轮播。
+const mountHero = computed(() => prefs.wallpaper !== 'solid' && (shell.value === 'public' ||
+  (shell.value === 'reader' && (route.name === 'video' || route.name === 'emby'))))
 
 /** 只有横幅模式头图占文档流，内容从它下面开始；其余情况都要让开顶部导航 */
 const padded = computed(() => hero.value === 'none' || prefs.wallpaper !== 'banner')
@@ -106,7 +107,7 @@ function finishPageLeave(_el: Element, done: () => void) {
   <SakuraPetals />
   <DecoBackdrop v-if="decoEnabled && shell !== 'workspace' && shell !== 'workspace-immersive'" />
 
-  <HeroBanner v-if="showHero && hero !== 'none'" :mode="hero" />
+  <HeroBanner v-if="mountHero && hero !== 'none'" v-show="shell === 'public'" :mode="hero" />
 
   <NavBar v-if="shell === 'public'" />
 

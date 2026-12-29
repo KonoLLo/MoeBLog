@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import '@/styles/source-admin.css'
 import SiteSettingsPanel from './SiteSettingsPanel.vue'
+import SourceSubscriptions from './SourceSubscriptions.vue'
+import VideoSourceDiagnostics from './VideoSourceDiagnostics.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ChevronDown, ChevronUp, Download, Layers, Loader2, Plus, Search, Trash2, X } from 'lucide-vue-next'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ChevronDown, ChevronUp, Download, Layers, Loader2, Plus, Search, Server, Trash2, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from './sourceOrder'
 
 const filterVisited = ref(false)
+const embyVisited = ref(false)
+const EmbyServers = defineAsyncComponent(() => import('./EmbyServers.vue'))
 
 type FilterKey = 'all' | 'enabled' | 'disabled'
 
@@ -164,13 +168,7 @@ async function addSite() {
 
 async function toggle(s: VideoSite) {
   try {
-    await put(VAPI + '/sites/' + s.id, {
-      name: s.name,
-      apiUrl: s.api_url,
-      protocol: s.protocol,
-      enabled: !s.enabled,
-      timeoutMs: s.timeout_ms,
-    })
+    await post(VAPI + '/sites/batch', { ids: [s.id], action: s.enabled ? 'disable' : 'enable' })
     toast(s.enabled ? '已停用' : '已启用', 'ok')
     await load()
   } catch (e) {
@@ -182,13 +180,7 @@ async function saveTimeout(s: VideoSite, ms: number) {
   const v = Math.min(10000, Math.max(1000, Math.trunc(ms) || 3000))
   if (v === s.timeout_ms) return
   try {
-    await put(VAPI + '/sites/' + s.id, {
-      name: s.name,
-      apiUrl: s.api_url,
-      protocol: s.protocol,
-      enabled: !!s.enabled,
-      timeoutMs: v,
-    })
+    await put(VAPI + '/sites/' + s.id + '/timeout', { timeoutMs: v })
     s.timeout_ms = v
     toast(`${s.name} 超时改为 ${(v / 1000).toFixed(1)} 秒`, 'ok')
   } catch (e) {
@@ -240,7 +232,7 @@ async function importSub() {
   importing.value = true
   try {
     const r = await post<{ added: number; skipped: number; total: number }>(VAPI + '/sites/import', { url })
-    toast(`订阅里有 ${r.total} 个站，导入 ${r.added} 个，跳过 ${r.skipped} 个（已存在或地址无效）`, 'ok')
+    toast(`订阅里有 ${r.total} 个站，导入 ${r.added} 个，跳过 ${r.skipped} 个（重复、地址无效或协议不支持）`, 'ok')
     subUrl.value = ''
     await load()
     return true
@@ -315,6 +307,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </div>
       </div>
       <div class="src-head-actions">
+        <SourceSubscriptions kind="video" @changed="load()" @unauthorized="emit('unauthorized')" />
         <button type="button" class="btn src-primary" @click="openAdd"><Plus class="size-4" />添加源</button>
       </div>
     </div>
@@ -363,6 +356,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <span>已选 <b>{{ selected.size }}</b> 个</span>
           <button type="button" class="src-btn" @click="batch('enable')">启用</button>
           <button type="button" class="src-btn" @click="batch('disable')">停用</button>
+          <VideoSourceDiagnostics :sites="sites" :selected="selected" @unauthorized="emit('unauthorized')" />
           <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
           <span class="src-spacer"></span>
           <button type="button" class="src-btn" @click="clearSel">取消选择</button>
@@ -560,6 +554,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </details>
     </template>
 
+    <details class="card src-card src-fold" @toggle="embyVisited = true">
+      <summary>
+        <span class="src-fold-title"><Server class="size-4" aria-hidden="true" />Emby 服务器</span>
+        <span class="src-fold-right">
+          <span class="src-card-meta">仅管理员可见 · 浏览器直连</span>
+          <ChevronDown class="size-4 src-fold-chev" aria-hidden="true" />
+        </span>
+      </summary>
+      <EmbyServers v-if="embyVisited" @unauthorized="emit('unauthorized')" />
+    </details>
+
     <div v-if="modalOpen" class="src-overlay" @click.self="closeModal">
       <div class="src-modal" role="dialog" aria-modal="true" aria-labelledby="video-modal-title">
         <div class="src-modal-head">
@@ -596,6 +601,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
               <label class="field">接口地址
                 <input v-model="apiUrl" class="inp" inputmode="url" placeholder="https://xxx/api.php/provide/vod/" spellcheck="false" />
               </label>
+              <p v-if="protocol === 'xml'" class="src-modal-note">XML 选项用于保留旧配置，搜索和详情仍需接口返回 JSON。</p>
               <p class="src-modal-note">
                 搜索走 <code>?ac=list&amp;wd=关键词</code>，详情走 <code>?ac=videolist&amp;ids=ID</code>。播放地址取
                 <code>vod_play_url</code>，用 # 分集、$ 分集名和地址。
@@ -612,7 +618,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 />
               </label>
               <p class="src-modal-note">
-                会把订阅里 <code>api_site</code> 字段下的采集站全部加进来，地址重复的自动跳过。
+                一次性导入 <code>api_site</code> 或 <code>sites</code>（type 1）下的 JSON 采集站，跳过重复地址和仅支持 XML 的接口。要保存订阅或选择更新，请使用「订阅管理」。
               </p>
             </div>
           </div>

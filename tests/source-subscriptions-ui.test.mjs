@@ -22,6 +22,9 @@ test('订阅管理按类型使用后台接口，保存订阅不触发检查', as
   await book.remove(3)
   await comic.check(4, signal)
   await comic.rollback(18)
+  await subscriptionApi('video').save(draft)
+  await subscriptionApi('video').check(6, signal)
+  await subscriptionApi('video').rollback(9)
   assert.deepEqual(calls, [
     ['GET', '/api/read/admin/subscriptions', undefined],
     ['POST', '/api/read/admin/subscriptions', saved],
@@ -29,6 +32,9 @@ test('订阅管理按类型使用后台接口，保存订阅不触发检查', as
     ['DELETE', '/api/read/admin/subscriptions/3', undefined],
     ['POST', '/api/comic/admin/subscriptions/4/check', {}],
     ['POST', '/api/comic/admin/subscriptions/rollback', { sourceId: 18 }],
+    ['POST', '/api/video/admin/subscriptions', saved],
+    ['POST', '/api/video/admin/subscriptions/6/check', {}],
+    ['POST', '/api/video/admin/subscriptions/rollback', { sourceId: 9 }],
   ])
 })
 

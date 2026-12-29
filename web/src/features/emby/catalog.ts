@@ -1,0 +1,125 @@
+import type { EmbyClient } from './client'
+import type { MediaSource } from './playback'
+
+export interface EmbyItem {
+  Id: string
+  Name: string
+  Type: string
+  CollectionType?: string
+  ImageTags?: { Primary?: string }
+  ProductionYear?: number
+  Overview?: string
+  Genres?: string[]
+  CommunityRating?: number
+  RunTimeTicks?: number
+  UserData?: { PlaybackPositionTicks?: number; Played?: boolean }
+  SeriesName?: string
+  SeriesId?: string
+  SeasonId?: string
+  ParentIndexNumber?: number
+  IndexNumber?: number
+  MediaSources?: MediaSource[]
+}
+
+interface QueryResult {
+  Items: EmbyItem[]
+  TotalRecordCount?: number
+}
+
+const pageSize = 24
+const images = { EnableImageTypes: 'Primary', ImageTypeLimit: 1 }
+
+function validId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value)
+}
+
+function id(value: string) {
+  if (!validId(value)) throw new Error('Emby 标识无效')
+  return encodeURIComponent(value)
+}
+
+function validItem(item: EmbyItem) {
+  return validId(item?.Id) && typeof item.Name === 'string' && typeof item.Type === 'string'
+}
+
+function rows(result: QueryResult, types?: string[]) {
+  if (!Array.isArray(result?.Items)) throw new Error('Emby 列表格式无效')
+  return result.Items.filter(item => validItem(item) && (!types || types.includes(item.Type)))
+}
+
+function pagination(page: number) {
+  if (!Number.isSafeInteger(page) || page < 1) throw new Error('页码无效')
+  return { StartIndex: (page - 1) * pageSize, Limit: pageSize }
+}
+
+function paged(result: QueryResult, types: string[]) {
+  const items = rows(result, types)
+  const total = result.TotalRecordCount
+  return {
+    items,
+    pages: total && total > 0 ? Math.ceil(total / pageSize) : 0,
+    hasNext: result.Items.length === pageSize,
+  }
+}
+
+export async function libraries(client: EmbyClient, signal: AbortSignal) {
+  const result = await client.get<QueryResult>(`/Users/${id(client.userId)}/Views`, {
+    IncludeExternalContent: false,
+  }, signal)
+  return rows(result).filter(item => !item.CollectionType ||
+    ['movies', 'tvshows', 'mixed', 'homevideos'].includes(item.CollectionType.toLowerCase()))
+}
+
+export async function resumeItems(client: EmbyClient, signal: AbortSignal) {
+  const types = ['Movie', 'Episode', 'Video']
+  const result = await client.get<QueryResult>(`/Users/${id(client.userId)}/Items/Resume`, {
+    MediaTypes: 'Video', IncludeItemTypes: types.join(','), Fields: 'Overview', EnableUserData: true, Limit: 12, ...images,
+  }, signal)
+  return rows(result, types)
+}
+
+export async function browse(client: EmbyClient, library: string, term: string, page: number, signal: AbortSignal) {
+  const types = ['Movie', 'Series', 'Video']
+  const result = await client.get<QueryResult>(`/Users/${id(client.userId)}/Items`, {
+    ParentId: library === '' ? undefined : id(library),
+    SearchTerm: term.trim() || undefined,
+    Recursive: true,
+    IncludeItemTypes: types.join(','),
+    SortBy: 'SortName', SortOrder: 'Ascending',
+    EnableUserData: true, ...images, ...pagination(page),
+  }, signal)
+  return paged(result, types)
+}
+
+export async function itemDetail(client: EmbyClient, itemId: string, signal: AbortSignal) {
+  const item = await client.get<EmbyItem>(`/Users/${id(client.userId)}/Items/${id(itemId)}`, undefined, signal)
+  if (!validItem(item) || item.Id !== itemId) throw new Error('Emby 条目无效')
+  return item
+}
+
+export async function seasons(client: EmbyClient, seriesId: string, signal: AbortSignal) {
+  const result = await client.get<QueryResult>(`/Shows/${id(seriesId)}/Seasons`, {
+    UserId: id(client.userId), EnableImages: false,
+  }, signal)
+  return rows(result, ['Season'])
+}
+
+export async function episodes(client: EmbyClient, seriesId: string, seasonId: string | number, page: number,
+  signal: AbortSignal, startItemId?: string) {
+  if (typeof seasonId === 'number' && (!Number.isSafeInteger(seasonId) || seasonId < 0)) throw new Error('季号无效')
+  const result = await client.get<QueryResult>(`/Shows/${id(seriesId)}/Episodes`, {
+    UserId: id(client.userId),
+    ...(typeof seasonId === 'number' ? { Season: seasonId } : { SeasonId: id(seasonId) }),
+    ...(startItemId ? { StartItemId: id(startItemId) } : {}),
+    Fields: 'Overview', EnableUserData: true, EnableImages: false, ...pagination(page),
+  }, signal)
+  return paged(result, ['Episode'])
+}
+
+export function timeLabel(ticks?: number) {
+  if (!ticks || !Number.isFinite(ticks) || ticks < 0) return ''
+  const seconds = Math.floor(ticks / 10_000_000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const hours = Math.floor(seconds / 3600)
+  return (hours ? hours + ':' : '') + pad(Math.floor(seconds / 60) % 60) + ':' + pad(seconds % 60)
+}

@@ -1,0 +1,225 @@
+/* 影院沿用已挂载的 Shaka 播放器，只有工作区的尺寸和控制栏内容发生变化。 */
+body:has(.v-work.cinema) { overflow: hidden; }
+body:has(.v-work.cinema) .back-top { display: none; }
+.v-work .shaka-controls-button-panel > .v-cinema-slot { display: none; }
+.v-work.cinema {
+  --cinema-accent: #87e4d3;
+  --cinema-panel: #171d28;
+  --cinema-width: clamp(308px, 26vw, 370px);
+  --cinema-top: max(12px, env(safe-area-inset-top));
+  --cinema-right: max(18px, env(safe-area-inset-right));
+  --cinema-bottom: max(92px, calc(82px + env(safe-area-inset-bottom)));
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  height: 100dvh;
+  overflow: hidden;
+  background: #07090d;
+  color: #f5f7ff;
+  color-scheme: dark;
+}
+.v-work.cinema .v-grid {
+  position: relative;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  gap: 0;
+  height: 100%;
+}
+.v-work.cinema.is-pinned .v-grid { grid-template-columns: minmax(0, 1fr) var(--cinema-width); }
+.v-work.cinema .v-main { position: relative; min-height: 0; outline: none; }
+.v-work.cinema .player, .v-work.cinema .v-player-box {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-radius: 0;
+  background: #07090d;
+  aspect-ratio: auto;
+}
+.v-work.cinema .v-feedback { padding-inline: 7%; }
+.v-work.cinema .v-feedback .animate-spin { animation-iteration-count: infinite; }
+.v-work.cinema .shaka-scrim-container {
+  height: 100px;
+  background: linear-gradient(transparent, rgb(3 7 18 / 80%));
+}
+
+/* 与 Shaka 共用自动隐藏、触摸锁定和键盘导航状态。 */
+.v-cinema-top {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 auto;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: var(--cinema-top) var(--cinema-right) 46px max(16px, env(safe-area-inset-left));
+  background: linear-gradient(#030712c9, transparent);
+  pointer-events: none;
+  transition: opacity .18s ease;
+}
+.v-cinema-top button { pointer-events: var(--cinema-hit, auto); }
+.v-work.cinema:is(.is-pinned,:not(:has(.v-side.open))) .v-main:has(.v-player-box:not([inert]) .shaka-controls-container:not([shown],[casting])):not(:has(.v-feedback))
+  .v-cinema-top:not(:has(:focus-visible,button:hover)) {
+  opacity: 0;
+  --cinema-hit: none;
+}
+.v-work.cinema .v-main:has(.video-touch-locked) .v-cinema-top,
+.v-work.cinema.is-clean :is(.v-cinema-top,.shaka-controls-container,.video-touch-lock) { visibility: hidden; }
+.v-work.cinema .v-main:has(.video-touch-locked) .v-cinema-outside { display: none; }
+.v-cinema-title {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.4;
+  text-shadow: 0 1px 5px #0009;
+}
+.v-cinema-title strong { font-size: clamp(18px, 1.7vw, 24px); font-weight: 720; }
+.v-cinema-title span, .v-cinema-signal { color: #d6dce8; font-size: 13px; font-weight: 500; }
+.v-cinema-title > *, .v-cinema-signal { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.v-cinema-signal { max-width: 30%; }
+.v-cinema-signal::before {
+  display: inline-block;
+  margin-right: 8px;
+  vertical-align: 2px;
+  border-radius: 50%;
+  background: var(--cinema-accent);
+  width: 6px;
+  height: 6px;
+  content: '';
+}
+.v-work.cinema .player:not(:fullscreen) .shaka-controls-button-panel > .v-cinema-slot {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+}
+.v-work.cinema .v-cinema-actions { display: flex; align-items: center; gap: 2px; }
+.v-work.cinema :is(.v-cinema-top,.v-cinema-actions) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 6px;
+  min-width: 42px;
+  min-height: 42px;
+  width: auto;
+  padding-inline: 9px;
+  border-radius: 10px;
+  color: white;
+  font: 570 14px/1.3 system-ui, sans-serif;
+  white-space: nowrap;
+  background: transparent;
+  text-shadow: 0 1px 4px #0009;
+}
+.v-work.cinema :is(.v-cinema-top,.v-cinema-actions) button:hover { background: #d9efff1f; }
+.v-work.cinema .v-cinema-actions button[aria-expanded=true],
+.v-work.cinema .v-cinema-pin[aria-pressed=true] { color: var(--cinema-accent); }
+.v-work.cinema .v-cinema-wake, .v-work.cinema .v-cinema-outside {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: transparent;
+}
+.v-work.cinema .v-cinema-outside { inset-block: calc(var(--cinema-top) + 44px) var(--cinema-bottom); }
+
+/* 浮层仅占影片一角。固定后移入网格，视频保持原始宽高比。 */
+.v-work.cinema .v-side:not(.open) { display: none; }
+.v-work.cinema .v-side {
+  --color-surface: var(--cinema-panel);
+  --color-surface-muted: #293244;
+  --color-border: #364052;
+  --color-primary: var(--cinema-accent);
+  --color-primary-soft: #233e44;
+  --color-primary-hover: #a4f4e4;
+  --color-text: #f3f6ff;
+  --color-text-muted: #dbe3f1;
+  --color-text-subtle: #b9c4d7;
+  --on-primary: #0b312f;
+  --primary-line: #63958f;
+  --ok: #9de2cd;
+  --ok-soft: #24403d;
+  --warn: #ffe0ac;
+  --warn-soft: #463723;
+  position: absolute;
+  z-index: 6;
+  right: var(--cinema-right);
+  bottom: var(--cinema-bottom);
+  width: var(--cinema-width);
+  max-height: calc(100% - var(--cinema-top) - var(--cinema-bottom) - 48px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #536077 transparent;
+  background: var(--cinema-panel);
+  border-radius: 16px;
+  box-shadow: 0 18px 58px #0006;
+}
+.v-work.cinema.is-pinned .v-side {
+  position: relative;
+  inset: auto;
+  width: auto;
+  max-height: none;
+  border-left: 1px solid var(--color-border);
+  border-radius: 0;
+  box-shadow: none;
+}
+.v-work.cinema .v-panel {
+  padding: 0 16px 16px;
+  background: var(--cinema-panel);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.v-work.cinema .v-panel-bar {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  padding-block: 8px 4px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--cinema-panel);
+}
+.v-work.cinema .v-tabs { flex: 1; margin: 0 12px 0 0; border: 0; }
+.v-work.cinema .v-tabs button::after { bottom: -4px; }
+.v-work.cinema .v-panel-bar .v-ico { width: 36px; height: 36px; }
+.v-work.cinema .v-eps { grid-template-columns: repeat(4,minmax(0,1fr)); max-height: min(42dvh, 360px); }
+.v-work.cinema.is-pinned :is(.v-eps,.v-alts) { max-height: none; }
+.v-work.cinema .ep:not(.on) { background: var(--color-surface-muted); border-color: transparent; }
+.v-work.cinema .ep:not(.on):hover { border-color: var(--primary-line); }
+.v-work.cinema .v-side select { background: var(--color-surface-muted); color: var(--color-text); }
+.v-work.cinema .v-side .btn-soft { color: var(--color-primary); background: var(--color-primary-soft); }
+
+@media (max-width: 900px), (max-height: 500px) {
+  .v-cinema-title { display: grid; gap: 1px; }
+  .v-cinema-title span { font-size: 12px; }
+  .v-cinema-top { gap: 4px; padding-left: max(6px, env(safe-area-inset-left)); padding-bottom: 26px; }
+  .v-work.cinema { --cinema-top: max(6px, env(safe-area-inset-top)); --cinema-right: max(8px, env(safe-area-inset-right)); }
+  .v-work.cinema .v-panel-bar .v-ico, .v-work.cinema .ep { min-height: 42px; }
+}
+@media (max-width: 600px) {
+  .v-cinema-signal, .v-cinema-actions .v-cinema-eps svg { display: none; }
+  .v-work.cinema .v-cinema-actions button { padding-inline: 6px; }
+}
+@media (max-width: 760px) and (orientation: portrait) {
+  .v-work.cinema .v-grid { grid-template-rows: minmax(0, 1fr) auto; }
+  .v-work.cinema .v-side {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    max-height: 48dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-radius: 18px 18px 0 0;
+  }
+  .v-work.cinema .v-eps { max-height: 30dvh; }
+  .v-work.cinema .v-cinema-outside { display: none; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .v-work.cinema { --cinema-width: min(300px, 53vw); --cinema-bottom: max(72px, calc(64px + env(safe-area-inset-bottom))); }
+  .v-work.cinema .v-side { max-height: calc(100% - var(--cinema-bottom) - var(--cinema-top) - 44px); }
+  .v-work.cinema .v-panel { padding-inline: 12px; }
+  .v-work.cinema .v-panel-bar { padding-top: 0; margin-bottom: 5px; }
+  .v-work.cinema .v-subbar { margin-bottom: 6px; }
+}
