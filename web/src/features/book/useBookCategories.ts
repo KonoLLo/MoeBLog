@@ -1,10 +1,10 @@
 import { PAGE_SIZE } from '@/lib/mediaPages'
 import { measure, within } from '@/lib/mediaRuntime'
-import { bookLoadFailure, bookLoadMessage, doNotRetryBookLoad } from '@/lib/bookLoadStatus'
+import { bookLoadFailure, bookLoadMessage, doNotRetryBookLoad } from './bookLoadStatus'
 import { computed, ref, shallowRef } from 'vue'
 import { isAbortError, throwIfAborted } from '@/lib/abort'
-import { explore as exploreCategory, type BookItem, type ExploreCategory } from '@/lib/bookSource'
-import { hasExplorePagination } from '@/lib/bookSource/explore'
+import { explore as exploreCategory, type BookItem, type ExploreCategory } from './source'
+import { hasExplorePagination } from './source/explore'
 import type { BookNavigation } from './useBookNavigation'
 import type { BookSources } from './useBookSources'
 

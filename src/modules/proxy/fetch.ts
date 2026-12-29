@@ -16,7 +16,8 @@ import {
   parsePublicHttpUrl,
   safeEqual,
 } from '../../lib/net'
-import { isImageLikeUrl, looksLikeChallengeHtml, looksLikePollutedHtml, sniffImageMime } from './guards'
+import { isImageLikeUrl, looksLikeChallengeHtml, looksLikePollutedHtml } from './guards'
+import { sniffImageMime } from '../../../shared/image/sniffImageMime'
 
 type Env = { Bindings: Bindings }
 

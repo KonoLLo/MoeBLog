@@ -1,6 +1,6 @@
 import { computed, onUnmounted, shallowRef, ref } from 'vue'
 import { toast } from './toast'
-import type { Bookmark } from './readerLocal'
+import type { Bookmark } from './shelfTypes'
 import { api, ApiError, post } from './api'
 
 // Notification contains no token or reading data; every tab rechecks its cookie.

@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { RequestScope } from '@/lib/abort'
+import type { Component } from 'vue'
 import {
   ArrowUp,
   ChevronRight,
@@ -17,54 +15,10 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-vue-next'
-import { api } from '@/lib/api'
+import { useDriveDirectory, type DriveFile } from '@/features/drive/useDriveDirectory'
 import { fmtSize } from '@/lib/format'
 
-interface DriveFile {
-  name: string
-  isDir: boolean
-  size: number
-  modified: string | null
-}
-interface ListResult {
-  total: number
-  files: DriveFile[]
-  provider?: string
-}
-
-const route = useRoute()
-const router = useRouter()
-
-const path = ref('/')
-const files = ref<DriveFile[]>([])
-const provider = ref('')
-const loading = ref(true)
-const err = ref('')
-
-const crumbs = computed(() => {
-  const segs = path.value.split('/').filter(Boolean)
-  const out = [{ name: '根目录', path: '/' }]
-  let acc = ''
-  for (const s of segs) {
-    acc += '/' + s
-    out.push({ name: s, path: acc })
-  }
-  return out
-})
-
-const parent = computed(() => {
-  const segs = path.value.split('/').filter(Boolean)
-  segs.pop()
-  return '/' + segs.join('/')
-})
-
-/** 目录排前面，其余按名称自然排序（数字段按数值比，2 排在 10 前面） */
-const sorted = computed(() =>
-  [...files.value].sort((a, b) => {
-    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-    return a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
-  }),
-)
+const { path, files, provider, loading, err, crumbs, parent, sorted, dirPage, total, load, go, open } = useDriveDirectory()
 
 const KINDS: Record<string, string[]> = {
   img: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'bmp', 'ico', 'heic'],
@@ -99,64 +53,6 @@ function fmtTime(s: string | null): string {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
-
-const loadScope = new RequestScope()
-
-// 只在当前网盘路由实例的内存中短暂复用公开目录元数据，不保存令牌或下载直链。
-const directoryCache = new Map<string, { until: number; value: ListResult }>()
-const dirPage = ref(1), total = ref(0)
-async function load(p: string, page = 1, fresh = false) {
-  const signal = loadScope.next()
-  path.value = p || '/'
-  dirPage.value = page
-  loading.value = true
-  err.value = ''
-  try {
-    const key = JSON.stringify([path.value, page])
-    if (fresh) directoryCache.clear()
-    const hit = directoryCache.get(key)
-    const valid = hit && hit.until > Date.now()
-    const d = valid ? hit.value : await api<ListResult>(
-      '/api/drive/list?path=' + encodeURIComponent(path.value) + '&page=' + page,
-      { signal, cache: 'no-store' },
-    )
-    if (signal.aborted) return
-    if (!valid) {
-      directoryCache.delete(key)
-      directoryCache.set(key, { until: Date.now() + 30_000, value: d })
-      while (directoryCache.size > 12) directoryCache.delete(directoryCache.keys().next().value!)
-    }
-    total.value = d.total
-    files.value = d.files || []
-    provider.value = d.provider || ''
-  } catch (e) {
-    if (signal.aborted) return
-    err.value = e instanceof Error ? e.message : '读取失败'
-    files.value = []
-    total.value = 0
-    provider.value = ''
-  } finally {
-    if (!signal.aborted) loading.value = false
-  }
-}
-
-function go(p: string) {
-  router.push({ path: '/drive/', query: p === '/' ? {} : { path: p } })
-}
-
-function open(f: DriveFile) {
-  const full = (path.value === '/' ? '' : path.value) + '/' + f.name
-  if (f.isDir) go(full)
-  // 302 跳到直链，文件字节由网盘直接发给浏览器，不经过本站
-  else location.href = '/api/drive/link?path=' + encodeURIComponent(full)
-}
-
-watch(
-  () => route.query.path,
-  (v) => load(String(v || '/')),
-  { immediate: true },
-)
-onBeforeUnmount(() => { loadScope.abort(); directoryCache.clear() })
 </script>
 
 <template>

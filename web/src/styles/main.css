@@ -22,6 +22,13 @@
 @import "./admin.css";
 @import "./live2d.css";
 
+/* 独立脚本和 iframe 中的字符串不应生成主站的 Tailwind 样式。 */
+@source not "../features/book/source/book-source-sandbox.html";
+@source not "../features/comic/workers";
+@source not "../features/comic/vendor";
+@source not "../features/games/gba-frame.html";
+@source not "../features/games/standalone";
+
 /* 把语义令牌映射成 Tailwind 工具类。inline 让工具类直接引用变量，
    深色模式只需覆盖原始变量这一层，不必写 dark: 前缀 */
 @theme inline {

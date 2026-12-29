@@ -1,13 +1,14 @@
-import { useShelf, type Bookmark, type SavedEntry } from '@/lib/readerLocal'
+import type { Bookmark } from '@/lib/shelfTypes'
+import { useShelf, type SavedEntry } from '@/features/reader/readerLocal'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useOwnerProgress } from '@/lib/ownerProgress'
 import { toast } from '@/lib/toast'
-import { shencouCover } from '@/lib/shencouCover'
-import { bookInfo as loadBookInfo } from '@/lib/bookSource'
+import { shencouCover } from './source/shencouCover'
+import { bookInfo as loadBookInfo } from './source'
 import { bookPositionKey, useBookScan } from './bookShelfScan'
 import type { BookSources } from './useBookSources'
 import type { BookDiscovery } from './useBookDiscovery'
-import type { BookSegment } from '../../../../src/lib/bookSegments'
+import type { BookSegment } from '@shared/book/bookSegments'
 
 interface ProgressItem {
   sourceId?:number

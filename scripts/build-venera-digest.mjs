@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('../', import.meta.url))
 await build({
   absWorkingDir: root,
   entryPoints: ['scripts/venera-digest-entry.mjs'],
-  outfile: 'public/vendor/venera-digest-4.2.0.js',
+  outfile: 'web/src/features/comic/vendor/venera-digest-4.2.0.js',
   bundle: true,
   minify: true,
   target: 'es2020',

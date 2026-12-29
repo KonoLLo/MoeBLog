@@ -181,10 +181,13 @@ npx wrangler secret put ADMIN_PASSWORD
 如需固定签名密钥，先删除 TOML 中对应的 `change-me` 明文占位项，再使用 Secret 设置。已有站点更换签名密钥可能使旧会话和签名链接失效。
 
 - **Live2D：** Whale 模型不随正式构建进入 `dist/`，请在站点设置中配置有权使用的资源 CDN 或独立模型地址。
+- **静态资源：** 仓库 CDN 基址指向仓库根路径，前端会自动拼接 `public/`。书源沙箱、漫画 Worker、游戏页面和监控脚本沿用站内地址。详见[资源目录与发布路径](docs/project-structure.md#cdn-与同源资源)。
 - **酒馆：** 在站点设置 → 集成与代理中填写独立部署的 SillyTavern 地址，并允许相应站点嵌入。
 - **域名续期：** 默认关闭，按需参阅 [DNSHE 续期配置](docs/dnshe-renewal.md)。
 
 ## 本地开发
+
+应用入口、功能模块和前后端共享代码的位置见[项目目录与依赖约定](docs/project-structure.md)。
 
 在仓库根目录：
 
@@ -212,6 +215,7 @@ npm run dev:web   # Vite:   http://127.0.0.1:5173
 | `npm run build` | 构建前端至 `dist/` |
 | `npm run deploy` | 构建并部署 Worker |
 | `npm run typecheck` | TypeScript / Vue 类型检查 |
+| `npm test` | 运行本地模块路径检查和功能回归测试 |
 | `npm run db:local` | 本地数据库迁移 |
 | `npm run db:remote` | 线上数据库迁移（需先确认目标与备份） |
 

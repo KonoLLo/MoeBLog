@@ -211,7 +211,7 @@ export function live2dModelUrl(v?: string | null): string {
   }
 }
 
-/** 默认/首屏看板娘模型：小鲸鱼 Q 版，随仓库 public/ 走固定 commit 的 CDN，无需后台填写 */
+/** 默认看板娘模型。生产包不含 Whale 文件，需配置仓库 CDN 或独立模型地址。 */
 export const WHALE_LIVE2D_MODEL = '/deco/Whale/whale.model3.json'
 export const DEFAULT_LIVE2D_MODEL = WHALE_LIVE2D_MODEL
 export const BUILTIN_LIVE2D_MODELS = [WHALE_LIVE2D_MODEL] as const

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { chapterKey } from '@/lib/chapterChoice'
-import ChapterDirectory from '@/components/ChapterDirectory.vue'
+import { chapterKey } from './chapterChoice'
+import ChapterDirectory from '@/features/reader/ChapterDirectory.vue'
 import { Loader2 } from 'lucide-vue-next'
 import PageNav from '@/components/PageNav.vue'
-import DetailActions from '@/components/DetailActions.vue'
+import DetailActions from '@/features/reader/DetailActions.vue'
 import LazyImage from '@/components/LazyImage.vue'
 import { bookShelfMetadata } from './bookShelfScan'
 import type { BookPage } from './useBookPage'

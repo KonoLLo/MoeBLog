@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
-import { editBookRule } from '../../lib/bookRuleFields'
+import { editBookRule } from '../../../shared/book/bookRuleFields'
 import { cached, invalidate } from '../../lib/cache'
 import { setSourceSpecial } from '../../lib/sourceLevel'
 import { BOOK_NON_AUDIO_SQL, isDedicatedAudioBookRule } from '../../lib/bookSourceKind'

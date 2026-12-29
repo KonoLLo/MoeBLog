@@ -1,9 +1,9 @@
-import { useShelf } from '@/lib/readerLocal'
+import { useShelf } from '@/features/reader/readerLocal'
 import { useComicScan } from './comicShelfScan'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useOwnerProgress } from '@/lib/ownerProgress'
 import { toast } from '@/lib/toast'
-import { callSource, type Comic } from '@/lib/comicWorker'
+import { callSource, type Comic } from './comicWorker'
 import type { ComicSourcesModel } from './useComicSources'
 import type { ComicDiscoveryModel } from './useComicDiscovery'
 

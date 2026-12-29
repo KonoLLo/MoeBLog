@@ -1,8 +1,8 @@
 import { NextChapter } from '@/lib/mediaTasks'
 import { onBeforeUnmount, ref } from 'vue'
 import { isAbortError, RequestScope } from '@/lib/abort'
-import { callSource, imagePipeline, type Chapter } from '@/lib/comicWorker'
-import { ComicPageCache } from '@/lib/comicPageCache'
+import { callSource, imagePipeline, type Chapter } from './comicWorker'
+import { ComicPageCache } from './comicPageCache'
 import { episodeKey, type ReaderContext } from './navigation'
 
 /**

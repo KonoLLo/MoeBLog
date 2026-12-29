@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { api } from '@/lib/api'
 import { isAbortError } from '@/lib/abort'
 import { cached, TTL } from '@/lib/sessionCache'
-import { shencouCover } from '@/lib/shencouCover'
-import { bookInfo as loadBookInfo, sourceMediaKind, type BookItem, type BookSource } from '@/lib/bookSource'
+import { shencouCover } from './source/shencouCover'
+import { bookInfo as loadBookInfo, sourceMediaKind, type BookItem, type BookSource } from './source'
 import { sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
 
 interface SourceRow {

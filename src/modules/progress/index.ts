@@ -1,8 +1,8 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { requireAdmin } from '../../lib/auth'
-import { bookSegments } from '../../lib/bookSegments'
-import { mediaBookmark } from '../../lib/mediaShelf'
+import { bookSegments } from '../../../shared/book/bookSegments'
+import { mediaBookmark } from '../../../shared/media/mediaShelf'
 import { parsePublicHttpUrl } from '../../lib/net'
 import type { Bindings } from '../../lib/types'
 

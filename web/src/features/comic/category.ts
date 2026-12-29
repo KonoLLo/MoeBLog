@@ -1,5 +1,5 @@
-import { type ExploreTarget } from '@/lib/comicExploreTarget'
-import { type CategoryPreset } from '@/lib/comicCategoryPreset'
+import { type ExploreTarget } from './comicExploreTarget'
+import { type CategoryPreset } from './comicCategoryPreset'
 
 export interface CategoryItem {
   moreTarget?: ExploreTarget

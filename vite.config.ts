@@ -2,29 +2,8 @@ import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { execSync } from 'node:child_process'
-import { readdirSync, rmSync } from 'node:fs'
-import { join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
-
-/**
- * `public/deco/Whale` 的模型资源体积较大，留在仓库里方便本地调试，
- * 但正式构建不能进 dist，否则会超出 Worker 静态资源体积限制。
- * `wrangler dev` 本地预览时保留模型，方便直接验证模型加载。
- */
-function excludeHeavyDeco(): Plugin {
-  let outDir = ''
-  return {
-    name: 'exclude-heavy-deco',
-    apply: 'build',
-    configResolved(config) {
-      outDir = resolve(config.root, config.build.outDir)
-    },
-    closeBundle() {
-      if (process.env.WRANGLER_COMMAND === 'dev') return
-      rmSync(resolve(outDir, 'deco/Whale'), { recursive: true, force: true })
-    },
-  }
-}
+import { staticAssets } from './scripts/vite-assets.mjs'
 
 /**
  * 解析当前构建版本 rev：优先 Workers Builds / Pages / CI 注入的 commit，
@@ -51,27 +30,6 @@ function resolveBuildRev(): string {
     if (/^[0-9a-f]{7,40}$/i.test(v)) return v
   }
   return ''
-}
-
-function listRepoPublicAssets(publicDir: string): string[] {
-  const assets: string[] = []
-  const walk = (dir: string) => {
-    let entries
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const full = join(dir, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (entry.isFile()) {
-        assets.push('public/' + relative(publicDir, full).split(sep).join('/'))
-      }
-    }
-  }
-  walk(publicDir)
-  return assets.sort()
 }
 
 /**
@@ -121,24 +79,23 @@ function routeHints(): Plugin {
 }
 
 // 前端源码在 web/，构建产物在 dist/（wrangler 的 assets 目录）。
-// public/ 只放原样拷贝的静态文件（模拟器页、书源 Worker、游戏）。
+// public/ 只放仓库 CDN 资源，同源文件按 scripts/vite-assets.mjs 的映射发布。
 export default defineConfig(() => {
-  const publicDir = fileURLToPath(new URL('./public', import.meta.url))
-  const repoPublicAssets = listRepoPublicAssets(publicDir)
+  const root = fileURLToPath(new URL('.', import.meta.url))
   const buildRev = resolveBuildRev() || Date.now().toString(36)
 
   return {
     root: 'web',
     base: '/',
     publicDir: '../public',
-    plugins: [vue(), tailwindcss(), routeHints(), excludeHeavyDeco()],
+    plugins: [vue(), tailwindcss(), routeHints(), staticAssets(root)],
     define: {
-      __REPO_PUBLIC_ASSETS__: JSON.stringify(repoPublicAssets),
       __BUILD_REV__: JSON.stringify(buildRev),
     },
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./web/src', import.meta.url)),
+        '@shared': fileURLToPath(new URL('./shared', import.meta.url)),
       },
     },
     worker: { format: 'es' as const },

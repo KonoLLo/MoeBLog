@@ -5,7 +5,7 @@ import { cached, invalidate } from '../../lib/cache'
 import { publicSourceLevels, setSourceSpecial } from '../../lib/sourceLevel'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
-import { patchComicSourceScript } from './sourcePatch'
+import { patchComicSourceScript } from '../../../shared/media/sourcePatch'
 import {
   BOOK_PUBLIC_CONFIG_SUMMARY_COLUMNS,
   allowedHostsForSource,

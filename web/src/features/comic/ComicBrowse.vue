@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { ChevronRight } from 'lucide-vue-next'
 import MediaCard from '@/components/MediaCard.vue'
-import ComicImage from '@/components/ComicImage.vue'
+import ReaderImage from '@/features/reader/ReaderImage.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
-import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
-import { selectedPublicSearchValues } from '@/lib/comicPublicSearch'
+import ComicTagSearchBar from './ComicTagSearchBar.vue'
+import { selectedPublicSearchValues } from './comicPublicSearch'
 import MediaGrid from '@/components/MediaGrid.vue'
-import Discovery from '@/components/Discovery.vue'
+import Discovery from '@/features/reader/Discovery.vue'
 import { PAGE_SIZE } from '@/lib/mediaPages'
 import type { ComicPageModel } from './useComicPage'
 
@@ -56,7 +56,7 @@ function changeFilter(index: number, value: string | number) {
     @saved="openSaved" @resume="openSaved($event, true)" @more="onMore"
   >
     <template #cover="{item}">
-      <ComicImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
+      <ReaderImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
     </template>
     <template #catalog>
@@ -117,7 +117,7 @@ function changeFilter(index: number, value: string | number) {
             @click="openComic(c.sourceKey, c.id)"
           >
             <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
-              <ComicImage
+              <ReaderImage
                 :src="c.cover"
                 worker
                 thumb
@@ -206,7 +206,7 @@ function changeFilter(index: number, value: string | number) {
           @click="openComic(c.sourceKey, c.id)"
         >
           <template v-if="thumbWorker[c.sourceKey] && c.cover" #cover>
-            <ComicImage
+            <ReaderImage
               :src="c.cover"
               worker
               thumb

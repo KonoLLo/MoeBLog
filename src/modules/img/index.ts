@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { activeBackend, backendFor, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
-import { validThumbnail, MAX_THUMB_BYTES } from '../../lib/imageThumbnail'
+import { validThumbnail, MAX_THUMB_BYTES } from '../../../shared/image/imageThumbnail'
 import { cacheJson, invalidate, invalidatePrefix } from '../../lib/cache'
 
 const img = new Hono<{ Bindings: Bindings }>()

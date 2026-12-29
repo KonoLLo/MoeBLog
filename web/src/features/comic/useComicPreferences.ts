@@ -1,6 +1,6 @@
 import { onMounted, reactive, ref } from 'vue'
 import { toast } from '@/lib/toast'
-import { getComicSpecific, setComicSpecific, type ComicSpecificField, type ComicSpecificValues, type ComicSpecificPatch } from '@/lib/comicSpecificPrefs'
+import { getComicSpecific, setComicSpecific, type ComicSpecificField, type ComicSpecificValues, type ComicSpecificPatch } from './comicSpecificPrefs'
 import type { Ref } from 'vue'
 /** 漫画阅读设置单独一个键，不和小说共用 moehub_read_prefs，免得两边互相覆盖 */
 const PREF_KEY = 'moehub_comic_prefs'

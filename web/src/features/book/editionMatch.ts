@@ -1,4 +1,4 @@
-import { isReadableChapter, type Chapter } from '@/lib/chapterChoice'
+import { isReadableChapter, type Chapter } from './chapterChoice'
 
 type Work = { name: string; author?: string }
 

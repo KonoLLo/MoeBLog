@@ -1,0 +1,11 @@
+// 小说源解析的公共入口。页面及其他调用方统一从这里导入。
+export { isLegadoDataAddress, sourceMediaKind, type BookMediaKind } from './legadoAddress'
+export type { Chapter } from '../chapterChoice'
+export type { BookFetchOptions, BookSource, BookItem, BookInfo } from './types'
+export { tocDirection } from './rules'
+export { pollutedBookText, pollutedBookRaw, sanitize } from './markup'
+export { search } from './search'
+export { type ExploreCategory, parseStaticExploreText, parseExploreUrl, explore } from './explore'
+export { bookInfo } from './details'
+export { type BookTocResult, tocResult, toc } from './directory'
+export { content, cachedBodyKeys, cachedBody, chapterContentTitle, chapterContent, chapterImageResources } from './content'

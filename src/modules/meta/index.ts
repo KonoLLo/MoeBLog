@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { cached } from '../../lib/cache'
 import { getPublicSiteConfig, sanitizeSiteConfig, readSiteConfig, sanitizeCoverAlbumName } from '../../lib/site'
-import { publicImageUrl } from '../../lib/imageVariants'
+import { publicImageUrl } from '../../../shared/image/imageVariants'
 
 const meta = new Hono<{ Bindings: Bindings }>()
 

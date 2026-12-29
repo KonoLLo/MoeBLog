@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { bookKind } from '@/lib/sourceSnapshot'
+import { bookKind } from '@/features/reader/sourceSnapshot'
 import { PAGE_SIZE } from '@/lib/mediaPages'
-import Discovery from '@/components/Discovery.vue'
+import Discovery from '@/features/reader/Discovery.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import PageNav from '@/components/PageNav.vue'

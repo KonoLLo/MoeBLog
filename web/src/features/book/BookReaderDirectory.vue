@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { chapterKey } from '@/lib/chapterChoice'
+import { chapterKey } from './chapterChoice'
 import PageNav from '@/components/PageNav.vue'
 import { Search, X } from 'lucide-vue-next'
 import type { BookPage } from './useBookPage'

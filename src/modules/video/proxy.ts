@@ -9,10 +9,10 @@ import {
   fetchWithTimeout,
   readBoundedBody,
   withIdleStreamTimeout,
-  isPublicHost,
   parsePublicHttpUrl,
   safeEqual,
 } from '../../lib/net'
+import { isPublicHost } from '../../../shared/validation/publicHost'
 
 type Env = { Bindings: Bindings }
 

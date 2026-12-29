@@ -1,8 +1,8 @@
-import { isReadableChapter, nextChapterBoundary, readable } from '@/lib/chapterChoice'
+import { isReadableChapter, nextChapterBoundary, readable } from './chapterChoice'
 import {
   bookInfo, chapterContent, chapterContentTitle, chapterImageResources, sourceMediaKind, tocResult,
   type BookItem, type BookSource, type Chapter,
-} from '@/lib/bookSource'
+} from './source'
 
 export type Candidate = BookItem & { srcIndex: number }
 export type Edition = Awaited<ReturnType<typeof loadEdition>> & {

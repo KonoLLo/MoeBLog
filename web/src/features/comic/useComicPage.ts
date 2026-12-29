@@ -1,6 +1,6 @@
 import { toast } from '@/lib/toast'
 import { episodeKey } from './navigation'
-import type { Picture } from '@/lib/shelfUpdates'
+import type { Picture } from '@/lib/shelfTypes'
 import { useComicNavigation } from './navigation'
 import { useComicSources } from './useComicSources'
 import { useComicSearch } from './useComicSearch'

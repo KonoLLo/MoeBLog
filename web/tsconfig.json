@@ -13,8 +13,9 @@
     "resolveJsonModule": true,
     "types": ["vite/client"],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@shared/*": ["../shared/*"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.vue", "vite-env.d.ts"]
+  "include": ["src/**/*.ts", "src/**/*.vue", "vite-env.d.ts", "../shared/**/*.ts"]
 }

@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { type Chapter } from '@/lib/bookSource'
+import { type Chapter } from './source'
 
 // 详情切换和阅读器共用的当前章节、正文与图片位置。
 export function useBookReaderState() {

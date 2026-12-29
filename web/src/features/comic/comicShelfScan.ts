@@ -1,7 +1,7 @@
-import { callSource, type Comic, type Chapter } from '@/lib/comicWorker'
-import type { Scanner } from '@/lib/shelfUpdates'
-import { comicMapTagEntries } from '@/lib/comicMapTags'
-import { chapterNumber } from '@/lib/chapterSearch'
+import { callSource, type Comic, type Chapter } from './comicWorker'
+import type { Scanner } from '@/features/reader/shelfUpdates'
+import { comicMapTagEntries } from './comicMapTags'
+import { chapterNumber } from '@/features/reader/chapterSearch'
 import { episodeKey } from './navigation'
 import type { ComicSourcesModel } from './useComicSources'
 

@@ -18,19 +18,22 @@ import {
   X,
 } from 'lucide-vue-next'
 import { measure, within } from '@/lib/mediaRuntime'
-import { sameEdition, editionLabel } from '@/lib/videoEdition'
-import { canApplyProbe, coolingDown, episodeLabel, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality } from '@/lib/videoQuality'
+import { sameEdition, editionLabel } from '@/features/video/videoEdition'
+import { canApplyProbe, coolingDown, episodeLabel, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality } from '@/features/video/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
 import { api } from '@/lib/api'
 import { useOwnerProgress } from '@/lib/ownerProgress'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { immersive } from '@/lib/immersive'
-import { useVideoPlayer, type VideoDetail } from '@/composables/useVideoPlayer'
-import { historyKey, videoPoster, mergeHistory, readLocalHistory, saveLocalHistory, type ProgressItem } from '@/lib/videoHistory'
-import { searchKey } from '@/lib/videoResults'
-import { aggregateSearch, loadVideoSearchScope, type GroupedVideo } from '@/lib/videoSearch'
+import { useVideoPlayer, type VideoDetail } from '@/features/video/useVideoPlayer'
+import { historyKey, videoPoster, mergeHistory, readLocalHistory, saveLocalHistory, type ProgressItem } from '@/features/video/videoHistory'
+import { searchKey } from '@/features/video/videoResults'
+import { aggregateSearch, loadVideoSearchScope, type GroupedVideo } from '@/features/video/videoSearch'
 import { levelMap, sourceLabel, type SourceLevel, type SourceLevels } from '@/lib/sourceSearch'
+import { PAGE_SIZE } from '@/lib/mediaPages'
+import { BROWSE_SORTS, useVideoBrowse } from '@/features/video/useVideoBrowse'
+import { useVideoFeeds, type AnimeItem } from '@/features/video/useVideoFeeds'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import PageNav from '@/components/PageNav.vue'
@@ -39,37 +42,17 @@ import BrowseHero from '@/components/BrowseHero.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
-import RecentList from '@/components/RecentList.vue'
+import RecentList from '@/features/video/RecentList.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
-
-interface VideoItem {
-  siteId: number
-  siteName: string
-  vodId: string
-  name: string
-  pic: string
-  remarks?: string
-  year?: string
-  category?: string
-}
-interface AnimeItem {
-  id: string
-  title: string
-  cover: string | null
-  score: number | null
-  url: string | null
-}
 
 type Stage = 'home' | 'search' | 'browse' | 'play'
 
 const stage = ref<Stage>('home')
 const mountScope = new RequestScope()
 const mountSignal = mountScope.next()
-const browseScope = new RequestScope()
 const searchScope = new RequestScope()
 const detailScope = new RequestScope()
 const q = ref('')
-const loading = ref(true)
 const searching = ref(false)
 const err = ref('')
 /** 分批回来的进度，用来在慢源还没返回时告诉用户「不是卡住了」 */
@@ -88,11 +71,15 @@ watch([ownerProgress.mode,ownerProgress.recent],()=>{
     ? Object.values(ownerProgress.recent.value).sort((a,b)=>b.at-a.at).slice(0,20)
     : ownerProgress.mode.value === 'guest' ? readLocalHistory() : []
 })
-const anime = ref<AnimeItem[]>([])
-/** 首页只留「新番放送 + 热门电影 + 热门剧集」三块，豆瓣两行回来前先铺骨架 */
 
-/** 按站点浏览：'all' 聚合全部站，数字为单个采集站 */
-const browseSite = ref<'all' | number>('all')
+const { anime, douban, loading, loadHomeFeeds } = useVideoFeeds(mountSignal)
+const {
+  browseSite, browseItems, browsePage, browseHasNext, browseLoading, browseErr,
+  browseSort, browseYear, browseYearOptions, browseCategory, catalogLoading, catalogNames,
+  categoryNames, filteredBrowseItems, browseEmpty, pickCategory, pickBrowseSite,
+  gotoBrowsePage, clearBrowseFilters, abortBrowse,
+} = useVideoBrowse(mountSignal, () => { stage.value = 'browse' })
+
 async function searchTargets(signal?: AbortSignal) {
   const scope = await loadVideoSearchScope(signal)
   if (signal?.aborted) return { ids: [] }
@@ -101,85 +88,9 @@ async function searchTargets(signal?: AbortSignal) {
   return { ids: scope.ids }
 }
 
-import {mediaPages,PAGE_SIZE} from '@/lib/mediaPages'
-let upstreamPage = 1, upstreamOffset = 0
-const browsePool=mediaPages<VideoItem>(x=>JSON.stringify([x.siteId,x.vodId]),true)
 const resultPage=ref(1)
 function showPage(n:number){resultPage.value=n;window.scrollTo(0,0)}
-const browseItems = ref<VideoItem[]>([])
-const browsePage = ref(1)
-const browseHasNext = ref(false)
-const browseLoading = ref(false)
-const browseErr = ref('')
-/** 浏览页筛选：排序和年份都在当前页结果里做，不额外压源站 */
-const browseSort = ref<'default' | 'name'>('default')
-const BROWSE_SORTS = [
-  { value: 'default', label: '默认排序' },
-  { value: 'name', label: '按片名' },
-]
-const browseYear = ref('')
-const browseCategory = ref('')
-const categoryRows = ref<{ site: number; name: string }[]>([])
-const catalogLoading = ref(false)
-const catalogNames = computed(() => [...new Set(categoryRows.value
-  .filter(row => browseSite.value === 'all' || row.site === browseSite.value)
-  .map(row => row.name))])
-function pageTags(item: VideoItem) {
-  return (item.category || '').split(/[,，、/|]+/).map(s => s.trim()).filter(Boolean)
-}
-const commonCategories = ['电影', '电影片', '电视剧', '连续剧', '国产剧', '动漫', '动漫片', '综艺', '综艺片', '短剧', '纪录片', '动作片', '喜剧片', '爱情片', '科幻片']
-const categoryNames = computed(() => {
-  const names = new Set(catalogNames.value.length ? catalogNames.value : browseItems.value.flatMap(pageTags))
-  const popular = commonCategories.filter(name => names.delete(name))
-  return [...popular, ...names]
-})
-async function loadCategories() {
-  if (catalogLoading.value || categoryRows.value.length) return
-  catalogLoading.value = true
-  try {
-    const data = await api<{ categories: { site: number; name: string }[] }>('/api/video/categories', { signal: mountSignal })
-    categoryRows.value = data.categories || []
-  } catch {
-    // 目录不可用时仍能按本页标签筛选。
-  } finally {
-    catalogLoading.value = false
-  }
-}
-function pickCategory(name: string) {
-  if (browseCategory.value === name && !browseErr.value) return
-  browseCategory.value = name
-  browseYear.value = ''
-  if (catalogNames.value.length) openBrowse(browseSite.value, 1)
-}
-const browseYears = computed(() => {
-  const ys = new Set<string>()
-  for (const it of browseItems.value) {
-    const y = (it.year || '').match(/\d{4}/)?.[0]
-    if (y) ys.add(y)
-  }
-  return [...ys].sort((a, b) => Number(b) - Number(a))
-})
-const browseYearOptions = computed(() => [
-  { value: '', label: '全部年份' },
-  ...browseYears.value.map((y) => ({ value: y, label: y })),
-  ...(browseYear.value && !browseYears.value.includes(browseYear.value)
-    ? [{ value: browseYear.value, label: browseYear.value }]
-    : []),
-])
-const filteredBrowseItems = computed(() => {
-  let list = browseItems.value
-  if (browseCategory.value && !catalogNames.value.length) {
-    list = list.filter(it => pageTags(it).includes(browseCategory.value))
-  }
-  if (browseYear.value) list = list.filter((it) => (it.year || '').includes(browseYear.value))
-  return browseSort.value === 'name' ? [...list].sort((a, b) => a.name.localeCompare(b.name, 'zh')) : list
-})
-const browseEmpty = computed(() => {
-  if (browseCategory.value && !browseItems.value.length) return '该分类本页暂无内容，请切换分类或返回上一页'
-  if (!browseItems.value.length) return '这个站点暂时没有可浏览的内容'
-  if (!filteredBrowseItems.value.length) return '当前筛选下没有内容'
-  return ''
-})
+
 const resolvingPosters = new Set<string>()
 const posters = ref(new Map<string, string>())
 const posterKey = (item: ProgressItem) => JSON.stringify([item.site_name, item.video_id])
@@ -253,32 +164,6 @@ function recordVideo(item: ProgressItem, force: boolean) {
   }
 }
 
-/** 豆瓣榜单：首页的热门分区。采集站只有片名没有热度，榜单告诉人现在什么火 */
-interface DoubanItem {
-  id: string
-  title: string
-  poster: string
-  rate: string
-  year: string
-}
-
-const DOUBAN_SECTIONS = [
-  { title: '热门电影', type: 'movie', tag: '热门' },
-  { title: '热门剧集', type: 'tv', tag: '热门' },
-]
-
-const douban = ref<{ title: string; items: DoubanItem[] }[]>([])
-
-async function loadDouban(signal: AbortSignal) {
-  await Promise.allSettled(DOUBAN_SECTIONS.map(async (s) => {
-    const { list } = await api<{ list: DoubanItem[] }>(
-      `/api/video/douban?type=${s.type}&tag=${encodeURIComponent(s.tag)}&limit=18`,
-      { signal },
-    )
-    if (!signal.aborted && list.length) douban.value.push({ title: s.title, items: list })
-  }))
-}
-
 /** 豆瓣条目没有采集站的 vodId，只能拿片名去搜 */
 function searchByName(name: string) {
   q.value = name
@@ -301,75 +186,6 @@ async function fetchSites(signal: AbortSignal) {
   } catch {
     if (!signal?.aborted) siteList.value = []
   }
-}
-
-/** 不搜索也能找片：按采集站翻最新列表，按展示页缓存各批次的剩余条目 */
-let browseSeq = 0
-
-async function openBrowse(site: 'all' | number = 'all', page = 1, reset = true) {
-  const seq = ++browseSeq
-  const signal = browseScope.next()
-  stage.value = 'browse'
-  browseSite.value = site
-  browseLoading.value = true
-  browseErr.value = ''
-  if (reset) {
-    browsePage.value = 1
-    browseItems.value = []
-    browseHasNext.value = false
-  }
-  try {
-    const batch = await browsePool(page, signal, async n => {
-      if (n === 1) {
-        upstreamPage = 1
-        upstreamOffset = 0
-      }
-      const qs = 'page=' + upstreamPage + '&offset=' + upstreamOffset + (site === 'all' ? '' : '&site=' + site)
-        + (browseCategory.value && catalogNames.value.length ? '&category=' + encodeURIComponent(browseCategory.value) : '')
-      const r = await api<{ items: VideoItem[]; nextOffset?: number; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
-      if (signal.aborted || seq !== browseSeq) throw new DOMException('Cancelled', 'AbortError')
-      upstreamOffset = r.nextOffset || 0
-      if (!upstreamOffset) upstreamPage++
-      return { items: r.items || [], more: !!r.hasNext }
-    }, reset)
-    if (seq !== browseSeq || signal.aborted) return
-    if (page > 1 && !batch.items.length) {
-      browseHasNext.value = false
-      return
-    }
-    browsePage.value = page
-    browseItems.value = batch.items
-    browseHasNext.value = batch.more
-  } catch (e) {
-    if (isAbortError(e) || signal.aborted || seq !== browseSeq) return
-    const message = e instanceof Error ? e.message : '加载失败'
-    if (browseItems.value.length) toast(message, 'err')
-    else browseErr.value = message
-    return
-  } finally {
-    if (seq === browseSeq && !signal.aborted) browseLoading.value = false
-  }
-  if (seq === browseSeq && !signal.aborted) window.scrollTo({ top: 0, behavior: 'smooth' })
-}
-
-function gotoBrowsePage(page: number) {
-  if (!catalogNames.value.length) browseCategory.value = ''
-  openBrowse(browseSite.value, page, false)
-}
-
-/** 切站点时把筛选归位，避免带着上一站的年份看空列表 */
-function pickBrowseSite(site: 'all' | number) {
-  browseCategory.value = ''
-  void loadCategories()
-  browseSort.value = 'default'
-  browseYear.value = ''
-  openBrowse(site, 1)
-}
-
-function clearBrowseFilters() {
-  browseSort.value = 'default'
-  browseYear.value = ''
-  if (browseCategory.value) pickCategory('')
 }
 
 let searchSeq = 0
@@ -747,7 +563,7 @@ async function clearHistory(key?: string) {
 }
 
 function backHome() {
-  browseScope.abort()
+  abortBrowse()
   searchScope.abort()
   detailScope.abort()
   speedScope.abort()
@@ -765,23 +581,6 @@ function backFromPlay() {
   destroy()
   detail.value = null
   stage.value = playBack.value === 'search' || playBack.value === 'browse' ? playBack.value : 'home'
-}
-
-/** 今日番剧时刻表。和视频分区各拉各的，不互相等 */
-async function loadAnime(signal?: AbortSignal) {
-  try {
-    const src = localStorage.getItem('moehub_anime_src') || 'bangumi'
-    const d = await api<{ days: { weekday: number; items: AnimeItem[] }[] }>(
-      '/api/extra/schedule?source=' + src,
-      { signal },
-    )
-    if (signal?.aborted) return
-    const wd = ((new Date().getDay() + 6) % 7) + 1
-    const today = (d.days || []).find((x) => x.weekday === wd)
-    anime.value = today?.items ?? []
-  } catch {
-    if (!signal?.aborted) anime.value = []
-  }
 }
 
 /**
@@ -831,7 +630,7 @@ watch(stage, (s) => {
     detailScope.abort()
     speedScope.abort()
   }
-  if (s !== 'browse') browseScope.abort()
+  if (s !== 'browse') abortBrowse()
   if (s !== 'search') searchScope.abort()
 })
 
@@ -840,15 +639,6 @@ watch(epIndex, async () => {
   await nextTick()
   epList.value?.querySelector('.ep.on')?.scrollIntoView({ block: 'nearest' })
 })
-
-let feedsStarted = false
-function loadHomeFeeds() {
-  if (feedsStarted) return
-  feedsStarted = true
-  void Promise.allSettled([loadAnime(mountSignal), loadDouban(mountSignal)]).then(() => {
-    if (!mountSignal.aborted) loading.value = false
-  })
-}
 
 onMounted(() => {
   // 导航栏搜索框跳过来时带着 ?q=，直接进搜索结果
@@ -865,7 +655,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   speedScope.abort()
   mountScope.abort()
-  browseScope.abort()
+  abortBrowse()
   searchScope.abort()
   detailScope.abort()
   immersive.value = false
@@ -1288,445 +1078,7 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
-<style scoped>
-.video-categories {
-  margin-top: 6px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-}
-
-/* ---- 首页 ---- */
-.v-hint {
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-}
-.v-discover {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-}
-
-/* ---- 搜索结果 ---- */
-.v-topbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-/* ---- 播放工作区：播放器约 70%，选集和播放源约 30% ---- */
-.v-work {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.v-title {
-  overflow: hidden;
-  font-size: 18px;
-  font-weight: 800;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.v-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(260px, 3fr);
-  gap: 20px;
-  /* 用 stretch 而不是 start：右栏要撑到和左栏一样高，播放源卡片才贴得住播放器下沿 */
-  align-items: stretch;
-}
-.v-main {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 16px;
-}
-.v-side {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.player {
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--radius-panel-lg);
-  /* 播放器背景固定纯深色，不跟亮色主题走 */
-  background: #0b0d12;
-}
-
-.v-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.v-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.v-mode {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding-inline: 10px;
-  border-radius: var(--radius-tag);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-.v-mode.direct {
-  background: var(--ok-soft);
-  color: var(--ok);
-}
-.v-mode.proxy {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
-.v-mode.idle {
-  background: var(--color-surface-muted);
-  color: var(--color-text-subtle);
-}
-
-.v-intro {
-  padding: 20px 24px;
-}
-.v-intro p {
-  font-size: 14px;
-  line-height: 1.75;
-  color: var(--color-text-muted);
-}
-.v-more {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-primary);
-}
-
-.v-panel {
-  position: relative;
-  padding: 18px 20px;
-}
-.v-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-/* 选集 / 换源页签：等宽平分，底部主色下划线 */
-.v-tabs {
-  display: flex;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--color-border);
-}
-.v-tabs button {
-  position: relative;
-  display: inline-flex;
-  flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 4px 10px;
-  margin-bottom: -1px;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--color-text-subtle);
-  transition: color var(--dur-fast) var(--ease-out);
-}
-.v-tabs button::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: transparent;
-  transition: background var(--dur-fast) var(--ease-out);
-}
-.v-tabs button:hover {
-  color: var(--color-text-muted);
-}
-.v-tabs button.on {
-  color: var(--color-primary);
-}
-.v-tabs button.on::after {
-  background: var(--color-primary);
-}
-.v-tab-count {
-  min-width: 20px;
-  padding-inline: 5px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--color-surface-muted);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-  color: var(--color-text-subtle);
-}
-.v-tabs button.on .v-tab-count {
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-
-/* 页签下的子行：左侧当前集/源信息，右侧排序与更多操作 */
-.v-subbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.v-subinfo {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  font-size: 12.5px;
-  color: var(--color-text-subtle);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.v-subactions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-}
-.v-ico {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-tag);
-  color: var(--color-text-subtle);
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.v-ico:hover:not(:disabled) {
-  background: var(--color-surface-muted);
-  color: var(--color-text);
-}
-.v-ico:disabled {
-  opacity: 0.4;
-}
-.v-menu-wrap {
-  position: relative;
-}
-.v-menu {
-  position: absolute;
-  top: 32px;
-  right: 0;
-  z-index: 20;
-  display: flex;
-  min-width: 132px;
-  flex-direction: column;
-  padding: 4px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-  background: var(--color-surface);
-  box-shadow: var(--sh-2);
-}
-.v-menu button {
-  padding: 8px 10px;
-  border-radius: var(--radius-tag);
-  font-size: 12.5px;
-  font-weight: 600;
-  text-align: left;
-  color: var(--color-text-muted);
-}
-.v-menu button:hover:not(:disabled) {
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.v-menu button:disabled {
-  opacity: 0.4;
-}
-.v-note {
-  margin-top: 12px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--color-text-subtle);
-}
-
-/* 选集：紧凑网格，长列表在面板内滚动，不无限拉长页面 */
-.v-eps {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  max-height: 320px;
-  overflow-y: auto;
-}
-.ep {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  height: 36px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.ep:hover {
-  border-color: var(--primary-line);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.ep.on {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--on-primary);
-}
-
-/* 播放源：状态条目，最快源和备用源一眼能分开 */
-.src {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 10px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
-  text-align: left;
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-.src + .src {
-  margin-top: 8px;
-}
-.src:hover {
-  border-color: var(--primary-line);
-}
-.src.on {
-  border-color: var(--color-primary);
-  background: var(--color-primary-soft);
-}
-.src-name {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  font-size: 13.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.src.on .src-name {
-  color: var(--color-primary-hover);
-}
-.src-state {
-  flex: none;
-  font-size: 12px;
-  color: var(--color-text-subtle);
-}
-.src-ms {
-  flex: none;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-text-muted);
-}
-
-/* 展开的备用源在卡片内滚，不把右栏顶出去 */
-.v-alts {
-  max-height: 232px;
-  margin-top: 8px;
-  overflow-y: auto;
-}
-.v-alts-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  margin-top: 10px;
-  padding: 8px;
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-control);
-  font-size: 12.5px;
-  color: var(--color-text-muted);
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.v-alts-toggle:hover {
-  border-color: var(--primary-line);
-  color: var(--color-primary);
-}
-
-/* ---- 影院模式 ---- */
-.v-work.cinema {
-  max-width: 1680px;
-  margin-inline: auto;
-  padding-inline: clamp(16px, 3vw, 36px);
-}
-/* 影院模式下右栏收进抽屉，播放器吃满整行 */
-.v-work.cinema .v-grid {
-  grid-template-columns: minmax(0, 1fr);
-}
-.v-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 4px;
-}
-.v-side.is-drawer {
-  position: fixed;
-  top: 0;
-  right: 0;
-  z-index: 130;
-  width: min(380px, 92vw);
-  height: 100dvh;
-  padding: 18px 16px 24px;
-  overflow-y: auto;
-  background: var(--color-page);
-  border-left: 1px solid var(--color-border);
-  transform: translateX(100%);
-  transition: transform var(--dur-normal) var(--ease-out);
-}
-.v-side.is-drawer.open {
-  transform: translateX(0);
-}
-.v-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  background: rgba(12, 14, 28, 0.45);
-}
-
-/* ---- 平板与手机 ---- */
-@media (max-width: 1100px) {
-  .v-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .v-eps {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-}
-@media (max-width: 640px) {
-  .v-eps {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .v-topbar { flex-wrap: wrap; gap: 8px; }
-  .v-topbar .btn, .v-actions .btn { min-height: 42px; }
-  .v-topbar .v-title { order: 1; flex: 0 0 100%; white-space: normal; overflow-wrap: anywhere; }
-  .v-topbar > span { order: 2; max-width: 100%; overflow-wrap: anywhere; height: auto; min-height: 28px; white-space: normal; }
-  .v-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
-}
-@media (min-width: 440px) and (max-width: 640px) {
-  .v-actions { grid-template-columns: repeat(4, minmax(0,1fr)); }
-  .v-actions .btn { padding-inline: 5px; }
-}
-</style>
+<style scoped src="../features/video/video.css"></style>
 
 <style>
 /* 网页全屏时 Artplayer 会移到 body 下，只针对本站 iOS 视频隐藏重复的原生控件。 */

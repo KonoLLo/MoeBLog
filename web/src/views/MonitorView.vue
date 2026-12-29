@@ -13,7 +13,7 @@ import {
 import { api } from '@/lib/api'
 import { RequestScope } from '@/lib/abort'
 import { fmtAgo, fmtSize } from '@/lib/format'
-import Sparkline from '@/components/Sparkline.vue'
+import Sparkline from '@/features/monitor/Sparkline.vue'
 import { publicAssetUrl } from '@/lib/assets'
 import { useSiteConfig } from '@/lib/siteConfig'
 

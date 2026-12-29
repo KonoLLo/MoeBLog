@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { originalOnPreviewError } from '@/lib/imageThumbnail'
+import { originalOnPreviewError } from '@/features/gallery/imageThumbnail'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Folder, Loader2 } from 'lucide-vue-next'

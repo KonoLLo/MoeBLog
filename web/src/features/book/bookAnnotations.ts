@@ -1,4 +1,4 @@
-import { chapterUrls, isReadableChapter, type Chapter } from '@/lib/chapterChoice'
+import { chapterUrls, isReadableChapter, type Chapter } from './chapterChoice'
 import { ruleKeys } from './cleanupRules'
 import { volumeNames, matchEdition } from './editionMatch'
 import type { TextAnchor } from './textAnchor'

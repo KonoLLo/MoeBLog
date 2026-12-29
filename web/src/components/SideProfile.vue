@@ -19,7 +19,7 @@ import {
 } from 'lucide-vue-next'
 import Avatar from '@/components/Avatar.vue'
 import Hitokoto from '@/components/Hitokoto.vue'
-import MusicCard from '@/components/MusicCard.vue'
+import MusicCard from '@/features/music/MusicCard.vue'
 import { api, put } from '@/lib/api'
 import { RequestScope } from '@/lib/abort'
 import { whenPageLoaded } from '@/lib/postLoad'

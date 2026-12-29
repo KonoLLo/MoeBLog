@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeftRight, Check, Download, Minus, NotebookPen, Pause, Play, Plus, Search, TextQuote } from 'lucide-vue-next'
-import ReaderSlider from '@/components/ReaderSlider.vue'
-import ReaderSettings from '@/components/ReaderSettings.vue'
+import ReaderSlider from '@/features/reader/ReaderSlider.vue'
+import ReaderSettings from '@/features/reader/ReaderSettings.vue'
 import type { BookPage } from './useBookPage'
 
 const props = defineProps<{ model: BookPage['reader']; changed: boolean; original: boolean }>()

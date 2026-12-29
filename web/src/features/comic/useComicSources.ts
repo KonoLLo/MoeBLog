@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { api } from '@/lib/api'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import { cacheDelete, cached, TTL } from '@/lib/sessionCache'
-import { imagePipeline, loadSources, type LoadedSource } from '@/lib/comicWorker'
+import { imagePipeline, loadSources, type LoadedSource } from './comicWorker'
 import { levelMap, sourceLabel, type SourceLevels } from '@/lib/sourceSearch'
 import type { ComicNavigation } from './navigation'
 

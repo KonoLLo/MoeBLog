@@ -9,7 +9,7 @@ import { useBookAnnotations } from './useBookAnnotations'
 import BookAnnotationDialog from './BookAnnotationDialog.vue'
 import type { BookPage } from './useBookPage'
 
-const ReaderImage=defineAsyncComponent(()=>import('@/components/ComicImage.vue'))
+const ReaderImage=defineAsyncComponent(()=>import('@/features/reader/ReaderImage.vue'))
 const props = defineProps<{ model: BookPage['reader'] }>()
 const { err, chromeVisible, showToc, showSet, cleaning, switching } = props.model.nav
 const cleanup=useChapterCleanup(props.model)

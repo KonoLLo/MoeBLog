@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
-import { swipeStep, verticalPageFits, verticalSwipeStep } from '@/lib/comicReading'
-import { tapZone } from '@/lib/readerTap'
+import { swipeStep } from '@/features/reader/swipeStep'
+import { verticalPageFits, verticalSwipeStep } from './comicReading'
+import { tapZone } from '@/features/reader/readerTap'
 import type { ComicNavigation } from './navigation'
 import type { ComicPreferencesModel } from './useComicPreferences'
 

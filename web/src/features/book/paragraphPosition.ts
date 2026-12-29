@@ -1,4 +1,4 @@
-import { bounded } from '@/lib/bookPaging'
+import { bounded } from './bookPaging'
 
 // A chapter can be rich HTML or plain text separated by BRs. Cache the
 // ordered DOM anchors until Vue replaces the rendered source.

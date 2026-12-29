@@ -6,7 +6,7 @@ import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
 import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
 import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_SITE_CONFIG_KEYS, readSiteConfig, sanitizeLive2dModelValue, sanitizeCoverAlbumName } from '../../lib/site'
-import { isMetingConfigKey, sanitizeMetingValue } from '../../lib/metingConfig'
+import { isMetingConfigKey, sanitizeMetingValue } from '../../../shared/media/metingConfig'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{2,63}$/
 

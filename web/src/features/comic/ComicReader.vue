@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { ArrowLeft, Bookmark, Pause, Play, ChevronsLeft, ChevronsRight, LayoutGrid, Loader2, Settings2, X } from 'lucide-vue-next'
-import ReaderSlider from '@/components/ReaderSlider.vue'
-import ReaderSettings from '@/components/ReaderSettings.vue'
-import ComicImage from '@/components/ComicImage.vue'
+import ReaderSlider from '@/features/reader/ReaderSlider.vue'
+import ReaderSettings from '@/features/reader/ReaderSettings.vue'
+import ReaderImage from '@/features/reader/ReaderImage.vue'
 import PageNav from '@/components/PageNav.vue'
-import ComicChapterGroupPicker from '@/components/ComicChapterGroupPicker.vue'
+import ComicChapterGroupPicker from './ComicChapterGroupPicker.vue'
 import { episodeKey } from './navigation'
 import { comicLabels } from './comicShelfScan'
-import { itemKey } from '@/lib/shelfUpdates'
-import { spreadEnd } from '@/lib/comicReading'
+import { itemKey } from '@/features/reader/shelfUpdates'
+import { spreadEnd } from './comicReading'
 import { computed } from 'vue'
 import type { ComicPageModel } from './useComicPage'
 
@@ -98,7 +98,7 @@ function moveTouch(event: TouchEvent) {
       @touchend="swipeEnd" @touchcancel.passive="cancelSwipe">
       <div class="overflow-x-auto" :class="{ 'c-paged': rprefs.pages, zoomed: rprefs.zoom !== 100, 'vertical-page-fit': verticalPageActive }">
         <div :ref="props.model.reader.strip" class="c-pages" :style="{width:rprefs.zoom+'%', flexDirection:rprefs.pages?(rprefs.rtl?'row-reverse':'row'):'column',gap:rprefs.gap+'px'}">
-          <ComicImage
+          <ReaderImage
             v-for="({url,i,ahead,ep,chapter},n) in pages"
             :key="rprefs.pages+'-'+chapter+'-'+i+'-'+url"
             v-show="!ahead"

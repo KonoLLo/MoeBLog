@@ -12,7 +12,7 @@ import SiteExtras from '@/components/SiteExtras.vue'
 import SiteCodeInjector from '@/components/SiteCodeInjector.vue'
 import SakuraPetals from '@/components/SakuraPetals.vue'
 import DecoBackdrop from '@/components/DecoBackdrop.vue'
-import TavernPortalTransition from '@/components/tavern/TavernPortalTransition.vue'
+import TavernPortalTransition from '@/features/tavern/TavernPortalTransition.vue'
 import { prefs } from '@/lib/prefs'
 import { immersive } from '@/lib/immersive'
 

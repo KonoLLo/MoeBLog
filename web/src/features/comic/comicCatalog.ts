@@ -1,5 +1,5 @@
-import { callSource, type Comic, type LoadedSource } from '@/lib/comicWorker'
-import { exploreTarget } from '@/lib/comicExploreTarget'
+import { callSource, type Comic, type LoadedSource } from './comicWorker'
+import { exploreTarget } from './comicExploreTarget'
 import { runSources } from '@/lib/mediaTasks'
 import { measure, within } from '@/lib/mediaRuntime'
 import { throwIfAborted } from '@/lib/abort'

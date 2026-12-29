@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeftRight, Check, Loader2, X } from 'lucide-vue-next'
-import { isReadableChapter } from '@/lib/chapterChoice'
+import { isReadableChapter } from './chapterChoice'
 import { volumeNames } from './editionMatch'
 import type { BookSwitch, SwitchRange } from './useBookSwitch'
 

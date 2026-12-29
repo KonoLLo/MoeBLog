@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import MediaCard from '@/components/MediaCard.vue'
-import ComicImage from '@/components/ComicImage.vue'
-import ComicPreview from '@/components/ComicPreview.vue'
+import ReaderImage from '@/features/reader/ReaderImage.vue'
+import ComicPreview from './ComicPreview.vue'
 import PageNav from '@/components/PageNav.vue'
-import ChapterDirectory from '@/components/ChapterDirectory.vue'
-import DetailActions from '@/components/DetailActions.vue'
-import ComicChapterGroupPicker from '@/components/ComicChapterGroupPicker.vue'
+import ChapterDirectory from '@/features/reader/ChapterDirectory.vue'
+import DetailActions from '@/features/reader/DetailActions.vue'
+import ComicChapterGroupPicker from './ComicChapterGroupPicker.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import { episodeKey } from './navigation'
 import { comicLabels } from './comicShelfScan'
@@ -40,7 +40,7 @@ const { backHome } = props.model
     </div>
 
     <section v-else-if="detail" class="card c-info">
-      <ComicImage
+      <ReaderImage
         v-if="detail.cover"
         :src="detail.cover"
         :worker="!!curComic && !!thumbWorker[curComic.sourceKey]"
@@ -122,7 +122,7 @@ const { backHome } = props.model
         <MediaCard v-for="item in tagResults.list" :key="item.id" :title="item.title || item.id"
           :sub="item.subTitle" :cover="item.cover" @click="curComic && openComic(curComic.sourceKey,item.id)">
           <template v-if="thumbWorker[curComic.sourceKey] && item.cover" #cover>
-            <ComicImage :src="item.cover" worker thumb :source-key="curComic.sourceKey" :comic-id="item.id"
+            <ReaderImage :src="item.cover" worker thumb :source-key="curComic.sourceKey" :comic-id="item.id"
               ep-id="" wrap-class="h-full" img-class="h-full w-full object-cover" />
           </template>
         </MediaCard>

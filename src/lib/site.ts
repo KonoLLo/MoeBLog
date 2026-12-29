@@ -1,6 +1,6 @@
 import type { Bindings } from './types'
 import { cached } from './cache'
-import { isMetingConfigKey, sanitizeMetingValue } from './metingConfig'
+import { isMetingConfigKey, sanitizeMetingValue } from '../../shared/media/metingConfig'
 
 export const SITE_DEFAULTS = {
   posts_per_page: 10,

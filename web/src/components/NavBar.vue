@@ -17,7 +17,7 @@ import { parseNavMenu, type NavItem } from '@/lib/nav'
 import { clickDisclosure, type DisclosureState } from '@/lib/navDisclosure'
 import { preloadAstralAssets } from '@/lib/astralAssets'
 import { preloadRoute } from '@/router'
-import { isTavernConfigured, warmTavernOrigin } from '@/lib/tavern'
+import { isTavernConfigured, warmTavernOrigin } from '@/features/tavern/tavern'
 
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'

@@ -3,7 +3,7 @@ import type { Bindings } from '../../lib/types'
 import { getPublicSiteConfig, sanitizeCoverAlbumName } from '../../lib/site'
 import { requireAdmin } from '../../lib/auth'
 import { cached, invalidate, invalidatePrefix } from '../../lib/cache'
-import { albumImageIds } from '../../lib/galleryAlbumBatch'
+import { albumImageIds } from '../../../shared/image/galleryAlbumBatch'
 import { fetchAniList, fetchBangumi, proxyBangumiCover, SCHEDULE_SOURCES } from './schedule'
 
 const extra = new Hono<{ Bindings: Bindings }>()
