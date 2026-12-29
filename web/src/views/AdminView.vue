@@ -14,7 +14,6 @@ import {
   Globe,
   Image as ImageIcon,
   Loader2,
-  Lock,
   LogOut,
   Menu,
   MessageSquare,
@@ -29,6 +28,7 @@ import {
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { SITE_DEFAULTS, useSiteConfig } from '@/lib/siteConfig'
+import SiteLogo from '@/components/SiteLogo.vue'
 import { useDraftGuard } from '@/features/admin/draft'
 import AdminNav from '@/features/admin/AdminNav.vue'
 import PostsPanel from '@/features/admin/PostsPanel.vue'
@@ -219,9 +219,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   <div v-else-if="!admin" class="mx-auto max-w-[380px] py-16">
     <form class="card p-8" @submit.prevent="login">
       <div class="mb-5 flex items-center gap-3">
-        <span class="grid size-11 place-items-center rounded-[14px] bg-gradient-to-br from-primary to-accent text-on-primary">
-          <Lock class="size-5" />
-        </span>
+        <SiteLogo class="size-11" />
         <div>
           <h1 class="text-[19px] font-extrabold">后台登录</h1>
           <p class="text-[12.5px] text-faint">写操作需要管理员密码</p>
@@ -255,7 +253,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   <div v-else class="adm" :class="{ 'is-collapsed': collapsed }">
     <aside class="adm-side">
       <div class="adm-side-head">
-        <span v-if="!collapsed" class="adm-brand">{{ siteName }}</span>
+        <span v-if="!collapsed" class="adm-brand">
+          <SiteLogo class="size-8" /><span class="truncate">{{ siteName }}</span>
+        </span>
         <button
           class="ico"
           type="button"
@@ -309,7 +309,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       <div v-if="drawer" class="adm-mask" @click.self="drawer = false">
         <div class="adm-drawer ui-layer-panel ui-layer-panel--left">
           <div class="adm-drawer-head">
-            <b class="adm-brand">{{ siteName }}</b>
+            <b class="adm-brand">
+              <SiteLogo class="size-8" /><span class="truncate">{{ siteName }}</span>
+            </b>
             <button class="ico" aria-label="关闭菜单" @click="drawer = false"><X class="size-4" /></button>
           </div>
           <AdminNav :menu="MENU" :tab="tab" :pending="pending" @select="select" />
@@ -363,6 +365,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   padding-inline: 0;
 }
 .adm-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   overflow: hidden;
   font-family: var(--font-brand);
   font-size: 18px;

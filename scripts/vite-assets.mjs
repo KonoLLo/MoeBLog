@@ -5,11 +5,11 @@ import { send } from 'vite'
 
 // 键是站内 URL（去掉开头的 /），值是仓库中的源文件。只发布列出的文件。
 const originFiles = {
-  '_headers': 'deploy/cloudflare/_headers',
+  '_headers': 'web/_headers',
   'monitor/agent.sh': 'scripts/monitor/agent.sh',
-  'opencc-js-NOTICE.txt': 'licenses/opencc-js-NOTICE.txt',
-  'workers/licenses/Apache-2.0.txt': 'licenses/quick-transfer/Apache-2.0.txt',
-  'workers/licenses/quick-transfer-dictionary.txt': 'licenses/quick-transfer/quick-transfer-dictionary.txt',
+  'opencc-js-NOTICE.txt': 'docs/licenses/opencc-js-NOTICE.txt',
+  'workers/licenses/Apache-2.0.txt': 'docs/licenses/quick-transfer/Apache-2.0.txt',
+  'workers/licenses/quick-transfer-dictionary.txt': 'docs/licenses/quick-transfer/quick-transfer-dictionary.txt',
   'gba-frame.html': 'web/src/features/games/gba-frame.html',
   'play/games.json': 'web/src/features/games/games.json',
   'workers/book-source-sandbox.html': 'web/src/features/book/source/book-source-sandbox.html',

@@ -25,7 +25,7 @@ const {
         </div>
       </div>
       <p class="mt-3 text-[12px] leading-relaxed text-faint">
-        显示在侧栏个人卡和关于页；头像地址留空用默认头像，「头像点击跳转」支持站内路径或完整链接。
+        头像留空时，侧栏显示默认头像，关于页显示站点 Logo。「头像点击跳转」支持站内路径或完整链接。
       </p>
     </section>
 
@@ -44,7 +44,7 @@ const {
         </div>
       </div>
       <p class="mt-3 text-[12px] leading-relaxed text-faint">
-        留空的那个图标不会显示在个人卡上；GitHub 链接同时用于页脚的 GitHub 入口。
+        社交链接显示在侧栏个人卡和关于页，留空即可隐藏。页脚的 GitHub 固定指向 MoeBLog 项目仓库。
       </p>
     </section>
 

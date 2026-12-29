@@ -12,7 +12,8 @@
 | `web/src/features/` | 按业务组织的组件、组合式函数与工具 |
 | `web/src/components/`、`web/src/composables/`、`web/src/lib/` | 前端通用组件、组合式函数与公共工具 |
 | `public/` | 需要仓库 CDN 加速的图片、网站图标、Live2D 模型和运行库 |
-| `deploy/cloudflare/`、`licenses/` | Cloudflare 部署规则和第三方许可声明 |
+| `web/_headers` | Cloudflare 静态资源响应头和缓存规则 |
+| `docs/` | 项目文档，第三方许可声明存放在 `docs/licenses/` |
 | `migrations/`、`scripts/`、`tests/` | 数据库迁移、工程脚本和自动化测试 |
 
 ## 从业务入口查找文件
@@ -40,7 +41,7 @@
 
 根目录的 `public/` 是仓库 CDN 的文件清单来源。配置资源 CDN 基址后，前端将清单中的站内地址映射到基址下的 `public/原路径`，保留查询参数和锚点。例如 `/deco/hero-sky.jpg` 对应 CDN 上的 `public/deco/hero-sky.jpg`。移动这些文件会改变仓库 CDN 地址，需同时考虑旧版客户端和已保存的站点配置。
 
-- `public/deco/` 保留首页图片、酒馆过场素材、监控图片和 Whale 模型的原路径。`public/live2d/` 提供运行库。`public/favicon.svg` 仍可作为站内默认图标。
+- `public/deco/` 保留首页图片、酒馆过场素材、监控图片和 Whale 模型的原路径。`public/live2d/` 提供运行库。`public/logo.png` 是站点和浏览器标签页的默认图标，旧站内地址 `/favicon.svg` 会跳转到 `/logo.png`。
 - Whale 模型依赖同目录下的贴图、表情和动作。本地 Vite 与 Wrangler 开发模式都提供模型文件。正式构建仅保留其 CDN 映射，部署要求见 [README](../README.md)。
 - [scripts/vite-assets.mjs](../scripts/vite-assets.mjs) 将下表的文件按原 URL 发布。开发服务器直接读取源文件，正式构建原样写入 `dist/`。这些文件、Vite 生成的 `/assets/` 和 API 地址均不参与仓库 CDN 改写。
 
@@ -51,10 +52,10 @@
 | `web/src/features/games/gba-frame.html`、`web/src/features/games/games.json` | `/gba-frame.html`、`/play/games.json` |
 | `web/src/features/games/standalone/*.html` | `/play/games/*.html`，在 `games.json` 中填写文件名 |
 | `scripts/monitor/agent.sh` | `/monitor/agent.sh` |
-| `licenses/opencc-js-NOTICE.txt`、`licenses/quick-transfer/` | `/opencc-js-NOTICE.txt`、`/workers/licenses/` |
-| `deploy/cloudflare/_headers` | `dist/_headers`，供 Cloudflare 应用响应头规则 |
+| `docs/licenses/opencc-js-NOTICE.txt`、`docs/licenses/quick-transfer/` | `/opencc-js-NOTICE.txt`、`/workers/licenses/` |
+| `web/_headers` | `dist/_headers`，供 Cloudflare 应用响应头规则 |
 
-新增固定 URL 的同源文件时，在映射表中登记，并检查 `deploy/cloudflare/_headers` 对应的规则。新增 CDN 文件或单文件游戏后，重启开发服务器或重新构建以更新清单。
+新增固定 URL 的同源文件时，在映射表中登记，并检查 `web/_headers` 对应的规则。新增 CDN 文件或单文件游戏后，重启开发服务器或重新构建以更新清单。
 
 ## 本地验证
 

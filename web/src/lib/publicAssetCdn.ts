@@ -2,7 +2,7 @@
  * 仓库 public/ 静态资源 CDN 地址的纯函数逻辑。
  * CDN 按仓库路径取文件，所以只改写 public/ 里确实存在的文件；
  * dist 打包产物、Worker、iframe 等站内资源一律保持原路径。
- * 基址由后台「站点设置 → 集成与代理」的 asset_cdn_base 配置，默认空走站内路径。
+ * 基址由后台「扩展服务 → CDN 加速」的 asset_cdn_base 配置，默认空走站内路径。
  */
 export function normalizeAssetCdnBase(raw?: string | null): string {
   const s = (raw ?? '').trim()

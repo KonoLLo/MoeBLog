@@ -106,8 +106,11 @@ export interface SiteConfig {
   maintenance_message?: string
 }
 
+export const PROJECT_REPOSITORY = 'https://github.com/KonoLLo/MoeBLog'
+
 export const SITE_DEFAULTS = {
   siteName: 'MoeBLog',
+  logo: '/logo.png',
   siteSlogan: '一个人的二次元小站',
   siteDescription: '一个人的二次元小站',
   defaultHue: 345,
@@ -137,6 +140,11 @@ export function siteInt(raw: string | undefined, def: number, min: number, max: 
   const n = Number(raw)
   if (!Number.isFinite(n)) return def
   return Math.min(max, Math.max(min, Math.trunc(n)))
+}
+
+export function hasRss(cfg: SiteConfig): boolean {
+  return siteFlag(cfg.rss_enabled, SITE_DEFAULTS.rssEnabled)
+    && siteInt(cfg.rss_limit, SITE_DEFAULTS.rssLimit, 0, 200) > 0
 }
 
 export function siteNumber(raw: string | undefined, def: number, min: number, max: number): number {

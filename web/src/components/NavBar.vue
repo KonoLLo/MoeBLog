@@ -21,7 +21,8 @@ import { isTavernConfigured, warmTavernOrigin } from '@/features/tavern/tavern'
 
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
-import { SITE_DEFAULTS, assetDisplayUrl, isInternalLink, useSiteConfig } from '@/lib/siteConfig'
+import { SITE_DEFAULTS, isInternalLink, useSiteConfig } from '@/lib/siteConfig'
+import SiteLogo from '@/components/SiteLogo.vue'
 import PrefPanel from '@/components/PrefPanel.vue'
 
 /** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
@@ -40,7 +41,6 @@ const route = useRoute()
 const router = useRouter()
 const cfg = useSiteConfig()
 const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
-const logoUrl = computed(() => assetDisplayUrl(cfg.value.site_logo_url))
 const menu = computed(() => parseNavMenu(cfg.value.nav_menu))
 const navMain = computed(() => menu.value.main)
 const navMore = computed(() => menu.value.more)
@@ -129,18 +129,7 @@ onBeforeUnmount(() => {
     >
       <!-- 品牌 -->
       <RouterLink to="/" :aria-label="siteName" class="site-brand min-w-0 flex items-center gap-2 rounded-[var(--r-s)] pl-1 pr-3 py-1">
-        <img
-          v-if="logoUrl"
-          :src="logoUrl"
-          alt=""
-          class="size-8 shrink-0 rounded-[11px] object-contain"
-        />
-        <span
-          v-else
-          class="grid size-8 place-items-center rounded-[11px] bg-primary text-on-primary"
-        >
-          <Sparkles class="size-4" />
-        </span>
+        <SiteLogo class="size-8" />
         <span class="font-brand truncate text-[17px] font-semibold tracking-tight">{{ siteName }}</span>
       </RouterLink>
 

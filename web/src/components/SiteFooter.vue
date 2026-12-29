@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { prefs } from '@/lib/prefs'
-import { SITE_DEFAULTS, assetDisplayUrl, linkUrl, useSiteConfig } from '@/lib/siteConfig'
+import { PROJECT_REPOSITORY, SITE_DEFAULTS, assetDisplayUrl, hasRss, useSiteConfig } from '@/lib/siteConfig'
 
 /**
  * 页脚照 Ethereal 的 .footer 结构重做，两处关键差异要交代：
@@ -30,7 +30,6 @@ const icp = computed(() => (cfg.value.footer_icp || '').trim())
 /** 壁纸铺满视口时，徽章不能用不透明底色压住底下的图 */
 const overWall = computed(() => prefs.wallpaper === 'full' || prefs.wallpaper === 'transparent')
 const decoFooter = computed(() => assetDisplayUrl(cfg.value.deco_footer_url))
-const githubUrl = computed(() => linkUrl(cfg.value.social_github))
 </script>
 
 <template>
@@ -66,12 +65,12 @@ const githubUrl = computed(() => linkUrl(cfg.value.social_github))
         <RouterLink to="/about/" class="ft-link">关于</RouterLink>
         <i>/</i>
         <RouterLink to="/links/" class="ft-link">友链</RouterLink>
-        <template v-if="githubUrl">
-          <i>/</i>
-          <a :href="githubUrl" target="_blank" rel="noopener noreferrer" class="ft-link">GitHub</a>
-        </template>
         <i>/</i>
-        <a href="/rss.xml" target="_blank" rel="noopener" class="ft-link">RSS</a>
+        <a :href="PROJECT_REPOSITORY" target="_blank" rel="noopener noreferrer" class="ft-link">GitHub</a>
+        <template v-if="hasRss(cfg)">
+          <i>/</i>
+          <a href="/rss.xml" target="_blank" rel="noopener" class="ft-link">RSS</a>
+        </template>
       </nav>
 
       <p class="ft-line-text">

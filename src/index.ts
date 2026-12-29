@@ -113,7 +113,8 @@ app.use('*', async (c, next) => {
     path === '/api/site-config' ||
     path.startsWith('/api/blog/admin/') ||
     path.startsWith('/assets/') ||
-    path === '/favicon.svg'
+    path === '/favicon.svg' ||
+    path === '/logo.png'
   ) {
     return next()
   }
@@ -140,6 +141,9 @@ app.use('*', async (c, next) => {
 })
 
 app.get('/api/health', (c) => c.json({ ok: true }))
+
+// 兼容旧版页面及已保存的站内图标地址。
+app.get('/favicon.svg', (c) => c.redirect('/logo.png', 301))
 
 /* ---------- 登录 ---------- */
 // 登录失败计数：只统计失败，成功的登录不受影响。

@@ -1,204 +1,183 @@
 <script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
-  BookOpen,
-  Cloud,
-  Database,
-  FileText,
-  Film,
-  Gamepad2,
-  Github,
-  Image,
-  Layers,
-  Mail,
-  MessageCircle,
-  Rss,
-  Server,
-  Sparkles,
-  Tv,
-  Twitter,
+  ArrowUpRight, BookOpen, Compass, Github, Mail, MessageCircle, Rss, Sparkles, Tv, Twitter,
 } from 'lucide-vue-next'
 import Avatar from '@/components/Avatar.vue'
-import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
+import SiteLogo from '@/components/SiteLogo.vue'
+import { api } from '@/lib/api'
+import { fmtDate } from '@/lib/format'
+import { parseNavMenu } from '@/lib/nav'
+import {
+  PROJECT_REPOSITORY, SITE_DEFAULTS, assetDisplayUrl, hasRss, linkUrl, siteCoverUrls, useSiteConfig,
+} from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
+const name = computed(() => cfg.value.site_name?.trim() || SITE_DEFAULTS.siteName)
+const author = computed(() => cfg.value.profile_name?.trim())
+const intro = computed(() => [...new Set([
+  cfg.value.profile_bio?.trim(),
+  cfg.value.site_description?.trim() || cfg.value.site_slogan?.trim() || SITE_DEFAULTS.siteSlogan,
+].filter(Boolean))])
+const cover = computed(() => assetDisplayUrl(siteCoverUrls(cfg.value.cover_urls)[0])
+  || assetDisplayUrl('/deco/hero-sky-mobile.webp'))
+const avatar = computed(() => assetDisplayUrl(cfg.value.avatar_url))
+const socials = computed(() => {
+  const c = cfg.value
+  const qq = c.social_qq?.trim() || ''
+  return [
+    { title: '个人 GitHub', icon: Github, href: linkUrl(c.social_github) },
+    { title: '哔哩哔哩', icon: Tv, href: linkUrl(c.social_bilibili) },
+    { title: 'Twitter / X', icon: Twitter, href: linkUrl(c.social_twitter) },
+    { title: 'QQ', icon: MessageCircle, href: /^tencent:\/\/message\?/i.test(qq) ? qq : linkUrl(qq) },
+    { title: '邮箱', icon: Mail, href: linkUrl(c.social_email) },
+  ].filter(item => item.href)
+})
 
-const MODS = [
-  { icon: FileText, name: '博客', desc: '文章、标签、全文搜索、评论、AI 摘要' },
-  { icon: Film, name: '视频', desc: '采集站聚合搜索，优先直连播放' },
-  { icon: Cloud, name: '网盘', desc: 'OpenList 挂载多个网盘，直链下载' },
-  { icon: BookOpen, name: '漫画', desc: 'Venera 书源，浏览器里执行' },
-  { icon: Sparkles, name: '小说', desc: '阅读书源规则，正文安全渲染' },
-  { icon: Image, name: '图床', desc: '外部后端存储，元数据入库' },
-  { icon: Gamepad2, name: '小游戏 / 模拟器', desc: '静态内容，点开即用' },
-]
+const places = computed(() => {
+  const { main, more } = parseNavMenu(cfg.value.nav_menu)
+  return [...main, ...more].filter(item =>
+    item.to.startsWith('/') && !/^\/(?:about\/?|blog\/?)?(?:[?#]|$)/.test(item.to))
+})
 
-const TIMELINE = [
-  { at: '2026-12', text: '站点迁到边缘函数，模块逐个上线' },
-  { at: '2026-10', text: '加入番剧与相册' },
-  { at: '2026-08', text: '博客与内容模块上线' },
-]
-
-/** 都是这个仓库现在实际在用的，换了栈这里要跟着改 */
-const STACK = [
-  { icon: Layers, name: '前端', desc: 'Vue 3 · Vue Router · TypeScript' },
-  { icon: Sparkles, name: '样式', desc: 'Tailwind CSS 4，OKLCH 主题变量' },
-  { icon: Server, name: '后端', desc: 'Hono 跑在 Cloudflare Workers 上' },
-  { icon: Database, name: '数据', desc: 'D1 数据库，KV 做缓存' },
-  { icon: Film, name: '播放', desc: 'ArtPlayer · HLS.js' },
-  { icon: Gamepad2, name: '模拟器', desc: 'EmulatorJS，核心从 CDN 加载' },
-]
+interface Writing {
+  stats: { posts: number; chars: number; since: number | null }
+  tags: { name: string }[]
+}
+const writing = ref<Writing>()
+const request = new AbortController()
+onMounted(async () => {
+  try {
+    writing.value = await api<Writing>('/api/blog/meta', { signal: request.signal })
+  } catch {
+    // 写作统计是补充信息，读取失败时仍显示个人简介和导航。
+  }
+})
+onUnmounted(() => request.abort())
 </script>
 
 <template>
-  <div class="mx-auto max-w-4xl space-y-5">
-    <!-- 个人卡 -->
-    <section class="profile">
-      <div class="relative z-10 flex flex-col items-center text-center">
-        <Avatar class="size-24 ring-4 ring-white/40" :src="assetDisplayUrl(cfg.avatar_url)" />
-        <h1 class="mt-4 text-[26px] font-black text-white drop-shadow-[0_2px_12px_rgba(0,0,0,.3)]">
-          {{ cfg.profile_name || '博主' }}
-        </h1>
-        <p v-if="cfg.profile_bio" class="mt-1 text-[14px] text-white/85">{{ cfg.profile_bio }}</p>
+  <article class="about mx-auto max-w-5xl">
+    <header class="card overflow-hidden">
+      <div class="sky">
+        <img :src="cover" alt="" fetchpriority="high" referrerpolicy="no-referrer" />
+      </div>
+      <div class="sheet">
+        <div class="identity flex items-end justify-between gap-3">
+          <div class="portrait">
+            <Avatar v-if="avatar" :src="avatar" class="size-full" />
+            <SiteLogo v-else class="size-full" />
+          </div>
+          <div class="actions flex flex-wrap justify-end gap-2">
+            <RouterLink to="/blog/" class="action read"><BookOpen />读文章</RouterLink>
+            <a v-if="hasRss(cfg)" href="/rss.xml" class="action"><Rss />订阅 RSS</a>
+          </div>
+        </div>
+        <div class="mt-5 flex items-center gap-2 text-sm font-semibold text-primary">
+          <Sparkles class="size-4 shrink-0" />{{ author ? name : '关于本站' }}
+        </div>
+        <h1 class="mt-1 text-3xl font-black tracking-tight">{{ author ? '你好，我是' + author : name }}</h1>
+        <p v-for="line in intro" :key="line" class="mt-2 leading-relaxed text-dim">{{ line }}</p>
+        <nav v-if="socials.length" aria-label="联系博主" class="mt-4 flex flex-wrap gap-x-5 gap-y-2">
+          <a v-for="s in socials" :key="s.title" :href="s.href" class="contact"
+             :target="/^https?:/i.test(s.href) ? '_blank' : undefined" rel="noopener noreferrer">
+            <component :is="s.icon" />{{ s.title }}
+          </a>
+        </nav>
+        <section v-if="writing?.stats.posts" class="writing" aria-label="写作记录">
+          <div class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-dim">
+            <span v-if="writing.stats.since">第一篇写于 <b>{{ fmtDate(writing.stats.since) }}</b></span>
+            <span><b>{{ writing.stats.posts.toLocaleString() }}</b> 篇文章</span>
+            <span><b>{{ writing.stats.chars.toLocaleString() }}</b> 字</span>
+          </div>
+          <div v-if="writing.tags.length" class="mt-3 flex flex-wrap gap-2">
+            <RouterLink v-for="tag in writing.tags.slice(0, 6)" :key="tag.name"
+              :to="{ path: '/blog/', query: { tag: tag.name } }" class="topic"># {{ tag.name }}</RouterLink>
+          </div>
+        </section>
+      </div>
+    </header>
 
-        <p
-          v-if="cfg.site_description || cfg.site_slogan"
-          class="mt-4 max-w-md text-[14px] leading-relaxed text-white/80"
-        >
-          {{ cfg.site_description || cfg.site_slogan }}
+    <div class="grid gap-5" :class="{ 'md:grid-cols-[1.4fr_1fr]': places.length }">
+      <section v-if="places.length" class="card sheet">
+        <h2 class="heading"><Compass />站内漫游</h2>
+        <nav aria-label="站内漫游" class="places mt-5 grid grid-cols-3 gap-2">
+          <RouterLink v-for="(place, i) in places" :key="i" :to="place.to"
+            :target="place.newTab ? '_blank' : undefined" rel="noopener noreferrer">
+            <component :is="place.icon" />{{ place.label }}
+          </RouterLink>
+        </nav>
+      </section>
+      <section class="card sheet project">
+        <h2 class="heading"><Github />关于项目</h2>
+        <p class="my-4 text-sm leading-7 text-dim">
+          这座小站由 MoeBLog 驱动。前端用 Vue 和 TypeScript 编写，Hono 在 Cloudflare Workers 上提供接口，文章和评论保存在 D1。
         </p>
-
-        <div class="mt-6 flex flex-wrap justify-center gap-2">
-          <a v-if="cfg.social_github" :href="cfg.social_github" target="_blank" rel="noopener noreferrer" class="pill">
-            <Github class="size-4" />GitHub
-          </a>
-          <a v-if="cfg.social_bilibili" :href="cfg.social_bilibili" target="_blank" rel="noopener noreferrer" class="pill">
-            <Tv class="size-4" />哔哩哔哩
-          </a>
-          <a v-if="cfg.social_twitter" :href="cfg.social_twitter" target="_blank" rel="noopener noreferrer" class="pill">
-            <Twitter class="size-4" />Twitter
-          </a>
-          <a v-if="cfg.social_qq" :href="cfg.social_qq" class="pill"><MessageCircle class="size-4" />QQ</a>
-          <a v-if="cfg.social_email" :href="cfg.social_email" class="pill"><Mail class="size-4" />邮箱</a>
-          <a href="/rss.xml" class="pill"><Rss class="size-4" />订阅</a>
-        </div>
-      </div>
-    </section>
-
-    <!-- 模块 -->
-    <section class="card p-6">
-      <h2 class="h-sec mb-4">这个站有什么</h2>
-      <div class="stagger grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div v-for="m in MODS" :key="m.name" class="mod">
-          <span class="ic"><component :is="m.icon" class="size-4" /></span>
-          <div class="min-w-0">
-            <b class="text-[14.5px] font-bold">{{ m.name }}</b>
-            <span class="mt-0.5 block text-[12.5px] leading-relaxed text-faint">{{ m.desc }}</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 技术信息 -->
-    <section class="card p-6">
-      <h2 class="h-sec mb-4">技术信息</h2>
-      <div class="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <div v-for="s in STACK" :key="s.name" class="mod">
-          <span class="ic"><component :is="s.icon" class="size-4" /></span>
-          <div class="min-w-0">
-            <b class="text-[14.5px] font-bold">{{ s.name }}</b>
-            <span class="mt-0.5 block text-[12.5px] leading-relaxed text-faint">{{ s.desc }}</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 时间轴 -->
-    <section class="card p-6">
-      <h2 class="h-sec mb-5">时间轴</h2>
-      <ol class="relative ml-2 space-y-5 border-l-2 border-line pl-6">
-        <li v-for="t in TIMELINE" :key="t.at" class="relative">
-          <span class="dot"></span>
-          <div class="font-mono text-[12.5px] text-faint">{{ t.at }}</div>
-          <div class="mt-0.5 text-[14.5px] font-semibold">{{ t.text }}</div>
-        </li>
-      </ol>
-    </section>
-  </div>
+        <a :href="PROJECT_REPOSITORY" target="_blank" rel="noopener noreferrer" class="repo">
+          <img :src="SITE_DEFAULTS.logo" alt="" width="42" height="42" />
+          <span class="min-w-0"><b>KonoLLo / MoeBLog</b><small class="block text-dim">在 GitHub 查看源码</small></span>
+          <ArrowUpRight class="ml-auto size-5 shrink-0" />
+        </a>
+      </section>
+    </div>
+  </article>
 </template>
 
 <style scoped>
-.profile {
-  position: relative;
-  overflow: hidden;
-  padding: 44px 28px;
-  border-radius: var(--r-xl);
-  background:
-    radial-gradient(80% 90% at 85% 10%, color-mix(in oklch, var(--accent) 70%, transparent), transparent 60%),
-    radial-gradient(70% 80% at 12% 100%, color-mix(in oklch, var(--primary-deep) 85%, transparent), transparent 70%),
-    linear-gradient(135deg, oklch(52% 0.19 var(--hue)), oklch(34% 0.13 calc(var(--hue) + 40)));
-  box-shadow: var(--sh-2);
+.about {
+  --inset: clamp(18px, 4vw, 36px);
+  display: grid;
+  gap: 20px;
+  overflow-wrap: anywhere;
 }
-.profile::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image:
-    radial-gradient(circle at 20% 25%, rgba(255, 255, 255, 0.22), transparent 22%),
-    radial-gradient(circle at 78% 70%, rgba(255, 255, 255, 0.16), transparent 26%);
+.sheet { padding: clamp(20px, 3vw, 28px) var(--inset); min-width: 0; }
+.sky { height: clamp(150px, 22vw, 264px); background: linear-gradient(120deg, var(--primary-soft), var(--accent-soft)); }
+.sky img { width: 100%; height: 100%; object-fit: cover; object-position: 35% 47%; }
+.portrait {
+  width: clamp(88px, 13vw, 132px);
+  aspect-ratio: 1;
+  flex: none;
+  padding: 6px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--sh-1);
 }
-
-.pill {
+.identity { position: relative; margin-top: clamp(-102px, -10vw, -70px); }
+.action, .contact, .heading, .places a, .repo {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding-inline: 16px;
-  border-radius: var(--r-s);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.16);
-  color: #fff;
-  font-size: 13.5px;
-  font-weight: 600;
-  backdrop-filter: blur(8px);
-  cursor: pointer;
-  transition: all 0.22s var(--ease-out);
+  gap: 8px;
 }
-.pill:hover {
-  background: rgba(255, 255, 255, 0.3);
-  transform: translateY(-2px);
-}
-
-.mod {
-  display: flex;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: var(--r);
-  background: var(--surface-2);
-  transition: background 0.2s ease, transform 0.24s var(--ease);
-}
-.mod:hover {
+.action, .contact, .places a, .repo { font-size: 14px; font-weight: 600; }
+.action, .topic {
+  border-radius: 999px;
   background: var(--primary-soft);
-  transform: translateY(-2px);
+  color: var(--primary);
 }
-.mod .ic {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  flex: none;
-  border-radius: var(--r-s);
-  background: linear-gradient(135deg, var(--primary), var(--accent));
-  color: var(--on-primary);
+.action { padding: 10px 16px; white-space: nowrap; }
+.read { background: var(--primary); color: var(--on-primary); }
+.action svg, .contact svg { width: 16px; height: 16px; }
+.contact { color: var(--dim); min-height: 32px; }
+.writing { margin-top: 22px; padding-top: 20px; border-top: 1px dashed var(--line-2); }
+.writing b { color: var(--text); font-variant-numeric: tabular-nums; }
+.topic { font-size: 13px; padding: 5px 12px; }
+.heading { font-size: 18px; font-weight: 750; }
+.heading svg, .places svg { width: 19px; height: 19px; color: var(--primary); flex: none; }
+.places a, .repo { background: var(--bg); border-radius: var(--r-s); padding: 12px; }
+.places a { justify-content: center; min-height: 46px; }
+.project { display: flex; flex-direction: column; }
+.repo { margin-top: auto; gap: 12px; }
+.repo small { font-weight: 400; margin-top: 2px; }
+.action:hover, .topic:hover { box-shadow: 0 0 0 3px var(--primary-line); }
+.places a:hover, .repo:hover { background: var(--primary-soft); color: var(--primary); }
+.contact:hover { color: var(--primary); }
+@media (max-width: 640px) {
+  .identity { margin-top: -60px; }
+  .action { font-size: 13px; padding: 9px 13px; }
+  .places a { flex-direction: column; padding: 10px 4px; font-size: 13px; text-align: center; }
 }
-
-.dot {
-  position: absolute;
-  left: -31px;
-  top: 4px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--primary);
-  box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 20%, transparent);
+@media (max-width: 375px) {
+  .identity { flex-wrap: wrap; }
+  .actions { justify-content: flex-start; }
 }
 </style>

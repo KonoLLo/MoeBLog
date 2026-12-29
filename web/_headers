@@ -25,8 +25,8 @@
 /deco/*
   Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
 
-/favicon.svg
-  Cache-Control: public, max-age=2592000, stale-while-revalidate=604800
+/logo.png
+  Cache-Control: public, max-age=86400, stale-while-revalidate=3600
 
 # 书源 Worker/沙箱由前端按构建版本加 ?v= 加载，内容更新会换 URL，可放心长缓存
 /workers/*

@@ -1,6 +1,6 @@
 # DNSHE 免费域名自动续期
 
-后台 → 运维 → 域名续期。此功能默认关闭。
+后台 → 系统管理 → 域名续期。此功能默认关闭。
 
 1. 在 DNSHE 的 API 管理页面创建专用 API 密钥；建议仅授权需要维护的域名。
 2. 在 Cloudflare Worker 的「变量和机密」中添加两个 **Secret**：`DNSHE_API_KEY`、`DNSHE_API_SECRET`。不要将真实密钥写入仓库、前端或日志。

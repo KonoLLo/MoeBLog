@@ -207,7 +207,7 @@ function applyDocumentMeta(to: RouteLocationNormalized, updateTitle = true) {
   else removeMeta('keywords')
 
   setCanonical(buildCanonical(cfg.site_url, to.fullPath))
-  setFavicon(assetDisplayUrl(cfg.site_favicon_url) || assetDisplayUrl('/favicon.svg'))
+  setFavicon(assetDisplayUrl(cfg.site_favicon_url) || SITE_DEFAULTS.logo)
 }
 
 router.afterEach((to, _from, failure) => {

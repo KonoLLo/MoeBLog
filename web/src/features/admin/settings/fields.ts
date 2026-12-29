@@ -27,7 +27,7 @@ export const BASIC_FIELDS = [
   { key: 'site_slogan', label: '一句话介绍', placeholder: '一个人的二次元小站', maxlength: 300 },
   { key: 'site_url', label: '站点地址', placeholder: 'https://example.com（用于 canonical / sitemap / robots）', maxlength: 300 },
   { key: 'site_logo_url', label: '站点 Logo', placeholder: 'https://… 或 /logo.png（留空用默认图标）', maxlength: 500 },
-  { key: 'site_favicon_url', label: 'Favicon', placeholder: 'https://… 或 /favicon.svg（留空用默认）', maxlength: 500 },
+  { key: 'site_favicon_url', label: 'Favicon', placeholder: 'https://… 或 /logo.png（留空用默认）', maxlength: 500 },
 ]
 
 export const PROFILE_FIELDS = [
