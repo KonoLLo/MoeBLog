@@ -134,7 +134,8 @@ article { border: 1px solid var(--line); border-radius: var(--radius-panel); pad
 .tools { display: grid; gap: 6px }
 .tools button { width: 36px; min-height: 36px; padding: 0; color: var(--dim) }
 .editor { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); gap: 6px }
-.editor > :first-child { margin-right: auto }
+.editor .states { flex: 0 0 100%; gap: 6px; padding-inline: 0 }
+.editor button { flex: 1 1 0; min-width: 0; padding-inline: 2px; white-space: nowrap }
 @container (max-width: 780px) {
   .cards { grid-template-columns: minmax(0, 1fr) }
 }
@@ -146,7 +147,10 @@ article { border: 1px solid var(--line); border-radius: var(--radius-panel); pad
   .info { gap: 4px }
   .note, .meta { font-size: 12px }
   article { padding: 9px }
-  .editor > .text-err { margin-right: auto }
+  .editor > .btn { gap: 4px }
+}
+@container (max-width: 280px) {
+  .editor > .btn :deep(svg) { display: none }
 }
 @media (max-width: 639px) {
   .video-shelf { padding: 14px; gap: 12px }
