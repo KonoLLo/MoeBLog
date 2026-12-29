@@ -75,6 +75,19 @@ let playRequested = false
 let remainingFallbacks = 0
 let homeRequest:AbortController|undefined
 let lyricRequest:AbortController|undefined
+
+// 侧栏跟随首页挂载，音频和队列由模块持有。离页时仅清理视图状态，
+// 未取得歌单则中止初始化，避免离开后才触发自动播放。
+export function detachCard() {
+  if (!list.value.length) {
+    stop()
+    return
+  }
+  drawer.value = ''
+  window.clearTimeout(scrollTimer)
+  userScrolling = false
+}
+
 export function stop(){
   homeRequest?.abort();homeRequest=undefined
   lyricRequest?.abort();lyricRequest=undefined
@@ -421,6 +434,7 @@ export function onTimeUpdate(){
   if(lrc.value.length)markLrc(a.currentTime)
 }
 const player=audio.value
+if (import.meta.hot) import.meta.hot.dispose(stop)
 player.preload='metadata'
 player.ontimeupdate=onTimeUpdate
 player.onplaying=onPlaying

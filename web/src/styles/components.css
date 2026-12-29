@@ -139,12 +139,15 @@
   .btn:where(:not(:disabled)):hover {
     background: var(--color-primary-hover);
   }
-  .btn:active {
+  .btn:enabled:active, a.btn:active {
     transform: scale(0.98);
     filter: brightness(0.93);
   }
-  .btn:disabled {
-    opacity: 0.45;
+  .btn:disabled, .inp:disabled, .ico:disabled, button.chip:disabled {
+    opacity: 0.52;
+    background: var(--color-surface-muted);
+    color: var(--color-text-muted);
+    border-color: transparent;
     cursor: not-allowed;
     transform: none;
     filter: none;
@@ -153,21 +156,20 @@
   .btn-soft {
     background: var(--color-primary-soft);
     color: var(--color-primary-hover);
-    border-color: var(--primary-line);
+    border-color: transparent;
   }
-  .btn-soft:hover {
+  .btn-soft:not(:disabled):hover {
     background: color-mix(in oklch, var(--color-primary-soft) 84%, var(--color-primary));
   }
 
   .btn-ghost {
-    background: var(--color-surface);
+    background: var(--color-surface-muted);
     color: var(--color-text-muted);
-    border-color: var(--color-border-strong);
+    border-color: transparent;
   }
-  .btn-ghost:hover {
+  .btn-ghost:not(:disabled):hover {
     color: var(--color-text);
-    border-color: var(--primary-line);
-    background: var(--color-surface);
+    background: var(--color-surface-strong);
   }
 
   .btn-sm {
@@ -188,18 +190,18 @@
     width: 40px;
     height: 40px;
     flex-shrink: 0;
-    border-radius: var(--r-full);
+    border-radius: var(--radius-control);
     color: var(--color-text-muted);
     transition:
       background var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out),
       transform var(--dur-fast) var(--ease);
   }
-  .ico:hover {
+  .ico:not(:disabled):hover {
     background: color-mix(in oklch, var(--color-primary) 10%, transparent);
     color: var(--color-primary);
   }
-  .ico:active {
+  .ico:not(:disabled):active {
     transform: scale(0.92);
   }
 
@@ -208,7 +210,7 @@
     width: 100%;
     min-height: var(--touch-target);
     padding: 8px 15px;
-    border: 1px solid var(--color-border);
+    border: 1px solid transparent;
     border-radius: var(--radius-input);
     background: var(--color-surface-muted);
     color: var(--color-text);
@@ -229,10 +231,11 @@
   }
 
   /* Respect touch targets without inflating passive tags/table labels. */
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 639px) {
     .btn:not(.btn-sm), .btn-sm, :is(button, a).chip {
       min-height: var(--touch-target);
     }
+    .inp { font-size: 16px }
     .ico {
       min-width: var(--touch-target);
       min-height: var(--touch-target);
@@ -248,7 +251,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .card-hover:hover, .btn:active, .ico:active { transform: none; }
+    .card-hover:hover, .btn:enabled:active, a.btn:active, .ico:not(:disabled):active { transform: none; }
     .skel::after { display: none; }
   }
 
@@ -271,7 +274,7 @@
       border-color var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out);
   }
-  button.chip:hover {
+  button.chip:not(:disabled):hover {
     border-color: var(--primary-line);
     color: var(--color-primary-hover);
     background: var(--color-primary-soft);
@@ -692,6 +695,7 @@
 .ui-menu-enter-from[data-placement='up'],
 .ui-menu-leave-to[data-placement='up'] { transform: translateY(4px) scale(0.98); }
 @media (prefers-reduced-motion: reduce) {
+  .ui-menu-enter-active, .ui-menu-leave-active { transition: none }
   .ui-layer-enter-from > .ui-layer-panel,
   .ui-layer-leave-to > .ui-layer-panel,
   .ui-menu-enter-from,

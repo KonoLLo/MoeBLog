@@ -257,11 +257,11 @@ const busy = computed(() => props.status === 'loading')
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-width: 40px;
-  height: 40px;
+  min-width: var(--touch-target);
+  height: var(--touch-target);
   padding-inline: 12px;
   border: 1px solid var(--bar-line);
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   color: var(--bar-button-ink);
   background: var(--bar-button-bg);
   font: inherit;
@@ -336,7 +336,7 @@ const busy = computed(() => props.status === 'loading')
     display: none;
   }
   .tavern-action {
-    width: 40px;
+    width: var(--touch-target);
     padding: 0;
   }
   .tavern-action__text {
@@ -367,5 +367,9 @@ const busy = computed(() => props.status === 'loading')
     justify-content: center;
     padding: 0;
   }
+}
+@media (max-width: 365px) {
+  .tavern-bar__mark { display: none }
+  .tavern-bar__actions { gap: 2px }
 }
 </style>

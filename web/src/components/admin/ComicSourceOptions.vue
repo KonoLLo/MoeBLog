@@ -184,7 +184,7 @@ function submit(){
     <template #footer>
       <template v-if="clearing">
         <button type="button" class="btn" @click="clearing=false">取消</button>
-        <button type="button" class="btn" @click="clearData">确认清除</button>
+        <button type="button" class="btn src-danger" @click="clearData">确认清除</button>
       </template>
       <template v-else-if="prompt">
         <button type="button" class="btn" @click="respond(null)">取消</button>
@@ -192,7 +192,7 @@ function submit(){
         <button v-else-if="prompt.kind!=='dialog'" type="submit" class="btn src-primary">确定</button>
       </template>
       <template v-else>
-        <button v-if="!working && !loading" type="button" class="btn" @click="clearing=true">清除运行数据</button>
+        <button v-if="!working && !loading" type="button" class="btn src-danger" @click="clearing=true">清除运行数据</button>
         <span class="src-spacer"></span>
         <button type="button" class="btn" :disabled="saving" @click="emit('close')">关闭</button>
         <button v-if="hasOptions && !error && !working" type="submit" class="btn src-primary">保存</button>

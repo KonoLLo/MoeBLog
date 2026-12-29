@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ArrowLeft, ChevronsLeft, ChevronsRight, LayoutGrid, Loader2, Settings2, X } from 'lucide-vue-next'
+import { ArrowLeft, Bookmark, Pause, Play, ChevronsLeft, ChevronsRight, LayoutGrid, Loader2, Settings2, X } from 'lucide-vue-next'
+import ReaderSlider from '@/components/ReaderSlider.vue'
+import ReaderSettings from '@/components/ReaderSettings.vue'
 import ComicImage from '@/components/ComicImage.vue'
 import PageNav from '@/components/PageNav.vue'
 import ComicChapterGroupPicker from '@/components/ComicChapterGroupPicker.vue'
@@ -20,7 +22,7 @@ const {
   stepEpisode, openToc, pickEpisode, openSettings, backDetail, WIDTHS, GAPS, page, auto,
   autoPageSeconds, toggleAuto, imageReady, seekPreview, seekImage, layout, toggleSingleCover,
   pages, pageLabel, showImmersivePage, progressPct, setOpen, comicTap, swipeStart, swipeEnd,
-  cancelSwipe, verticalPageActive, flow, chapterEnd, split, secondHalf, lastPage,
+  cancelSwipe, verticalPageActive, flow, split, secondHalf, lastPage,
 } = props.model.reader
 const { images, imageWorker, loadingEp, pageCache } = props.model.media
 const {
@@ -132,17 +134,17 @@ function moveTouch(event: TouchEvent) {
       <span class="sr-only">阅读页码 </span>{{ pageLabel }}/{{ images.length }}
     </div>
 
-    <footer class="rd-bottom c-bottom" :inert="!chromeVisible">
+    <footer class="rd-bottom c-bottom">
       <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
       <div class="rd-actions">
-        <button v-if="chapterEnd" class="rd-action" :disabled="epIndex <= 0" @click="stepEpisode(-1)">
-          <ChevronsLeft /><span>上一话</span>
+        <button class="rd-action" :disabled="loadingEp || epIndex <= 0" @click="stepEpisode(-1)">
+          <ChevronsLeft /><span>上一章</span>
         </button>
         <button class="rd-action" :class="{ on: tocOpen }" :aria-expanded="tocOpen" @click="openToc">
           <LayoutGrid /><span>目录</span>
         </button>
-        <button v-if="chapterEnd" class="rd-action" :disabled="epIndex < 0 || epIndex >= episodes.length - 1" @click="stepEpisode(1)">
-          <ChevronsRight /><span>下一话</span>
+        <button class="rd-action" :disabled="loadingEp || epIndex < 0 || epIndex >= episodes.length - 1" @click="stepEpisode(1)">
+          <ChevronsRight /><span>下一章</span>
         </button>
       </div>
     </footer>
@@ -181,145 +183,103 @@ function moveTouch(event: TouchEvent) {
       </div>
     </Transition>
 
-    <Transition name="rd-drawer">
-      <div v-if="setOpen" class="rd-mask" @click.self="setOpen = false">
-        <aside class="rd-drawer right c-set" role="dialog" aria-modal="true" aria-label="阅读设置">
-          <header class="rd-drawer-head">
-            <div class="rd-drawer-title"><h3>阅读设置</h3></div>
-            <button class="rd-drawer-close" aria-label="关闭设置" @click="setOpen = false"><X class="size-4" /></button>
-          </header>
-          <div class="rd-drawer-body c-set-body">
-            <div v-if="specificKey && specificEligible" class="c-set-row">
-              <span class="c-set-label">本作品独立设置</span>
-              <button v-if="specificMode === 'global'" class="c-chip" type="button" @click="enableSpecific">启用</button>
-              <button v-else-if="specificMode === 'specific'" class="c-chip" type="button" @click="clearSpecific">清除并回到全局</button>
-              <span v-else>下次进入生效</span>
-            </div>
-            <p v-if="specificKey && specificEligible" class="c-set-hint">{{ specificMode === 'specific' ? '仅此浏览器保存为本作品修改的设置，其他设置沿用全局。' : specificMode === 'untilExit' ? '当前排版不变，退出正文重新进入后使用全局；此间修改只在本次阅读生效。' : '启用后修改只记录到本作品，不改变全局；仅保存在此浏览器。' }}</p>
-            <label v-if="images.length" class="c-set-row">
-              <span class="c-set-label">第 {{ seekPreview ?? page + 1 }} / {{ images.length }} 张</span>
-              <input type="range" aria-label="跳转到图片" min="1" :max="images.length" :value="seekPreview ?? page + 1"
-                @input="seekPreview = Number(($event.target as HTMLInputElement).value)" @change="seekImage" @blur="seekPreview = null" />
-            </label>
-            <div v-if="pictures.length" class="c-set-row">
-              <span class="c-set-label">图片索引</span>
-              <button v-for="p in pictures" :key="p.index" class="c-chip" :aria-pressed="!!p.saved"
-                @click="togglePicture(p.index)">{{p.saved?'取消收藏':'收藏'}}第 {{p.index+1}} 张</button>
-            </div>
-            <p v-if="pictures.length" class="c-set-hint">作品会加入我的收藏，只记录章节和页码。</p>
-            <p v-if="rprefs.pages && rprefs.zoom === 100" class="c-set-hint">{{ tapToTurnPages
-              ? '轻点两侧或左右滑动翻页，轻点中间显隐工具栏，放大后可拖动图片'
-              : '左右滑动翻页，轻点显隐工具栏，放大后可拖动图片' }}</p>
-            <div class="c-set-row">
-              <span class="c-set-label">阅读模式</span>
-              <div class="c-seg">
-                <button v-for="(label, i) in ['条漫', '单页', '双页']" :key="label" :class="{ on: rprefs.pages === i }" @click="layout(i)">{{ label }}</button>
-              </div>
-            </div>
-            <div v-if="!rprefs.pages" class="c-set-row">
-              <span class="c-set-label">跨章瀑布流</span>
-              <button class="c-chip" role="switch" aria-label="跨章瀑布流" :aria-checked="rprefs.continuous"
-                @click="rprefs.continuous = !rprefs.continuous; savePrefs('continuous')">{{ rprefs.continuous ? '开启' : '关闭' }}</button>
-            </div>
-            <p v-if="!rprefs.pages && rprefs.continuous" class="c-set-hint">接近话末时加载下一话，向上滚动可回读。</p>
-            <div v-if="rprefs.pages === 1" class="c-set-row">
-              <span class="c-set-label">横图拆分</span>
-              <button class="c-chip" role="switch" aria-label="横图拆分" :aria-checked="rprefs.splitWide"
-                @click="rprefs.splitWide = !rprefs.splitWide; savePrefs('splitWide')">{{ rprefs.splitWide ? '开启' : '关闭' }}</button>
-            </div>
-            <div class="c-set-row">
-              <span class="c-set-label">{{ rprefs.pages ? '翻页方向' : '自动阅读' }}</span>
-              <button v-if="rprefs.pages" class="c-chip" @click="rprefs.rtl = !rprefs.rtl; savePrefs('rtl')">{{ rprefs.rtl ? '从右到左' : '从左到右' }}</button>
-              <button v-else class="c-chip" @click="toggleAuto(); setOpen = false">{{ auto ? '停止滚动' : '自动滚动' }}</button>
-            </div>
-            <div v-if="rprefs.pages" class="c-set-row">
-              <span class="c-set-label">自动翻页</span>
-              <button class="c-chip" type="button" :disabled="!auto && (loadingEp || !!err || !images.length || lastPage)"
-                @click="toggleAuto(); setOpen = false">{{ auto ? '停止翻页' : '开始翻页' }}</button>
-            </div>
-            <label v-if="rprefs.pages" class="c-set-row">
-              <span class="c-set-label">翻页间隔 {{ autoPageSeconds }} 秒</span>
-              <input type="range" aria-label="自动翻页间隔（秒）" min="1" max="20" step="1" v-model.number="autoPageSeconds" />
-            </label>
-            <p v-if="rprefs.pages" class="c-set-hint">仅在整页图片可视且已加载时翻页；放大、长图、后台及菜单打开时暂停，本话末尾停止。</p>
-            <div v-if="rprefs.pages === 1" class="c-set-row">
-              <span class="c-set-label">单页竖向翻页</span>
-              <button class="c-chip" type="button" role="switch" aria-label="单页竖向翻页"
-                :aria-checked="verticalSinglePage" @click="verticalSinglePage = !verticalSinglePage; savePrefs('verticalSinglePage')">
-                {{ verticalSinglePage ? '开启' : '关闭' }}
-              </button>
-            </div>
-            <p v-if="rprefs.pages === 1 && verticalSinglePage" class="c-set-hint">整页图片可视且未放大时，上下点按或滑动翻页；长图及放大时保留原生滚动。</p>
-            <div v-if="rprefs.pages === 2" class="c-set-row">
-              <span class="c-set-label">双页首页单图</span>
-              <button class="c-chip" type="button" role="switch" aria-label="双页首页单图"
-                :aria-checked="singleCover" :disabled="loadingEp || !!err || !images.length"
-                @click="toggleSingleCover">{{ singleCover ? '开启' : '关闭' }}</button>
-            </div>
-            <div v-if="rprefs.pages" class="c-set-row">
-              <span class="c-set-label">轻点两侧翻页</span>
-              <button class="c-chip" type="button" role="switch" aria-label="轻点两侧翻页"
-                :aria-checked="tapToTurnPages" @click="tapToTurnPages = !tapToTurnPages; savePrefs('tapToTurnPages')">
-                {{ tapToTurnPages ? '开启' : '关闭' }}
-              </button>
-            </div>
-            <div v-if="rprefs.pages && tapToTurnPages" class="c-set-row">
-              <span class="c-set-label">反向轻点翻页</span>
-              <button class="c-chip" type="button" role="switch" aria-label="反向轻点翻页"
-                :aria-checked="reverseTapToTurnPages" @click="reverseTapToTurnPages = !reverseTapToTurnPages; savePrefs('reverseTapToTurnPages')">
-                {{ reverseTapToTurnPages ? '开启' : '关闭' }}
-              </button>
-            </div>
-            <div class="c-set-row">
-              <span class="c-set-label">沉浸时显示页码</span>
-              <button class="c-chip" type="button" role="switch" aria-label="沉浸时显示页码"
-                :aria-checked="immersivePageNumber" @click="immersivePageNumber = !immersivePageNumber; savePrefs('immersivePageNumber')">
-                {{ immersivePageNumber ? '开启' : '关闭' }}
-              </button>
-            </div>
-            <label class="c-set-row">
-              <span class="c-set-label">夜间调光 {{ rprefs.dim }}%</span>
-              <input type="range" aria-label="夜间调光" min="0" max="75" step="5" v-model.number="rprefs.dim" @change="savePrefs('dim')">
-            </label>
-            <div class="c-set-row">
-              <span class="c-set-label">低内存模式</span>
-              <button class="c-chip" role="switch" aria-label="低内存模式" :aria-checked="rprefs.lowMemory"
-                @click="rprefs.lowMemory = !rprefs.lowMemory; savePrefs('lowMemory')">{{ rprefs.lowMemory ? '开启' : '关闭' }}</button>
-            </div>
-            <div class="c-set-row">
-              <label class="c-set-label" for="comic-zoom">缩放 {{ rprefs.zoom }}%</label>
-              <input id="comic-zoom" type="range" min="100" max="250" step="10" v-model.number="rprefs.zoom" @change="savePrefs('zoom')">
-            </div>
-            <div class="c-set-row">
-              <span class="c-set-label">图片宽度</span>
-              <div class="c-seg">
-                <button
-                  v-for="w in WIDTHS"
-                  :key="w.v"
-                  :class="{ on: rprefs.width === w.v }"
-                  @click="((rprefs.width = w.v), savePrefs('width'))"
-                >
-                  {{ w.name }}
-                </button>
-              </div>
-            </div>
-            <div class="c-set-row">
-              <span class="c-set-label">图片间距</span>
-              <div class="c-seg">
-                <button
-                  v-for="g in GAPS"
-                  :key="g.v"
-                  :class="{ on: rprefs.gap === g.v }"
-                  @click="((rprefs.gap = g.v), savePrefs('gap'))"
-                >
-                  {{ g.name }}
-                </button>
-              </div>
+    <ReaderSettings v-model="setOpen">
+      <section aria-label="画面">
+        <div class="rs-segment" role="group" aria-label="阅读模式">
+          <button v-for="(label, i) in ['条漫', '单页', '双页']" :key="label"
+            :aria-pressed="rprefs.pages === i" @click="layout(i)">{{ label }}</button>
+        </div>
+        <label v-if="images.length" class="rs-row">
+          <span>本话进度<small>{{ seekPreview ?? page + 1 }} / {{ images.length }}</small></span>
+          <ReaderSlider aria-label="跳转到图片" :min="1" :max="images.length" :model-value="seekPreview ?? page + 1"
+            @update:model-value="seekPreview = $event" @change="seekImage" @blur="seekPreview = null" />
+        </label>
+        <div class="rs-row">
+          图片宽度
+          <div class="rs-segment">
+            <button v-for="w in WIDTHS" :key="w.v" :aria-pressed="rprefs.width === w.v"
+              @click="rprefs.width = w.v; savePrefs('width')">{{ w.name }}</button>
+          </div>
+        </div>
+        <div class="rs-row">
+          图片间距
+          <div class="rs-segment">
+            <button v-for="g in GAPS" :key="g.v" :aria-pressed="rprefs.gap === g.v"
+              @click="rprefs.gap = g.v; savePrefs('gap')">{{ g.name }}</button>
+          </div>
+        </div>
+        <label class="rs-row">
+          <span>缩放<small>{{ rprefs.zoom }}%</small></span>
+          <ReaderSlider id="comic-zoom" aria-label="缩放" :min="100" :max="250" step="10" v-model="rprefs.zoom" @change="savePrefs('zoom')" />
+        </label>
+        <label class="rs-row">
+          <span>夜间调光<small>{{ rprefs.dim }}%</small></span>
+          <ReaderSlider aria-label="夜间调光" :min="0" :max="75" step="5" v-model="rprefs.dim" @change="savePrefs('dim')" />
+        </label>
+      </section>
+      <section aria-label="阅读操作">
+        <div v-if="pictures.length" class="rs-row">
+          图片索引
+          <div class="rs-tools">
+            <button v-for="p in pictures" :key="p.index" class="rs-action" :aria-pressed="!!p.saved"
+              :aria-label="(p.saved ? '取消收藏' : '收藏') + '第 ' + (p.index + 1) + ' 张'" @click="togglePicture(p.index)">
+              <Bookmark :size="16" :fill="p.saved ? 'currentColor' : 'none'"/>第 {{ p.index + 1 }} 张
+            </button>
+          </div>
+        </div>
+        <p v-if="pictures.some(p => !p.saved)" class="rs-note">收藏后加入书架，仅记录章节和页码。</p>
+        <div class="rs-row">
+          自动阅读
+          <button class="rs-action" :disabled="!auto && (loadingEp || !!err || !images.length || (!!rprefs.pages && lastPage))"
+            :aria-pressed="auto" @click="toggleAuto(); setOpen = false">
+            <component :is="auto ? Pause : Play" :size="15" />
+            {{ rprefs.pages ? (auto ? '停止翻页' : '开始翻页') : (auto ? '停止滚动' : '自动滚动') }}
+          </button>
+        </div>
+        <button v-if="!rprefs.pages" class="rs-switch" role="switch" :aria-checked="rprefs.continuous"
+          @click="rprefs.continuous = !rprefs.continuous; savePrefs('continuous')">跨章瀑布流</button>
+        <template v-else>
+          <label class="rs-row">
+            <span>翻页间隔<small>{{ autoPageSeconds }} 秒</small></span>
+            <ReaderSlider aria-label="自动翻页间隔（秒）" :min="1" :max="20" step="1" v-model="autoPageSeconds" />
+          </label>
+          <div class="rs-row">
+            翻页方向
+            <div class="rs-segment">
+              <button :aria-pressed="!rprefs.rtl" @click="rprefs.rtl = false; savePrefs('rtl')">从左到右</button>
+              <button :aria-pressed="rprefs.rtl" @click="rprefs.rtl = true; savePrefs('rtl')">从右到左</button>
             </div>
           </div>
-        </aside>
-      </div>
-    </Transition>
+          <template v-if="rprefs.pages === 1">
+            <button class="rs-switch" role="switch" :aria-checked="rprefs.splitWide"
+              @click="rprefs.splitWide = !rprefs.splitWide; savePrefs('splitWide')">横图拆分</button>
+            <button class="rs-switch" role="switch" :aria-checked="verticalSinglePage"
+              @click="verticalSinglePage = !verticalSinglePage; savePrefs('verticalSinglePage')">单页竖向翻页</button>
+          </template>
+          <button v-if="rprefs.pages === 2" class="rs-switch" role="switch" :aria-checked="singleCover"
+            :disabled="loadingEp || !!err || !images.length" @click="toggleSingleCover">双页首页单图</button>
+          <button class="rs-switch" role="switch" :aria-checked="tapToTurnPages"
+            @click="tapToTurnPages = !tapToTurnPages; savePrefs('tapToTurnPages')">轻点两侧翻页</button>
+          <button v-if="tapToTurnPages" class="rs-switch" role="switch" :aria-checked="reverseTapToTurnPages"
+            @click="reverseTapToTurnPages = !reverseTapToTurnPages; savePrefs('reverseTapToTurnPages')">反向轻点翻页</button>
+        </template>
+        <button class="rs-switch" role="switch" :aria-checked="immersivePageNumber"
+          @click="immersivePageNumber = !immersivePageNumber; savePrefs('immersivePageNumber')">沉浸时显示页码</button>
+      </section>
+      <section>
+        <button class="rs-switch" role="switch" :aria-checked="rprefs.lowMemory"
+          @click="rprefs.lowMemory = !rprefs.lowMemory; savePrefs('lowMemory')">低内存模式</button>
+        <template v-if="specificKey && specificEligible">
+          <div class="rs-row">
+            本作品独立设置
+            <button v-if="specificMode === 'global'" class="rs-action" @click="enableSpecific">启用</button>
+            <button v-else-if="specificMode === 'specific'" class="rs-action" @click="clearSpecific">清除并回到全局</button>
+            <span v-else>下次进入生效</span>
+          </div>
+          <p class="rs-note">{{ specificMode === 'untilExit' ? '本次保留当前排版，下次阅读时恢复全局设置。' : '仅保存在此浏览器，未修改的选项沿用全局设置。' }}</p>
+        </template>
+      </section>
+    </ReaderSettings>
   </div>
 </template>
 
@@ -356,7 +316,7 @@ function moveTouch(event: TouchEvent) {
   position: fixed;
   z-index: 94;
   left: calc(12px + var(--rd-safe-left));
-  bottom: calc(12px + var(--rd-safe-bottom));
+  bottom: calc(12px + var(--rd-bottom-h));
   padding: 4px 8px;
   border: 1px solid rgba(255,255,255,.55);
   border-radius: 8px;
@@ -501,65 +461,6 @@ function moveTouch(event: TouchEvent) {
   letter-spacing: 0.04em;
 }
 
-.c-set-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-top: 16px;
-  padding-bottom: 20px;
-}
-.c-set-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 40px;
-}
-.c-set-label {
-  flex: none;
-  font-size: 13px;
-  color: var(--rd-muted);
-}
-.c-set-row input[type="range"] {
-  flex: 1;
-  min-width: 0;
-  height: 32px;
-  accent-color: #b6a7f3;
-}
-.c-set-hint {
-  text-align: center;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--rd-muted);
-}
-.c-seg {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.c-seg button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 36px;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--rd-btn-border);
-  border-radius: 8px;
-  background: var(--rd-btn-bg);
-  color: var(--rd-text);
-  font-size: 12.5px;
-  font-weight: 600;
-  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
-}
-.c-seg button:hover {
-  background: var(--rd-btn-bg-hover);
-}
-.c-seg button.on {
-  border-color: var(--rd-active-border);
-  background: var(--rd-active-bg);
-  color: var(--rd-active-text);
-}
 .c-chip {
   flex: none;
   min-height: 36px;
@@ -585,13 +486,6 @@ function moveTouch(event: TouchEvent) {
   .c-toc-item {
     min-height: 46px;
     font-size: 14px;
-  }
-  .c-set-row input[type="range"] {
-    height: 38px;
-  }
-  .c-seg button {
-    min-width: 40px;
-    height: 38px;
   }
   .c-chip {
     min-height: 40px;

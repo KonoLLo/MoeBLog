@@ -40,7 +40,7 @@ withDefaults(defineProps<{ title: string; description?: string }>(), { descripti
   place-items: center;
   min-width: var(--touch-target);
   min-height: var(--touch-target);
-  border-radius: var(--r-full);
+  border-radius: var(--radius-control);
   color: var(--color-text-muted);
 }
 .help:hover,

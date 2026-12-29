@@ -8,6 +8,8 @@
 
 .adm-work.is-source,
 .adm-src {
+  --src-control: 40px;
+  --src-small: 34px;
   --src-bg: #f4f4f6;
   --src-paper: #ffffff;
   --src-ink: #202024;
@@ -64,7 +66,6 @@
   --color-border-strong: #b6b6be;
   --radius-panel: 18px;
   --radius-input: 12px;
-  --radius-control: 12px;
   --radius-tag: 8px;
   --r: 18px;
   --r-s: 12px;
@@ -204,7 +205,7 @@ html[data-theme="dark"] .adm-src {
   align-items: center;
   gap: 5px;
   border: 1px solid var(--src-line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--src-paper);
   padding: 4px 8px;
   color: var(--src-muted);
@@ -246,8 +247,8 @@ html[data-theme="dark"] .adm-src {
 .src-default-pick .inp {
   width: auto;
   min-width: 172px;
-  height: 38px;
-  min-height: 38px;
+  height: var(--src-control);
+  min-height: var(--src-control);
 }
 
 /* ---------- controls ---------- */
@@ -256,11 +257,11 @@ html[data-theme="dark"] .adm-src {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 38px;
-  min-height: 38px;
+  height: var(--src-control);
+  min-height: var(--src-control);
   padding: 6px 12px;
   border: 1px solid var(--src-line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--src-paper);
   color: var(--src-accent);
   font-size: 13px;
@@ -275,14 +276,14 @@ html[data-theme="dark"] .adm-src {
     color 0.15s,
     transform 0.15s;
 }
-.adm-src .btn:hover {
+.adm-src .btn:not(:disabled):hover {
   transform: none;
   filter: none;
   border-color: color-mix(in srgb, var(--src-accent) 25%, var(--src-line));
   background: var(--src-active);
   color: var(--src-accent);
 }
-.adm-src .btn:active {
+.adm-src .btn:not(:disabled):active {
   transform: scale(0.98);
   filter: none;
 }
@@ -297,7 +298,7 @@ html[data-theme="dark"] .adm-src {
   color: var(--src-paper);
   font-weight: 700;
 }
-.adm-src .btn.src-primary:hover {
+.adm-src .btn.src-primary:not(:disabled):hover {
   border-color: color-mix(in srgb, var(--src-accent) 86%, var(--src-ink));
   background: color-mix(in srgb, var(--src-accent) 86%, var(--src-ink));
   color: var(--src-paper);
@@ -307,35 +308,35 @@ html[data-theme="dark"] .adm-src {
   background: transparent;
   color: var(--src-muted);
 }
-.adm-src .btn.btn-ghost:hover {
-  border-color: var(--src-line);
-  background: var(--src-wash);
-  color: var(--src-ink);
+.adm-src .btn.btn-ghost:not(:disabled):hover {
+  border-color: transparent;
+  background: var(--src-active);
+  color: var(--src-accent);
 }
 .adm-src .btn.btn-soft {
   border-color: var(--src-line);
   background: var(--src-wash);
   color: var(--src-ink);
 }
-.adm-src .btn.btn-soft:hover {
+.adm-src .btn.btn-soft:not(:disabled):hover {
   border-color: color-mix(in srgb, var(--src-accent) 25%, var(--src-line));
   background: var(--src-active);
   color: var(--src-accent);
 }
 .adm-src .btn.btn-sm {
-  height: 32px;
-  min-height: 32px;
+  height: var(--src-small);
+  min-height: var(--src-small);
   padding: 4px 10px;
   font-size: 12px;
 }
 
 .adm-src .inp {
   width: 100%;
-  height: 40px;
-  min-height: 40px;
+  height: var(--src-control);
+  min-height: var(--src-control);
   padding: 8px 10px;
   border: 1px solid var(--src-line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--src-paper);
   color: var(--src-ink);
   font-size: 14px;
@@ -364,7 +365,7 @@ html[data-theme="dark"] .adm-src {
   min-height: 120px;
   padding: 10px 12px;
   border: 1px solid var(--src-line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--src-paper);
   color: var(--src-ink);
   font-family: var(--font-code);
@@ -508,7 +509,7 @@ html[data-theme="dark"] .adm-src .card {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 30px;
+  min-height: var(--src-small);
   padding: 5px 9px;
   border: 0;
   border-radius: 6px;
@@ -553,8 +554,8 @@ html[data-theme="dark"] .adm-src .card {
   transition: color 0.15s;
 }
 .src-search .inp {
-  height: 36px;
-  min-height: 36px;
+  height: var(--src-control);
+  min-height: var(--src-control);
   padding: 8px 34px 8px 12px;
 }
 .src-search .inp::-webkit-search-cancel-button {
@@ -584,7 +585,7 @@ html[data-theme="dark"] .adm-src .card {
   flex: 1;
 }
 .src-bulk .src-btn {
-  min-height: 30px;
+  min-height: var(--src-small);
   padding: 4px 9px;
   border-color: var(--src-line);
   background: var(--src-paper);
@@ -597,6 +598,7 @@ html[data-theme="dark"] .adm-src .card {
   color: var(--src-accent);
 }
 .src-bulk .src-btn.danger {
+  background: var(--src-bad-bg);
   color: var(--src-bad);
 }
 .src-bulk .src-btn:last-child {
@@ -696,12 +698,16 @@ html[data-theme="dark"] .adm-src .card {
   font-weight: 650;
   line-height: 1.35;
 }
-.src-sub {
-  display: block;
-  margin-top: 2px;
-  color: var(--src-muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
+.adm-src .tbl:has(.src-check-col) .src-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.adm-src .tbl:has(.src-check-col) .src-name strong {
+  max-width: 18em;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .src-mono {
   color: var(--src-muted);
@@ -746,7 +752,7 @@ html[data-theme="dark"] .adm-src .card {
   min-height: 32px;
   padding: 4px 6px;
   border: 1px solid var(--src-line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--src-paper);
   color: var(--src-ink);
   font-size: 12px;
@@ -769,11 +775,11 @@ html[data-theme="dark"] .adm-src .card {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 30px;
+  min-height: var(--src-small);
   padding: 4px 7px;
   border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
+  border-radius: var(--radius-control);
+  background: var(--src-wash);
   color: var(--src-muted);
   font-size: 12px;
   font-weight: 650;
@@ -795,13 +801,14 @@ html[data-theme="dark"] .adm-src .card {
   cursor: default;
 }
 .src-btn.accent {
+  background: var(--src-active);
   color: var(--src-accent);
 }
 .src-btn.danger {
   color: var(--src-bad);
 }
 .src-btn.icon-only {
-  width: 28px;
+  width: var(--src-small);
   padding: 0;
 }
 .src-empty-cell {
@@ -923,7 +930,7 @@ html[data-theme="dark"] .adm-src .card {
 .src-fold-body .src-scroll {
   margin-top: 12px;
   border: 1px solid var(--src-line);
-  border-radius: 9px;
+  border-radius: var(--radius-control);
 }
 .src-fold-body .tbl th:first-child,
 .src-fold-body .tbl td:first-child {
@@ -1021,10 +1028,10 @@ html[data-theme="dark"] .adm-src .card {
   display: grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: var(--src-control);
+  height: var(--src-control);
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--src-muted);
   cursor: pointer;
@@ -1274,5 +1281,85 @@ html[data-theme="dark"] .adm-src .card {
   }
   .src-modal-foot {
     padding: 10px 14px 13px;
+  }
+}
+
+.adm-src .btn.src-danger {
+  background: var(--src-bad-bg);
+  border-color: transparent;
+  color: var(--src-bad);
+}
+.adm-src .btn.src-danger:enabled:hover { box-shadow: inset 0 0 0 1px var(--src-bad) }
+.adm-src .btn:disabled { color: var(--src-muted); background: var(--src-wash); border-color: transparent }
+@media (pointer: coarse), (max-width: 720px) {
+  .adm-src { --src-control: var(--touch-target); --src-small: var(--touch-target) }
+  .adm-src .inp, .adm-src .ta { font-size: 16px }
+  .src-tabs button { min-height: var(--touch-target) }
+}
+
+/* Keep the source name, switch and commands in view together on phones. */
+@media (max-width: 720px) {
+  .adm-src .src-seg { flex: 1 1 100%; padding: 3px; border-radius: 13px; border: 0 }
+  .adm-src .src-seg button { justify-content: center; flex: 1; border-radius: 10px; padding-inline: 4px }
+  .adm-src .src-scroll > :is(.src-tbl-comic,.src-tbl-book,.src-tbl-video) {
+    min-width: 0;
+    display: block;
+    width: 100%;
+  }
+  .adm-src .tbl:has(.src-check-col) {
+    thead, tbody { display: block }
+    tr {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0 8px;
+      border-top: 1px solid var(--src-line);
+      padding: 4px 12px 10px;
+    }
+    thead tr { background: var(--src-wash); padding-block: 0 }
+    tr > :is(th,td) {
+      padding: 0;
+      border: 0;
+      height: auto;
+      min-width: 0;
+      max-width: 100%;
+    }
+    th:not(:first-child,:nth-last-child(2)) {
+      position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+    }
+    th:first-child { flex: 1; white-space: nowrap }
+    th:first-child::after { content: '全选'; margin-left: 8px }
+    th:nth-last-child(2) { text-align: center; width: 44px }
+    td { order: 2 }
+    .src-check-col { order: 0; width: 22px }
+    .src-check { width: 20px; height: 20px; margin: 12px 0 }
+    td.src-secondary { display: none }
+    td:has(.src-name) { order: 0; flex: 1 1 0 }
+    td:has(.sw), td.src-status { order: 0 }
+    .src-name strong { font-size: 15px }
+    .src-name .src-pill { margin-left: auto; flex: none }
+    .src-status .src-pill { min-height: 28px }
+    .src-name button.src-pill { position: relative; min-height: 28px; margin-block: 8px }
+    .src-name button.src-pill::after { content: ""; position: absolute; inset: -8px 0 }
+    tbody tr:has(.src-row-actions)::after { content: ''; order: 1; flex-basis: 100%; height: 4px }
+    td:has(.src-row-actions) { flex: 1 1 0 }
+    .src-empty-cell { width: 100% }
+    .src-timeout::before { content: '超时' }
+    .src-timeout input { height: 44px; font-size: 16px }
+    .src-row-actions { gap: 5px }
+    .src-row-actions button:not(.icon-only) { flex: 1; font-size: 13px; padding-inline: 8px }
+    .src-row-actions button:has(svg:not(.animate-spin)):not(.icon-only) {
+      flex: 0 0 44px; font-size: 0; gap: 0;
+    }
+    .src-row-actions svg { width: 17px; height: 17px }
+  }
+}
+@media (max-width: 379px) {
+  .adm-src .tbl:has(.src-check-col) tr { padding-inline: 8px; column-gap: 4px }
+  .adm-src .tbl:has(.src-check-col) .src-timeout input { width: 46px; padding-inline: 3px }
+  .adm-src .tbl:has(.src-check-col) .src-row-actions { gap: 2px }
+  .adm-src .tbl:has(.src-check-col) .src-row-actions button:not(.icon-only) {
+    min-width: 44px;
+    padding-inline: 4px;
   }
 }

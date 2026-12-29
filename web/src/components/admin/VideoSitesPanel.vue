@@ -395,12 +395,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     @change="toggleSel(s.id)"
                   />
                 </td>
-                <td><span class="src-name"><strong>{{ s.name }}</strong> <SourceLevelControl :endpoint="VAPI + '/sites/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" /></span></td>
-                <td>
+                <td><span class="src-name"><strong :title="s.name + ' · ' + s.api_url">{{ s.name }}</strong> <SourceLevelControl :endpoint="VAPI + '/sites/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" /></span></td>
+                <td class="src-secondary">
                   <span class="src-mono src-ellipsis" :title="s.api_url">{{ s.api_url }}</span>
                 </td>
-                <td><span class="src-pill">{{ s.protocol === 'xml' ? 'XML' : 'JSON' }}</span></td>
-                <td>
+                <td class="src-secondary"><span class="src-pill">{{ s.protocol === 'xml' ? 'XML' : 'JSON' }}</span></td>
+                <td class="src-status">
                   <span class="src-pill" :class="{ ok: s.last_latency_ms != null, dot: s.last_latency_ms != null }">
                     {{ s.last_latency_ms != null ? `${s.last_latency_ms} ms` : '未检测' }}
                   </span>
@@ -454,9 +454,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                       <ChevronDown class="size-3.5" />
                     </button>
                     <button type="button" class="src-btn accent" :disabled="checking === s.id" @click="check(s)">
-                      {{ checking === s.id ? '检测中…' : '检测' }}
+                      <template v-if="checking === s.id"><Loader2 class="size-4 animate-spin" /><span class="sr-only">检测中</span></template>
+                      <template v-else>检测</template>
                     </button>
-                    <button type="button" class="src-btn danger" @click="removeSite(s.id)">
+                    <button type="button" class="src-btn danger" title="删除" :aria-label="'删除 ' + s.name" @click="removeSite(s.id)">
                       <Trash2 class="size-3.5" />删除
                     </button>
                   </div>

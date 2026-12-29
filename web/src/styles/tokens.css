@@ -50,7 +50,7 @@
   --color-border: var(--line);
   --color-border-strong: var(--line-2);
 
-  /* ---- 圆角：标签 8 / 按钮 10 / 输入框 12 / 面板 16 / 大面板 22 / 图片 14 ---- */
+  /* ---- 圆角：标签 8 / 按钮 9 / 输入框 12 / 面板 16 / 大面板 22 / 图片 14 ---- */
   --r-xs: 8px;
   --r-s: 12px;
   --r: 18px;
@@ -58,7 +58,7 @@
   --r-xl: 24px;
   --r-full: 999px;
   --radius-tag: var(--r-xs);
-  --radius-control: var(--r-s);
+  --radius-control: 9px;
   --radius-input: 12px;
   --radius-panel: var(--r);
   --radius-panel-lg: var(--r-l);
@@ -87,6 +87,7 @@
   --content-width: 1440px;
   --page-gutter: clamp(16px, 3vw, 36px);
   --touch-target: 44px;
+  --switch-on: #24885b;
   --nav-height: 56px;
   --nav-top: max(12px, env(safe-area-inset-top, 0px));
   --type-large-title: clamp(1.625rem, 3vw, 2.125rem);

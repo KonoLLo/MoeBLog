@@ -94,14 +94,15 @@ onBeforeUnmount(() => {
           :key="t.id"
           class="tab"
           :class="{ on: tab === t.id }"
+          :aria-pressed="tab === t.id"
           @click="tab = t.id"
         >
           {{ t.name }}
         </button>
-        <button class="ico !size-8 ml-auto" title="恢复默认" @click="resetPrefs">
+        <button class="ico ml-auto" title="恢复默认" @click="resetPrefs">
           <RotateCcw class="size-4" />
         </button>
-        <button class="ico !size-8" title="关闭" @click="ui.pref = false">
+        <button class="ico" title="关闭" @click="ui.pref = false">
           <X class="size-4" />
         </button>
       </div>
@@ -273,7 +274,7 @@ onBeforeUnmount(() => {
 
 .tab {
   position: relative;
-  height: 38px;
+  min-height: var(--touch-target);
   padding-inline: 12px;
   color: var(--dim);
   font-size: 14px;
@@ -329,7 +330,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  height: 38px;
+  min-height: var(--touch-target);
   border: 1px solid var(--line);
   border-radius: var(--r-s);
   background: var(--surface-2);

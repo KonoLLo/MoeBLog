@@ -123,7 +123,7 @@ const { pickChapter } = props.model.reader
   justify-content: center;
   width: 30px;
   height: 30px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   color: var(--rd-muted);
 }
 .b-toc-clear:hover {

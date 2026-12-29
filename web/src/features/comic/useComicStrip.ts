@@ -26,7 +26,6 @@ export function useComicStrip(
   const after = new RequestScope()
   const loadingNext = ref(false)
   const nextError = ref(false)
-  const atEnd = ref(false)
   const first = ref(0), last = ref(0), left = ref(0), right = ref(0)
   const rows = computed(() => {
     const blocks = [previous.value, current.value, following.value]
@@ -66,7 +65,6 @@ export function useComicStrip(
     lastY = lastTime = speed = 0
     direction = 1
     first.value = last.value = left.value = right.value = -1
-    atEnd.value = false
   }
 
   function schedule() {
@@ -166,9 +164,6 @@ export function useComicStrip(
     last.value = end
     left.value = start - (direction < 0 ? budget.ahead : budget.behind)
     right.value = end + (direction < 0 ? budget.behind : budget.ahead)
-    const currentEnd = (previous.value?.urls.length ?? 0) + current.value.urls.length - 1
-    const bottom = nodes[currentEnd]?.getBoundingClientRect().bottom
-    atEnd.value = bottom > 0 && bottom <= innerHeight + 1
     // 只在读者确实滚到文末时用末页作为锚点，避免一屏多图时末页永远无法到顶。
     if (scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2) start = end
     const row = rows.value[start]
@@ -226,5 +221,5 @@ export function useComicStrip(
     cleanup(() => observer.disconnect())
   })
   onUnmounted(() => { reset(); setReaderImageLimit(6) })
-  return { rows, rank, atEnd, continuous, nextError, loadingNext, retryNext, readUp, reset, onScroll, measure, schedule, element, adjacent }
+  return { rows, rank, continuous, nextError, loadingNext, retryNext, readUp, reset, onScroll, measure, schedule, element, adjacent }
 }

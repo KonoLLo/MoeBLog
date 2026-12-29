@@ -8,6 +8,7 @@ import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import SearchBar from '@/components/SearchBar.vue'
+import CatalogSearch from '@/components/CatalogSearch.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
 import type { BookPage } from './useBookPage'
 
@@ -109,18 +110,24 @@ const { openBook, openSaved, backHome } = props.model
       :sort-options="activeCategory?.ranked ? undefined : SORT_OPTIONS"
       @back="backHome"
     >
+      <template #search>
+        <CatalogSearch kind="小说" v-model:query="q" v-model:source="srcIndex" :options="sourceOptions" @search="search(1)" />
+      </template>
       <template #pills="{ close }">
-        <button
-          v-for="category in categories"
-          :key="category.key"
-          type="button"
-          class="chip"
-          :class="{ on: activeCategory?.key === category.key }"
-          :aria-pressed="activeCategory?.key === category.key"
-          @click="selectCategory(category); close()"
-        >
-          {{ category.name }}
-        </button>
+        <div class="category-group">
+          <button
+            v-for="category in categories"
+            :key="category.key"
+            :title="category.name"
+            type="button"
+            class="chip"
+            :class="{ on: activeCategory?.key === category.key }"
+            :aria-pressed="activeCategory?.key === category.key"
+            @click="selectCategory(category); close()"
+          >
+            <span>{{ category.name }}</span>
+          </button>
+        </div>
       </template>
 
       <p v-if="categoryMessage" role="status" class="text-sm text-dim">

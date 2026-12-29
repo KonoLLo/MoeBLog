@@ -126,75 +126,41 @@
     border-bottom: 0;
   }
 
-  /* 开关：柔和轨道 + 绿色开启态，保留其它后台与前台偏好面板复用 */
+  /* 轨道保持紧凑，整行按钮为触控留出空间。 */
   .sw {
-    position: relative;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     flex: none;
-    width: 40px;
-    height: 22px;
-    padding: 0;
-    border: 1px solid color-mix(in oklch, var(--color-border-strong) 80%, var(--color-border));
-    border-radius: 999px;
-    background: color-mix(in oklch, var(--color-surface-muted) 76%, var(--color-border-strong));
+    position: relative;
+    width: 44px;
+    height: var(--touch-target);
     vertical-align: middle;
     cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-    transition:
-      background var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out),
-      box-shadow var(--dur-fast) var(--ease-out);
+    border-radius: var(--radius-control);
+  }
+  .sw::before {
+    content: '';
+    width: 100%;
+    height: 26px;
+    border-radius: var(--r-full);
+    background: color-mix(in srgb, var(--text) 21%, var(--surface));
   }
   .sw i {
     position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 16px;
-    height: 16px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
-    background: var(--color-surface);
-    box-shadow:
-      0 1px 2px oklch(30% 0.03 var(--hue) / 0.18),
-      0 0 0 0.5px color-mix(in oklch, var(--color-border-strong) 65%, transparent);
-    transition:
-      transform var(--dur-normal) var(--ease),
-      background var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out),
-      box-shadow var(--dur-fast) var(--ease-out);
+    background: #fff;
+    box-shadow: 0 1px 4px #0003;
   }
-  .sw:hover:not(:disabled) {
-    border-color: color-mix(in oklch, var(--color-primary) 38%, var(--color-border-strong));
-  }
-  .sw:active:not(:disabled) {
-    transform: scale(0.97);
-  }
-  .sw:focus-visible {
-    outline: none;
-    border-color: var(--color-primary);
-    box-shadow: 0 0 0 3px color-mix(in oklch, var(--color-primary) 24%, transparent);
-  }
-  .sw:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-  .sw.on {
-    border-color: color-mix(in oklch, var(--ok) 42%, var(--color-border));
-    background: var(--ok-soft);
-  }
-  .sw.on:hover:not(:disabled) {
-    border-color: color-mix(in oklch, var(--ok) 60%, var(--color-border));
-  }
-  .sw.on i {
-    transform: translateX(18px);
-    background: var(--ok);
-    box-shadow: 0 1px 2px oklch(30% 0.05 155 / 0.24);
-  }
-  html[data-theme='dark'] .sw {
-    background: color-mix(in oklch, var(--color-surface-muted) 84%, var(--color-border-strong));
-  }
-  html[data-theme='dark'] .sw.on {
-    border-color: color-mix(in oklch, var(--ok) 46%, var(--color-border));
-    background: var(--ok-soft);
+  .sw.on::before { background: var(--switch-on) }
+  .sw.on i { transform: translateX(18px) }
+  .sw:disabled { opacity: .45; cursor: default }
+  .sw:enabled:hover::before { filter: brightness(.93) }
+  @media (prefers-reduced-motion: no-preference) {
+    .sw i { transition: transform var(--dur-fast) var(--ease-out) }
+    .sw::before { transition: background var(--dur-fast) var(--ease-out) }
   }
 }

@@ -99,7 +99,7 @@ function scrollBy(dir: 1 | -1) {
   place-items: center;
   width: 42px;
   height: 42px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   border: 1px solid var(--line);
   background: color-mix(in oklch, var(--surface) 90%, transparent);
   color: var(--text);

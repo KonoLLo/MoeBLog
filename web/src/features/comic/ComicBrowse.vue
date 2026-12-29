@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ChevronRight } from 'lucide-vue-next'
 import MediaCard from '@/components/MediaCard.vue'
 import ComicImage from '@/components/ComicImage.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -6,6 +7,7 @@ import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import ComicTagSearchBar from '@/components/ComicTagSearchBar.vue'
+import CatalogSearch from '@/components/CatalogSearch.vue'
 import { selectedPublicSearchValues } from '@/lib/comicPublicSearch'
 import MediaGrid from '@/components/MediaGrid.vue'
 import Discovery from '@/components/Discovery.vue'
@@ -29,6 +31,12 @@ const {
 } = props.model.catalog
 const { shelf, fillCovers, loadRecent, displayShelf } = props.model.library
 const { openComic, backHome, openSaved } = props.model
+function changeFilter(index: number, value: string | number) {
+  const filter = catFilters.value[index]
+  if (!filter || !curCat.value || filter.value === String(value)) return
+  filter.value = String(value)
+  void loadCategory(curCat.value, 1, { retainFilters: true })
+}
 </script>
 
 <template>
@@ -138,10 +146,14 @@ const { openComic, backHome, openSaved } = props.model
       :sort-options="curCat?.kind === 'ranking' ? undefined : SORT_OPTIONS"
       @back="backHome"
     >
+      <template #search>
+        <CatalogSearch kind="漫画" v-model:query="q" v-model:source="srcKey" :options="sourceOptions"
+          :suggestions="localTagSuggestions" @search="submitSearch" />
+      </template>
       <template #pills="{ close }">
-        <div v-if="catSource && catCatalog.length > 1" class="w-full flex flex-wrap items-center gap-2">
+        <div v-if="catSource && catCatalog.length > 1" class="source-filter flex items-center gap-2">
           <span class="text-faint text-xs">书源</span>
-          <SelectMenu :model-value="catSource.key"
+          <SelectMenu sr-label="书源" :model-value="catSource.key"
             :options="catCatalog.map(x => ({value:x.src.key,label:x.src.name}))"
             @update:model-value="switchCatalog" />
         </div>
@@ -149,19 +161,26 @@ const { openComic, backHome, openSaved } = props.model
           <span v-if="part.name" class="text-faint text-xs font-bold">{{ part.name }}</span>
           <template v-for="(c,i) in part.items" :key="i">
             <button class="chip" :aria-pressed="curCat === c" :class="{ on: curCat === c }"
-              @click="loadCategory(c,1,{explicitPreset:true}); close()">{{ c.label }}</button>
+              :title="c.label" @click="loadCategory(c,1,{explicitPreset:true}); close()"><span>{{ c.label }}</span></button>
             <button v-if="c.moreTarget && canExploreMore(catSource)" class="chip explore-more"
-              @click="openExploreMore(c)">{{ c.label }} · 查看更多</button>
+              :title="c.label + ' · 查看更多'" :aria-label="c.label + ' · 查看更多'" @click="openExploreMore(c)">
+              <span>{{ c.label }}</span><ChevronRight :size="15" class="shrink-0" aria-hidden="true" />
+            </button>
           </template>
         </div>
       </template>
 
-      <template #filters>
+      <template #filters="{ compact }">
         <template v-for="(filter,i) in catFilters" :key="i">
           <div v-if="filter.choices.length" class="source-filter flex items-center gap-2">
             {{ filter.label }}
-            <SelectMenu :sr-label="filter.label || ('筛选条件 ' + (i+1))" :model-value="filter.value" :options="filter.choices"
-              @update:model-value="value => { filter.value = String(value); if (curCat) loadCategory(curCat, 1, {retainFilters:true}) }" />
+            <div v-if="compact && filter.choices.length >= 2 && filter.choices.length <= 3"
+              class="filter-options" role="group" :aria-label="filter.label || ('筛选条件 ' + (i+1))">
+              <button v-for="item in filter.choices" :key="item.value" type="button"
+                :title="item.label" :aria-pressed="filter.value === item.value" @click="changeFilter(i, item.value)">{{ item.label }}</button>
+            </div>
+            <SelectMenu v-else :sr-label="filter.label || ('筛选条件 ' + (i+1))" :model-value="filter.value" :options="filter.choices"
+              @update:model-value="changeFilter(i, $event)" />
           </div>
         </template>
       </template>

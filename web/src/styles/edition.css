@@ -5,16 +5,17 @@ html.edition main{font-family:var(--font-ui)}
 .edition .d-nav,.edition .d-nav button,.edition .ed-heading,.edition .ed-heading h2,.edition .ed-heading button{display:flex;align-items:center}
 .edition .d-nav{gap:25px}
 .edition .d-nav h1{font-size:var(--type-title);line-height:1.25;font-weight:700;letter-spacing:-.015em}
-.edition .d-nav button{gap:5px;min-height:var(--touch-target);position:relative;color:var(--soft-type);font-weight:550;white-space:nowrap}
+.edition .d-nav button{gap:5px;min-height:var(--touch-target);min-width:var(--touch-target);justify-content:center;position:relative;color:var(--soft-type);font-weight:550;white-space:nowrap}
 .edition .d-nav button span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
 .edition .d-nav .active,.edition .d-nav button:hover{color:var(--ed-blue)}
 .edition .d-nav .active{font-weight:bold}
 .edition .d-nav .active:after{content:'';height:3px;border-radius:4px;background:var(--primary);width:20px;position:absolute;bottom:0;left:50%;transform:translateX(-50%)}
 .edition .d-head .searchbar{width:min(46%,490px)}
+html.edition .catalog-search.browse-hero.card{display:block;min-width:0}
+html.edition .catalog-search .searchbar{width:100%}
 html.edition .browse-hero.card .searchbar{padding:4px;background:var(--tint);border:1px solid transparent;border-radius:12px;box-shadow:none}
 html.edition .browse-hero.card .searchbar:focus-within{border-color:var(--primary);background:var(--surface)}
-html.edition .browse-hero .searchbar>button.btn{border-radius:9px;min-height:var(--touch-target);height:var(--touch-target);padding-inline:20px}
-html.edition .browse-hero .searchbar>button.btn:disabled{background:var(--primary-soft);color:var(--primary);cursor:default}
+html.edition .browse-hero .searchbar>button.btn{border-radius:var(--radius-control);min-height:var(--touch-target);height:var(--touch-target);padding-inline:20px}
 html.edition .d-head .searchbar .inp{height:var(--touch-target);min-height:var(--touch-target)}
 .edition .ed-heading{justify-content:space-between;margin-bottom:18px}
 .edition .ed-heading h2{font-size:var(--type-title);gap:8px;font-weight:650;line-height:1.4}
@@ -37,22 +38,13 @@ html.edition .d-head .searchbar .inp{height:var(--touch-target);min-height:var(-
 }
 @media(max-width:365px){.edition .d-nav{gap:12px}}
 
-.edition .shelf-set{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,350px),1fr));gap:24px 32px}
-.edition .shelf-set button{display:flex;gap:20px;text-align:left;align-items:center;min-width:0;padding-block:18px;border-block:1px solid var(--rule)}
-.edition .shelf-set img{width:96px;height:132px;flex:none;object-fit:cover;object-position:36% center;border-radius:9px}
-.edition .shelf-set b{display:block;font-size:18px;text-wrap:pretty;line-height:1.5}
-.edition .shelf-set small{display:block;font-size:13px;color:var(--soft-type);margin-top:5px}
-.edition .shelf-set strong{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--link);margin-top:14px}
 .edition .d-nav button span{letter-spacing:0;color:var(--soft-type);padding-inline:5px;background:var(--tint);border-radius:5px}
 @media(max-width:760px){
- .edition .shelf-set img{width:78px;height:106px}
- .edition .shelf-set b{font-size:16px}
- .edition .shelf-set button{gap:15px}
  .edition .d-nav button{font-size:13px}
  .edition .d-nav button span{font-size:11px}
  .edition .d-nav{gap:16px}
 }
-@media(max-width:360px){.edition .d-nav{gap:9px}.edition .d-nav button{gap:3px}}
+@media(max-width:360px){.edition .d-nav{gap:5px}.edition .d-nav button{gap:3px}}
 
 html.edition #app>main.page{padding-bottom:12px}
 html.edition #app>.ft{margin-top:18px}

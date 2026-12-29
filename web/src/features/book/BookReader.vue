@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent } from 'vue'
-import { ArrowLeft, ChevronsLeft, ChevronsRight, LayoutGrid, Loader2, Moon, Settings2, Sun, ArrowLeftRight, NotebookPen } from 'lucide-vue-next'
+import { ArrowLeft, ChevronsLeft, ChevronsRight, LayoutGrid, Loader2, Moon, Settings2, Sun } from 'lucide-vue-next'
 import BookReaderDirectory from './BookReaderDirectory.vue'
 import BookReaderSettings from './BookReaderSettings.vue'
 import { useChapterCleanup } from './useChapterCleanup'
@@ -21,12 +21,11 @@ const { book } = props.model.detail
 const { shownChapterTitle, curChapter, loadingChapter, html, imagePages } = props.model.session
 const {
   readerPaged, showTop, scrollTop, pageNumber, pageTotal, progressPct, isImageReader, bookTap,
-  beginSwipe, finishSwipe, cancelSwipe, queuePosition, seek, readRatio, playback,
+  beginSwipe, finishSwipe, cancelSwipe, queuePosition, playback,
 } = props.model.layout
 const { rprefs, isNight, toggleNight } = props.model.prefs
 const { openSettings, pendingStep, cancelTurn, read, previousReadable, nextReadable, stepChapter, openToc, backToDetail } = props.model.reader
 const { findOtherEdition, switcher } = props.model
-const { currentSourceName, temporarySource } = props.model.reader
 const { enabled:continuous, rows, loading:streamLoading, failed, previous, next, extend, nearEdge } = props.model.reader.stream
 const proseStyle=computed(()=>({
   maxWidth:rprefs.margin ? 'min(100%, '+(800-rprefs.margin*2)+'px)' : undefined,
@@ -60,7 +59,7 @@ function streamTouchMove(e:TouchEvent) {
           <button class="rd-top-btn" :aria-label="isNight ? '切换为白天' : '切换为夜间'" :aria-pressed="isNight" @click="toggleNight">
             <component :is="isNight ? Sun : Moon" />
           </button>
-          <button v-if="!isImageReader" class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
+          <button v-if="!isImageReader || sources.length > 1" class="rd-top-btn" aria-label="阅读设置" @click="openSettings"><Settings2 /></button>
         </div>
       </div>
     </header>
@@ -105,23 +104,14 @@ function streamTouchMove(e:TouchEvent) {
       ></div>
     </div>
 
-    <footer class="rd-bottom b-bottom" :inert="!chromeVisible">
+    <footer class="rd-bottom b-bottom">
       <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
-      <input v-if="html" class="progress-scrub" type="range" aria-label="拖动本章进度" min="0" max="100"
-        :value="Math.round(readRatio*100)" @input="seek(($event.target as HTMLInputElement).valueAsNumber)" />
       <div class="rd-actions">
         <button class="rd-action" :disabled="!previousReadable" @click="stepChapter(-1)">
           <ChevronsLeft /><span>上一章</span>
         </button>
         <button class="rd-action" :class="{ on: showToc }" :aria-expanded="showToc" @click="openToc">
           <LayoutGrid /><span>目录</span>
-        </button>
-        <button v-if="html && !isImageReader" class="rd-action" aria-label="书签、笔记与正文搜索" @click="notes.open()">
-          <NotebookPen /><span>书签笔记</span>
-        </button>
-        <button v-if="sources.length > 1" class="rd-action" aria-label="换源" :disabled="loadingChapter"
-          :title="currentSourceName" @click="switcher.open()">
-          <ArrowLeftRight /><span>{{ temporarySource ? '本章换源' : '换源' }}</span>
         </button>
         <button class="rd-action" :disabled="!nextReadable" @click="stepChapter(1)">
           <ChevronsRight /><span>下一章</span>
@@ -134,7 +124,8 @@ function streamTouchMove(e:TouchEvent) {
     <div v-if="isNight && rprefs.dim" class="night-shade" :style="{opacity:rprefs.dim/100}" aria-hidden="true"></div>
     <BookReaderDirectory :model="model" />
     <BookReaderSettings :model="model" :changed="changed" :original="original"
-      @cleanup="open()" @compare="original=!original; showSet=false" @search="showSet=false;notes.open('search')" />
+      @cleanup="open()" @compare="original=!original; showSet=false"
+      @notes="view => { showSet = false; notes.open(view) }" />
     <div v-if="selection && !showSet && !showToc && !switching && !cleaning && !annotating" class="rule-select"
       role="group" aria-label="选中文字" @pointerdown.prevent>
       <button @click="notes.copy">复制</button>
@@ -154,8 +145,6 @@ function streamTouchMove(e:TouchEvent) {
 .stream-chapter { display: flow-root; min-height: calc(100dvh - var(--rd-top-h)); }
 .stream-chapter h2 { max-width: 720px; margin: 1.2em auto; color: var(--b-accent); font-size: 1.15rem; }
 .stream-edge { display: block; margin: 0 auto; padding: 10px 18px; color: var(--b-accent); }
-.progress-scrub { position: absolute; inset: -9px 0 auto; width: 100%; height: 14px; opacity: 0; cursor: pointer; }
-.progress-scrub:focus-visible { opacity: 1; }
 .night-shade { position: fixed; inset: 0; z-index: 150; pointer-events: none; background: black; }
 .turn-pending { position:fixed; bottom:calc(var(--rd-bottom-h) + 44px); left:50%; transform:translateX(-50%); padding:6px 10px; background:var(--b-panel); color:var(--b-ink); z-index:4; }
 .auto-stop { position: fixed; right: 12px; bottom: calc(var(--rd-bottom-h) + 12px); z-index: 3; padding: 6px 12px; border-radius: 8px; background: var(--b-panel); color: var(--b-accent); }
@@ -333,7 +322,7 @@ function streamTouchMove(e:TouchEvent) {
   left: 50%;
   transform: translateX(-50%);
   border: 1px solid var(--b-line);
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   padding: 2px 8px;
   background: var(--b-panel);
   color: var(--b-accent);

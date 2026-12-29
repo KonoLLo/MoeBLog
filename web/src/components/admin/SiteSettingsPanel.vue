@@ -120,7 +120,7 @@ const {
   min-width: var(--touch-target);
   padding: 0 14px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   color: var(--color-text-muted);
   background: transparent;
   font-size: 13.5px;

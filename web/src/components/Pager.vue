@@ -23,7 +23,7 @@ const nums = computed<(number | '...')[]>(() => {
 </script>
 
 <template>
-  <nav v-if="pages > 1" class="flex items-center justify-center gap-1.5 pt-8">
+  <nav v-if="pages > 1" class="flex flex-wrap items-center justify-center gap-1.5 pt-8">
     <RouterLink
       v-if="page > 1"
       :to="to(page - 1)"
@@ -36,7 +36,7 @@ const nums = computed<(number | '...')[]>(() => {
 
     <template v-for="(n, i) in nums" :key="`${n}-${i}`">
       <span v-if="n === '...'" class="px-1.5 text-faint">…</span>
-      <RouterLink v-else :to="to(n)" class="pg" :class="{ on: n === page }">{{ n }}</RouterLink>
+      <RouterLink v-else :to="to(n)" class="pg" :aria-current="n === page ? 'page' : undefined" :class="{ on: n === page }">{{ n }}</RouterLink>
     </template>
 
     <RouterLink v-if="page < pages" :to="to(page + 1)" class="pg" aria-label="下一页">
@@ -50,12 +50,12 @@ const nums = computed<(number | '...')[]>(() => {
 .pg {
   display: grid;
   place-items: center;
-  min-width: 38px;
-  height: 38px;
+  min-width: var(--touch-target);
+  height: var(--touch-target);
   padding-inline: 10px;
-  border-radius: var(--r-full);
-  border: 1px solid var(--line);
-  background: color-mix(in oklch, var(--surface) 80%, transparent);
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: var(--surface-2);
   color: var(--dim);
   font-size: 14px;
   font-weight: 700;
@@ -65,7 +65,6 @@ const nums = computed<(number | '...')[]>(() => {
   border-color: var(--primary-line);
   color: var(--primary-deep);
   background: var(--primary-soft);
-  transform: translateY(-1px);
 }
 .pg.on {
   border-color: var(--primary);

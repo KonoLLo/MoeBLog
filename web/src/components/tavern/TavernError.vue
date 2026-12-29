@@ -124,7 +124,7 @@ const emit = defineEmits<{
   margin-top: 8px;
   padding-inline: 18px;
   border: 1px solid color-mix(in oklch, var(--color-primary) 55%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   color: color-mix(in oklch, var(--color-on-primary) 72%, white);
   background: linear-gradient(135deg, color-mix(in oklch, var(--color-primary) 78%, #0b0d17), color-mix(in oklch, var(--color-accent) 46%, #0b0d17));
   font: inherit;

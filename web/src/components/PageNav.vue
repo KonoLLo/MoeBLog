@@ -153,7 +153,7 @@ const nums = computed<(number | '...')[]>(() => {
       <template v-if="pages > 1">
         <template v-for="(n, i) in nums" :key="`${n}-${i}`">
           <span v-if="n === '...'" class="px-1.5 text-faint">…</span>
-          <button v-else class="pg" :class="{ on: n === page }" @click="emit('change', n)">{{ n }}</button>
+          <button v-else class="pg" :aria-current="n === page ? 'page' : undefined" :class="{ on: n === page }" @click="emit('change', n)">{{ n }}</button>
         </template>
       </template>
       <span v-else class="px-2 text-[13.5px] font-semibold text-dim">第 {{ page }} 页</span>
@@ -170,12 +170,12 @@ const nums = computed<(number | '...')[]>(() => {
 .pg {
   display: grid;
   place-items: center;
-  min-width: 38px;
-  height: 38px;
+  min-width: var(--touch-target);
+  height: var(--touch-target);
   padding-inline: 10px;
-  border-radius: var(--r-full);
-  border: 1px solid var(--line);
-  background: color-mix(in oklch, var(--surface) 80%, transparent);
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: var(--surface-2);
   color: var(--dim);
   font-size: 14px;
   font-weight: 700;
@@ -185,7 +185,6 @@ const nums = computed<(number | '...')[]>(() => {
   border-color: var(--primary-line);
   color: var(--primary-deep);
   background: var(--primary-soft);
-  transform: translateY(-1px);
 }
 .pg.on {
   border-color: var(--primary);
@@ -222,7 +221,7 @@ const nums = computed<(number | '...')[]>(() => {
   min-width: 112px;
   height: 44px;
   padding: 0 14px 0 7px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-control);
   border: 1px solid var(--line);
   background: color-mix(in oklch, var(--surface) 80%, transparent);
   color: var(--dim);
@@ -242,7 +241,7 @@ const nums = computed<(number | '...')[]>(() => {
   min-width: 30px;
   height: 30px;
   padding: 0 7px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-control);
   background: var(--primary);
   color: var(--on-primary);
   font-size: 14px;
@@ -276,7 +275,7 @@ const nums = computed<(number | '...')[]>(() => {
   min-width: 112px;
   height: 44px;
   padding: 0 16px 0 5px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-control);
   border: 1px solid var(--primary);
   background: var(--surface);
   box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 18%, transparent);
@@ -296,7 +295,7 @@ const nums = computed<(number | '...')[]>(() => {
   height: 36px;
   padding: 0 4px;
   border: 1px solid transparent;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-control);
   background: var(--primary-soft);
   color: var(--primary-deep);
   text-align: center;

@@ -628,7 +628,7 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-control);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow-panel-hover);

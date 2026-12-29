@@ -482,7 +482,7 @@ function artworkError(event: Event) {
 .live-summary i, .node-status i, .avatar-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .live-summary i { background: var(--ok); }
 .live-summary i.quiet { background: var(--faint); }
-.monitor-refresh { border: 1px solid var(--moe-line); border-radius: 999px; min-height: 36px; }
+.monitor-refresh { border: 1px solid var(--moe-line); border-radius: var(--radius-control); min-height: 36px; }
 .monitor-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 @media (min-width: 1024px) { .monitor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .node-skeleton { overflow: hidden; }

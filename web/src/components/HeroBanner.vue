@@ -732,7 +732,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   min-height: 42px;
   padding: 8px 22px;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   font-size: 14px;
   font-weight: 700;
   transition:

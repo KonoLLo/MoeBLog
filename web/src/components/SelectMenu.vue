@@ -203,7 +203,7 @@ onBeforeUnmount(() => {
             :class="{ on: o.value === props.modelValue }"
             @click="pick(o.value)"
           >
-            <span class="truncate">{{ o.label }}</span>
+            <span>{{ o.label }}</span>
             <Check v-if="o.value === props.modelValue" class="size-4 shrink-0" />
           </button>
         </li>
@@ -215,6 +215,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .sel-btn {
   display: flex;
+  max-width: 100%;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -256,11 +257,12 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border-radius: var(--r-s);
+  border-radius: var(--radius-control);
   color: var(--dim);
   font-size: var(--type-callout);
   min-height: 40px;
   text-align: left;
+  overflow-wrap: anywhere;
   transition: background 0.15s ease, color 0.15s ease;
 }
 .sel-item:hover {
@@ -268,7 +270,8 @@ onBeforeUnmount(() => {
   color: var(--primary-deep);
 }
 .sel-item.on {
-  color: var(--primary);
+  color: var(--primary-deep);
+  background: var(--primary-soft);
   font-weight: 650;
 }
 @media (pointer: coarse), (max-width: 639px) { .sel-item { min-height: var(--touch-target); } }

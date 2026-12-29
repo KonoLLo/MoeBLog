@@ -91,7 +91,7 @@ function pct(value: number) {
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-control);
   background: var(--color-primary-soft);
   color: var(--color-primary);
 }

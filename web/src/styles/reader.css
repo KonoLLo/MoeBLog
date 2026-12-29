@@ -103,11 +103,6 @@ body.is-reader main {
   opacity: 0;
   pointer-events: none;
 }
-.rd-shell.is-chrome-hidden .rd-bottom {
-  transform: translateY(105%);
-  opacity: 0;
-  pointer-events: none;
-}
 
 .rd-top-inner {
   height: var(--rd-bar-h);
@@ -185,7 +180,7 @@ body.is-reader main {
   width: var(--touch-target);
   height: var(--touch-target);
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   color: var(--rd-text, #e7eaf0);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;
@@ -342,7 +337,7 @@ body.is-reader main {
     gap: 7px;
     padding: 0 8px;
     border: 1px solid var(--rd-btn-border, rgba(255, 255, 255, 0.075));
-    border-radius: 9px;
+    border-radius: var(--radius-control);
     background: var(--rd-btn-bg, rgba(255, 255, 255, 0.03));
     font-size: 12.5px;
   }
@@ -431,10 +426,10 @@ body.is-reader main {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: var(--touch-target);
+  height: var(--touch-target);
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--radius-control);
   color: var(--rd-muted, #96a0b4);
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease;

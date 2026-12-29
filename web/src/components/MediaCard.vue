@@ -143,7 +143,7 @@ watch(
   translate: -50% -50%;
   height: 32px;
   padding-inline: 16px;
-  border-radius: var(--r-full);
+  border-radius: var(--radius-control);
   background: var(--primary);
   color: var(--on-primary);
   font-size: 13px;

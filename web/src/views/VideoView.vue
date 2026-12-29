@@ -923,31 +923,30 @@ onBeforeUnmount(() => {
       <span class="text-[12.5px] text-faint">第 {{ browsePage }} 页</span>
     </BrowseBar>
 
-    <BrowsePanel title="浏览视频" :category="browseCategory || '全部分类'">
-      <template #pills>
-        <button class="chip" :class="{ on: browseSite === 'all' }" @click="pickBrowseSite('all')">全部站点</button>
-        <button
-          v-for="s in siteList"
-          :key="s.id"
-          class="chip"
-          :class="{ on: browseSite === s.id }"
-          @click="pickBrowseSite(s.id)"
-        >
-          {{ sourceLabel(s.name, levels.get(s.id)) }}
-        </button>
-        <div class="flex w-full flex-wrap items-center gap-2" role="group" aria-label="视频分类">
-          <span class="text-[12.5px] text-faint">{{ !catalogLoading && !catalogNames.length ? '本页分类' : '分类' }}</span>
+    <BrowsePanel title="浏览视频" category-key="video" :category="browseCategory || '全部分类'">
+      <template #pills="{ close, inSheet }">
+        <div class="category-group flex gap-2" role="group" aria-label="视频站点">
+          <button class="chip" :aria-pressed="browseSite === 'all'" :class="{ on: browseSite === 'all' }" @click="pickBrowseSite('all')">全部站点</button>
+          <button
+            v-for="s in siteList"
+            :key="s.id"
+            class="chip"
+            :class="{ on: browseSite === s.id }"
+            :aria-pressed="browseSite === s.id"
+            @click="pickBrowseSite(s.id)"
+          >
+            <span :title="sourceLabel(s.name, levels.get(s.id))">{{ sourceLabel(s.name, levels.get(s.id)) }}</span>
+          </button>
+        </div>
+        <div v-if="inSheet" class="category-group video-categories" role="group"
+          :aria-label="!catalogLoading && !catalogNames.length ? '本页分类' : '视频分类'">
           <button type="button" class="chip" :class="{ on: !browseCategory }"
-            :aria-pressed="!browseCategory" @click="pickCategory('')">全部分类</button>
+            :aria-pressed="!browseCategory" @click="pickCategory(''); close()">全部分类</button>
           <span v-if="catalogLoading" class="text-[12.5px] text-faint" role="status">加载分类中…</span>
           <template v-else>
-            <button v-for="name in categoryNames.slice(0, 8)" :key="name" type="button"
+            <button v-for="name in categoryNames" :key="name" type="button"
               class="chip" :class="{ on: browseCategory === name }" :aria-pressed="browseCategory === name"
-              @click="pickCategory(name)">{{ name }}</button>
-            <SelectMenu v-if="categoryNames.length > 8"
-              :model-value="categoryNames.slice(8).includes(browseCategory) ? browseCategory : ''"
-              :options="[{ value: '', label: '更多分类' }, ...categoryNames.slice(8).map(name => ({ value: name, label: name }))]"
-              @update:model-value="value => pickCategory(String(value))" />
+              :title="name" @click="pickCategory(name); close()"><span>{{ name }}</span></button>
           </template>
         </div>
       </template>
@@ -1225,6 +1224,12 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.video-categories {
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
 /* ---- 首页 ---- */
 .v-hint {
   font-size: 12.5px;

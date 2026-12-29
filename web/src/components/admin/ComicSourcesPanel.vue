@@ -343,12 +343,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 </td>
                 <td>
                   <span class="src-name">
-                    <strong>{{ s.name }}</strong> <SourceLevelControl :endpoint="CAPI + '/sources/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" />
-                    <span class="src-sub src-mono">{{ s.source_key }}</span>
+                    <strong :title="s.name + ' · ' + s.source_key">{{ s.name }}</strong> <SourceLevelControl :endpoint="CAPI + '/sources/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" />
                   </span>
                 </td>
-                <td><span class="src-muted src-num">{{ (s.script_size / 1024).toFixed(1) }} KB</span></td>
-                <td>
+                <td class="src-secondary"><span class="src-muted src-num">{{ (s.script_size / 1024).toFixed(1) }} KB</span></td>
+                <td class="src-status">
                   <span class="src-pill" :class="s.image_mode === 'direct' ? 'ok' : 'warn'">
                     {{ s.image_mode === 'direct' ? '直连' : '代理' }}
                   </span>
@@ -386,13 +385,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     >
                       <ChevronDown class="size-3.5" />
                     </button>
-                    <button type="button" class="src-btn accent" @click="optionsTarget = s">书源选项</button>
+                    <button type="button" class="src-btn accent" aria-label="书源选项" @click="optionsTarget = s">
+                      <span><span class="hidden min-[380px]:inline">书源</span>选项</span>
+                    </button>
                     <button type="button" class="src-btn" @click="diagnosticTarget = s">诊断</button>
-                    <button type="button" class="src-btn accent" @click="openConfig(s)">
+                    <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 ' + s.name" @click="openConfig(s)">
                       <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
                       <Settings2 v-else class="size-3.5" />配置
                     </button>
-                    <button type="button" class="src-btn danger" @click="remove(s.id)">
+                    <button type="button" class="src-btn danger" title="删除" :aria-label="'删除 ' + s.name" @click="remove(s.id)">
                       <Trash2 class="size-3.5" />删除
                     </button>
                   </div>

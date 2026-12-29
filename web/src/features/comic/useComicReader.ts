@@ -425,8 +425,6 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
     page.value = Math.floor(offset)
     rememberVisible(offset, force)
   })
-  const chapterEnd = computed(() => !!images.value.length && !loadingEp.value && !err.value &&
-    (rprefs.pages ? lastPage.value : flow.atEnd.value))
   function recordPosition(force: boolean) {
     if (!readingKey.value || stage.value !== 'reader' || !images.value.length) return
     if (!rprefs.pages) return flow.measure(force)
@@ -651,7 +649,7 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
 
   return {
     openReader, resumeComic, readFirst, jumpPreview, preferences,
-    curEp, chromeVisible, imageDecoded, flow, chapterEnd, split, secondHalf, lastPage,
+    curEp, chromeVisible, imageDecoded, flow, split, secondHalf, lastPage,
     tocOpen, tocList, tocGroup, tocPage, tocPages, tocIndices, selectTocGroup, changeTocPage,
     originalReader, retryEpisode, epIndex, stepEpisode, openToc, pickEpisode, openSettings, backDetail,
     WIDTHS, GAPS, page, auto, autoPageSeconds, strip, toggleAuto, imageReady, seekPreview, seekImage,

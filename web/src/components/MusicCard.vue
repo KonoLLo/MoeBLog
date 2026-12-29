@@ -60,7 +60,7 @@ import {
   toggleDrawer,
   holdScroll,
   start,
-  stop,
+  detachCard,
 } from '@/music/player'
 let unmounted = false
 let io: IntersectionObserver | undefined
@@ -92,7 +92,7 @@ onBeforeUnmount(() => {
   unmounted = true
   io?.disconnect()
   io = undefined
-  stop()
+  detachCard()
 })
 </script>
 
@@ -226,7 +226,7 @@ onBeforeUnmount(() => {
 
       <div class="flex select-none items-center justify-between px-3">
         <button
-          class="p-2 text-faint transition-colors hover:text-primary active:scale-95"
+          class="ico text-faint transition-colors hover:text-primary active:scale-95"
           type="button"
           :title="'播放模式：' + MODE_LABEL[mode]"
           aria-label="播放模式"
@@ -266,7 +266,7 @@ onBeforeUnmount(() => {
           <SkipForward class="size-7" />
         </button>
         <button
-          class="p-2 text-faint transition-colors hover:text-primary active:scale-95"
+          class="ico text-faint transition-colors hover:text-primary active:scale-95"
           type="button"
           title="播放列表"
           aria-label="播放列表"

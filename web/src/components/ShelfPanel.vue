@@ -130,7 +130,7 @@ function drop(key:string,picture:Picture) {
       <article v-for="row of filtered" :key="row.key" :class="{chosen:selected.has(row.key)}">
         <label v-if="editing" class="pick"><input type="checkbox" v-model="selected" :value="row.key" :aria-label="'选择 '+row.title">选择</label>
         <div class="shelf-set">
-          <button class="open" @click="emit('open',row.index,!!row.resume)">
+          <div class="open">
             <span class="art">
               <slot v-if="row.cover&&!broken.has(row.cover)" name="cover" :item="row">
                 <LazyImage :src="row.cover" alt="" class="h-full w-full object-cover" @error="broken.add(row.cover)"/>
@@ -156,14 +156,18 @@ function drop(key:string,picture:Picture) {
               </span>
             </span>
             <span class="info">
-              <span v-if="row.pinned||row.group||row.later" class="labels">
-                <Pin v-if="row.pinned" :size="13" aria-label="已置顶"/>
-                {{[row.group,row.later?'稍后阅读':''].filter(Boolean).join(' · ')}}
+              <span class="entry-title">
+                <Pin v-if="row.pinned" :size="14" role="img" aria-label="已置顶"/>
+                <Clock v-if="row.later" :size="14" role="img" aria-label="稍后阅读"/>
+                <b :title="row.title">{{row.title}}</b>
               </span>
-              <b>{{row.title}}</b><small v-if="row.author">{{row.author}}</small><small>{{row.sub}}</small>
-              <strong>{{row.resume?'继续阅读':'查看作品'}} <ArrowRight :size="15"/></strong>
+              <small v-if="row.author" :title="row.author">{{row.author}}</small>
+              <small v-if="row.sub" :title="row.sub">{{row.sub}}</small>
+              <button type="button" class="shelf-action" @click="emit('open',row.index,!!row.resume)">
+                {{row.resume?'继续阅读':'查看作品'}}<span class="sr-only">《{{row.title}}》</span><ArrowRight :size="15"/>
+              </button>
             </span>
-          </button>
+          </div>
           <details class="more item-menu" @toggle="trackMore" @keydown.esc.prevent="closeMore">
             <summary :aria-label="row.title+'的更多操作'" title="更多操作"><Ellipsis :size="19"/></summary>
             <div class="popup" @click="closeMore">
@@ -207,22 +211,23 @@ function drop(key:string,picture:Picture) {
 
 <style scoped>
 .shelf{display:grid;min-width:0;gap:16px}
-.tools,.labels,.pick{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.tools,.pick{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
 .note,.quick,.pick,details{color:var(--dim);font-size:13px;font-weight:400}
 .tools button,.pick,summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .tools button:disabled,.popup button:disabled{opacity:.45;cursor:default}
-.tools button:not(.btn):hover,.tools button[aria-pressed=true],.labels,details button:first-child{color:var(--primary-deep)}
+.tools button:not(.btn):hover,.tools button[aria-pressed=true],details button:first-child{color:var(--primary-deep)}
 .inp{min-height:44px;font-size:14px}
 input.inp{flex:1 1 200px;min-width:0}
-.icon,.quick button,.batch{border-radius:11px;background:var(--tint)}
+.icon,.quick button,.batch{border-radius:var(--radius-control);background:var(--tint)}
 .commands,.commands .icon,.commands button,.empty-tools button{display:flex;align-items:center;justify-content:center;gap:6px}
 .commands .icon{width:44px;height:44px;list-style:none;color:var(--ed-blue)}
 .commands{justify-content:flex-end}
 .commands button.icon{padding:0;flex:none}
 .more summary::-webkit-details-marker{display:none}
-.commands button{min-height:44px;border-radius:11px;white-space:nowrap;padding:0 13px;font-size:14px;font-weight:550}
-.sync{background:var(--primary);color:white}
-.manage{color:var(--primary-deep);background:var(--primary-soft);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--primary) 16%,transparent)}
+.commands button{min-height:44px;border-radius:var(--radius-control);white-space:nowrap;padding:0 13px;font-size:14px;font-weight:550}
+.sync{background:var(--primary);color:var(--on-primary)}
+.sync:hover{background:var(--primary-deep)}
+.manage{color:var(--primary-deep);background:var(--primary-soft)}
 .manage:hover,.manage[aria-pressed=true]{background:color-mix(in srgb,var(--primary) 10%,var(--primary-soft))}
 .manage[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--primary)}
 .commands .icon:hover,.more[open] .icon,.popup button:hover{background:var(--primary-soft)}
@@ -241,13 +246,20 @@ article{border-top:1px solid var(--rule);padding-top:16px;min-width:0;overflow-w
 .chosen{border-color:var(--primary)}
 .pick{justify-content:flex-start}
 .pick input{width:18px;height:18px;accent-color:var(--primary)}
-.shelf .shelf-set{display:block;position:relative}
-.shelf .shelf-set .open{display:flex;align-items:center;width:100%;padding:0;border:0;gap:16px;text-align:left}
-.art{position:relative;display:grid;place-items:center;overflow:hidden;width:92px;aspect-ratio:8/11;background:var(--tint);border-radius:10px;flex:none;color:var(--ed-blue)}
-.shelf .art :deep(img){width:100%;height:100%;object-fit:cover}
-.info{min-width:0;padding-right:40px}
-.info b,.info small{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2}
-.labels{font-size:12px;gap:4px;margin-bottom:4px}
+.shelf-set{position:relative}
+.open{display:flex;align-items:stretch;gap:15px}
+.art{position:relative;display:grid;place-items:center;overflow:hidden;width:92px;aspect-ratio:8/11;align-self:flex-start;background:var(--tint);border-radius:10px;flex:none;color:var(--ed-blue)}
+.art :deep(img){width:100%;height:100%;object-fit:cover}
+.info{display:flex;flex:1;flex-direction:column;align-items:flex-start;min-width:0;gap:3px}
+.entry-title{display:flex;align-items:center;gap:4px;width:100%;padding-right:44px}
+.entry-title svg{flex:none;color:var(--primary-deep)}
+.info b,.info small{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.info b{font-size:18px;line-height:1.35}
+.info small{font-size:13px;line-height:1.35;color:var(--soft-type)}
+.shelf-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;margin-top:auto;padding:0 14px;border-radius:var(--radius-control);background:var(--primary-soft);color:var(--primary-deep);font-size:14px;font-weight:600}
+.shelf-action::after{content:'';position:absolute;inset:0}
+.shelf-action:active{background:var(--primary-line)}
+@media(hover:hover){.shelf-action:hover{background:var(--primary-line)}}
 .badges{position:absolute;top:6px;left:6px;display:grid;justify-items:start;gap:4px}
 .badge{display:flex;align-items:center;justify-content:center;gap:3px;min-width:24px;height:24px;padding:0 5px;border-radius:12px;background:#263341e6;color:white;font-size:12px;font-weight:650;box-shadow:0 1px 4px #0003}
 .badge.unread{background:#0066d4}
@@ -255,13 +267,14 @@ article{border-top:1px solid var(--rule);padding-top:16px;min-width:0;overflow-w
 .badge.issue{background:#b34209}
 .item-menu{position:absolute;top:0;right:0}
 .item-menu summary{display:grid;place-items:center;width:44px;list-style:none}
-.item-menu summary svg{width:29px;height:29px;border-radius:50%;padding:5px;background:var(--surface);color:var(--ed-blue)}
+.item-menu summary svg{width:29px;height:29px;border-radius:var(--radius-control);padding:5px;background:var(--surface);color:var(--ed-blue)}
 .item-menu summary:hover svg,.item-menu[open] summary svg{background:var(--primary-soft)}
 .item-menu .popup{width:184px;min-width:0;top:100%}
 .more.above .popup{top:auto;bottom:100%}
 :global(#app>main:has(.shelf .more[open])){z-index:11}
 .summary{padding:6px 10px 10px;border-bottom:1px solid var(--rule);line-height:1.5}
-.covers .info{padding-right:0}
+.covers .entry-title{padding-right:0}
+.covers .shelf-action{margin-top:6px;width:100%}
 .covers .item-menu summary svg{box-shadow:0 1px 5px #0002}
 summary{display:list-item;line-height:40px}
 details .tools{justify-content:space-between}
@@ -280,5 +293,8 @@ details .tools{justify-content:space-between}
   .covers{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
   .covers article:nth-child(odd) .item-menu .popup{right:-56px}
   .art{width:78px}
+  .info b{font-size:16px}
+  .info small{font-size:12px}
+  .shelf-action{min-height:38px;padding-inline:12px;font-size:13px}
 }
 </style>
