@@ -8,6 +8,7 @@ import { toast } from '@/lib/toast'
 import type { ProgressItem } from './videoHistory'
 import { checkShelfVideo, sameShelfVideo, videoShelfPageSize, type ShelfDetail } from './videoShelfCheck'
 import { titleKey } from './videoEdition'
+import { groupPublicSeasons } from './seasonGroups'
 
 export type { VideoShelfItem } from '@shared/media/videoShelf'
 type Owner = ReturnType<typeof useOwnerProgress<ProgressItem>>
@@ -34,7 +35,11 @@ export function useVideoShelf(owner: Owner, history: Ref<ProgressItem[]>, levels
     return !!source && owner.mode.value !== 'checking' && levels.value.get(source.siteId) === false
   }
   function has(source: Source | null) { return !!source && index.value.has(key(source)) }
-  const updates = computed(() => items.value.filter(item => item.newEpisodes > 0 && canSave(item))
+  const displayItems = computed(() => groupPublicSeasons(items.value, item => {
+    const last = progress(item)
+    return last ? history.value.length - history.value.indexOf(last) : 0
+  }))
+  const updates = computed(() => displayItems.value.filter(item => item.newEpisodes > 0 && canSave(item))
     .sort((a, b) => b.updatedAt - a.updatedAt))
   function progress(item: Pick<ShelfDetail, 'siteName' | 'vodId' | 'name' | 'year'> | null) {
     if (!item || owner.mode.value === 'checking') return
@@ -227,7 +232,7 @@ export function useVideoShelf(owner: Owner, history: Ref<ProgressItem[]>, levels
     }
   }
 
-  return { items, key, has, canSave, toggle, remove, edit, observe, updates, progress, check, cancel, busy, report,
+  return { items, displayItems, key, has, canSave, toggle, remove, edit, observe, updates, progress, check, cancel, busy, report,
     failures, mode: owner.mode }
 }
 

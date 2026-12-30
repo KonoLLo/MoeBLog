@@ -10,7 +10,7 @@ import EmbyPoster from './EmbyPoster.vue'
 import type { EmbyFollows } from './follows'
 import { useEmbyResource } from './useEmbyResource'
 
-const props = defineProps<{ client: EmbyClient; follows: EmbyFollows; itemId: string }>()
+const props = defineProps<{ client: EmbyClient; follows: EmbyFollows; itemId: string; knownSeasons?: EmbyItem[]; grouped?: boolean }>()
 const emit = defineEmits<{ play: [item: EmbyItem] }>()
 
 const detail = useEmbyResource<EmbyItem>()
@@ -29,7 +29,8 @@ function pickSeason(value: string | number) {
   loadEpisodes()
 }
 function loadSeasons() {
-  void seasonList.load(signal => seasons(props.client, props.itemId, signal))
+  if (props.knownSeasons?.length) seasonList.data = props.knownSeasons
+  else void seasonList.load(signal => seasons(props.client, props.itemId, signal))
 }
 function loadDetail() {
   void detail.load(signal => itemDetail(props.client, props.itemId, signal), true)
@@ -96,7 +97,7 @@ function description(item: EmbyItem) {
     <section v-if="detail.data?.Type === 'Series'" ref="episodeGrid" class="scroll-mt-24">
       <div class="mb-4 flex items-center justify-between gap-3">
         <h3 class="h-sec shrink-0">选集</h3>
-        <div v-if="seasonOptions.length" class="min-w-0 max-w-60">
+        <div v-if="seasonOptions.length > (grouped ? 1 : 0)" class="min-w-0 max-w-60">
           <SelectMenu :options="seasonOptions" :model-value="season" sr-label="季" block @update:model-value="pickSeason" />
         </div>
       </div>

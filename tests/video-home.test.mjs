@@ -42,10 +42,14 @@ test('无 TMDB 时分轮穿插豆瓣和新番，跳过缺图或无标题条目�
   assert.deepEqual(spotlightItems([], [{ title: '电影', items: [{ ...movie, poster: '' }] }], []), [])
 })
 
-function fixture(t, trending) {
+function mockSource(t, source = null) {
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => null } })
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => source } })
   t.after(() => saved ? Object.defineProperty(globalThis, 'localStorage', saved) : delete globalThis.localStorage)
+}
+
+function fixture(t, trending) {
+  mockSource(t)
   const calls = []
   t.mock.method(globalThis, 'fetch', async path => {
     const url = new URL(path, 'https://example.test')
@@ -77,6 +81,56 @@ test('首页和热门各自仅请求一次，热门和剧集失败仍展示电�
   await setImmediate()
   assert.deepEqual(calls.slice(3), ['/api/video/trending'])
   assert.deepEqual(feeds.spotlight.value.map(it => it.key), ['douban-m', 'anime-a'])
+})
+
+test('时刻表先打开时只请求一周，精选复用未完成的请求，今日标签与内容一致', async t => {
+  mockSource(t, 'anilist')
+  const pending = Promise.withResolvers()
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async path => {
+    requests.push(path)
+    return path.includes('/schedule?') ? pending.promise : Response.json({ list: [] })
+  })
+  const feeds = useVideoFeeds(new AbortController().signal)
+  const loaded = feeds.loadSchedule()
+  assert.deepEqual(requests, ['/api/extra/schedule?source=anilist'])
+  assert.equal(feeds.scheduleLoading.value, true)
+  feeds.loadHomeFeeds()
+  const days = ['周一','周二','周三','周四','周五','周六','周日'].map((label, i) => ({
+    weekday: i + 1, label, items: [{ ...anime, title: label + '新番' }],
+  }))
+  pending.resolve(Response.json({ days: [...days].reverse() }))
+  await loaded
+  assert.deepEqual(feeds.week.value, days)
+  const today = days[(new Date().getDay() + 6) % 7]
+  assert.equal(feeds.todaySchedule.value.label, today.label)
+  assert.deepEqual(feeds.anime.value, today.items)
+  assert.equal(feeds.animeTitle.value, '新番放送 · ' + today.label)
+  assert.equal(feeds.spotlight.value[0].source, feeds.animeTitle.value)
+  await feeds.loadSchedule()
+  assert.equal(requests.filter(path => path.includes('/schedule?')).length, 1)
+  assert.equal(feeds.scheduleLoading.value, false)
+})
+
+test('时刻表失败后切换栏目不自动重试，手动重试去重并补齐缺失日期', async t => {
+  mockSource(t)
+  const pending = Promise.withResolvers()
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => ++calls === 1 ? new Response(null, { status: 502 }) : pending.promise)
+  const feeds = useVideoFeeds(new AbortController().signal)
+  await feeds.loadSchedule()
+  assert.match(feeds.scheduleError.value, /重试/)
+  await feeds.loadSchedule()
+  assert.equal(calls, 1)
+  const retry = feeds.loadSchedule(true)
+  const duplicate = feeds.loadSchedule(true)
+  assert.equal(calls, 2)
+  pending.resolve(Response.json({ days: [{ weekday: 7, items: [anime] }] }))
+  await Promise.all([retry, duplicate])
+  assert.equal(feeds.scheduleError.value, '')
+  assert.equal(feeds.week.value.length, 7)
+  assert.deepEqual(feeds.week.value[0], { weekday: 1, label: '周一', items: [] })
+  assert.deepEqual(feeds.week.value[6], { weekday: 7, label: '周日', items: [anime] })
 })
 
 test('周榜慢响应不阻塞下方栏目，不先加载豆瓣竖图，返回后直接显示横幅', async t => {

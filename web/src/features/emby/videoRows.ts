@@ -1,5 +1,6 @@
 import type { VideoShelfStatus } from '@shared/media/videoShelf'
 import { kind, seriesId, timeLabel, unwatched, type EmbyItem } from './catalog'
+import { seriesGroups, type SeasonLists } from './seriesGroups'
 
 export interface EmbyHistoryRow {
   key: string
@@ -20,6 +21,7 @@ export interface EmbyShelfRow {
   resume: string
   pct: number
   emby: EmbyItem
+  seasons?: { label: string; item: EmbyShelfRow }[]
 }
 
 function episodeNumber(item: EmbyItem) {
@@ -64,9 +66,10 @@ export function historyRows(items: EmbyItem[]): EmbyHistoryRow[] {
   return [...rows.values()]
 }
 
-export function shelfRows(series: EmbyItem[], next: Map<string, EmbyItem>, recent: EmbyHistoryRow[]): EmbyShelfRow[] {
+export function shelfRows(series: EmbyItem[], next: Map<string, EmbyItem>, recent: EmbyHistoryRow[],
+  lists: SeasonLists = new Map()): EmbyShelfRow[] {
   const bySeries = new Map(recent.map(row => [seriesId(row.emby), row]))
-  return series.map(emby => {
+  const rows = series.map((emby): EmbyShelfRow => {
     const last = bySeries.get(emby.Id)
     const upcoming = next.get(emby.Id)
     const data = emby.UserData
@@ -85,4 +88,23 @@ export function shelfRows(series: EmbyItem[], next: Map<string, EmbyItem>, recen
       pct: last?.progress ?? pct,
     }
   })
+  const byId = new Map(rows.map(row => [row.emby.Id, row]))
+  for (const { firstId, title, members, count } of seriesGroups(series, lists)) {
+    const seasons = members.map(({ label, item }) => ({ label, item: byId.get(item.Id)! }))
+    const parts = seasons.map(part => part.item)
+    const playedAt = (row: EmbyShelfRow) => bySeries.get(row.emby.Id)?.at || lastPlayed(row.emby)
+    const unfinished = parts.filter(row => row.status !== 'finished')
+    const active = (unfinished.length ? unfinished : parts).slice().sort((a,b) => playedAt(b) - playedAt(a))
+    const main = active.find(row => row.status === 'watching') ?? active[0]
+    const counts = parts.map(row => row.emby.UserData?.UnplayedItemCount ?? -1)
+    const remaining = counts.every(n => Number.isSafeInteger(n) && n >= 0)
+      ? counts.reduce((sum, n) => sum + n, 0) : undefined
+    const status = !unfinished.length ? 'finished' : parts.every(row => row.status === 'want') ? 'want' : 'watching'
+    const summary = status === 'finished' ? '已看完' : next.has(main.emby.Id) ? main.summary
+      : remaining ? remaining + ' 集未看' : ''
+    // 保持原本的列表位置，避免切换当前季后卡片跳动。
+    for (const row of parts) byId.delete(row.emby.Id)
+    byId.set(firstId, { ...main, seasons, name: title, status, summary: [count, summary].filter(Boolean).join(' · ') })
+  }
+  return rows.flatMap(row => byId.get(row.emby.Id) ?? [])
 }

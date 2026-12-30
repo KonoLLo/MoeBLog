@@ -2,12 +2,13 @@
 import { Bookmark, History, LibraryBig, LockKeyhole } from 'lucide-vue-next'
 import VideoSearchInput from './VideoSearchInput.vue'
 
-export type VideoTab = 'home' | 'browse' | 'shelf' | 'history'
+export type VideoTab = 'home' | 'browse' | 'schedule' | 'shelf' | 'history'
 const query = defineModel<string>({ required: true })
 defineProps<{ stage: VideoTab | 'search'; count: number; updates: number; keywords: string[]; busy: boolean; admin: boolean }>()
 const emit = defineEmits<{ tab: [tab: VideoTab]; search: []; remove: [word: string] }>()
 const tabs = [
   { key:'home', label:'精选' }, { key:'browse', label:'分类' },
+  { key:'schedule', label:'番剧时刻表' },
   { key:'shelf', label:'我的追剧' }, { key:'history', label:'历史' },
 ] as const
 </script>
@@ -40,7 +41,8 @@ const tabs = [
 }
 h1 { font-size:23px; font-weight:800; letter-spacing:-.025em; }
 nav,nav button,.emby { display:flex; align-items:center; white-space:nowrap; }
-nav { min-width:0; overflow-x:auto; gap:clamp(16px,2vw,29px); scrollbar-width:none; }
+nav { min-width:0; overflow-x:auto; overscroll-behavior-x:contain; gap:clamp(16px,2vw,29px); scrollbar-width:none; }
+nav::-webkit-scrollbar { display:none; }
 nav button {
   position:relative; justify-content:center; gap:5px; font-size:16px; font-weight:600;
   min-height:46px; color:var(--color-text-muted); flex-shrink:0;
@@ -59,7 +61,7 @@ small { background:var(--color-surface-muted); font-size:12px; padding:0 5px; bo
 }
 .emby:not(:disabled):hover { border-color:var(--primary); }
 .emby:disabled { opacity:.65; cursor:not-allowed; color:var(--color-text-muted); background:var(--color-surface-muted); border-color:var(--line); }
-.video-heading :deep(.searchbar) { min-width:0; flex:1 1 285px; margin-left:auto; max-width:430px; align-self:flex-start; }
+.video-heading :deep(.searchbar) { min-width:0; flex:1 1 230px; margin-left:auto; max-width:430px; align-self:flex-start; }
 .video-heading :deep(.searchbar__field) { flex:1 1 0; }
 .video-heading :deep(.searchbar__input) { width:100%; min-height:44px; }
 .video-heading :deep(.searchbar>button) { min-height:44px; }
@@ -76,7 +78,7 @@ small { background:var(--color-surface-muted); font-size:12px; padding:0 5px; bo
   .video-heading :deep(.searchbar>button) { position:absolute; top:0; right:0; padding:0 12px; font-size:0; gap:0; color:var(--primary); background:none; box-shadow:none; border:0; }
   .video-heading :deep(.searchbar>button svg) { display:block!important; }
   h1 { font-size:21px; }
-  nav { gap:20px; }
+  nav { gap:clamp(14px,4.5vw,20px); }
   nav button { font-size:14px; }
   .emby { font-size:13px; gap:5px; padding:9px 10px; }
 }

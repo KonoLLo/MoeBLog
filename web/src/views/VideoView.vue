@@ -39,6 +39,7 @@ import PageNav from '@/components/PageNav.vue'
 import BrowsePanel from '@/components/BrowsePanel.vue'
 import BrowseBar from '@/components/BrowseBar.vue'
 import VideoNav, { type VideoTab } from '@/features/video/VideoNav.vue'
+import VideoSchedule from '@/features/video/VideoSchedule.vue'
 import VideoSpotlight from '@/features/video/VideoSpotlight.vue'
 import VideoUpdates from '@/features/video/VideoUpdates.vue'
 import VideoHistoryList from '@/features/video/VideoHistoryList.vue'
@@ -50,6 +51,7 @@ import { useVideoResults } from '@/features/video/useVideoResults'
 import MediaGrid from '@/components/MediaGrid.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import { useVideoEmby } from '@/features/emby/useVideoEmby'
+import VideoSeasonTabs from '@/features/video/VideoSeasonTabs.vue'
 
 const EmbyDetail = defineAsyncComponent(() => import('@/features/emby/EmbyDetail.vue'))
 const EmbyPlayer = defineAsyncComponent(() => import('@/features/emby/EmbyPlayer.vue'))
@@ -85,7 +87,13 @@ const videoShelf = useVideoShelf(ownerProgress, history, levels)
 const emby = useVideoEmby(stage, ownerProgress.active)
 const { client: privateClient, follows: privateFollows, player: privatePlayer, playing: privatePlaying,
   seriesId: privateSeries, opened: privateOpen } = emby
-const { anime, douban, loading, loadHomeFeeds, spotlight, pendingTrending, loadTrending } = useVideoFeeds(mountSignal)
+const {
+  anime, animeTitle, douban, loading, loadHomeFeeds, spotlight, pendingTrending, loadTrending,
+  week, todaySchedule, scheduleLoading, scheduleError, loadSchedule,
+} = useVideoFeeds(mountSignal)
+const scheduleDay = ref(todaySchedule.value.weekday)
+// 切换栏目或星期后，旧片源查询不能跳回详情、弹出外链或覆盖站点分级。
+watch([stage, scheduleDay], () => animeScope.abort(), { flush: 'sync' })
 const posterReady = ref(false)
 const {
   browseSite, browseItems, browsePage, browseHasNext, browseLoading, browseErr,
@@ -740,6 +748,8 @@ function backFromPlay(list = false) {
  * 命中就进站内播放页。确实一部都没有才退回 Bangumi 条目页。
  */
 async function openAnime(it: AnimeItem) {
+  const back = stage.value
+  if (back !== 'home' && back !== 'schedule') return
   const signal = animeScope.next()
   toast('在采集站里找这部…', 'info')
   try {
@@ -752,11 +762,12 @@ async function openAnime(it: AnimeItem) {
     const hit = found.find(x => searchKey(x.name) === want)
 
     if (!hit?.sources?.length) {
-      toast('采集站里没有这部，打开 Bangumi 条目', 'err')
-      if (it.url) window.open(it.url, '_blank', 'noopener')
+      const url = it.url?.startsWith('https://') ? it.url : null
+      toast(url ? '没有找到片源，打开番剧条目' : '没有找到这部番剧的片源', 'err')
+      if (url) window.open(url, '_blank', 'noopener')
       return
     }
-    await openDetail(hit.sources, 'home', hit.pic || it.cover)
+    await openDetail(hit.sources, back, hit.pic || it.cover)
   } catch (e) {
     if (isAbortError(e) || signal?.aborted) return
     toast(e instanceof Error ? e.message : '找播放源失败', 'err')
@@ -779,7 +790,10 @@ watch(stage, (s, previous) => {
     if (!siteList.value.length) void loadSites()
     loadHomeFeeds()
   }
-  if (s !== 'home') animeScope.abort()
+  if (s === 'schedule') {
+    void loadSchedule()
+    if (!viewing(previous)) scheduleDay.value = todaySchedule.value.weekday
+  }
   if (s !== 'play') {
     if (!viewing(s)) detailScope.abort()
     speedScope.abort()
@@ -817,7 +831,7 @@ onBeforeUnmount(() => {
 <div class="v-page">
   <VideoNav v-if="!privateOpen && stage !== 'detail' && stage !== 'play'" v-model="q" :stage="stage"
     :admin="ownerProgress.active.value"
-    :keywords="keywords" :count="videoShelf.items.value.length + emby.total.value" :updates="videoShelf.updates.value.length"
+    :keywords="keywords" :count="videoShelf.displayItems.value.length + emby.total.value" :updates="videoShelf.updates.value.length"
     :busy="running && q.trim() === keyword" @search="search" @remove="removeKeyword" @tab="visit" />
   <p v-if="ownerProgress.syncError.value && stage!=='play' && !privateOpen" role="status" class="mb-4 text-sm text-err">
     {{ ownerProgress.syncError.value }} <button class="btn btn-soft btn-sm" @click="ownerProgress.refresh()">重试</button>
@@ -833,11 +847,16 @@ onBeforeUnmount(() => {
   </KeepAlive>
 
   <div v-if="privateOpen && privateClient && privateFollows">
-    <button v-if="!privatePlaying" type="button" class="btn btn-ghost btn-sm mb-5" @click="emby.closeSeries">
-      <ArrowLeft :size="16" />{{ stage === 'home' ? '返回精选' : '返回我的追剧' }}
-    </button>
-    <KeepAlive>
+    <div v-if="!privatePlaying" class="flex items-center gap-3 mb-5">
+      <button type="button" class="btn btn-ghost btn-sm shrink-0" @click="emby.closeSeries">
+        <ArrowLeft :size="16" />{{ stage === 'home' ? '返回精选' : '返回我的追剧' }}
+      </button>
+      <VideoSeasonTabs v-if="emby.options.value" :options="emby.options.value" title="Emby" :active="privateSeries"
+        @select="emby.switchSeason" />
+    </div>
+    <KeepAlive :max="1">
       <EmbyDetail v-if="privateSeries && !privatePlaying" :key="privateSeries" :item-id="privateSeries"
+        :known-seasons="emby.seasonLists.value.get(privateSeries)" :grouped="!!emby.options.value"
         :client="privateClient" :follows="privateFollows" @play="emby.open" />
     </KeepAlive>
     <EmbyPlayer v-if="privatePlaying" ref="privatePlayer" :item="privatePlaying" :client="privateClient"
@@ -865,7 +884,7 @@ onBeforeUnmount(() => {
     </div>
     <template v-else>
       <!-- 新番放送：只留今日单行 -->
-      <MediaRow v-if="anime.length" title="新番放送">
+      <MediaRow v-if="anime.length" :title="animeTitle" more @more="visit('schedule')">
         <MediaCard
           v-for="it in anime"
           :key="it.id"
@@ -893,6 +912,9 @@ onBeforeUnmount(() => {
       </div>
     </template>
   </div>
+
+  <VideoSchedule v-else-if="stage === 'schedule'" v-model="scheduleDay" :week="week" :today="todaySchedule.weekday"
+    :loading="scheduleLoading" :error="scheduleError" @retry="loadSchedule(true)" @open="openAnime" />
 
   <VideoHistoryList v-else-if="stage==='history'" :busy="deletingHistory" :items="historyEntries"
     :client="privateClient" :loading="emby.loading.value || ownerProgress.mode.value === 'checking'"

@@ -8,12 +8,14 @@ import { videoShelfStatuses as statuses, type VideoShelfItem, type VideoShelfSta
 import { videoShelfPageSize as size } from './videoShelfCheck'
 import type { VideoShelf } from './useVideoShelf'
 import { mixVideoRows } from './mixVideoRows'
+import { selectedSeason } from './seasonGroups'
+import VideoSeasonTabs from './VideoSeasonTabs.vue'
 import type { VideoEmby } from '../emby/useVideoEmby'
 import EmbyPoster from '../emby/EmbyPoster.vue'
 
 const props = defineProps<{ shelf: VideoShelf; emby: VideoEmby }>()
 const emit = defineEmits<{ open: [item: VideoShelfItem] }>()
-const { items, key, busy, report, failures, mode, canSave, check, cancel, progress, remove } = props.shelf
+const { displayItems: items, key, busy, report, failures, mode, canSave, check, cancel, progress, remove } = props.shelf
 const page = ref(1)
 const status = ref<VideoShelfStatus | ''>('')
 const broken = ref(new Set<string>())
@@ -22,19 +24,36 @@ const draftStatus = ref<VideoShelfStatus>('want')
 const combined = computed(() => mixVideoRows(items.value, props.emby.shelf.value))
 const filtered = computed(() => status.value ? combined.value.filter(item => item.status === status.value) : combined.value)
 const visible = computed(() => filtered.value.slice((page.value - 1) * size, page.value * size))
-const publicItems = computed(() => visible.value.filter((item): item is VideoShelfItem => !('emby' in item)))
-const cards = computed(() => visible.value.map(item => {
-  if ('emby' in item) return { item, id: item.key, resume: item.resume, pct: item.pct, available: true }
+const selected = ref(new Map<string, string>())
+const cards = computed(() => visible.value.map(group => {
+  if ('emby' in group) {
+    const options = group.seasons?.map(part => ({ label: part.label, id: part.item.emby.Id }))
+    const groupKey = group.seasons?.[0].item.key ?? group.key
+    const item = group.seasons?.find(part => part.item.emby.Id === selected.value.get(groupKey))?.item ?? group
+    return { item, groupKey, group, options, active: item.emby.Id, id: item.key,
+      resume: item.resume, pct: item.pct, available: true }
+  }
+  const options = group.seasons?.map(part => ({ label: part.label, id: part.item.vodId }))
+  const groupKey = key(group.seasons?.[0].item ?? group)
+  const item = selectedSeason(group, selected.value.get(groupKey))
   const last = progress(item)
   const pct = last?.duration_sec ? Math.min(100, Math.round(100 * last.position_sec / last.duration_sec)) : 0
   const resume = last && [last.episode, fmtDuration(last.position_sec), last.duration_sec ? pct + '%' : ''].filter(Boolean).join(' · ')
-  return { item, resume, pct, id: key(item), available: canSave(item) }
+  return { item, groupKey, group, options, active: item.vodId, resume, pct, id: key(item), available: canSave(item) }
 }))
+// 每张卡只检查当前选择的一季，沿用单页请求上限。
+const publicItems = computed(() => cards.value.flatMap(({ item }) => 'emby' in item ? [] : [item]))
+
+function selectSeason(groupKey: string, id: string) {
+  editing.value = ''
+  selected.value.set(groupKey, id)
+}
 
 function reset() {
   status.value = editing.value = ''
   page.value = 1
   broken.value.clear()
+  selected.value.clear()
 }
 watch(mode, reset)
 watch(status, () => { page.value = 1; editing.value = '' })
@@ -83,7 +102,7 @@ function save(item: VideoShelfItem) {
       <p v-if="report" class="note" role="status">{{ report }}</p>
       <div v-if="!cards.length" class="note">没有匹配的影片。<button class="btn btn-ghost btn-sm" @click="reset">清除筛选</button></div>
       <div v-else class="cards">
-        <article v-for="{ item, id, resume, pct, available } in cards" :key="id">
+        <article v-for="{ item, id, groupKey, group, options, active, resume, pct, available } in cards" :key="groupKey">
           <div class="row">
             <button class="open" type="button" :disabled="!available"
               @click="'emby' in item ? emby.openSeries(item.emby) : emit('open', item)">
@@ -93,12 +112,13 @@ function save(item: VideoShelfItem) {
                 <Tv v-else :size="23" />
               </span>
               <span class="info">
-                <b class="truncate" :title="item.name">{{ item.name }}</b>
-                <span v-if="'emby' in item" class="truncate note">{{ [item.year, 'Emby', item.summary].filter(Boolean).join(' · ') }}</span>
-                <span v-else class="truncate note">{{ [item.year, item.siteName, item.episodeCount + ' 集'].filter(Boolean).join(' · ') }}</span>
+                <b class="truncate" :title="item.name">{{ group.name }}</b>
+                <span v-if="'emby' in group" class="truncate note">{{ [!options && item.year, 'Emby', group.summary].filter(Boolean).join(' · ') }}</span>
+                <span v-else-if="options" class="truncate note">{{ options.length }} 季 · {{ group.episodeCount }} 集 · {{ group.siteName }}</span>
+                <span v-else class="truncate note">{{ [item.year, group.siteName, group.episodeCount + ' 集'].filter(Boolean).join(' · ') }}</span>
                 <span class="meta">
-                  <span>{{ statuses[item.status] }}</span>
-                  <strong v-if="'newEpisodes' in item && item.newEpisodes">新增 {{ item.newEpisodes }} 集</strong>
+                  <span>{{ statuses[group.status] }}</span>
+                  <strong v-if="'newEpisodes' in group && group.newEpisodes">新增 {{ group.newEpisodes }} 集</strong>
                 </span>
                 <span v-if="!available" class="note">来源不可用或已设为特殊源</span>
                 <span v-else-if="failures.has(id)" class="note text-err">检查失败，保留上次集数</span>
@@ -108,17 +128,19 @@ function save(item: VideoShelfItem) {
             </button>
             <div v-if="!('emby' in item)" class="tools">
               <button type="button" class="btn btn-ghost btn-sm" :aria-label="'编辑追剧 ' + item.name"
-                :aria-expanded="editing === id" title="编辑追剧" @click="edit(item)"><Pencil :size="16" /></button>
+                :aria-expanded="editing === id" :title="options ? '编辑本季' : '编辑追剧'" @click="edit(item)"><Pencil :size="16" /></button>
               <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" :aria-label="'检查更新 ' + item.name"
-                title="检查这部影片" @click="check([item])"><RefreshCw :size="15" /></button>
+                :title="options ? '检查本季更新' : '检查这部影片'" @click="check([item])"><RefreshCw :size="15" /></button>
             </div>
           </div>
+          <VideoSeasonTabs v-if="options" class="mt-3" :options="options" :title="group.name" :active="active"
+            @select="selectSeason(groupKey, $event)" />
           <form v-if="!('emby' in item) && editing === id" class="editor" @submit.prevent="save(item)" @keydown.esc="editing = ''">
             <div v-if="available" class="states" role="group" aria-label="修改观看状态">
               <button v-for="(label, name) in statuses" :key="name" type="button"
                 :aria-pressed="draftStatus === name" @click="draftStatus = name">{{ label }}</button>
             </div>
-            <button type="button" class="btn btn-ghost btn-sm text-err" @click="remove(item)"><Trash2 :size="14" />移出追剧</button>
+            <button type="button" class="btn btn-ghost btn-sm text-err" @click="remove(item)"><Trash2 :size="14" />{{ options ? '移出本季' : '移出追剧' }}</button>
             <button type="button" class="btn btn-ghost btn-sm" @click="editing = ''">取消</button>
             <button v-if="available" class="btn btn-soft btn-sm" type="submit"><Check :size="14" />保存</button>
           </form>

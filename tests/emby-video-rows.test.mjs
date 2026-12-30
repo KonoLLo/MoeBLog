@@ -3,6 +3,7 @@ import test from 'node:test'
 import { loadModule } from './load-module.mjs'
 
 const { historyRows, shelfRows } = await loadModule('web/src/features/emby/videoRows.ts')
+const { seasonLookups } = await loadModule('web/src/features/emby/seriesGroups.ts')
 const { mixVideoRows } = await loadModule('web/src/features/video/mixVideoRows.ts')
 const { browse } = await loadModule('web/src/features/emby/catalog.ts')
 const series = { Type: 'Series', Id: 's', Name: '海岛', ProductionYear: 2024 }
@@ -69,6 +70,63 @@ test('单集完播不等于全剧完播，有新集或剩余集时仍为在看',
   assert.equal(status({}, new Map(), recent), 'watching')
   assert.equal(status({ Played: true, UnplayedItemCount: 1 }), 'watching')
   assert.equal(status({ Played: true }, new Map([['s', second]])), 'watching')
+})
+
+test('同名的分季影库条目只占一张卡，汇总未看集数并保留每季的原始入口', () => {
+  const s1 = { ...series, UserData: { UnplayedItemCount: 13 } }
+  const s2 = { ...series, Id: 's2', UserData: { UnplayedItemCount: 12 } }
+  const other = { ...series, Name: '独立剧', Id: 'another' }
+  const favorites = [s2, other, s1]
+  assert.deepEqual(seasonLookups(favorites), [s2, s1])
+  const seasons = new Map([['s', [{ IndexNumber: 0 }, { IndexNumber: 1 }]], ['s2', [{ Name: 'Season 2' }]]])
+  const rows = shelfRows(favorites, new Map(), [], seasons)
+  assert.deepEqual(rows.map(row => row.name), ['海岛', '独立剧'])
+  assert.equal(rows[0].status, 'want')
+  assert.equal(rows[0].summary, '2 季 · 25 集未看')
+  assert.equal(rows[0].emby, s1)
+  assert.deepEqual(rows[0].seasons.map(({ label, item }) => [label, item.emby]), [['第 1 季', s1], ['第 2 季', s2]])
+  assert.equal(shelfRows([s1], new Map(), [], seasons)[0].summary, '13 集未看')
+})
+
+test('合并后的追剧保留当前季的下一集和最近观看，所有季都完成才算已看完', () => {
+  const s1 = { ...series, Name: '海岛 第一季', UserData: { Played: true, UnplayedItemCount: 0 } }
+  const s2 = { ...series, Name: '海岛 S02', Id: 's2', UserData: { UnplayedItemCount: 12 } }
+  const progress = { ...episode, SeriesId: s2.Id, ParentIndexNumber: 2 }
+  const next = new Map([['s2', { ...progress, IndexNumber: 2 }]])
+  assert.deepEqual(seasonLookups([s1, s2]), [])
+  const [row] = shelfRows([s1, s2], next, historyRows([progress, second]))
+  assert.equal(row.name, '海岛')
+  assert.equal(row.emby, s2)
+  assert.equal(row.status, 'watching')
+  assert.equal(row.resume, '第 2 季 · 第 1 集 · 上次到 01:05')
+  assert.equal(row.pct, 25)
+  assert.equal(row.summary, '2 季 · 下一集 · 第 2 季 · 第 2 集')
+  assert.equal(shelfRows([s1, s2], new Map(), [])[0].status, 'watching')
+  assert.equal(shelfRows([s1, { ...s2, UserData: { Played: true } }], new Map(), [])[0].status, 'finished')
+})
+
+test('不同作品、同季不同版本和第一季身份不明的同名剧不误合并', () => {
+  const a = { ...series, ProviderIds: { Tmdb: '100' } }
+  const b = { ...a, Id: 'b', ProviderIds: { Tmdb: '200' } }
+  const lists = new Map([['s', [{ IndexNumber: 1 }]], ['b', [{ IndexNumber: 2 }]]])
+  assert.deepEqual(seasonLookups([a, b]), [])
+  assert.equal(shelfRows([a, b], new Map(), [], lists).length, 2)
+  assert.equal(shelfRows([series, b], new Map(), []).length, 2)
+  assert.equal(shelfRows([series, { ...b, Name: '海岛第二季', ProductionYear: 1990 }], new Map(), []).length, 2)
+  lists.set('b', [{ IndexNumber: 1 }])
+  assert.equal(shelfRows([series, b], new Map(), [], lists).length, 2)
+})
+
+test('影库缺季号时以相同作品编号或相同封面识别分部，不猜测未知进度', () => {
+  for (const info of [{ ImageTags: { Primary: 'cover' } }, { ProviderIds: { Tvdb: '42' } }]) {
+    const a = { ...series, ...info, UserData: { Played: true } }
+    const b = { ...series, ...info, Id: 'b', UserData: { UnplayedItemCount: 3 } }
+    const [row] = shelfRows([a, b], new Map(), [])
+    assert.equal(row.status, 'watching')
+    assert.equal(row.emby, b)
+    assert.equal(row.summary, '2 个分部')
+    assert.deepEqual(row.seasons.map(part => part.label), ['分部 1', '分部 2'])
+  }
 })
 
 test('两个来源同页可见，追加 Emby 追剧时不改变之前的页码和顺序', () => {

@@ -14,7 +14,7 @@ export interface SpotlightItem {
 
 type Section = { title: string; items: { id: string; title: string; poster: string; rate: string; year: string }[] }
 
-export function spotlightItems(trending: VideoTrendingItem[], douban: Section[], anime: AnimeItem[]) {
+export function spotlightItems(trending: VideoTrendingItem[], douban: Section[], anime: AnimeItem[], animeTitle = '新番放送') {
   const picks: SpotlightItem[] = trending.slice(0, 6).map(it => ({
     key: 'tmdb-' + it.type + '-' + it.id, name: it.title, art: it.backdrop, source: 'TMDB 本周热门',
     overview: it.overview, href: 'https://www.themoviedb.org/' + it.type + '/' + it.id,
@@ -36,7 +36,7 @@ export function spotlightItems(trending: VideoTrendingItem[], douban: Section[],
     }
     const it = anime[i]
     if (it?.title && it.cover) fallback.push({
-      key: 'anime-' + it.id, name: it.title, source: '新番放送', art: it.cover, anime: it,
+      key: 'anime-' + it.id, name: it.title, source: animeTitle, art: it.cover, anime: it,
       meta: it.score ? '★ ' + it.score : '',
     })
     if (fallback.length >= 6) break

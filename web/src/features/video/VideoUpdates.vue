@@ -5,6 +5,7 @@ import { videoShelfStatuses } from '@shared/media/videoShelf'
 import LazyImage from '@/components/LazyImage.vue'
 import type { useVideoShelf, VideoShelfItem } from './useVideoShelf'
 import { mixVideoRows } from './mixVideoRows'
+import { selectedSeason, type PublicSeries } from './seasonGroups'
 import EmbyPoster from '../emby/EmbyPoster.vue'
 import type { VideoEmby } from '../emby/useVideoEmby'
 import type { EmbyShelfRow } from '../emby/videoRows'
@@ -13,16 +14,23 @@ const props = defineProps<{ shelf: ReturnType<typeof useVideoShelf>; emby: Video
 const emit = defineEmits<{ open: [item: VideoShelfItem]; shelf: []; browse: [] }>()
 const rows = computed(() => {
   const updates = props.shelf.updates.value
-  const others = props.shelf.items.value.filter(row => !row.newEpisodes && row.status !== 'finished' && props.shelf.canSave(row))
+  const others = props.shelf.displayItems.value.filter(row => !row.newEpisodes && row.status !== 'finished' && props.shelf.canSave(row))
   others.sort((a,b) => Number(b.status === 'watching') - Number(a.status === 'watching'))
   const remote = props.emby.shelf.value.filter(item => item.status !== 'finished')
   remote.sort((a,b) => Number(b.status === 'watching') - Number(a.status === 'watching'))
   return [...updates, ...mixVideoRows(others, remote)].slice(0,3)
 })
-function subtitle(item: VideoShelfItem | EmbyShelfRow) {
+function updateSeason(item: PublicSeries) {
+  const fresh = item.seasons?.filter(part => part.item.newEpisodes)
+    .sort((a, b) => b.item.updatedAt - a.item.updatedAt)[0]
+  return fresh?.item ?? selectedSeason(item)
+}
+function subtitle(item: PublicSeries | EmbyShelfRow) {
   if ('emby' in item) return 'Emby · ' + (item.summary || item.resume || videoShelfStatuses[item.status])
-  const recent = props.shelf.progress(item)
-  return recent?.episode ? '上次看至 ' + recent.episode : videoShelfStatuses[item.status]
+  const season = updateSeason(item)
+  const recent = props.shelf.progress(season)
+  const label = item.seasons?.find(part => part.item.vodId === season.vodId)?.label
+  return [label, recent?.episode ? '上次看至 ' + recent.episode : videoShelfStatuses[item.status]].filter(Boolean).join(' · ')
 }
 </script>
 
@@ -34,7 +42,7 @@ function subtitle(item: VideoShelfItem | EmbyShelfRow) {
     </div>
     <div v-if="rows.length" class="updates-list">
       <button v-for="item in rows" :key="'emby' in item ? item.key : shelf.key(item)" type="button" class="update"
-        @click="'emby' in item ? emby.openSeries(item.emby) : emit('open',item)">
+        @click="'emby' in item ? emby.openSeries(item.emby) : emit('open',updateSeason(item))">
         <span class="update-poster">
           <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" />
           <LazyImage v-else-if="'pic' in item && item.pic" :src="item.pic" alt="" />

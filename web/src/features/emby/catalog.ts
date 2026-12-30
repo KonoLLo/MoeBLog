@@ -7,6 +7,7 @@ export interface EmbyItem {
   Type: string
   CollectionType?: string
   ImageTags?: { Primary?: string }
+  ProviderIds?: Record<string, string>
   ProductionYear?: number
   Overview?: string
   Genres?: string[]
@@ -95,7 +96,7 @@ export async function browse(client: EmbyClient, library: string, term: string, 
   const result = await client.get<QueryResult>(`/Users/${id(client.userId)}/Items`, {
     ParentId: library === '' ? undefined : id(library),
     SearchTerm: term.trim() || undefined,
-    ...(following ? { IsFavorite: true } : {}),
+    ...(following ? { IsFavorite: true, Fields: 'ProviderIds' } : {}),
     Recursive: true,
     IncludeItemTypes: types.join(','),
     SortBy: 'SortName', SortOrder: 'Ascending',
