@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { CalendarDays, ChevronDown, ChevronRight, Clock3, Eye, MessageSquare, Minus, Plus, Sparkles } from 'lucide-vue-next'
+import { CalendarDays, ChevronDown, ChevronRight, Clock3, Eye, MessageSquare, Sparkles } from 'lucide-vue-next'
 import { fmtDate } from '@/lib/format'
 import { loadSiteConfig, SITE_DEFAULTS, siteFlag, useSiteConfig } from '@/lib/siteConfig'
 import { toast } from '@/lib/toast'
@@ -33,17 +33,6 @@ const configReady = ref(false)
 void loadSiteConfig().then(() => { configReady.value = true })
 const commentsEnabled = computed(() => configReady.value && siteFlag(cfg.value.comments_enabled, SITE_DEFAULTS.commentsEnabled))
 const comments = ref<InstanceType<typeof PostComments>>()
-
-const fontKey = 'moe.blog.fontSize'
-const fontSize = ref(17)
-try {
-  const saved = Number(localStorage.getItem(fontKey))
-  if (Number.isInteger(saved) && saved >= 15 && saved <= 22) fontSize.value = saved
-} catch { /* 禁用本地存储时仍可调整当前页面 */ }
-function setSize(size: number) {
-  fontSize.value = size
-  try { localStorage.setItem(fontKey, String(size)) } catch { /* 仅在当前页面生效 */ }
-}
 
 const timers = new Map<HTMLButtonElement, number>()
 async function copyCode(event: MouseEvent) {
@@ -78,27 +67,14 @@ onBeforeUnmount(() => timers.forEach(timer => clearTimeout(timer)))
       <article class="card post" aria-labelledby="post-title">
         <div class="reading-column">
           <header>
-            <div class="flex items-center justify-between gap-3">
-              <nav class="crumb" aria-label="文章分类">
-                <RouterLink to="/blog/">文章</RouterLink>
-                <ChevronRight class="size-3.5 shrink-0" />
-                <RouterLink v-if="article.category" class="truncate" :to="{ path: '/blog/', query: { category: article.category } }">
-                  {{ article.category }}
-                </RouterLink>
-                <span v-else>未分类</span>
-              </nav>
-              <div class="font-controls" role="group" aria-label="正文字号">
-                <button type="button" aria-label="缩小正文字号" :disabled="fontSize <= 15" @click="setSize(fontSize - 1)">
-                  <Minus class="size-4" />
-                </button>
-                <button type="button" aria-label="重置正文字号" title="恢复默认字号" @click="setSize(17)">
-                  字号 {{ fontSize }}
-                </button>
-                <button type="button" aria-label="放大正文字号" :disabled="fontSize >= 22" @click="setSize(fontSize + 1)">
-                  <Plus class="size-4" />
-                </button>
-              </div>
-            </div>
+            <nav class="crumb" aria-label="文章分类">
+              <RouterLink to="/blog/">文章</RouterLink>
+              <ChevronRight class="size-3.5 shrink-0" />
+              <RouterLink v-if="article.category" class="truncate" :to="{ path: '/blog/', query: { category: article.category } }">
+                {{ article.category }}
+              </RouterLink>
+              <span v-else>未分类</span>
+            </nav>
             <h1 id="post-title"><span v-for="(part, i) in titleParts" :key="i">{{ part }}</span></h1>
             <p v-if="article.excerpt" class="excerpt">{{ article.excerpt }}</p>
             <div class="meta">
@@ -120,7 +96,7 @@ onBeforeUnmount(() => timers.forEach(timer => clearTimeout(timer)))
             v-if="hasOutline && !desktop" compact
             :items="reading.outline" :active-id="activeId" :progress="progress"
           />
-          <div ref="prose" class="prose" :style="{ fontSize: fontSize / 16 + 'rem' }" @click="copyCode" v-html="reading.html"></div>
+          <div ref="prose" class="prose" @click="copyCode" v-html="reading.html"></div>
           <nav v-if="article.tags.length" class="tags" aria-label="文章标签">
             <RouterLink v-for="tag in article.tags" :key="tag" :to="{ path: '/blog/', query: { tag } }" class="chip">
               # {{ tag }}
@@ -166,7 +142,7 @@ onBeforeUnmount(() => timers.forEach(timer => clearTimeout(timer)))
   margin-inline: auto;
   overflow-wrap: anywhere;
 }
-.crumb, .font-controls, .meta, .meta > * {
+.crumb, .meta, .meta > * {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -175,28 +151,7 @@ onBeforeUnmount(() => timers.forEach(timer => clearTimeout(timer)))
 }
 .crumb { min-width: 0; white-space: nowrap; }
 .crumb a:hover, .meta a:hover, .tags a:hover { color: var(--color-primary); }
-.font-controls {
-  flex: none;
-  gap: 0;
-  color: var(--color-text-muted);
-  background: var(--color-surface-muted);
-  border-radius: var(--radius-control);
-  font-variant-numeric: tabular-nums;
-}
-.font-controls button {
-  display: grid;
-  place-items: center;
-  min-width: 34px;
-  height: 32px;
-  border-radius: inherit;
-  font-size: 12px;
-  font-weight: 600;
-}
-.font-controls button:hover:enabled {
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.font-controls button:disabled { opacity: 0.4; }
+
 h1 {
   margin-top: 14px;
   font-size: var(--type-large-title);
@@ -276,7 +231,6 @@ h1 {
 @media (max-width: 640px) {
   h1 span { display: inline-block; max-width: 100%; }
   .post { padding-block: 16px 26px; }
-  .font-controls button { min-width: 38px; height: 38px; }
   .meta { gap: 8px 12px; }
   .meta > * { font-size: 12px; gap: 4px; }
   .views-label { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }

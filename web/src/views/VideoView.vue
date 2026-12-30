@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
+  ArrowLeft,
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
@@ -48,6 +49,10 @@ import type { SpotlightItem } from '@/features/video/videoSpotlight'
 import { useVideoResults } from '@/features/video/useVideoResults'
 import MediaGrid from '@/components/MediaGrid.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
+import { useVideoEmby } from '@/features/emby/useVideoEmby'
+
+const EmbyDetail = defineAsyncComponent(() => import('@/features/emby/EmbyDetail.vue'))
+const EmbyPlayer = defineAsyncComponent(() => import('@/features/emby/EmbyPlayer.vue'))
 
 type ListStage = VideoTab | 'search'
 type Stage = ListStage | 'detail' | 'play'
@@ -77,6 +82,9 @@ watch([ownerProgress.mode,ownerProgress.recent],()=>{
 }, { immediate: true })
 
 const videoShelf = useVideoShelf(ownerProgress, history, levels)
+const emby = useVideoEmby(stage, ownerProgress.active)
+const { client: privateClient, follows: privateFollows, player: privatePlayer, playing: privatePlaying,
+  seriesId: privateSeries, opened: privateOpen } = emby
 const { anime, douban, loading, loadHomeFeeds, spotlight, pendingTrending, loadTrending } = useVideoFeeds(mountSignal)
 const posterReady = ref(false)
 const {
@@ -89,16 +97,19 @@ const {
 function showPage(n:number){resultPage.value=n;window.scrollTo(0,0)}
 
 function historyEntry(it: ProgressItem) {
+  const key = historyKey(it)
   return {
     site: it.site_name,
-    key: historyKey(it),
+    key,
+    at: ownerProgress.recent.value[key]?.at ?? 0,
     cover: videoPoster(it.cover),
     title: it.title || it.video_id,
     sub: [it.episode, '上次到 ' + fmtPos(it.position_sec)].filter(Boolean).join(' · '),
     progress: pct(it),
   }
 }
-const historyEntries = computed(() => latestVideos(history.value).map(historyEntry))
+const historyEntries = computed(() => [...latestVideos(history.value).map(historyEntry), ...emby.history.value]
+  .sort((a, b) => b.at - a.at))
 const detail = ref<VideoDetail | null>(null)
 const resumePoint = computed(() => detail.value ? videoShelf.progress(detail.value) : undefined)
 watch([detail,levels,ownerProgress.mode], ([d]) => { if (d) videoShelf.observe(d) })
@@ -318,6 +329,11 @@ function playEpisode(i: number) {
 }
 
 let detailSeq = 0
+watch(privateOpen, active => {
+  if (!active) return
+  ++detailSeq
+  animeScope.abort()
+}, { flush: 'sync' })
 const lineQueue = ref(new VideoLineQueue())
 let coverHint: string | null | undefined
 let openedResult: GroupedVideo | null = null
@@ -650,6 +666,8 @@ async function resume(it: ProgressItem) {
 
 const deletingHistory = ref(false)
 function resumeRecent(key: string) {
+  const record = emby.history.value.find(row => row.key === key)
+  if (record) return emby.open(record.emby)
   const it = history.value.find(row => historyKey(row) === key)
   if (it && !deletingHistory.value) void resume(it)
 }
@@ -663,6 +681,8 @@ async function clearHistory(key?: string) {
     title: '删除这部影片的观看记录？',
     text: '将删除《' + (item.title || item.video_id) + '》在「' + item.site_name + '」的全部集数进度，保留追剧收藏。',
     okText: '删除', danger: true,
+  } : privateClient.value ? {
+    title: '清空普通源观看记录？', text: '将删除普通视频源的所有续播进度。Emby 进度不受影响。', okText: '清空记录', danger: true,
   } : {
     title: '清空全部观看记录？', text: '所有影片的续播进度都将删除。', okText: '清空全部', danger: true,
   })
@@ -795,20 +815,37 @@ onBeforeUnmount(() => {
 
 <template>
 <div class="v-page">
-  <VideoNav v-if="stage !== 'detail' && stage !== 'play'" v-model="q" :stage="stage"
+  <VideoNav v-if="!privateOpen && stage !== 'detail' && stage !== 'play'" v-model="q" :stage="stage"
     :admin="ownerProgress.active.value"
-    :keywords="keywords" :count="videoShelf.items.value.length" :updates="videoShelf.updates.value.length"
+    :keywords="keywords" :count="videoShelf.items.value.length + emby.total.value" :updates="videoShelf.updates.value.length"
     :busy="running && q.trim() === keyword" @search="search" @remove="removeKeyword" @tab="visit" />
-  <p v-if="ownerProgress.syncError.value && stage!=='play'" role="status" class="mb-4 text-sm text-err">
+  <p v-if="ownerProgress.syncError.value && stage!=='play' && !privateOpen" role="status" class="mb-4 text-sm text-err">
     {{ ownerProgress.syncError.value }} <button class="btn btn-soft btn-sm" @click="ownerProgress.refresh()">重试</button>
   </p>
 
+  <p v-if="!privateOpen && (stage === 'shelf' || stage === 'history') && emby.failed.value"
+    class="mb-3 text-sm text-dim" role="alert">
+    {{ emby.error.value || '暂时无法读取 Emby 记录。' }}
+    <button type="button" class="btn btn-ghost btn-sm" @click="emby.retry">重试</button>
+  </p>
   <KeepAlive>
-    <VideoShelf v-if="stage==='shelf'" :shelf="videoShelf" @open="openSaved" />
+    <VideoShelf v-if="stage==='shelf' && !privateOpen" :shelf="videoShelf" :emby="emby" @open="openSaved" />
   </KeepAlive>
 
+  <div v-if="privateOpen && privateClient && privateFollows">
+    <button v-if="!privatePlaying" type="button" class="btn btn-ghost btn-sm mb-5" @click="emby.closeSeries">
+      <ArrowLeft :size="16" />{{ stage === 'home' ? '返回精选' : '返回我的追剧' }}
+    </button>
+    <KeepAlive>
+      <EmbyDetail v-if="privateSeries && !privatePlaying" :key="privateSeries" :item-id="privateSeries"
+        :client="privateClient" :follows="privateFollows" @play="emby.open" />
+    </KeepAlive>
+    <EmbyPlayer v-if="privatePlaying" ref="privatePlayer" :item="privatePlaying" :client="privateClient"
+      :follows="privateFollows" @back="emby.back" />
+  </div>
+
   <!-- ===== 首页 ===== -->
-  <div v-if="stage === 'home'" class="flex flex-col gap-7">
+  <div v-else-if="stage === 'home'" class="flex flex-col gap-7">
     <div class="v-featured">
       <VideoSpotlight :items="posterReady ? spotlight : []" @select="chooseSpotlight">
         <div v-if="!posterReady || loading || pendingTrending" class="skel absolute inset-0" role="status" aria-label="正在加载推荐" />
@@ -817,7 +854,7 @@ onBeforeUnmount(() => {
           <button class="btn btn-soft" @click="visit('browse')">浏览全部视频</button>
         </div>
       </VideoSpotlight>
-      <VideoUpdates :shelf="videoShelf" @open="openSaved" @shelf="visit('shelf')" @browse="visit('browse')" />
+      <VideoUpdates :shelf="videoShelf" :emby="emby" @open="openSaved" @shelf="visit('shelf')" @browse="visit('browse')" />
     </div>
 
     <div v-if="loading && !anime.length && !douban.length" class="flex flex-col gap-7">
@@ -858,6 +895,7 @@ onBeforeUnmount(() => {
   </div>
 
   <VideoHistoryList v-else-if="stage==='history'" :busy="deletingHistory" :items="historyEntries"
+    :client="privateClient" :loading="emby.loading.value || ownerProgress.mode.value === 'checking'"
     @select="resumeRecent" @remove="clearHistory" />
 
   <!-- ===== 搜索结果 ===== -->

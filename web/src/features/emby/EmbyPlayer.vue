@@ -14,7 +14,7 @@ import type { EmbyItem } from './catalog'
 import { negotiate, type MediaSource, type MediaStream, type PlaybackChoice, type PlaybackPlan } from './playback'
 import { secondsFromTicks, trackPlayback } from './progress'
 
-const props = defineProps<{ client: EmbyClient; follows: EmbyFollows; item: EmbyItem; serverName?: string }>()
+const props = defineProps<{ client: EmbyClient; follows: EmbyFollows; item: EmbyItem }>()
 const emit = defineEmits<{ back: [] }>()
 const box = ref<HTMLDivElement>()
 const episodes = useEmbyEpisodes(props.client, props.item)
@@ -226,14 +226,14 @@ onMounted(() => { void play({}) })
 
 <template>
   <VideoWorkspace ref="workspace" class="emby-workspace" v-model:side-tab="sideTab" :player="player" private-library
-    :source-label="[serverName || 'Emby', source?.Name].filter(Boolean).join(' · ')"
+    :source-label="['Emby', source?.Name].filter(Boolean).join(' · ')"
     :title="title" :episodes="epLabels" :ep-index="epIndex"
     :source-count="sources.length" :content="current.Overview"
     :mode="method ? 'direct' : ''" :mode-label="modeLabel" :has-more="hasMore"
     @back="emit('back')" @select="selectEpisode">
     <template #metadata>
       <EmbyFollow v-if="current.Type === 'Episode'" :follows="follows" :item="followItem" />
-      <span class="chip">{{ serverName || 'Emby' }}<template v-if="source?.Name"> · {{ source.Name }}</template></span>
+      <span class="chip">Emby<template v-if="source?.Name"> · {{ source.Name }}</template></span>
       <span v-if="method" class="text-sm text-dim">{{ method === 'DirectStream' ? '原画直连' : '兼容播放 · HLS' }}</span>
       <span class="chip">{{ epLabels[epIndex]?.name }}<template v-if="current.SeriesName && current.Name"> · {{ current.Name }}</template></span>
     </template>

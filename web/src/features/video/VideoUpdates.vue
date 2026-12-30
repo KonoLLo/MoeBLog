@@ -4,16 +4,23 @@ import { BookmarkPlus, ChevronRight, Film } from 'lucide-vue-next'
 import { videoShelfStatuses } from '@shared/media/videoShelf'
 import LazyImage from '@/components/LazyImage.vue'
 import type { useVideoShelf, VideoShelfItem } from './useVideoShelf'
+import { mixVideoRows } from './mixVideoRows'
+import EmbyPoster from '../emby/EmbyPoster.vue'
+import type { VideoEmby } from '../emby/useVideoEmby'
+import type { EmbyShelfRow } from '../emby/videoRows'
 
-const props = defineProps<{ shelf: ReturnType<typeof useVideoShelf> }>()
+const props = defineProps<{ shelf: ReturnType<typeof useVideoShelf>; emby: VideoEmby }>()
 const emit = defineEmits<{ open: [item: VideoShelfItem]; shelf: []; browse: [] }>()
 const rows = computed(() => {
   const updates = props.shelf.updates.value
   const others = props.shelf.items.value.filter(row => !row.newEpisodes && row.status !== 'finished' && props.shelf.canSave(row))
   others.sort((a,b) => Number(b.status === 'watching') - Number(a.status === 'watching'))
-  return [...updates,...others].slice(0,3)
+  const remote = props.emby.shelf.value.filter(item => item.status !== 'finished')
+  remote.sort((a,b) => Number(b.status === 'watching') - Number(a.status === 'watching'))
+  return [...updates, ...mixVideoRows(others, remote)].slice(0,3)
 })
-function subtitle(item: VideoShelfItem) {
+function subtitle(item: VideoShelfItem | EmbyShelfRow) {
+  if ('emby' in item) return 'Emby · ' + (item.summary || item.resume || videoShelfStatuses[item.status])
   const recent = props.shelf.progress(item)
   return recent?.episode ? '上次看至 ' + recent.episode : videoShelfStatuses[item.status]
 }
@@ -26,17 +33,21 @@ function subtitle(item: VideoShelfItem) {
       <button type="button" @click="emit('shelf')">我的追剧<ChevronRight :size="15" /></button>
     </div>
     <div v-if="rows.length" class="updates-list">
-      <button v-for="item in rows" :key="shelf.key(item)" type="button" class="update" @click="emit('open',item)">
+      <button v-for="item in rows" :key="'emby' in item ? item.key : shelf.key(item)" type="button" class="update"
+        @click="'emby' in item ? emby.openSeries(item.emby) : emit('open',item)">
         <span class="update-poster">
-          <LazyImage v-if="item.pic" :src="item.pic" alt="" />
+          <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" />
+          <LazyImage v-else-if="'pic' in item && item.pic" :src="item.pic" alt="" />
           <Film v-else :size="18" />
         </span>
         <span class="summary"><b>{{ item.name }}</b><small>{{ subtitle(item) }}</small></span>
-        <span class="count" :class="{ fresh:item.newEpisodes }">
+        <span v-if="'emby' in item" class="count">{{ videoShelfStatuses[item.status] }}</span>
+        <span v-else class="count" :class="{ fresh:item.newEpisodes }">
           {{ item.newEpisodes ? '新增 ' + item.newEpisodes + ' 集' : item.episodeCount > 1 ? '共 ' + item.episodeCount + ' 集' : '正片' }}
         </span>
       </button>
     </div>
+    <div v-else-if="emby.loading.value" class="skel flex-1 min-h-28" aria-label="正在读取追剧" />
     <div v-else class="empty-queue">
       <BookmarkPlus :size="26" />
       <div><b>还没有在追的影片</b><p>在影片详情里点「收藏」，就能在这里查看更新。</p></div>

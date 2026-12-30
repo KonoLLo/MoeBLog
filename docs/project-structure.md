@@ -30,7 +30,7 @@
 | 视频搜索与详情 | `video/useVideoBrowse.ts` 管理分类筛选与翻页。`videoSearch.ts` 处理逐站响应和会话缓存，`useVideoResults.ts` 管理重试、筛选及本机搜索记录，`VideoDetailPanel.vue` 展示详情和选集 |
 | 视频追剧与历史 | `video/VideoShelf.vue`、`VideoUpdates.vue` 和 `useVideoShelf.ts` 负责普通源收藏、观看状态和查更。`shared/media/videoShelf.ts` 统一校验收藏数据。`videoHistory.ts` 保留逐集进度，按站名和影片 ID 提取最近一集或移除整剧记录，`VideoHistoryList.vue` 展示历史 |
 | 视频播放 | 普通源和 Emby 共用 `video/VideoWorkspace.vue` 和 `VideoSettings.vue`，右侧卡片和设置面板均可选集、换源。`useVideoCinema.ts` 和 `videoCinema.css` 管理影院浮层、固定面板和控件显隐。`videoLines.ts` 管理普通源候选队列，`videoResume.ts` 核对跨站续播条件，`useVideoPlayer.ts` 管理普通源播放和线路回退。选集后按需加载 `shakaSession.ts` |
-| Emby 私人影库 | `admin/EmbyServers.vue` 管理服务器和用户绑定。`src/modules/video/emby.ts` 与 `embyAccess.ts` 读写配置和加密授权。`web/src/views/EmbyView.vue` 核验管理员权限。`emby/` 负责浏览器直连、按季选集、播放协商和进度回传，`EmbyFollow.vue` 和 `follows.ts` 同步当前 Emby 用户的剧集收藏 |
+| Emby 私人影库 | `admin/EmbyServers.vue` 管理服务器和用户绑定。`src/modules/video/emby.ts` 与 `embyAccess.ts` 读写配置和加密授权。`emby/useEmbySession.ts` 核验管理员权限、管理连接。`useVideoEmby.ts` 和 `videoRows.ts` 将续播和追剧合并到视频页，`EmbyDetail.vue` 由两个入口共用。`emby/` 负责浏览器直连、按季选集、播放协商和进度回传，`EmbyFollow.vue` 和 `follows.ts` 同步当前 Emby 用户的剧集收藏 |
 | 视频源管理 | `admin/VideoSitesPanel.vue` 接入订阅管理、批量诊断和 `TmdbSettings.vue`。`src/modules/video/tmdb.ts` 管理后台密钥与 Worker 机密的读取顺序，和 Emby 共用 `src/lib/credentialVault.ts` 加密凭据。`src/modules/subscriptions/video.ts` 处理订阅差异、应用与回退，`src/modules/video/diagnostics.ts` 按需抽测播放链路 |
 | 音乐、网盘与相册 | `music/` 包含播放器与歌词，`drive/useDriveDirectory.ts` 管理目录请求和导航，`gallery/` 处理上传与缩略图 |
 | 监控与酒馆 | `monitor/` 包含图表组件，`tavern/` 包含嵌入页、过渡动画及相关配置工具 |

@@ -1,10 +1,17 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Play, Trash2 } from 'lucide-vue-next'
 import LazyImage from '@/components/LazyImage.vue'
-defineProps<{
-  items: { key:string; title:string; cover?:string; sub:string; progress:number; site:string }[]
+import type { EmbyItem } from '../emby/catalog'
+import type { EmbyClient } from '../emby/client'
+import EmbyPoster from '../emby/EmbyPoster.vue'
+const props = defineProps<{
+  items: { key:string; title:string; cover?:string; sub:string; progress:number; site:string; emby?:EmbyItem }[]
+  client?: EmbyClient
+  loading: boolean
   busy:boolean
 }>()
+const hasPublic = computed(() => props.items.some(item => !item.emby))
 const emit=defineEmits<{ select:[key:string]; remove:[key?:string] }>()
 </script>
 
@@ -12,22 +19,23 @@ const emit=defineEmits<{ select:[key:string]; remove:[key?:string] }>()
   <section>
     <header>
       <h2 class="h-sec">观看历史</h2>
-      <button v-if="items.length" class="btn btn-ghost btn-sm text-err" :disabled="busy" @click="emit('remove')">
-        <Trash2 :size="15" />清空全部
+      <button v-if="hasPublic" class="btn btn-ghost btn-sm text-err" :disabled="busy" @click="emit('remove')">
+        <Trash2 :size="15" />{{ client ? '清空普通源记录' : '清空全部' }}
       </button>
     </header>
-    <div v-if="!items.length" class="card empty">暂无观看记录</div>
+    <div v-if="!items.length" class="card empty">{{ loading ? '正在读取观看记录…' : '暂无观看记录' }}</div>
     <div v-else class="history-grid">
       <div v-for="item in items" :key="item.key" class="entry">
         <button type="button" class="watch" :disabled="busy" @click="emit('select',item.key)">
           <span class="art">
-            <LazyImage v-if="item.cover" :src="item.cover" alt="" />
+            <EmbyPoster v-if="client && item.emby" :client="client" :item="item.emby" />
+            <LazyImage v-else-if="item.cover" :src="item.cover" alt="" />
             <Play v-else :size="22" />
             <i :style="{width:item.progress+'%'}"></i>
           </span>
           <span class="text"><b>{{ item.title }}</b><small>{{ item.sub }}</small><small>{{ item.site }} · {{ item.progress }}%</small></span>
         </button>
-        <button class="ico" :aria-label="'删除 '+item.title+' '+item.sub" :disabled="busy" @click="emit('remove',item.key)">
+        <button v-if="!item.emby" class="ico" :aria-label="'删除 '+item.title+' '+item.sub" :disabled="busy" @click="emit('remove',item.key)">
           <Trash2 :size="16" />
         </button>
       </div>

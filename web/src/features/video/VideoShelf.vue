@@ -7,8 +7,11 @@ import { fmtDuration } from '@/lib/format'
 import { videoShelfStatuses as statuses, type VideoShelfItem, type VideoShelfStatus } from '@shared/media/videoShelf'
 import { videoShelfPageSize as size } from './videoShelfCheck'
 import type { VideoShelf } from './useVideoShelf'
+import { mixVideoRows } from './mixVideoRows'
+import type { VideoEmby } from '../emby/useVideoEmby'
+import EmbyPoster from '../emby/EmbyPoster.vue'
 
-const props = defineProps<{ shelf: VideoShelf }>()
+const props = defineProps<{ shelf: VideoShelf; emby: VideoEmby }>()
 const emit = defineEmits<{ open: [item: VideoShelfItem] }>()
 const { items, key, busy, report, failures, mode, canSave, check, cancel, progress, remove } = props.shelf
 const page = ref(1)
@@ -16,9 +19,12 @@ const status = ref<VideoShelfStatus | ''>('')
 const broken = ref(new Set<string>())
 const editing = ref('')
 const draftStatus = ref<VideoShelfStatus>('want')
-const filtered = computed(() => status.value ? items.value.filter(item => item.status === status.value) : items.value)
+const combined = computed(() => mixVideoRows(items.value, props.emby.shelf.value))
+const filtered = computed(() => status.value ? combined.value.filter(item => item.status === status.value) : combined.value)
 const visible = computed(() => filtered.value.slice((page.value - 1) * size, page.value * size))
+const publicItems = computed(() => visible.value.filter((item): item is VideoShelfItem => !('emby' in item)))
 const cards = computed(() => visible.value.map(item => {
+  if ('emby' in item) return { item, id: item.key, resume: item.resume, pct: item.pct, available: true }
   const last = progress(item)
   const pct = last?.duration_sec ? Math.min(100, Math.round(100 * last.position_sec / last.duration_sec)) : 0
   const resume = last && [last.episode, fmtDuration(last.position_sec), last.duration_sec ? pct + '%' : ''].filter(Boolean).join(' · ')
@@ -36,6 +42,16 @@ watch(filtered, rows => { page.value = Math.min(page.value, Math.max(1, Math.cei
 watch(page, () => { editing.value = '' })
 onDeactivated(cancel)
 
+async function loadMore() {
+  const count = filtered.value.length
+  const current = page.value
+  const filter = status.value
+  await props.emby.loadMore()
+  if (current === page.value && filter === status.value && filtered.value.length > count) {
+    page.value = Math.floor(count / size) + 1
+  }
+}
+
 function edit(item: VideoShelfItem) {
   if (editing.value === key(item)) { editing.value = ''; return }
   draftStatus.value = item.status
@@ -51,14 +67,14 @@ function save(item: VideoShelfItem) {
   <section class="card video-shelf" aria-label="我的追剧">
     <header>
       <h2 class="h-sec">我的追剧</h2>
-      <span class="note" v-if="mode !== 'checking'">{{ items.length }} 部 · {{ mode === 'owner' ? '管理员云端' : '仅本机' }}</span>
+      <span class="note" v-if="mode !== 'checking'">{{ items.length + emby.total.value }} 部 · {{ mode === 'owner' ? '管理员云端' : '仅本机' }}</span>
       <button v-if="busy" class="btn btn-soft btn-sm check" @click="cancel">停止检查</button>
-      <button v-else-if="visible.length" type="button" class="btn btn-soft btn-sm check" @click="check(visible)">
+      <button v-else-if="publicItems.length" type="button" class="btn btn-soft btn-sm check" @click="check(publicItems)">
         <RefreshCw :size="15" />检查本页更新
       </button>
     </header>
-    <p v-if="mode === 'checking'" class="note" role="status">正在读取追剧列表…</p>
-    <p v-else-if="!items.length" class="note">在影片详情中点「收藏」，即可在这里记录观看状态和检查新集。</p>
+    <p v-if="mode === 'checking' || (!combined.length && emby.loading.value)" class="note" role="status">正在读取追剧列表…</p>
+    <p v-else-if="!combined.length" class="note">在影片详情中点「收藏」{{ emby.client.value ? '，或在 Emby 剧集详情中点「追剧」' : '' }}，就能在这里找到它。</p>
     <template v-else>
       <div class="states" role="group" aria-label="按观看状态筛选">
         <button :aria-pressed="!status" @click="status = ''">全部</button>
@@ -69,17 +85,20 @@ function save(item: VideoShelfItem) {
       <div v-else class="cards">
         <article v-for="{ item, id, resume, pct, available } in cards" :key="id">
           <div class="row">
-            <button class="open" type="button" :disabled="!available" @click="emit('open', item)">
+            <button class="open" type="button" :disabled="!available"
+              @click="'emby' in item ? emby.openSeries(item.emby) : emit('open', item)">
               <span class="poster">
-                <LazyImage v-if="item.pic && !broken.has(item.pic)" :src="item.pic" alt="" @error="broken.add(item.pic)" />
+                <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" />
+                <LazyImage v-else-if="'pic' in item && item.pic && !broken.has(item.pic)" :src="item.pic" alt="" @error="broken.add(item.pic)" />
                 <Tv v-else :size="23" />
               </span>
               <span class="info">
                 <b class="truncate" :title="item.name">{{ item.name }}</b>
-                <span class="truncate note">{{ [item.year, item.siteName, item.episodeCount + ' 集'].filter(Boolean).join(' · ') }}</span>
+                <span v-if="'emby' in item" class="truncate note">{{ [item.year, 'Emby', item.summary].filter(Boolean).join(' · ') }}</span>
+                <span v-else class="truncate note">{{ [item.year, item.siteName, item.episodeCount + ' 集'].filter(Boolean).join(' · ') }}</span>
                 <span class="meta">
                   <span>{{ statuses[item.status] }}</span>
-                  <strong v-if="item.newEpisodes">新增 {{ item.newEpisodes }} 集</strong>
+                  <strong v-if="'newEpisodes' in item && item.newEpisodes">新增 {{ item.newEpisodes }} 集</strong>
                 </span>
                 <span v-if="!available" class="note">来源不可用或已设为特殊源</span>
                 <span v-else-if="failures.has(id)" class="note text-err">检查失败，保留上次集数</span>
@@ -87,14 +106,14 @@ function save(item: VideoShelfItem) {
                 <span v-if="pct" class="track"><i :style="{ width: pct + '%' }" /></span>
               </span>
             </button>
-            <div class="tools">
+            <div v-if="!('emby' in item)" class="tools">
               <button type="button" class="btn btn-ghost btn-sm" :aria-label="'编辑追剧 ' + item.name"
                 :aria-expanded="editing === id" title="编辑追剧" @click="edit(item)"><Pencil :size="16" /></button>
               <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" :aria-label="'检查更新 ' + item.name"
                 title="检查这部影片" @click="check([item])"><RefreshCw :size="15" /></button>
             </div>
           </div>
-          <form v-if="editing === id" class="editor" @submit.prevent="save(item)" @keydown.esc="editing = ''">
+          <form v-if="!('emby' in item) && editing === id" class="editor" @submit.prevent="save(item)" @keydown.esc="editing = ''">
             <div v-if="available" class="states" role="group" aria-label="修改观看状态">
               <button v-for="(label, name) in statuses" :key="name" type="button"
                 :aria-pressed="draftStatus === name" @click="draftStatus = name">{{ label }}</button>
@@ -106,6 +125,8 @@ function save(item: VideoShelfItem) {
         </article>
       </div>
       <PageNav :page="page" :pages="Math.ceil(filtered.length / size)" @change="page = $event" />
+      <button v-if="emby.more.value && page * size >= filtered.length" class="btn btn-ghost btn-sm"
+        :disabled="emby.loading.value" @click="loadMore">{{ emby.loading.value ? '正在加载…' : '加载更多 Emby 追剧' }}</button>
     </template>
   </section>
 </template>
@@ -123,7 +144,7 @@ header, .editor { flex-wrap: wrap }
 article { border: 1px solid var(--line); border-radius: var(--radius-panel); padding: 12px; min-width: 0 }
 .open { min-width: 0; flex: 1; text-align: left; gap: 14px }
 .open:hover:not(:disabled) b { color: var(--primary-deep) }
-.poster { display: grid; place-items: center; flex: none; width: 76px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-control); background: var(--primary-soft); color: var(--primary) }
+.poster { position: relative; display: grid; place-items: center; flex: none; width: 76px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-control); background: var(--primary-soft); color: var(--primary) }
 .poster :deep(img) { width: 100%; height: 100%; object-fit: contain }
 .info { display: grid; gap: 5px; flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr) }
 .info b { font-size: 15px }

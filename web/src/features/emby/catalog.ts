@@ -12,7 +12,15 @@ export interface EmbyItem {
   Genres?: string[]
   CommunityRating?: number
   RunTimeTicks?: number
-  UserData?: { PlaybackPositionTicks?: number; Played?: boolean; IsFavorite?: boolean; UnplayedItemCount?: number }
+  UserData?: {
+    PlaybackPositionTicks?: number
+    Played?: boolean
+    IsFavorite?: boolean
+    UnplayedItemCount?: number
+    LastPlayedDate?: string
+    PlayCount?: number
+    PlayedPercentage?: number
+  }
   SeriesName?: string
   SeriesId?: string
   SeasonId?: string
@@ -52,13 +60,13 @@ function pagination(page: number) {
   return { StartIndex: (page - 1) * pageSize, Limit: pageSize }
 }
 
-function paged(result: QueryResult, types: string[]) {
+function paged(result: QueryResult, types: string[], limit = pageSize) {
   const items = rows(result, types)
   const total = result.TotalRecordCount
   return {
     items,
     pages: total && total > 0 ? Math.ceil(total / pageSize) : 0,
-    hasNext: result.Items.length === pageSize,
+    hasNext: result.Items.length === limit,
   }
 }
 
@@ -79,7 +87,10 @@ export async function resumeItems(client: EmbyClient, signal: AbortSignal) {
 }
 
 export async function browse(client: EmbyClient, library: string, term: string, page: number, signal: AbortSignal,
-  following = false) {
+  following = false, count = 1) {
+  if (!Number.isSafeInteger(count) || count < 1) throw new Error('页数无效')
+  const range = pagination(page)
+  range.Limit *= count
   const types = following ? ['Series'] : ['Movie', 'Series', 'Video']
   const result = await client.get<QueryResult>(`/Users/${id(client.userId)}/Items`, {
     ParentId: library === '' ? undefined : id(library),
@@ -88,11 +99,11 @@ export async function browse(client: EmbyClient, library: string, term: string, 
     Recursive: true,
     IncludeItemTypes: types.join(','),
     SortBy: 'SortName', SortOrder: 'Ascending',
-    EnableUserData: true, ...images, ...pagination(page),
+    EnableUserData: true, ...images, ...range,
   }, signal)
-  const batch = paged(result, types)
+  const batch = paged(result, types, range.Limit)
   if (following) batch.items = batch.items.filter(item => item.UserData?.IsFavorite !== false)
-  return batch
+  return { ...batch, total: result.TotalRecordCount }
 }
 
 export async function nextUp(client: EmbyClient, signal: AbortSignal) {
@@ -150,6 +161,10 @@ export async function episodes(client: EmbyClient, seriesId: string, seasonId: s
     Fields: 'Overview', EnableUserData: true, EnableImages: false, ...pagination(page),
   }, signal)
   return paged(result, ['Episode'])
+}
+
+export function kind(item: EmbyItem) {
+  return item.Type === 'Movie' ? '电影' : item.Type === 'Series' ? '剧集' : '视频'
 }
 
 export function timeLabel(ticks?: number) {
