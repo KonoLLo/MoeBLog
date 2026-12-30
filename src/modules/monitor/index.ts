@@ -1,7 +1,9 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
-import { requireAdmin } from '../../lib/auth'
+import { isAdmin, requireAdmin } from '../../lib/auth'
 import { cacheJson } from '../../lib/cache'
+import { maintenanceApiResponse } from '../../lib/maintenance'
+import { siteEnabled } from '../../lib/site'
 
 /**
  * 服务器监控。探针脚本在服务器上定时采集并 POST /report，数据落 D1。
@@ -15,12 +17,24 @@ const num = (v: unknown): number | null => (Number.isFinite(Number(v)) && v !== 
 monitor.post('/report', async (c) => {
   const auth = c.req.header('Authorization') ?? ''
   const token = auth.replace(/^Bearer\s+/i, '').trim()
+  // 始终返回一行，缺少密钥或查不到节点时也要优先执行维护模式检查。
+  const node = await c.env.DB.prepare(`
+    SELECT n.id, n.last_seen, (SELECT value FROM site_config WHERE key = 'maintenance_enabled') AS enabled
+    FROM (SELECT 1) LEFT JOIN monitor_nodes n ON n.token = ?`)
+    .bind(token || null)
+    .first<{ id: number | null; last_seen: number | null; enabled: string | null }>()
+  if (!node) throw new Error('探针状态查询未返回结果')
+  if (siteEnabled(node.enabled ?? undefined, false) && !(await isAdmin(c))) {
+    try {
+      const row = await c.env.DB.prepare("SELECT value FROM site_config WHERE key = 'maintenance_message'")
+        .first<{ value: string }>()
+      return maintenanceApiResponse(row?.value)
+    } catch {
+      return maintenanceApiResponse()
+    }
+  }
   if (!token) return c.json({ error: '缺少密钥' }, 401)
-
-  const node = await c.env.DB.prepare('SELECT id, last_seen FROM monitor_nodes WHERE token = ?')
-    .bind(token)
-    .first<{ id: number; last_seen: number | null }>()
-  if (!node) return c.json({ error: '密钥无效' }, 401)
+  if (node.id == null) return c.json({ error: '密钥无效' }, 401)
 
   let body: Record<string, unknown>
   try {
@@ -35,7 +49,7 @@ monitor.post('/report', async (c) => {
   const intervalSec = Number.isInteger(interval) && interval >= 60 && interval <= 120 ? interval : 60
   if (node.last_seen && now - node.last_seen < 30) return c.json({ ok: true, throttled: true })
 
-  const [record] = await c.env.DB.batch([c.env.DB.prepare(
+  const statements = [c.env.DB.prepare(
     `INSERT OR REPLACE INTO monitor_records
      (node_id, ts, cpu, load1, load5, load15, mem_used, mem_total, swap_used, swap_total,
       disk_used, disk_total, net_in, net_out, uptime)
@@ -61,8 +75,14 @@ monitor.post('/report', async (c) => {
       node.id, now - 30,
     ),
     c.env.DB.prepare('UPDATE monitor_nodes SET last_seen = ?, interval_sec = ? WHERE id = ? AND COALESCE(last_seen, 0) <= ?').bind(now, intervalSec, node.id, now - 30),
-  ])
-  if (!record.meta.changes) return c.json({ ok: true, throttled: true })
+  ]
+  try {
+    const [record] = await c.env.DB.batch(statements)
+    if (!record.meta.changes) return c.json({ ok: true, throttled: true })
+  } catch (error) {
+    if (String(error).includes('maintenance restore in progress')) return maintenanceApiResponse()
+    throw error
+  }
 
   // 按节点走 (node_id, ts) 索引，离线节点也清理，避免每次上报扫描全部历史
   if (!node.last_seen || Math.floor(node.last_seen / 3600) < Math.floor(now / 3600)) c.executionCtx.waitUntil(

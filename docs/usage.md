@@ -513,11 +513,15 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 ### 用量监控
 
+> **检查 Worker 绑定类型。** `BACKUP_SECRET` 和 `CF_ANALYTICS_TOKEN` 都要在「变量和机密」中选择 **Secret（机密）**。如果保存成明文变量，后续 Wrangler 自动发布可能会覆盖它们。重新配置备份密钥时请保留原值，避免失去旧备份的访问权限。
+
 1. 为目标账户创建仅有 **Account Analytics Read** 权限的 [Cloudflare API 令牌](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)，在 Worker 中添加 Secret `CF_ANALYTICS_TOKEN`。不要填写全局 API Key。
 2. 在 **用量监控** 填写账户 ID，或通过 `CF_ACCOUNT_ID` 提供。按需填写本站 Worker 名、D1 数据库 ID、KV 命名空间 ID 和 R2 桶名，核对账期起始日，保存并点 **刷新用量**。账户内有多个项目时，用账户总量判断剩余额度，本站数据用来排查来源。
 3. 建议先用每 4 小时检查一次、70% 提醒、90% 告警。手动刷新也会检查阈值，15 分钟内复用已有采集结果。若 Cloudflare 指标全部采集失败，1 分钟后可以手动重试。趋势展示最近 7 天采样到的峰值。
 
 日用量按 UTC 统计，R2 操作按设置的账期统计。容量和运行情况参考最近 24 小时的数据。R2 容量不参与账单预警。数据可能有延迟或缺项，先查看采集时间和提示，再到 Cloudflare 控制台核实。监控不会自动停用服务。
+
+**KV 写入** 按账户汇总，多个项目会共用额度。探针上报会在 D1 鉴权时一并检查维护开关。公开站点配置在 KV 中缓存一小时，后台保存或恢复时主动清除。书源和漫画源的代理请求头只在 Worker 实例内缓存 15 秒，跨实例或过期时会按源 ID 查询 D1。
 
 ### 健康检查与通知
 

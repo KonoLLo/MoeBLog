@@ -40,16 +40,76 @@ function fixture(t) {
   return { sql, queries, kv, ttl, env: { DB, CACHE, SESSION_SECRET: 'offline', ADMIN_PASSWORD: 'offline' } }
 }
 
-test('缺失或禁用的源只短暂记在内存，正常源继续使用 KV', async t => {
+test('缺失、禁用和启用的源只在内存复用，不读写 KV，保留空请求头', async t => {
   const { env, queries, kv, sql } = fixture(t)
+  const read = t.mock.method(env.CACHE, 'get')
+  const write = t.mock.method(env.CACHE, 'put')
   sql.exec("CREATE TABLE comic_sources (id INTEGER, headers TEXT, script TEXT, enabled INTEGER)")
   sql.exec("INSERT INTO comic_sources VALUES (1, NULL, '', 0), (2, NULL, '', 1)")
   const { loadSourceConfig } = await loadModule('src/lib/sourceConfig.ts')
   for (const id of [1, 1, 3, 3]) assert.equal(await loadSourceConfig(env, 'comic', id), null)
   assert.equal(queries.length, 2)
   assert.equal(kv.size, 0)
-  assert.equal((await loadSourceConfig(env, 'comic', 2)).headers, '{}')
-  assert.equal(kv.size, 1)
+  const results = await Promise.all(Array.from({length:20}, () => loadSourceConfig(env, 'comic', 2)))
+  assert(results.every(item => item.headers === '{}'))
+  assert.equal(queries.length, 3)
+  assert.equal(read.mock.callCount(), 0)
+  assert.equal(write.mock.callCount(), 0)
+  assert.equal(kv.size, 0)
+})
+
+test('代理头缓存隔离书漫同名 ID，过滤凭据，保留漫画协议并在源更新后失效', async t => {
+  const { env, queries, kv, sql } = fixture(t)
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { loadSourceConfig, invalidateSourceConfig } = await loadModule('src/lib/sourceConfig.ts')
+  sql.exec(`
+    CREATE TABLE comic_sources (id INTEGER PRIMARY KEY, headers TEXT, script TEXT, enabled INTEGER);
+    CREATE TABLE book_sources (id INTEGER PRIMARY KEY, headers TEXT, rule_json TEXT, enabled INTEGER);
+    INSERT INTO comic_sources VALUES (101, '{"Referer":"https://example.org/","Cookie":"ignored"}', 'class CopyManga extends ComicSource {}', 1);
+    INSERT INTO book_sources VALUES (101, '{"Accept":"text/html","Authorization":"ignored"}', '{}', 1);
+    INSERT INTO book_sources VALUES (102, NULL, '{"bookSourceType":1}', 1);
+  `)
+  kv.set('source-config:public-v4:comic:101', JSON.stringify({row:{headers:'{"Origin":"legacy"}'}}))
+  const comic = () => loadSourceConfig(env, 'comic', 101)
+  const first = await comic()
+  assert.equal(first.comicProfile, 'copy')
+  assert.deepEqual(JSON.parse(first.headers), { Referer:'https://example.org/' })
+  first.headers = 'mutated'
+  assert.deepEqual(JSON.parse((await comic()).headers), { Referer:'https://example.org/' })
+  assert.deepEqual(JSON.parse((await loadSourceConfig(env, 'book', 101)).headers), { Accept:'text/html' })
+  assert.equal(await loadSourceConfig(env, 'book', 102), null)
+  assert.equal(queries.length, 3)
+  sql.exec("UPDATE comic_sources SET script='class JM extends ComicSource {}', headers=NULL")
+  await invalidateSourceConfig(env, 'comic', 101)
+  assert.equal((await comic()).comicProfile, 'jm')
+  assert.equal(kv.size, 0)
+  sql.exec('UPDATE comic_sources SET enabled=0')
+  t.mock.timers.tick(15001)
+  assert.equal(await comic(), null)
+  assert.equal(queries.length, 5)
+})
+
+test('公开站点配置按小时回填一次，删除额度用尽时仍能使旧开关失效', async t => {
+  const { env, queries, sql, ttl, kv } = fixture(t)
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 })
+  const { getPublicSiteConfig } = await loadModule('src/lib/site.ts')
+  const { invalidate } = await loadModule('src/lib/cache.ts')
+  const put = t.mock.method(env.CACHE, 'put')
+  sql.exec("CREATE TABLE site_config(key TEXT PRIMARY KEY, value TEXT); INSERT INTO site_config VALUES('maintenance_enabled','false')")
+  for (let i=0; i<6; i++) {
+    assert.equal((await getPublicSiteConfig(env)).maintenance_enabled, 'false')
+    t.mock.timers.tick(600000)
+  }
+  assert.equal(put.mock.callCount(), 1)
+  assert.equal(ttl.get('site-config'), 3600)
+  assert.equal(queries.length, 1)
+  sql.exec("UPDATE site_config SET value='true'")
+  env.CACHE.delete = async () => { throw new Error('quota') }
+  await invalidate(env, 'site-config')
+  assert.equal(kv.get('site-config'), 'null')
+  assert.equal(ttl.get('site-config'), 60)
+  assert.equal((await getPublicSiteConfig(env)).maintenance_enabled, 'true')
+  assert.equal(queries.length, 2)
 })
 
 test('博客与后台在内存库复用统计、分页和维护配置', async t => {
@@ -180,8 +240,10 @@ test('博客与后台在内存库复用统计、分页和维护配置', async t 
     assert.ok(queries.every(q => !q.query.includes('FROM comments') && !q.query.includes('JOIN comments')))
     assert.equal((await comments('third')).status, 404)
     await configure({ maintenance_enabled: 'true', maintenance_message: '更新中' })
+    assert.equal(kv.has('site-config'), false)
     const stopped = await request('/api/blog/posts')
     assert.equal(stopped.status, 503)
+    assert.equal(ttl.get('site-config'), 3600)
     assert.deepEqual(await stopped.json(), { error: '更新中', maintenance: true })
     assert.equal((await request('/api/blog/posts', { headers })).status, 200)
     await configure({ maintenance_enabled: 'false' })

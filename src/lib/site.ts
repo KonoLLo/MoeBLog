@@ -214,9 +214,9 @@ const publicKeysSql = [...PUBLIC_SITE_CONFIG_KEYS, 'live2d_base'].map((k) => `'$
 // 与内存缓存中的配置对象同寿命。失效后新对象会重新清洗，维护模式不另设 TTL。
 const visibleConfigs = new WeakMap<Record<string, string>, Record<string, string>>()
 
-/** 公开站点配置：整份进 KV 缓存 10 分钟，后台保存时清 site-config 键。 */
+/** 公开配置在 KV 里保留一小时，保存、恢复时主动失效。探针上报直接随鉴权查维护开关。 */
 export async function getPublicSiteConfig(env: Bindings): Promise<Record<string, string>> {
-  const config = await cached<Record<string, string>>(env, 'site-config', 600, async () => {
+  const config = await cached<Record<string, string>>(env, 'site-config', 3600, async () => {
     const { results } = await env.DB.prepare(
       `SELECT key, value FROM site_config WHERE key IN (${publicKeysSql})`,
     ).all<{ key: string; value: string }>()

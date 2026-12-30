@@ -112,31 +112,30 @@ function sourceConfigCacheKey(kind: SourceKind, id: number): string {
 }
 
 /**
- * 源配置只缓存公开请求头，旧账号字段不再读取。
- * 后台修改配置后会立刻删对应键，下一次代理请求即可读到新值。
+ * 代理只在当前 Worker 短暂复用公开请求头和漫画协议，避免每个源都回填一个 KV 键。
+ * 未找到的源和已启用的空头配置必须区分。后台修改仍会失效本机缓存及旧版本的 KV 键。
  */
 export async function loadSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<SourceSecretColumns | null> {
   const table = kind === 'comic' ? 'comic_sources' : 'book_sources'
   // 只取脚本开头识别内置协议，管理员自定义的源标识不一定与脚本 key 相同。
   const columns = kind === 'comic' ? 'headers, substr(script, 1, 512) AS preamble' : 'headers'
-  const data = await cached<{ row: SourceSecretColumns | null }>(
+  const data = await cached<SourceSecretColumns | null>(
     env,
     sourceConfigCacheKey(kind, id),
-    3600,
+    15,
     async () => {
       const row = await env.DB.prepare(`SELECT ${columns} FROM ${table} WHERE id = ?${kind === 'book' ? ' AND enabled = 1 AND ' + BOOK_NON_AUDIO_SQL : ' AND enabled = 1'}`)
         .bind(id)
         .first<SourceSecretColumns & { preamble?: string }>()
-      if (!row) return { row: null }
+      if (!row) return null
       const result: SourceSecretColumns = { headers: JSON.stringify(publicBookHeaders(row.headers)) }
       if (row.preamble && /^\s*class\s+CopyManga\s+extends\s+ComicSource\b/.test(row.preamble)) result.comicProfile = 'copy'
       if (row.preamble && /^\s*class\s+JM\s+extends\s+ComicSource\b/.test(row.preamble)) result.comicProfile = 'jm'
-      return { row: result }
+      return result
     },
-    // 失效的源只在本实例短暂记忆，避免每个缺失 ID 都占用一次 KV 写入。
-    { shouldWriteKV: ({ row }) => row !== null },
+    { memoryOnly: true },
   )
-  return data.row ? {headers:JSON.stringify(publicBookHeaders(data.row.headers)), comicProfile:data.row.comicProfile} : null
+  return data ? { ...data } : null
 }
 
 export async function invalidateSourceConfig(env: Bindings, kind: SourceKind, id: number): Promise<void> {

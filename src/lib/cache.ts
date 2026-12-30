@@ -44,8 +44,7 @@ function staleValue(key: string): { hit: true; value: unknown } | { hit: false }
 
 export interface CacheOptions<T> {
   shouldCache?: (value: T) => boolean
-  /** 已写入短时内存缓存的值，也可按结果跳过 KV 写入。 */
-  shouldWriteKV?: (value: T) => boolean
+  /** 仅在实例内复用，整个读写流程均不访问 KV。 */
   memoryOnly?: boolean
 }
 
@@ -94,7 +93,7 @@ export async function cached<T>(
       const existing = memCache.get(key)
       if (existing && Date.now() < existing.freshUntil) return existing.value as T
       remember(key, value, ttlSec)
-      if (kv && (!opts?.shouldWriteKV || opts.shouldWriteKV(value))) {
+      if (kv) {
         try {
           await kv.put(key, JSON.stringify(value), { expirationTtl: ttlSec })
         } catch {
@@ -155,6 +154,16 @@ export async function cacheJson<T>(
   return data
 }
 
+async function removeCacheKey(kv: KVNamespace, key: string) {
+  try {
+    await kv.delete(key)
+  } catch (error) {
+    if (key !== 'site-config') throw error
+    // 删除额度与写入额度分开计算。仅删除失败时才用短期空值替换旧站点配置。
+    await kv.put(key, 'null', { expirationTtl: 60 })
+  }
+}
+
 /** 数据变了就清掉对应缓存键。 */
 export async function invalidate(env: Bindings, key: string): Promise<void> {
   detachPendingReads()
@@ -162,7 +171,7 @@ export async function invalidate(env: Bindings, key: string): Promise<void> {
   const kv = env.CACHE
   if (!kv) return
   try {
-    await kv.delete(key)
+    await removeCacheKey(kv, key)
   } catch {
     // 忽略
   }
@@ -250,7 +259,7 @@ export async function clearCaches(env: Bindings): Promise<string[]> {
   const cleared: string[] = ['blog-posts:revision']
   for (const name of names) {
     try {
-      await kv.delete(name)
+      await removeCacheKey(kv, name)
       cleared.push(name)
     } catch {
       // 单个键清理失败不阻塞其余缓存清理

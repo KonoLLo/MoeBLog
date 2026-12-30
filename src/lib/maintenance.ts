@@ -18,12 +18,22 @@ function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;')
 }
 
+function maintenanceMessage(raw?: string): string {
+  return raw?.trim() || SITE_DEFAULTS.maintenance_message
+}
+
+export function maintenanceApiResponse(message?: string): Response {
+  return new Response(JSON.stringify({ error: maintenanceMessage(message), maintenance: true }), {
+    status: 503,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  })
+}
+
 export async function readMaintenance(env: Bindings): Promise<MaintenanceConfig> {
   const publicConfig = await getPublicSiteConfig(env).catch(() => undefined)
   const raw = publicConfig ?? {}
   const title = (raw?.maintenance_title || SITE_DEFAULTS.maintenance_title).trim() || SITE_DEFAULTS.maintenance_title
-  const message =
-    (raw?.maintenance_message || SITE_DEFAULTS.maintenance_message).trim() || SITE_DEFAULTS.maintenance_message
+  const message = maintenanceMessage(raw.maintenance_message)
   return {
     publicConfig,
     enabled: siteEnabled(raw?.maintenance_enabled, false),

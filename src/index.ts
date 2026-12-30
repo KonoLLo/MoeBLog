@@ -30,7 +30,7 @@ import monitor from './modules/monitor'
 import progress from './modules/progress'
 import dnshe, { runDnsheSchedule } from './modules/dnshe'
 import { siteBootstrap } from './lib/bootstrap'
-import { readMaintenance, renderMaintenanceHtml } from './lib/maintenance'
+import { maintenanceApiResponse, readMaintenance, renderMaintenanceHtml } from './lib/maintenance'
 import maintenance, { MAINTENANCE_CRON, runMaintenance } from './modules/maintenance'
 
 declare module 'hono' {
@@ -108,6 +108,8 @@ app.use('*', async (c, next) => {
 app.use('*', async (c, next) => {
   const path = c.req.path
   if (
+    // 探针在节点鉴权查询中一并检查维护开关，避免定时上报反复回填站点配置。
+    (path === '/api/monitor/report' && c.req.method === 'POST') ||
     path === '/admin' ||
     path.startsWith('/admin/') ||
     path.startsWith('/api/auth/') ||
@@ -127,10 +129,7 @@ app.use('*', async (c, next) => {
   if (await isAdmin(c)) return next()
 
   if (path.startsWith('/api/') || path.startsWith('/proxy/')) {
-    return new Response(JSON.stringify({ error: cfg.message, maintenance: true }), {
-      status: 503,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
-    })
+    return maintenanceApiResponse(cfg.message)
   }
   return new Response(renderMaintenanceHtml(cfg), {
     status: 503,
