@@ -16,7 +16,7 @@
 | `public/` | 需要仓库 CDN 加速的图片、网站图标、Live2D 模型和运行库 |
 | `web/_headers` | Cloudflare 静态资源响应头和缓存规则 |
 | `docs/` | 项目文档，第三方许可声明存放在 `docs/licenses/` |
-| `migrations/`、`scripts/`、`tests/` | 数据库迁移、工程脚本和自动化测试 |
+| `migrations/`、`scripts/` | 数据库迁移、构建与部署脚本、服务器探针 |
 
 ## 从业务入口查找文件
 
@@ -68,9 +68,8 @@
 
 ```bash
 npm run typecheck
-npm test
 npm run build
 npx wrangler deploy --dry-run
 ```
 
-`npm test` 使用 Node.js 内置测试运行器和已安装的 esbuild。它会检查模块路径的大小写、前后端依赖方向，并使用本地数据验证书架、分集、阅读、歌词、相册等行为。最后一条命令只做 Worker 试打包。
+最后一条命令只在本地检查 Worker 打包和部署配置，不会发布到 Cloudflare。

@@ -3,6 +3,17 @@ node_modules/
 .wrangler/
 dist/
 
+# 测试脚本和结果只保留在本地
+tests/
+test/
+__tests__/
+e2e/
+*.test.*
+*.spec.*
+coverage/
+test-results/
+playwright-report/
+
 # 本地密钥（绝不入库）
 .dev.vars
 .env

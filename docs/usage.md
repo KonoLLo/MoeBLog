@@ -107,7 +107,6 @@ npx wrangler kv namespace create moeblog-cache
 
 ```sh
 npm run typecheck
-npm test
 npx wrangler deploy --dry-run
 ```
 
@@ -161,7 +160,7 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 先列出准备创建的资源、配置文件及发布目标，等我确认后再创建云端资源。
 保留 DB、CACHE、ASSETS 绑定名，移除本次部署配置中的整个 R2 区块。
 使用脚本生成 .wrangler.production.toml，后续 Wrangler 发布命令都指向它。
-运行 npm run typecheck、npm test 和 npx wrangler deploy --dry-run --config .wrangler.production.toml。
+运行 npm run typecheck 和 npx wrangler deploy --dry-run --config .wrangler.production.toml。
 任何一步失败都先停止发布，修复或说明原因。
 通过后运行 npx wrangler deploy --config .wrangler.production.toml。
 报告实际访问地址、版本和各绑定对应的资源名称。
@@ -178,7 +177,7 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 请更新当前 MoeBLog 旧站。先核对现用 Worker、生产分支、配置文件和资源绑定。
 保留现有 DB、CACHE、IMG_BUCKET、域名、运行时密钥和定时任务。
 报告上游变更、配置差异、迁移需求和当前可回退版本，不要重建资源或重置密码。
-先在本地执行类型检查、测试和试打包，等我确认备份与发布目标后再按原方式更新。
+先在本地执行类型检查、前端构建和 Worker 试打包，等我确认备份与发布目标后再按原方式更新。
 发布后检查原有文章、图片、后台入口和订阅状态，列出结果和未验证的项目。
 ```
 
@@ -562,7 +561,7 @@ R2 操作按统计截止时间所属的账期计算。容量和运行情况参�
 
 1. **记录现状。** 保存当前 Git 提交、Worker 版本和实际部署配置。核对账号、域名、D1 与 KV 的 ID、R2 桶名和定时任务，确认外部图床有备份。检查 [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) 可用的恢复范围。
 2. **合并代码。** 在自己的 Fork 或本地分支合并上游更新。重点比较 `wrangler.toml`、锁文件、`migrations/` 和静态资源目录。保留站点现有绑定。通过脚本生成配置的站点需要基于新模板重新生成副本。
-3. **验证。** 在仓库根目录运行 `npm ci`、`npm run typecheck`、`npm test`，用实际配置执行 `npx wrangler deploy --dry-run`。使用独立配置时记得带上 `--config .wrangler.production.toml`。
+3. **验证。** 在仓库根目录运行 `npm ci`、`npm run typecheck` 和 `npm run build`，用实际配置执行 `npx wrangler deploy --dry-run`。使用独立配置时记得带上 `--config .wrangler.production.toml`。
 4. **发布。** 按原有流程发布到同一 Worker。Git 自动部署的项目在推送生产分支前完成以上检查。用访客窗口打开历史文章、图片、评论和关于页，再确认后台能读取原有设置。
 5. **有问题时回退。** 若确认新代码引入异常，可按 [Worker 版本回退说明](https://developers.cloudflare.com/workers/configuration/versions-and-deployments/rollbacks/) 选择已验证的版本。再修正生产分支，防止下一次构建重新发布异常代码。代码回退不会同时恢复 D1、KV 或外部图片，数据异常需另行处理。
 

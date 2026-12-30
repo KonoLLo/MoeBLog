@@ -11,8 +11,7 @@
     "deploy": "vite build && wrangler deploy",
     "db:local": "wrangler d1 migrations apply DB --local",
     "db:remote": "wrangler d1 migrations apply DB --remote",
-    "typecheck": "tsc --noEmit && vue-tsc -p web/tsconfig.json --noEmit",
-    "test": "node --test"
+    "typecheck": "tsc --noEmit && vue-tsc -p web/tsconfig.json --noEmit"
   },
   "dependencies": {
     "@fontsource/zcool-kuaile": "^5.3.1",
@@ -20,7 +19,6 @@
     "crypto-js": "4.2.0",
     "hono": "^4.0.0",
     "json5": "2.2.3",
-    "linkedom": "^0.18.15",
     "lucide-vue-next": "^1.0.0",
     "markdown-it": "^14.0.0",
     "md-editor-v3": "^7.1.2",

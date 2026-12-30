@@ -83,7 +83,7 @@ npm run dev
 ## 🧭 开发与验证
 
 <details>
-<summary><strong>展开查看构建、测试与试打包命令</strong></summary>
+<summary><strong>展开查看类型检查、构建与试打包命令</strong></summary>
 
 
 在仓库根目录执行命令。前后端共用一份依赖和锁文件。
@@ -91,7 +91,6 @@ npm run dev
 | 命令 | 用途 |
 | --- | --- |
 | `npm run typecheck` | 检查 Worker 和 Vue 前端的类型 |
-| `npm test` | 运行自动化测试 |
 | `npm run build` | 将前端及同源资源构建至 `dist/` |
 | `npx wrangler deploy --dry-run` | 在本地检查 Worker 打包和部署配置，不发布 |
 
