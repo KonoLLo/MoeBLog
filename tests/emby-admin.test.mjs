@@ -80,7 +80,7 @@ async function fixture(t) {
     assert.equal(res.headers.get('cache-control'), 'private, no-store')
     const json = await res.json()
     assert.equal(res.status, status, JSON.stringify(json))
-    if (status !== 200 || !suffix.endsWith('/access'))
+    if (status !== 200 || (!suffix.endsWith('/access') && suffix.split('?')[0] !== '/session'))
       assert.doesNotMatch(JSON.stringify(json), /fixture-access-token|fixture-user|测试观众/)
     return json.servers ?? json
   }
@@ -151,6 +151,32 @@ test('后台最多保存 20 台服务器，拒绝超额添加且保留已有配�
   assert.deepEqual(await request(), before)
 })
 
+test('视频页首次连接只返回一个已启用并绑定的服务器，优先选本标签指定项', async t => {
+  const { request, guest } = await fixture(t)
+  const load = (preferred = '') => request('GET', '/session' + (preferred ? '?preferred=' + preferred : ''))
+  await guest('GET', '/session', undefined, 401)
+  assert.deepEqual(await load(), { server: null })
+  const [first] = await request('POST', '', home, 201)
+  const [, second] = await request('POST', '', other, 201)
+  assert.deepEqual(await load(), { server: null })
+  const secondGrant = { ...grant, url: other.url, userId: 'other-user', token: 'fixture-access-token-2' }
+  const primary = { server: { ...first, bound: true }, access: { ...grant, id: first.id } }
+  const backup = { server: { ...second, bound: true }, access: { ...secondGrant, id: second.id } }
+  await request('POST', '/' + second.id + '/bind', secondGrant)
+  assert.deepEqual(await load(first.id), backup)
+  await request('POST', '/' + first.id + '/bind', grant)
+  assert.deepEqual(await load(), primary)
+  assert.deepEqual(await load('missing'), primary)
+  assert.deepEqual(await load(second.id), backup)
+  await guest('GET', '/session?preferred=' + first.id, undefined, 401)
+  await request('GET', '/session?preferred=not%20an%20id', undefined, 400)
+  await request('GET', '/session?preferred=a&preferred=b', undefined, 400)
+  await request('PUT', '/' + second.id, { ...other, enabled: false })
+  assert.deepEqual(await load(second.id), primary)
+  await request('DELETE', '/' + first.id + '/bind')
+  assert.deepEqual(await load(first.id), { server: null })
+})
+
 test('Emby 绑定仅接受启用服务器的授权，单独读取，停用时不可用，解除后清空', async t => {
   const { request, guest, sql } = await fixture(t)
   const [server] = await request('POST', '', home, 201)
@@ -195,8 +221,10 @@ test('站点更换会话密钥后，旧授权提示重新绑定，重新绑定�
   await request('GET', access, undefined, 401)
   const fresh = as(await login())
   assert.match((await fresh('GET', access, undefined, 409)).error, /重新绑定/)
+  assert.match((await fresh('GET', '/session', undefined, 409)).error, /重新绑定/)
   await fresh('POST', bind, grant)
   assert.deepEqual(await fresh('GET', access), { id, ...grant })
+  assert.deepEqual((await fresh('GET', '/session')).access, { id, ...grant })
 })
 
 test('访客和退出后台的旧会话不能访问 Emby 页面或读取及变更授权', async t => {
@@ -209,6 +237,7 @@ test('访客和退出后台的旧会话不能访问 Emby 页面或读取及变�
   assert.equal(logout.status, 200)
   // 继续使用登出前的 Cookie，确保服务端也撤销了会话。
   await request('GET', '', undefined, 401)
+  await request('GET', '/session', undefined, 401)
   await request('GET', access, undefined, 401)
   await request('POST', bind, grant, 401)
   await request('DELETE', bind, undefined, 401)
@@ -220,6 +249,72 @@ test('访客和退出后台的旧会话不能访问 Emby 页面或读取及变�
       assert.equal(res.headers.get('cache-control'), 'private, no-store')
     }
   }
+})
+
+test('视频页首次连接只请求一次，退出取消迟到会话，独立影库仍按列表切换', async t => {
+  const { outputFiles } = await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../', import.meta.url)), contents: `
+      export { createRenderer, ref } from 'vue'
+      export { useEmbySession } from './web/src/features/emby/useEmbySession'
+    ` },
+    alias: { '@': './web/src', '@shared': './shared' }, bundle: true, platform: 'node', format: 'esm', write: false,
+  })
+  const { createRenderer, ref, useEmbySession } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+  let ui
+  t.after(() => ui?.unmount())
+  for (const key of ['window', 'document']) {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value: new EventTarget() })
+    t.after(() => saved ? Object.defineProperty(globalThis, key, saved) : delete globalThis[key])
+  }
+  const primary = { ...home, id: 'first', isDefault: true, bound: true }
+  const backup = { ...other, id: 'second', isDefault: false, bound: true }
+  const access = server => ({ ...grant, id: server.id, url: server.url })
+  const calls = []
+  const late = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(options.cache, 'no-store')
+    const suffix = path.slice(endpoint.length)
+    calls.push(suffix)
+    if (calls.length === 1) return late.promise
+    if (!suffix) return Response.json({ servers: [primary, backup] })
+    if (suffix.endsWith('/access')) return Response.json(access(suffix.includes('/first/') ? primary : backup))
+    const server = suffix.endsWith('?preferred=second') ? backup : primary
+    return Response.json({ server, access: access(server) })
+  })
+  const renderer = createRenderer({ createComment: () => ({}), insert() {}, remove() {} })
+  const enabled = ref(false), libraryEnabled = ref(false)
+  let video, library
+  ui = renderer.createApp({ setup() {
+    video = useEmbySession(enabled, true)
+    library = useEmbySession(libraryEnabled)
+    return () => null
+  } })
+  ui.mount({})
+  assert.deepEqual(calls, [])
+  enabled.value = true
+  enabled.value = false
+  late.resolve(Response.json({ server: primary, access: access(primary) }))
+  await setImmediate()
+  assert.equal(video.client.value, undefined)
+  enabled.value = true
+  await setImmediate()
+  assert.equal(video.client.value.base, home.url)
+  assert.deepEqual(calls, ['/session', '/session'])
+  enabled.value = false
+  assert.equal(video.client.value, undefined)
+  libraryEnabled.value = true
+  await setImmediate()
+  library.changeServer({ target: { value: backup.id } })
+  await setImmediate()
+  assert.equal(library.client.value.base, other.url)
+  assert.deepEqual(calls.slice(2), ['', '/first/access', '/second/access'])
+  enabled.value = true
+  await setImmediate()
+  assert.equal(video.client.value.base, other.url)
+  assert.deepEqual(calls.slice(5), ['/session?preferred=second'])
+  await video.verify(true)
+  assert.deepEqual(calls.slice(6), [''])
 })
 
 test('面板按需直连测连，密码只发给 Emby，绑定变更只广播时间戳', async t => {

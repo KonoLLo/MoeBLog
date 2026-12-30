@@ -201,6 +201,29 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     void flush()
     return true
   }
+  // 旧键与新键必须同时变更，不能进入逐条重试的普通收藏队列。
+  async function relinkVideo(item: VideoShelfItem, siteId: number) {
+    if (kind !== 'video' || !active.value || disposed || clearing) return false
+    const auth = authRevision
+    const epoch = generation
+    await flush()
+    if (auth !== authRevision || epoch !== generation || !active.value || disposed || clearing || pending.size) return false
+    try {
+      const result = await boundedRequest(signal => post<{ ok: boolean }>(path,
+        { op: 'relinkVideo', generation: epoch, item, siteId }, { signal }))
+      if (!result.ok || auth !== authRevision || epoch !== generation || !active.value || disposed) return false
+      revision++
+      videoShelf.value = videoShelf.value.map(row => row.siteId === item.siteId && row.vodId === item.vodId
+        && row.addedAt === item.addedAt ? { ...row, siteId } : row)
+      return true
+    } catch (e) {
+      if (auth === authRevision && !disposed) {
+        if (e instanceof ApiError && e.status === 401) guest()
+        else void refresh()
+      }
+      return false
+    }
+  }
   function rememberRecent(key:string,value:T,immediate=false) {
     record({slot:'recent',key,value})
     if(immediate)void flush()
@@ -293,5 +316,5 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     disposed=true
     clearTimeout(timer)
   })
-  return { active, mode, deferUntilChecked, shelf, videoShelf, saveShelf, syncError, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear, removeVideo }
+  return { active, mode, deferUntilChecked, shelf, videoShelf, saveShelf, relinkVideo, syncError, recent, positions, ready, refresh, rememberRecent, rememberPosition, flush, clear, removeVideo }
 }

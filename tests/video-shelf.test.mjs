@@ -7,6 +7,7 @@ import { loadModule } from './load-module.mjs'
 
 const { createRenderer, nextTick, ref, useOwnerProgress, useVideoShelf, answerConfirm, videoBookmark, videoShelfKey } =
   await loadModule('tests/fixtures/video-shelf.ts')
+const { replacementSite } = await loadModule('web/src/features/video/videoShelfCheck.ts')
 
 const localKey = 'moe.shelf.video'
 const path = '/api/media-progress/video'
@@ -90,6 +91,54 @@ test('访客按来源收藏，状态和分组跨标签同步，进度与收藏�
   assert.equal(shelf.items.value.length, 0)
   assert.equal(history.value.length, 1)
   assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('首页先展示普通收藏，站点列表未到或旧编号失效不丢卡片，已知特殊源不展示', async t => {
+  const stale = { ...sample, siteId: 9, newEpisodes: 1 }
+  const { shelf, levels } = await mount(t, async () => new Response(null, { status: 401 }), [stale])
+  levels.value.clear()
+  assert.equal(shelf.canSave(stale), false)
+  assert.equal(shelf.canDisplay(stale), true)
+  assert.equal(shelf.updates.value.length, 1)
+  levels.value.set(9, true)
+  assert.equal(shelf.canDisplay(stale), false)
+  assert.equal(shelf.updates.value.length, 0)
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('访客恢复片源不跨站、不跨季、不覆盖已有收藏，也不触碰观看历史', async t => {
+  const stale = { ...sample, siteId: 9 }
+  const { store, shelf, history, levels } = await mount(t, async () => new Response(null, { status: 401 }), [stale])
+  const sites = [{ id: 1, name: '甲' }, { id: 3, name: '甲' }]
+  assert.equal(replacementSite(stale, sites, levels.value), 1)
+  assert.equal(replacementSite(stale, [...sites, { id: 2, name: '甲' }], levels.value), undefined)
+  assert.equal(replacementSite(sample, sites, levels.value), undefined)
+  history.value = [historyItem]
+  for (const patch of [{ name: '星空第二季' }, { name: '星空粤语' }, { vodId: 'x' }, { year: '' }, { year: '1999' },
+    { siteId: 3 }, { siteName: '乙' }, { episodes: [] }]) assert.equal(await shelf.relink(stale, { ...source, ...patch }), false)
+  assert.equal(await shelf.relink(stale, source), true)
+  assert.deepEqual(JSON.parse(store.get(localKey)), [sample])
+  assert.equal(shelf.progress(sample).episode, '01')
+  store.set(localKey, JSON.stringify([sample, stale]))
+  assert.equal(await shelf.relink(stale, source), false)
+  assert.deepEqual(JSON.parse(store.get(localKey)), [sample, stale])
+})
+
+test('云端恢复使用单个关联请求，不会先移除旧收藏，冲突时保留原记录', async t => {
+  const stale = { ...sample, siteId: 9 }
+  const writes = []
+  const { owner, shelf } = await mount(t, async (url, init) => {
+    assert.equal(url, path)
+    if (!init.body) return Response.json({ generation: 5, rows: [{ slot: 'shelf', key: videoShelfKey(stale), value: stale, at: 5 }] })
+    writes.push(JSON.parse(init.body))
+    return writes.length === 1 ? new Response(null, { status: 409 }) : Response.json({ ok: true })
+  })
+  assert.equal(await shelf.relink(stale, source), false)
+  await setImmediate()
+  assert.deepEqual(shelf.items.value, [stale])
+  assert.equal(await shelf.relink(stale, source), true)
+  assert.deepEqual(owner.videoShelf.value, [sample])
+  assert.deepEqual(writes, Array(2).fill({ op: 'relinkVideo', item: stale, generation: 5, siteId: 1 }))
 })
 
 test('仅手动查更，限制并发与批量、阻止特殊站，取最长线路集数，重复检查不重复提醒', async t => {

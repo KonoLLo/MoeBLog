@@ -104,6 +104,32 @@ progress.post('/:kind', bodyLimit({maxSize: 48_000, onError:c=>c.json({error:'�
   const epoch = body.generation
   if (epoch !== await generation(c.env.DB, kind)) return c.json({error:'进度已变更'},409)
   const db=c.env.DB
+  if (body.op === 'relinkVideo' && kind === 'video') {
+    const item = videoBookmark(body.item)
+    const siteId = body.siteId
+    if (!item || typeof siteId !== 'number' || !Number.isSafeInteger(siteId) || siteId <= 0)
+      return c.json({ error: '追剧关联参数无效' }, 400)
+    // 同一条语句复核站点与收藏快照。按字段类型和值比较，兼容不同的 JSON 字段顺序。
+    // 目标主键被占用时 OR IGNORE 保留原行，历史和收藏时间都不变。
+    const result = await db.prepare(
+      `UPDATE OR IGNORE owner_media_progress
+       SET item_key = ?, payload = json_set(payload, '$.siteId', CAST(? AS INTEGER))
+       WHERE kind = 'video' AND slot = 'shelf' AND item_key = ?
+         AND COALESCE((SELECT generation FROM owner_media_progress_epoch WHERE kind = 'video'), 0) = ?
+         AND NOT EXISTS (SELECT 1 FROM video_sites WHERE id = ?)
+         AND (SELECT MIN(id) FROM video_sites WHERE name = ? AND enabled = 1 AND is_special = 0 HAVING COUNT(*) = 1) = ?
+         AND CASE WHEN json_valid(payload) THEN
+           (SELECT COUNT(*) FROM json_each(payload)) = ?
+           AND NOT EXISTS (
+             SELECT key, type, atom FROM json_each(?)
+             EXCEPT SELECT key, type, atom FROM json_each(payload)
+           )
+         END`,
+    ).bind(videoShelfKey({ siteId, vodId: item.vodId }), siteId, videoShelfKey(item), epoch,
+      item.siteId, item.siteName, siteId, Object.keys(item).length, JSON.stringify(item)).run()
+    if (!result.meta.changes) return c.json({ error: '原收藏或视频源已变更，请刷新后重试' }, 409)
+    return c.json({ ok: true })
+  }
   if (body.op === 'removeVideo' && kind === 'video') {
     if (!text(body.site_name, 200) || !text(body.video_id, 2048)) return c.json({error:'缺少影片标识'},400)
     // validRow 强制逐集键为 JSON.stringify([站名, 影片 ID, 集数])。完整前两项加逗号精确匹配该剧。

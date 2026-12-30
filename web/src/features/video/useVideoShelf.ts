@@ -6,7 +6,7 @@ import type { useOwnerProgress } from '@/lib/ownerProgress'
 import { loadSearchLevels, type SourceLevels } from '@/lib/sourceSearch'
 import { toast } from '@/lib/toast'
 import type { ProgressItem } from './videoHistory'
-import { checkShelfVideo, sameShelfVideo, videoShelfPageSize, type ShelfDetail } from './videoShelfCheck'
+import { checkShelfVideo, matchesReplacement, sameShelfVideo, videoShelfPageSize, type ShelfDetail } from './videoShelfCheck'
 import { titleKey } from './videoEdition'
 import { groupPublicSeasons } from './seasonGroups'
 
@@ -34,12 +34,16 @@ export function useVideoShelf(owner: Owner, history: Ref<ProgressItem[]>, levels
   function canSave(source: Source | null) {
     return !!source && owner.mode.value !== 'checking' && levels.value.get(source.siteId) === false
   }
+  // 站点列表比追剧晚到、或重建后编号改变时，收藏仍然存在。明确标为特殊的来源不放到首页。
+  function canDisplay(source: Source) {
+    return owner.mode.value !== 'checking' && levels.value.get(source.siteId) !== true
+  }
   function has(source: Source | null) { return !!source && index.value.has(key(source)) }
   const displayItems = computed(() => groupPublicSeasons(items.value, item => {
     const last = progress(item)
     return last ? history.value.length - history.value.indexOf(last) : 0
   }))
-  const updates = computed(() => displayItems.value.filter(item => item.newEpisodes > 0 && canSave(item))
+  const updates = computed(() => displayItems.value.filter(item => item.newEpisodes > 0 && canDisplay(item))
     .sort((a, b) => b.updatedAt - a.updatedAt))
   function progress(item: Pick<ShelfDetail, 'siteName' | 'vodId' | 'name' | 'year'> | null) {
     if (!item || owner.mode.value === 'checking') return
@@ -104,6 +108,17 @@ export function useVideoShelf(owner: Owner, history: Ref<ProgressItem[]>, levels
       toast(owner.active.value ? '追剧信息无效，未能保存' : '追剧保存失败，请检查本机存储空间和影片信息', 'err')
       return false
     }
+  }
+
+  async function relink(item: VideoShelfItem, detail: ShelfDetail) {
+    if (levels.value.has(item.siteId) || !canSave(detail) || !matchesReplacement(item, detail) ||
+      has(detail) || index.value.get(key(item))?.addedAt !== item.addedAt) return false
+    if (owner.active.value) return owner.relinkVideo(item, detail.siteId)
+    return commit(latest => {
+      const saved = latest.get(key(item))
+      if (!saved || saved.addedAt !== item.addedAt || latest.has(key(detail)) || !matchesReplacement(saved, detail)) return []
+      return [{ key: key(item), value: null }, { key: key(detail), value: { ...saved, siteId: detail.siteId } }]
+    })
   }
 
   function edit(item: VideoShelfItem, patch: { status: VideoShelfItem['status']; group?: string }) {
@@ -232,7 +247,7 @@ export function useVideoShelf(owner: Owner, history: Ref<ProgressItem[]>, levels
     }
   }
 
-  return { items, displayItems, key, has, canSave, toggle, remove, edit, observe, updates, progress, check, cancel, busy, report,
+  return { items, displayItems, key, has, canSave, canDisplay, relink, toggle, remove, edit, observe, updates, progress, check, cancel, busy, report,
     failures, mode: owner.mode }
 }
 

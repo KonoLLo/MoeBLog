@@ -21,6 +21,19 @@ export function sameShelfVideo(item: VideoShelfItem, detail: ShelfDetail) {
     (!item.year || !detail.year || String(detail.year) === item.year)
 }
 
+/** 站点重建后只把同名普通源当作候选，拿到详情还要核对原片名、季号和年份。 */
+export function replacementSite(item: VideoShelfItem, sites: { id: number; name: string }[], levels: Map<number, boolean>) {
+  if (levels.has(item.siteId)) return
+  const matches = sites.filter(site => site.name === item.siteName && levels.get(site.id) === false)
+  if (matches.length === 1) return matches[0].id
+}
+
+export function matchesReplacement(item: VideoShelfItem, detail: ShelfDetail) {
+  return item.siteId !== detail.siteId && item.siteName === detail.siteName &&
+    !!titleKey(item.name) && /^\d{4}$/.test(item.year) && item.year === String(detail.year) &&
+    sameShelfVideo({ ...item, siteId: detail.siteId }, detail) && detail.episodes.length > 0
+}
+
 // 复用紧凑详情，只读清单，不访问代理、播放地址或视频分片。对解压后的实际响应计数。
 export async function checkShelfVideo(item: VideoShelfItem, signal: AbortSignal): Promise<ShelfDetail> {
   return within(signal, 12_000, async active => {

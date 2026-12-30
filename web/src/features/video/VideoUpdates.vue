@@ -10,11 +10,11 @@ import EmbyPoster from '../emby/EmbyPoster.vue'
 import type { VideoEmby } from '../emby/useVideoEmby'
 import type { EmbyShelfRow } from '../emby/videoRows'
 
-const props = defineProps<{ shelf: ReturnType<typeof useVideoShelf>; emby: VideoEmby }>()
+const props = defineProps<{ shelf: ReturnType<typeof useVideoShelf>; emby: VideoEmby; sitesReady: boolean }>()
 const emit = defineEmits<{ open: [item: VideoShelfItem]; shelf: []; browse: [] }>()
 const rows = computed(() => {
   const updates = props.shelf.updates.value
-  const others = props.shelf.displayItems.value.filter(row => !row.newEpisodes && row.status !== 'finished' && props.shelf.canSave(row))
+  const others = props.shelf.displayItems.value.filter(row => !row.newEpisodes && row.status !== 'finished' && props.shelf.canDisplay(row))
   others.sort((a,b) => Number(b.status === 'watching') - Number(a.status === 'watching'))
   const remote = props.emby.shelf.value.filter(item => item.status !== 'finished')
   remote.sort((a,b) => Number(b.status === 'watching') - Number(a.status === 'watching'))
@@ -44,18 +44,23 @@ function subtitle(item: PublicSeries | EmbyShelfRow) {
       <button v-for="item in rows" :key="'emby' in item ? item.key : shelf.key(item)" type="button" class="update"
         @click="'emby' in item ? emby.openSeries(item.emby) : emit('open',updateSeason(item))">
         <span class="update-poster">
-          <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" />
-          <LazyImage v-else-if="'pic' in item && item.pic" :src="item.pic" alt="" />
+          <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" thumbnail eager />
+          <LazyImage v-else-if="'pic' in item && item.pic" :src="item.pic" :priority="4" alt="" />
           <Film v-else :size="18" />
         </span>
         <span class="summary"><b>{{ item.name }}</b><small>{{ subtitle(item) }}</small></span>
         <span v-if="'emby' in item" class="count">{{ videoShelfStatuses[item.status] }}</span>
+        <span v-else-if="sitesReady && !shelf.canSave(item)" class="count fresh">恢复片源</span>
         <span v-else class="count" :class="{ fresh:item.newEpisodes }">
           {{ item.newEpisodes ? '新增 ' + item.newEpisodes + ' 集' : item.episodeCount > 1 ? '共 ' + item.episodeCount + ' 集' : '正片' }}
         </span>
       </button>
     </div>
-    <div v-else-if="emby.loading.value" class="skel flex-1 min-h-28" aria-label="正在读取追剧" />
+    <div v-else-if="shelf.mode.value === 'checking' || emby.loading.value" class="skel flex-1 min-h-28" aria-label="正在读取追剧" />
+    <div v-else-if="emby.failed.value" class="empty-queue">
+      <p>Emby 追剧暂时无法加载。</p>
+      <button type="button" class="btn btn-soft btn-sm" @click="emby.retry">重试</button>
+    </div>
     <div v-else class="empty-queue">
       <BookmarkPlus :size="26" />
       <div><b>还没有在追的影片</b><p>在影片详情里点「收藏」，就能在这里查看更新。</p></div>

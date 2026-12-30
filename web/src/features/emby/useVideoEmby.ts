@@ -13,7 +13,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
     else if (page === 'home' || page === 'history' || page === 'shelf') requested.value = true
   }, { immediate: true })
   const enabled = computed(() => admin.value && requested.value)
-  const session = useEmbySession(enabled)
+  const session = useEmbySession(enabled, true)
   const { client, follows, playing, phase, busy, error } = session
   const recent = useEmbyResource<EmbyItem[]>()
   const page = useEmbyResource<Awaited<ReturnType<typeof browse>>>()

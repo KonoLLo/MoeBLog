@@ -13,7 +13,7 @@ import VideoSeasonTabs from './VideoSeasonTabs.vue'
 import type { VideoEmby } from '../emby/useVideoEmby'
 import EmbyPoster from '../emby/EmbyPoster.vue'
 
-const props = defineProps<{ shelf: VideoShelf; emby: VideoEmby }>()
+const props = defineProps<{ shelf: VideoShelf; emby: VideoEmby; sitesReady: boolean }>()
 const emit = defineEmits<{ open: [item: VideoShelfItem] }>()
 const { displayItems: items, key, busy, report, failures, mode, canSave, check, cancel, progress, remove } = props.shelf
 const page = ref(1)
@@ -42,7 +42,7 @@ const cards = computed(() => visible.value.map(group => {
   return { item, groupKey, group, options, active: item.vodId, resume, pct, id: key(item), available: canSave(item) }
 }))
 // 每张卡只检查当前选择的一季，沿用单页请求上限。
-const publicItems = computed(() => cards.value.flatMap(({ item }) => 'emby' in item ? [] : [item]))
+const publicItems = computed(() => cards.value.flatMap(({ item, available }) => 'emby' in item || !available ? [] : [item]))
 
 function selectSeason(groupKey: string, id: string) {
   editing.value = ''
@@ -104,10 +104,10 @@ function save(item: VideoShelfItem) {
       <div v-else class="cards">
         <article v-for="{ item, id, groupKey, group, options, active, resume, pct, available } in cards" :key="groupKey">
           <div class="row">
-            <button class="open" type="button" :disabled="!available"
+            <button class="open" type="button" :disabled="!('emby' in item) && !shelf.canDisplay(item)"
               @click="'emby' in item ? emby.openSeries(item.emby) : emit('open', item)">
               <span class="poster">
-                <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" />
+                <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" thumbnail />
                 <LazyImage v-else-if="'pic' in item && item.pic && !broken.has(item.pic)" :src="item.pic" alt="" @error="broken.add(item.pic)" />
                 <Tv v-else :size="23" />
               </span>
@@ -120,7 +120,9 @@ function save(item: VideoShelfItem) {
                   <span>{{ statuses[group.status] }}</span>
                   <strong v-if="'newEpisodes' in group && group.newEpisodes">新增 {{ group.newEpisodes }} 集</strong>
                 </span>
-                <span v-if="!available" class="note">来源不可用或已设为特殊源</span>
+                <span v-if="sitesReady && !available && !('emby' in item)" class="note">
+                  {{ shelf.canDisplay(item) ? '原片源不可用 · 点击恢复片源' : '已设为特殊源，仅可浏览' }}
+                </span>
                 <span v-else-if="failures.has(id)" class="note text-err">检查失败，保留上次集数</span>
                 <span v-if="resume" class="truncate note">上次观看 · {{ resume }}</span>
                 <span v-if="pct" class="track"><i :style="{ width: pct + '%' }" /></span>
@@ -129,7 +131,7 @@ function save(item: VideoShelfItem) {
             <div v-if="!('emby' in item)" class="tools">
               <button type="button" class="btn btn-ghost btn-sm" :aria-label="'编辑追剧 ' + item.name"
                 :aria-expanded="editing === id" :title="options ? '编辑本季' : '编辑追剧'" @click="edit(item)"><Pencil :size="16" /></button>
-              <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" :aria-label="'检查更新 ' + item.name"
+              <button type="button" class="btn btn-ghost btn-sm" :disabled="busy || !available" :aria-label="'检查更新 ' + item.name"
                 :title="options ? '检查本季更新' : '检查这部影片'" @click="check([item])"><RefreshCw :size="15" /></button>
             </div>
           </div>

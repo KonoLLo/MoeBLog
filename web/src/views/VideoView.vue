@@ -29,7 +29,8 @@ import { VideoLineQueue, type VideoSource } from '@/features/video/videoLines'
 import { resumeCandidates, resumeTarget } from '@/features/video/videoResume'
 import { searchKey } from '@/features/video/videoResults'
 import { aggregateSearch, loadVideoSearchScope, type GroupedVideo } from '@/features/video/videoSearch'
-import { levelMap, sourceLabel, type SourceLevel, type SourceLevels } from '@/lib/sourceSearch'
+import { levelMap, loadSearchLevels, sourceLabel, type SourceLevel, type SourceLevels } from '@/lib/sourceSearch'
+import { replacementSite } from '@/features/video/videoShelfCheck'
 import { PAGE_SIZE } from '@/lib/mediaPages'
 import { BROWSE_SORTS, useVideoBrowse } from '@/features/video/useVideoBrowse'
 import { useVideoFeeds, type AnimeItem } from '@/features/video/useVideoFeeds'
@@ -354,8 +355,34 @@ function openResult(result: GroupedVideo) {
   if (back === 'search') openedResult = result
 }
 
-function openSaved(item: VideoShelfItem) {
-  void openDetail([item], stage.value === 'home' ? 'home' : 'shelf', item.pic)
+async function openSaved(item: VideoShelfItem) {
+  const from = stage.value
+  const current = () => !mountSignal.aborted && stage.value === from && !privateOpen.value &&
+    videoShelf.items.value.some(row => videoShelf.key(row) === videoShelf.key(item) && row.addedAt === item.addedAt)
+  if (from !== 'home' && from !== 'shelf') return
+  if (!videoShelf.canSave(item) && pendingSites) await pendingSites
+  if (!current() || !videoShelf.canDisplay(item)) return
+  if (videoShelf.canSave(item)) return openDetail([item], from, item.pic)
+
+  const siteId = replacementSite(item, siteList.value, levels.value)
+  if (!siteId || !/^\d{4}$/.test(item.year)) {
+    const ok = await confirmDialog({ title: '重新查找片源', text: '原片源不可用，无法确定同一版本。要用普通源搜索《' +
+      item.name + '》吗？原追剧记录会保留。', okText: '搜索片源' })
+    if (ok && current()) searchByName(item.name)
+    return
+  }
+  const confirmed = await confirmDialog({ title: '恢复追剧片源', text: '原站点编号已失效，找到同名普通源「' + item.siteName +
+    '」。确认后会核对《' + item.name + '》的影片编号、片名和年份，匹配成功才会更新关联。', okText: '核对并恢复' })
+  if (!confirmed || !current()) return
+  try {
+    const verified = await within(mountSignal, 6000, signal => loadSearchLevels('video', signal))
+    if (!current()) return
+    levels.value = verified
+    if (replacementSite(item, siteList.value, verified) !== siteId) throw Error()
+    await openDetail([{ ...item, siteId }], from, item.pic, true, item)
+  } catch {
+    if (current()) toast('暂时无法确认片源，原记录已保留', 'err')
+  }
 }
 
 async function startFromDetail(index?: number) {
@@ -404,6 +431,7 @@ async function openDetail(
   back: ListStage = 'home',
   fallbackCover?: string | null,
   showDetail = true,
+  relink?: VideoShelfItem,
 ) {
   pendingFailure.value = ''
   speedScope.abort()
@@ -435,17 +463,17 @@ async function openDetail(
   chosenEdition = null
   probed = []
   destroy()
-  await loadLines()
+  await loadLines(relink)
 }
 
 let pendingLines: Promise<void> | undefined
-function loadLines() {
+function loadLines(relink?: VideoShelfItem) {
   const signal = detailScope.signal
   if (probing.value || !signal || signal.aborted) return
-  return pendingLines = collectLines(signal)
+  return pendingLines = collectLines(signal, relink)
 }
 
-async function collectLines(signal: AbortSignal) {
+async function collectLines(signal: AbortSignal, relink?: VideoShelfItem) {
   probing.value = true
   picking.value = !detail.value
   err.value = ''
@@ -468,8 +496,12 @@ async function collectLines(signal: AbortSignal) {
           })))},
         })).filter(x=>x.detail.episodes.length).sort((a,b)=>b.detail.episodes.length-a.detail.episodes.length || score(a)-score(b))
         if (!items.length) return
-        probed.push(...items)
         const item = items[0]
+        if (relink) {
+          if (item.detail.siteId !== s.siteId || !await videoShelf.relink(relink, item.detail) || signal.aborted) return
+          toast('追剧片源已恢复', 'ok')
+        }
+        probed.push(...items)
         if (!detail.value || (stage.value === 'play' && epIndex.value === -1 && !chosenEdition && compatible(item.detail) && score(item)<score({detail:detail.value,latency:latency.value}))) {
           detail.value = item.detail
           latency.value = item.latency
@@ -489,7 +521,8 @@ async function collectLines(signal: AbortSignal) {
   syncAlternatives()
 
   if (pendingFailure.value) giveUp(pendingFailure.value)
-  if (!detail.value) err.value = '没有获取到可播放的剧集，请返回选择其他结果或稍后重试'
+  if (!detail.value) err.value = relink ? '未能确认同一影片或更新关联，请返回检查片源。原追剧记录不会被删除。'
+    : '没有获取到可播放的剧集，请返回选择其他结果或稍后重试'
 }
 
 /** 手动换源：切过去，原来那个自动退回备用列表；正在看的那集能对上就接着播 */
@@ -843,7 +876,7 @@ onBeforeUnmount(() => {
     <button type="button" class="btn btn-ghost btn-sm" @click="emby.retry">重试</button>
   </p>
   <KeepAlive>
-    <VideoShelf v-if="stage==='shelf' && !privateOpen" :shelf="videoShelf" :emby="emby" @open="openSaved" />
+    <VideoShelf v-if="stage==='shelf' && !privateOpen" :shelf="videoShelf" :emby="emby" :sites-ready="posterReady" @open="openSaved" />
   </KeepAlive>
 
   <div v-if="privateOpen && privateClient && privateFollows">
@@ -873,7 +906,7 @@ onBeforeUnmount(() => {
           <button class="btn btn-soft" @click="visit('browse')">浏览全部视频</button>
         </div>
       </VideoSpotlight>
-      <VideoUpdates :shelf="videoShelf" :emby="emby" @open="openSaved" @shelf="visit('shelf')" @browse="visit('browse')" />
+      <VideoUpdates :shelf="videoShelf" :emby="emby" :sites-ready="posterReady" @open="openSaved" @shelf="visit('shelf')" @browse="visit('browse')" />
     </div>
 
     <div v-if="loading && !anime.length && !douban.length" class="flex flex-col gap-7">

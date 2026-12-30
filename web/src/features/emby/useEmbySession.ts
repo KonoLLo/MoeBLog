@@ -11,8 +11,9 @@ import { createEmbyFollows, type EmbyFollows } from './follows'
 
 // 在影库与视频页间只记住本标签选过的服务器 ID。账号和授权随页面销毁。
 let preferredServer = ''
+type VideoSession = { server: null } | { server: EmbyServer; access: EmbyAccess }
 
-export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true)) {
+export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), videoPage = false) {
   const servers = shallowRef<EmbyServer[]>([])
   const selected = ref('')
   const server = computed(() => servers.value.find(s => s.id === selected.value))
@@ -42,40 +43,60 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true)) {
 
   async function verify(background = false) {
     if (!enabled.value) return
+    if (videoPage && background && phase.value === 'loading' && checking.signal) return
     const signal = checking.next()
+    const initial = videoPage && !background && !client.value && !busy.value
     if (!background) {
       phase.value = 'loading'
       error.value = ''
     }
     try {
-      const result = await within(signal, 10000, active =>
-        api<{ servers: EmbyServer[] }>('/api/video/admin/emby', { signal: active, cache: 'no-store' }))
+      let allowed: EmbyServer[]
+      let access: EmbyAccess | undefined
+      if (initial) {
+        const preferred = preferredServer || selected.value
+        const path = '/api/video/admin/emby/session' + (preferred ? '?preferred=' + encodeURIComponent(preferred) : '')
+        const result = await within(signal, 10000, active =>
+          api<VideoSession>(path, { signal: active, cache: 'no-store' }))
+        if (signal.aborted) return
+        if (result.server === null) allowed = []
+        else {
+          if (!result.server?.enabled || !result.server.bound || !result.access) throw new Error('影库会话无效')
+          allowed = [result.server]
+          access = result.access
+        }
+      } else {
+        const result = await within(signal, 10000, active =>
+          api<{ servers: EmbyServer[] }>('/api/video/admin/emby', { signal: active, cache: 'no-store' }))
+        allowed = result.servers.filter(s => s.enabled && s.bound)
+      }
       if (signal.aborted) return
-      const allowed = result.servers.filter(s => s.enabled && s.bound)
       if (server.value && !allowed.some(s => s.id === selected.value && s.url === server.value?.url)) disconnect()
       servers.value = allowed
       if (!server.value) selected.value = (allowed.find(s => s.id === preferredServer) || allowed.find(s => s.isDefault) || allowed[0])?.id || ''
       phase.value = 'ready'
       verified.value = Date.now()
-      if (server.value && !client.value && !busy.value) void connect()
+      if (server.value && !client.value && !busy.value) void connect(access)
     } catch (e) {
       if (signal.aborted) return
       disconnect()
       servers.value = []
       selected.value = ''
       phase.value = e instanceof ApiError && e.status === 401 ? 'guest' : 'unavailable'
+      if (initial && e instanceof ApiError && e.status === 409) error.value = e.message
     }
   }
 
   function changeServer(event: Event) {
     const id = (event.target as HTMLSelectElement).value
-    if (!id || selected.value === id) return
+    if (!id || selected.value === id || !servers.value.some(s => s.id === id)) return
+    if (videoPage) checking.abort()
     disconnect()
     preferredServer = selected.value = id
     void connect()
   }
 
-  async function connect() {
+  async function connect(initialAccess?: EmbyAccess) {
     const target = server.value
     if (busy.value || !target) return
     const signal = loading.next()
@@ -83,10 +104,11 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true)) {
     error.value = ''
     try {
       const path = '/api/video/admin/emby/' + encodeURIComponent(target.id) + '/access'
-      const account = await within(signal, 10000, active => api<EmbyAccess>(path, { signal: active, cache: 'no-store' }))
+      const account = initialAccess ?? await within(signal, 10000, active =>
+        api<EmbyAccess>(path, { signal: active, cache: 'no-store' }))
       if (signal.aborted) return
       const { EmbyClient } = await import('./client')
-      if (signal.aborted) return
+      if (signal.aborted || !enabled.value || server.value?.id !== target.id || server.value.url !== target.url) return
       const connection = EmbyClient.connect(target, account, () => {
         if (client.value !== connection) return
         disconnect()
