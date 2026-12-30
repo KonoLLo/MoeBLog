@@ -1,4 +1,5 @@
 import { ref, shallowReactive } from 'vue'
+import { clearEmbyShelfCache } from '@/lib/embyShelfStorage'
 import { itemDetail, seriesId, setFavorite, type EmbyItem } from './catalog'
 import type { EmbyClient } from './client'
 
@@ -41,6 +42,7 @@ export function createEmbyFollows(client: EmbyClient) {
     try {
       await setFavorite(client, id, !followed, signal)
       if (signal.aborted) return
+      clearEmbyShelfCache()
       states.set(id, { followed: !followed })
       revision.value++
     } catch {

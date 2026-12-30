@@ -6,6 +6,7 @@ import { api, ApiError, del, post, put } from '@/lib/api'
 import { confirmDialog } from '@/lib/confirm'
 import { within } from '@/lib/mediaRuntime'
 import { toast } from '@/lib/toast'
+import { clearEmbyShelfCache } from '@/lib/embyShelfStorage'
 import { bindEmby, unbindEmby } from '@/features/emby/bind'
 import SourceModal from './SourceModal.vue'
 
@@ -34,6 +35,7 @@ async function run(request: () => Promise<{ servers: EmbyServer[] } | void>, mes
   try {
     const result = await request()
     if (message) {
+      clearEmbyShelfCache()
       // 只通知其他标签页重新验证权限，不在本地保存地址或账号。
       try { localStorage.setItem('moe.emby.changed', String(Date.now())) } catch {}
       toast(message, 'ok')

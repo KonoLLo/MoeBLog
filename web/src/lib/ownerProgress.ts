@@ -5,6 +5,7 @@ import type { VideoIdentity } from '../features/video/videoHistory'
 import type { VideoShelfItem } from '@shared/media/videoShelf'
 import { api, ApiError, post } from './api'
 import { AUTH_CHANGED, knownGuest } from './guestHint'
+import { clearEmbyShelfCache } from './embyShelfStorage'
 
 async function boundedRequest<T>(run:(signal:AbortSignal)=>Promise<T>, timeout=8000):Promise<T> {
   const controller=new AbortController()
@@ -69,6 +70,7 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
     for (const save of saved) save()
   }
   function guest(checking=false) {
+    if (kind === 'video') clearEmbyShelfCache()
     clearTimeout(timer)
     timer=undefined
     retryDelay=3000

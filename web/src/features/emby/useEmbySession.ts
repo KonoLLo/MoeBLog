@@ -3,6 +3,7 @@ import type { EmbyServer } from '@shared/media/emby'
 import { api, ApiError } from '@/lib/api'
 import { RequestScope } from '@/lib/abort'
 import { AUTH_CHANGED } from '@/lib/guestHint'
+import { clearEmbyShelfCache } from '@/lib/embyShelfStorage'
 import { within } from '@/lib/mediaRuntime'
 import type { EmbyClient, EmbyAccess } from './client'
 import type { EmbyItem } from './catalog'
@@ -71,7 +72,10 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), vide
         allowed = result.servers.filter(s => s.enabled && s.bound)
       }
       if (signal.aborted) return
-      if (server.value && !allowed.some(s => s.id === selected.value && s.url === server.value?.url)) disconnect()
+      if (!allowed.length || (server.value && !allowed.some(s => s.id === selected.value && s.url === server.value?.url))) {
+        clearEmbyShelfCache()
+        disconnect()
+      }
       servers.value = allowed
       if (!server.value) selected.value = (allowed.find(s => s.id === preferredServer) || allowed.find(s => s.isDefault) || allowed[0])?.id || ''
       phase.value = 'ready'
@@ -83,6 +87,7 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), vide
       servers.value = []
       selected.value = ''
       phase.value = e instanceof ApiError && e.status === 401 ? 'guest' : 'unavailable'
+      if (phase.value === 'guest' || (e instanceof ApiError && e.status === 409)) clearEmbyShelfCache()
       if (initial && e instanceof ApiError && e.status === 409) error.value = e.message
     }
   }
@@ -91,6 +96,7 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), vide
     const id = (event.target as HTMLSelectElement).value
     if (!id || selected.value === id || !servers.value.some(s => s.id === id)) return
     if (videoPage) checking.abort()
+    clearEmbyShelfCache()
     disconnect()
     preferredServer = selected.value = id
     void connect()
@@ -111,6 +117,7 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), vide
       if (signal.aborted || !enabled.value || server.value?.id !== target.id || server.value.url !== target.url) return
       const connection = EmbyClient.connect(target, account, () => {
         if (client.value !== connection) return
+        clearEmbyShelfCache()
         disconnect()
         error.value = 'Emby 授权已失效，请在后台重新绑定账号'
       })
@@ -119,6 +126,7 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), vide
     } catch (e) {
       if (signal.aborted) return
       if (e instanceof ApiError && e.status === 401) {
+        clearEmbyShelfCache()
         servers.value = []
         selected.value = ''
         phase.value = 'guest'
@@ -132,6 +140,8 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), vide
 
   function open(item: EmbyItem) {
     if (!client.value) return
+    // 直接在播放中离开页面也不能让下次进入时复用之前的进度。
+    clearEmbyShelfCache()
     listTop = window.scrollY
     playing.value = item
     window.scrollTo({ top: 0, behavior: 'instant' })
@@ -147,6 +157,7 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), vide
 
   function authChanged(event: StorageEvent) {
     if (event.key !== AUTH_CHANGED && event.key !== 'moe.emby.changed') return
+    clearEmbyShelfCache()
     preferredServer = selected.value = ''
     leave()
     if (enabled.value) void verify()
@@ -172,7 +183,7 @@ export function useEmbySession(enabled: Readonly<Ref<boolean>> = ref(true), vide
   })
   watch(enabled, active => {
     if (active) void verify()
-    else leave()
+    else { clearEmbyShelfCache(); leave() }
   }, { flush: 'sync' })
   onBeforeUnmount(() => {
     window.removeEventListener('storage', authChanged)

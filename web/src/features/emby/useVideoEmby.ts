@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue'
 import { browse, nextUp, resumeItems, seasons, type EmbyItem } from './catalog'
 import { seasonLookups } from './seriesGroups'
+import { readShelfCache, writeShelfCache, SEASON_TTL, SHELF_TTL, type ShelfSnapshot } from './shelfCache'
 import { useEmbyResource } from './useEmbyResource'
 import { useEmbySession } from './useEmbySession'
 import { historyRows, shelfRows } from './videoRows'
@@ -24,17 +25,46 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
   const seasonLists = shallowRef(new Map<string, EmbyItem[]>())
   const more = ref(false)
   let loaded = 0
+  let fetchedAt = 0
+  let partialNext = false
+  let cachedSeasons: ShelfSnapshot['seasons'] = new Map()
   let lastAppend = false
   let top = 0
+
+  // 只在当前连接的收藏列表和下一集都已成功返回后保存，不用半份数据覆盖上一次快照。
+  function saveCache() {
+    const current = client.value
+    if (!current || !enabled.value || playing.value || !fetchedAt || page.pending || next.pending || next.failed) return
+    writeShelfCache(current, session.selected.value, {
+      at: fetchedAt, series: series.value, total: rawTotal.value, pages: loaded, more: more.value,
+      next: next.data ?? new Map(), seasons: cachedSeasons,
+    })
+  }
 
   function loadRecent() {
     const current = client.value
     if (current) void recent.load(signal => resumeItems(current, signal), true)
   }
 
+  async function loadNext(renew = true) {
+    const current = client.value
+    if (!current) return
+    const previous = next.data
+    const result = await next.load(signal => nextUp(current, signal), true)
+    if (current !== client.value) return
+    if (!result) {
+      if (next.failed) next.data = previous
+      return
+    }
+    if (renew) fetchedAt = Date.now()
+    partialNext = false
+    saveCache()
+  }
+
   async function loadSeries(append = false) {
     const current = client.value
     if (!current) return
+    if (next.pending) next.reset()
     const n = append ? loaded + 1 : 1
     // 退出播放、增删追剧时一次刷新已加载的范围，避免后面几页的内容和页码丢失。
     const count = append ? 1 : Math.max(1, loaded)
@@ -49,8 +79,15 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
     if (result.pages) loaded = Math.min(loaded, result.pages)
     rawTotal.value = Math.max(result.total ?? 0, unique.size)
     more.value = unique.size > previous && (result.pages ? loaded < result.pages : result.hasNext)
-    if (!series.value.length) next.reset()
-    else if (!append) void next.load(signal => nextUp(current, signal), true)
+    if (!series.value.length) {
+      next.reset()
+      fetchedAt = Date.now()
+    } else if (!append || partialNext) {
+      // 快照只保存已加载收藏的下一集。首次翻到新页时补齐，原列表时间不顺延。
+      await loadNext(!append)
+      return
+    }
+    saveCache()
   }
 
   function ensureLists() {
@@ -59,7 +96,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
       if (!recent.data && !recent.pending) loadRecent()
     }
     if (stage.value === 'shelf' || stage.value === 'home') {
-      if (!loaded && !page.pending) void loadSeries()
+      if ((!loaded || Date.now() - fetchedAt >= SHELF_TTL) && !page.pending && !next.pending) void loadSeries()
     }
   }
 
@@ -69,16 +106,35 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
     page.reset()
     next.reset()
     series.value = []
-    rawTotal.value = loaded = 0
+    rawTotal.value = loaded = fetchedAt = 0
+    partialNext = false
+    cachedSeasons = new Map()
     seasonLists.value = new Map()
     more.value = false
-    if (current) ensureLists()
+    if (!current) return
+    // client 只会在后台身份、影库和账号均确认后建立。先绘制快照，过期才在后台重取。
+    const saved = readShelfCache(current, session.selected.value)
+    if (saved) {
+      fetchedAt = saved.at
+      loaded = saved.pages
+      rawTotal.value = saved.total
+      more.value = saved.more
+      next.data = saved.next
+      partialNext = saved.more
+      cachedSeasons = saved.seasons
+      seasonLists.value = new Map([...cachedSeasons].map(([id, entry]) => [id, entry.items]))
+      series.value = saved.series
+    }
+    ensureLists()
   }, { flush: 'sync' })
   // 仅同名且片名缺少季号的追剧需要查季表。浏览器直接读影库，在本次连接中复用。
   watch(series, (items, _, cleanup) => {
     const current = client.value
-    if (!current) return
-    const queue = seasonLookups(items).filter(item => !seasonLists.value.has(item.Id))
+    if (!current || page.pending) return
+    const queue = seasonLookups(items).filter(item => {
+      const cached = cachedSeasons.get(item.Id)
+      return !cached || Date.now() - cached.at >= SEASON_TTL
+    })
     if (!queue.length) return
     const run = new AbortController()
     cleanup(() => run.abort())
@@ -88,23 +144,38 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
         try {
           const result = await seasons(current, item.Id, run.signal)
           if (run.signal.aborted || current !== client.value) return
+          cachedSeasons.set(item.Id, { at: Date.now(), items: result })
           seasonLists.value = new Map(seasonLists.value).set(item.Id, result)
         } catch { /* 查不到季号时沿用影库原始记录。 */ }
       }
     }
-    void Promise.all([load(), load()])
+    void Promise.all([load(), load()]).then(() => {
+      if (!run.signal.aborted && current === client.value) saveCache()
+    })
   })
   watch(stage, ensureLists)
   watch(() => follows.value?.revision.value, revision => {
-    if (revision) void loadSeries()
+    if (revision) {
+      fetchedAt = 0
+      void loadSeries()
+    }
   })
-  function refresh() {
+  function refreshShelf() {
     if (!client.value || playing.value) return
-    if (!recent.pending && (recent.data || stage.value === 'history' || stage.value === 'shelf')) loadRecent()
-    if (loaded && !page.pending) void loadSeries()
+    if (recent.data || stage.value === 'history' || stage.value === 'shelf') loadRecent()
+    return loadSeries()
   }
-  watch(session.verified, refresh)
-  watch(playing, (item, previous) => { if (previous && !item) refresh() })
+  watch(session.verified, () => {
+    if (!client.value || playing.value) return
+    if (recent.data && !recent.pending && (stage.value === 'history' || stage.value === 'shelf')) loadRecent()
+    ensureLists()
+  })
+  watch(playing, (item, previous) => {
+    if (previous && !item && client.value) {
+      fetchedAt = 0
+      void refreshShelf()
+    }
+  })
 
   const history = computed(() => historyRows(recent.data || []))
   const shelf = computed(() => shelfRows(series.value, next.data || new Map(), history.value, seasonLists.value))
@@ -118,7 +189,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
   }
   const opened = computed(() => !!(seriesId.value || playing.value))
   const loading = computed(() => enabled.value && (phase.value === 'loading' || busy.value ||
-    (stage.value === 'history' ? recent.pending : page.pending)))
+    (stage.value === 'history' ? recent.pending : page.pending || next.pending)))
   const failed = computed(() => enabled.value && (phase.value === 'unavailable' || !!error.value ||
     (stage.value === 'history' ? recent.failed : page.failed || next.failed || recent.failed)))
   function retry() {
@@ -127,10 +198,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
     else {
       if (recent.failed) loadRecent()
       if (page.failed) void loadSeries(lastAppend)
-      else if (next.failed) {
-        const current = client.value
-        void next.load(signal => nextUp(current, signal), true)
-      }
+      else if (next.failed) void loadNext(!lastAppend)
     }
   }
 
@@ -145,6 +213,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
     void nextTick(() => window.scrollTo({ top, behavior: 'instant' }))
   }
   return { ...session, history, shelf, total, seriesId, opened, loading, failed, retry, more, options, switchSeason, seasonLists,
-    openSeries, closeSeries, loadMore: () => { if (more.value && !page.pending) return loadSeries(true) } }
+    openSeries, closeSeries, refreshShelf,
+    loadMore: () => { if (more.value && !page.pending && !next.pending) return loadSeries(true) } }
 }
 export type VideoEmby = ReturnType<typeof useVideoEmby>

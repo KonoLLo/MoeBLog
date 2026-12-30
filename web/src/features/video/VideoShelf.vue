@@ -43,6 +43,15 @@ const cards = computed(() => visible.value.map(group => {
 }))
 // 每张卡只检查当前选择的一季，沿用单页请求上限。
 const publicItems = computed(() => cards.value.flatMap(({ item, available }) => 'emby' in item || !available ? [] : [item]))
+const refreshing = ref(false)
+
+async function checkPage() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await Promise.all([check(publicItems.value), !props.emby.loading.value && props.emby.refreshShelf()])
+  } finally { refreshing.value = false }
+}
 
 function selectSeason(groupKey: string, id: string) {
   editing.value = ''
@@ -88,8 +97,9 @@ function save(item: VideoShelfItem) {
       <h2 class="h-sec">我的追剧</h2>
       <span class="note" v-if="mode !== 'checking'">{{ items.length + emby.total.value }} 部 · {{ mode === 'owner' ? '管理员云端' : '仅本机' }}</span>
       <button v-if="busy" class="btn btn-soft btn-sm check" @click="cancel">停止检查</button>
-      <button v-else-if="publicItems.length" type="button" class="btn btn-soft btn-sm check" @click="check(publicItems)">
-        <RefreshCw :size="15" />检查本页更新
+      <button v-else-if="publicItems.length || emby.client.value" type="button" class="btn btn-soft btn-sm check"
+        :disabled="refreshing || (!publicItems.length && emby.loading.value)" @click="checkPage">
+        <RefreshCw :size="15" :class="{ 'animate-spin': refreshing }" />{{ refreshing ? '正在检查…' : '检查本页更新' }}
       </button>
     </header>
     <p v-if="mode === 'checking' || (!combined.length && emby.loading.value)" class="note" role="status">正在读取追剧列表…</p>
