@@ -46,11 +46,15 @@ function percentage(item: EmbyItem) {
   return Number.isFinite(pct) ? Math.min(100, Math.max(0, Math.round(pct))) : 0
 }
 
+export function embyHistoryKey(item: EmbyItem) {
+  return 'emby:' + (seriesId(item) || item.Id)
+}
+
 export function historyRows(items: EmbyItem[]): EmbyHistoryRow[] {
   const sorted = items.map(emby => ({ emby, at: lastPlayed(emby) })).sort((a, b) => b.at - a.at)
   const rows = new Map<string, EmbyHistoryRow>()
   for (const { emby, at } of sorted) {
-    const key = 'emby:' + (seriesId(emby) || emby.Id)
+    const key = embyHistoryKey(emby)
     if (rows.has(key)) continue
     const episode = emby.Type === 'Episode'
     const progress = percentage(emby)

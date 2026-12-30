@@ -69,7 +69,7 @@ const q = ref('')
 const err = ref('')
 const {
   keywords, keyword, removeKeyword, running, searching, searchError, remaining, failures, issues,
-  resultPage, filters, options, results, clearFilters, runSearch, retrySearch, abortSearch,
+  resultPage, filters, options, results, clearFilters, runSearch, retrySearch, abortSearch, rememberPoster,
 } = useVideoResults(map => { levels.value = map })
 
 /** 采集站的 id 和名字。播放记录里只有站名，续播要靠它换回 siteId */
@@ -482,7 +482,9 @@ async function collectLines(signal: AbortSignal, relink?: VideoShelfItem) {
             '/api/video/detail?compact=1&site='+s.siteId+'&id='+encodeURIComponent(s.vodId), {signal:active})))
         if (signal.aborted || !r.detail?.sources?.length) return
         const { sources:lines, proxy, ...meta } = r.detail
-        meta.pic = videoPoster(meta.pic) || videoPoster(coverHint)
+        const poster = videoPoster(meta.pic)
+        if (poster && playBack.value === 'search') rememberPoster(s.siteId, s.vodId, poster)
+        meta.pic = poster || videoPoster(coverHint)
         const elapsed = Math.round(performance.now()-t0)
         const items = lines.map((line,index)=>({
           latency: elapsed,
@@ -702,40 +704,60 @@ async function resume(it: ProgressItem) {
 
 const deletingHistory = ref(false)
 function resumeRecent(key: string) {
+  if (deletingHistory.value) return
   const record = emby.history.value.find(row => row.key === key)
   if (record) return emby.open(record.emby)
   const it = history.value.find(row => historyKey(row) === key)
-  if (it && !deletingHistory.value) void resume(it)
+  if (it) void resume(it)
 }
 
 async function clearHistory(key?: string) {
   const mode = ownerProgress.mode.value
-  if (deletingHistory.value || mode === 'checking') return
-  const item = key === undefined ? undefined : history.value.find(row => historyKey(row) === key)
-  if (key !== undefined && !item) return
-  const confirmed = await confirmDialog(item ? {
+  const client = privateClient.value
+  const all = key === undefined
+  if (deletingHistory.value || mode === 'checking' || (all && emby.loading.value)) return
+  const record = all ? undefined : emby.history.value.find(row => row.key === key)
+  const item = all ? undefined : history.value.find(row => historyKey(row) === key)
+  if (!all && !record && !item) return
+  const includeEmby = !!record || (all && !!client && !!emby.history.value.length)
+  const confirmed = await confirmDialog(record ? {
+    title: '移除 Emby 观看记录？',
+    text: '将从当前 Emby 账号的「继续观看」中移除《' + record.title + '》，保留播放位置和追剧收藏。',
+    okText: '移除', danger: true,
+  } : item ? {
     title: '删除这部影片的观看记录？',
     text: '将删除《' + (item.title || item.video_id) + '》在「' + item.site_name + '」的全部集数进度，保留追剧收藏。',
     okText: '删除', danger: true,
-  } : privateClient.value ? {
-    title: '清空普通源观看记录？', text: '将删除普通视频源的所有续播进度。Emby 进度不受影响。', okText: '清空记录', danger: true,
   } : {
-    title: '清空全部观看记录？', text: '所有影片的续播进度都将删除。', okText: '清空全部', danger: true,
+    title: '清空全部观看记录？',
+    text: includeEmby
+      ? '将清空普通源的观看进度，并移除当前 Emby 账号的全部「继续观看」记录。保留追剧收藏和 Emby 播放位置。'
+      : '将清空所有影片的续播进度，保留追剧收藏。' + (emby.failed.value ? 'Emby 暂时不可用，无法清理其记录。' : ''),
+    okText: '清空', danger: true,
   })
-  if (!confirmed || mode !== ownerProgress.mode.value || mountSignal.aborted) return
+  if (!confirmed || mode !== ownerProgress.mode.value || mountSignal.aborted || deletingHistory.value ||
+      stage.value !== 'history' || ((all || record) && client !== privateClient.value)) return
   deletingHistory.value = true
+  let clearedPublic = false
   try {
-    if (ownerProgress.active.value) {
-      const removed = item ? await ownerProgress.removeVideo(item) : await ownerProgress.clear()
-      if (!removed) return
-    } else {
-      const next = item ? withoutVideo(readLocalHistory(), item) : []
-      if (!saveLocalHistory(next)) throw Error('无法修改本机观看记录，请检查浏览器存储权限')
-      history.value = next
+    if (!record && (item || history.value.length)) {
+      if (ownerProgress.active.value) {
+        if (!(item ? await ownerProgress.removeVideo(item) : await ownerProgress.clear())) return
+      } else {
+        const next = item ? withoutVideo(readLocalHistory(), item) : []
+        if (!saveLocalHistory(next)) throw Error('无法修改本机观看记录，请检查浏览器存储权限')
+        history.value = next
+      }
+      clearedPublic = true
     }
-    toast(item ? '已删除观看记录' : '已清空观看记录', 'ok')
+    if (includeEmby) {
+      if (mountSignal.aborted || client !== privateClient.value || !ownerProgress.active.value) return
+      if (!await emby.removeHistory(record)) return
+    }
+    if (all && !includeEmby && emby.failed.value) toast('普通源记录已清空，Emby 暂时不可用', 'info')
+    else toast(all ? '已清空观看记录' : '已删除观看记录', 'ok')
   } catch (e) {
-    toast(e instanceof Error ? e.message : '删除失败', 'err')
+    if (!mountSignal.aborted) toast((clearedPublic ? '普通源记录已清空。' : '') + (e instanceof Error ? e.message : '删除失败'), 'err')
   } finally {
     deletingHistory.value = false
   }
@@ -988,6 +1010,7 @@ onBeforeUnmount(() => {
           :key="JSON.stringify([v.name,v.year,v.sources[0].siteId,v.sources[0].vodId])"
           :title="v.name"
           :cover="v.pic ?? ''"
+          :fallback-covers="v.fallbackPics"
           :sub="(v.year ? v.year + ' · ' : '') + (v.sources.length > 1 ? `${v.sources.length} 个源` : v.remarks ?? '')"
           :tag="v.sources.length > 1 ? `${v.sources.length} 源` : v.sources[0].siteName"
           @click="openResult(v)"

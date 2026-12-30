@@ -1,4 +1,4 @@
-import { fetchWithTimeout, parsePublicHttpUrl } from '../../lib/net'
+import { fetchWithTimeout, parsePublicHttpUrl, readBoundedBody } from '../../lib/net'
 
 export interface SiteRow {
   id: number
@@ -46,7 +46,7 @@ interface VideoDetail extends VideoItem {
 }
 
 /**
- * 拼采集站接口地址。苹果 CMS 约定：ac=list 搜索，ac=videolist 详情。
+ * 拼采集站接口地址。苹果 CMS 的 ac=list 通常只有简表，ac=videolist 可带 wd 搜索或带 ids 取详情。
  *
  * 有些订阅把 api 写成「中转地址?url=真实采集站」，中转只认 url 这一个参数，
  * 所以 ac/wd/pg 得先拼到真实采集站上，再整体塞回 url 里。
@@ -75,11 +75,16 @@ export const CHROME_UA =
 
 const SEARCH_UNSUPPORTED = '采集站不支持搜索接口'
 
-async function fetchJsonUrl(url: string, signal: AbortSignal): Promise<any> {
-  const res = await fetch(url, {
+function requestCms(url: string, signal: AbortSignal) {
+  signal.throwIfAborted()
+  return fetch(url, {
     signal,
     headers: { Accept: 'application/json', 'User-Agent': CHROME_UA },
   })
+}
+
+async function fetchJsonUrl(url: string, signal: AbortSignal): Promise<any> {
+  const res = await requestCms(url, signal)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return parseCmsJson(await res.text())
 }
@@ -105,6 +110,25 @@ function cmsOrigin(apiUrl: string): string | null {
   }
 }
 
+// 图片相对真实采集站的根目录解析，不带中转站地址、接口路径和鉴权参数。
+function searchCover(origin: string | null, ...values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value !== 'string' || value.length > 4096) continue
+    let pic = value.trim().replace(/&amp;/gi, '&')
+    if (!pic || /[\x00-\x1f\x7f<>\\]/.test(pic)) continue
+    if (pic.startsWith('//')) pic = 'https:' + pic
+    else if (!/^https?:\/\//i.test(pic)) {
+      if (!origin || /^[a-z][\w+.-]*:|^[?#]/i.test(pic)) continue
+      const path = pic.split(/[?#]/, 1)[0]
+      if (!path.includes('/') && !/\.(?:avif|gif|jpe?g|png|webp)$/i.test(path)) continue
+      pic = origin + '/' + pic.replace(/^\//, '')
+    }
+    const safe = parsePublicHttpUrl(pic)
+    if (safe) return safe.href
+  }
+  return null
+}
+
 export function searchList(data: any): any[] {
   if (Array.isArray(data?.list) && (data.list.length || data.code == null || [1, 200].includes(Number(data.code)))) return data.list
   if (!data?.list?.length && /暂无数据|没有找到|未找到|无相关|无匹配/.test(String(data?.msg))) return []
@@ -127,7 +151,7 @@ async function searchViaSuggest(site: SiteRow, query: string, signal: AbortSigna
     .map((v: any) => ({
       vodId: str(v?.id) ?? '',
       name: str(v?.name) ?? '未命名',
-      pic: str(v?.pic),
+      pic: searchCover(origin, v?.pic, v?.vod_pic),
     }))
     .filter((v: { vodId: string }) => v.vodId)
   if (!hits.length) return []
@@ -150,7 +174,7 @@ async function searchViaSuggest(site: SiteRow, query: string, signal: AbortSigna
       siteName: site.name,
       vodId: hit.vodId,
       name: str(v?.vod_name) ?? hit.name,
-      pic: str(v?.vod_pic) ?? hit.pic,
+      pic: searchCover(origin, v?.vod_pic, v?.vod_pic_thumb, v?.pic) ?? hit.pic,
       remarks: str(v?.vod_remarks),
       year: str(v?.vod_year),
       category: str(v?.vod_class) || str(v?.type_name),
@@ -179,31 +203,57 @@ function plain(v: unknown): string | null {
   return cut || null
 }
 
-/**
- * 搜索单个采集站。每源结果截断到 20 条，
- * 控制 JSON 解析的计算时间（免费档每次请求只有 10ms 计算时间）。
- */
+// 通常一次请求即可拿到整页封面。操作不支持或响应过大时回退简表，
+// 不因空结果、缺图、限流或超时重发，也不按影片逐条查详情。
+async function searchPage(site: SiteRow, query: string, signal: AbortSignal) {
+  for (const ac of ['videolist', 'list']) {
+    const url = buildUrl(site.api_url, { ac, wd: query, pg: '1', format: 'json' })
+    const res = await requestCms(url, signal)
+    const canFallback = ac === 'videolist' && !res.headers.has('Retry-After')
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => undefined)
+      if (canFallback && [400, 404, 405, 422, 501].includes(res.status)) continue
+      throw new Error(`HTTP ${res.status}`)
+    }
+
+    // 详细列表可能附带整季播放地址，限制响应体再做 JSON 解析。
+    let bytes: ArrayBuffer
+    try {
+      bytes = await readBoundedBody(res, 2 * 1024 * 1024, site.timeout_ms || 6000)
+    } catch (error) {
+      // 长剧的整季播放地址可能让详细列表超限，仍可用原来的简表搜索。
+      if (canFallback && error instanceof Error && error.message === '响应过大') continue
+      throw error
+    }
+    const text = new TextDecoder().decode(bytes).trimStart()
+    const data = text.startsWith('{') ? parseCmsJson(text) : null
+    const msg = data ? String(data.msg ?? '') : text.slice(0, 200)
+    if ([408, 429, 504].includes(Number(data?.code)) || /频繁|限流|超时|too many requests|rate limit/i.test(msg)
+      || (res.headers.has('Retry-After') && !data?.list?.length)) throw new Error('采集站暂不可用')
+    if (msg.includes('暂不支持搜索')) return null
+    const unsupported = /参数错误|参数不正确|操作不支持|不支持(?:该|此)?(?:操作|接口|参数|videolist)|(?:invalid|unknown|unsupported) (?:action|ac|parameter)\b/i
+    if (canFallback && !data?.list?.length && unsupported.test(msg)) continue
+    return searchList(data)
+  }
+  throw new Error(SEARCH_UNSUPPORTED)
+}
+
+/** 搜索单个采集站。每源只返回前 20 条摘要，不把播放地址或简介写入搜索缓存。 */
 export async function searchSite(site: SiteRow, query: string): Promise<VideoItem[]> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), site.timeout_ms || 6000)
 
   try {
-    let data: any
-    try {
-      data = await fetchJson(site, { ac: 'list', wd: query, pg: '1', format: 'json' }, ctrl.signal)
-      if (String(data?.msg ?? '').includes('暂不支持搜索')) throw new Error(SEARCH_UNSUPPORTED)
-    } catch (e) {
-      if (!(e instanceof Error) || e.message !== SEARCH_UNSUPPORTED) throw e
-      return await searchViaSuggest(site, query, ctrl.signal)
-    }
-    const list = searchList(data)
+    const list = await searchPage(site, query, ctrl.signal)
+    if (list === null) return await searchViaSuggest(site, query, ctrl.signal)
+    const origin = cmsOrigin(site.api_url)
 
     return list.slice(0, 20).map((v: any) => ({
       siteId: site.id,
       siteName: site.name,
       vodId: String(v?.vod_id ?? ''),
       name: str(v?.vod_name) ?? '未命名',
-      pic: str(v?.vod_pic),
+      pic: searchCover(origin, v?.vod_pic, v?.vod_pic_thumb, v?.pic),
       remarks: str(v?.vod_remarks),
       year: str(v?.vod_year),
       category: str(v?.vod_class) || str(v?.type_name),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Star } from 'lucide-vue-next'
 import LazyImage from '@/components/LazyImage.vue'
 
@@ -7,6 +7,7 @@ const props = withDefaults(
   defineProps<{
     title: string
     cover?: string | null
+    fallbackCovers?: string[]
     score?: number | string | null
     tag?: string
     /** 方形封面（小游戏、图集） */
@@ -21,12 +22,12 @@ const props = withDefaults(
 
 defineEmits<{ click: [] }>()
 
-// 采集站给的封面地址经常失效，挂了就退回渐变占位，不留破图
-const broken = ref(false)
-watch(
-  () => props.cover,
-  () => (broken.value = false),
-)
+// 首图失败才尝试同一影片的其他来源。搜索中后到的封面也能接替已经失效的首图。
+const failed = ref<string[]>([])
+watch(() => props.cover, () => { failed.value = [] })
+const displayCover = computed(() => props.cover && !failed.value.includes(props.cover)
+  ? props.cover
+  : props.fallbackCovers?.find(src => src && !failed.value.includes(src)))
 </script>
 
 <template>
@@ -34,11 +35,12 @@ watch(
     <div class="mcover">
       <slot name="cover" :cover="cover" :title="title">
         <LazyImage
-          v-if="cover && !broken"
-          :src="cover"
+          v-if="displayCover"
+          :key="displayCover"
+          :src="displayCover"
           :alt="title"
           class="h-full w-full object-cover transition-opacity duration-200 ease-out"
-          @error="broken = true"
+          @error="failed.push(displayCover)"
         />
         <div v-else class="nopic">{{ title || '无封面' }}</div>
       </slot>

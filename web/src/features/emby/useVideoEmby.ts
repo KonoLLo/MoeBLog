@@ -1,10 +1,10 @@
 import { computed, nextTick, ref, shallowRef, watch, type Ref } from 'vue'
-import { browse, nextUp, resumeItems, seasons, type EmbyItem } from './catalog'
+import { browse, hideFromResume, nextUp, resumeItems, seasons, type EmbyItem } from './catalog'
 import { seasonLookups } from './seriesGroups'
 import { readShelfCache, writeShelfCache, SEASON_TTL, SHELF_TTL, type ShelfSnapshot } from './shelfCache'
 import { useEmbyResource } from './useEmbyResource'
 import { useEmbySession } from './useEmbySession'
-import { historyRows, shelfRows } from './videoRows'
+import { embyHistoryKey, historyRows, shelfRows, type EmbyHistoryRow } from './videoRows'
 
 /** 只在管理员进入相关栏目后连接影库。同一视频页面切换栏目时复用连接和列表。 */
 export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<boolean>>) {
@@ -17,6 +17,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
   const session = useEmbySession(enabled, true)
   const { client, follows, playing, phase, busy, error } = session
   const recent = useEmbyResource<EmbyItem[]>()
+  let removing: typeof client.value
   const page = useEmbyResource<Awaited<ReturnType<typeof browse>>>()
   const next = useEmbyResource<Map<string, EmbyItem>>()
   const series = shallowRef<EmbyItem[]>([])
@@ -43,7 +44,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
 
   function loadRecent() {
     const current = client.value
-    if (current) void recent.load(signal => resumeItems(current, signal), true)
+    if (current && current !== removing) void recent.load(signal => resumeItems(current, signal), true)
   }
 
   async function loadNext(renew: boolean) {
@@ -178,6 +179,59 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
   })
 
   const history = computed(() => historyRows(recent.data || []))
+  // Emby 隐藏后剩余记录会前移。清空时每批重新读第一页，单条只处理对应的剧。
+  async function removeHistory(target?: EmbyHistoryRow) {
+    const current = client.value
+    const previous = recent.data
+    if (!current || !previous || !enabled.value || playing.value || current === removing || recent.pending ||
+        (target && !history.value.includes(target))) {
+      throw new Error('Emby 记录已变化，请重新选择')
+    }
+    const removed = new Set<string>()
+    let failure = ''
+    let refreshFailed = false
+    removing = current
+    try {
+      const updated = await recent.load(async signal => {
+        let batch = previous
+        while (batch.length) {
+          const ids = new Set(batch.filter(item => !target || embyHistoryKey(item) === target.key).map(item => item.Id))
+          if (!ids.size) break
+          if ([...ids].some(id => removed.has(id))) {
+            failure = 'Emby 仍返回已移除的记录，请稍后重试'
+            break
+          }
+          try {
+            for (const id of ids) {
+              signal.throwIfAborted()
+              await hideFromResume(current, id, signal)
+              removed.add(id)
+            }
+          } catch (error) {
+            signal.throwIfAborted()
+            failure = error instanceof Error ? error.message : 'Emby 移除失败'
+            return batch.filter(item => !removed.has(item.Id))
+          }
+          try {
+            batch = await resumeItems(current, signal)
+          } catch {
+            signal.throwIfAborted()
+            refreshFailed = true
+            failure = 'Emby 刷新列表失败，请稍后重试'
+            return batch.filter(item => !removed.has(item.Id))
+          }
+        }
+        return batch
+      }, true)
+      if (!updated || current !== client.value) return false
+      if (refreshFailed) recent.failed = true
+      if (failure) throw new Error(removed.size ? '部分记录未能确认。' + failure : failure)
+      return true
+    } finally {
+      if (removing === current) removing = undefined
+    }
+  }
+
   const shelf = computed(() => shelfRows(series.value, next.data || new Map(), history.value, seasonLists.value))
   const total = computed(() => rawTotal.value - series.value.length + shelf.value.length)
   const related = computed(() => shelf.value.find(row =>
@@ -212,7 +266,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
     seriesId.value = ''
     void nextTick(() => window.scrollTo({ top, behavior: 'instant' }))
   }
-  return { ...session, history, shelf, total, seriesId, opened, loading, failed, retry, more, options, switchSeason, seasonLists,
+  return { ...session, history, removeHistory, shelf, total, seriesId, opened, loading, failed, retry, more, options, switchSeason, seasonLists,
     openSeries, closeSeries, refreshShelf,
     loadMore: () => { if (more.value && !page.pending && !next.pending) return loadSeries(true) } }
 }

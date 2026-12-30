@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onDeactivated, ref, watch } from 'vue'
-import { Check, Pencil, RefreshCw, Trash2, Tv } from 'lucide-vue-next'
+import { Check, History, Pencil, RefreshCw, Trash2, Tv } from 'lucide-vue-next'
 import LazyImage from '@/components/LazyImage.vue'
 import PageNav from '@/components/PageNav.vue'
 import { fmtDuration } from '@/lib/format'
@@ -30,7 +30,8 @@ const cards = computed(() => visible.value.map(group => {
     const options = group.seasons?.map(part => ({ label: part.label, id: part.item.emby.Id }))
     const groupKey = group.seasons?.[0].item.key ?? group.key
     const item = group.seasons?.find(part => part.item.emby.Id === selected.value.get(groupKey))?.item ?? group
-    return { item, groupKey, group, options, active: item.emby.Id, id: item.key,
+    const summary = [!options && item.year, 'Emby', group.summary].filter(Boolean).join(' · ')
+    return { item, groupKey, group, options, summary, active: item.emby.Id, id: item.key,
       resume: item.resume, pct: item.pct, available: true }
   }
   const options = group.seasons?.map(part => ({ label: part.label, id: part.item.vodId }))
@@ -39,7 +40,8 @@ const cards = computed(() => visible.value.map(group => {
   const last = progress(item)
   const pct = last?.duration_sec ? Math.min(100, Math.round(100 * last.position_sec / last.duration_sec)) : 0
   const resume = last && [last.episode, fmtDuration(last.position_sec), last.duration_sec ? pct + '%' : ''].filter(Boolean).join(' · ')
-  return { item, groupKey, group, options, active: item.vodId, resume, pct, id: key(item), available: canSave(item) }
+  const summary = [options ? options.length + ' 季' : item.year, group.episodeCount + ' 集', group.siteName].filter(Boolean).join(' · ')
+  return { item, groupKey, group, options, summary, active: item.vodId, resume, pct, id: key(item), available: canSave(item) }
 }))
 // 每张卡只检查当前选择的一季，沿用单页请求上限。
 const publicItems = computed(() => cards.value.flatMap(({ item, available }) => 'emby' in item || !available ? [] : [item]))
@@ -94,8 +96,10 @@ function save(item: VideoShelfItem) {
 <template>
   <section class="card video-shelf" aria-label="我的追剧">
     <header>
-      <h2 class="h-sec">我的追剧</h2>
-      <span class="note" v-if="mode !== 'checking'">{{ items.length + emby.total.value }} 部 · {{ mode === 'owner' ? '管理员云端' : '仅本机' }}</span>
+      <div class="shelf-title">
+        <h2 class="h-sec">我的追剧</h2>
+        <span class="note" v-if="mode !== 'checking'">{{ items.length + emby.total.value }} 部 · {{ mode === 'owner' ? '管理员云端' : '仅本机' }}</span>
+      </div>
       <button v-if="busy" class="btn btn-soft btn-sm check" @click="cancel">停止检查</button>
       <button v-else-if="publicItems.length || emby.client.value" type="button" class="btn btn-soft btn-sm check"
         :disabled="refreshing || (!publicItems.length && emby.loading.value)" @click="checkPage">
@@ -112,32 +116,36 @@ function save(item: VideoShelfItem) {
       <p v-if="report" class="note" role="status">{{ report }}</p>
       <div v-if="!cards.length" class="note">没有匹配的影片。<button class="btn btn-ghost btn-sm" @click="reset">清除筛选</button></div>
       <div v-else class="cards">
-        <article v-for="{ item, id, groupKey, group, options, active, resume, pct, available } in cards" :key="groupKey">
+        <article v-for="{ item, id, groupKey, group, options, summary, active, resume, pct, available } in cards" :key="groupKey">
           <div class="row">
-            <button class="open" type="button" :disabled="!('emby' in item) && !shelf.canDisplay(item)"
-              @click="'emby' in item ? emby.openSeries(item.emby) : emit('open', item)">
-              <span class="poster">
-                <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" thumbnail />
-                <LazyImage v-else-if="'pic' in item && item.pic && !broken.has(item.pic)" :src="item.pic" alt="" @error="broken.add(item.pic)" />
-                <Tv v-else :size="23" />
-              </span>
-              <span class="info">
-                <b class="truncate" :title="item.name">{{ group.name }}</b>
-                <span v-if="'emby' in group" class="truncate note">{{ [!options && item.year, 'Emby', group.summary].filter(Boolean).join(' · ') }}</span>
-                <span v-else-if="options" class="truncate note">{{ options.length }} 季 · {{ group.episodeCount }} 集 · {{ group.siteName }}</span>
-                <span v-else class="truncate note">{{ [item.year, group.siteName, group.episodeCount + ' 集'].filter(Boolean).join(' · ') }}</span>
-                <span class="meta">
-                  <span>{{ statuses[group.status] }}</span>
-                  <strong v-if="'newEpisodes' in group && group.newEpisodes">新增 {{ group.newEpisodes }} 集</strong>
+            <div class="content">
+              <button class="open" :class="{ grouped: options }" type="button" :disabled="!('emby' in item) && !shelf.canDisplay(item)"
+                @click="'emby' in item ? emby.openSeries(item.emby) : emit('open', item)">
+                <span class="poster">
+                  <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" thumbnail />
+                  <LazyImage v-else-if="'pic' in item && item.pic && !broken.has(item.pic)" :src="item.pic" alt="" @error="broken.add(item.pic)" />
+                  <Tv v-else :size="23" />
+                </span>
+                <span class="heading">
+                  <b :class="options && resume ? 'truncate' : 'line-clamp-2'" :title="item.name">{{ group.name }}</b>
+                  <span class="status" :data-status="group.status">{{ statuses[group.status] }}</span>
+                </span>
+                <span class="meta note">
+                  <span class="truncate" :title="summary">{{ summary }}</span>
+                  <strong v-if="'newEpisodes' in group && group.newEpisodes" class="truncate">新增 {{ group.newEpisodes }} 集</strong>
                 </span>
                 <span v-if="sitesReady && !available && !('emby' in item)" class="note">
                   {{ shelf.canDisplay(item) ? '原片源不可用 · 点击恢复片源' : '已设为特殊源，仅可浏览' }}
                 </span>
                 <span v-else-if="failures.has(id)" class="note text-err">检查失败，保留上次集数</span>
-                <span v-if="resume" class="truncate note">上次观看 · {{ resume }}</span>
-                <span v-if="pct" class="track"><i :style="{ width: pct + '%' }" /></span>
-              </span>
-            </button>
+                <span v-if="resume" class="resume note" :title="'上次观看 · ' + resume">
+                  <History :size="14" aria-hidden="true" /><span class="sr-only">上次观看 · </span><span class="truncate">{{ resume }}</span>
+                </span>
+                <span v-if="pct" class="track" :title="pct + '%'"><i :style="{ width: pct + '%' }" /></span>
+              </button>
+              <VideoSeasonTabs v-if="options" class="seasons" :options="options" :title="group.name" :active="active"
+                @select="selectSeason(groupKey, $event)" />
+            </div>
             <div v-if="!('emby' in item)" class="tools">
               <button type="button" class="btn btn-ghost btn-sm" :aria-label="'编辑追剧 ' + item.name"
                 :aria-expanded="editing === id" :title="options ? '编辑本季' : '编辑追剧'" @click="edit(item)"><Pencil :size="16" /></button>
@@ -145,8 +153,6 @@ function save(item: VideoShelfItem) {
                 :title="options ? '检查本季更新' : '检查这部影片'" @click="check([item])"><RefreshCw :size="15" /></button>
             </div>
           </div>
-          <VideoSeasonTabs v-if="options" class="mt-3" :options="options" :title="group.name" :active="active"
-            @select="selectSeason(groupKey, $event)" />
           <form v-if="!('emby' in item) && editing === id" class="editor" @submit.prevent="save(item)" @keydown.esc="editing = ''">
             <div v-if="available" class="states" role="group" aria-label="修改观看状态">
               <button v-for="(label, name) in statuses" :key="name" type="button"
@@ -167,7 +173,7 @@ function save(item: VideoShelfItem) {
 
 <style scoped>
 .video-shelf { display: grid; gap: 16px; padding: 20px 24px; min-width: 0; container-type: inline-size }
-header, .states, .row, .open, .meta, .editor { display: flex; align-items: center; gap: 10px }
+header, .shelf-title, .states, .row, .heading, .meta, .resume, .editor { display: flex; align-items: center; gap: 10px }
 header, .editor { flex-wrap: wrap }
 .note { color: var(--color-text-subtle); font-size: 13px }
 .check { margin-left: auto }
@@ -176,18 +182,46 @@ header, .editor { flex-wrap: wrap }
 .states button[aria-pressed=true] { color: var(--primary-deep); background: var(--surface); box-shadow: var(--sh-1); font-weight: 600 }
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start }
 article { border: 1px solid var(--line); border-radius: var(--radius-panel); padding: 12px; min-width: 0 }
-.open { min-width: 0; flex: 1; text-align: left; gap: 14px }
+article:focus-within { border-color: var(--primary-line) }
+/* 封面和文字共用打开按钮，选季独立操作。以封面高度为下限，异常提示可自然撑高。 */
+.content {
+  --poster-width: 84px;
+  position: relative; flex: 1; min-width: 0; min-height: calc(var(--poster-width) * 1.5);
+  padding-inline-start: calc(var(--poster-width) + 14px);
+  display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; gap: 8px;
+}
+.open {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+  min-width: 0; text-align: left; line-height: 18px;
+}
+.open.grouped { gap: 6px }
+.open .text-err { color: var(--err) }
 .open:hover:not(:disabled) b { color: var(--primary-deep) }
-.poster { position: relative; display: grid; place-items: center; flex: none; width: 76px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--radius-control); background: var(--primary-soft); color: var(--primary) }
-.poster :deep(img) { width: 100%; height: 100%; object-fit: contain }
-.info { display: grid; gap: 5px; flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr) }
-.info b { font-size: 15px }
-.meta { gap: 8px; color: var(--dim); font-size: 13px; flex-wrap: wrap }
-.meta strong { color: var(--primary-deep) }
-.track { height: 3px; border-radius: 2px; background: var(--line); overflow: hidden }
-.track i { display: block; height: 100%; background: var(--primary) }
+.poster {
+  position: absolute; inset-inline-start: 0; top: 50%; transform: translateY(-50%);
+  display: grid; place-items: center; width: var(--poster-width); aspect-ratio: 2 / 3;
+  overflow: hidden; border-radius: var(--radius-control); background: var(--surface-2); color: var(--faint);
+}
+.poster :deep(img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
+.heading, .meta { gap: 8px }
+.heading b { min-width: 0; overflow-wrap: anywhere; font-size: 16px; line-height: 22px; font-weight: 650 }
+.status {
+  flex: none; padding: 1px 7px; border-radius: var(--radius-tag);
+  font-size: 12px; font-weight: 600; color: var(--dim); background: var(--surface-2);
+}
+.status[data-status=watching] { color: var(--primary-deep); background: var(--primary-soft) }
+.status[data-status=finished] { color: var(--ok); background: var(--ok-soft) }
+.meta strong { flex: none; max-width: 60%; color: var(--primary-deep); font-weight: 600 }
+.resume { gap: 5px; color: var(--dim); font-variant-numeric: tabular-nums }
+.resume svg { flex: none }
+.track { height: 4px; border-radius: var(--r-full); background: var(--line); overflow: hidden }
+.track i { display: block; height: 100%; border-radius: inherit; background: var(--primary) }
+.content .seasons { scrollbar-width: none }
+.seasons :deep(button) { padding: 4px 10px; line-height: 18px }
+.seasons :deep(button:focus-visible) { outline-offset: -2px }
 .tools { display: grid; gap: 6px }
 .tools button { width: 36px; min-height: 36px; padding: 0; color: var(--dim) }
+.tools button[aria-expanded=true] { color: var(--primary-deep); background: var(--primary-soft) }
 .editor { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); gap: 6px }
 .editor .states { flex: 0 0 100%; gap: 6px; padding-inline: 0 }
 .editor button { flex: 1 1 0; min-width: 0; padding-inline: 2px; white-space: nowrap }
@@ -197,12 +231,23 @@ article { border: 1px solid var(--line); border-radius: var(--radius-panel); pad
 @container (max-width: 490px) {
   .states { width: 100% }
   .states button { flex: 1; padding: 8px 2px; white-space: nowrap; font-size: 13px }
-  .poster { width: 60px }
-  .row, .open { gap: 8px }
-  .info { gap: 4px }
-  .note, .meta { font-size: 12px }
+  .content { --poster-width: 76px; padding-inline-start: calc(var(--poster-width) + 10px); gap: 6px }
+  .row, .heading, .meta, .open { gap: 6px }
+  .open.grouped { gap: 4px }
+  .heading b { font-size: 15px; line-height: 21px }
+  .status { padding-inline: 5px }
+  .note { font-size: 12px }
+  .seasons :deep(button) { padding-inline: 8px; min-height: 32px; font-size: 12px }
   article { padding: 9px }
   .editor > .btn { gap: 4px }
+}
+@container (max-width: 380px) {
+  .heading .status {
+    position: absolute; inset-inline-start: 4px; bottom: calc(50% - var(--poster-width) * .75 + 4px);
+    box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
+  }
+  .shelf-title { flex-direction: column; align-items: flex-start; gap: 0 }
+  .check { padding-inline: 8px }
 }
 @container (max-width: 280px) {
   .editor > .btn :deep(svg) { display: none }

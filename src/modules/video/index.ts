@@ -15,6 +15,8 @@ const video = new Hono<{ Bindings: Bindings }>()
 video.get('/trending', videoTrending)
 
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, is_special'
+// 边缘搜索结果与浏览器会话共用版本，避免继续命中旧的无封面列表。
+const SEARCH_VERSION = 'v5'
 const MAX_EPISODES = 60
 // 首页和浏览列表限制参与聚合的采集站数量，站点清单仍返回所有启用项。
 const SITE_LIMIT = 30
@@ -164,7 +166,7 @@ video.get('/search', async (c) => {
   const tasks = sites.map(async site => {
     const info = { siteId: site.id, site: site.name }
     try {
-      const items = await cacheJson(c.executionCtx, `video-search:v4:${await siteVersion([site])}:${q}`,
+      const items = await cacheJson(c.executionCtx, `video-search:${SEARCH_VERSION}:${await siteVersion([site])}:${q}`,
         300, () => searchSite(site, q))
       return { ...info, items, ok: true, count: items.length, reason: items.length ? undefined : 'empty' }
     } catch (e) {
@@ -400,7 +402,7 @@ video.get('/source-levels', async c => {
     `SELECT ${SITE_COLUMNS} FROM video_sites WHERE enabled = 1 ORDER BY id`,
   ).all<SiteRow>()
   const rows = results ?? []
-  const version = await siteVersion(rows.filter(s => !s.is_special))
+  const version = `${SEARCH_VERSION}:${await siteVersion(rows.filter(s => !s.is_special))}`
   return c.json({ sources: rows.map(({ id, is_special }) => ({ id, is_special })), version })
 })
 

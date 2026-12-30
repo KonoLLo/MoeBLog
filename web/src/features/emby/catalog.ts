@@ -79,12 +79,23 @@ export async function libraries(client: EmbyClient, signal: AbortSignal) {
     ['movies', 'tvshows', 'mixed', 'homevideos'].includes(item.CollectionType.toLowerCase()))
 }
 
+const resumeLimit = 12
+
 export async function resumeItems(client: EmbyClient, signal: AbortSignal) {
   const types = ['Movie', 'Episode', 'Video']
   const result = await client.get<QueryResult>(`/Users/${id(client.userId)}/Items/Resume`, {
-    MediaTypes: 'Video', IncludeItemTypes: types.join(','), Fields: 'Overview', EnableUserData: true, Limit: 12, ...images,
+    MediaTypes: 'Video', IncludeItemTypes: types.join(','), Fields: 'Overview,UserDataLastPlayedDate', EnableUserData: true, Limit: resumeLimit, ...images,
   }, signal)
-  return rows(result, types)
+  return rows(result, types).slice(0, resumeLimit)
+}
+
+// 仅从当前用户的继续观看中移除。保留播放位置、已看标记和追剧收藏。
+export async function hideFromResume(client: EmbyClient, itemId: string, signal: AbortSignal) {
+  const path = `/Users/${id(client.userId)}/Items/${id(itemId)}/HideFromResume?Hide=true`
+  const result = await client.post<{ ItemId?: string; HideFromResume?: boolean } | undefined>(path, undefined, signal)
+  if ((result?.ItemId && String(result.ItemId) !== itemId) || result?.HideFromResume === false) {
+    throw new Error('Emby 未确认移除观看记录')
+  }
 }
 
 export async function browse(client: EmbyClient, library: string, term: string, page: number, signal: AbortSignal,

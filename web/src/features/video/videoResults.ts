@@ -15,6 +15,7 @@ export interface RawVideoItem {
 export interface GroupedVideo {
   name: string
   pic: string | null
+  fallbackPics?: string[]
   remarks: string | null
   year: string | null
   category: string | null
@@ -57,7 +58,11 @@ export function groupResults(items: RawVideoItem[], merge = true): GroupedVideo[
     if (hit) {
       // 同一个站可能返回多条同名结果，播放时只需要一个入口
       if (!hit.sources.some((s) => s.siteId === src.siteId)) hit.sources.push(src)
-      if (!hit.pic && it.pic) hit.pic = it.pic
+      if (it.pic && !hit.pic) hit.pic = it.pic
+      else if (it.pic && it.pic !== hit.pic) {
+        const backups = hit.fallbackPics ??= []
+        if (backups.length < 2 && !backups.includes(it.pic)) backups.push(it.pic)
+      }
       if (!hit.remarks && it.remarks) hit.remarks = it.remarks
       if (!hit.year && year) hit.year = year
       if (!hit.category && it.category) hit.category = it.category

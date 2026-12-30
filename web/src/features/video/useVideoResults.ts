@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, triggerRef, watch } from 'vue'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import type { SourceLevels } from '@/lib/sourceSearch'
 import { aggregateSearch, loadVideoSearchScope, type VideoSearchIssue } from './videoSearch'
@@ -84,6 +84,14 @@ export function useVideoResults(onScope?: (levels: SourceLevels) => void) {
       }
     }
   }
+  // 部分站点只在详情中提供海报。复用已打开的详情，同一次搜索的后续批次也沿用它。
+  function rememberPoster(siteId: number, vodId: string, url: string) {
+    const row = raw.value.find(item => item.siteId === siteId && item.vodId === vodId)
+    if (row && row.pic !== url) {
+      row.pic = url
+      triggerRef(raw)
+    }
+  }
   function retrySearch(one?: VideoSearchIssue) {
     return runSearch(keyword.value, one ? [one.siteId] : failures.value.map(i => i.siteId))
   }
@@ -95,6 +103,6 @@ export function useVideoResults(onScope?: (levels: SourceLevels) => void) {
   onBeforeUnmount(abortSearch)
   return {
     keywords, keyword, removeKeyword, running, searching, searchError, remaining, failures, issues,
-    resultPage, filters, options, results, clearFilters, runSearch, retrySearch, abortSearch,
+    resultPage, filters, options, results, clearFilters, runSearch, retrySearch, abortSearch, rememberPoster,
   }
 }
