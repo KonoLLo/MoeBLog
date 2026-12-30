@@ -515,7 +515,7 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 1. 为目标账户创建仅有 **Account Analytics Read** 权限的 [Cloudflare API 令牌](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)，在 Worker 中添加 Secret `CF_ANALYTICS_TOKEN`。不要填写全局 API Key。
 2. 在 **用量监控** 填写账户 ID，或通过 `CF_ACCOUNT_ID` 提供。按需填写本站 Worker 名、D1 数据库 ID、KV 命名空间 ID 和 R2 桶名，核对账期起始日，保存并点 **刷新用量**。账户内有多个项目时，用账户总量判断剩余额度，本站数据用来排查来源。
-3. 建议先用每 4 小时检查一次、70% 提醒、90% 告警。手动刷新也会检查阈值，15 分钟内复用已有采集结果。趋势展示最近 7 天采样到的峰值。
+3. 建议先用每 4 小时检查一次、70% 提醒、90% 告警。手动刷新也会检查阈值，15 分钟内复用已有采集结果。若 Cloudflare 指标全部采集失败，1 分钟后可以手动重试。趋势展示最近 7 天采样到的峰值。
 
 日用量按 UTC 统计，R2 操作按设置的账期统计。容量和运行情况参考最近 24 小时的数据。R2 容量不参与账单预警。数据可能有延迟或缺项，先查看采集时间和提示，再到 Cloudflare 控制台核实。监控不会自动停用服务。
 

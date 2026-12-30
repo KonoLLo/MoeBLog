@@ -17,7 +17,7 @@ type Dataset = {
   groupBy?: string
   selector: keyof Pick<UsageSettings, 'script' | 'databaseId' | 'namespaceId' | 'bucket'>
   fields: string
-  aggregate: (rows: Row[]) => UsageValues
+  aggregate: (rows: Row[], sample?: UsageSample) => UsageValues
 }
 
 const classA = new Set('ListBuckets PutBucket ListObjects ListObjectsV2 PutObject CopyObject CompleteMultipartUpload CreateMultipartUpload LifecycleStorageTierTransition ListMultipartUploads UploadPart UploadPartCopy ListParts PutBucketEncryption PutBucketCors PutBucketLifecycleConfiguration'.split(' '))
@@ -87,11 +87,22 @@ const datasets: Dataset[] = [
   {
     name: 'r2OperationsAdaptiveGroups', label: 'R2 操作', dimension: 'bucketName', selector: 'bucket',
     groupBy: 'actionType responseStatusCode storageClass', fields: 'sum { requests }',
-    aggregate(rows) {
+    aggregate(rows, sample) {
       // R2 excludes authentication/authorization failures. A 400 or 412 can still be billable.
       const billable = rows.filter(row => standardStorage(row) &&
         ![401, 403].includes(Number(row.dimensions.responseStatusCode)))
-      return operations(billable, ['classA', 'classB'], action =>
+      // 接口还会返回 Sippy、事件通知等未列入 A/B 计费清单的配置操作。
+      // 单独展示这些次数，不猜测其价格，也不丢掉已知操作的统计。
+      let other = 0
+      const known = billable.filter(row => {
+        const action = row.dimensions.actionType
+        if (classA.has(action) || classB.has(action) || free.has(action)) return true
+        other += amount(row.sum?.requests)
+        return false
+      })
+      if (sample && other) sample.r2Unclassified = other
+      if (other && !known.length) return {}
+      return operations(known, ['classA', 'classB'], action =>
         classA.has(action) ? 'classA' : classB.has(action) ? 'classB' : free.has(action) ? 'free' : undefined)
     },
   },
@@ -123,13 +134,16 @@ async function query(dataset: Pick<Dataset, 'name' | 'dimension' | 'fields' | 'g
     } }
   }`
   const variables = { account, start: byDate ? start.slice(0, 10) : start, end: byDate ? today : now.toISOString() }
+  // Workers 在本站兼容日期下不支持 redirect: error。手动接收并拒绝 3xx，令牌只发给原地址。
   const response = await fetch('https://api.cloudflare.com/client/v4/graphql', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
     headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify({ query, variables }),
   })
   if (!response.ok) {
-    await response.body?.cancel()
+    await response.body?.cancel().catch(() => undefined)
+    if (response.status >= 300 && response.status < 400) throw new AnalyticsError('已拒绝接口重定向')
+    if (response.status === 401 || response.status === 403) throw new AnalyticsError('请核对令牌和账户分析读取权限')
     throw new AnalyticsError('HTTP ' + response.status)
   }
   const result = await response.json<{
@@ -182,13 +196,15 @@ export async function collectUsage(env: Bindings, settings: UsageSettings, now: 
   else await Promise.all(datasets.map(async dataset => {
     try {
       const rows = await query(dataset, account, token, now, settings.billingDay)
-      Object.assign(sample.account, dataset.aggregate(rows))
+      Object.assign(sample.account, dataset.aggregate(rows, sample))
       const id = settings[dataset.selector]
       if (!id) return
       const site = rows.filter(row => row.dimensions[dataset.dimension] === id)
       if (site.length) Object.assign(sample.site, dataset.aggregate(site))
     } catch (error) {
-      const reason = error instanceof AnalyticsError ? error.message : '请求失败或超时'
+      const reason = error instanceof AnalyticsError ? error.message
+        : error instanceof SyntaxError ? '返回数据格式异常'
+        : error instanceof Error && ['TimeoutError','AbortError'].includes(error.name) ? '请求超时' : '请求失败'
       sample.errors.push(dataset.label + ' · ' + reason)
     }
   }))

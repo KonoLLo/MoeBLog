@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import {
-  defaultUsageSettings, metrics, percent, severity, usageMetrics,
+  analyticsUnavailable, defaultUsageSettings, metrics, percent, severity, usageMetrics,
   type UsageSample, type UsageSettings, type UsageView,
 } from '../../../shared/maintenance/usage'
 import { collectUsage } from './usageAnalytics'
@@ -11,7 +11,6 @@ import { signalAlert } from './notify'
 const app = new Hono<{ Bindings: Bindings }>()
 const configKey = 'usage:settings'
 const dataKey = 'usage:data'
-const cacheMs = 15 * 60_000
 type Data = Pick<UsageView, 'latest' | 'history' | 'last'>
 const empty = (): Data => ({ history: [], last: { account: {}, site: {} } })
 
@@ -101,6 +100,8 @@ function collectionFailed(sample: UsageSample) {
 
 async function refresh(env: Bindings, settings: UsageSettings, now: Date) {
   const current = await view(env, settings, now)
+  // 采集全部失败时允许管理员一分钟后主动重试，不增加定时采集频率。
+  const cacheMs = current.latest && analyticsUnavailable(current.latest) ? 60_000 : 15 * 60_000
   if (current.latest && current.latest.at.slice(0, 10) === now.toISOString().slice(0, 10)
       && now.getTime() - Date.parse(current.latest.at) < cacheMs) return current
   if (!await claimSlot(env, 'usage:refresh', String(Math.floor(now.getTime() / cacheMs)))) return view(env, settings, now)

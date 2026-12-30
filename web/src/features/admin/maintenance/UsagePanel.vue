@@ -4,7 +4,7 @@ import { RefreshCw, Settings2 } from 'lucide-vue-next'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import {
-  cycleStart, defaultUsageSettings, metrics, percent, severity, usageMetrics,
+  analyticsUnavailable, cycleStart, defaultUsageSettings, metrics, percent, severity, usageMetrics,
   type Metric, type UsageView,
 } from '@shared/maintenance/usage'
 
@@ -18,6 +18,7 @@ const selected = ref<Metric>('requests')
 const site = ref(false)
 const dirty = computed(() => JSON.stringify(settings.value) !== JSON.stringify(view.value?.settings))
 const latest = computed(() => view.value?.latest)
+const unavailable = computed(() => !!latest.value && analyticsUnavailable(latest.value))
 const scope = computed(() => site.value ? 'site' : 'account')
 const workerErrors = computed(() => latest.value?.workers?.[scope.value])
 const cpuMs = computed(() => latest.value?.workers?.siteCpuP99Ms)
@@ -36,6 +37,7 @@ async function load(action: '' | 'settings' | 'refresh' = '') {
     if (action === 'settings') toast('用量设置已保存', 'ok')
     if (action === 'refresh') {
       if (!next.latest) error.value = '正在采集，请稍后重试'
+      else if (analyticsUnavailable(next.latest)) error.value = '未获取到 Cloudflare 用量，请查看下方提示，距上次检查 1 分钟后可重试。'
       else toast(next.latest.at === old ? '已使用 15 分钟内的缓存' : '已完成用量检查', 'ok')
     }
   } catch (e: any) {
@@ -85,7 +87,7 @@ onMounted(() => load())
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h3 class="h-sec">Cloudflare 免费额度</h3>
-        <p class="note">{{ latest ? '最近检查 ' + time(latest.at) : '尚未采集' }} · 缓存 15 分钟</p>
+        <p class="note">{{ latest ? '最近检查 ' + time(latest.at) : '尚未采集' }} · {{ unavailable ? '采集失败，1 分钟后可重试' : '缓存 15 分钟' }}</p>
       </div>
       <button type="button" class="btn btn-sm" :disabled="busy || !ready || dirty" @click="load('refresh')">
         <RefreshCw class="size-4" :class="{ 'animate-spin': busy }" />刷新用量
@@ -133,6 +135,7 @@ onMounted(() => load())
           <span class="note">{{ site ? '未配置或找不到资源时显示不可用' : '账户共享额度 · 按估算值预警' }}</span>
         </div>
         <p v-if="latest.errors.length" role="status" class="note">{{ latest.errors.join('；') }}</p>
+        <p v-if="!site && latest.r2Unclassified" class="note">另有 {{ latest.r2Unclassified.toLocaleString() }} 次 R2 操作无法归类，未计入 A/B 类估算。</p>
         <section class="card p-4">
           <h4 class="font-bold">Workers 运行情况 · 检查前 24 小时</h4>
           <dl class="my-3 grid grid-cols-2 gap-3 sm:grid-cols-3">

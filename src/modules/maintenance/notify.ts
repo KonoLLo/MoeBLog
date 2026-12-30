@@ -36,7 +36,8 @@ async function deliver(env: Bindings, level: Level, message: string, test = fals
   const {token, chat, url, telegramReady, webhookReady} = resolved(env, ch)
   const send = async (to: string, body: unknown) => {
     try {
-      const res = await fetch(to, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5500),
+      // 与用量采集使用相同的 Workers 兼容模式，只接受原接收端的 2xx 响应。
+      const res = await fetch(to, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(5500),
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       await res.body?.cancel()
       return res.ok

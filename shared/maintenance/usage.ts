@@ -33,6 +33,7 @@ export interface UsageSample {
   at: string
   account: UsageValues
   site: UsageValues
+  r2Unclassified?: number
   aiLimit?: number
   workers?: {
     account?: WorkerErrors
@@ -48,6 +49,12 @@ export interface UsageView {
   last: Record<'account' | 'site', Partial<Record<Metric, { at: string; value: number }>>>
   latest?: UsageSample
   history: UsageSample[]
+}
+
+// AI 使用的是站内计数，不能据此认为 Cloudflare 采集成功。
+export function analyticsUnavailable(sample: UsageSample) {
+  return sample.errors.some(e => !e.endsWith('暂无样本')) &&
+    !metrics.some(key => key !== 'ai' && sample.account[key] !== undefined)
 }
 
 export function percent(key: Metric, sample: UsageSample, site = false) {

@@ -73,7 +73,7 @@ test('并发告警仅发送一次，重复等级不发送，升级、恢复和�
   for (const level of ['warn', 'error', 'error', 'ok', 'ok', 'warn']) await signal(level)
   assert.deepEqual(calls.map(c => c.body.level), ['warn', 'error', 'ok', 'warn'])
   assert.match(calls[2].body.message, /已恢复/)
-  assert.ok(calls.every(c => !c.body.test && c.init.redirect === 'error'))
+  assert.ok(calls.every(c => !c.body.test && c.init.redirect === 'manual'))
   assert.equal((await events(env)).length, 4)
 })
 
@@ -98,7 +98,7 @@ test('禁用重定向，接收端失败不回显地址或上游正文，失败�
   assert.equal(response.status, 502)
   noSecrets(await response.json())
   assert.equal(calls.length, 2)
-  assert.ok(calls.every(c => c.init.redirect === 'error' && c.init.signal && c.init.method === 'POST'))
+  assert.ok(calls.every(c => c.init.redirect === 'manual' && c.init.signal && c.init.method === 'POST'))
   const records = await events(env)
   assert.equal(records[0].level, 'error')
   assert.match(records[0].message, /发送失败/)

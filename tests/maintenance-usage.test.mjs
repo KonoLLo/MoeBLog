@@ -96,9 +96,42 @@ test('手动检查合并账户资源，分开本站贡献，15 分钟内复用�
   for (const { url, init, variables } of requests) {
     assert.equal(url, 'https://api.cloudflare.com/client/v4/graphql')
     assert.equal(init.headers.Authorization, 'Bearer fixture-secret')
+    assert.equal(init.redirect, 'manual')
     assert.equal(variables.account, settings.accountId)
   }
   assert.equal((await (await req('/settings', { ...settings, script: 'other' })).json()).latest, undefined)
+})
+
+test('Workers 拒绝接口跳转，采集全部失败时可在一分钟后重试且不会回显凭据', async t => {
+  const {req, env, requests} = fixture(t)
+  t.mock.timers.enable({apis:['Date'], now:Date.parse('2026-12-30T01:01:00Z')})
+  await req('/settings',settings)
+  const blocked = []
+  const fetch = globalThis.fetch
+  fetch.mock.mockImplementation(async (url,init) => {
+    blocked.push([url,init.redirect])
+    return Response.redirect('https://example.org/'+env.CF_ANALYTICS_TOKEN,307)
+  })
+  const refresh = async () => (await (await req('/refresh',{})).json()).latest
+  const failed = await refresh()
+  assert.equal(failed.account.ai,0)
+  assert.equal(failed.errors.length,7)
+  assert(failed.errors.every(e => e.includes('已拒绝接口重定向')))
+  assert(!JSON.stringify(failed).includes(env.CF_ANALYTICS_TOKEN))
+  assert.equal(blocked.length,8)
+  assert(blocked.every(([url,mode]) => url === 'https://api.cloudflare.com/client/v4/graphql' && mode === 'manual'))
+  t.mock.timers.tick(59000)
+  await refresh()
+  assert.equal(blocked.length,8)
+  fetch.mock.mockImplementation(async () => {
+    requests.push(1)
+    return new Response(env.CF_ANALYTICS_TOKEN,{status:403})
+  })
+  t.mock.timers.tick(1000)
+  const denied = await refresh()
+  assert.equal(requests.length,8)
+  assert(denied.errors.every(e => e.includes('账户分析读取权限')))
+  assert(!JSON.stringify(denied).includes(env.CF_ANALYTICS_TOKEN))
 })
 
 test('定时检查默认关闭，每四小时去重，部分接口失败时保留上次值且不回显上游错误', async t => {
@@ -132,6 +165,7 @@ test('Workers 排除内部错误，KV 保留空键读取，R2 区分鉴权失败
   records.r2OperationsAdaptiveGroups = [
     ['PutObject', 401], ['GetObject', 403], ['PutObject', 400], ['PutObject', 412],
     ['GetObject', 200, 'InfrequentAccess'], ['ListObjectsV2', 200], ['HeadObject', 200], ['DeleteBucket', 200],
+    ['GetBucketNotificationConfiguration',404],['GetBucketSippyConfiguration',200],
   ].map(([actionType, responseStatusCode, storageClass = 'Standard']) => ({
     dimensions: { actionType, responseStatusCode, storageClass, bucketName: 'images' }, sum: { requests: 1 },
   }))
@@ -142,6 +176,8 @@ test('Workers 排除内部错误，KV 保留空键读取，R2 区分鉴权失败
   assert.equal(latest.site.requests, 70000)
   assert.equal(latest.site.classA, 3)
   assert.equal(latest.site.classB, 1)
+  assert.equal(latest.r2Unclassified, 2)
+  assert(!latest.errors.some(e=>e.includes('R2 操作')))
   const queries = requests.map(({ init }) => JSON.parse(init.body).query)
   assert.match(queries.find(q => q.includes('workersInvocationsAdaptive') && !q.includes('requests errors')), /scriptName status/)
   assert.match(queries.find(q => q.includes('r2OperationsAdaptiveGroups')), /actionType responseStatusCode storageClass/)
