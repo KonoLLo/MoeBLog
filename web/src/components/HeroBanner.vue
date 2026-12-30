@@ -64,6 +64,13 @@ const { visible, reduced, saveData } = useAmbientPolicy()
 const heroEl = ref<HTMLElement | null>(null)
 const inView = ref(true)
 const animate = computed(() => visible.value && inView.value && !reduced.value && !saveData.value)
+const waveEl = ref<SVGSVGElement | null>(null)
+watch([waveEl, animate], ([svg, running]) => {
+  if (!svg) return
+  if (running) svg.unpauseAnimations()
+  else svg.pauseAnimations()
+}, { flush: 'post' })
+
 const fullscreen = computed(() => prefs.wallpaper === 'full' || prefs.wallpaper === 'transparent')
 let observer: IntersectionObserver | undefined
 
@@ -277,56 +284,43 @@ onBeforeUnmount(() => {
       style="background: linear-gradient(to top, var(--color-page), transparent)"
     ></div>
 
-    <!-- 三层波浪。全部用自上而下的透明度渐变填充，边缘渐隐、能透出头图内容，
-         只在最贴底的位置加深到页面底色，和下方内容衔接不出硬边 -->
-    <!-- 波浪只是效果层：横幅和全屏壁纸都画，位置贴各自容器的底边 -->
-    <div v-if="prefs.wave" class="wave" :class="{ paused: !animate }" aria-hidden="true">
-      <svg viewBox="0 0 4320 200" preserveAspectRatio="none">
-        <defs>
-          <linearGradient id="wave-g1" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.05" />
-            <stop offset="60%" style="stop-color: var(--color-page); stop-opacity: 0.38" />
-            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.92" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M0,120 Q360,160 720,120 T1440,120 T2160,120 T2880,120 T3600,120 T4320,120 L4320,200 L0,200 Z"
-          fill="url(#wave-g1)"
-        />
-      </svg>
-      <svg
-        viewBox="0 0 4320 200"
-        preserveAspectRatio="none"
-        style="opacity: 0.7"
+    <!-- 固定 SVG 视口，仅移动内部曲线，避免移动端在整层回卷时闪烁。
+         三条曲线的周期为 1440、960、720，横移 2880 后恰好衔接。 -->
+    <svg v-if="prefs.wave" ref="waveEl" class="wave" viewBox="0 0 1440 200" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="wave-g1" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.05" />
+          <stop offset="60%" style="stop-color: var(--color-page); stop-opacity: 0.38" />
+          <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.92" />
+        </linearGradient>
+        <linearGradient id="wave-g2" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.08" />
+          <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.55" />
+        </linearGradient>
+        <linearGradient id="wave-g3" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.06" />
+          <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.45" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M0,120 Q360,160 720,120 T1440,120 T2160,120 T2880,120 T3600,120 T4320,120 L4320,200 L0,200 Z"
+        fill="url(#wave-g1)"
       >
-        <defs>
-          <linearGradient id="wave-g2" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.08" />
-            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.55" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M0,80 Q240,120 480,80 T960,80 T1440,80 T1920,80 T2400,80 T2880,80 T3360,80 T3840,80 T4320,80 L4320,200 L0,200 Z"
-          fill="url(#wave-g2)"
-        />
-      </svg>
-      <svg
-        viewBox="0 0 4320 200"
-        preserveAspectRatio="none"
-        style="opacity: 0.55"
+        <animateTransform attributeName="transform" type="translate" from="0 0" to="-2880 0" dur="18s" repeatCount="indefinite" />
+      </path>
+      <path
+        d="M0,80 Q240,120 480,80 T960,80 T1440,80 T1920,80 T2400,80 T2880,80 T3360,80 T3840,80 T4320,80 L4320,200 L0,200 Z"
+        fill="url(#wave-g2)" fill-opacity="0.7"
       >
-        <defs>
-          <linearGradient id="wave-g3" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.06" />
-            <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.45" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M0,60 Q180,95 360,60 T720,60 T1080,60 T1440,60 T1800,60 T2160,60 T2520,60 T2880,60 T3240,60 T3600,60 T3960,60 T4320,60 L4320,200 L0,200 Z"
-          fill="url(#wave-g3)"
-        />
-      </svg>
-    </div>
+        <animateTransform attributeName="transform" type="translate" from="0 0" to="-2880 0" dur="12s" repeatCount="indefinite" />
+      </path>
+      <path
+        d="M0,60 Q180,95 360,60 T720,60 T1080,60 T1440,60 T1800,60 T2160,60 T2520,60 T2880,60 T3240,60 T3600,60 T3960,60 T4320,60 L4320,200 L0,200 Z"
+        fill="url(#wave-g3)" fill-opacity="0.55"
+      >
+        <animateTransform attributeName="transform" type="translate" from="0 0" to="-2880 0" dur="8s" repeatCount="indefinite" />
+      </path>
+    </svg>
 
   </section>
 </template>
@@ -379,12 +373,11 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 三层波浪叠在头图底部，SVG 各自铺满容器。
-   三条路径均在横移 2880 后重复。用合成层平移，避免每帧重写 SVG viewBox。 */
 .wave {
   position: absolute;
+  display: block;
+  width: 100%;
   left: 0;
-  right: 0;
   bottom: 0;
   z-index: 6;
   height: 120px;
@@ -393,21 +386,6 @@ onBeforeUnmount(() => {
 }
 .hero.is-slim .wave {
   height: 80px;
-}
-.wave svg {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 300%;
-  max-width: none;
-  height: 100%;
-  animation: drift-wave 18s linear infinite;
-}
-.wave svg:nth-child(2) { animation-duration: 12s; }
-.wave svg:nth-child(3) { animation-duration: 8s; }
-.wave.paused svg { animation-play-state: paused; }
-@keyframes drift-wave {
-  to { transform: translateX(-66.6666667%); }
 }
 /* 手机上头图和波浪同步压矮，避免 120px 的大波浪盖住整张头图 */
 @media (max-width: 640px) {
