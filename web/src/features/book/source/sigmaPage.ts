@@ -1,7 +1,7 @@
 /** Classify the literal response already obtained by the existing caller.
  * A JSON parse failure is kept distinct from a legitimately empty list.
  * No acquisition, request planning, code execution or access policy here. */
-export type SigmaPage=
+type SigmaPage=
   | {kind:'data';root:string}
   | {kind:'json';root:unknown}
   | {kind:'invalid_json';root:string}

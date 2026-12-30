@@ -27,7 +27,7 @@ const { article } = defineProps<{ article: BlogPost }>()
 const reading = renderPost(article.content)
 const hasOutline = reading.outline.length > 1
 const titleParts = article.title.split(/(?<=[，。！？：；])/u)
-const { prose, activeId, progress, desktop } = usePostReading()
+const { activeId, progress, desktop } = usePostReading()
 const cfg = useSiteConfig()
 const configReady = ref(false)
 void loadSiteConfig().then(() => { configReady.value = true })

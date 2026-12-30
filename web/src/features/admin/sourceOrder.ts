@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { confirmDialog } from '@/lib/confirm'
 import { post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -6,18 +6,41 @@ import { toast } from '@/lib/toast'
 type BatchAction = 'enable' | 'disable' | 'delete'
 
 /**
- * 源列表的手动排序与批量操作。视频 / 小说 / 漫画三张表结构不同，
- * 但排序和批量的读写完全一样，收在这里一份。
- * base 是后台接口前缀（到 /sources 或 /sites 为止），label 是弹窗里说的名词。
+ * 书源、漫画源和采集站共用筛选、选择和排序。批量操作只针对可见行，
+ * 移动行仍按完整列表的顺序提交，避免丢失被筛掉的站点。
  */
-export function useSourceOrder<T extends { id: number }>(
+export function useSourceOrder<T extends { id: number; name: string; enabled: number | boolean }>(
   rows: Ref<T[]>,
   base: string,
   label: string,
   reload: () => Promise<void>,
+  searchFields: (row: T) => string[],
 ) {
+  const filter = ref<'all' | 'enabled' | 'disabled'>('all')
+  const query = ref('')
+  const counts = computed(() => {
+    const enabled = rows.value.filter(row => row.enabled).length
+    return { all: rows.value.length, enabled, disabled: rows.value.length - enabled }
+  })
+  const filtered = computed(() => {
+    const term = query.value.trim().toLowerCase()
+    return rows.value.filter(row => {
+      if (filter.value === 'enabled' && !row.enabled) return false
+      if (filter.value === 'disabled' && row.enabled) return false
+      return !term || row.name.toLowerCase().includes(term) ||
+        searchFields(row).some(field => field.toLowerCase().includes(term))
+    })
+  })
   const selected = ref<Set<number>>(new Set())
-  const allSelected = computed(() => rows.value.length > 0 && rows.value.every((r) => selected.value.has(r.id)))
+  const allVisibleSelected = computed(() =>
+    filtered.value.length > 0 && filtered.value.every(row => selected.value.has(row.id)))
+
+  watch(filtered, visible => {
+    if (!selected.value.size) return
+    const ids = new Set(visible.map(row => row.id))
+    const next = new Set([...selected.value].filter(id => ids.has(id)))
+    if (next.size !== selected.value.size) selected.value = next
+  })
 
   function toggleSel(id: number) {
     const next = new Set(selected.value)
@@ -26,18 +49,12 @@ export function useSourceOrder<T extends { id: number }>(
     selected.value = next
   }
 
-  function toggleAll() {
-    selected.value = allSelected.value ? new Set() : new Set(rows.value.map((r) => r.id))
+  function toggleAllVisible() {
+    selected.value = allVisibleSelected.value ? new Set() : new Set(filtered.value.map(row => row.id))
   }
 
   function clearSel() {
     selected.value = new Set()
-  }
-
-  /** 删过的源别留在选中集合里 */
-  function pruneSelected() {
-    const alive = new Set(rows.value.map((r) => r.id))
-    selected.value = new Set([...selected.value].filter((id) => alive.has(id)))
   }
 
   /** 上下移一行：先动界面，写库失败再整表重拉还原 */
@@ -57,7 +74,7 @@ export function useSourceOrder<T extends { id: number }>(
   }
 
   async function batch(action: BatchAction) {
-    const ids = [...selected.value]
+    const ids = filtered.value.filter(row => selected.value.has(row.id)).map(row => row.id)
     if (!ids.length) return
     if (
       action === 'delete' &&
@@ -82,5 +99,5 @@ export function useSourceOrder<T extends { id: number }>(
     }
   }
 
-  return { selected, allSelected, toggleSel, toggleAll, clearSel, pruneSelected, move, batch }
+  return { filter, query, counts, filtered, selected, allVisibleSelected, toggleSel, toggleAllVisible, clearSel, move, batch }
 }

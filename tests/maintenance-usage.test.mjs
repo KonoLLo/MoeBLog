@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 
 const { default: app, runUsage, parseSettings, summarize, addSample } = await loadModule('src/modules/maintenance/usage.ts')
 const { cycleStart, defaultUsageSettings, usageCutoff } = await loadModule('shared/maintenance/usage.ts')
@@ -37,13 +38,7 @@ function fixture(t, now = '2026-12-30T00:00:00Z') {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   db.exec("CREATE TABLE site_config (key TEXT, value TEXT); CREATE TABLE ai_usage (day TEXT, category TEXT, count INTEGER); INSERT INTO site_config VALUES('ai_daily_limit','50')")
-  const DB = {
-    prepare(query, args = []) {
-      const all = () => ({ results: db.prepare(query).all(...args), meta: db.prepare('SELECT changes() AS changes').get() })
-      return { bind: (...params) => DB.prepare(query, params), all, first: () => all().results[0] ?? null, run: all }
-    },
-    async batch(statements) { return statements.map(s => s.run()) },
-  }
+  const DB = mockD1(db)
   const env = { DB, CF_ANALYTICS_TOKEN: 'fixture-secret' }
   const req = (path, body) => app.request(path, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),

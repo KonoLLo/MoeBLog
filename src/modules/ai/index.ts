@@ -3,16 +3,9 @@ import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { generate } from './gemini'
 import { charge, readUsage, refund } from './usage'
-import { generateContent } from './content'
+import { clipInput, generateContent } from './content'
 
 const ai = new Hono<{ Bindings: Bindings }>()
-
-/** 输入截断，防止请求体和解析时间失控 */
-const MAX_INPUT = 2000
-
-function clip(s: string): string {
-  return s.length > MAX_INPUT ? s.slice(0, MAX_INPUT) + '\n…（已截断）' : s
-}
 
 const WRITE_TASKS: Record<string, (text: string) => string> = {
   续写: (t) => `你是中文写作助手。读下面这段文字，接着往下写 200 到 400 字，保持同样的语气和风格。只输出续写的内容，不要重复原文，不要解释。\n\n${t}`,
@@ -41,7 +34,8 @@ ai.post('/write', requireAdmin(), async (c) => {
   if (!usage.ok) return c.json({ error: `今日写作助手额度已用完（${usage.used}/${usage.limit}）` }, 429)
 
   const build = WRITE_TASKS[task]
-  const prompt = build ? build(clip(text)) : `你是中文写作助手。任务：${task}。只输出结果，不要解释。\n\n${clip(text)}`
+  const input = clipInput(text)
+  const prompt = build ? build(input) : `你是中文写作助手。任务：${task}。只输出结果，不要解释。\n\n${input}`
 
   try {
     const out = await generate(c.env, prompt, { temperature: 0.7, maxTokens: 1200 })

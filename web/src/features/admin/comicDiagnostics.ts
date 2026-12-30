@@ -2,13 +2,13 @@ import { ComicAdminSession, ComicIssue, errors, readAdminSource, type AdminComic
 import type { Chapter } from '@/features/comic/comicWorker'
 import { capability, revisionOf, type CheckReport } from './sourceChecks'
 
-export const steps = {
+const steps = {
   script:'脚本加载', search:'搜索', category:'分类', ranking:'排行', explore:'探索',
   detail:'详情', chapters:'章节', images:'正文图片', first:'首图', middle:'中间页', last:'章末',
 }
 type Step = keyof typeof steps
 type Status = 'waiting' | 'running' | 'pass' | 'skip' | 'fail'
-export interface DiagnosticRow { key:Step; title:string; status:Status; text:string; elapsed?:number }
+interface DiagnosticRow { key:Step; title:string; status:Status; text:string; elapsed?:number }
 export const diagnosticRows = ():DiagnosticRow[] => (Object.keys(steps) as Step[]).map(key =>
   ({ key, title:steps[key], status:'waiting', text:'待检测' }))
 type Item = { kind?:string; category:string; param:unknown; options?:unknown[]; board?:number }

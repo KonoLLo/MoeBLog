@@ -1,9 +1,9 @@
 import { isPublicHost } from '../validation/publicHost'
 
 /** Independent homepage playlist, never a server-side relay or a default service. */
-export const METING_CONFIG_KEYS = ['music_api', 'music_server', 'music_type', 'music_id'] as const
-export const METING_SERVERS = ['netease', 'tencent', 'kugou', 'xiami'] as const
-export const METING_TYPES = ['playlist', 'song', 'album', 'artist'] as const
+const METING_CONFIG_KEYS = ['music_api', 'music_server', 'music_type', 'music_id'] as const
+const METING_SERVERS = ['netease', 'tencent', 'kugou', 'xiami'] as const
+const METING_TYPES = ['playlist', 'song', 'album', 'artist'] as const
 const ID = /^[A-Za-z0-9_-]{1,96}$/
 export function isMetingConfigKey(key: string): boolean {
   return (METING_CONFIG_KEYS as readonly string[]).includes(key)

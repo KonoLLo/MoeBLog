@@ -15,7 +15,7 @@ import {
 } from 'lucide-vue-next'
 import { measure, within } from '@/lib/mediaRuntime'
 import { sameEdition, editionLabel } from '@/features/video/videoEdition'
-import { canApplyProbe, coolingDown, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality } from '@/features/video/videoQuality'
+import { canApplyProbe, coolingDown, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality, type LinePreference } from '@/features/video/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
 import { api } from '@/lib/api'
 import { useOwnerProgress } from '@/lib/ownerProgress'
@@ -23,7 +23,6 @@ import { isAbortError, RequestScope } from '@/lib/abort'
 import { toast } from '@/lib/toast'
 import { useVideoPlayer, type VideoDetail } from '@/features/video/useVideoPlayer'
 import VideoWorkspace from '@/features/video/VideoWorkspace.vue'
-import type { LinePreference } from '@/features/video/videoQuality'
 import { HISTORY_KEY, readVideoSetting, writeVideoSetting, historyKey, latestVideos, withoutVideo, videoPoster, mergeHistory, readLocalHistory, sameVideoProgress, saveLocalHistory, type ProgressItem } from '@/features/video/videoHistory'
 import { VideoLineQueue, type VideoSource } from '@/features/video/videoLines'
 import { resumeCandidates, resumeTarget } from '@/features/video/videoResume'
@@ -86,7 +85,7 @@ watch([ownerProgress.mode,ownerProgress.recent],()=>{
 
 const videoShelf = useVideoShelf(ownerProgress, history, levels)
 const emby = useVideoEmby(stage, ownerProgress.active)
-const { client: privateClient, follows: privateFollows, player: privatePlayer, playing: privatePlaying,
+const { client: privateClient, follows: privateFollows, playing: privatePlaying,
   seriesId: privateSeries, opened: privateOpen } = emby
 const {
   anime, animeTitle, douban, loading, loadHomeFeeds, spotlight, pendingTrending, loadTrending,
@@ -123,8 +122,9 @@ const detail = ref<VideoDetail | null>(null)
 const resumePoint = computed(() => detail.value ? videoShelf.progress(detail.value) : undefined)
 watch([detail,levels,ownerProgress.mode], ([d]) => { if (d) videoShelf.observe(d) })
 const epIndex = ref(-1)
-/** 备选源：同一时间只放最快的那个，其余留在这里 */
-const alternatives = ref<{ detail: VideoDetail; latency: number }[]>([])
+type Choice = { detail: VideoDetail; latency: number }
+/** 当前线路之外的可选源，按用户的线路偏好排序。 */
+const alternatives = ref<Choice[]>([])
 /** 当前这个源的响应耗时，毫秒 */
 const latency = ref(0)
 const picking = ref(false)
@@ -226,14 +226,14 @@ async function fetchSites(signal: AbortSignal) {
     const change = readVideoSetting('moe.tmdb.changed')
     const path = '/api/video/sites?v=4' + (change && /^(?:[\da-f-]{36}|off|worker)$/.test(change) ? '&tmdb=' + change : '')
     const r = await api<{ sites: (SourceLevel & { name: string })[]; trendingEnabled?: boolean; trendingRevision?: string }>(path, { signal })
-    if (!signal?.aborted) {
+    if (!signal.aborted) {
       void loadTrending(r.trendingEnabled ? r.trendingRevision || '' : null)
       siteList.value=r.sites||[]
       levels.value=levelMap(siteList.value)
       if (browseSite.value !== 'all' && !siteList.value.some(s => s.id === browseSite.value)) browseSite.value = 'all'
     }
   } catch {
-    if (!signal?.aborted) siteList.value = []
+    if (!signal.aborted) siteList.value = []
   } finally {
     if (!signal.aborted) posterReady.value = true
   }
@@ -246,14 +246,11 @@ function chooseSpotlight(item: SpotlightItem) {
 
 function visit(tab: VideoTab) {
   if (stage.value === tab) return
+  if ((tab === 'browse' || tab === 'shelf') && !siteList.value.length) void loadSites()
   if (tab === 'browse') {
-    if (!siteList.value.length) void loadSites()
     if (browseItems.value.length && !browseLoading.value) stage.value = 'browse'
     else pickBrowseSite(browseSite.value)
-  } else {
-    if (tab === 'shelf' && !siteList.value.length) void loadSites()
-    stage.value = tab
-  }
+  } else stage.value = tab
   window.scrollTo(0,0)
 }
 
@@ -265,16 +262,14 @@ function search() {
   void runSearch(query)
 }
 
-/** 已经拿到详情的全部源。播放源列表由它派生，所以后台补回来会自动上榜 */
 let chosenEdition: VideoDetail | null = null
 function compatible(target: VideoDetail) {
   const current = detail.value
   return !!current && sameEdition(current, target) && (!chosenEdition || sameEdition(chosenEdition, target))
 }
-let probed: { detail: VideoDetail; latency: number }[] = []
+/** 保存所有已返回详情的源，后续结果到达时同步更新备选线路。 */
+let probed: Choice[] = []
 
-/** 当前源之外的都算备用，按耗时排序 */
-type Choice = (typeof probed)[number]
 const savedPreference = readVideoSetting('video.linePreference')
 const linePreference = ref<LinePreference>(savedPreference === 'quality' || savedPreference === 'smooth' ? savedPreference : 'balanced')
 const score = (x: Choice) => rank(qualityKey(x.detail), x.latency, x.detail.episodes[0]?.direct ?? '', linePreference.value)
@@ -776,10 +771,7 @@ function backFromPlay(list = false) {
   void nextTick(() => window.scrollTo(0, listPosition))
 }
 
-/**
- * 新番不在采集站的列表里，但采集站大概率有同一部：拿片名去聚合搜索，
- * 命中就进站内播放页。确实一部都没有才退回 Bangumi 条目页。
- */
+/** 按片名匹配站内详情，找不到片源时再打开番剧条目。 */
 async function openAnime(it: AnimeItem) {
   const back = stage.value
   if (back !== 'home' && back !== 'schedule') return
@@ -790,7 +782,7 @@ async function openAnime(it: AnimeItem) {
     if (signal.aborted) return
     levels.value = scopeLevels
     const found = await aggregateSearch(it.title, ids, undefined, signal, { version })
-    if (signal?.aborted) return
+    if (signal.aborted) return
     const want = searchKey(it.title)
     const hit = found.find(x => searchKey(x.name) === want)
 
@@ -802,7 +794,7 @@ async function openAnime(it: AnimeItem) {
     }
     await openDetail(hit.sources, back, hit.pic || it.cover)
   } catch (e) {
-    if (isAbortError(e) || signal?.aborted) return
+    if (isAbortError(e) || signal.aborted) return
     toast(e instanceof Error ? e.message : '找播放源失败', 'err')
   }
 }
@@ -892,7 +884,7 @@ onBeforeUnmount(() => {
         :known-seasons="emby.seasonLists.value.get(privateSeries)" :grouped="!!emby.options.value"
         :client="privateClient" :follows="privateFollows" @play="emby.open" />
     </KeepAlive>
-    <EmbyPlayer v-if="privatePlaying" ref="privatePlayer" :item="privatePlaying" :client="privateClient"
+    <EmbyPlayer v-if="privatePlaying" :ref="emby.player" :item="privatePlaying" :client="privateClient"
       :follows="privateFollows" @back="emby.back" />
   </div>
 

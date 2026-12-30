@@ -90,7 +90,7 @@ export const FOOTER_FIELDS = [
   { key: 'footer_since', label: '建站年份', placeholder: '如 2024（用于版权年份区间）', maxlength: 4 },
 ]
 
-export const APPEARANCE_FIELDS = [
+const APPEARANCE_FIELDS = [
   { key: 'default_hue', label: '默认主题色相', placeholder: '345（0–360，留空用 345）', maxlength: 4 },
 ]
 

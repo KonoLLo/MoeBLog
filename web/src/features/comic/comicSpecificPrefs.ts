@@ -1,9 +1,9 @@
 // Independent, explicit local reader overrides. Only a digest and UI values
 // are stored; the digest is a lookup key, not an anonymity guarantee.
-export const COMIC_SPECIFIC_KEY = 'moe.comic.reader.overrides.v1'
-export const COMIC_SPECIFIC_LIMIT = 50
-export const COMIC_SPECIFIC_BYTES = 32 * 1024
-export type ComicSpecificValues = {
+const COMIC_SPECIFIC_KEY = 'moe.comic.reader.overrides.v1'
+const COMIC_SPECIFIC_LIMIT = 50
+const COMIC_SPECIFIC_BYTES = 32 * 1024
+type ComicSpecificValues = {
   pages:number; rtl:boolean; zoom:number; width:number; gap:number
   continuous:boolean; lowMemory:boolean; splitWide:boolean; dim:number
   immersivePageNumber:boolean; tapToTurnPages:boolean; reverseTapToTurnPages:boolean; singleCover:boolean; verticalSinglePage:boolean

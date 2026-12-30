@@ -1,7 +1,7 @@
 import type { Bindings } from './types'
 import { SITE_DEFAULTS, getPublicSiteConfig, siteEnabled } from './site'
 
-export interface MaintenanceConfig {
+interface MaintenanceConfig {
   enabled: boolean
   title: string
   message: string

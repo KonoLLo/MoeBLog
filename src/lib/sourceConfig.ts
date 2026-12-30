@@ -7,9 +7,7 @@ export interface SourceSecretColumns {
   headers: string | null
   comicProfile?: 'copy' | 'jm'
 }
-export type ConfigField = 'headers'
-export type ConfigUpdate = Partial<Record<ConfigField, string | null>>
-export type ParseConfigResult = { ok: true; update: ConfigUpdate } | { ok: false; error: string }
+type ParseConfigResult = { ok: true; update: { headers?: string | null } } | { ok: false; error: string }
 
 const MAX_HEADERS_RAW = 16_384
 const MAX_HEADER_COUNT = 50

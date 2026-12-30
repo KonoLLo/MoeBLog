@@ -1,4 +1,5 @@
 import type { Bookmark, Snapshot } from '@/lib/shelfTypes'
+import { itemKey } from './shelfUpdates'
 type Kind = 'book' | 'comic'
 type Store = Pick<Storage,'getItem'|'setItem'|'removeItem'>
 const keys = (kind:Kind) => ['moe.shelf.'+kind,'moe.shelf.'+kind+'.pos','moehub_'+kind+'_progress']
@@ -66,10 +67,10 @@ export function importBackup(kind:Kind, raw:string, store:Store) {
   if (data?.version!==1 || data.kind!==kind || !Array.isArray(data.items) ||
       !dictionary(data.positions) || !dictionary(data.history)) throw Error('备份类型或版本不匹配')
   const current = localData(kind,store)
-  const seen = new Set(current.items.map((b:any)=>JSON.stringify([b.source,b.id])))
+  const seen = new Set(current.items.map(itemKey))
   for (const b of data.items) {
     if (!text(b?.source) || !text(b.id) || !text(b.title)) throw Error('收藏格式有误')
-    const key = JSON.stringify([b.source,b.id])
+    const key = itemKey(b)
     if (seen.has(key)) continue
     seen.add(key)
     current.items.push({...metadata(b,kind),source:b.source,id:b.id,title:b.title,sub:typeof b.sub==='string'?b.sub:'',

@@ -1,8 +1,8 @@
 /** Pure rule structure and list algebra; no DOM, host capabilities, network,
  * source execution or URL handling. A separate caller owns every limit and
  * the policy for whether a selector may be evaluated at all. */
-export type SigmaOperator = '&&' | '||' | '%%'
-export interface OperatorScan {
+type SigmaOperator = '&&' | '||' | '%%'
+interface OperatorScan {
   parts:string[]
   operators:SigmaOperator[]
   balanced:boolean
@@ -32,7 +32,7 @@ export function scanSigmaOperators(rule:string):OperatorScan {
   return {parts,operators,balanced:!invalid&&!quote&&!stack.length}
 }
 
-export type SigmaUniformChain={operator:SigmaOperator;parts:string[]}
+type SigmaUniformChain={operator:SigmaOperator;parts:string[]}
 /** Only the proven homogeneous, ordinary-data subset goes through the new
  * engine. Do not select or reinterpret executable or ambiguous rules. */
 export function compileSigmaUniform(rule:string,allowed:readonly SigmaOperator[]):SigmaUniformChain|undefined{
@@ -70,7 +70,7 @@ export async function executeSigmaUniform<T>(chain:SigmaUniformChain,
   return chain.operator==='||'?[]:columns.flat()
 }
 
-export type SigmaTextTree = {rule:string}|{operator:'&&'|'||';children:SigmaTextTree[]}
+type SigmaTextTree = {rule:string}|{operator:'&&'|'||';children:SigmaTextTree[]}
 /** JSONPath/XPath getString selects the first top-level operator and splits
  * all occurrences of that operator before recursively handling subgroups.
  * Limited to ordinary textual metadata; no list, address or runtime caller. */

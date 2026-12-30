@@ -199,7 +199,7 @@ export function assetUrl(v?: string | null): string {
 }
 
 /** Live2D 模型地址：http(s) 或站内根路径，拒绝 `//`、反斜杠和伪协议。 */
-export function live2dModelUrl(v?: string | null): string {
+function live2dModelUrl(v?: string | null): string {
   const s = (v || '').trim()
   if (!s || /[\u0000-\u001f\u007f\\]/.test(s)) return ''
   if (/^https?:\/\//i.test(s)) {
@@ -220,9 +220,9 @@ export function live2dModelUrl(v?: string | null): string {
 }
 
 /** 默认看板娘模型。生产包不含 Whale 文件，需配置仓库 CDN 或独立模型地址。 */
-export const WHALE_LIVE2D_MODEL = '/deco/Whale/whale.model3.json'
+const WHALE_LIVE2D_MODEL = '/deco/Whale/whale.model3.json'
 export const DEFAULT_LIVE2D_MODEL = WHALE_LIVE2D_MODEL
-export const BUILTIN_LIVE2D_MODELS = [WHALE_LIVE2D_MODEL] as const
+const BUILTIN_LIVE2D_MODELS = [WHALE_LIVE2D_MODEL] as const
 
 function decodePathSafe(value: string): string {
   try {
@@ -233,7 +233,7 @@ function decodePathSafe(value: string): string {
 }
 
 /** 已下架的内置看板娘地址，运行时已不再加载，配置里出现时直接丢弃 */
-export function isLegacyLive2dModelUrl(raw?: string | null): boolean {
+function isLegacyLive2dModelUrl(raw?: string | null): boolean {
   const s = live2dModelUrl(raw)
   if (!s) return false
   let pathname = ''

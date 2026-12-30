@@ -24,7 +24,7 @@ const settings = useSiteSettings(emit, props.scope)
 trackDraft(() => settings.dirtyCount.value > 0)
 const {
   dirtyCount, saveHint, saving, save, loading, err, activeTab, selectTab, onTabKeydown,
-  tabs, dirtyTabs, tabListEl,
+  tabs, dirtyTabs,
 } = settings
 </script>
 
@@ -44,7 +44,7 @@ const {
     </Teleport>
 
     <div v-if="tabs.length > 1 && !loading && !err" class="st-toolbar">
-      <div ref="tabListEl" class="st-tabs" role="tablist" :aria-label="scope === 'site' ? '站点设置分组' : scope === 'maintenance' ? '系统维护分组' : '扩展服务分组'">
+      <div :ref="settings.tabListEl" class="st-tabs" role="tablist" :aria-label="scope === 'site' ? '站点设置分组' : scope === 'maintenance' ? '系统维护分组' : '扩展服务分组'">
         <button
           v-for="(tab, i) in tabs"
           :key="tab.id"

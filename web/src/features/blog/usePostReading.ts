@@ -1,8 +1,8 @@
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 
 /** 进度以正文滚出第一行和显示最后一行为起止点，不受评论、侧栏或页脚高度影响。 */
 export function usePostReading() {
-  const prose = ref<HTMLElement>()
+  const prose = useTemplateRef<HTMLElement>('prose')
   const activeId = ref('')
   const progress = ref(0)
   const wide = window.matchMedia('(min-width: 1181px)')
@@ -79,5 +79,5 @@ export function usePostReading() {
     cancelAnimationFrame(frame)
   })
 
-  return { prose, activeId, progress, desktop }
+  return { activeId, progress, desktop }
 }

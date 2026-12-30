@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 import { mockBucket } from './fixtures/maintenance.mjs'
 
 const origin = 'https://demo.invalid'
@@ -20,17 +21,7 @@ async function setup(t) {
   const sql = new DatabaseSync(':memory:')
   t.after(()=>sql.close())
   sql.exec('PRAGMA foreign_keys=ON')
-  const DB = {
-    prepare(query,values=[]) {
-      const all = () => ({results:sql.prepare(query).all(...values),meta:sql.prepare('SELECT changes() AS changes').get()})
-      return {bind:(...args)=>DB.prepare(query,args), all, run:all, first:()=>all().results[0]||null}
-    },
-    async batch(statements) {
-      sql.exec('BEGIN')
-      try { const r=statements.map(s=>s.all()); sql.exec('COMMIT'); return r }
-      catch(e) {sql.exec('ROLLBACK');throw e}
-    },
-  }
+  const DB = mockD1(sql)
   const {objects,bucket}=mockBucket()
   const env={DB,IMG_BUCKET:bucket,ADMIN_PASSWORD:password,BACKUP_SECRET:randomBytes(32).toString('hex'),
     SESSION_SECRET:'unit-test-session',CACHE:{async get(){return null},async delete(){},async put(){}}}

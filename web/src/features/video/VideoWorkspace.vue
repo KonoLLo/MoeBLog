@@ -25,10 +25,11 @@ const sideTab = defineModel<'eps' | 'src'>('sideTab', { default: 'eps' })
 const introOpen = ref(false)
 const introLong = computed(() => (props.content?.length || 0) > 180)
 const epsMenu = ref(false)
+const controls = useVideoCinema(sideTab, epsMenu, settingsOpen, webFull)
 const {
-  cinema, entry, main, side, drawerOpen, canPin, pinned, toolbar, clean,
+  cinema, drawerOpen, canPin, pinned, toolbar, clean,
   attachControls, enter, leave, closePanel, dismissFloating, toggleTab, openSources, togglePin, hideControls, wake, onPlayerClick,
-} = useVideoCinema(sideTab, epsMenu, settingsOpen, webFull)
+} = controls
 const settings = ref<InstanceType<typeof VideoSettings>>()
 function showEpisodes() {
   sideTab.value = 'eps'
@@ -59,7 +60,7 @@ function choose(index: number) {
       <button class="btn btn-ghost btn-sm" @click="emit('back')"><ArrowLeft class="size-4" />返回</button>
       <h1 class="v-title">{{ title }}</h1>
       <slot name="metadata" />
-      <button v-if="!empty" ref="entry" class="btn btn-ghost btn-sm ml-auto v-enter-cinema" @click="enter">
+      <button v-if="!empty" :ref="controls.entry" class="btn btn-ghost btn-sm ml-auto v-enter-cinema" @click="enter">
         <Tv class="size-4" />影院模式
       </button>
     </div>
@@ -67,7 +68,7 @@ function choose(index: number) {
     <slot v-if="!cinema" name="notice" />
     <div v-if="!empty" class="v-grid">
       <!-- 播放器列 -->
-      <div ref="main" class="v-main" :tabindex="cinema ? -1 : undefined" @click.capture="onPlayerClick">
+      <div :ref="controls.main" class="v-main" :tabindex="cinema ? -1 : undefined" @click.capture="onPlayerClick">
         <div class="player" :class="{ 'v-web-full': webFull }">
           <slot name="player" />
           <button v-if="webFull" class="v-exit" @click="webFull = false">退出网页全屏</button>
@@ -117,7 +118,7 @@ function choose(index: number) {
         </section>
       </div>
 
-      <aside id="v-playlist" ref="side" class="v-side" :class="{ open: drawerOpen }" :inert="cinema && !drawerOpen" aria-label="选集与换源">
+      <aside id="v-playlist" :ref="controls.side" class="v-side" :class="{ open: drawerOpen }" :inert="cinema && !drawerOpen" aria-label="选集与换源">
         <!-- 选集和换源合成一张卡：等宽页签 + 子行操作 + 按钮网格 -->
         <section class="card v-panel">
           <div class="v-panel-bar">

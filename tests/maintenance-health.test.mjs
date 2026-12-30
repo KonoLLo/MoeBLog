@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 
 const { default: app, runHealth } = await loadModule('src/modules/maintenance/health.ts')
 const { sourcePage } = await loadModule('src/modules/maintenance/healthMedia.ts')
@@ -15,13 +16,7 @@ async function fixture(t) {
   t.mock.method(Date, 'now', () => now)
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
-  const DB = {
-    prepare(query, args = []) {
-      const all = () => ({ results: db.prepare(query).all(...args), meta: db.prepare('SELECT changes() AS changes').get() })
-      return { bind: (...params) => DB.prepare(query, params), all, first: () => all().results[0] ?? null, run: all }
-    },
-    async batch(statements) { return statements.map(s => s.run()) },
-  }
+  const DB = mockD1(db)
   await ensureSchema(DB)
   const heads = []
   const env = {

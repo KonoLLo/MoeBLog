@@ -11,7 +11,7 @@ const TAGS = [
   ['travel','旅行'], ['full color','全彩'], ['webtoon','条漫'],
 ] as const
 
-export interface SearchTextSuggestion { value:string; label:string; detail:string }
+interface SearchTextSuggestion { value:string; label:string; detail:string }
 
 export function comicTagSuggestions(input:string): SearchTextSuggestion[] {
   if (typeof input !== 'string' || input.length > 40 || /[\u0000-\u001f\u007f]/.test(input)) return []

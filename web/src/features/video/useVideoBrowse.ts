@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { isAbortError, RequestScope } from '@/lib/abort'
+import { isAbortError, RequestScope, throwIfAborted } from '@/lib/abort'
 import { api } from '@/lib/api'
 import { mediaPages } from '@/lib/mediaPages'
 import { toast } from '@/lib/toast'
@@ -71,7 +71,7 @@ export function useVideoBrowse(mountSignal: AbortSignal, enterBrowse: () => void
     if (browseCategory.value === name && !browseErr.value) return
     browseCategory.value = name
     browseYear.value = ''
-    if (catalogNames.value.length) openBrowse(browseSite.value, 1)
+    if (catalogNames.value.length) openBrowse(browseSite.value)
   }
 
   const browseYears = computed(() => {
@@ -106,10 +106,7 @@ export function useVideoBrowse(mountSignal: AbortSignal, enterBrowse: () => void
   })
 
   /** 不搜索也能找片：按采集站翻最新列表，按展示页缓存各批次的剩余条目 */
-  let browseSeq = 0
-
-  async function openBrowse(site: 'all' | number = 'all', page = 1, reset = true) {
-    const seq = ++browseSeq
+  async function openBrowse(site: 'all' | number, page = 1, reset = true) {
     const signal = browseScope.next()
     enterBrowse()
     browseSite.value = site
@@ -129,12 +126,12 @@ export function useVideoBrowse(mountSignal: AbortSignal, enterBrowse: () => void
         const qs = 'page=' + upstreamPage + '&offset=' + upstreamOffset + (site === 'all' ? '' : '&site=' + site)
           + (browseCategory.value && catalogNames.value.length ? '&category=' + encodeURIComponent(browseCategory.value) : '')
         const r = await api<{ items: VideoItem[]; nextOffset?: number; hasNext: boolean }>('/api/video/browse?' + qs, { signal })
-        if (signal.aborted || seq !== browseSeq) throw new DOMException('Cancelled', 'AbortError')
+        throwIfAborted(signal)
         upstreamOffset = r.nextOffset || 0
         if (!upstreamOffset) upstreamPage++
         return { items: r.items || [], more: !!r.hasNext }
       }, reset)
-      if (seq !== browseSeq || signal.aborted) return
+      if (signal.aborted) return
       if (page > 1 && !batch.items.length) {
         browseHasNext.value = false
         return
@@ -143,15 +140,15 @@ export function useVideoBrowse(mountSignal: AbortSignal, enterBrowse: () => void
       browseItems.value = batch.items
       browseHasNext.value = batch.more
     } catch (e) {
-      if (isAbortError(e) || signal.aborted || seq !== browseSeq) return
+      if (isAbortError(e) || signal.aborted) return
       const message = e instanceof Error ? e.message : '加载失败'
       if (browseItems.value.length) toast(message, 'err')
       else browseErr.value = message
       return
     } finally {
-      if (seq === browseSeq && !signal.aborted) browseLoading.value = false
+      if (!signal.aborted) browseLoading.value = false
     }
-    if (seq === browseSeq && !signal.aborted) window.scrollTo({ top: 0, behavior: 'smooth' })
+    if (!signal.aborted) window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function gotoBrowsePage(page: number) {
@@ -165,7 +162,7 @@ export function useVideoBrowse(mountSignal: AbortSignal, enterBrowse: () => void
     void loadCategories()
     browseSort.value = 'default'
     browseYear.value = ''
-    openBrowse(site, 1)
+    openBrowse(site)
   }
 
   function clearBrowseFilters() {

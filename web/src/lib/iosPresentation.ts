@@ -4,7 +4,7 @@ export function isAppleTouch(device = navigator) {
 }
 
 // 键盘只覆盖聊天窗口。保持进入时的高度，旋转或分屏改变宽度时重新取值。
-export function tavernBounds(previous: {width:number; height:number} | undefined, width:number, height:number) {
+function tavernBounds(previous: {width:number; height:number} | undefined, width:number, height:number) {
   if (previous && Math.abs(previous.width - width) <= 1 && height < previous.height) return previous
   return {width, height}
 }

@@ -6,7 +6,7 @@ import type { SandboxState, SandboxBookState, SandboxChapterState } from './sand
 import { runtimeType, sourceMediaKind } from './legadoAddress'
 import { isPlainObjectRoot } from './sigmaStaticResolver'
 
-export interface SourceRuntime {
+interface SourceRuntime {
   state: SandboxState
   books: Map<string,SandboxBookState>
 }

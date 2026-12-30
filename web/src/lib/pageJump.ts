@@ -1,4 +1,4 @@
-export type PageJumpResult = { ok: true; page: number } | { ok: false; message: string }
+type PageJumpResult = { ok: true; page: number } | { ok: false; message: string }
 
 export function parsePageJump(raw: string, pages: number): PageJumpResult {
   const text = String(raw ?? '').normalize('NFKC').trim()

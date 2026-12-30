@@ -5,7 +5,7 @@ const publicField = /^(?:cache|count|counter|visits|lastUpdate|updatedAt|timesta
 
 type Value = string | number | boolean
 interface Snapshot { epoch: string; items: Record<string, Value> }
-export interface RuntimeChange { key: string; epoch: string; field: string; value?: unknown }
+interface RuntimeChange { key: string; epoch: string; field: string; value?: unknown }
 
 function safe(field: string, value: unknown): value is Value {
   if (typeof field !== 'string' || field.length > 64 || blocked.test(field) || !publicField.test(field)) return false

@@ -19,7 +19,7 @@ export interface CleanupOptions {
   script: ScriptMode
   rules: CleanupRule[]
 }
-export const CLEANUP_KEY = 'moe.book.cleanup.v1'
+const CLEANUP_KEY = 'moe.book.cleanup.v1'
 export const MAX_RULES = 100
 export const MAX_FILE = 512 * 1024
 export const defaults = (): CleanupOptions => ({

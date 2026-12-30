@@ -10,7 +10,7 @@ import { canRetryViaProxy, playbackMetrics, startPosition, videoFormat } from '.
 import type { ShakaSession } from './shakaSession'
 import { useSiteConfig } from '@/lib/siteConfig'
 
-export interface Episode {
+interface Episode {
   sourceIndex?: number
   name: string
   direct: string

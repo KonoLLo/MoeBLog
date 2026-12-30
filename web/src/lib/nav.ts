@@ -15,7 +15,7 @@ import {
 import type { Component } from 'vue'
 import { linkUrl } from '@/lib/siteConfig'
 
-export type NavGroup = 'main' | 'more'
+type NavGroup = 'main' | 'more'
 
 export interface NavItem {
   to: string
@@ -61,7 +61,7 @@ const ICONS: Record<string, Component> = {
   '/about/': Sparkles,
 }
 
-export function resolveNavIcon(url: string): Component {
+function resolveNavIcon(url: string): Component {
   return ICONS[url] ?? Link2
 }
 

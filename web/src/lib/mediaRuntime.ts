@@ -1,7 +1,7 @@
 import { rememberBookDiagnostic } from './bookDiagnostics'
 
 /** 只记录受控的阶段、数值和分类，不记录地址、关键词、原始异常或凭据。 */
-export type Sample = {
+type Sample = {
   type: '小说' | '漫画' | '视频'
   source: number
   stage: string
@@ -10,7 +10,7 @@ export type Sample = {
   at: number
 }
 const key = 'moe.media.samples.1'
-export function samples(): Sample[] {
+function samples(): Sample[] {
   try {
     return JSON.parse(sessionStorage.getItem(key) || '[]')
   } catch {
@@ -88,52 +88,5 @@ export async function within<T>(parent: AbortSignal, ms: number, run: (signal: A
   } finally {
     clearTimeout(timer)
     parent.removeEventListener('abort', cancel)
-  }
-}
-
-/** 一主一备。主源失败或超过宽限期再启动备用，首个有效结果胜出。 */
-export async function firstValid<T, R>(
-  choices: T[],
-  signal: AbortSignal,
-  run: (choice: T, active: AbortSignal) => Promise<R>,
-  valid: (value: R) => boolean,
-  delay = 1600,
-  onFailure?: (choice:T,error:unknown)=>void,
-): Promise<R | undefined> {
-  if (!choices.length || signal.aborted) return
-  const ctrl = new AbortController()
-  const stop = () => ctrl.abort()
-  signal.addEventListener('abort', stop, { once: true })
-  let cursor = 0
-  async function lane(): Promise<R> {
-    while (cursor < choices.length && !ctrl.signal.aborted) {
-      const item = choices[cursor++]
-      try {
-        const result = await within(ctrl.signal, 9500, (active) => run(item, active))
-        if (valid(result)) return result
-      } catch (error) {
-        if(!ctrl.signal.aborted) onFailure?.(item,error)
-        /* 继续下一个候选 */
-      }
-    }
-    throw new Error('没有可用结果')
-  }
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const tasks = [lane()]
-    if (choices.length > 1)
-      tasks.push(
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, delay)
-          ctrl.signal.addEventListener('abort', () => resolve(), { once: true })
-        }).then(lane),
-      )
-    return await Promise.any(tasks)
-  } catch {
-    return undefined
-  } finally {
-    clearTimeout(timer)
-    signal.removeEventListener('abort', stop)
-    stop()
   }
 }

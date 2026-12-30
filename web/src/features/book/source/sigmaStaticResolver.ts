@@ -463,18 +463,15 @@ export function resolveStaticLegacyHybridList(root:any,rule:string|undefined):El
 }
 /** A unique raw href, without URL transformation or evaluating source code.
  * Caller must still validate its origin, policy and context before use. */
-export function resolveStaticOrdinaryRawAttribute(root:any,rule:string|undefined,attribute:'href'|'src'):string|undefined {
-  if(typeof rule!=='string'||!['href','src'].includes(attribute))return
+export function resolveStaticOrdinaryHref(root:any,rule:string|undefined):string|undefined {
+  if(typeof rule!=='string')return
   const path=ordinaryStaticPath(rule)
-  if(!path||path.pop()!==attribute)return
+  if(!path||path.pop()!=='href')return
   if(path.length===1&&path[0]==='')path.pop()
   const nodes=ordinaryStaticNodes(root,path)
   if(!nodes?.length)return
-  const values=[...new Set(nodes.map(node=>node.getAttribute(attribute)??'').filter(Boolean))]
+  const values=[...new Set(nodes.map(node=>node.getAttribute('href')??'').filter(Boolean))]
   return values.length===1?values[0]:undefined
-}
-export function resolveStaticOrdinaryHref(root:any,rule:string|undefined):string|undefined {
-  return resolveStaticOrdinaryRawAttribute(root,rule,'href')
 }
 export function ordinaryStaticTextRule(rule:string|undefined):boolean {
   if(!rule?.trim())return false

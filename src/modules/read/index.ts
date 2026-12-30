@@ -1,10 +1,10 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { installSourceAdminRoutes } from '../../lib/sourceAdmin'
 import { subscriptionRoutes } from '../subscriptions'
 import { editBookRule } from '../../../shared/book/bookRuleFields'
 import { cached, invalidate } from '../../lib/cache'
-import { setSourceSpecial } from '../../lib/sourceLevel'
 import { BOOK_NON_AUDIO_SQL, isDedicatedAudioBookRule } from '../../lib/bookSourceKind'
 import { bookImportRows, validateBookImport, type BookImportIssue, type BookImportMapping } from '../../lib/bookImport'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
@@ -12,12 +12,8 @@ import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import {
   BOOK_PUBLIC_CONFIG_SUMMARY_COLUMNS,
   allowedHostsForSource,
-  bookPublicConfigSummary,
   isHostAllowed,
-  parseBookPublicConfigUpdate,
   invalidateSourceConfig,
-  type ConfigField,
-  type SourceSecretColumns,
 } from '../../lib/sourceConfig'
 
 const read = new Hono<{ Bindings: Bindings }>()
@@ -108,82 +104,7 @@ admin.get('/sources', async (c) => {
   return c.json({ sources: results ?? [] })
 })
 
-/** 更新源配置：缺省或空字符串保持原值，null 清除；响应只返回是否已配置 */
-admin.put('/sources/:id/config', async (c) => {
-  const id = Number(c.req.param('id'))
-  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-
-  let body: Record<string, unknown>
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-
-  const parsed = parseBookPublicConfigUpdate(body)
-  if (!parsed.ok) return c.json({ error: parsed.error }, 400)
-
-  const cur = await c.env.DB.prepare(`SELECT headers FROM book_sources WHERE id = ?`)
-    .bind(id)
-    .first<Record<string, string | number | null>>()
-  if (!cur) return c.json({ error: '书源不存在' }, 404)
-
-  const entries = Object.entries(parsed.update) as [ConfigField, string | null][]
-  const updates: [string, string | number | null][] = entries.map(([field, value]) => [field, value])
-  if (updates.length) {
-    const sets = updates.map(([field]) => `${field} = ?`).join(', ')
-    await c.env.DB.prepare(`UPDATE book_sources SET ${sets} WHERE id = ?`)
-      .bind(...updates.map(([, value]) => value), id)
-      .run()
-    await invalidateSourceConfig(c.env, 'book', id)
-  }
-
-  const next: Record<string, string | number | null> = { ...cur }
-  for (const [field, value] of updates) next[field] = value
-  return c.json({ ok: true, config: bookPublicConfigSummary(next as Partial<SourceSecretColumns>) })
-})
-
-/** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
-admin.put('/sources/order', async (c) => {
-  let body: { ids?: unknown }
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-  const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
-  if (!ids.length) return c.json({ error: '没有可排序的书源' }, 400)
-  if (ids.length > 100) return c.json({ error: '一次最多排 100 个' }, 400)
-
-  await c.env.DB.batch(
-    ids.map((id, i) => c.env.DB.prepare('UPDATE book_sources SET sort_order = ? WHERE id = ? AND sort_order IS NOT ?').bind(i, id, i)),
-  )
-  return c.json({ ok: true })
-})
-
-/** 批量启用 / 停用 / 删除 */
-admin.post('/sources/batch', async (c) => {
-  let body: { ids?: unknown; action?: unknown }
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-  const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
-  const action = String(body.action ?? '')
-  if (!ids.length) return c.json({ error: '没有选中任何书源' }, 400)
-  if (ids.length > 100) return c.json({ error: '一次最多操作 100 个' }, 400)
-  if (!['enable', 'disable', 'delete'].includes(action)) return c.json({ error: '操作不支持' }, 400)
-
-  const stmts = ids.map((id) =>
-    action === 'delete'
-      ? c.env.DB.prepare('DELETE FROM book_sources WHERE id = ?').bind(id)
-      : c.env.DB.prepare(`UPDATE book_sources SET enabled = ? WHERE id = ?${action === 'enable' ? ' AND ' + BOOK_NON_AUDIO_SQL : ''}`).bind(action === 'enable' ? 1 : 0, id),
-  )
-  await c.env.DB.batch(stmts)
-  await Promise.all(ids.map((id) => invalidateSourceConfig(c.env, 'book', id)))
-  return c.json({ ok: true, count: ids.length })
-})
+installSourceAdminRoutes(admin, 'book')
 
 admin.get('/sources/:id/config-summary', async(c)=>{
   const id=Number(c.req.param('id'))
@@ -288,14 +209,6 @@ admin.put('/sources/:id/rule-field', async c => {
   if(!result.meta.changes)return conflict()
   await invalidateSourceConfig(c.env,'book',id)
   return c.json({ok:true})
-})
-
-admin.put('/sources/:id/special', async c => {
-  const body = await c.req.json<{ special?: unknown }>().catch(() => null)
-  const result = await setSourceSpecial(c.env.DB, 'book_sources', Number(c.req.param('id')), body?.special)
-  if (result === 'invalid') return c.json({ error: '源 ID 或特殊标识无效' }, 400)
-  if (result === 'missing') return c.json({ error: '书源不存在' }, 404)
-  return c.json({ ok: true })
 })
 
 admin.put('/sources/:id', async (c) => {

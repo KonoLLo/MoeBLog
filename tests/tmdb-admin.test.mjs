@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 
 const { default: app } = await loadModule('src/index.ts')
 const admin = '/api/video/admin/tmdb'
@@ -20,23 +21,7 @@ async function fixture(t, secrets = {}) {
   t.mock.method(Date, 'now', () => today + day * 86_400_001)
   const sql = new DatabaseSync(':memory:')
   t.after(() => sql.close())
-  const DB = {
-    prepare(query, args = []) {
-      const all = () => {
-        const results = sql.prepare(query).all(...args)
-        return { results, meta: sql.prepare('SELECT changes() AS changes').get() }
-      }
-      return { bind: (...params) => DB.prepare(query, params), all, first: () => all().results[0] ?? null, run: all }
-    },
-    batch(statements) {
-      sql.exec('BEGIN')
-      try {
-        const results = statements.map(stmt => stmt.all())
-        sql.exec('COMMIT')
-        return results
-      } catch (e) { sql.exec('ROLLBACK'); throw e }
-    },
-  }
+  const DB = mockD1(sql)
   const kv = []
   const env = {
     DB, SESSION_SECRET: 'offline', ADMIN_PASSWORD: 'offline', ...secrets,

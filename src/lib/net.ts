@@ -133,13 +133,23 @@ export function bytesToB64url(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
+export async function hmacBase64url(secret: string, payload: string): Promise<string> {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload))
+  return bytesToB64url(new Uint8Array(sig))
+}
+
 export function b64urlEncode(str: string): string {
   return bytesToB64url(enc.encode(str))
 }
 
-export function b64urlDecode(s: string): string {
+export function b64urlToBytes(s: string): Uint8Array {
   const b = s.replace(/-/g, '+').replace(/_/g, '/')
   const pad = b + '='.repeat((4 - (b.length % 4)) % 4)
   const bin = atob(pad)
-  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)))
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0))
+}
+
+export function b64urlDecode(s: string): string {
+  return new TextDecoder().decode(b64urlToBytes(s))
 }

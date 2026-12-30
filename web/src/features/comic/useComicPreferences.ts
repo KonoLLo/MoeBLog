@@ -1,7 +1,7 @@
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, type Ref } from 'vue'
 import { toast } from '@/lib/toast'
-import { getComicSpecific, setComicSpecific, type ComicSpecificField, type ComicSpecificValues, type ComicSpecificPatch } from './comicSpecificPrefs'
-import type { Ref } from 'vue'
+import { getComicSpecific, setComicSpecific, type ComicSpecificField, type ComicSpecificPatch } from './comicSpecificPrefs'
+
 /** 漫画阅读设置单独一个键，不和小说共用 moehub_read_prefs，免得两边互相覆盖 */
 const PREF_KEY = 'moehub_comic_prefs'
 
@@ -17,13 +17,12 @@ export function useComicPreferences(specificEligible: Readonly<Ref<boolean>>) {
   const specificPrepared = ref(false)
   const rprefs = reactive({ pages:0,rtl:false,zoom:100,width: 900, gap: 6, autoHide: true,
     continuous:false, lowMemory:false, splitWide:false, dim:0 })
-  // Keep the existing global persisted fields and session-only controls
-  // separate from any explicitly chosen work-specific patch.
-  const globalReader = {...rprefs,immersivePageNumber:true,tapToTurnPages:true,reverseTapToTurnPages:false,singleCover:false,verticalSinglePage:false}
-  function currentReader():ComicSpecificValues {
+  function currentReader() {
     return {...rprefs,immersivePageNumber:immersivePageNumber.value,tapToTurnPages:tapToTurnPages.value,reverseTapToTurnPages:reverseTapToTurnPages.value,
       singleCover:singleCover.value,verticalSinglePage:verticalSinglePage.value}
   }
+  // 全局设置保留旧字段 autoHide，作品设置仅覆盖允许单独保存的字段。
+  const globalReader = currentReader()
   function applyReaderSpecific(key:string|null) {
     let patch:ComicSpecificPatch|undefined
     specificKey.value=key

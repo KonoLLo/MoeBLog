@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import type { Bindings } from './types'
 import { getSecret } from './secret'
-import { safeEqual } from './net'
+import { b64urlToBytes, bytesToB64url, hmacBase64url, safeEqual } from './net'
 
 type Env = { Bindings: Bindings }
 
@@ -10,25 +10,6 @@ const COOKIE = 'moehub_session'
 const SESSION_TTL = 7 * 24 * 3600
 
 const enc = new TextEncoder()
-
-function bytesToB64url(bytes: Uint8Array): string {
-  let bin = ''
-  for (const b of bytes) bin += String.fromCharCode(b)
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
-
-function b64urlToBytes(s: string): Uint8Array {
-  const b = s.replace(/-/g, '+').replace(/_/g, '/')
-  const pad = b + '='.repeat((4 - (b.length % 4)) % 4)
-  const bin = atob(pad)
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0))
-}
-
-async function hmac(secret: string, payload: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload))
-  return bytesToB64url(new Uint8Array(sig))
-}
 
 const SESSION_EPOCH_KEY = 'session_epoch'
 
@@ -56,11 +37,11 @@ export async function issueSession(env: Bindings, db: D1Database): Promise<strin
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL
   const epoch = await readEpoch(db)
   const secret = await getSecret(env, db, 'session')
-  const sig = await hmac(secret, `v2.${exp}.${epoch}`)
+  const sig = await hmacBase64url(secret, `v2.${exp}.${epoch}`)
   return `v2.${exp}.${epoch}.${sig}`
 }
 
-export async function validSession(env: Bindings, db: D1Database, token: string | undefined): Promise<boolean> {
+async function validSession(env: Bindings, db: D1Database, token: string | undefined): Promise<boolean> {
   if (!token) return false
   const parts = token.split('.')
   const now = Math.floor(Date.now() / 1000)
@@ -75,7 +56,7 @@ export async function validSession(env: Bindings, db: D1Database, token: string 
     epoch = Number(parts[2])
     sig = parts[3]
     if (!Number.isInteger(exp) || !Number.isInteger(epoch) || epoch < 0 || exp < now) return false
-    const expect = await hmac(secret, `v2.${exp}.${epoch}`)
+    const expect = await hmacBase64url(secret, `v2.${exp}.${epoch}`)
     if (!safeEqual(sig, expect)) return false
     try {
       return epoch === (await readEpoch(db))
@@ -88,7 +69,7 @@ export async function validSession(env: Bindings, db: D1Database, token: string 
     exp = Number(parts[0])
     sig = parts[1]
     if (!Number.isInteger(exp) || exp < now) return false
-    const expect = await hmac(secret, String(exp))
+    const expect = await hmacBase64url(secret, String(exp))
     if (!safeEqual(sig, expect)) return false
     try {
       return (await readEpoch(db)) === 0

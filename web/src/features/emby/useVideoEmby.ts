@@ -46,7 +46,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
     if (current) void recent.load(signal => resumeItems(current, signal), true)
   }
 
-  async function loadNext(renew = true) {
+  async function loadNext(renew: boolean) {
     const current = client.value
     if (!current) return
     const previous = next.data
@@ -127,7 +127,7 @@ export function useVideoEmby(stage: Readonly<Ref<string>>, admin: Readonly<Ref<b
     }
     ensureLists()
   }, { flush: 'sync' })
-  // 仅同名且片名缺少季号的追剧需要查季表。浏览器直接读影库，在本次连接中复用。
+  // 同名追剧缺少季号时才查季表，季表缓存的有效期独立于追剧列表。
   watch(series, (items, _, cleanup) => {
     const current = client.value
     if (!current || page.pending) return

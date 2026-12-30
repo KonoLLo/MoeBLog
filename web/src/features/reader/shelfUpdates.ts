@@ -17,7 +17,7 @@ export type ShelfScan = {
 export type ShelfItem = Bookmark & { resume?: boolean; readKey?: string; readTitle?: string; readAt?: number }
 export type Scanner = (entry: Bookmark, signal: AbortSignal) => Promise<ShelfScan>
 export type LibraryTools = { shelf: ReturnType<typeof useShelf>; scan: Scanner }
-export const itemKey = (entry:Bookmark) => JSON.stringify([entry.source,entry.id])
+export const itemKey = (entry: Pick<Bookmark, 'source' | 'id'>) => JSON.stringify([entry.source,entry.id])
 const CACHE_MS = 5 * 60_000
 
 type ShelfRow = ShelfItem & { index: number }
@@ -43,7 +43,7 @@ export function chapterId(key:string) {
   return (a>>>0).toString(36)+'-'+(b>>>0).toString(36)
 }
 
-export function snapshot(scan:ShelfScan, old?:Snapshot, now=Date.now()):Snapshot {
+function snapshot(scan:ShelfScan, old?:Snapshot, now=Date.now()):Snapshot {
   if (scan.warning || !scan.chapters.length) throw Error('目录不完整')
   const ids:string[]=[], aliases:Record<string,string>={}
   const known=new Set(old?.ids)
@@ -73,7 +73,7 @@ export function snapshot(scan:ShelfScan, old?:Snapshot, now=Date.now()):Snapshot
     ownerPending:old?.ownerPending && [...old.ownerPending,...added]}
 }
 
-export function unread(item:ShelfItem, positions:Set<string>, owner:boolean) {
+function unread(item:ShelfItem, positions:Set<string>, owner:boolean) {
   const data=item.snapshot
   if (!data) return
   const pending=owner ? data.ownerPending : data.guestPending

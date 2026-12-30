@@ -5,13 +5,13 @@ import { charge, refund } from './usage'
 
 const MAX_INPUT = 2000
 
-export interface Generated {
+interface Generated {
   summary: string
   tags: string[]
   seo: string
 }
 
-function clip(s: string): string {
+export function clipInput(s: string): string {
   return s.length > MAX_INPUT ? s.slice(0, MAX_INPUT) + '\n…（已截断）' : s
 }
 
@@ -26,10 +26,10 @@ function buildPrompt(title: string, content: string): string {
 标题：${title}
 
 正文：
-${clip(content)}`
+${clipInput(content)}`
 }
 
-function normalize(parsed: { summary?: string; tags?: string[]; seo?: string }): Generated {
+function normalize(parsed: Partial<Generated>): Generated {
   if (!parsed || typeof parsed !== 'object' || typeof parsed.summary !== 'string' || !parsed.summary.trim()) throw new Error('模型返回的摘要为空或格式不对')
   return {
     summary: parsed.summary.trim().slice(0, 400),
@@ -38,6 +38,13 @@ function normalize(parsed: { summary?: string; tags?: string[]; seo?: string }):
       : [],
     seo: String(parsed.seo ?? '').trim().slice(0, 160),
   }
+}
+
+async function requestContent(env: Bindings, title: string, content: string): Promise<Generated> {
+  const raw = await generate(env, buildPrompt(title, content), { temperature: 0.5, maxTokens: 600 })
+  const parsed = parseJson<Partial<Generated>>(raw)
+  if (!parsed) throw new Error('模型返回的格式不对，请重试')
+  return normalize(parsed)
 }
 
 /** 手动生成：返回结果给前端，不写库 */
@@ -50,10 +57,8 @@ export async function generateContent(
   if (!usage.ok) throw new Error(`今日内容生成额度已用完（${usage.used}/${usage.limit}）`)
 
   try {
-    const raw = await generate(env, buildPrompt(title, content), { temperature: 0.5, maxTokens: 600 })
-    const parsed = parseJson<{ summary?: string; tags?: string[]; seo?: string }>(raw)
-    if (!parsed) throw new Error('模型返回的格式不对，请重试')
-    return { data: normalize(parsed), used: usage.used, limit: usage.limit }
+    const data = await requestContent(env, title, content)
+    return { data, used: usage.used, limit: usage.limit }
   } catch (err) {
     await refund(env, 'generate', usage.day)
     throw err
@@ -71,14 +76,7 @@ export async function autoGenerate(env: Bindings, postId: number, title: string,
     if (!eligible) return
     usage = await charge(env, 'generate')
     if (!usage.ok) return
-    const raw = await generate(env, buildPrompt(title, content), { temperature: 0.5, maxTokens: 600 })
-    const parsed = parseJson<{ summary?: string; tags?: string[]; seo?: string }>(raw)
-    if (!parsed) {
-      await refund(env, 'generate', usage.day)
-      return
-    }
-
-    const g = normalize(parsed)
+    const g = await requestContent(env, title, content)
     const updated = await env.DB.prepare(
       "UPDATE posts SET ai_summary = ?, ai_seo = ?, ai_generated_at = ? WHERE id = ? AND status = 'published' AND title = ? AND content = ? AND ai_summary IS NULL",
     )

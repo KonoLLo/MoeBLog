@@ -4,7 +4,7 @@ import { versionedAssetUrl } from '@/lib/assets'
 import { abortError, isAbortError, onAbort, raceAbort, runShared, throwIfAborted, type SharedEntry } from '@/lib/abort'
 import { cacheDelete, cached, TTL } from '@/lib/sessionCache'
 
-export interface WorkerSource {
+interface WorkerSource {
   key: string
   script: string
   /** 旧缓存兼容标记，仅用于限制公开静态功能，不用于登录或注入凭据 */
@@ -75,7 +75,7 @@ let sourceRevision = 0
 let lastLoadResult: LoadedSourcesResult | null = null
 let reloadPromise: Promise<unknown> | null = null
 
-export interface LoadedSourcesResult {
+interface LoadedSourcesResult {
   loaded: LoadedSource[]
   failed: { key: string; error: string }[]
 }
@@ -458,5 +458,3 @@ export function invalidateComicRuntime(key: string, clear = false) {
   if (clear) clearRuntime(key)
   if (lastSources?.some(source => source.key === key)) lastSourcesSig = ''
 }
-
-export { isAbortError }

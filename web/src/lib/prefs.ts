@@ -2,9 +2,9 @@ import { reactive, watch } from 'vue'
 import { siteDark, siteHue } from './siteConfig'
 
 export type Wallpaper = 'solid' | 'banner' | 'full' | 'transparent'
-export type PostLayout = 'grid' | 'list'
+type PostLayout = 'grid' | 'list'
 
-export interface Prefs {
+interface Prefs {
   hue: number
   dark: boolean
   /** 头图形态：纯色 / 横幅 / 全屏 / 全屏透明 */

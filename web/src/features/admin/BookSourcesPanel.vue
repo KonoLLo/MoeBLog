@@ -4,7 +4,7 @@ import DefaultSource from "./DefaultSource.vue"
 import SourceSubscriptions from './SourceSubscriptions.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -14,7 +14,6 @@ import { useSourceOrder } from './sourceOrder'
 import SourceConfigModal from './SourceConfigModal.vue'
 import SourceModal from './SourceModal.vue'
 
-type FilterKey = 'all' | 'enabled' | 'disabled'
 type ModalTab = 'file' | 'paste'
 
 interface BookSourceRow {
@@ -87,9 +86,6 @@ function exportImportMapping(){
   setTimeout(()=>URL.revokeObjectURL(url),15000)
 }
 
-const filter = ref<FilterKey>('all')
-const query = ref('')
-
 async function load() {
   loading.value = true
   err.value = ''
@@ -97,7 +93,7 @@ async function load() {
     const r = await api<{ sources: BookSourceRow[] }>(BAPI + '/sources')
     sources.value = r.sources
     refreshDiagnostics()
-    pruneSelected()
+
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -106,47 +102,16 @@ async function load() {
   }
 }
 
-const { selected, toggleSel, clearSel, pruneSelected, move, batch } = useSourceOrder(
+const {
+  filter, query, counts, filtered, selected, allVisibleSelected,
+  toggleSel, toggleAllVisible, clearSel, move, batch,
+} = useSourceOrder(
   sources,
   BAPI + '/sources',
   '书源',
   load,
+  row => [row.source_url],
 )
-
-const counts = computed(() => {
-  const enabled = sources.value.filter((s) => s.enabled).length
-  return { all: sources.value.length, enabled, disabled: sources.value.length - enabled }
-})
-
-const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  return sources.value.filter((s) => {
-    if (filter.value === 'enabled' && !s.enabled) return false
-    if (filter.value === 'disabled' && s.enabled) return false
-    if (!q) return true
-    return s.name.toLowerCase().includes(q) || s.source_url.toLowerCase().includes(q)
-  })
-})
-
-const allVisibleSelected = computed(
-  () => filtered.value.length > 0 && filtered.value.every((s) => selected.value.has(s.id)),
-)
-
-function toggleAllVisible() {
-  const next = new Set(selected.value)
-  if (allVisibleSelected.value) {
-    for (const s of filtered.value) next.delete(s.id)
-  } else {
-    for (const s of filtered.value) next.add(s.id)
-  }
-  selected.value = next
-}
-
-watch(filtered, () => {
-  const visible = new Set(filtered.value.map((s) => s.id))
-  const next = new Set([...selected.value].filter((id) => visible.has(id)))
-  if (next.size !== selected.value.size) selected.value = next
-})
 
 function openImport() {
   modalTab.value = 'file'

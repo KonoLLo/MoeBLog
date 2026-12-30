@@ -4,7 +4,7 @@
  * AniList 走 GraphQL，作为备选。
  */
 
-export interface ScheduleItem {
+interface ScheduleItem {
   id: string
   title: string
   cover: string | null
@@ -14,7 +14,7 @@ export interface ScheduleItem {
   watchers: number | null
 }
 
-export interface ScheduleDay {
+interface ScheduleDay {
   weekday: number
   label: string
   items: ScheduleItem[]
@@ -47,7 +47,7 @@ export function proxyBangumiCover(cover: string | null, proxyBase: string): stri
 }
 
 /** 官方 Bangumi 接口基址：后台未配置 bangumi_api 时直连这里 */
-export const OFFICIAL_BANGUMI_API = 'https://api.bgm.tv'
+const OFFICIAL_BANGUMI_API = 'https://api.bgm.tv'
 
 /**
  * @param apiBase 数据源地址。可以是官方 api.bgm.tv，也可以是自建代理

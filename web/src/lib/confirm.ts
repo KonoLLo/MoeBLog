@@ -1,6 +1,6 @@
 import { ref } from 'vue'
 
-export interface ConfirmAsk {
+interface ConfirmAsk {
   title: string
   text?: string
   okText?: string

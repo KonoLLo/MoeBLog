@@ -3,7 +3,7 @@ export interface ChapterGroup {
   name: string | null
   indices: number[]
 }
-export interface ChapterDirectory {
+interface ChapterDirectory {
   groups: ChapterGroup[]
   locations: {group:number;offset:number}[]
 }

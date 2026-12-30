@@ -324,5 +324,3 @@ export function useBookLayout(
     cancelSwipe, scrollTop, resetPosition, capturePosition,
   }
 }
-
-export type BookLayout = ReturnType<typeof useBookLayout>

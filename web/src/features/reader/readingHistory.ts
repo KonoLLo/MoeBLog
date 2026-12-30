@@ -1,10 +1,10 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
-import { chapterId } from './shelfUpdates'
+import { chapterId, itemKey } from './shelfUpdates'
 import { toast } from '@/lib/toast'
 import { confirmDialog } from '@/lib/confirm'
 
 type HistoryMode = 'checking' | 'guest' | 'owner'
-export interface HistoryEntry {
+interface HistoryEntry {
   source: string
   id: string
   title: string
@@ -16,13 +16,13 @@ export interface HistoryEntry {
 }
 export type HistoryRow = HistoryEntry & { key: string }
 
-export function latestHistory(entries: HistoryEntry[]): HistoryRow[] {
+function latestHistory(entries: HistoryEntry[]): HistoryRow[] {
   const works = new Map<string, HistoryRow>()
   for (const entry of entries) {
     if (typeof entry.id !== 'string' || !entry.id || typeof entry.source !== 'string' || !entry.source ||
         typeof entry.title !== 'string' || !entry.title.trim() || typeof entry.chapter !== 'string' ||
         !Number.isSafeInteger(entry.at) || entry.at <= 0 || entry.at > 8640000000000000) continue
-    const key = JSON.stringify([entry.source, entry.id])
+    const key = itemKey(entry)
     if ((works.get(key)?.at ?? 0) < entry.at) works.set(key, { ...entry, key })
   }
   return [...works.values()].sort((a, b) => b.at - a.at)

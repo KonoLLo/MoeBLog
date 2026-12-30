@@ -21,27 +21,27 @@ export interface VideoItem {
   category: string | null
 }
 
-export interface Episode {
+interface Episode {
   name: string
   url: string
 }
 
 /** 一个视频在某个采集站上的一个播放源。苹果 CMS 用 $$$ 分隔多个源 */
-export interface PlaySource {
+interface PlaySource {
   name: string
   episodes: Episode[]
 }
 
-export interface VideoDetail extends VideoItem {
+interface VideoDetail extends VideoItem {
   actors: string | null
   director: string | null
   area: string | null
   score: number | null
   language: string | null
   content: string | null
-  /** 第一个源，兼容旧调用 */
+  /** 集数最多的线路，兼容旧调用 */
   episodes: Episode[]
-  /** 全部播放源，前端按延迟挑最快的 */
+  /** 所有线路，供前端选源 */
   sources: PlaySource[]
 }
 
@@ -226,7 +226,7 @@ export async function searchSite(site: SiteRow, query: string): Promise<VideoIte
  * 用 # 分集，$ 分「集名」和「地址」。
  */
 /** 解析单个播放源里的剧集：第1集$地址#第2集$地址 */
-export function parseEpisodes(raw: string | null): Episode[] {
+function parseEpisodes(raw: string | null): Episode[] {
   if (!raw) return []
   const out: Episode[] = []
 

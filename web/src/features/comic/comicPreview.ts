@@ -5,13 +5,13 @@ import { MAX_PUBLIC_IMAGE_BYTES } from '@/features/reader/publicBookImage.ts'
 export const MAX_PREVIEW_ITEMS = 144
 export const PREVIEW_PAGE_SIZE = 12
 export const PREVIEW_LOW_PAGE_SIZE = 6
-export const MAX_PREVIEW_SIDE = 8192
+const MAX_PREVIEW_SIDE = 8192
 export const MAX_PREVIEW_PIXELS = 8_000_000
 export const LOW_PREVIEW_PIXELS = 4_000_000
 const MAX_OUTPUT_SIDE = 320
 const MAX_COORD_LENGTH = 12
 
-export interface PixelRange { start: number; end: number }
+interface PixelRange { start: number; end: number }
 export interface PreviewEntry {
   url: string
   index: number
@@ -38,10 +38,10 @@ function publicPreviewUrl(address: string): string | null {
 }
 
 /** Only a terminal crop suffix is an inert local instruction, not part of the network URL. */
-export function parsePreviewEntry(
+function parsePreviewEntry(
   raw: unknown,
   index: number,
-  resolveAddress = publicPreviewUrl,
+  resolveAddress: typeof publicPreviewUrl,
 ): PreviewEntry | null {
   if (typeof raw !== 'string' || !raw || raw.length > 4200 || /[\x00-\x20\x7f\\]/.test(raw)) return null
   let address = raw
@@ -92,7 +92,7 @@ function fourcc(bytes: Uint8Array, at: number, text: string) {
 /** Preflight static PNG/JPEG/WebP dimensions before creating decoded pixels.
  * Reject animation, ambiguous frame sizes, and unknown raster variants rather
  * than rely on a successful full-size decode. The 8 MiB byte guard is upstream. */
-export function previewRasterSize(bytes: Uint8Array, mime: string): Size | null {
+function previewRasterSize(bytes: Uint8Array, mime: string): Size | null {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const n = bytes.length
   if (mime === 'image/png') {
@@ -179,13 +179,13 @@ export function previewRasterSize(bytes: Uint8Array, mime: string): Size | null 
   return null
 }
 
-export function allowedPreviewSize(size: Size | null, maxPixels = MAX_PREVIEW_PIXELS): boolean {
+function allowedPreviewSize(size: Size | null, maxPixels: number): boolean {
   return !!size && Number.isSafeInteger(size.width) && Number.isSafeInteger(size.height) &&
     size.width > 0 && size.height > 0 && size.width <= MAX_PREVIEW_SIDE &&
     size.height <= MAX_PREVIEW_SIDE && size.width * size.height <= Math.min(maxPixels, MAX_PREVIEW_PIXELS)
 }
 
-export function previewBounds(entry: PreviewEntry, size: Size) {
+function previewBounds(entry: PreviewEntry, size: Size) {
   const x = entry.x ?? { start: 0, end: size.width }
   const y = entry.y ?? { start: 0, end: size.height }
   if (!Number.isFinite(x.start) || !Number.isFinite(x.end) || !Number.isFinite(y.start) || !Number.isFinite(y.end) ||

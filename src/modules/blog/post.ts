@@ -24,7 +24,7 @@ export const POST_PUBLIC_COLUMNS =
   'id, slug, title, excerpt, category, tags, pinned, views, ai_summary, cover, created_at'
 
 /** 正文里的第一张图当封面。文章没单独存封面字段，列表页就靠它 */
-export function firstImage(markdown: string | null | undefined): string | null {
+function firstImage(markdown: string | null | undefined): string | null {
   if (!markdown) return null
   const m = markdown.match(/!\[[^\]]*\]\(([^)\s]+)\)/)
   return m ? m[1] : null

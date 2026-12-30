@@ -44,7 +44,7 @@ export async function charge(
   const limits = await readLimits(env)
   const limit = limits.items[cat]
 
-  const stats = await env.DB.prepare(
+  const readStats = () => env.DB.prepare(
     `SELECT
        (SELECT count FROM ai_usage WHERE day = ? AND category = ?) AS used,
        (SELECT COALESCE(SUM(count), 0) FROM ai_usage WHERE day = ?) AS total`,
@@ -52,6 +52,7 @@ export async function charge(
     .bind(day, cat, day)
     .first<{ used: number | null; total: number | null }>()
 
+  const stats = await readStats()
   const used = Number(stats?.used ?? 0)
   const total = Number(stats?.total ?? 0)
   if (used >= limit || total >= limits.daily) {
@@ -67,13 +68,7 @@ export async function charge(
     ).bind(day, cat, limit, day, limits.daily),
   ])
   if (!updated.meta.changes) {
-    const latest = await env.DB.prepare(
-      `SELECT
-         (SELECT count FROM ai_usage WHERE day = ? AND category = ?) AS used,
-         (SELECT COALESCE(SUM(count), 0) FROM ai_usage WHERE day = ?) AS total`,
-    )
-      .bind(day, cat, day)
-      .first<{ used: number | null; total: number | null }>()
+    const latest = await readStats()
     return { ok: false, used: Number(latest?.used ?? used), limit }
   }
 

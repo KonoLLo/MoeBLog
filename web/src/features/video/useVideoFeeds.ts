@@ -20,6 +20,7 @@ export interface AnimeDay {
 }
 
 const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+const currentWeekday = () => new Date().getDay() || 7
 
 /** 豆瓣榜单：首页的热门分区。采集站只有片名没有热度，榜单告诉人现在什么火 */
 interface DoubanItem {
@@ -38,7 +39,7 @@ const DOUBAN_SECTIONS = [
 /** 首页的新番和豆瓣榜单在首次进入首页时并发加载。 */
 export function useVideoFeeds(mountSignal: AbortSignal) {
   const loading = ref(true)
-  const today = ref(new Date().getDay() || 7)
+  const today = ref(currentWeekday())
   const schedule = shallowRef<AnimeDay[]>([])
   const scheduleLoading = ref(false)
   const scheduleError = ref('')
@@ -87,7 +88,7 @@ export function useVideoFeeds(mountSignal: AbortSignal) {
   let scheduleRequest: Promise<void> | undefined
   function loadSchedule(retry = false) {
     if (mountSignal.aborted) return
-    today.value = new Date().getDay() || 7
+    today.value = currentWeekday()
     if (!scheduleRequest || (retry && !scheduleLoading.value)) scheduleRequest = fetchSchedule()
     return scheduleRequest
   }

@@ -7,6 +7,7 @@ import {
   b64urlDecode,
   b64urlEncode,
   fetchWithTimeout,
+  hmacBase64url,
   readBoundedBody,
   withIdleStreamTimeout,
   parsePublicHttpUrl,
@@ -16,18 +17,8 @@ import { isPublicHost } from '../../../shared/validation/publicHost'
 
 type Env = { Bindings: Bindings }
 
-const enc = new TextEncoder()
-
 function normalizeHost(host: string): string {
   return host.trim().toLowerCase().replace(/\.+$/, '')
-}
-
-async function hmac(secret: string, payload: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const sig = await crypto.subtle.sign('HMAC', key, enc.encode(payload))
-  let bin = ''
-  for (const b of new Uint8Array(sig)) bin += String.fromCharCode(b)
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 export async function makeStreamKey(
@@ -47,7 +38,7 @@ export async function makeStreamKey(
   }
   const list = [...hosts].sort()
   const exp = Math.floor(Date.now() / 1000) + ttlSec
-  const sig = await hmac(await getSecret(env, db, 'stream'), `${url}|${referer}|${exp}|${list.join(',')}`)
+  const sig = await hmacBase64url(await getSecret(env, db, 'stream'), `${url}|${referer}|${exp}|${list.join(',')}`)
   return b64urlEncode(JSON.stringify({ u: url, r: referer, e: exp, s: sig, h: list }))
 }
 
@@ -58,7 +49,7 @@ interface StreamKey {
   hosts: string[]
 }
 
-export async function parseStreamKey(env: Bindings, db: D1Database, key: string): Promise<StreamKey | null> {
+async function parseStreamKey(env: Bindings, db: D1Database, key: string): Promise<StreamKey | null> {
   try {
     const o = JSON.parse(b64urlDecode(key))
     if (typeof o.u !== 'string' || typeof o.e !== 'number' || typeof o.s !== 'string') return null
@@ -87,7 +78,7 @@ export async function parseStreamKey(env: Bindings, db: D1Database, key: string)
       payload = `${o.u}|${referer}|${o.e}`
     }
 
-    const expect = await hmac(await getSecret(env, db, 'stream'), payload)
+    const expect = await hmacBase64url(await getSecret(env, db, 'stream'), payload)
     if (!safeEqual(expect, o.s)) return null
     return { base: o.u, referer, exp: o.e, hosts }
   } catch {

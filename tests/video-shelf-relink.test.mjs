@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 
 const { default: app } = await loadModule('src/index.ts')
 const { videoShelfKey } = await loadModule('shared/media/videoShelf.ts')
@@ -20,16 +21,7 @@ async function fixture(t) {
     sql.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'))
   }
   sql.exec('ALTER TABLE video_sites ADD COLUMN is_special INTEGER NOT NULL DEFAULT 0')
-  const DB = {
-    prepare(query, args = []) {
-      const all = () => {
-        const results = sql.prepare(query).all(...args)
-        return { results, meta: sql.prepare('SELECT changes() AS changes').get() }
-      }
-      return { bind: (...values) => DB.prepare(query, values), all, run: all, first: () => all().results[0] ?? null }
-    },
-    batch(statements) { return statements.map(statement => statement.all()) },
-  }
+  const DB = mockD1(sql)
   const env = { DB, SESSION_SECRET: 'offline', ADMIN_PASSWORD: 'offline', CACHE: { get() {}, put() {} } }
   const login = await app.request('/api/auth/login', { method: 'POST', body: JSON.stringify({ password: 'offline' }) }, env)
   assert.equal(login.status, 200)

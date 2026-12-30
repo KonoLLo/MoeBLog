@@ -46,7 +46,7 @@ function boundedNetResponse(raw: SandboxNetResponse): SandboxNetResponse {
   return {status:Number.isInteger(raw.status)&&raw.status>=100&&raw.status<=599?raw.status:0,body:typeof raw.body==='string'?raw.body:'',headers}
 }
 
-export interface SandboxBookMetadata { name?: string; author?: string; abstract?: string }
+interface SandboxBookMetadata { name?: string; author?: string; abstract?: string }
 export interface SandboxBookState { type: number; values: Record<string,string>; metadata?: SandboxBookMetadata }
 export interface SandboxChapterState { values: Record<string,string>; title?: string; index?: number }
 function boundedMetadata(raw: unknown): SandboxBookMetadata {
@@ -257,7 +257,7 @@ function parseMissing(raw: unknown): SandboxNetRequest[] {
   return out
 }
 
-export function netKey(req: SandboxNetRequest): string {
+function netKey(req: SandboxNetRequest): string {
   const headers = Object.keys(req.headers)
     .sort()
     .map((k) => [k.toLowerCase(), String(req.headers[k] ?? '')])

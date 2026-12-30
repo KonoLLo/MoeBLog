@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { compileScript, parse } from 'vue/compiler-sfc'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 
 const { normalizeEmbyUrl } = await loadModule('shared/media/emby.ts')
 const { default: app } = await loadModule('src/index.ts')
@@ -39,23 +40,7 @@ async function fixture(t) {
   t.mock.method(Date, 'now', () => today + day * 86_400_001)
   const sql = new DatabaseSync(':memory:')
   t.after(() => sql.close())
-  const DB = {
-    prepare(query, args = []) {
-      const all = () => {
-        const results = sql.prepare(query).all(...args)
-        return { results, meta: sql.prepare('SELECT changes() AS changes').get() }
-      }
-      return { bind: (...params) => DB.prepare(query, params), all, first: () => all().results[0] ?? null, run: all }
-    },
-    batch(statements) {
-      sql.exec('BEGIN')
-      try {
-        const results = statements.map(stmt => stmt.all())
-        sql.exec('COMMIT')
-        return results
-      } catch (e) { sql.exec('ROLLBACK'); throw e }
-    },
-  }
+  const DB = mockD1(sql)
   const kv = []
   const env = {
     DB, SESSION_SECRET: 'offline', ADMIN_PASSWORD: 'offline',

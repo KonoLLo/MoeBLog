@@ -1,9 +1,47 @@
-import { computed, ref, onScopeDispose, watch } from 'vue'
-import type { OwnerPositions } from '@/lib/ownerProgress'
+import { computed, ref, onBeforeUnmount, onMounted, onScopeDispose, watch } from 'vue'
+import { useOwnerProgress, type OwnerPositions } from '@/lib/ownerProgress'
 import { mediaBookmark } from '@shared/media/mediaShelf'
 import type { Bookmark } from '@/lib/shelfTypes'
 import { chapterId, itemKey } from './shelfUpdates'
 import { toast } from '@/lib/toast'
+
+// 登录状态确认前不读取访客记录。云端记录只在内存中使用。
+export function useReadingProgress<T extends { at: number }>(
+  kind: 'book' | 'comic',
+  update: (records: Record<string, T>) => void,
+) {
+  const ownerProgress = useOwnerProgress<T>(kind)
+  const key = 'moehub_' + kind + '_progress'
+  function readProgress(): Record<string, T> {
+    if (ownerProgress.mode.value === 'checking') return {}
+    if (ownerProgress.active.value) return ownerProgress.recent.value
+    try {
+      const records = JSON.parse(localStorage.getItem(key) || '{}')
+      if (!records || Array.isArray(records) || typeof records !== 'object') return {}
+      return Object.fromEntries(Object.entries<T>(records).filter(([, item]) => item && Number.isFinite(item.at)))
+    } catch {
+      return {}
+    }
+  }
+  function loadRecent() {
+    update(readProgress())
+  }
+  function writeGuestProgress(records: Record<string, T>) {
+    if (ownerProgress.mode.value !== 'guest') return
+    try { localStorage.setItem(key, JSON.stringify(records)) } catch {
+      toast('本机空间不足或浏览器禁止保存，未能记录阅读进度','err')
+      return
+    }
+    loadRecent()
+  }
+  function syncProgress(event: StorageEvent) {
+    if (event.key === key || event.key === null) loadRecent()
+  }
+  watch([ownerProgress.mode, ownerProgress.recent], loadRecent)
+  onMounted(() => window.addEventListener('storage', syncProgress))
+  onBeforeUnmount(() => window.removeEventListener('storage', syncProgress))
+  return { ownerProgress, readProgress, writeGuestProgress, loadRecent }
+}
 
 export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
   const key = 'moe.shelf.' + kind
@@ -100,10 +138,11 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
     return write(rows=>rows.map(row=>keys.has(itemKey(row))?change(row):row).filter((x):x is Bookmark=>!!x))
   }
   function toggle(item: Bookmark) {
-    const existing=items.value.find(row=>itemKey(row)===itemKey(item))
+    const id=itemKey(item)
+    const existing=items.value.find(row=>itemKey(row)===id)
     if (existing?.pictures?.length && !confirm('取消收藏也会移除此作品的图片索引，确定继续？')) return
     return write(rows=> {
-      const others=rows.filter(row=>itemKey(row)!==itemKey(item))
+      const others=rows.filter(row=>itemKey(row)!==id)
       return existing ? others : [{...item,addedAt:Date.now()},...others]
     })
   }
@@ -127,7 +166,7 @@ export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
     async function next(){
       while(pending.length&&!covers.signal.aborted){
         const entry=pending.shift()!
-        const id=JSON.stringify([entry.source,entry.id])
+        const id=itemKey(entry)
         if(attempted.has(id))continue
         attempted.add(id)
         try{

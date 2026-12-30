@@ -4,7 +4,7 @@ const keyCache = new Map<string, { key: string; exp: number }>()
 const keyPending = new Map<string, SharedEntry>()
 
 /** 台湾小说网的图床（img.cuoceng.com）会把 WebP 标成 application/octet-stream，Safari 下不显示，需走本站代理修正类型 */
-export function needsImageProxy(url: string): boolean {
+function needsImageProxy(url: string): boolean {
   try {
     const host = new URL(url).hostname.toLowerCase()
     return host === 'cuoceng.com' || host.endsWith('.cuoceng.com')

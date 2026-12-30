@@ -119,9 +119,7 @@ function filterSelector(raw:string):FilterComparison|undefined {
   return {kind:'filter',fields:tokens.map(t=>t.selector as Extract<JsonSelector,{kind:'field'}>),op,value}
 }
 
-/** Understand only literal data predicates. No script, regex, helper
- * invocation or dynamic path evaluation. Enabled explicitly by the ordinary
- * static text resolver, not the existing sandbox/required-field caller. */
+/** 静态文本解析器可显式开启组合条件，仅解析字面量，不执行脚本或动态路径。 */
 function literalLogicalFilter(raw:string):JsonSelector|undefined {
   if(!raw.startsWith('?(')||!raw.endsWith(')')||raw.length>2048)return
   let nodes=0
@@ -215,11 +213,9 @@ function tokenize(path:string,filters=true,logical=false):JsonToken[]|undefined 
   return tokens
 }
 
-// Strict mode is used only by the bounded local interleave bridge: malformed
-// or over-budget operand must not silently turn into an empty column. A shared
-// budget keeps all columns within the existing single-evaluation JSONPath cap.
-export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:{remaining:number};requirePath?:boolean;logicalFilters?:boolean}):any {
-  const tokens=tokenize(path,true,options?.logicalFilters===true&&!options?.requirePath)
+// 严格模式下规则无效或超出预算时抛错，多列解析可共用同一预算。
+export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:{remaining:number};logicalFilters?:boolean}):any {
+  const tokens=tokenize(path,true,options?.logicalFilters===true)
   if(!tokens){if(options?.strict)throw Error('JSONPath rule invalid');return ''}
   let nodes=[root],many=false
   const budget=options?.budget??{remaining:50000}
@@ -232,7 +228,6 @@ export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:
   }
   const field=(node:any,sel:Extract<JsonSelector,{kind:'field'}>):any[]=>{
     const key=Array.isArray(node)&&sel.index!==undefined?String(sel.index<0?node.length+sel.index:sel.index):sel.key
-    if(options?.requirePath&&(!node||typeof node!=='object'||Array.isArray(node)!==(sel.index!==undefined)||!Object.hasOwn(node,key)))throw Error('JSONPath required field missing')
     return node!=null&&Object.hasOwn(node,key)?[node[key]]:[]
   }
   function matches(child:any,selector:LiteralPredicate):boolean {
@@ -257,10 +252,10 @@ export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:
     spend()
     switch(selector.kind){
       case 'field':return field(node,selector)
-      case 'wildcard':if(options?.requirePath&&!Array.isArray(node))throw Error('JSONPath expected array');return children(node)
+      case 'wildcard':return children(node)
       case 'union':spend(selector.fields.length);return selector.fields.flatMap(f=>field(node,f))
       case 'slice':{
-        if(!Array.isArray(node)){if(options?.requirePath)throw Error('JSONPath expected array');return []}
+        if(!Array.isArray(node))return []
         const {step}=selector,len=node.length
         const normalize=(n:number|undefined,def:number,low:number,high:number)=>
           n===undefined?def:Math.max(low,Math.min(high,n<0?len+n:n))
@@ -296,32 +291,4 @@ export function jsonPath(root:any,path:string,options?:{strict?:boolean;budget?:
     }
   }catch(e){if(options?.strict)throw e;return ''}
   return many?nodes:(nodes[0]??'')
-}
-
-
-/** Narrow private response-only projection policy, using the same public
- * parser/evaluator rather than adding a new rule engine. No recursive
- * traversal, filter expression, script, URL or sensitive object property. */
-const privateKey=(key:string)=>/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(key)&&!['__proto__','prototype','constructor'].includes(key.toLowerCase())&&!/token|cookie|authorization|password|device|secret|credential|session|header/i.test(key)
-const privateIndex=(i:number|undefined)=>i===undefined||Number.isSafeInteger(i)&&i>=-100&&i<=100
-function privateField(field:Extract<JsonSelector,{kind:'field'}>){
- return field.index!==undefined?privateIndex(field.index):privateKey(field.key)
-}
-export function normalizePrivateJsonPath(raw:unknown):string|null{
- if(typeof raw!=='string'||raw.length>256)return null
- const text=raw.trim().replace(/^@json:\s*/i,'')
- if(!/^\$(?:\.|\[)/.test(text))return null
- const tokens=tokenize(text,false)
- if(!tokens||tokens.length<1||tokens.length>12)return null
- for(const {recursive,selector:s} of tokens){
-  if(recursive||s.kind==='filter'||s.kind==='logicalFilter')return null
-  if(s.kind==='field'&&!privateField(s)||s.kind==='union'&&(s.fields.length>16||!s.fields.every(privateField)))return null
-  if(s.kind==='slice'&&(!privateIndex(s.start)||!privateIndex(s.end)||!privateIndex(s.step)))return null
- }
- return text
-}
-export function privateJsonPath(root:unknown,raw:unknown,budget:{remaining:number}):unknown{
- const normalized=normalizePrivateJsonPath(raw)
- if(!normalized)throw Error('private JSONPath rejected')
- return jsonPath(root,normalized,{strict:true,requirePath:true,budget})
 }

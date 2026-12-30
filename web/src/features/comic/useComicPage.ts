@@ -1,8 +1,7 @@
 import { toast } from '@/lib/toast'
-import { episodeKey } from './navigation'
+import { episodeKey, useComicNavigation } from './navigation'
 import type { Picture } from '@/lib/shelfTypes'
 import type { HistoryRow } from '@/features/reader/readingHistory'
-import { useComicNavigation } from './navigation'
 import { useComicSources } from './useComicSources'
 import { useComicSearch } from './useComicSearch'
 import { useComicDiscovery } from './useComicDiscovery'
@@ -43,15 +42,15 @@ export function useComicPage() {
     await book.openComic(item.source, item.id)
     if (seq !== entrySeq || mode !== library.ownerProgress.mode.value) return
     const current = book.curComic.value
-    if (picture && nav.stage.value==='detail' && current?.comicId===item.id && current.sourceKey===item.source) {
+    if (nav.stage.value !== 'detail' || current?.comicId !== item.id || current.sourceKey !== item.source) return
+    if (picture) {
       const ep=book.episodes.value.find(ep=>episodeKey(current,ep)===picture.chapter)
       if (!ep) return toast('原章节已失效或目录加载失败','err')
       return reader.openReader(ep,false,false,undefined,picture.page)
     }
-    if (resume && nav.stage.value === 'detail' && current?.comicId === item.id && current.sourceKey === item.source) {
-      if (book.recentEp.value) reader.resumeComic()
-      else if (!nav.err.value) toast('未找到上次阅读的章节，请从目录选择', 'info')
-    }
+    if (!resume) return
+    if (book.recentEp.value) reader.resumeComic()
+    else if (!nav.err.value) toast('未找到上次阅读的章节，请从目录选择', 'info')
   }
 
   function backHome() {

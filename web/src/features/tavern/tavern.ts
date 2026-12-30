@@ -12,7 +12,7 @@ const cfg = useSiteConfig()
  * 只接受 http(s) 地址，拒绝 javascript:/data: 等协议和带用户名密码的 URL，
  * 避免后台配置被写成脚本或把凭据带进 iframe 地址。
  */
-export function normalizeTavernUrl(raw?: string | null): string {
+function normalizeTavernUrl(raw?: string | null): string {
   const s = (raw ?? '').trim()
   if (!s) return ''
   try {

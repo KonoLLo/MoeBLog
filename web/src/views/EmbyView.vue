@@ -7,7 +7,8 @@ import EmbyServerPicker from '@/features/emby/EmbyServerPicker.vue'
 const EmbyLibrary = defineAsyncComponent(() => import('@/features/emby/EmbyLibrary.vue'))
 const EmbyPlayer = defineAsyncComponent(() => import('@/features/emby/EmbyPlayer.vue'))
 const library = ref<InstanceType<typeof EmbyLibrary>>()
-const { servers, selected, server, phase, busy, error, client, follows, playing, player, verify, changeServer, open, back } = useEmbySession()
+const session = useEmbySession()
+const { servers, selected, server, phase, busy, error, client, follows, playing, verify, changeServer, open, back } = session
 </script>
 
 <template>
@@ -27,7 +28,7 @@ const { servers, selected, server, phase, busy, error, client, follows, playing,
           </template>
         </EmbyLibrary>
       </KeepAlive>
-      <EmbyPlayer v-if="playing" ref="player" :client="client" :follows="follows" :item="playing" @back="back" />
+      <EmbyPlayer v-if="playing" :ref="session.player" :client="client" :follows="follows" :item="playing" @back="back" />
     </div>
     <section v-else class="card access">
       <div v-if="phase === 'loading'" class="hint" role="status"><Loader2 class="animate-spin" :size="18" />正在读取影库设置…</div>
@@ -66,8 +67,10 @@ const { servers, selected, server, phase, busy, error, client, follows, playing,
 .emby-heading { flex-wrap:wrap; margin-bottom:24px; gap:12px 20px }
 h1 { font-weight:800; font-size:22px }
 h1 svg,.symbol,.retry { color:var(--primary) }
-.access { width:min(100%,430px); margin:clamp(28px,6vh,80px) auto; padding:clamp(20px,4vw,32px) }
-.access { display:flex; flex-direction:column; gap:16px; min-width:0 }
+.access {
+  width:min(100%,430px); margin:clamp(28px,6vh,80px) auto; padding:clamp(20px,4vw,32px);
+  display:flex; flex-direction:column; gap:16px; min-width:0
+}
 h2 { font-size:22px; font-weight:750 }
 .access p { font-size:13px; font-weight:400; line-height:1.75; overflow-wrap:anywhere }
 .access p:not([role=alert]) { color:var(--color-text-muted) }

@@ -20,7 +20,7 @@ function diagnostic(raw:unknown):BookDiagnostic|undefined{
      typeof ms!=='number'||!Number.isSafeInteger(ms)||ms<0||ms>3600000)return
   return {source,stage,state,at,ms}
 }
-export function mergeBookDiagnostics(raw:unknown,next?:unknown):BookDiagnostic[]{
+function mergeBookDiagnostics(raw:unknown,next?:unknown):BookDiagnostic[]{
   const rows=Array.isArray(raw)?raw.slice(0,limit):[]
   const map=new Map<string,BookDiagnostic>()
   for(const value of [next,...rows]){

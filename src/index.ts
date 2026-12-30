@@ -82,8 +82,7 @@ app.use('/api/*', rateLimit())
 // 60 的额度连一页列表都撑不住。转发本身有签名密钥把着，放宽只影响滥用时的量级。
 app.use('/proxy/*', rateLimit(600))
 
-// 一键部署时平台不会替我们跑 migrations，所以第一次有请求进来时把表补齐。
-// 建好之后每个实例只查一次，之后直接放行。
+// 首次使用数据库时检查表结构，成功后由 ensureSchema 缓存一天，失败时短暂退避。
 let schemaRetryAt = 0
 app.use('*', async (c, next) => {
   const path = c.req.path

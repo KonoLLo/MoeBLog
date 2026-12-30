@@ -37,7 +37,7 @@ export function cacheGet<T>(key: string): T | undefined {
   return hit.value as T
 }
 
-export function cacheSet<T>(key: string, value: T, ttlMs: number): void {
+function cacheSet<T>(key: string, value: T, ttlMs: number): void {
   if (!(ttlMs > 0)) return
   if (store.has(key)) store.delete(key)
   store.set(key, { value, exp: Date.now() + ttlMs })

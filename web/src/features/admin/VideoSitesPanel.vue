@@ -6,7 +6,7 @@ import TmdbSettings from './TmdbSettings.vue'
 import VideoSourceDiagnostics from './VideoSourceDiagnostics.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronDown, ChevronUp, Download, Layers, Loader2, Plus, Search, Server, Trash2, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -16,7 +16,6 @@ const filterVisited = ref(false)
 const embyVisited = ref(false)
 const EmbyServers = defineAsyncComponent(() => import('./EmbyServers.vue'))
 
-type FilterKey = 'all' | 'enabled' | 'disabled'
 
 interface VideoSite {
   id: number
@@ -61,9 +60,6 @@ const adding = ref(false)
 const modalOpen = ref(false)
 const modalTab = ref<'manual' | 'sub'>('manual')
 
-const filter = ref<FilterKey>('all')
-const query = ref('')
-
 async function load(target: 'all' | 'sites' | 'rules' = 'sites') {
   loading.value = true
   err.value = ''
@@ -74,7 +70,7 @@ async function load(target: 'all' | 'sites' | 'rules' = 'sites') {
     ])
     if (s) {
       sites.value = s.sites
-      pruneSelected()
+
     }
     if (r) rules.value = r.rules
   } catch (e: any) {
@@ -85,51 +81,16 @@ async function load(target: 'all' | 'sites' | 'rules' = 'sites') {
   }
 }
 
-const { selected, toggleSel, clearSel, pruneSelected, move, batch } = useSourceOrder(
+const {
+  filter, query, counts, filtered, selected, allVisibleSelected,
+  toggleSel, toggleAllVisible, clearSel, move, batch,
+} = useSourceOrder(
   sites,
   VAPI + '/sites',
   '采集站',
   load,
+  row => [row.api_url, row.protocol],
 )
-
-const counts = computed(() => {
-  const enabled = sites.value.filter((s) => s.enabled).length
-  return { all: sites.value.length, enabled, disabled: sites.value.length - enabled }
-})
-
-const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  return sites.value.filter((s) => {
-    if (filter.value === 'enabled' && !s.enabled) return false
-    if (filter.value === 'disabled' && s.enabled) return false
-    if (!q) return true
-    return (
-      s.name.toLowerCase().includes(q) ||
-      s.api_url.toLowerCase().includes(q) ||
-      s.protocol.toLowerCase().includes(q)
-    )
-  })
-})
-
-const allVisibleSelected = computed(
-  () => filtered.value.length > 0 && filtered.value.every((s) => selected.value.has(s.id)),
-)
-
-function toggleAllVisible() {
-  const next = new Set(selected.value)
-  if (allVisibleSelected.value) {
-    for (const s of filtered.value) next.delete(s.id)
-  } else {
-    for (const s of filtered.value) next.add(s.id)
-  }
-  selected.value = next
-}
-
-watch(filtered, () => {
-  const visible = new Set(filtered.value.map((s) => s.id))
-  const next = new Set([...selected.value].filter((id) => visible.has(id)))
-  if (next.size !== selected.value.size) selected.value = next
-})
 
 function openAdd() {
   modalTab.value = 'manual'

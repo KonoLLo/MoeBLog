@@ -4,7 +4,7 @@ import DefaultSource from "./DefaultSource.vue"
 import SourceSubscriptions from './SourceSubscriptions.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ChevronDown, ChevronUp, Download, Loader2, Search, Settings2, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
@@ -12,7 +12,6 @@ import { useSourceOrder } from './sourceOrder'
 import ComicSourceOptions from './ComicSourceOptions.vue'
 import SourceConfigModal from './SourceConfigModal.vue'
 
-type FilterKey = 'all' | 'enabled' | 'disabled'
 
 const IMAGE_MODES = [
   { value: 'direct', label: '图片直连' },
@@ -57,9 +56,6 @@ const adding = ref(false)
 const modalOpen = ref(false)
 const modalTab = ref<'js' | 'sub'>('js')
 
-const filter = ref<FilterKey>('all')
-const query = ref('')
-
 /** 从 Venera 的配置订阅批量导入书源 */
 async function importSub(): Promise<boolean> {
   const url = subUrl.value.trim()
@@ -85,7 +81,7 @@ async function load() {
   try {
     const r = await api<{ sources: ComicSourceRow[] }>(CAPI + '/sources')
     sources.value = r.sources
-    pruneSelected()
+
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
     err.value = e instanceof Error ? e.message : '加载失败'
@@ -94,52 +90,16 @@ async function load() {
   }
 }
 
-const { selected, toggleSel, clearSel, pruneSelected, move, batch } = useSourceOrder(
+const {
+  filter, query, counts, filtered, selected, allVisibleSelected,
+  toggleSel, toggleAllVisible, clearSel, move, batch,
+} = useSourceOrder(
   sources,
   CAPI + '/sources',
   '漫画源',
   load,
+  row => [row.source_key, row.image_mode === 'direct' ? '直连' : '代理'],
 )
-
-const counts = computed(() => {
-  const enabled = sources.value.filter((s) => s.enabled).length
-  return { all: sources.value.length, enabled, disabled: sources.value.length - enabled }
-})
-
-const filtered = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  return sources.value.filter((s) => {
-    if (filter.value === 'enabled' && !s.enabled) return false
-    if (filter.value === 'disabled' && s.enabled) return false
-    if (!q) return true
-    const mode = s.image_mode === 'direct' ? '直连' : '代理'
-    return (
-      s.name.toLowerCase().includes(q) ||
-      s.source_key.toLowerCase().includes(q) ||
-      mode.includes(q)
-    )
-  })
-})
-
-const allVisibleSelected = computed(
-  () => filtered.value.length > 0 && filtered.value.every((s) => selected.value.has(s.id)),
-)
-
-function toggleAllVisible() {
-  const next = new Set(selected.value)
-  if (allVisibleSelected.value) {
-    for (const s of filtered.value) next.delete(s.id)
-  } else {
-    for (const s of filtered.value) next.add(s.id)
-  }
-  selected.value = next
-}
-
-watch(filtered, () => {
-  const visible = new Set(filtered.value.map((s) => s.id))
-  const next = new Set([...selected.value].filter((id) => visible.has(id)))
-  if (next.size !== selected.value.size) selected.value = next
-})
 
 function openImport() {
   modalTab.value = 'js'

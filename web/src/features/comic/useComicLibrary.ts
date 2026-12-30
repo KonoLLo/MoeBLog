@@ -1,9 +1,8 @@
-import { useShelf } from '@/features/reader/readerLocal'
+import { useReadingProgress, useShelf } from '@/features/reader/readerLocal'
+import { itemKey } from '@/features/reader/shelfUpdates'
 import { positionLabel, useReadingHistory } from '@/features/reader/readingHistory'
 import { useComicScan } from './comicShelfScan'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useOwnerProgress } from '@/lib/ownerProgress'
-import { toast } from '@/lib/toast'
+import { computed, onMounted, ref } from 'vue'
 import { callSource, type Comic } from './comicWorker'
 import type { ComicSourcesModel } from './useComicSources'
 import type { ComicDiscoveryModel } from './useComicDiscovery'
@@ -17,14 +16,14 @@ interface ProgressItem {
   at: number
 }
 
-const PROG_KEY = 'moehub_comic_progress'
-
 export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDiscoveryModel) {
   const { sources, waitForSources } = registry
   const { sections } = catalog
-  const ownerProgress=useOwnerProgress<ProgressItem>('comic')
-  const shelf=useShelf('comic',ownerProgress)
   const recent = ref<ProgressItem[]>([])
+  const { ownerProgress, readProgress, writeGuestProgress, loadRecent } = useReadingProgress<ProgressItem>('comic', records => {
+    recent.value = Object.values(records).sort((a, b) => b.at - a.at)
+  })
+  const shelf=useShelf('comic',ownerProgress)
   const history = useReadingHistory('comic', ownerProgress.mode, () => {
     const names = new Map(sources.value.map(s => [s.key, s.name]))
     return recent.value.map(p => ({
@@ -52,21 +51,9 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
     return records
   })
   const displayShelf = computed(()=>shelf.items.value.map(item=>{
-    const progress=byWork.value.get(JSON.stringify([item.source, item.id]))
+    const progress=byWork.value.get(itemKey(item))
     return {...item,readKey:progress?.epKey,readAt:progress?.at,readTitle:progress?.ep,resume:!!progress}
   }))
-  function readProgress(): Record<string, ProgressItem> {
-    if (ownerProgress.mode.value === 'checking') return {}
-    if (ownerProgress.active.value) return ownerProgress.recent.value
-    try {
-      const records = JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
-      if (!records || Array.isArray(records) || typeof records!=='object') return {}
-      return Object.fromEntries(Object.entries<ProgressItem>(records).filter(([,item])=>item && Number.isFinite(item.at)))
-    } catch {
-      return {}
-    }
-  }
-
   function saveProgress(comicId: string, data: Partial<ProgressItem>) {
     const key=JSON.stringify([data.sourceKey,comicId])
     if (ownerProgress.deferUntilChecked('recent:'+key, ()=>saveProgress(comicId,data))) return
@@ -78,22 +65,7 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
     const all = readProgress()
     if(all[comicId]?.sourceKey===data.sourceKey)delete all[comicId]
     all[key]={...data,at:Date.now()} as ProgressItem
-    try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch {
-      toast('本机空间不足或浏览器禁止保存，未能记录阅读进度','err')
-      return
-    }
-    loadRecent()
-  }
-
-  function syncProgress(event: StorageEvent) {
-    if (event.key===PROG_KEY || event.key===null) loadRecent()
-  }
-  watch([ownerProgress.mode,ownerProgress.recent],()=>loadRecent())
-  onMounted(()=>window.addEventListener('storage',syncProgress))
-  onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
-  function loadRecent() {
-    recent.value = Object.values(readProgress())
-      .sort((a, b) => b.at - a.at)
+    writeGuestProgress(all)
   }
   onMounted(loadRecent)
 

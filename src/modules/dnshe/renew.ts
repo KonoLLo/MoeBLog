@@ -2,9 +2,9 @@
 export const DNSHE_CRON = '0 1 1 * *'
 const ENDPOINT = 'https://api005.dnshe.com/index.php?m=domain_hub&endpoint=subdomains'
 const DAY = 86_400_000
-export interface Credentials { key: string; secret: string }
-export type Domain = { id: number; full_domain: string; status: unknown; expires_at: string | null; never_expires: unknown }
-export type Decision = 'eligible' | 'too_early' | 'expired_or_near_expiry' | 'permanent' | 'inactive' | 'unknown'
+interface Credentials { key: string; secret: string }
+type Domain = { id: number; full_domain: string; status: unknown; expires_at: string | null; never_expires: unknown }
+type Decision = 'eligible' | 'too_early' | 'expired_or_near_expiry' | 'permanent' | 'inactive' | 'unknown'
 export type Result = { domain: string; expiresAt?: string | null; sourceStatus?: string; statusConfirmed?: boolean; state: Decision | 'missing' | 'renewed' | 'failed' | 'unexpected_charge' | 'unconfirmed'; newExpiresAt?: string }
 export function normalizeDomains(input: unknown): string[] {
   if (!Array.isArray(input) || input.length > 20) throw Error('最多配置20个域名')
@@ -40,7 +40,7 @@ function classifyStatus(value: unknown): StatusKind {
   if(['inactive','suspended','expired','disabled','pending','unregistered','redemption','暂停','过期','禁用'].includes(status))return 'inactive'
   return 'unknown'
 }
-export function decide(domain: Domain, now: Date, confirmedActive=false): Decision {
+function decide(domain: Domain, now: Date, confirmedActive=false): Decision {
   if (domain.never_expires === true || domain.never_expires === 1 || domain.never_expires === '1') return 'permanent'
   const kind=classifyStatus(domain.status)
   if(kind==='inactive')return 'inactive'
@@ -70,7 +70,7 @@ const API_ERRORS: Readonly<Record<string,string>> = {
   internal_error:'DNSHE 服务内部错误',
   renewal_not_yet_available:'尚未进入免费续期窗口',
 }
-export class DnsheError extends Error {}
+class DnsheError extends Error {}
 export function safeDnsheError(error: unknown): string {
   return error instanceof DnsheError ? error.message : 'DNSHE 查询失败：本地配置或服务异常'
 }

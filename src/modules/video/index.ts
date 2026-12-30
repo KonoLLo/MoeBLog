@@ -16,7 +16,7 @@ video.get('/trending', videoTrending)
 
 const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, is_special'
 const MAX_EPISODES = 60
-// 采集站全给前台用，不再截到 6 个：分批并发，慢的源超时跳过
+// 首页和浏览列表限制参与聚合的采集站数量，站点清单仍返回所有启用项。
 const SITE_LIMIT = 30
 async function siteVersion(sites: SiteRow[]) {
   const bytes = new TextEncoder().encode(JSON.stringify(sites))

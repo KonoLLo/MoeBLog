@@ -3,23 +3,22 @@ import { loadSiteConfig, useSiteConfig, type SiteConfig } from '@/lib/siteConfig
 import { identity, mediaUrl, directMediaUrl, metingMediaUrl, type Song } from './tracks'
 import { sanitizeMetingValue } from '@shared/media/metingConfig'
 import { parseLrc, seekSeconds, sliderRatio, type LrcLine } from './timing'
-export { parseLrc } from './timing'
 
-export const MODES = ['list', 'one', 'random'] as const
+const MODES = ['list', 'one', 'random'] as const
 type Mode = (typeof MODES)[number]
 export const MODE_LABEL: Record<Mode, string> = { list: '列表循环', one: '单曲循环', random: '随机播放' }
 
 export const configured = ref(true)
 export const loading = ref(false)
 export const errText = ref('')
-export const autoplay = ref(false)
+const autoplay = ref(false)
 
 export const songName = ref('音乐')
 export const songArtist = ref('未播放')
 export const cover = ref('')
 export const coverShown = ref(false)
 export const cur = ref(0)
-export const dur = ref(0)
+const dur = ref(0)
 export const playing = ref(false)
 
 /**
@@ -69,7 +68,7 @@ export const lrcIdx = ref(-1)
 export const drawer = ref<'' | 'lrc' | 'list'>('')
 
 export const audio = ref(new Audio())
-export const current = computed(() => list.value[cur.value])
+const current = computed(() => list.value[cur.value])
 let loadedSong:Song|undefined
 let playRequested = false
 let remainingFallbacks = 0
@@ -90,14 +89,11 @@ export function detachCard() {
     return
   }
   drawer.value = ''
-  window.clearTimeout(scrollTimer)
-  userScrolling = false
 }
 
-export function stop(){
+function stop(){
   homeRequest?.abort();homeRequest=undefined
   lyricRequest?.abort();lyricRequest=undefined
-  window.clearTimeout(scrollTimer);userScrolling=false
   started=false;loadedSong=undefined;loading.value=false;playing.value=false
   playRequested=false;remainingFallbacks=0
   audio.value.pause();audio.value.removeAttribute('src');audio.value.load()
@@ -106,12 +102,10 @@ export function stop(){
   errText.value='';configured.value=true;songName.value='音乐';songArtist.value='未播放'
   if(typeof navigator!=='undefined'&&'mediaSession' in navigator)navigator.mediaSession.metadata=null
 }
-export const box = ref<HTMLElement>()
-export const lrcBox = ref<HTMLElement>()
 
 let started = false
 let lrcLoadedIdx = -1
-export const elapsed = ref(0)
+const elapsed = ref(0)
 export const progress = computed(() => (dur.value > 0 ? elapsed.value / dur.value : 0))
 export const volPct = computed(() => (muted.value ? 0 : vol.value * 100))
 export const curText = computed(() => fmt(elapsed.value))
@@ -126,7 +120,7 @@ export const thumbStyle = computed(() => ({
   transform: 'translate(-50%, -50%)',
 }))
 
-export function fmt(s: number) {
+function fmt(s: number) {
   if (!Number.isFinite(s) || s <= 0) return '0:00'
   const m = Math.floor(s / 60)
   const r = Math.floor(s % 60)
@@ -138,10 +132,10 @@ function knownDuration(value:unknown):number{
   return typeof value==='number'&&Number.isFinite(value)&&value>0&&value<=86400?value:0
 }
 
-export const ok = (u: unknown) => typeof u === 'string' && u.length > 0
+const ok = (u: unknown) => typeof u === 'string' && u.length > 0
 
 /** Optional owner-configured Meting metadata; never use an implicit service. */
-export function metingRequestUrl(cfg: SiteConfig): string {
+function metingRequestUrl(cfg: SiteConfig): string {
   const raw = sanitizeMetingValue('music_api', cfg.music_api || '')
   const server = sanitizeMetingValue('music_server', cfg.music_server || 'netease')
   const type = sanitizeMetingValue('music_type', cfg.music_type || 'playlist')
@@ -162,7 +156,7 @@ export function metingRequestUrl(cfg: SiteConfig): string {
   } catch { return '' }
 }
 
-export async function fetchMetingPlaylist(cfg: SiteConfig, signal?:AbortSignal): Promise<Song[]> {
+async function fetchMetingPlaylist(cfg: SiteConfig, signal?:AbortSignal): Promise<Song[]> {
   const url = metingRequestUrl(cfg)
   if (!url||signal?.aborted) return []
   const controller = new AbortController()
@@ -202,7 +196,7 @@ export async function fetchMetingPlaylist(cfg: SiteConfig, signal?:AbortSignal):
   } catch { return [] } finally { clearTimeout(timer);signal?.removeEventListener('abort',cancel) }
 }
 
-export async function loadLrc(s: Song, index: number) {
+async function loadLrc(s: Song, index: number) {
   lyricRequest?.abort();lyricRequest=undefined
   lrcLoadedIdx = index
   lrc.value = []
@@ -230,10 +224,7 @@ export async function loadLrc(s: Song, index: number) {
   }
 }
 
-/** 歌词行居中：滚动位置按当前行算，用户手动滚过就先让位 3 秒 */
-let userScrolling = false
-let scrollTimer = 0
-export function markLrc(t: number) {
+function markLrc(t: number) {
   let lo = 0
   let hi = lrc.value.length - 1
   let hit = -1
@@ -246,17 +237,9 @@ export function markLrc(t: number) {
   }
   if (hit === lrcIdx.value) return
   lrcIdx.value = hit
-  if (hit < 0 || userScrolling || !lrcBox.value) return
-  const el = lrcBox.value.querySelector<HTMLElement>(`[data-i="${hit}"]`)
-  if (el) {
-    lrcBox.value.scrollTo({
-      top: el.offsetTop - lrcBox.value.clientHeight / 2 + el.offsetHeight / 2,
-      behavior: 'smooth',
-    })
-  }
 }
 
-export function show(idx: number, autoplay: boolean, loadMedia = true) {
+function show(idx: number, autoplay: boolean, loadMedia = true) {
   const s = list.value[idx]
   if (!s) return
   const prior= current.value
@@ -295,7 +278,7 @@ export function show(idx: number, autoplay: boolean, loadMedia = true) {
   }
 }
 
-export function onAudioError() {
+function onAudioError() {
   playing.value = false
   if (!list.value.length || !loadedSong || !audio.value.error) return
   // Preloading is not permission to start playback. During playback, retain
@@ -312,13 +295,13 @@ export function onAudioError() {
     ? '音频播放失败，请检查公开音源或选择其他歌曲'
     : '音频预加载失败，可以手动重试或选择其他歌曲'
 }
-export function syncDuration() {
+function syncDuration() {
   const a = audio.value
   if (!a||!loadedSong||loadedSong!==current.value||!Number.isFinite(a.duration)||a.duration<=0) return
   dur.value = a.duration
 }
 
-export function onPlaying() {
+function onPlaying() {
   const song = current.value
   if (!song||loadedSong!==song)return
   playing.value=true
@@ -329,7 +312,7 @@ export function onPlaying() {
   }
 }
 
-export function play(idx:number,autoplay=true){
+function play(idx:number,autoplay=true){
   if(idx<0||idx>=list.value.length)return
   playRequested=autoplay
   remainingFallbacks=autoplay ? Math.min(2,list.value.length-1) : 0
@@ -425,14 +408,7 @@ export function toggleDrawer(which: 'lrc' | 'list') {
   }
 }
 
-/** 访客手动翻歌词时暂停自动跟随，3 秒没动再回到当前行 */
-export function holdScroll() {
-  userScrolling = true
-  window.clearTimeout(scrollTimer)
-  scrollTimer = window.setTimeout(() => (userScrolling = false), 3000)
-}
-
-export function onTimeUpdate(){
+function onTimeUpdate(){
   const a=audio.value
   if(!loadedSong||loadedSong!==current.value||!Number.isFinite(a.currentTime))return
   elapsed.value=a.currentTime
@@ -451,7 +427,7 @@ player.onerror=onAudioError
 watch(muted, (value) => {
   player.muted = value
 })
-export function applyMusicSettings(cfg: SiteConfig) {
+function applyMusicSettings(cfg: SiteConfig) {
   if (started) return
   mode.value = (MODES as readonly string[]).includes(cfg.music_play_mode || '')
     ? (cfg.music_play_mode as Mode)

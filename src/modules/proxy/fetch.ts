@@ -12,6 +12,7 @@ import {
   b64urlDecode,
   b64urlEncode,
   fetchWithTimeout,
+  hmacBase64url,
   parseHttpReferer,
   parsePublicHttpUrl,
   safeEqual,
@@ -21,17 +22,8 @@ import { sniffImageMime } from '../../../shared/image/sniffImageMime'
 
 type Env = { Bindings: Bindings }
 
-const enc = new TextEncoder()
 const MAX_BODY_BYTES = 256 * 1024
 const MAX_REDIRECTS = 4
-
-async function hmacB64(secret: string, payload: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payload)))
-  let bin = ''
-  for (const b of sig) bin += String.fromCharCode(b)
-  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
 
 /**
  * 给一批地址签一个共用密钥。
@@ -64,21 +56,21 @@ export async function makeFetchKey(
   const exp = Math.floor(Date.now() / 1000) + ttlSec
   const scopePart = scope ? `${scope.kind}:${scope.id}` : ''
   const payload = (scope ? `${base}|${referer}|${exp}|${scopePart}` : `${base}|${referer}|${exp}`) + (purpose ? `|purpose:${purpose}` : '')
-  const sig = await hmacB64(await getSecret(env, db, 'stream'), payload)
+  const sig = await hmacBase64url(await getSecret(env, db, 'stream'), payload)
   const data: Record<string, unknown> = { b: base, r: referer, e: exp, s: sig }
   if (scope) data.sc = [scope.kind, scope.id]
   if (purpose) data.p = purpose
   return b64urlEncode(JSON.stringify(data))
 }
 
-export interface FetchKey {
+interface FetchKey {
   base: string
   referer: string
   scope: FetchScope | null
   purpose?: 'book-public' | 'comic-public'
 }
 
-export async function parseFetchKey(env: Bindings, db: D1Database, key: string): Promise<FetchKey | null> {
+async function parseFetchKey(env: Bindings, db: D1Database, key: string): Promise<FetchKey | null> {
   try {
     const o = JSON.parse(b64urlDecode(key))
     if (typeof o.b !== 'string' || typeof o.e !== 'number' || typeof o.s !== 'string') return null
@@ -95,7 +87,7 @@ export async function parseFetchKey(env: Bindings, db: D1Database, key: string):
     }
     if(o.p !== undefined && o.p !== 'book-public' && o.p !== 'comic-public')return null
     const payload = (scope ? `${o.b}|${referer}|${o.e}|${scope.kind}:${scope.id}` : `${o.b}|${referer}|${o.e}`) + (o.p === 'book-public' || o.p === 'comic-public' ? '|purpose:' + o.p : '')
-    const expect = await hmacB64(await getSecret(env, db, 'stream'), payload)
+    const expect = await hmacBase64url(await getSecret(env, db, 'stream'), payload)
     if (!safeEqual(expect, o.s)) return null
 
     const base = parsePublicHttpUrl(o.b)

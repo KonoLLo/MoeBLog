@@ -16,7 +16,7 @@ export interface AdminComicSource {
 export type SourceCapabilities = Record<'search' | 'declaredSearch' | 'category' | 'ranking' | 'rankingReady' |
   'explore' | 'detail' | 'chapters' | 'images' | 'thumbnails' | 'unsupportedSettings' | 'newer' |
   'account' | 'favorites' | 'comments', boolean>
-export type AdminSource = LoadedSource & { capabilities?: SourceCapabilities }
+type AdminSource = LoadedSource & { capabilities?: SourceCapabilities }
 export interface SourcePrompt {
   kind: 'input' | 'select' | 'confirm' | 'dialog'
   title: string

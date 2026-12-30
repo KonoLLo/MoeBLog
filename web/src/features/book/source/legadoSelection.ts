@@ -4,7 +4,7 @@ import { combine, jsonPath, isXPathRule, xpath, readIndexes } from './legadoRule
 import { scanSigmaOperators, zipSigmaColumns } from './sigmaRuleCore'
 import { isLegadoDataAddress } from './legadoAddress'
 
-export type SelectionKind = 'texts' | 'elements'
+type SelectionKind = 'texts' | 'elements'
 export interface SelectionRequest {
   kind: SelectionKind
   rule: string

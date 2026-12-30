@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 
 const layer = await loadModule('src/modules/maintenance/backupData.ts')
 const { backupModules, BACKUP_MODULES } = await loadModule('shared/maintenance/backup.ts')
@@ -17,23 +18,7 @@ async function fixture(t) {
   const sql = new DatabaseSync(':memory:')
   t.after(() => sql.close())
   sql.exec('PRAGMA foreign_keys=ON')
-  const DB = {
-    prepare(query, values = []) {
-      const all = () => ({ results: sql.prepare(query).all(...values) })
-      return { bind: (...args) => DB.prepare(query, args), all, first: () => all().results[0], run: all }
-    },
-    async batch(statements) {
-      sql.exec('BEGIN')
-      try {
-        const results = statements.map(s => s.all())
-        sql.exec('COMMIT')
-        return results
-      } catch (error) {
-        sql.exec('ROLLBACK')
-        throw error
-      }
-    },
-  }
+  const DB = mockD1(sql)
   const { ensureSchema } = await loadModule('src/lib/schema.ts')
   await ensureSchema(DB)
   sql.exec(`

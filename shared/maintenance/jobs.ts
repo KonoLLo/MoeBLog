@@ -7,7 +7,7 @@ export interface BackupSettings {
   images: boolean
 }
 export const defaults: BackupSettings = { enabled:false, frequency:'day', hour:3, keep:7, images:false }
-export type Origin = 'manual'|'auto'|'safety'
+type Origin = 'manual'|'auto'|'safety'
 export type BackupEntry = { id:string; at:number; origin:Origin; bytes:number; imageCount:number }
 export type Manifest = BackupEntry & {
   version:1; modules:BackupModule[]; counts:Partial<Record<BackupModule,number>>

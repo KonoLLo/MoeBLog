@@ -7,7 +7,7 @@
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36'
 
-export interface DoubanItem {
+interface DoubanItem {
   id: string
   title: string
   poster: string
@@ -49,10 +49,3 @@ export async function doubanTags(
     year: '',
   }))
 }
-
-export const DOUBAN_SECTIONS = [
-  { title: '热门电影', type: 'movie', tag: '热门' },
-  { title: '热门剧集', type: 'tv', tag: '热门' },
-  { title: '豆瓣高分', type: 'movie', tag: '豆瓣高分' },
-  { title: '最新电影', type: 'movie', tag: '最新' },
-] as const

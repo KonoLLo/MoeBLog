@@ -1,17 +1,17 @@
 import type { Bindings } from '../../lib/types'
 
-export interface OpenListConfig {
+interface OpenListConfig {
   url: string
   token: string
 }
 
 /** 配好了给 cfg，配不好给一句能直接显示给用户的 error */
-export interface OpenListState {
+interface OpenListState {
   cfg: OpenListConfig | null
   error: string
 }
 
-export interface DriveFile {
+interface DriveFile {
   name: string
   size: number
   isDir: boolean

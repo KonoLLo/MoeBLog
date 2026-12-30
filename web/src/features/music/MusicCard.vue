@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue'
+import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import {
   Captions,
   CaptionsOff,
@@ -40,8 +40,6 @@ import {
   lrcIdx,
   drawer,
   audio,
-  box,
-  lrcBox,
   progress,
   volPct,
   curText,
@@ -58,10 +56,32 @@ import {
   onVolKey,
   onProgKey,
   toggleDrawer,
-  holdScroll,
   start,
   detachCard,
 } from './player'
+
+const box = useTemplateRef<HTMLElement>('box')
+const lrcBox = useTemplateRef<HTMLElement>('lrcBox')
+let scrollTimer = 0
+
+// 手动翻歌词后暂停自动跟随 3 秒。滚动只作用于当前挂载的卡片。
+function holdScroll() {
+  window.clearTimeout(scrollTimer)
+  scrollTimer = window.setTimeout(() => { scrollTimer = 0 }, 3000)
+}
+
+watch(lrcIdx, hit => {
+  const container = lrcBox.value
+  if (hit < 0 || scrollTimer || !container) return
+  const line = container.querySelector<HTMLElement>(`[data-i="${hit}"]`)
+  if (line) {
+    container.scrollTo({
+      top: line.offsetTop - container.clientHeight / 2 + line.offsetHeight / 2,
+      behavior: 'smooth',
+    })
+  }
+}, { flush: 'post' })
+
 let unmounted = false
 let io: IntersectionObserver | undefined
 let requested = false
@@ -90,6 +110,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   unmounted = true
+  window.clearTimeout(scrollTimer)
   io?.disconnect()
   io = undefined
   detachCard()

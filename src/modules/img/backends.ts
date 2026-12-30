@@ -7,7 +7,7 @@ import type { Bindings } from '../../lib/types'
  * R2 仅使用已有绑定，注意免费额度。
  * 要加新后端就在这里加一个实现，并在 BACKENDS 里登记。
  */
-export interface ImageBackend {
+interface ImageBackend {
   name: string
   upload(key: string, body: ArrayBuffer, mime: string): Promise<{ url: string }>
   remove(key: string): Promise<void>
@@ -42,7 +42,7 @@ function basicAuth(user: string, pass: string): string {
 }
 
 /** 图床后端的配置。数据库里配的优先，没配过就用环境变量 */
-export interface ImgConfig {
+interface ImgConfig {
   backend: string
   webdavUrl: string
   webdavUser: string

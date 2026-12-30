@@ -9,7 +9,7 @@ const textResult=/(?:\/text\(\)|\/\s*@(?:alt|title|id|class|value)|\/\s*attribut
 /** JsoupXpath unions concatenate text results in operand order, including
  * repeated nodes. Native XPath instead returns a deduplicated document order.
  * Split only top-level single pipes, never quoted/predicate contents. */
-export function splitSigmaXPathTextUnion(rule:string):string[]|undefined {
+function splitSigmaXPathTextUnion(rule:string):string[]|undefined {
   const raw=rule.trim().replace(/^@xpath:\s*/i,'')
   if(!raw||raw.length>4096||/@(?:js|webjs|put|get):|<\/?js>|\{\{|##/i.test(raw))return
   const stack:string[]=[],parts:string[]=[]
@@ -31,7 +31,7 @@ export function splitSigmaXPathTextUnion(rule:string):string[]|undefined {
   return parts
 }
 
-export function evaluateSigmaXPathText(rule:string,evaluate:(part:string)=>readonly string[]|undefined):string|undefined {
+function evaluateSigmaXPathText(rule:string,evaluate:(part:string)=>readonly string[]|undefined):string|undefined {
   const parts=splitSigmaXPathTextUnion(rule)
   if(!parts)return
   const result:string[]=[]

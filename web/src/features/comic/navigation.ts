@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { type Chapter } from './comicWorker'
 
-export type Stage = 'home' | 'browse' | 'section' | 'detail' | 'reader' | 'results'
+type Stage = 'home' | 'browse' | 'section' | 'detail' | 'reader' | 'results'
 export type ReaderContext = { sourceKey: string; comicId: string }
 
 export function episodeKey(ctx: ReaderContext, ep: Chapter) {

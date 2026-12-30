@@ -4,7 +4,7 @@ import { cachedBlog } from '../../lib/cache'
 import { SITE_DEFAULTS, getPublicSiteConfig, normalizeSiteUrl, siteEnabled, siteInt } from '../../lib/site'
 import { makeExcerpt, parseTags } from './post'
 
-export interface RssPostRow {
+interface RssPostRow {
   slug: string
   title: string
   excerpt: string | null
@@ -15,7 +15,7 @@ export interface RssPostRow {
   updated_at: number
 }
 
-export interface RssChannel {
+interface RssChannel {
   origin: string
   siteName: string
   siteSlogan: string
@@ -39,7 +39,7 @@ function rfc822(seconds: number): string {
   return new Date(ms).toUTCString()
 }
 
-export function buildRssXml(channel: RssChannel): string {
+function buildRssXml(channel: RssChannel): string {
   const base = channel.origin.replace(/\/+$/, '')
   const siteUrl = `${base}/`
   const feedUrl = `${base}/rss.xml`

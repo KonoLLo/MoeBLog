@@ -1,8 +1,8 @@
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { installSourceAdminRoutes } from '../../lib/sourceAdmin'
 import { invalidate } from '../../lib/cache'
-import { setSourceSpecial } from '../../lib/sourceLevel'
 import { subscriptionRoutes } from '../subscriptions'
 import { downloadIndex, message, subscriptionUrl } from '../subscriptions/download'
 import { clearVideoSites } from '../subscriptions/video'
@@ -31,14 +31,12 @@ function readSite(body: Record<string, unknown>) {
 
 export function adminRoutes() {
   const admin = new Hono<{ Bindings: Bindings }>()
-  admin.use('/tmdb', async (c, next) => {
+  const noStore: MiddlewareHandler = async (c, next) => {
     await next()
     c.header('Cache-Control', 'private, no-store')
-  })
-  admin.use('/emby/*', async (c, next) => {
-    await next()
-    c.header('Cache-Control', 'private, no-store')
-  })
+  }
+  admin.use('/tmdb', noStore)
+  admin.use('/emby/*', noStore)
   admin.use('*', requireAdmin())
   installTmdbAdmin(admin)
   admin.route('/emby', embyRoutes())
@@ -69,46 +67,7 @@ export function adminRoutes() {
     return c.json({ sites: results ?? [] })
   })
 
-  /** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
-  admin.put('/sites/order', async (c) => {
-    let body: { ids?: unknown }
-    try {
-      body = await c.req.json()
-    } catch {
-      return c.json({ error: '请求格式错误' }, 400)
-    }
-    const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
-    if (!ids.length) return c.json({ error: '没有可排序的采集站' }, 400)
-    if (ids.length > 100) return c.json({ error: '一次最多排 100 个' }, 400)
-
-    await c.env.DB.batch(
-      ids.map((id, i) => c.env.DB.prepare('UPDATE video_sites SET sort_order = ? WHERE id = ? AND sort_order IS NOT ?').bind(i, id, i)),
-    )
-    return c.json({ ok: true })
-  })
-
-  /** 批量启用 / 停用 / 删除 */
-  admin.post('/sites/batch', async (c) => {
-    let body: { ids?: unknown; action?: unknown }
-    try {
-      body = await c.req.json()
-    } catch {
-      return c.json({ error: '请求格式错误' }, 400)
-    }
-    const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
-    const action = String(body.action ?? '')
-    if (!ids.length) return c.json({ error: '没有选中任何采集站' }, 400)
-    if (ids.length > 100) return c.json({ error: '一次最多操作 100 个' }, 400)
-    if (!['enable', 'disable', 'delete'].includes(action)) return c.json({ error: '操作不支持' }, 400)
-
-    const stmts = ids.map((id) =>
-      action === 'delete'
-        ? c.env.DB.prepare('DELETE FROM video_sites WHERE id = ?').bind(id)
-        : c.env.DB.prepare('UPDATE video_sites SET enabled = ? WHERE id = ?').bind(action === 'enable' ? 1 : 0, id),
-    )
-    await c.env.DB.batch(stmts)
-    return c.json({ ok: true, count: ids.length })
-  })
+  installSourceAdminRoutes(admin, 'video')
 
   admin.post('/sites', async (c) => {
     let body: Record<string, unknown>
@@ -178,14 +137,6 @@ export function adminRoutes() {
       await clearVideoSites(c.env)
     }
     return c.json({ ok: true, added, skipped, total: list.length })
-  })
-
-  admin.put('/sites/:id/special', async c => {
-    const body = await c.req.json<{ special?: unknown }>().catch(() => null)
-    const result = await setSourceSpecial(c.env.DB, 'video_sites', Number(c.req.param('id')), body?.special)
-    if (result === 'invalid') return c.json({ error: '源 ID 或特殊标识无效' }, 400)
-    if (result === 'missing') return c.json({ error: '采集站不存在' }, 404)
-    return c.json({ ok: true })
   })
 
   admin.put('/sites/:id/timeout', async c => {

@@ -3,7 +3,7 @@ import { throwIfAborted } from './abort'
 /** Explicit, isolated work. A regular reader request has no budget attached.
  * Charge the actual transport, including signing, script calls and pagination.
  * Each source serializes its requests even when many rows run scripts at once. */
-export interface RequestBudget {
+interface RequestBudget {
   used: number
   readonly limit: number
 }

@@ -1,9 +1,7 @@
 import type { Bookmark } from '@/lib/shelfTypes'
-import { useShelf, type SavedEntry } from '@/features/reader/readerLocal'
+import { useReadingProgress, useShelf, type SavedEntry } from '@/features/reader/readerLocal'
 import { positionLabel, useReadingHistory } from '@/features/reader/readingHistory'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useOwnerProgress } from '@/lib/ownerProgress'
-import { toast } from '@/lib/toast'
+import { computed, ref, watch } from 'vue'
 import { shencouCover } from './source/shencouCover'
 import { bookInfo as loadBookInfo } from './source'
 import { bookPositionKey, useBookScan } from './bookShelfScan'
@@ -22,8 +20,6 @@ interface ProgressItem {
   at: number
 }
 
-const PROG_KEY = 'moehub_book_progress'
-
 // 书架、封面恢复与本地或站长阅读进度。保留旧数据按书籍地址回退的逻辑。
 export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) {
   const { sources, curSource } = registry
@@ -31,7 +27,9 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
 
   const progressAll = ref<Record<string, ProgressItem>>({})
 
-  const ownerProgress=useOwnerProgress<ProgressItem>('book')
+  const { ownerProgress, readProgress, writeGuestProgress, loadRecent } = useReadingProgress<ProgressItem>('book', records => {
+    progressAll.value = records
+  })
   const shelf=useShelf('book',ownerProgress)
   const saved=ref<SavedEntry[]>([])
   const sourceKey=computed(()=>String(curSource.value?.sourceId??''))
@@ -77,17 +75,6 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
       readKey:progress?.chapterUrl ? bookPositionKey(item.source,progress.chapterUrl) : undefined}
   }))
 
-  function readProgress(): Record<string, ProgressItem> {
-    if (ownerProgress.mode.value === 'checking') return {}
-    if (ownerProgress.active.value) return ownerProgress.recent.value
-    try {
-      const records = JSON.parse(localStorage.getItem(PROG_KEY) || '{}')
-      if (!records || Array.isArray(records) || typeof records!=='object') return {}
-      return Object.fromEntries(Object.entries<ProgressItem>(records).filter(([,item])=>item && Number.isFinite(item.at)))
-    } catch {
-      return {}
-    }
-  }
   function saveProgress(bookUrl: string, data: Partial<ProgressItem>, image = false) {
     const source = String(data.sourceId ?? sourceKey.value)
     const key = bookPositionKey(source, bookUrl)
@@ -112,20 +99,7 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
       sourceId:data.sourceId, srcIndex:data.srcIndex, bookUrl, title:data.title, chapter:'',
     } : data
     all[key] = { ...record, at: guestImages.value.get(key)?.at ?? Date.now() } as ProgressItem
-    try { localStorage.setItem(PROG_KEY, JSON.stringify(all)) } catch {
-      toast('本机空间不足或浏览器禁止保存，未能记录阅读进度','err')
-      return
-    }
-    loadRecent()
-  }
-  function syncProgress(event: StorageEvent) {
-    if (event.key===PROG_KEY || event.key===null) loadRecent()
-  }
-  watch([ownerProgress.mode,ownerProgress.recent],()=>loadRecent())
-  onMounted(()=>window.addEventListener('storage',syncProgress))
-  onBeforeUnmount(()=>window.removeEventListener('storage',syncProgress))
-  function loadRecent() {
-    progressAll.value = readProgress()
+    writeGuestProgress(all)
   }
 
   return {

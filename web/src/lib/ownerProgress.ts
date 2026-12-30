@@ -13,7 +13,7 @@ async function boundedRequest<T>(run:(signal:AbortSignal)=>Promise<T>, timeout=8
   try { return await run(controller.signal) } finally { clearTimeout(timer) }
 }
 
-export type ProgressKind = 'book' | 'comic' | 'video'
+type ProgressKind = 'book' | 'comic' | 'video'
 type Change = { slot: 'recent' | 'position' | 'shelf'; key: string; value: unknown }
 type Stored = Change & { at: number }
 type Snapshot = { generation: number; rows: Stored[] }

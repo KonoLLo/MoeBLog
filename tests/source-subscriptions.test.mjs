@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 
 const { default: app } = await loadModule('src/index.ts')
 const migration = readFileSync(new URL('../migrations/0022_source_subscriptions.sql', import.meta.url), 'utf8')
@@ -15,24 +16,7 @@ async function fixture(t) {
   const sql = new DatabaseSync(':memory:')
   t.after(() => sql.close())
   const kv = [], requests = []
-  const DB = {
-    prepare(query, args = []) {
-      const all = () => {
-        const results = sql.prepare(query).all(...args)
-        const { changes, last_row_id } = sql.prepare('SELECT changes() AS changes, last_insert_rowid() AS last_row_id').get()
-        return { results, meta: { changes, last_row_id } }
-      }
-      return { bind: (...params) => DB.prepare(query, params), all, first: () => all().results[0] ?? null, run: all }
-    },
-    batch(statements) {
-      sql.exec('BEGIN')
-      try {
-        const results = statements.map(stmt => stmt.all())
-        sql.exec('COMMIT')
-        return results
-      } catch (e) { sql.exec('ROLLBACK'); throw e }
-    },
-  }
+  const DB = mockD1(sql)
   const env = {
     DB, SESSION_SECRET: 'offline', ADMIN_PASSWORD: 'offline',
     CACHE: { get() {}, put() {}, delete(key) { kv.push(key) } },

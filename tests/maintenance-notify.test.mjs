@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { loadModule } from './load-module.mjs'
+import { mockD1 } from './fixtures/d1.mjs'
 
 const { default: app, signalAlert, channelStatus } = await loadModule('src/modules/maintenance/notify.ts')
 const { claimSlot, recordTask, readState, events } = await loadModule('src/modules/maintenance/store.ts')
@@ -13,13 +14,7 @@ const channels = {
 function fixture(t, send = () => Response.json({ ok: true })) {
   const sql = new DatabaseSync(':memory:')
   t.after(() => sql.close())
-  const DB = {
-    prepare(query, args = []) {
-      const all = () => ({ results: sql.prepare(query).all(...args), meta: sql.prepare('SELECT changes() AS changes').get() })
-      return { bind: (...params) => DB.prepare(query, params), first: () => all().results[0] ?? null, all, run: all }
-    },
-    async batch(statements) { return statements.map(s => s.run()) },
-  }
+  const DB = mockD1(sql)
   const env = { DB, SESSION_SECRET: 'fixture-session' }
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, init) => {

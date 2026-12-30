@@ -61,12 +61,13 @@ onActivated(() => {
   else loadDetail()
 })
 
-function position(item: EmbyItem) {
-  return timeLabel(item.UserData?.PlaybackPositionTicks)
+function resumeLabel(item: EmbyItem) {
+  const position = timeLabel(item.UserData?.PlaybackPositionTicks)
+  return position ? '续播 ' + position : ''
 }
 function episodeStatus(item: EmbyItem) {
   const number = item.IndexNumber != null ? `第 ${item.IndexNumber} 集` : ''
-  const status = position(item) ? '续播 ' + position(item) : item.UserData?.Played ? '已看完' : timeLabel(item.RunTimeTicks)
+  const status = resumeLabel(item) || (item.UserData?.Played ? '已看完' : timeLabel(item.RunTimeTicks))
   return [number, status].filter(Boolean).join(' · ')
 }
 function description(item: EmbyItem) {
@@ -88,7 +89,7 @@ function description(item: EmbyItem) {
         <p class="text-sm text-dim">{{ description(detail.data) }}</p>
         <EmbyFollow v-if="detail.data.Type === 'Series'" :follows="follows" :item="detail.data" />
         <button v-else class="btn" :disabled="detail.pending" @click="emit('play', detail.data)">
-          <Play class="size-4" />{{ position(detail.data) ? '续播 ' + position(detail.data) : '播放' }}
+          <Play class="size-4" />{{ resumeLabel(detail.data) || '播放' }}
         </button>
       </div>
       <p v-if="detail.data.Overview" class="col-span-full whitespace-pre-line text-sm leading-7 text-dim sm:col-start-2">{{ detail.data.Overview }}</p>

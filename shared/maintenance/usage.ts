@@ -24,7 +24,7 @@ export const usageMetrics = {
 export type Metric = keyof typeof usageMetrics
 export const metrics = Object.keys(usageMetrics) as Metric[]
 export type UsageValues = Partial<Record<Metric, number>>
-export interface WorkerErrors {
+interface WorkerErrors {
   requests: number
   errors: number
   rate: number

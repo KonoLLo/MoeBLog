@@ -28,7 +28,7 @@ function ordinal(value:string|undefined) {
 }
 
 // Compare within each volume. Keep side stories in source order if they have no numbers.
-export function comicOrder(episodes:Chapter[]) {
+function comicOrder(episodes:Chapter[]) {
   const groups=new Map<string,Chapter[]>()
   for(const ep of episodes) {
     const key=ep.group||''

@@ -10,7 +10,7 @@ import ShelfPanel from './ShelfPanel.vue'
 import ReadingHistory from './ReadingHistory.vue'
 import type { ReadingHistory as HistoryModel } from './readingHistory'
 import type { Picture } from '@/lib/shelfTypes'
-import type { LibraryTools, ShelfItem } from './shelfUpdates'
+import { itemKey, type LibraryTools, type ShelfItem } from './shelfUpdates'
 import SearchBar from '@/components/SearchBar.vue'
 import CatalogSearch from './CatalogSearch.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -57,9 +57,9 @@ function checkLocal() {
   localEntries.value = 0
   if (!cloud.value || !library.value) return
   try {
-    const current = new Set(props.shelf.map(b=>JSON.stringify([b.source,b.id])))
+    const current = new Set(props.shelf.map(itemKey))
     localEntries.value = readBackup(backupKind.value,localStorage).items
-      .filter(b=>!current.has(JSON.stringify([b.source,b.id]))).length
+      .filter(b=>!current.has(itemKey(b))).length
   } catch { /* Guest data is never required to open the cloud shelf. */ }
 }
 watch([library,cloud,()=>props.shelf],checkLocal)

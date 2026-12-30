@@ -1,37 +1,30 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { installSourceAdminRoutes } from '../../lib/sourceAdmin'
 import { subscriptionRoutes } from '../subscriptions'
 import { cached, invalidate } from '../../lib/cache'
-import { publicSourceLevels, setSourceSpecial } from '../../lib/sourceLevel'
+import { publicSourceLevels } from '../../lib/sourceLevel'
 import { parseHttpReferer, parsePublicHttpUrl } from '../../lib/net'
 import { makeFetchKey, type FetchScope } from '../proxy/fetch'
 import { patchComicSourceScript } from '../../../shared/media/sourcePatch'
 import {
   BOOK_PUBLIC_CONFIG_SUMMARY_COLUMNS,
   allowedHostsForSource,
-  bookPublicConfigSummary,
   isHostAllowed,
-  parseBookPublicConfigUpdate,
   invalidateSourceConfig,
-  type ConfigField,
 } from '../../lib/sourceConfig'
 
 const comic = new Hono<{ Bindings: Bindings }>()
 
-/**
- * 启用的书源：连脚本一起给前端，前端在 Web Worker 里执行。
- * 仅支持无需登录的公开书源；旧登录字段不再读取。
- */
 function parseOptions(raw:unknown) {
   if(typeof raw!=='string') return {}
   try { return JSON.parse(raw) } catch { return {} }
 }
 
+/** 仅向前端提供已启用的公开漫画源脚本和选项。 */
 comic.get('/sources', async (c) => {
-  // 脚本正文很大（整批上百 KB），每进一次漫画页就重读 D1 并重新序列化不划算，
-  // 所以整份结果进 KV；后台任何写操作都会清掉这个键，不会读到旧源。
-  // 键名带版本，避免升级后读到旧缓存里曾经含有的账号密码。
+  // 版本化的 KV 键隔离曾包含登录信息的旧缓存。
   const sources = await cached(c.env, 'comic-sources-public-v5', 3600, async () => {
     const { results } = await c.env.DB.prepare(
       `SELECT id, name, source_key, script, image_mode, is_special,
@@ -41,11 +34,6 @@ comic.get('/sources', async (c) => {
     ).all()
     return results ?? []
   })
-  /**
-   * 这份响应带着全部书源脚本，实测 170KB，是全站最重的单个请求。
-   * 服务端已有 KV 缓存，但没给浏览器任何缓存头，等于每次进漫画页都重下一遍。
-   * stale-while-revalidate 让 5 分钟内再进来直接吃本地缓存，后台静默更新。
-   */
   c.header('Cache-Control', 'public, max-age=300, stale-while-revalidate=3600')
   const patched = (sources as { script?: unknown; options_json?: string }[]).map(({options_json,...s}) => ({
     preferences: parseOptions(options_json),
@@ -55,16 +43,13 @@ comic.get('/sources', async (c) => {
   return c.json({ sources: patched })
 })
 
-/**
- * 申请转发密钥。书源要抓的地址可能几百个，
- * 所以一次签名覆盖「主地址 + Referer」，具体地址在转发时带查询参数。
- */
 /** 搜索前读取轻量分类，避免浏览器/脚本长缓存影响最新管理员分级。 */
 comic.get('/source-levels', async c => {
   c.header('Cache-Control', 'private, no-store')
   return c.json({ sources: await publicSourceLevels(c.env.DB, 'comic_sources') })
 })
 
+/** 签名供同域的多个页面和图片请求复用，具体地址由转发接口逐个校验。 */
 comic.post('/sign', async (c) => {
   let body: { base?: unknown; referer?: unknown; sourceKey?: unknown }
   try {
@@ -145,84 +130,7 @@ admin.put('/sources/:id/options', async c=>{
   return c.json({ok:true})
 })
 
-/** 更新源配置：缺省或空字符串保持原值，null 清除；响应只返回是否已配置 */
-admin.put('/sources/:id/config', async (c) => {
-  const id = Number(c.req.param('id'))
-  if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-
-  let body: Record<string, unknown>
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-
-  const parsed = parseBookPublicConfigUpdate(body)
-  if (!parsed.ok) return c.json({ error: parsed.error }, 400)
-
-  const cur = await c.env.DB.prepare('SELECT headers FROM comic_sources WHERE id = ?')
-    .bind(id)
-    .first<Record<ConfigField, string | null>>()
-  if (!cur) return c.json({ error: '书源不存在' }, 404)
-
-  const entries = Object.entries(parsed.update) as [ConfigField, string | null][]
-  if (entries.length) {
-    const sets = entries.map(([field]) => `${field} = ?`).join(', ')
-    const binds = entries.map(([, value]) => value)
-    await c.env.DB.prepare(`UPDATE comic_sources SET ${sets} WHERE id = ?`)
-      .bind(...binds, id)
-      .run()
-    await invalidateSourceConfig(c.env, 'comic', id)
-  }
-
-  const next = { ...cur }
-  for (const [field, value] of entries) next[field] = value
-  return c.json({ ok: true, config: bookPublicConfigSummary(next) })
-})
-
-/** 手动调顺序：按传进来的 id 数组顺序重写 sort_order */
-admin.put('/sources/order', async (c) => {
-  let body: { ids?: unknown }
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-  const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
-  if (!ids.length) return c.json({ error: '没有可排序的书源' }, 400)
-  if (ids.length > 100) return c.json({ error: '一次最多排 100 个' }, 400)
-
-  await c.env.DB.batch(
-    ids.map((id, i) => c.env.DB.prepare('UPDATE comic_sources SET sort_order = ? WHERE id = ? AND sort_order IS NOT ?').bind(i, id, i)),
-  )
-  return c.json({ ok: true })
-})
-
-/** 批量启用 / 停用 / 删除 */
-admin.post('/sources/batch', async (c) => {
-  let body: { ids?: unknown; action?: unknown }
-  try {
-    body = await c.req.json()
-  } catch {
-    return c.json({ error: '请求格式错误' }, 400)
-  }
-  const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : []
-  const action = String(body.action ?? '')
-  if (!ids.length) return c.json({ error: '没有选中任何书源' }, 400)
-  if (ids.length > 100) return c.json({ error: '一次最多操作 100 个' }, 400)
-  if (!['enable', 'disable', 'delete'].includes(action)) return c.json({ error: '操作不支持' }, 400)
-
-  const stmts = ids.map((id) =>
-    action === 'delete'
-      ? c.env.DB.prepare('DELETE FROM comic_sources WHERE id = ?').bind(id)
-      : c.env.DB.prepare('UPDATE comic_sources SET enabled = ? WHERE id = ?').bind(action === 'enable' ? 1 : 0, id),
-  )
-  await c.env.DB.batch(stmts)
-  if (action === 'delete') {
-    await Promise.all(ids.map((id) => invalidateSourceConfig(c.env, 'comic', id)))
-  }
-  return c.json({ ok: true, count: ids.length })
-})
+installSourceAdminRoutes(admin, 'comic')
 
 admin.get('/sources/:id', async (c) => {
   const id = Number(c.req.param('id'))
@@ -362,14 +270,6 @@ admin.post('/sources/import', async (c) => {
   }
 
   return c.json({ ok: true, added, skipped, total: list.length })
-})
-
-admin.put('/sources/:id/special', async c => {
-  const body = await c.req.json<{ special?: unknown }>().catch(() => null)
-  const result = await setSourceSpecial(c.env.DB, 'comic_sources', Number(c.req.param('id')), body?.special)
-  if (result === 'invalid') return c.json({ error: '源 ID 或特殊标识无效' }, 400)
-  if (result === 'missing') return c.json({ error: '书源不存在' }, 404)
-  return c.json({ ok: true })
 })
 
 admin.put('/sources/:id', async (c) => {
