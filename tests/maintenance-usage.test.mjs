@@ -4,8 +4,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { loadModule } from './load-module.mjs'
 
 const { default: app, runUsage, parseSettings, summarize, addSample } = await loadModule('src/modules/maintenance/usage.ts')
-const { cycleStart, defaultUsageSettings } = await loadModule('shared/maintenance/usage.ts')
-const settings = { ...defaultUsageSettings, accountId: 'a'.repeat(32), enabled: true, script: 'site', bucket: 'images' }
+const { cycleStart, defaultUsageSettings, usageCutoff } = await loadModule('shared/maintenance/usage.ts')
+const settings = { ...defaultUsageSettings, accountId: 'a'.repeat(32), enabled: true, interval: 4, script: 'site', bucket: 'images' }
 
 test('用量设置仅保存白名单参数，阈值和账期按 UTC 校验', () => {
   assert.deepEqual(parseSettings({ ...settings, token: 'no' }), settings)
@@ -32,7 +32,8 @@ test('阈值包含边界，日趋势保留峰值，缺样时保留上次成功�
   assert.equal(data.history.length, 7)
 })
 
-function fixture(t) {
+function fixture(t, now = '2026-12-30T00:00:00Z') {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(now) })
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())
   db.exec("CREATE TABLE site_config (key TEXT, value TEXT); CREATE TABLE ai_usage (day TEXT, category TEXT, count INTEGER); INSERT INTO site_config VALUES('ai_daily_limit','50')")
@@ -62,15 +63,21 @@ function fixture(t) {
     r2StorageAdaptiveGroups: [{ dimensions: { bucketName: 'images' }, max: { payloadSize: 20, metadataSize: 5 } }],
   }
   const requests = []
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
+  const fetchAnalytics = async (url, init) => {
     const { query, variables } = JSON.parse(init.body)
-    requests.push({ url, init, variables })
     const key = Object.keys(records).find(name => query.includes(name + '('))
-    const rows = query.includes('requests errors') ? records.performance : records[key]
+    const dataset = query.includes('requests errors') ? 'performance' : key
+    requests.push({ url, init, variables, dataset })
+    const rows = records[dataset]
     if (!rows) return Response.json({ errors: [{ message: env.CF_ANALYTICS_TOKEN }] })
     return Response.json({ data: { viewer: { accounts: [{ [key]: rows }] } } })
-  })
-  return { env, req, requests, records, db }
+  }
+  t.mock.method(globalThis, 'fetch', fetchAnalytics)
+  const tick = hour => {
+    t.mock.timers.setTime(new Date(now).setUTCHours(hour, 0, 0, 0))
+    return runUsage(env, new Date())
+  }
+  return { env, req, requests, records, db, tick, fetchAnalytics }
 }
 
 test('手动检查合并账户资源，分开本站贡献，15 分钟内复用采集，响应不暴露令牌', async t => {
@@ -103,8 +110,7 @@ test('手动检查合并账户资源，分开本站贡献，15 分钟内复用�
 })
 
 test('Workers 拒绝接口跳转，采集全部失败时可在一分钟后重试且不会回显凭据', async t => {
-  const {req, env, requests} = fixture(t)
-  t.mock.timers.enable({apis:['Date'], now:Date.parse('2026-12-30T01:01:00Z')})
+  const {req, env, requests} = fixture(t, '2026-12-30T01:01:00Z')
   await req('/settings',settings)
   const blocked = []
   const fetch = globalThis.fetch
@@ -135,8 +141,7 @@ test('Workers 拒绝接口跳转，采集全部失败时可在一分钟后重试
 })
 
 test('定时检查默认关闭，每四小时去重，部分接口失败时保留上次值且不回显上游错误', async t => {
-  const { env, req, requests, records, db } = fixture(t)
-  const tick = hour => runUsage(env, new Date(Date.UTC(2026, 11, 30, hour, 17)))
+  const { req, requests, records, db, tick } = fixture(t)
   await tick(0)
   await req('/settings', settings)
   await tick(1)
@@ -152,6 +157,95 @@ test('定时检查默认关闭，每四小时去重，部分接口失败时保�
   assert.equal(result.latest.errors.length, 1)
   assert.equal(JSON.stringify(result).includes('fixture-secret'), false)
   assert.equal(db.prepare("SELECT count(*) n FROM maintenance_events WHERE kind='notify' AND level='error'").get().n, 1)
+})
+
+test('每八小时检查只在 UTC 00、08、16 整点执行，重复调度不重复采集', async t => {
+  const { req, requests, tick } = fixture(t)
+  await req('/settings', { ...settings, interval: 8 })
+  for (let hour = 0; hour < 24; hour++) {
+    await tick(hour)
+    if (hour % 8 === 0) {
+      await tick(hour)
+      const { latest } = await (await req('/')).json()
+      assert.equal(latest.at, new Date().toISOString())
+      assert.equal(latest.cutoffAt, hour === 0 ? '2026-12-29T23:59:59.999Z' : undefined)
+    }
+    assert.equal(requests.length, (1 + Math.floor(hour / 8)) * 8, 'UTC ' + hour)
+  }
+})
+
+test('北京 08:00 统计上一 UTC 日末，跨月按原账期归档，不与 07:59、08:01 手动刷新共用缓存', async t => {
+  const { env, req, requests, records, db } = fixture(t, '2026-04-30T23:59:00Z')
+  db.exec("INSERT INTO ai_usage VALUES ('2026-04-30','write',18), ('2026-05-01','write',2)")
+  await req('/settings', { ...settings, interval: 8, billingDay: 1 })
+  await req('/refresh', {})
+  records.workersInvocationsAdaptive[0].sum.requests = 60000
+  records.kvOperationsAdaptiveGroups[0].sum.requests = 25
+  t.mock.timers.tick(60000)
+  const midnight = new Date()
+  await Promise.all([runUsage(env, midnight), runUsage(env, midnight)])
+  assert.equal(requests.length, 16)
+  const close = await (await req('/')).json()
+  const end = '2026-04-30T23:59:59.999Z'
+  assert.equal(close.latest.at, '2026-05-01T00:00:00.000Z')
+  assert.equal(close.latest.cutoffAt, end)
+  assert.match(summarize(close.latest, settings).message, /2026-04-30 UTC/)
+  assert.equal(close.latest.account.ai, 18)
+  assert.equal(close.latest.account.requests, 80000)
+  assert.deepEqual(close.last.account.read, { value: 25, at: end })
+  assert.deepEqual(close.history.map(usageCutoff), [end])
+  assert.equal(close.history[0].account.requests, 90000)
+  assert.equal(close.history[0].account.read, 25)
+  const ranges = Object.fromEntries(requests.slice(8).map(({ dataset, variables }) =>
+    [dataset, [variables.start, variables.end]]))
+  assert.deepEqual(ranges.workersInvocationsAdaptive, ['2026-04-30T00:00:00.000Z', end])
+  assert.deepEqual(ranges.d1AnalyticsAdaptiveGroups, ['2026-04-30', '2026-04-30'])
+  assert.deepEqual(ranges.kvOperationsAdaptiveGroups, ['2026-04-30', '2026-04-30'])
+  assert.deepEqual(ranges.r2OperationsAdaptiveGroups, ['2026-04-01T00:00:00.000Z', end])
+  for (const dataset of ['performance', 'd1StorageAdaptiveGroups', 'kvStorageAdaptiveGroups', 'r2StorageAdaptiveGroups']) {
+    assert.deepEqual(ranges[dataset], ['2026-04-29T23:59:59.999Z', end])
+  }
+
+  t.mock.timers.tick(60000)
+  const today = await (await req('/refresh', {})).json()
+  assert.equal(today.latest.at, '2026-05-01T00:01:00.000Z')
+  assert.equal(today.latest.cutoffAt, undefined)
+  assert.equal(today.latest.account.ai, 2)
+  assert.deepEqual(today.history.map(usageCutoff), [end, today.latest.at])
+  assert.equal(requests.slice(16).find(r => r.dataset === 'r2OperationsAdaptiveGroups').variables.start, midnight.toISOString())
+  await runUsage(env, midnight)
+  assert.deepEqual((await (await req('/refresh', {})).json()).latest, today.latest)
+  assert.equal(requests.length, 24)
+})
+
+test('日末采集晚于新一天的手动刷新完成，保留两天的记录且最新值和摘要不回退', async t => {
+  const { env, req, records, db, fetchAnalytics } = fixture(t)
+  await req('/settings', { ...settings, interval: 8 })
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  globalThis.fetch.mock.mockImplementationOnce(async (...args) => {
+    const response = fetchAnalytics(...args)
+    started.resolve()
+    await release.promise
+    return response
+  })
+  const pending = runUsage(env, new Date())
+  await started.promise
+  t.mock.timers.tick(60000)
+  records.workersInvocationsAdaptive = [{ dimensions: { scriptName: 'site' }, sum: { requests: 12 } }]
+  const today = await (await req('/refresh', {})).json()
+  release.resolve()
+  await pending
+  const result = await (await req('/')).json()
+  assert.equal(today.latest.account.requests, 12)
+  assert.deepEqual(result.latest, today.latest)
+  assert.deepEqual(result.last.account.requests, { value: 12, at: today.latest.at })
+  assert.deepEqual(result.history.map(s => [usageCutoff(s), s.account.requests]), [
+    ['2026-12-29T23:59:59.999Z', 90000], ['2026-12-30T00:01:00.000Z', 12],
+  ])
+  const summary = JSON.parse(db.prepare("SELECT value FROM maintenance_state WHERE key='usage:summary'").get().value)
+  assert.deepEqual(summary, summarize(today.latest, settings))
+  assert.equal(db.prepare("SELECT count(*) n FROM maintenance_events WHERE kind='notify'").get().n, 0)
 })
 
 test('Workers 排除内部错误，KV 保留空键读取，R2 区分鉴权失败、计费失败和免费操作', async t => {
@@ -202,11 +296,10 @@ test('Workers 按近 24 小时调用总数计算错误率，P99 只采用指定�
 })
 
 test('Workers 多组分位数不聚合，无调用时不产生虚假的零错误率', async t => {
-  const { req, records, env } = fixture(t)
+  const { req, records, tick } = fixture(t)
   const row = { dimensions: { scriptName: 'site' }, sum: { requests: 1, errors: 0 }, quantiles: { cpuTimeP99: 1000 } }
   records.performance = [row, row]
   await req('/settings', settings)
-  const tick = hour => runUsage(env, new Date(Date.UTC(2026, 11, 30, hour, 17)))
   await tick(4)
   assert.equal((await (await req('/')).json()).latest.workers.siteCpuP99Ms, undefined)
   row.sum.requests = 0
@@ -218,9 +311,8 @@ test('Workers 多组分位数不聚合，无调用时不产生虚假的零错误
 })
 
 test('告警指标暂无样本时不误报恢复，采集到正常值后才恢复', async t => {
-  const { req, env, records, db } = fixture(t)
+  const { req, tick, records, db } = fixture(t)
   await req('/settings', settings)
-  const tick = hour => runUsage(env, new Date(Date.UTC(2026, 11, 30, hour, 17)))
   const recovered = () => db.prepare("SELECT count(*) n FROM maintenance_events WHERE kind='notify' AND level='ok'").get().n
   await tick(4)
   records.workersInvocationsAdaptive = []

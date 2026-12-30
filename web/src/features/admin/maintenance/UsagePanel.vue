@@ -4,7 +4,7 @@ import { RefreshCw, Settings2 } from 'lucide-vue-next'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import {
-  analyticsUnavailable, cycleStart, defaultUsageSettings, metrics, percent, severity, usageMetrics,
+  analyticsUnavailable, cycleStart, defaultUsageSettings, metrics, percent, severity, usageCutoff, usageMetrics,
   type Metric, type UsageView,
 } from '@shared/maintenance/usage'
 
@@ -56,7 +56,7 @@ function format(key: Metric, n?: number) {
   if (n >= 1e3) return +(n / 1e3).toFixed(2) + ' KB'
   return n + ' B'
 }
-const time = (at: string) => new Date(at).toLocaleString('zh-CN', { hour12: false })
+const time = (at: string) => new Date(at).toLocaleString('zh-CN', { hour12: false, timeZone: 'Asia/Shanghai' })
 const cards = computed(() => metrics.map(key => {
   const [name, limit, period] = usageMetrics[key]
   const value = latest.value?.[scope.value][key]
@@ -72,7 +72,7 @@ const days = computed(() => {
   const now = Date.now()
   return Array.from({ length: 7 }, (_, i) => {
     const day = new Date(now - (6 - i) * 86400000).toISOString().slice(0, 10)
-    const sample = view.value?.history.find(s => s.at.startsWith(day))
+    const sample = view.value?.history.find(s => usageCutoff(s).startsWith(day))
     const value = sample?.[scope.value][selected.value]
     const ratio = sample ? percent(selected.value, sample, site.value) : null
     return { day, value, ratio, level: selected.value === 'bucket' ? 0 : severity(ratio, view.value!.settings) }
@@ -87,7 +87,12 @@ onMounted(() => load())
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h3 class="h-sec">Cloudflare 免费额度</h3>
-        <p class="note">{{ latest ? '最近检查 ' + time(latest.at) : '尚未采集' }} · {{ unavailable ? '采集失败，1 分钟后可重试' : '缓存 15 分钟' }}</p>
+        <p class="note">
+          <template v-if="latest">最近采集 {{ time(latest.at) }}（北京时间） · UTC 额度日 {{ usageCutoff(latest).slice(0, 10) }}</template>
+          <template v-else>尚未采集</template>
+          <template v-if="latest?.cutoffAt"> · {{ unavailable ? '日终采集失败' : '日终用量' }}，刷新可查看当前额度日</template>
+          <template v-else> · {{ unavailable ? '采集失败，1 分钟后可重试' : '缓存 15 分钟' }}</template>
+        </p>
       </div>
       <button type="button" class="btn btn-sm" :disabled="busy || !ready || dirty" @click="load('refresh')">
         <RefreshCw class="size-4" :class="{ 'animate-spin': busy }" />刷新用量
@@ -100,7 +105,10 @@ onMounted(() => load())
       <details class="card p-4" :open="!ready || !latest">
         <summary class="cursor-pointer font-bold">
           <Settings2 class="inline size-4" /> 采集与预警设置
-          <span class="note">{{ view.settings.enabled ? '每 ' + view.settings.interval + ' 小时检查' : '自动检查已关闭' }}</span>
+          <span v-if="view.settings.enabled" class="note">
+            每 {{ view.settings.interval }} 小时检查一次 · {{ view.settings.interval === 8 ? '北京时间 00:00、08:00、16:00' : '整点执行' }}
+          </span>
+          <span v-else class="note">自动检查已关闭</span>
         </summary>
         <form class="mt-4 space-y-3" @submit.prevent="load('settings')">
           <p class="note">在 Worker 中将只读令牌保存为 Secret <code>CF_ANALYTICS_TOKEN</code>（{{ view.configured ? '已设置' : '未设置' }}），授权目标账户的 Account Analytics Read。此处只填写账户 ID。</p>
@@ -114,6 +122,7 @@ onMounted(() => load())
             <label>R2 每月账期起始日（UTC）<input v-model.number="settings.billingDay" class="inp" type="number" min="1" max="31" required /></label>
             <label class="sm:col-span-2"><input v-model="settings.enabled" type="checkbox" /> 开启定时检查和预警</label>
           </fieldset>
+          <p class="note">每天从北京时间 08:00 起按所选间隔整点检查。08:00 自动统计刚结束的 UTC 额度日，其他时段和手动刷新统计当前额度日。</p>
           <details>
             <summary class="cursor-pointer font-bold">本站资源（选填）</summary>
             <p class="note">按资源归属估算本站贡献，共享资源会计入其他项目的用量。留空的资源仅显示账户总量。</p>
@@ -171,7 +180,7 @@ onMounted(() => load())
         </div>
         <section class="card p-4">
           <h4 class="font-bold">{{ usageMetrics[selected][0] }} · 近 7 日</h4>
-          <p class="note">选择上方指标切换趋势。每天保留采集到的最高值，缺少样本时留空。</p>
+          <p class="note">选择上方指标切换趋势。按 UTC 额度日保留采集到的最高值，缺少样本时留空。</p>
           <div class="mt-4 grid grid-cols-7 gap-1 text-center text-xs">
             <div v-for="d in days" :key="d.day" :data-level="d.level" class="min-w-0">
               <span class="block break-all">{{ format(selected,d.value) }}</span>
@@ -182,7 +191,7 @@ onMounted(() => load())
         </section>
         <p class="note">日额度北京时间 08:00 重置，存储按各资源近 24 小时峰值合计。本站 AI 使用本地限额。
           Cloudflare Analytics 可能延迟或采样，Workers 调用量与计费请求数可能不同，KV 批量操作按键计费，操作统计可能偏低。
-          R2 从 {{ cycleStart(new Date(latest.at), view.settings.billingDay).slice(0,10) }} 起按操作类型估算，排除已识别的低频访问类与鉴权失败。10 GB 仅作容量参考，不参与预警，Standard 实际按 GB-month 计费。
+          R2 从 {{ cycleStart(new Date(usageCutoff(latest)), view.settings.billingDay).slice(0,10) }} 起按操作类型估算，排除已识别的低频访问类与鉴权失败。10 GB 仅作容量参考，不参与预警，Standard 实际按 GB-month 计费。
         </p>
       </template>
       <p v-else-if="ready" class="note">保存设置后点击「刷新用量」开始采集，或等待下一次定时检查。</p>

@@ -72,7 +72,7 @@ export async function quickChecks(env: Bindings, now: number): Promise<HealthIte
     }),
     check('定时任务', dbAdvice, async () => {
       const last = await readState(env, 'scheduler:last', 0)
-      if (!last) return finding('warn', '尚无调度记录', '首次部署请等待下一次整点后 17 分，随后核对 Cron 触发器。')
+      if (!last) return finding('warn', '尚无调度记录', '首次部署请等到下一个整点，若仍无记录，请核对 Cron 触发器。')
       const minutes = Math.max(0, Math.floor((now - last) / 60000))
       return now - last > 2 * hour
         ? finding('warn', `已 ${minutes} 分钟未触发`, '核对 Cron 触发器和 Worker 日志。')

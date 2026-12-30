@@ -181,14 +181,16 @@ async function workerPerformance(account: string, token: string, now: Date, sett
   }
 }
 
-export async function collectUsage(env: Bindings, settings: UsageSettings, now: Date): Promise<UsageSample> {
-  const sample: UsageSample = { at: now.toISOString(), account: {}, site: {}, errors: [] }
+export async function collectUsage(env: Bindings, settings: UsageSettings, at: Date, cutoffAt?: Date): Promise<UsageSample> {
+  const now = cutoffAt ?? at
+  const sample: UsageSample = { at: at.toISOString(), account: {}, site: {}, errors: [] }
+  if (cutoffAt) sample.cutoffAt = cutoffAt.toISOString()
   const token = env.CF_ANALYTICS_TOKEN?.trim()
   const account = settings.accountId || env.CF_ACCOUNT_ID?.trim()
   const performance = token && account
     ? workerPerformance(account, token, now, settings).catch(() => undefined)
     : undefined
-  const ai = readUsage(env).then(({ totalUsed, totalLimit }) => {
+  const ai = readUsage(env, now.toISOString().slice(0, 10)).then(({ totalUsed, totalLimit }) => {
     sample.account.ai = sample.site.ai = totalUsed
     sample.aiLimit = totalLimit
   }).catch(() => sample.errors.push('本站 AI 统计不可用'))

@@ -31,6 +31,8 @@ export interface WorkerErrors {
 }
 export interface UsageSample {
   at: string
+  /** 北京时间 08:00 自动采集时，统计截至刚结束的 UTC 日末。 */
+  cutoffAt?: string
   account: UsageValues
   site: UsageValues
   r2Unclassified?: number
@@ -42,6 +44,11 @@ export interface UsageSample {
   }
   errors: string[]
 }
+
+export function usageCutoff(sample: UsageSample): string {
+  return sample.cutoffAt ?? sample.at
+}
+
 export interface UsageView {
   settings: UsageSettings
   configured: boolean

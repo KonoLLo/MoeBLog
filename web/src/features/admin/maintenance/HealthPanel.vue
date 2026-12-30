@@ -111,7 +111,7 @@ onBeforeUnmount(stop)
       <div v-else class="flex flex-wrap items-center justify-between gap-3">
         <label class="inline-flex items-center gap-2">
           <input v-model="enabled" type="checkbox" :disabled="!!busy" />
-          每天自动快速检查一次（北京时间 09:17，错过后当日补查）
+          每天自动快速检查一次（北京时间 09:00，错过后当日补查）
         </label>
         <button class="btn btn-sm btn-ghost" :disabled="!!busy || saved === enabled" @click="run('save')">保存设置</button>
       </div>

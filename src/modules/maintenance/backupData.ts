@@ -5,7 +5,7 @@ import type { Bindings } from '../../lib/types'
 import { invalidateAiConfig } from '../ai/gemini'
 import { segment } from '../blog/post'
 import { tmdbStatus } from '../video/tmdb'
-import { lookup, selectedTables, validateRows, type BackupTable } from './backupDataSchema'
+import { lookup, progressKinds, selectedTables, validateRows, type BackupTable } from './backupDataSchema'
 
 export { backupModuleForTable, backupTables } from './backupDataSchema'
 export type BackupCursor = { table: string; after: number }
@@ -204,7 +204,8 @@ export async function commitRestore(env: Bindings, job: string, modules: BackupM
   }
   if (modules.includes('progress')) {
     statements.push(db.prepare(`INSERT INTO owner_media_progress_epoch(kind,generation)
-      VALUES ('book',1),('comic',1),('video',1) ON CONFLICT(kind) DO UPDATE SET generation=generation+1`))
+      VALUES ${progressKinds.map(() => '(?,1)').join(',')} ON CONFLICT(kind) DO UPDATE SET generation=generation+1`)
+      .bind(...progressKinds))
   }
   statements.push(...tables.map(t => restoreRows(db, job, t)))
   const checks: string[] = []

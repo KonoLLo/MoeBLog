@@ -53,6 +53,6 @@ name = "moeblog-backup"
 binding = "BACKUP_WORKFLOW"
 class_name = "BackupWorkflow"
 
-# DNSHE 每月1日09:00（UTC+8）独立调度。系统维护于每小时17分检查各项开关。
+# DNSHE 每月1日09:00（UTC+8）独立调度。系统维护于每小时整点检查各项开关。
 [triggers]
-crons = ["0 1 1 * *", "17 * * * *"]
+crons = ["0 1 1 * *", "0 * * * *"]

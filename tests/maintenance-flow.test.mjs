@@ -2,12 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { loadModule } from './load-module.mjs'
 import { mockBucket } from './fixtures/maintenance.mjs'
 
 const origin = 'https://demo.invalid'
 const base = '/api/maintenance'
 const password = 'offline-password'
+const hourly = '0 * * * *'
+const monthly = '0 1 1 * *'
 const now = Date.now()
 let day = 0
 async function setup(t) {
@@ -47,9 +50,9 @@ async function setup(t) {
   const login=await call('/api/auth/login',{password})
   assert.equal(login.status,200)
   cookie=login.headers.get('set-cookie').split(';')[0]
-  const tick=async when=>{
+  const tick=async (when,cron=hourly)=>{
     const work=[]
-    app.scheduled({cron:'17 * * * *',scheduledTime:when},env,{waitUntil:p=>work.push(p)})
+    app.scheduled({cron,scheduledTime:when},env,{waitUntil:p=>work.push(p)})
     await Promise.all(work)
   }
   const {advance,progress}=await loadModule('src/modules/maintenance/jobs.ts')
@@ -84,6 +87,38 @@ test('系统维护只对管理员开放，隔离请求来源、DTO 和密码二�
   delete env.BACKUP_SECRET
   await api('/backup/start',{images:false},409)
   assert.equal((await api('/backup')).configured,false)
+})
+
+test('旧听书进度和其他进度一起跨页备份，可在缺少旧版本号时恢复',async t=>{
+  const {sql,api,finish}=await setup(t)
+  const insert=sql.prepare('INSERT INTO owner_media_progress VALUES(?,?,?,?,?,0)')
+  for(let i=0;i<65;i++) insert.run('book','position',JSON.stringify(['1',String(i)]),'0.25',i)
+  for(const i of [1,2]) insert.run('audio','recent',JSON.stringify(['old',String(i)]),JSON.stringify({position:i}),10+i)
+  const {job:{id}}=await api('/backup/start',{images:false})
+  assert.equal((await finish(id)).error,false)
+  assert.equal((await api('/backup/preview?id='+id)).counts.progress,67)
+  sql.exec("DELETE FROM owner_media_progress WHERE kind='audio'")
+  const restore=await api('/backup/restore',{id,modules:['progress'],password})
+  assert.equal((await finish(restore.job.id)).error,false)
+  const rows=sql.prepare("SELECT payload,generation FROM owner_media_progress WHERE kind='audio' ORDER BY updated_at").all()
+  assert.deepEqual(rows.map(r=>[r.payload,r.generation]),[['{"position":1}',1],['{"position":2}',1]])
+  assert.equal(sql.prepare("SELECT count(*) n FROM owner_media_progress WHERE kind='book'").get().n,65)
+})
+
+test('未知进度或无效 JSON 立即报告表名，清理快照且不输出原始值',async t=>{
+  const {sql,api,finish,objects}=await setup(t)
+  for(const [kind,value] of [['other','{}'],['audio','private-bad-json'],['comic','null']]){
+    sql.exec('DELETE FROM owner_media_progress')
+    sql.prepare('INSERT INTO owner_media_progress VALUES(?,?,?,?,1,0)').run(kind,'recent','["private"]',value)
+    const {job:{id}}=await api('/backup/start',{images:false})
+    const job=await finish(id)
+    assert.equal(job.error,true)
+    assert.match(job.message,/owner_media_progress/)
+    assert.doesNotMatch(job.message,/private/)
+    assert.equal(sql.prepare('SELECT count(*) n FROM maintenance_backup_rows').get().n,0)
+    assert.equal(sql.prepare('SELECT count(*) n FROM owner_media_progress').get().n,1)
+    assert.equal(objects.size,0)
+  }
 })
 
 test('选择性恢复有写保护和还原点，保留新配置，不消耗查看进度的密码次数',async t=>{
@@ -159,11 +194,56 @@ test('校验完所有数据页再补图，恢复不会覆盖已有的 R2 文件'
   assert.equal(objects.get(image).body.toString(),'new')
 })
 
+test('部署配置只注册每小时整点维护和 DNSHE 月调度',()=>{
+  const config=readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8')
+  const crons=config.match(/^crons\s*=\s*(\[[^\]]+\])/m)
+  assert.ok(crons)
+  assert.deepEqual(JSON.parse(crons[1]).sort(),[hourly,monthly].sort())
+})
+
+test('整点调度兼容原有时间戳，默认仅写一次心跳，忽略并发重复和过期事件',async t=>{
+  const {api,tick,sql}=await setup(t)
+  const time=Date.parse('2026-12-01T00:00:00Z')
+  await api('/overview')
+  const previous=Date.parse('2026-11-30T23:17:00Z')
+  sql.prepare("INSERT INTO maintenance_state VALUES('scheduler:last',?,?)").run(JSON.stringify(previous),previous)
+  const changes=()=>sql.prepare('SELECT total_changes() AS n').get().n
+  const before=changes()
+  await Promise.all([tick(time),tick(time)])
+  await tick(time-3600000)
+  await tick(time+17*60000,'17 * * * *')
+  assert.equal(changes()-before,1)
+  const overview=await api('/overview')
+  assert.equal(overview.tick,time)
+  assert.deepEqual(overview.events,[])
+})
+
+test('每月 1 日北京时间 09:00 维护与 DNSHE 分别执行一次，旧触发器不启动任一任务',async t=>{
+  const {api,tick,env,sql}=await setup(t)
+  const time=Date.parse('2026-12-01T01:00:00Z')
+  env.DNSHE_API_KEY='offline-key'
+  env.DNSHE_API_SECRET='offline-secret'
+  sql.exec(`INSERT INTO dnshe_settings VALUES(1,1,'["demo.invalid"]')`)
+  const dns=t.mock.method(globalThis,'fetch',async()=>Response.json({success:true,subdomains:[]}))
+  env.ASSETS={fetch:async()=>new Response(null,{headers:{'content-type':'image/png'}})}
+  await api('/health/settings',{enabled:true})
+  await tick(Date.parse('2026-12-01T00:17:00Z'),'17 * * * *')
+  assert.equal((await api('/overview')).tick,0)
+  assert.equal(dns.mock.callCount(),0)
+  await Promise.all([tick(time),tick(time,monthly),tick(time),tick(time,monthly)])
+  const overview=await api('/overview')
+  assert.equal(overview.tick,time)
+  assert.equal(overview.health.at,time)
+  assert.equal(overview.events.filter(e=>e.kind==='health').length,1)
+  assert.equal(dns.mock.callCount(),1)
+  assert.equal(sql.prepare("SELECT status FROM dnshe_runs WHERE month='2026-12'").get().status,'complete')
+})
+
 test('自动调度默认关闭，按北京时间和每周频率触发，重复事件不会再次提交',async t=>{
   const {api,tick,env,finish}=await setup(t)
   const ids=[]
   env.BACKUP_WORKFLOW={async create({id,params}){assert.equal(id,params.job);ids.push(id)}}
-  const time=Date.parse('2026-12-27T19:17:00Z')
+  const time=Date.parse('2026-12-27T19:00:00Z')
   await tick(time)
   assert.equal(ids.length,0)
   await api('/backup/settings',{enabled:true,frequency:'week',keep:7,hour:3,images:false})

@@ -64,15 +64,27 @@ test('快速检查仅使用本地绑定，逐项隔离异常，隐藏错误原�
   assert.deepEqual(requests, [])
 })
 
-test('每天北京时间九点后最多自动快速检查一次，默认关闭，支持当日补查', async t => {
+test('首次部署尚无调度记录时提示等到下一个整点', async t => {
+  const { req, db } = await fixture(t)
+  db.exec("DELETE FROM maintenance_state WHERE key='scheduler:last'")
+  const { report } = await (await req('/check', { mode: 'quick' })).json()
+  const scheduler = report.items.find(row => row.name === '定时任务')
+  assert.equal(scheduler.status, 'warn')
+  assert.match(scheduler.advice, /整点/)
+  assert.doesNotMatch(scheduler.advice, /17/)
+})
+
+test('每天北京时间 09:00 自动快速检查一次，默认关闭，支持当日补查', async t => {
   const { req, env, heads, requests } = await fixture(t)
-  const tick = time => runHealth(env, new Date('2026-09-' + time + ':17Z'))
+  const tick = time => runHealth(env, new Date('2026-09-' + time + ':00Z'))
   await tick('01T01')
+  assert.equal(heads.length, 0)
   assert.equal((await req('/settings', { enabled: 'true' })).status, 400)
   assert.equal((await req('/settings', { enabled: true })).status, 200)
   await tick('01T00')
   assert.equal(heads.length, 0)
   await Promise.all([tick('01T01'), tick('01T01')])
+  assert.equal(heads.length, 1)
   await tick('01T15')
   assert.equal(heads.length, 1)
   await tick('02T05')

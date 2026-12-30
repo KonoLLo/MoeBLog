@@ -2,6 +2,7 @@ import { backupModules, type BackupModule } from '../../../shared/maintenance/ba
 import { PUBLIC_SITE_CONFIG_KEYS } from '../../lib/site'
 import { isBackupPath } from '../../lib/backupPath'
 import { normalizeEmbyUrl } from '../../../shared/media/emby'
+import { BackupError } from './archive'
 
 // 固定列顺序是备份格式的一部分。新增数据库列时，必须明确决定是否随备份迁移。
 // ? 后缀表示可空。配置按用途分别划入两个模块，禁止原样导出整个 site_config。
@@ -63,13 +64,16 @@ export function backupTables(modules: BackupModule[]) {
 }
 
 const flags = new Set(['pinned','approved','enabled','is_special','is_default'])
+// 听书下线前保存的进度仍需随备份往返。这里只约束归档，不改变前台可写入的类型。
+export const progressKinds = ['book','comic','video','audio']
 const numbers = new Set([
   'id','post_id','image_id','source_id','subscription_id','views','ai_generated_at','created_at','updated_at',
   'sort_order','timeout_ms','size','weekday','watched_ep','total_ep',
 ])
 
 export function validateRows(t: BackupTable, rows: unknown[][]) {
-  const fail = (): never => { throw new Error('备份数据格式错误：' + t.name) }
+  // 固定快照内的格式问题重试也不会改变，只提示表名，不泄露行内容。
+  const fail = (): never => { throw new BackupError('备份数据格式错误，请检查数据表 ' + t.name) }
   if (!Array.isArray(rows) || rows.length > 128) fail()
   for (const row of rows) {
     if (!Array.isArray(row) || row.length !== t.fields.length) fail()
@@ -89,8 +93,10 @@ export function validateRows(t: BackupTable, rows: unknown[][]) {
     if (t.name === 'source_config' && !/^(book_default|comic_default|_video_tmdb|comic_options:[1-9]\d*)$/.test(first)) fail()
     if (t.name === 'posts' && row[7] !== 'published' && row[7] !== 'draft') fail()
     if (t.name === 'owner_media_progress') {
-      if (!['book','comic','video'].includes(first) || !['shelf','recent','position'].includes(second)) fail()
-      if (!Array.isArray(JSON.parse(third)) || JSON.parse(fourth) === null) fail()
+      if (!progressKinds.includes(first) || !['shelf','recent','position'].includes(second)) fail()
+      let key: unknown, payload: unknown
+      try { key = JSON.parse(third); payload = JSON.parse(fourth) } catch { fail() }
+      if (!Array.isArray(key) || payload === null) fail()
     }
     if (t.name === 'emby_servers' && (!third || normalizeEmbyUrl(third) !== third)) fail()
     if (t.name === 'images') {

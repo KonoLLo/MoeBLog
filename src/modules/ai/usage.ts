@@ -93,9 +93,8 @@ export async function refund(env: Bindings, cat: AiCategory, day: string): Promi
   }
 }
 
-/** 今日各类用量，供后台看板和前端显示 */
-export async function readUsage(env: Bindings) {
-  const day = today()
+/** 默认读取今天的用量，维护任务可指定刚结束的 UTC 日期。 */
+export async function readUsage(env: Bindings, day = today()) {
   const [{ results }, limits] = await Promise.all([
     env.DB.prepare('SELECT category, count FROM ai_usage WHERE day = ?')
       .bind(day)

@@ -4,7 +4,7 @@ import { requireAdmin } from '../../lib/auth'
 import { ensureSchema } from '../../lib/schema'
 import type { Bindings } from '../../lib/types'
 import type { Summary } from '../../../shared/maintenance/overview'
-import { ensureStore, events, readState, recordTask, writeState } from './store'
+import { ensureStore, events, recordTask } from './store'
 import notify, { channelStatus, signalAlert } from './notify'
 import health, { runHealth } from './health'
 import usage, { runUsage } from './usage'
@@ -44,13 +44,16 @@ api.get('/overview',async c=>{
     backup:summary.get('backup:last') || null })
 })
 
-export const MAINTENANCE_CRON='17 * * * *'
+export const MAINTENANCE_CRON='0 * * * *'
 export async function runMaintenance(env:Bindings,now:Date) {
   await ensureSchema(env.DB)
   await ensureStore(env.DB)
-  const last=await readState(env,'scheduler:last',0)
-  if (last>=now.getTime()) return
-  await writeState(env,'scheduler:last',now.getTime())
+  // 原子更新调度时间，避免并发重复事件或迟到的旧事件再次启动维护任务。
+  const claim=await env.DB.prepare(`INSERT INTO maintenance_state(key,value,updated_at) VALUES('scheduler:last',?,?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at
+    WHERE CAST(maintenance_state.value AS INTEGER) < CAST(excluded.value AS INTEGER)`)
+    .bind(JSON.stringify(now.getTime()),Date.now()).run()
+  if (!claim.meta.changes) return
   // 不扫描媒体源。各任务独立判定开关与时段，单个服务故障不阻塞其他维护工作。
   const jobs = [['backup',runBackup,'自动备份'],['health',runHealth,'健康检查'],['usage',runUsage,'用量检查']] as const
   await Promise.all(jobs.map(async ([kind,run,label])=>{

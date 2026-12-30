@@ -202,7 +202,7 @@ onBeforeUnmount(() => {
             </label>
             <label class="field">执行时间（北京时间）
               <select v-model="form.hour" class="inp">
-                <option v-for="n in 24" :key="n" :value="n - 1">{{ String(n - 1).padStart(2, '0') }}:17</option>
+                <option v-for="n in 24" :key="n" :value="n - 1">{{ String(n - 1).padStart(2, '0') }}:00</option>
               </select>
             </label>
             <label class="field">自动备份保留份数
