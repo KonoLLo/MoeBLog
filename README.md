@@ -35,14 +35,14 @@ MoeBLog 将 Vue 3 与 Tailwind CSS 前端、Hono API 和静态资源部署到**�
 | 看书和视频 | [导入媒体源](docs/usage.md#小说漫画与视频)，支持「阅读」书源、Venera 漫画源和苹果 CMS 视频接口。管理员可跨设备同步进度 |
 | 私人影库 | 在后台[绑定 Emby](docs/usage.md#emby-私人影库)，登录后可按季选集、切换版本，在视频页查看追剧和续播记录。视频流直连自己的服务器 |
 | 接入外部服务 | [配置 AI 与网盘](docs/usage.md#ai-与网盘)，使用写作助手、文章摘要或浏览 OpenList 目录 |
-| 维护站点 | [系统管理](docs/usage.md#维护与监控)提供维护模式、缓存清理、服务器探针和可选的 DNSHE 域名续期 |
+| 维护站点 | [系统维护](docs/usage.md#维护与监控)支持图床 R2 加密备份、按模块恢复、Cloudflare 用量预警和健康检查。另有维护模式、缓存清理、服务器探针和 DNSHE 域名续期 |
 
 > 项目不附带第三方内容源。请只接入可信且有权使用的资源和服务。
 
 ## 🚀 部署
 
 > [!IMPORTANT]
-> **新站先检查 [wrangler.toml](wrangler.toml) 中的 R2 配置。** 仓库预设桶名为 `hidekk`。不用 R2 时移除整个 `[[r2_buckets]]` 配置块。使用 R2 时改成自己账号中的实际桶名，保留 `IMG_BUCKET` 绑定。已有站点请先看[更新与回退](docs/usage.md#更新与回退)。
+> **新站先检查 [wrangler.toml](wrangler.toml) 中的 R2 配置。** 仓库预设桶名为 `hidekk`。不用 R2 时移除整个 `[[r2_buckets]]` 配置块。使用 R2 时改成自己账号中的实际桶名，保留 `IMG_BUCKET` 绑定。启用[备份与恢复](docs/usage.md#备份与恢复)还需要独立密钥 `BACKUP_SECRET`。已有站点请先看[更新与回退](docs/usage.md#更新与回退)。
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/KonoLLo/MoeBLog)
 

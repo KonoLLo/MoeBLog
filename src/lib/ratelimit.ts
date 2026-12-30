@@ -12,7 +12,7 @@ function sweep(now: number) {
   if (buckets.size > MAX_BUCKETS) buckets.clear()
 }
 
-export function rateLimit(limit = 60, windowMs = 60_000): MiddlewareHandler<{ Bindings: Bindings }> {
+export function rateLimit(limit = 60, windowMs = 60_000, group?: string): MiddlewareHandler<{ Bindings: Bindings }> {
   return async (c, next) => {
     const now = Date.now()
     if (buckets.size > MAX_BUCKETS / 2) sweep(now)
@@ -26,7 +26,7 @@ export function rateLimit(limit = 60, windowMs = 60_000): MiddlewareHandler<{ Bi
           ? `api/${parts[1]}/${parts[2]}`
           : `api/${parts[1]}`
         : parts[0] || 'root'
-    const key = `${scope}:${ip}`
+    const key = `${group ?? scope}:${ip}`
 
     let b = buckets.get(key)
     if (!b || now > b.reset) {

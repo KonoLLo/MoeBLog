@@ -16,7 +16,12 @@ export const SCOPE_TABS = {
     { id: 'tavern', label: '酒馆' },
     { id: 'cdn', label: 'CDN 加速' },
   ],
-  maintenance: [{ id: 'maintenance', label: '系统维护' }],
+  maintenance: [
+    { id: 'maintenance', label: '常规维护' },
+    { id: 'backup', label: '备份与恢复' },
+    { id: 'usage', label: '用量监控' },
+    { id: 'health', label: '健康检查' },
+  ],
   video: [{ id: 'video', label: '播放去广告' }],
 } as const
 export type SettingsScope = keyof typeof SCOPE_TABS
@@ -219,6 +224,8 @@ export const TAB_KEYS: Record<TabId, readonly string[]> = {
   tavern: ['tavern_url'],
   cdn: ['asset_cdn_base'],
   maintenance: ['maintenance_enabled', ...MAINT_FIELDS.map(f => f.key)],
+  // 三个维护工具各自独立提交，不写入站点配置。
+  backup: [], usage: [], health: [],
 }
 
 export const NAV_GROUP_OPTIONS = [

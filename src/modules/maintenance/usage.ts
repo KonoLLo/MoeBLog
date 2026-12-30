@@ -1,0 +1,168 @@
+import { Hono } from 'hono'
+import type { Bindings } from '../../lib/types'
+import {
+  defaultUsageSettings, metrics, percent, severity, usageMetrics,
+  type UsageSample, type UsageSettings, type UsageView,
+} from '../../../shared/maintenance/usage'
+import { collectUsage } from './usageAnalytics'
+import { claimSlot, readState, recordTask, setState } from './store'
+import { signalAlert } from './notify'
+
+const app = new Hono<{ Bindings: Bindings }>()
+const configKey = 'usage:settings'
+const dataKey = 'usage:data'
+const cacheMs = 15 * 60_000
+type Data = Pick<UsageView, 'latest' | 'history' | 'last'>
+const empty = (): Data => ({ history: [], last: { account: {}, site: {} } })
+
+export function parseSettings(input: unknown): UsageSettings | null {
+  if (!input || typeof input !== 'object') return null
+  const raw = input as Record<string, unknown>
+  const settings = { ...defaultUsageSettings }
+  if (typeof raw.enabled !== 'boolean') return null
+  settings.enabled = raw.enabled
+  for (const key of ['warning', 'critical', 'interval', 'billingDay'] as const) {
+    const value = raw[key]
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) return null
+    settings[key] = value
+  }
+  if (settings.critical > 100 || settings.warning >= settings.critical ||
+      ![1, 2, 4, 6, 8, 12, 24].includes(settings.interval) || settings.billingDay > 31) return null
+  for (const key of ['accountId', 'script', 'databaseId', 'namespaceId', 'bucket'] as const) {
+    const value = raw[key]
+    if (typeof value !== 'string' || !/^[\w.-]{0,128}$/.test(value.trim())) return null
+    settings[key] = value.trim()
+  }
+  if (settings.accountId && !/^[0-9a-f]{32}$/i.test(settings.accountId)) return null
+  if (settings.namespaceId && !/^[0-9a-f]{32}$/i.test(settings.namespaceId)) return null
+  if (settings.databaseId && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(settings.databaseId)) return null
+  settings.accountId = settings.accountId.toLowerCase()
+  settings.namespaceId = settings.namespaceId.toLowerCase()
+  settings.databaseId = settings.databaseId.toLowerCase()
+  return settings
+}
+
+function getSettings(env: Bindings) {
+  return readState(env, configKey, defaultUsageSettings)
+}
+function connection(env: Bindings, settings: UsageSettings) {
+  return {
+    configured: !!env.CF_ANALYTICS_TOKEN?.trim(),
+    hasAccount: !!(settings.accountId || env.CF_ACCOUNT_ID?.trim()),
+  }
+}
+
+const cutoff = (now: Date) => new Date(now.getTime() - 6 * 86400000).toISOString().slice(0, 10)
+
+async function view(env: Bindings, settings: UsageSettings, now: Date): Promise<UsageView> {
+  const data = await readState(env, dataKey, empty())
+  data.history = data.history.filter(s => s.at >= cutoff(now))
+  return { ...data, settings, ...connection(env, settings) }
+}
+
+// Store one daily high per metric, retaining gaps and separate last-known timestamps.
+export function addSample(data: Data, sample: UsageSample): Data {
+  const day = sample.at.slice(0, 10)
+  const previous = data.history.find(s => s.at.startsWith(day))
+  const peak = { ...sample, account: { ...sample.account }, site: { ...sample.site }, errors: [] }
+  const last = data.last
+  for (const scope of ['account', 'site'] as const) {
+    for (const key of metrics) {
+      const value = sample[scope][key]
+      if (value !== undefined) last[scope][key] = { value, at: sample.at }
+      const old = previous?.[scope][key]
+      if (old !== undefined && (value === undefined || old > value)) peak[scope][key] = old
+    }
+  }
+  peak.aiLimit ??= previous?.aiLimit
+  const history = [...data.history.filter(s => !s.at.startsWith(day)), peak].slice(-7)
+  return { latest: sample, history, last }
+}
+
+export function summarize(sample: UsageSample, settings: UsageSettings) {
+  const ranked = metrics.flatMap(key => {
+    // A recent storage peak cannot be compared with a monthly GB-month allowance.
+    if (key === 'bucket') return []
+    const ratio = percent(key, sample)
+    return ratio === null ? [] : [{ key, ratio }]
+  }).sort((a, b) => b.ratio - a.ratio)
+  const highest = ranked[0]?.ratio ?? null
+  const state = severity(highest, settings)
+  const level = state === 2 ? 'error' : state || collectionFailed(sample) ? 'warn' : 'ok'
+  const top = ranked.filter((item, i) => i === 0 || item.ratio >= settings.warning)
+    .map(item => usageMetrics[item.key][0] + ' ' + item.ratio.toFixed(1) + '%').join('、')
+  const message = [top && '用量估算 · ' + top, sample.errors.length ? sample.errors.length + ' 项采集异常或暂无样本' : ''].filter(Boolean).join(' · ')
+  return { at: Date.parse(sample.at), level, percent: highest, message } as const
+}
+
+function collectionFailed(sample: UsageSample) {
+  return sample.errors.some(message => !message.endsWith('暂无样本'))
+}
+
+async function refresh(env: Bindings, settings: UsageSettings, now: Date) {
+  const current = await view(env, settings, now)
+  if (current.latest && current.latest.at.slice(0, 10) === now.toISOString().slice(0, 10)
+      && now.getTime() - Date.parse(current.latest.at) < cacheMs) return current
+  if (!await claimSlot(env, 'usage:refresh', String(Math.floor(now.getTime() / cacheMs)))) return view(env, settings, now)
+
+  const sample = await collectUsage(env, settings, now)
+  // Don't restore old-account data after the administrator switches resources mid-flight.
+  const saved = await getSettings(env)
+  if (JSON.stringify(saved) !== JSON.stringify(settings)) return view(env, saved, now)
+  const data = addSample(current, sample)
+  const summary = summarize(sample, settings)
+  await env.DB.batch([setState(env.DB, dataKey, data), setState(env.DB, 'usage:summary', summary)])
+  await recordTask(env, 'usage', summary.level, summary.message)
+  const failed = collectionFailed(sample)
+  const state = severity(summary.percent, settings)
+  const unresolved = metrics.some(key => {
+    if (key === 'bucket' || sample.account[key] !== undefined) return false
+    const last = data.last.account[key]
+    const limit = key === 'ai' ? current.latest?.aiLimit : usageMetrics[key][1]
+    return last && limit && severity(last.value * 100 / limit, settings) > state
+  })
+  // Incomplete analytics must not mask threshold notifications or trigger a false recovery.
+  if (!unresolved && (state || !failed)) {
+    await signalAlert(env, 'usage:quota', state === 2 ? 'error' : state ? 'warn' : 'ok', '用量检查 · ' + summary.message)
+  }
+  await signalAlert(env, 'usage:analytics', failed ? 'warn' : 'ok',
+    failed ? '用量采集异常 · ' + sample.errors.join('、') : '用量采集恢复')
+  return { ...current, ...data }
+}
+
+export async function runUsage(env: Bindings, now: Date): Promise<void> {
+  const settings = await getSettings(env)
+  if (!settings.enabled || now.getUTCHours() % settings.interval !== 0) return
+  const { configured, hasAccount } = connection(env, settings)
+  if (!configured || !hasAccount) throw new Error('用量配置不完整')
+  await refresh(env, settings, now)
+  await signalAlert(env,'schedule:usage','ok','用量检查调度已恢复')
+}
+
+app.get('/', async c => c.json(await view(c.env, await getSettings(c.env), new Date())))
+app.post('/refresh', async c => {
+  const settings = await getSettings(c.env)
+  const { configured, hasAccount } = connection(c.env, settings)
+  if (!configured || !hasAccount) return c.json({ error: '请先设置账户 ID 和 CF_ANALYTICS_TOKEN' }, 400)
+  return c.json(await refresh(c.env, settings, new Date()))
+})
+app.post('/settings', async c => {
+  const settings = parseSettings(await c.req.json().catch(() => null))
+  if (!settings) return c.json({ error: '请检查资源 ID、检查间隔和阈值，预警须低于严重阈值' }, 400)
+  const { configured, hasAccount } = connection(c.env, settings)
+  if (settings.enabled && (!configured || !hasAccount)) return c.json({ error: '开启自动检查前请设置账户 ID 和 CF_ANALYTICS_TOKEN' }, 400)
+  const old = await getSettings(c.env)
+  const updates = [setState(c.env.DB, configKey, settings)]
+  if ((['accountId', 'databaseId', 'namespaceId', 'bucket', 'script', 'billingDay'] as const)
+    .some(key => settings[key] !== old[key])) {
+    updates.push(setState(c.env.DB, dataKey, empty()), setState(c.env.DB, 'usage:summary', null),
+      setState(c.env.DB, 'usage:refresh', ''))
+  } else if (settings.warning !== old.warning || settings.critical !== old.critical) {
+    const { latest } = await readState(c.env, dataKey, empty())
+    if (latest) updates.push(setState(c.env.DB, 'usage:summary', summarize(latest, settings)))
+  }
+  await c.env.DB.batch(updates)
+  return c.json(await view(c.env, settings, new Date()))
+})
+
+export default app

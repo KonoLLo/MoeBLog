@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
 import { activeBackend, backendFor, BACKEND_NAMES, isAllowedMime, loadImgConfig, makeKey, MAX_UPLOAD } from './backends'
+import { isBackupPath } from '../../lib/backupPath'
 import { validThumbnail, MAX_THUMB_BYTES } from '../../../shared/image/imageThumbnail'
 import { cacheJson, invalidate, invalidatePrefix } from '../../lib/cache'
 
@@ -218,6 +219,7 @@ img.get('/r2/*', async (c) => {
   if (!bucket) return c.json({ error: '没有配置 R2' }, 503)
 
   const key = c.req.path.replace(/^\/api\/img\/r2\//, '')
+  if (isBackupPath(key)) return c.json({ error: '图片不存在' }, 404)
   if (!key || key.includes('..')) return c.json({ error: '路径不合法' }, 400)
 
   const obj = await bucket.get(key)

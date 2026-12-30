@@ -1,4 +1,5 @@
 import { cached } from '../../lib/cache'
+import { isBackupPath } from '../../lib/backupPath'
 import type { Bindings } from '../../lib/types'
 
 /**
@@ -167,10 +168,12 @@ function r2(env: Bindings): ImageBackend | null {
   return {
     name: 'r2',
     async upload(key, body, mime) {
+      if (isBackupPath(key)) throw new Error('图片路径无效')
       await bucket.put(key, body, { httpMetadata: { contentType: mime } })
       return { url: `/api/img/r2/${key}` }
     },
     async remove(key) {
+      if (isBackupPath(key)) throw new Error('图片路径无效')
       await bucket.delete(key)
     },
   }

@@ -31,6 +31,7 @@ import progress from './modules/progress'
 import dnshe, { runDnsheSchedule } from './modules/dnshe'
 import { siteBootstrap } from './lib/bootstrap'
 import { readMaintenance, renderMaintenanceHtml } from './lib/maintenance'
+import maintenance, { MAINTENANCE_CRON, runMaintenance } from './modules/maintenance'
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -254,6 +255,7 @@ app.route('/api/extra', extra)
 app.route('/api/monitor', monitor)
 app.route('/api/dnshe/admin', dnshe)
 app.route('/api/media-progress', progress)
+app.route('/api/maintenance', maintenance)
 app.get('/proxy/stream/:key', handleStream)
 app.all('/proxy/fetch', handleFetch)
 
@@ -328,6 +330,7 @@ app.notFound(async (c) => {
 
 export default Object.assign(app, {
   scheduled(controller: ScheduledController, env: Bindings, ctx: ExecutionContext) {
-    ctx.waitUntil(runDnsheSchedule(env, new Date(controller.scheduledTime), controller.cron))
+    const now = new Date(controller.scheduledTime)
+    ctx.waitUntil(controller.cron === MAINTENANCE_CRON ? runMaintenance(env, now) : runDnsheSchedule(env, now, controller.cron))
   },
 })

@@ -1,4 +1,12 @@
 export type Bindings = {
+  /** 系统维护专用，备份密钥不能与会话和图床凭据混用。 */
+  BACKUP_SECRET?: string
+  BACKUP_WORKFLOW?: Workflow<{ job: string }>
+  CF_ANALYTICS_TOKEN?: string
+  CF_ACCOUNT_ID?: string
+  MAINTENANCE_TG_TOKEN?: string
+  MAINTENANCE_TG_CHAT?: string
+  MAINTENANCE_WEBHOOK_URL?: string
   DNSHE_API_KEY?: string
   DNSHE_API_SECRET?: string
   DB: D1Database

@@ -4,7 +4,7 @@ import type { Bindings } from './types'
 const text = new TextEncoder()
 
 // 分离不同用途的授权，绑定记录和关联数据。Emby 沿用原有派生参数及密文格式。
-export async function credentialVault<T>(env: Bindings, purpose: 'Emby' | 'TMDB', id: string, context: string) {
+export async function credentialVault<T>(env: Bindings, purpose: 'Emby' | 'TMDB' | 'Maintenance', id: string, context: string) {
   const secret = await getSecret(env, env.DB, 'session')
   const base = await crypto.subtle.importKey('raw', text.encode(secret), 'HKDF', false, ['deriveKey'])
   const key = await crypto.subtle.deriveKey({

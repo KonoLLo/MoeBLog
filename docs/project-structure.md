@@ -4,7 +4,9 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/index.ts` | Cloudflare Worker 入口，负责中间件、路由注册和页面请求 |
+| `src/worker.ts` | Cloudflare Worker 入口，导出请求处理器和备份工作流 `BackupWorkflow` |
+| `src/index.ts` | 中间件、路由注册、页面请求和定时任务分发 |
+| `src/modules/maintenance/` | 系统维护接口、备份与恢复、用量采集、健康检查和通知。共享类型在 `shared/maintenance/`，后台界面在 `web/src/features/admin/maintenance/` |
 | `src/modules/` | 各业务的 API 和后端实现 |
 | `src/lib/` | Worker 内部使用的数据库、会话、缓存、配置及网络工具 |
 | `shared/` | 前端和 Worker 共用的数据处理、类型与校验函数 |

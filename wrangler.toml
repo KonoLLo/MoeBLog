@@ -1,5 +1,5 @@
 name = "moeblog"
-main = "src/index.ts"
+main = "src/worker.ts"
 compatibility_date = "2026-12-01"
 
 # 前端是 Vite 工程，部署前要先把 web/ 构建到 dist/
@@ -34,7 +34,7 @@ migrations_dir = "migrations"
 binding = "CACHE"
 
 # 绑定站点已有的公开图床 R2 桶；不创建/迁移内容，也不改变后台当前选择的存储驱动。
-# 该桶仅用于可公开读取的图床对象；请勿存放私密内容。
+# 备份复用本桶的 __moeblog_backups__/ 保留目录。仅写密文，不要开放该目录的公共 CDN 访问。
 [[r2_buckets]]
 binding = "IMG_BUCKET"
 bucket_name = "hidekk"
@@ -47,6 +47,12 @@ bucket_name = "hidekk"
 STREAM_SECRET = "change-me"
 SESSION_SECRET = "change-me"
 
-# DNSHE 免费域名自动续期：每月1日09:00（UTC+8），默认关闭。
+# 数据仍只存在 D1 和 IMG_BUCKET。工作流按需分批执行，自动备份默认关闭。
+[[workflows]]
+name = "moeblog-backup"
+binding = "BACKUP_WORKFLOW"
+class_name = "BackupWorkflow"
+
+# DNSHE 每月1日09:00（UTC+8）独立调度。系统维护于每小时17分检查各项开关。
 [triggers]
-crons = ["0 1 1 * *"]
+crons = ["0 1 1 * *", "17 * * * *"]

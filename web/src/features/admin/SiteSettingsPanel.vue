@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
 import { Check, Loader2, Save } from 'lucide-vue-next'
 import { trackDraft } from './draft'
 import type { SettingsScope } from './settings/fields'
@@ -11,8 +12,9 @@ import SeoSettings from './settings/SeoSettings.vue'
 import ContentSettings from './settings/ContentSettings.vue'
 import CodeSettings from './settings/CodeSettings.vue'
 import IntegrationSettings from './settings/IntegrationSettings.vue'
-import MaintenanceSettings from './settings/MaintenanceSettings.vue'
 import { useSiteSettings } from './settings/useSiteSettings'
+
+const MaintenancePanel = defineAsyncComponent(() => import('./maintenance/MaintenancePanel.vue'))
 
 const emit = defineEmits<{ unauthorized: [] }>()
 const props = withDefaults(defineProps<{ scope?: SettingsScope }>(), { scope: 'site' })
@@ -29,7 +31,7 @@ const {
 <template>
   <div class="site-settings">
     <Teleport to="#admin-page-actions" :disabled="!pageActions">
-      <div v-if="!loading && !err" class="st-actions" :class="{ embedded: !pageActions }">
+      <div v-if="!loading && !err && (scope !== 'maintenance' || activeTab === 'maintenance')" class="st-actions" :class="{ embedded: !pageActions }">
         <span class="sr-only" role="status" data-testid="settings-status">{{ saveHint }}</span>
         <button class="btn st-save" type="button" :disabled="saving || !dirtyCount"
           :title="saveHint" data-testid="settings-save-top" @click="save">
@@ -42,7 +44,7 @@ const {
     </Teleport>
 
     <div v-if="tabs.length > 1 && !loading && !err" class="st-toolbar">
-      <div ref="tabListEl" class="st-tabs" role="tablist" :aria-label="scope === 'site' ? '站点设置分组' : '扩展服务分组'">
+      <div ref="tabListEl" class="st-tabs" role="tablist" :aria-label="scope === 'site' ? '站点设置分组' : scope === 'maintenance' ? '系统维护分组' : '扩展服务分组'">
         <button
           v-for="(tab, i) in tabs"
           :key="tab.id"
@@ -82,7 +84,8 @@ const {
       <ContentSettings v-if="activeTab === 'posts' || activeTab === 'comments'" :part="activeTab" :model="settings.content" />
       <CodeSettings v-if="activeTab === 'seo' || activeTab === 'code' || activeTab === 'video'" :part="activeTab" :model="settings.code" />
       <IntegrationSettings v-if="activeTab === 'tavern' || activeTab === 'cdn' || activeTab === 'bangumi'" :part="activeTab" :model="settings.integrations" />
-      <MaintenanceSettings v-if="activeTab === 'maintenance'" :model="settings.maintenance" />
+      <MaintenancePanel v-if="scope === 'maintenance'" :model="settings.maintenance" :tab="activeTab"
+        @select="selectTab" @unauthorized="emit('unauthorized')" />
     </div>
   </div>
 </template>
