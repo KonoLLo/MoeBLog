@@ -42,7 +42,7 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
             @mouseenter="preloadRoute('/blog/post')"
             @focus="preloadRoute('/blog/post')"
             @pointerdown="preloadRoute('/blog/post')"
-            class="entry"
+            class="entry card"
           >
             <div class="e-text">
               <div class="e-top">
@@ -62,7 +62,7 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
               </div>
             </div>
 
-            <!-- 封面：有就右图，没有就不占位（不用大色块顶替） -->
+            <!-- 无封面时让文字用满整行 -->
             <span v-if="p.cover" class="e-cover">
               <PostCover :src="p.cover" :alt="p.title" :first="index === 0" />
             </span>
@@ -111,10 +111,8 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
   }
 }
 
-/* ---- 文章流：一条条出版物条目，不是一排大卡片 ---- */
-.stream {
-  overflow: hidden;
-}
+/* 桌面文章独立成卡，手机继续共用一个容器。 */
+.stream { overflow: hidden; }
 .entry {
   display: flex;
   align-items: center;
@@ -126,9 +124,7 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
 .entry:first-child {
   border-top: 0;
 }
-.entry:hover {
-  background: var(--color-surface-muted);
-}
+.entry:hover .e-title { text-decoration: underline var(--pencil) 3px; text-underline-offset: 4px; }
 
 .e-text {
   min-width: 0;
@@ -217,6 +213,45 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
   transform: scale(1.04);
 }
 
+@media (min-width: 821px) {
+  .stream.card:has(.entry) {
+    display: grid;
+    gap: 14px;
+    overflow: visible;
+    background: none;
+    border: none;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .entry {
+    padding: 12px;
+    gap: 18px;
+    border-top: 1px solid var(--line);
+  }
+  .e-cover {
+    order: -1;
+    width: clamp(170px, 30%, 270px);
+    aspect-ratio: 1.6;
+    border-radius: 11px;
+  }
+  .e-text { padding: 4px 8px 4px 0; }
+  .pin {
+    padding: 2px 6px;
+    color: var(--warn);
+    background: var(--warn-soft);
+    border-radius: 6px;
+  }
+}
+@media (max-width: 820px) {
+  .stream .entry.card {
+    background: none;
+    border-width: 0;
+    border-radius: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .stream .entry + .entry.card { border-top-width: 1px; }
+}
 @media (max-width: 640px) {
   .entry {
     flex-direction: column;

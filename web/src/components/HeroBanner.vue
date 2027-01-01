@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import HeroLandscape from './HeroLandscape.vue'
 import { RouterLink } from 'vue-router'
 import { prefs } from '@/lib/prefs'
 import { RequestScope } from '@/lib/abort'
@@ -7,7 +8,6 @@ import { publicAssetUrl } from '@/lib/assets'
 import { useAmbientPolicy } from '@/lib/ambientPolicy'
 import {
   SITE_DEFAULTS,
-  assetDisplayUrl,
   isInternalLink,
   linkUrl,
   loadSiteConfig,
@@ -19,7 +19,6 @@ import {
 const props = defineProps<{ mode: 'full' | 'slim' }>()
 
 const cfg = useSiteConfig()
-const decoHero = computed(() => assetDisplayUrl(cfg.value.deco_hero_url))
 const heroCopy = computed(() => {
   if (props.mode !== 'full') return null
   const title = (cfg.value.hero_title || '').trim()
@@ -83,6 +82,7 @@ watch(() => due.value && next.value >= 0 && decoded.value[next.value], canSwitch
   if (canSwitch) cur.value = next.value
 })
 
+const landscape = computed(() => ready.value && (!covers.value.length || failed.value[cur.value]))
 const SPARKS = [
   { left: '12%', top: '22%', size: 18, delay: '0s' },
   { left: '84%', top: '18%', size: 14, delay: '-1.4s' },
@@ -113,7 +113,7 @@ async function loadCovers() {
       }
     }
   } catch {
-    /* 没有配图就用默认渐变底 */
+    /* 获取失败时用手绘风景 */
   }
   if (signal.aborted) return
   covers.value = urls
@@ -145,10 +145,10 @@ onBeforeUnmount(() => {
     class="hero"
     :class="[
       fullscreen ? 'is-bg' : props.mode === 'full' ? 'is-full' : 'is-slim',
-      { 'has-copy': !!heroCopy },
+      { 'has-copy': !!heroCopy, 'is-landscape': landscape },
     ]"
   >
-    <!-- 底图：配了轮播图就用图，否则是粉蓝渐变 -->
+    <!-- 底图：保留自定义封面与按需轮播，未配置或加载失败时显示手绘背景 -->
     <div class="absolute inset-0 overflow-hidden">
       <template v-for="(u, i) in covers" :key="u">
         <img
@@ -164,12 +164,12 @@ onBeforeUnmount(() => {
           :class="i === cur ? 'opacity-100' : 'opacity-0'"
         />
       </template>
-      <div v-if="ready && (!covers.length || failed[cur])" class="hero-default absolute inset-0"></div>
+      <HeroLandscape v-if="landscape" :decor="prefs.decor" />
     </div>
 
     <!-- 星光点缀 -->
     <svg
-      v-for="(s, i) in SPARKS"
+      v-for="(s, i) in (landscape ? [] : SPARKS)"
       :key="i"
       class="spark"
       viewBox="0 0 24 24"
@@ -179,13 +179,7 @@ onBeforeUnmount(() => {
       <path d="M12 1.5l2.4 8.1 8.1 2.4-8.1 2.4-2.4 8.1-2.4-8.1L1.5 12l8.1-2.4z" fill="currentColor" />
     </svg>
 
-    <!-- ===== 天空装饰层 =====
-         纯叠加：全部绝对定位 + pointer-events:none，不参与任何布局计算，
-         关掉开关或 prefers-reduced-motion 时只剩静态图形，不会留动画开销。
-         素材是手画 SVG 而不是图片：站内现在没有任何可用插画
-         （/api/cover-list 返回空、文章封面全是 picsum 占位），
-         走图片就得依赖外部素材和后台槽位，先用矢量件把视觉密度补上来。 -->
-    <div v-if="prefs.decor && !fullscreen" class="sky" aria-hidden="true">
+    <div v-if="prefs.decor && !fullscreen && !landscape" class="sky" aria-hidden="true">
       <svg class="cloud c1" viewBox="0 0 120 44">
         <g fill="currentColor">
           <ellipse cx="34" cy="29" rx="25" ry="13" />
@@ -224,16 +218,6 @@ onBeforeUnmount(() => {
       </svg>
     </div>
 
-    <!-- 后台「装饰插画 → 头图立绘」配了才贴。绝对定位，不参与任何布局计算 -->
-    <img
-      v-if="decoHero"
-      :src="decoHero"
-      alt=""
-      referrerpolicy="no-referrer"
-      class="deco-hero"
-      :class="{ floating: prefs.decor }"
-    />
-
     <div v-if="heroCopy" class="hero-copy">
       <h1 v-if="heroCopy.title">{{ heroCopy.title }}</h1>
       <p v-if="heroCopy.subtitle">{{ heroCopy.subtitle }}</p>
@@ -257,31 +241,29 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/20 to-transparent"></div>
+    <div v-else-if="landscape && props.mode === 'full' && !fullscreen" class="hero-copy signature">
+      <h1>{{ cfg.site_name || SITE_DEFAULTS.siteName }}</h1>
+      <p v-if="cfg.site_slogan">{{ cfg.site_slogan }}</p>
+    </div>
 
-    <!-- 波浪关掉时，头图底部淡出到页面底色 -->
-    <div
-      v-if="!prefs.wave && !fullscreen"
-      class="absolute inset-x-0 bottom-0 h-32"
-      style="background: linear-gradient(to top, var(--color-page), transparent)"
-    ></div>
+    <div v-if="!landscape" class="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/20 to-transparent"></div>
 
     <!-- 固定 SVG 视口，仅移动内部曲线，避免移动端在整层回卷时闪烁。
          三条曲线的周期为 1440、960、720，横移 2880 后恰好衔接。 -->
     <svg v-if="prefs.wave" ref="waveEl" class="wave" viewBox="0 0 1440 200" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="wave-g1" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.05" />
-          <stop offset="60%" style="stop-color: var(--color-page); stop-opacity: 0.38" />
-          <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.92" />
+          <stop offset="0%" style="stop-color: var(--bg); stop-opacity: 0.24" />
+          <stop offset="60%" style="stop-color: var(--bg); stop-opacity: 0.38" />
+          <stop offset="94%" style="stop-color: var(--bg); stop-opacity: 1" />
         </linearGradient>
         <linearGradient id="wave-g2" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.08" />
-          <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.55" />
+          <stop offset="0%" style="stop-color: var(--bg); stop-opacity: 0.22" />
+          <stop offset="100%" style="stop-color: var(--bg); stop-opacity: 0.55" />
         </linearGradient>
         <linearGradient id="wave-g3" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" style="stop-color: var(--color-page); stop-opacity: 0.06" />
-          <stop offset="100%" style="stop-color: var(--color-page); stop-opacity: 0.45" />
+          <stop offset="0%" style="stop-color: var(--bg); stop-opacity: 0.20" />
+          <stop offset="100%" style="stop-color: var(--bg); stop-opacity: 0.45" />
         </linearGradient>
       </defs>
       <path
@@ -303,7 +285,6 @@ onBeforeUnmount(() => {
         <animateTransform attributeName="transform" type="translate" from="0 0" to="-2880 0" dur="8s" repeatCount="indefinite" />
       </path>
     </svg>
-
   </section>
 </template>
 
@@ -314,10 +295,10 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 .hero.is-full {
-  height: clamp(320px, 46vh, 520px);
+  height: clamp(270px, 26.7vw, 460px);
 }
 .hero.is-slim {
-  height: clamp(180px, 24vh, 260px);
+  height: clamp(180px, 18vw, 254px);
 }
 /* 全屏壁纸：铺满视口并固定在内容下面 */
 .hero.is-bg {
@@ -337,55 +318,35 @@ onBeforeUnmount(() => {
   }
 }
 
+/* 底图先渐变到当前主题色，独立于波浪开关和轮播，文案保持清晰。 */
+.hero { --wave-height: clamp(56px, 8vw, 120px); }
+.hero.is-slim { --wave-height: clamp(36px, 6vw, 80px); }
+.hero:not(.is-bg)::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: var(--wave-height);
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(to bottom,
+    transparent,
+    color-mix(in srgb, var(--bg) 12%, transparent) 34%,
+    color-mix(in srgb, var(--bg) 46%, transparent) 65%,
+    var(--bg) calc(100% - 2px));
+}
 .wave {
   position: absolute;
   display: block;
   width: 100%;
   left: 0;
-  bottom: 0;
+  bottom: -1px;
   z-index: 6;
-  height: 120px;
+  height: var(--wave-height);
   overflow: hidden;
   pointer-events: none;
 }
-.hero.is-slim .wave {
-  height: 80px;
-}
-/* 手机上头图和波浪同步压矮，避免 120px 的大波浪盖住整张头图 */
-@media (max-width: 640px) {
-  .wave {
-    height: 56px;
-  }
-  .hero.is-slim .wave {
-    height: 36px;
-  }
-}
-
-/* 没配轮播图时的默认底：改成上深下浅的天空向渐变。
-   原来是 135° 的粉蓝对撞、整体偏亮，白色装饰件压上去完全看不见；
-   顶部压到 58% 亮度后，云／飞鸟／纸飞机才有依托，底部仍淡到接近页面底色，
-   和波浪衔接不会出一条硬边。叠一层细网格 */
-.hero-default {
-  background:
-    radial-gradient(70% 90% at 14% 18%, color-mix(in oklch, var(--primary) 78%, transparent), transparent 66%),
-    radial-gradient(64% 84% at 88% 24%, color-mix(in oklch, var(--accent) 78%, transparent), transparent 66%),
-    linear-gradient(
-      180deg,
-      oklch(58% 0.14 var(--hue)) 0%,
-      oklch(70% 0.12 calc(var(--hue) - 45)) 55%,
-      oklch(86% 0.07 calc(var(--hue) - 70)) 100%
-    );
-}
-.hero-default::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.06) 1px, transparent 1px);
-  background-size: 52px 52px;
-  mask-image: radial-gradient(80% 75% at 50% 35%, #000, transparent 78%);
-}
+.hero.is-slim .landscape { height: 111%; }
+.hero { background-color: var(--surface-2); }
 
 .spark {
   position: absolute;
@@ -567,7 +528,7 @@ onBeforeUnmount(() => {
 /* 配了首页文案的横幅按内容撑高，长副标题在手机也不会被压出容器 */
 .hero.is-full.has-copy {
   height: auto;
-  min-height: clamp(320px, 46vh, 520px);
+  min-height: clamp(270px, 26.7vw, 460px);
 }
 .hero.is-full.has-copy .hero-copy {
   position: relative;
@@ -585,7 +546,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  padding: 92px clamp(20px, 5vw, 48px) 110px;
+  padding: 88px clamp(20px, 5vw, 48px) 70px;
   color: #fff;
   text-align: center;
   pointer-events: none;
@@ -643,37 +604,7 @@ onBeforeUnmount(() => {
   backdrop-filter: blur(8px);
 }
 
-/* 后台配的头图立绘：贴在右下，浮在波浪之上、导航之下 */
-.deco-hero {
-  position: absolute;
-  right: 3%;
-  bottom: 8%;
-  z-index: 5;
-  width: auto;
-  max-height: min(200px, 66%);
-  pointer-events: none;
-  filter: drop-shadow(0 10px 20px rgba(20, 30, 60, 0.3));
-}
-.deco-hero.floating {
-  animation: deco-float 6.5s ease-in-out infinite;
-}
-/* 文案与右侧插画同时出现时，为插画和浮动动画留出空间。 */
-.has-copy .deco-hero {
-  max-width: min(18%, 120px);
-}
-.deco-hero + .hero-copy {
-  padding-inline: calc(min(18%, 120px) + 3% + 12px);
-  overflow-wrap: anywhere;
-}
-@keyframes deco-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-9px);
-  }
-}
+.hero-copy { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .hero.is-full.has-copy {
     min-height: 280px;
@@ -681,12 +612,6 @@ onBeforeUnmount(() => {
   .hero-copy {
     gap: 8px;
     padding: 68px 18px 56px;
-  }
-  .has-copy .deco-hero {
-    max-width: min(22%, 70px);
-  }
-  .deco-hero + .hero-copy {
-    padding-inline: 18px calc(min(22%, 70px) + 2% + 12px);
   }
   .hero-actions {
     gap: 8px;
@@ -696,19 +621,47 @@ onBeforeUnmount(() => {
     padding: 6px 16px;
     font-size: 13px;
   }
-  .deco-hero {
-    right: 2%;
-    bottom: 16%;
-    max-height: 118px;
-  }
 }
 
+.is-landscape .hero-copy {
+  color: var(--text);
+  gap: 7px;
+}
+.is-landscape .hero-copy :is(h1, p) {
+  font-family: var(--font-hand);
+  color: inherit;
+  text-shadow: 0 1px 5px var(--bg);
+}
+html[data-theme=dark] .is-landscape .hero-copy :is(h1, p) {
+  text-shadow: 0 1px 6px #14242d;
+}
+.is-landscape .hero-btn.secondary {
+  color: var(--primary-deep);
+  background: var(--surface);
+  border-color: var(--line);
+}
+.signature {
+  padding-block: 72px 48px;
+  overflow-wrap: anywhere;
+}
+.signature h1 { font-size: clamp(32px, 5vw, 64px); }
+.signature :is(h1, p) {
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+@media (max-width: 640px) {
+  .hero.is-slim .landscape { height: 106%; }
+  .hero.is-full .landscape { left: -1%; }
+  .hero.is-full .signature p { padding-inline: 3px; max-width: 78%; }
+  .hero.is-full .signature { padding-inline: 12%; }
+}
 @media (prefers-reduced-motion: reduce) {
   .cloud,
   .bird,
   .bird .wing,
-  .plane,
-  .deco-hero.floating {
+  .plane {
     animation: none;
   }
   /* 纸飞机的关键帧把起点做成透明，停掉动画会剩个隐形元素，这里补回可见 */

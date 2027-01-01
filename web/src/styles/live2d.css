@@ -2,7 +2,7 @@
    Live2D 看板娘
    ---------------------------------------------------------------------
    容器由 web/src/lib/live2d.ts 动态挂到 body 下，样式需要是全局层。
-   桌面默认显示，窄屏默认收起为左下角小按钮，点击后再按需加载模型。
+   桌面默认显示，窄屏在同一侧收起，点击后再按需加载模型。
    ===================================================================== */
 
 .pio-container {
@@ -70,6 +70,23 @@
 .pio-container.right .pio-action {
   right: auto;
   left: 0;
+}
+
+.pio-container.right .pio-show {
+  right: 10px;
+  left: auto;
+}
+
+body:has(.pio-container.right) .back-top {
+  left: 1.75rem;
+  right: auto;
+}
+
+@media (max-width: 960px) {
+  body:has(.pio-container.right):has(.post-layout) .back-top {
+    left: env(safe-area-inset-left, 0px);
+    border-radius: 0 var(--r-s) var(--r-s) 0;
+  }
 }
 
 .pio-container.is-actions-open .pio-action {

@@ -294,14 +294,15 @@ onBeforeUnmount(() => {
 .site-brand {
   min-height: var(--touch-target);
 }
+.site-brand .font-brand, .navitem { font-family: var(--font-hand); }
 .navitem {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 40px;
-  padding-inline: 12px;
+  min-height: var(--touch-target);
+  padding-inline: 10px;
   border-radius: var(--radius-control);
-  font-size: var(--type-caption);
+  font-size: 15px;
   font-weight: 600;
   color: var(--color-text-muted);
   white-space: nowrap;
@@ -319,21 +320,9 @@ onBeforeUnmount(() => {
   transition-duration: 0ms;
 }
 .navitem.on {
-  position: relative;
+  font-weight: 700;
   color: var(--color-primary);
   background: var(--color-primary-soft);
-}
-/* 选中态的小指示线：不用实心按钮也能一眼看出当前页 */
-.navitem.on::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  bottom: 3px;
-  width: 16px;
-  height: 2px;
-  margin-left: -8px;
-  border-radius: 99px;
-  background: var(--color-primary);
 }
 
 /* 窄屏优先保留完整的工具按钮，站名由首页链接的无障碍名称保留。 */

@@ -40,6 +40,7 @@ export interface SiteConfig {
   /** 一行一个 model3.json 地址（http(s) 或站内根路径）；留空使用内置默认 Whale（小鲸鱼） */
   live2d_model?: string
   live2d_enabled?: string
+  live2d_position?: string
   /** 旧版外部脚本目录字段，已废弃并会在服务端/前台自动忽略 */
   live2d_base?: string
   /**
@@ -50,9 +51,9 @@ export interface SiteConfig {
   /**
    * 装饰插画槽位。站内不自带任何插画，留空就一个节点都不生成，
    * 不用占位图把版面撑坏。
-   *   deco_hero_url  头图右下立绘
-   *   deco_footer_url 页脚剪影
-   *   deco_bg_url    视口右下角的背景插画（属于背景层，不可点、不动）
+   *   deco_hero_url   头像四周装饰，沿用旧配置键
+   *   deco_footer_url 页脚文字两侧的剪影
+   *   deco_bg_url     铺满背景的装饰图案
    */
   deco_hero_url?: string
   deco_footer_url?: string
@@ -287,6 +288,19 @@ export function live2dModelUrls(raw?: string): string[] {
 /** 展示用地址：校验后再把仓库 public/ 文件映射到 CDN，后台保存仍保留用户填写的原路径 */
 export function assetDisplayUrl(v?: string | null): string {
   return publicAssetUrl(assetUrl(v))
+}
+
+export const DECORATIONS = {
+  deco_hero_url: { preset: '/deco/avatar-charms.webp', previous: '/deco/hero-reader.webp' },
+  deco_bg_url: { preset: '/deco/magic-stationery.webp', previous: '/deco/chibi-sleep.png' },
+  deco_footer_url: { preset: '/deco/book-kitten.webp', previous: '/deco/footer-kitten.webp' },
+} as const
+
+// 只替换旧版内置素材。保留站长自定义地址和显式清空的设置。
+export function decorationPath(cfg: SiteConfig, key: keyof typeof DECORATIONS) {
+  const value = cfg[key]?.trim() ?? ''
+  const { previous, preset } = DECORATIONS[key]
+  return value === previous ? preset : value
 }
 
 /** 解析 site-config.cover_urls（JSON 字符串数组），过滤非法地址并去重 */

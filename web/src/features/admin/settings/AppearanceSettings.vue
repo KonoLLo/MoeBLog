@@ -32,6 +32,13 @@ const {
       </p>
 
       <div v-if="live2d" class="field mt-4">
+        <label for="st-live2d-position">看板娘位置</label>
+        <select id="st-live2d-position" v-model="form.live2d_position" class="inp">
+          <option value="left">左下角 · 操作按钮在右侧</option>
+          <option value="right">右下角 · 操作按钮在左侧</option>
+        </select>
+      </div>
+      <div v-if="live2d" class="field mt-4">
         <label>看板娘模型，一行一个 model3.json 地址</label>
         <textarea
           v-model="modelText"
@@ -77,8 +84,7 @@ const {
         </div>
       </div>
       <p class="mt-3 text-[12px] leading-relaxed text-faint">
-        留空隐藏。建议使用透明底图片。头图立绘在头图右下角，最高 200px。页脚剪影最高 64px。
-        背景插画在页面右下角，最大宽度 280px，屏幕宽度不超过 820px 时隐藏。
+        留空隐藏，建议用透明底图片。头像装饰请留空中间区域，背景插画会平铺全页，页脚剪影会在文字两侧半透明对称显示。
       </p>
     </section>
 

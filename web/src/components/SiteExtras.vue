@@ -73,7 +73,7 @@ async function bootLive2D() {
     try {
       const { mountLive2D } = await import('@/lib/live2d')
       if (token !== initToken || isSuppressed() || !visible.value) return
-      controller = mountLive2D(models, compactLayout())
+      controller = mountLive2D(models, compactLayout(), cfg.live2d_position === 'right' ? 'right' : 'left')
       w.pio_instance = controller
     } catch {
       controller = null

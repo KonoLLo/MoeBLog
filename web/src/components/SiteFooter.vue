@@ -2,17 +2,8 @@
 import { computed } from 'vue'
 import { prefs } from '@/lib/prefs'
 import { preloadRoute } from '@/router'
-import { PROJECT_REPOSITORY, SITE_DEFAULTS, assetDisplayUrl, hasRss, useSiteConfig } from '@/lib/siteConfig'
+import { PROJECT_REPOSITORY, SITE_DEFAULTS, assetDisplayUrl, decorationPath, hasRss, useSiteConfig } from '@/lib/siteConfig'
 
-/**
- * 页脚照 Ethereal 的 .footer 结构重做，两处关键差异要交代：
- *   1. 它没有 border-top。分隔「线」是一条 1px 高的渐变，两端收到 transparent，
- *      所以线在右下角插画那个位置本来就看不见了——不会横切插画。
- *      我们原来写死一条通栏 border-line，正好压在固定背景插画身上。
- *   2. 线中间压一枚圆形星光徽章，底色取页面底色，把线从中间断开。
- *      Ethereal 在全屏壁纸模式下把这块底色清掉（.footer-star-badge{background:0 0}），
- *      否则头图铺满时中间会浮一个不透明的圆饼，这里跟着做。
- */
 const cfg = useSiteConfig()
 const year = new Date().getFullYear()
 const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
@@ -30,24 +21,11 @@ const icp = computed(() => (cfg.value.footer_icp || '').trim())
 
 /** 壁纸铺满视口时，徽章不能用不透明底色压住底下的图 */
 const overWall = computed(() => prefs.wallpaper === 'full' || prefs.wallpaper === 'transparent')
-const decoFooter = computed(() => assetDisplayUrl(cfg.value.deco_footer_url))
+const decoFooter = computed(() => assetDisplayUrl(decorationPath(cfg.value, 'deco_footer_url')))
 </script>
 
 <template>
   <footer class="ft relative z-10 mt-14">
-    <!-- 后台配了「页脚剪影」才贴；留空一个节点都不生成 -->
-    <img
-      v-if="decoFooter"
-      :src="decoFooter"
-      alt=""
-      loading="lazy"
-      decoding="async"
-      fetchpriority="low"
-      referrerpolicy="no-referrer"
-      class="deco-foot"
-      :class="{ 'has-backdrop': cfg.deco_bg_url }"
-    />
-
     <!-- ===== 星光分隔线 ===== -->
     <div class="ft-div" aria-hidden="true">
       <span class="ft-rule"></span>
@@ -64,39 +42,45 @@ const decoFooter = computed(() => assetDisplayUrl(cfg.value.deco_footer_url))
       <span class="ft-star s2"></span>
     </div>
 
-    <div class="page flex flex-col items-center gap-2 pb-10 text-center">
-      <!-- 链接行：hover 是文字底下长出一枚圆角药丸，不是下划线 -->
-      <nav class="ft-links">
-        <RouterLink to="/about/" class="ft-link" @mouseenter="preloadRoute('/about/')" @focus="preloadRoute('/about/')" @pointerdown="preloadRoute('/about/')">关于</RouterLink>
-        <i>/</i>
-        <RouterLink to="/links/" class="ft-link" @mouseenter="preloadRoute('/links/')" @focus="preloadRoute('/links/')" @pointerdown="preloadRoute('/links/')">友链</RouterLink>
-        <i>/</i>
-        <a :href="PROJECT_REPOSITORY" target="_blank" rel="noopener noreferrer" class="ft-link">GitHub</a>
-        <template v-if="hasRss(cfg)">
+    <div class="page footer-row pb-10" :class="{ illustrated: decoFooter }">
+      <template v-if="decoFooter">
+        <img v-for="side in ['left', 'right']" :key="side" :class="['deco-foot', side]"
+          :src="decoFooter" alt="" loading="lazy" decoding="async" fetchpriority="low" referrerpolicy="no-referrer" />
+      </template>
+      <div class="footer-info flex flex-col items-center gap-2 text-center">
+        <!-- 链接行：hover 是文字底下长出一枚圆角药丸，不是下划线 -->
+        <nav class="ft-links">
+          <RouterLink to="/about/" class="ft-link" @mouseenter="preloadRoute('/about/')" @focus="preloadRoute('/about/')" @pointerdown="preloadRoute('/about/')">关于</RouterLink>
           <i>/</i>
-          <a href="/rss.xml" target="_blank" rel="noopener" class="ft-link">RSS</a>
-        </template>
-      </nav>
+          <RouterLink to="/links/" class="ft-link" @mouseenter="preloadRoute('/links/')" @focus="preloadRoute('/links/')" @pointerdown="preloadRoute('/links/')">友链</RouterLink>
+          <i>/</i>
+          <a :href="PROJECT_REPOSITORY" target="_blank" rel="noopener noreferrer" class="ft-link">GitHub</a>
+          <template v-if="hasRss(cfg)">
+            <i>/</i>
+            <a href="/rss.xml" target="_blank" rel="noopener" class="ft-link">RSS</a>
+          </template>
+        </nav>
 
-      <p class="ft-line-text">
-        {{ copyright }}
-        <template v-if="!cfg.footer_copyright && cfg.site_slogan"> · {{ cfg.site_slogan }}</template>
-      </p>
+        <p class="ft-line-text">
+          {{ copyright }}
+          <template v-if="!cfg.footer_copyright && cfg.site_slogan"> · {{ cfg.site_slogan }}</template>
+        </p>
 
-      <p v-if="icp" class="ft-line-text ft-icp">
-        <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{ icp }}</a>
-      </p>
+        <p v-if="icp" class="ft-line-text ft-icp">
+          <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{ icp }}</a>
+        </p>
 
-      <p class="ft-line-text ft-powered">
-        Powered by
-        <svg class="ft-heart" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            fill="currentColor"
-            d="M12 21.35 10.55 20C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z"
-          />
-        </svg>
-        <span class="font-brand">{{ siteName }}</span>
-      </p>
+        <p class="ft-line-text ft-powered">
+          Powered by
+          <svg class="ft-heart" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 21.35 10.55 20C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z"
+            />
+          </svg>
+          <span class="font-brand">{{ siteName }}</span>
+        </p>
+      </div>
     </div>
   </footer>
 </template>
@@ -299,26 +283,31 @@ const decoFooter = computed(() => assetDisplayUrl(cfg.value.deco_footer_url))
   }
 }
 
+.footer-row {
+  display: grid;
+  justify-content: center;
+  align-items: center;
+  grid-template-columns: fit-content(640px);
+}
+.footer-row.illustrated {
+  --art-size: clamp(36px, 12vw, 112px);
+  grid-template-columns: var(--art-size) fit-content(640px) var(--art-size);
+  column-gap: clamp(5px, 1.5vw, 22px);
+}
+.footer-info { min-width: 0; overflow-wrap: anywhere; }
+.illustrated .footer-info { grid-column: 2; grid-row: 1; }
 .deco-foot {
-  position: absolute;
-  right: 7%;
-  bottom: calc(100% - 23px);
-  max-width: 34%;
-  width: auto;
-  max-height: 64px;
+  grid-row: 1;
+  width: 100%;
+  height: auto;
+  max-height: 82px;
+  object-fit: contain;
   pointer-events: none;
-  opacity: 0.92;
-  filter: drop-shadow(0 3px 7px rgba(20, 30, 60, 0.18));
+  opacity: .58;
 }
-@media (min-width: 821px) {
-  .deco-foot.has-backdrop { left: 7%; right: auto }
-}
+.deco-foot.left { grid-column: 1; }
+.deco-foot.right { grid-column: 3; transform: scaleX(-1); }
 @media (max-width: 640px) {
-  .deco-foot {
-    right: 4%;
-    bottom: calc(100% - 19px);
-    max-height: 44px;
-    opacity: 0.7;
-  }
+  .footer-row.illustrated { padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px)); }
 }
 </style>

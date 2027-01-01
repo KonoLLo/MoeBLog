@@ -25,9 +25,10 @@ import { whenPageLoaded } from '@/lib/postLoad'
 import { knownGuest } from '@/lib/guestHint'
 import { listeningNow } from '@/features/listen/now'
 import { prefs } from '@/lib/prefs'
-import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
+import { assetDisplayUrl, decorationPath, useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
+const charms = computed(() => assetDisplayUrl(decorationPath(cfg.value, 'deco_hero_url')))
 const ListenCard = defineAsyncComponent(() => import('@/features/listen/ListenCard.vue'))
 const MusicCard = defineAsyncComponent(() => import('@/features/music/MusicCard.vue'))
 
@@ -127,7 +128,7 @@ onBeforeUnmount(() => {
   <div class="flex flex-col gap-4">
     <section class="card card-soft relative p-3">
       <!-- 飘浮小爱心：纯内联 SVG，不需要任何素材 -->
-      <template v-if="prefs.decor">
+      <template v-if="prefs.decor && !charms">
         <svg
           v-for="(h, i) in HEARTS"
           :key="'heart' + i"
@@ -153,18 +154,20 @@ onBeforeUnmount(() => {
       <RouterLink
         :to="cfg.profile_url || '/about'"
         aria-label="关于我"
-        class="group relative mx-auto mb-3 mt-1 block max-w-[12rem] overflow-hidden rounded-[14px] active:scale-95 lg:mx-0 lg:mt-0 lg:max-w-none"
+        class="portrait group relative mx-auto mb-3 mt-1 block rounded-[14px] active:scale-95"
+        :class="{ decorated: charms }"
       >
         <span
-          class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition group-hover:bg-black/30 group-active:bg-black/50"
+          class="pointer-events-none absolute inset-0 z-10 rounded-[inherit] flex items-center justify-center transition group-hover:bg-black/30 group-active:bg-black/50"
         >
           <IdCard
             class="size-10 scale-90 text-white opacity-0 transition group-hover:scale-100 group-hover:opacity-100"
           />
         </span>
-        <span class="relative mx-auto block aspect-square overflow-hidden lg:w-full">
-          <Avatar square :src="assetDisplayUrl(cfg.avatar_url)" class="h-full w-full object-cover" />
+        <span class="relative mx-auto block aspect-square overflow-hidden rounded-[inherit] lg:w-full">
+          <Avatar square class="h-full w-full" />
         </span>
+        <img v-if="charms" :src="charms" alt="" class="avatar-charms" decoding="async" referrerpolicy="no-referrer" />
       </RouterLink>
 
       <div class="px-2">
@@ -228,6 +231,24 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.portrait { width: 100%; }
+/* 四角装饰向外延伸，留出卡片边距和下方昵称的空间。 */
+.portrait.decorated { width: 88%; margin-block: 16px 22px; }
+.avatar-charms {
+  position: absolute;
+  z-index: 11;
+  inset: -9%;
+  width: 118%;
+  max-width: none;
+  height: 118%;
+  object-fit: contain;
+  pointer-events: none;
+}
+@media (max-width: 820px) {
+  .portrait { max-width: 12rem; }
+  .portrait.decorated { margin-block: 12px 18px; }
+}
+
 .social {
   /* 底色是内联给的品牌色，这里不能再写 background，否则 hover 也盖不动它。
      深色下 GitHub 那颗接近黑，用一圈很淡的内描边把它从卡底里拎出来 */

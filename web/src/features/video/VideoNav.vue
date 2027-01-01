@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Bookmark, History, LibraryBig, LockKeyhole } from 'lucide-vue-next'
+import { vSegmentSlide } from '@/lib/segmentSlide'
+import { Bookmark, CalendarDays, History, LayoutGrid, LibraryBig, LockKeyhole, Sparkles } from 'lucide-vue-next'
 import VideoSearchInput from './VideoSearchInput.vue'
 
 export type VideoTab = 'home' | 'browse' | 'schedule' | 'shelf' | 'history'
@@ -7,20 +8,21 @@ const query = defineModel<string>({ required: true })
 defineProps<{ stage: VideoTab | 'search'; count: number; updates: number; keywords: string[]; busy: boolean; admin: boolean }>()
 const emit = defineEmits<{ tab: [tab: VideoTab]; search: []; remove: [word: string] }>()
 const tabs = [
-  { key:'home', label:'精选' }, { key:'browse', label:'分类' },
-  { key:'schedule', label:'番剧时刻表' },
-  { key:'shelf', label:'我的追剧' }, { key:'history', label:'历史' },
+  { key:'home', label:'精选', icon:Sparkles },
+  { key:'browse', label:'分类', icon:LayoutGrid },
+  { key:'schedule', label:'番剧时刻表', icon:CalendarDays },
+  { key:'shelf', label:'我的追剧', icon:Bookmark },
+  { key:'history', label:'历史记录', icon:History },
 ] as const
 </script>
 
 <template>
   <header class="video-heading">
     <h1>视频</h1>
-    <nav aria-label="视频栏目">
+    <nav v-segment-slide class="media-segments" aria-label="视频栏目">
       <button v-for="tab in tabs" :key="tab.key" type="button"
         :aria-current="stage===tab.key ? 'page' : undefined" @click="emit('tab',tab.key)">
-        <Bookmark v-if="tab.key==='shelf'" :size="15" />
-        <History v-if="tab.key==='history'" :size="15" />{{ tab.label }}
+        <component :is="tab.icon" :size="16" />{{ tab.label }}
         <small v-if="tab.key==='shelf' && count" :class="{ fresh:updates }"
           :aria-label="updates ? updates+' 部有更新' : count+' 部收藏'">{{ updates || count }}</small>
       </button>
@@ -48,10 +50,6 @@ nav button {
   min-height:46px; color:var(--color-text-muted); flex-shrink:0;
 }
 nav button:hover,nav button[aria-current] { color:var(--primary); }
-nav button[aria-current]::after {
-  content:""; position:absolute; bottom:0; left:calc(50% - 10px); width:20px;
-  height:3px; border-radius:6px; background:currentColor;
-}
 small { background:var(--color-surface-muted); font-size:12px; padding:0 5px; border-radius:5px; }
 .fresh { background:var(--primary-soft); color:var(--primary); }
 .emby {
@@ -81,5 +79,9 @@ small { background:var(--color-surface-muted); font-size:12px; padding:0 5px; bo
   nav { gap:clamp(14px,4.5vw,20px); }
   nav button { font-size:14px; }
   .emby { font-size:13px; gap:5px; padding:9px 10px; }
+}
+@media(max-width:360px) {
+  nav { gap: 7px; }
+  nav button { gap: 3px; font-size: 13px; }
 }
 </style>

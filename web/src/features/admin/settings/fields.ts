@@ -1,3 +1,5 @@
+import { DECORATIONS } from '@/lib/siteConfig'
+
 export const SCOPE_TABS = {
   site: [
     { id: 'basic', label: '站点资料' },
@@ -39,7 +41,7 @@ export const PROFILE_FIELDS = [
   { key: 'profile_name', label: '昵称', placeholder: '你的昵称' },
   { key: 'profile_bio', label: '个性签名', placeholder: '你的个性签名' },
   { key: 'profile_url', label: '头像点击跳转', placeholder: '/about（站内路径或完整链接）' },
-  { key: 'avatar_url', label: '头像地址', placeholder: 'https://…（留空用默认头像）' },
+  { key: 'avatar_url', label: '头像地址', placeholder: 'https://…（留空使用站点 Logo）' },
 ]
 
 /** 和侧栏个人卡的状态徽章一一对应，改这里要同步 SideProfile.vue 的 STATUSES */
@@ -71,9 +73,9 @@ export const HITOKOTO = [
 
 // 默认图由管理员按需选用，留空继续隐藏。
 export const DECOS = [
-  { key: 'deco_hero_url', label: '头图立绘', preset: '/deco/hero-reader.webp', placeholder: 'https://… 或 /deco/…' },
-  { key: 'deco_bg_url', label: '背景插画', preset: '/deco/chibi-sleep.png', placeholder: 'https://… 或 /deco/…' },
-  { key: 'deco_footer_url', label: '页脚剪影', preset: '/deco/footer-kitten.webp', placeholder: 'https://… 或 /deco/…' },
+  { key: 'deco_hero_url', label: '头像装饰', preset: DECORATIONS.deco_hero_url.preset, placeholder: 'https://… 或 /deco/…' },
+  { key: 'deco_bg_url', label: '背景插画', preset: DECORATIONS.deco_bg_url.preset, placeholder: 'https://… 或 /deco/…' },
+  { key: 'deco_footer_url', label: '页脚剪影', preset: DECORATIONS.deco_footer_url.preset, placeholder: 'https://… 或 /deco/…' },
 ]
 
 export const SEO_FIELDS = [
@@ -216,7 +218,7 @@ export const TAB_KEYS: Record<TabId, readonly string[]> = {
   video: ['ad_filter_code'],
   music: METING_FIELDS,
   quote: HITOKOTO.map(f => f.key),
-  live2d: ['live2d_enabled', 'live2d_model'],
+  live2d: ['live2d_enabled', 'live2d_model', 'live2d_position'],
   bangumi: ['bangumi_api', 'image_proxy'],
   tavern: ['tavern_url'],
   cdn: ['asset_cdn_base'],

@@ -1,0 +1,201 @@
+/* 前台令牌在 html 上定义，让 Teleport 菜单、阅读器和弹窗使用同一套颜色。
+   保留 --hue 及原有语义变量，后台继续单独配色。 */
+html.front {
+  --bg: oklch(97.5% .012 var(--hue));
+  --surface: oklch(99.6% .004 95);
+  --surface-2: oklch(95.8% .014 var(--hue));
+  --surface-3: oklch(92% .019 var(--hue));
+  --line: oklch(89% .021 var(--hue));
+  --line-2: oklch(69% .036 var(--hue));
+  --text: oklch(33% .032 var(--hue));
+  --dim: oklch(43% .032 var(--hue));
+  --faint: oklch(49% .025 var(--hue));
+  --primary: oklch(45% .098 var(--hue));
+  --primary-deep: oklch(38% .08 var(--hue));
+  --primary-soft: oklch(93% .033 var(--hue));
+  --primary-line: oklch(82% .058 var(--hue));
+  --font-hand: "LXGW WenKai Screen", "Kaiti SC", "STKaiti", "KaiTi", var(--font-ui);
+  --pencil: color-mix(in srgb, var(--primary-line) 75%, transparent);
+  --sh-card: 0 2px 0 color-mix(in srgb, var(--text) 5%, transparent);
+  --sh-card-h: 0 3px 8px color-mix(in srgb, var(--text) 9%, transparent);
+  --radius-control: 11px;
+  --radius-panel: 16px;
+  --radius-panel-lg: 18px;
+}
+
+html.front[data-theme="dark"] {
+  --bg: oklch(23% .018 var(--hue));
+  --surface: oklch(28% .021 var(--hue));
+  --surface-2: oklch(32% .026 var(--hue));
+  --surface-3: oklch(37% .03 var(--hue));
+  --line: oklch(40% .027 var(--hue));
+  --line-2: oklch(60% .036 var(--hue));
+  --text: oklch(95% .013 var(--hue));
+  --dim: oklch(84% .022 var(--hue));
+  --faint: oklch(76% .02 var(--hue));
+  --primary: oklch(82% .098 var(--hue));
+  --primary-deep: oklch(91% .062 var(--hue));
+  --primary-soft: oklch(36% .044 var(--hue));
+  --primary-line: oklch(49% .069 var(--hue));
+  --sh-card: 0 2px 0 rgb(0 0 0 / .15);
+  --sh-card-h: 0 4px 12px rgb(0 0 0 / .25);
+}
+
+/* 手写字限于标题、品牌与导航，保留正文、数据、代码及阅读器的原字体。 */
+html.front .site-nav .float a,
+html.front .media-segments button,
+html.front :is(.h-sec, .h-side, .entry-title, .c-title, .e-title, .r-title, .ed-heading h2, .bookcase .caption b),
+html.front body:not(.is-reader) main :is(h1,h2,h3):not(:where(.prose *, .markdown-body *, .v-cinema-title, .shaka-video-container *)) {
+  font-family: var(--font-hand);
+}
+
+html.front .site-nav .site-nav-bar {
+  box-shadow: 0 3px 0 color-mix(in srgb, var(--text) 7%, transparent);
+}
+html.front .site-nav .ico:hover { color: var(--primary); }
+
+html.front :is(.d-nav, .video-heading) > h1 {
+  font-size: 30px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: .015em;
+  white-space: nowrap;
+}
+html.front :is(.d-nav, .video-heading) > h1,
+html.front :is(.blog > .head, .tool-heading, .emby-heading) h1,
+html.front .ed-heading h2 > span,
+html.front .media-segments button:is([aria-current], .active)::before {
+  background: linear-gradient(-2deg, transparent 8%, var(--pencil) 9% 25%, transparent 26%);
+}
+/* 同行时让小字号选项与栏目标题的字脚齐平，保留整块触控区域。 */
+html.front .d-nav,
+html.front .video-heading { --label-offset: 4px; --title-offset: 3px; }
+html.front :is(.d-nav, .video-heading) > h1 {
+  position: relative;
+  bottom: var(--title-offset);
+}
+@media (max-width:760px) {
+  html.front .d-nav { --label-offset: 3px; }
+}
+@media (max-width:1020px) {
+  html.front .video-heading { --label-offset: 0px; --title-offset: 0px; }
+}
+html.front .media-segments button {
+  padding-block-start: calc(2 * var(--label-offset));
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
+  isolation: isolate;
+  position: relative;
+  transition: color var(--dur-fast) ease;
+}
+html.front .media-segments button:is([aria-current], .active) {
+  color: var(--primary-deep);
+  font-weight: 700;
+}
+html.front .media-segments button:is([aria-current], .active)::before {
+  content: "";
+  z-index: -1;
+  position: absolute;
+  pointer-events: none;
+  inset-inline: 5px;
+  top: calc(50% + var(--label-offset) - .8em);
+  height: 1.6em;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.front .media-segments button:is([aria-current], .active)::before {
+    transform-origin: left center;
+    animation: segment-stroke .26s var(--ease-out);
+  }
+}
+@keyframes segment-stroke {
+  from { transform: translateX(var(--segment-x, 0px)) scaleX(var(--segment-scale, 1)); }
+}
+html.front .media-segments {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+  gap: 2px;
+}
+@media (min-width:761px) {
+  html.front .media-segments button {
+    padding-inline: clamp(8px, .85vw, 14px);
+    font-size: 15px;
+  }
+  html.front .d-nav { gap: 12px; }
+}
+@media (min-width:761px) and (max-width:960px) {
+  html.front .d-nav .media-segments button { padding-inline: 4px; font-size: 14px; }
+}
+@media (max-width:760px) {
+  html.front :is(.d-nav, .video-heading) > h1 { font-size: 27px; }
+  html.front .media-segments {
+    width: fit-content;
+    max-width: 100%;
+  }
+  html.front .media-segments button { padding-inline: clamp(6px, 2vw, 10px); }
+}
+@media (max-width: 480px) {
+  html.front .media-segments {
+    width: min(100%, 336px);
+    justify-content: space-between;
+    gap: 7px;
+  }
+  html.front .video-heading .media-segments { width: 100%; }
+  html.front .media-segments button {
+    gap: 3px;
+    font-size: 13px;
+    padding-inline: 0;
+  }
+  html.front .media-segments button:is([aria-current], .active)::before { inset-inline: 0; }
+  html.front .media-segments button :is(span, small) { padding-inline: 2px; }
+  html.front .media-segments button svg { width: 15px; height: 15px; }
+}
+@media (max-width: 374px) {
+  html.front .media-segments { gap: 5px; }
+  html.front .media-segments button svg { width: 14px; height: 14px; }
+}
+@media (max-width: 359px) {
+  html.front .d-nav > h1 { font-size: 26px; }
+  html.front .media-segments { gap: 3px; }
+  html.front .media-segments button { gap: 2px; }
+  html.front .media-segments button svg { width: 13px; height: 13px; }
+  html.front .video-heading .media-segments {
+    --extra: clamp(0px, 168px - 50vw, 8px);
+    margin-inline: calc(-1 * var(--extra));
+    width: calc(100% + 2 * var(--extra));
+    max-width: none;
+  }
+  html.front .video-heading .media-segments button { font-size: 12px; }
+}
+
+html.front.edition .browse-hero.card .searchbar,
+html.front .video-heading .searchbar__input {
+  background: var(--surface);
+  border-color: var(--line);
+}
+html.front .video-heading .searchbar__input { border: 1px solid var(--line); }
+html.front .media-segments button:focus-visible { outline-offset: -2px; }
+html.front .browse-hero .searchbar:focus-within { box-shadow: var(--glow); }
+html.front .video-heading .searchbar__input:focus { border-color: var(--primary); box-shadow: var(--glow); }
+html.front .ed-heading button { color: var(--primary); }
+html.front .bookcase .caption b { font-weight: 600; }
+html.front .ed-heading h2 { letter-spacing: .015em; }
+html.front .ft { color: var(--dim); }
+html.front .post .crumb { color: var(--primary-deep); }
+html.front :is(.mname, .listen-bar .book strong, .portal-copy__cn, .tavern-bar__title h1) {
+  font-family: var(--font-hand);
+}
+html.front .navitem:focus-visible,
+html.front .site-nav .ico:focus-visible { outline-offset: -2px; }
+html.front .bookcase .paper { background: linear-gradient(150deg, var(--surface-2), var(--primary-soft)); color: var(--text); }
+html.front .bookcase .volumes .jacket { box-shadow: var(--sh-1); }
+html.front .bookcase section:not(.rail) .volumes em { color: #fffefa; background: #203c37ed; }
+@media (pointer:coarse) {
+  html.front .site-nav input { font-size: 16px; }
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  html.front[data-theme] { --line: var(--faint); --line-2: var(--dim); --faint: var(--dim); }
+  html.front .media-segments button:is([aria-current], .active) { text-decoration: underline 2px; text-underline-offset: 4px; }
+}

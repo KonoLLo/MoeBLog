@@ -2,7 +2,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { api, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import {
-  assetUrl, DEFAULT_LIVE2D_MODEL, linkUrl, live2dModelSelection, live2dModelUrls,
+  assetUrl, DECORATIONS, decorationPath, DEFAULT_LIVE2D_MODEL, linkUrl, live2dModelSelection, live2dModelUrls,
   refreshSiteConfig, siteCoverUrls, siteDark, siteFlag, SITE_DEFAULTS,
 } from '@/lib/siteConfig'
 import { DEFAULT_NAV_MENU, parseNavEntries, type NavMenuEntry } from '@/lib/nav'
@@ -80,6 +80,7 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void, scope: Se
     const values: Record<string, string> = {}
     for (const f of ALL) values[f.key] = form[f.key] ?? ''
     values.live2d_enabled = String(live2d.value)
+    values.live2d_position = form.live2d_position === 'right' ? 'right' : 'left'
     values.live2d_model = modelPreview.value.join('\n')
     values.status_enable = String(statusOn.value)
     values.status_current = statusCur.value
@@ -235,6 +236,10 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void, scope: Se
         coverUrls = cover.urls || []
       }
       for (const f of ALL) form[f.key] = cfg[f.key] ?? ''
+      for (const key of Object.keys(DECORATIONS) as (keyof typeof DECORATIONS)[]) {
+        form[key] = decorationPath(cfg, key)
+      }
+      form.live2d_position = cfg.live2d_position === 'right' ? 'right' : 'left'
       if (music) {
         for (const key of METING_FIELDS) form[key] = music[key] ?? ''
         form.music_server ||= 'netease'

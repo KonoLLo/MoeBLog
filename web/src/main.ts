@@ -1,14 +1,18 @@
-import { createApp, type Directive } from 'vue'
+import { createApp, watchEffect, type Directive } from 'vue'
 import App from './App.vue'
 import { router } from './router'
-import { applyPrefs, applySiteDefaults } from './lib/prefs'
+import { applyPrefs, applySiteDefaults, prefs } from './lib/prefs'
 import { loadSiteConfig } from './lib/siteConfig'
 import { attachOverlayScroll } from './lib/overlayScroll'
+import { loadDisplayFont } from './lib/displayFont'
 import './styles/main.css'
 
 const mediaRoutes = new Set(['read','comic','listen','video'])
 router.afterEach((to, _from, failure) => {
   if (failure) return
+  const front = to.meta.chrome !== false
+  document.documentElement.classList.toggle('front', front)
+  if (front) void siteReady.then(loadDisplayFont)
   const enabled = mediaRoutes.has(String(to.name))
   document.documentElement.classList.toggle('polish', enabled)
   document.documentElement.classList.toggle('edition', enabled)
@@ -16,7 +20,16 @@ router.afterEach((to, _from, failure) => {
 
 // 挂载前先落主题和色相，避免首屏闪一下默认配色
 applyPrefs()
-loadSiteConfig().then((cfg) => applySiteDefaults(cfg.default_hue, cfg.default_dark))
+const siteReady = loadSiteConfig().then((cfg) => applySiteDefaults(cfg.default_hue, cfg.default_dark))
+
+// 浏览器顶栏与页面使用相同的主题色，切换路由或外观时同步更新。
+watchEffect(() => {
+  const front = router.currentRoute.value.meta.chrome !== false
+  const hue = prefs.hue
+  const dark = prefs.dark
+  const color = front ? `oklch(${dark ? '23% 0.018' : '97.5% 0.012'} ${hue})` : dark ? '#101014' : '#f4f4f6'
+  document.head.querySelector('meta[name="theme-color"]')?.setAttribute('content', color)
+}, { flush: 'post' })
 
 const app = createApp(App)
 

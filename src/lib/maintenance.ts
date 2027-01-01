@@ -44,6 +44,8 @@ export async function readMaintenance(env: Bindings): Promise<MaintenanceConfig>
 }
 
 export function renderMaintenanceHtml(cfg: MaintenanceConfig): string {
+  const value = Number(cfg.publicConfig?.default_hue || '165')
+  const hue = Number.isFinite(value) && value >= 0 && value <= 360 ? value : 165
   const title = escapeHtml(cfg.title)
   const message = escapeHtml(cfg.message)
   const siteName = escapeHtml(cfg.siteName)
@@ -56,20 +58,20 @@ export function renderMaintenanceHtml(cfg: MaintenanceConfig): string {
 <title>${title} · ${siteName}</title>
 <style>
   *{box-sizing:border-box}
+  :root{--hue:${hue};--page:oklch(97.5% .012 var(--hue));--paper:#fffefa;--ink:oklch(33% .032 var(--hue));--accent:oklch(44% .095 var(--hue));--wash:oklch(93% .033 var(--hue))}
+  @media(prefers-color-scheme:dark){
+    :root{--page:oklch(23% .018 var(--hue));--paper:oklch(28% .021 var(--hue));--ink:#f2f7f4;--accent:oklch(82% .098 var(--hue));--wash:oklch(36% .044 var(--hue))}
+  }
   body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;
-    font-family:"Yuanti SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-    color:#2b2433;background:
-      radial-gradient(60% 60% at 15% 15%,rgba(255,170,205,.55),transparent 70%),
-      radial-gradient(60% 60% at 85% 20%,rgba(160,210,255,.55),transparent 70%),
-      linear-gradient(180deg,#f7edf7 0%,#eef5fd 100%)}
-  .box{width:min(560px,100%);padding:42px 32px;text-align:center;border-radius:24px;
-    background:rgba(255,255,255,.86);border:1px solid rgba(120,90,140,.14);
-    box-shadow:0 18px 50px rgba(80,60,110,.12);backdrop-filter:blur(12px)}
+    font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--page)}
+  .box{width:min(560px,100%);padding:42px 32px;text-align:center;border-radius:18px;overflow-wrap:anywhere;
+    background:var(--paper);border:1px solid var(--wash);box-shadow:0 3px 0 var(--wash)}
   .icon{display:inline-grid;place-items:center;width:56px;height:56px;margin-bottom:18px;border-radius:18px;
-    color:#fff;background:linear-gradient(135deg,#e779b0,#7899f0)}
-  .site{margin:0 0 6px;font-size:13px;font-weight:700;letter-spacing:.08em;color:#9a829f}
-  h1{margin:0 0 12px;font-size:clamp(24px,4vw,32px);line-height:1.3;font-weight:800}
-  .msg{margin:0;white-space:pre-line;font-size:15px;line-height:1.8;color:#6c6076}
+    color:var(--accent);background:var(--wash)}
+  .site{margin:0 0 6px;font-size:13px;font-weight:700;letter-spacing:.08em;color:var(--accent)}
+  h1{margin:0 0 12px;font:700 clamp(24px,4vw,32px)/1.3 "Kaiti SC","KaiTi",serif;
+    display:inline-block;background:linear-gradient(-2deg,transparent 8%,var(--wash) 9% 25%,transparent 26%)}
+  .msg{margin:0;white-space:pre-line;font-size:15px;line-height:1.8}
   @media (max-width:480px){.box{padding:32px 20px;border-radius:20px}}
 </style>
 </head>

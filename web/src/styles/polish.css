@@ -78,7 +78,6 @@ html.polish[data-theme=dark] .hero:not(.is-bg) > div:first-child img[src*="astra
 html.polish[data-theme=dark] .hero .sky{opacity:.15}
 @media(max-width:640px){
  html.polish .hero.is-slim{height:137px}
- html.polish .hero:is(.is-slim,.is-full):not(.has-copy)>div:first-child{background:linear-gradient(transparent,var(--bg) 90%),#5487ca}
  html.polish[data-theme=dark] .hero.is-slim>div:first-child img[src*="astral-scene"]{object-position:center 25%}
  html.polish .hero .sky{opacity:.54}
  html.polish .hero.is-full:not(.has-copy){height:217px}

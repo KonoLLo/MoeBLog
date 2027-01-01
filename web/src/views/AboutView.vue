@@ -3,8 +3,9 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   ArrowUpRight, BookOpen, Compass, Github, Mail, MessageCircle, Rss, Sparkles, Tv, Twitter,
 } from 'lucide-vue-next'
+import HeroLandscape from '@/components/HeroLandscape.vue'
+import { prefs } from '@/lib/prefs'
 import Avatar from '@/components/Avatar.vue'
-import SiteLogo from '@/components/SiteLogo.vue'
 import { api } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
 import { parseNavMenu } from '@/lib/nav'
@@ -22,7 +23,6 @@ const intro = computed(() => [...new Set([
 ].filter(Boolean))])
 const cover = computed(() => assetDisplayUrl(siteCoverUrls(cfg.value.cover_urls)[0]))
 const failedCover = ref('')
-const avatar = computed(() => assetDisplayUrl(cfg.value.avatar_url))
 const socials = computed(() => {
   const c = cfg.value
   const qq = c.social_qq?.trim() || ''
@@ -63,12 +63,12 @@ onUnmounted(() => request.abort())
       <div class="sky">
         <img v-if="cover && cover !== failedCover" :src="cover" alt="" fetchpriority="high"
           referrerpolicy="no-referrer" @error="failedCover = cover" />
+        <HeroLandscape v-else :decor="prefs.decor" />
       </div>
       <div class="sheet">
         <div class="identity flex items-end justify-between gap-3">
           <div class="portrait">
-            <Avatar v-if="avatar" :src="avatar" class="size-full" />
-            <SiteLogo v-else class="size-full" />
+            <Avatar class="size-full" />
           </div>
           <div class="actions flex flex-wrap justify-end gap-2">
             <RouterLink to="/blog/" class="action read" @mouseenter="preloadRoute('/blog/')" @focus="preloadRoute('/blog/')" @pointerdown="preloadRoute('/blog/')"><BookOpen />读文章</RouterLink>
@@ -143,7 +143,7 @@ onUnmounted(() => request.abort())
   overflow-wrap: anywhere;
 }
 .sheet { padding: clamp(20px, 3vw, 28px) var(--inset); min-width: 0; }
-.sky { height: clamp(150px, 22vw, 264px); background: linear-gradient(120deg, var(--primary-soft), var(--accent-soft)); }
+.sky { position: relative; overflow: hidden; height: clamp(150px, 22vw, 264px); background: linear-gradient(120deg, var(--primary-soft), var(--accent-soft)); }
 .sky img { width: 100%; height: 100%; object-fit: cover; object-position: 35% 47%; }
 .portrait {
   width: clamp(88px, 13vw, 132px);

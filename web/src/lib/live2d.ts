@@ -592,7 +592,7 @@ function resolveProfile(url: string, model: Live2DModelLike): ModelProfile {
  * 把看板娘挂到 body 上。运行时脚本和模型都从这里按需加载，
  * 不依赖任何外部脚本目录；加载失败时静默撤回容器，不影响页面其他部分。
  */
-export function mountLive2D(models: string[], compact = false): Live2dController {
+export function mountLive2D(models: string[], compact = false, position: 'left' | 'right' = 'left'): Live2dController {
   const urls = models.slice()
   let index = readModelIndex(urls)
   let model: Live2DModelLike | null = null
@@ -616,7 +616,7 @@ export function mountLive2D(models: string[], compact = false): Live2dController
   let canvasPointerType = ''
 
   const container = document.createElement('div')
-  container.className = 'pio-container left'
+  container.className = 'pio-container ' + position
   container.id = 'pio-container'
 
   const action = document.createElement('div')

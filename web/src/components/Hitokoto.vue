@@ -121,10 +121,12 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 .hk-text {
+  font-family: var(--font-hand);
+  font-weight: 500;
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 14px;
+  font-size: 16px;
   word-break: break-word;
   color: var(--color-text);
   transition: opacity 0.3s;
@@ -177,8 +179,7 @@ onBeforeUnmount(() => {
   display: block;
   font-size: 12px;
   text-align: right;
-  color: var(--color-text);
-  opacity: 0.5;
+  color: var(--dim);
 }
 .hk-author::before {
   content: '—— ';

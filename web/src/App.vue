@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onBeforeUnmount, ref, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import NavBar from '@/components/NavBar.vue'
 import HeroBanner from '@/components/HeroBanner.vue'
@@ -61,14 +61,6 @@ const shell = computed<Shell>(() => {
   return immersive.value ? 'reader' : 'public'
 })
 
-const decoQuery = window.matchMedia('(min-width: 821px)')
-const decoEnabled = ref(decoQuery.matches)
-function syncDeco() {
-  decoEnabled.value = decoQuery.matches
-}
-if (decoQuery.addEventListener) decoQuery.addEventListener('change', syncDeco)
-else decoQuery.addListener(syncDeco)
-
 // 影院只隐藏已加载的头图，退出时不重新请求封面列表。隐藏后视口监听会暂停轮播。
 const mountHero = computed(() => prefs.wallpaper !== 'solid' && (shell.value === 'public' ||
   (shell.value === 'reader' && (route.name === 'video' || route.name === 'emby'))))
@@ -95,8 +87,6 @@ watchEffect(() => {
 })
 onBeforeUnmount(() => {
   document.body.classList.remove('is-reader', 'is-admin', 'is-tavern', 'is-tavern-immersive')
-  if (decoQuery.removeEventListener) decoQuery.removeEventListener('change', syncDeco)
-  else decoQuery.removeListener(syncDeco)
 })
 
 function finishPageLeave(_el: Element, done: () => void) {
@@ -107,7 +97,7 @@ function finishPageLeave(_el: Element, done: () => void) {
 
 <template>
   <SakuraPetals />
-  <DecoBackdrop v-if="decoEnabled && shell !== 'workspace' && shell !== 'workspace-immersive'" />
+  <DecoBackdrop v-if="shell === 'public'" />
 
   <HeroBanner v-if="mountHero && hero !== 'none'" v-show="shell === 'public'" :mode="hero" />
 

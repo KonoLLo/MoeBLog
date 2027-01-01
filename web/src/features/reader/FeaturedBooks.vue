@@ -10,7 +10,7 @@ const broken=ref(new Set<string>())
  <div class="bookcase" :class="{split: displayed.length === 2}">
   <section v-for="{row, rail, items} in displayed" :key="row.key" :class="{rail, paired:items.length>=5}">
    <div class="ed-heading">
-    <h2>{{row.title}}<small>{{row.sourceName}}</small></h2>
+    <h2><span>{{row.title}}</span><small>{{row.sourceName}}</small></h2>
     <button v-if="more" @click="emit('more',row)">查看全部<ChevronRight :size="15"/></button>
    </div>
    <div class="volumes">
@@ -35,7 +35,7 @@ const broken=ref(new Set<string>())
 .ed-heading h2{flex-wrap:wrap;overflow-wrap:anywhere}
 .ed-heading button{flex:none;white-space:nowrap}
 .bookcase small{display:block;color:var(--soft-type);font-size:13px;font-weight:400;line-height:1.6}
-.ed-heading small{padding-left:10px;border-left:1px solid var(--line);margin-left:4px}
+.ed-heading small{font-family:var(--font-ui);padding-left:10px;border-left:1px solid var(--line);margin-left:4px}
 .volumes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:clamp(14px,1.6vw,26px)}
 .split .volumes{grid-template-columns:repeat(3,minmax(0,1fr))}
 .volumes button{text-align:left;position:relative;display:flex;flex-direction:column;gap:13px}
