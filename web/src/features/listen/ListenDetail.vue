@@ -9,7 +9,6 @@ import DetailActions from '@/features/reader/DetailActions.vue'
 import ChapterDirectory from '@/features/reader/ChapterDirectory.vue'
 import PageNav from '@/components/PageNav.vue'
 import LazyImage from '@/components/LazyImage.vue'
-import MusicCard from '@/features/music/MusicCard.vue'
 import { playing, toggle } from '@/features/music/player'
 import { detail, bookmark, type ListenLibrary } from './library'
 import { listeningNow } from './now'
@@ -78,7 +77,6 @@ async function play(chapter?:ListenChapter,fromStart=false) {
       return
     }
     startBook(info,target,!fromStart && resume?.chapter.id===target.id && !resume.ended ? resume.seconds : 0)
-    document.querySelector('.book-detail')?.scrollIntoView({block:'start'})
   } catch(e) { if(!lifetime.signal.aborted) issue.value=e instanceof Error?e.message:'章节加载失败' }
 }
 function goPage(n:number) {
@@ -190,7 +188,6 @@ watch(()=>listeningNow.value,now=>{
           <button v-if="data.intro.length>80" class="intro-toggle" :aria-expanded="introOpen" @click="introOpen=!introOpen">{{introOpen?'收起简介':'展开简介'}}</button>
         </div>
       </section>
-      <MusicCard v-if="sameBook" listen-only />
       <section class="card p-6 scroll-mt-24">
         <ChapterDirectory v-model:query="query" v-model:descending="descending" :shown-chapter-count="found">
           <p v-if="issue" class="my-3 text-sm text-dim" role="status">

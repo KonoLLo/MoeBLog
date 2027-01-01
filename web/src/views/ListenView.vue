@@ -3,6 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ListenBook, ListenList } from '@shared/media/listen'
 import { service, listenApi, loadService } from '@/features/listen/service'
+import { mediaPages, PAGE_SIZE } from '@/lib/mediaPages'
 import { sourceLabel } from '@/lib/sourceSearch'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaGrid from '@/components/MediaGrid.vue'
@@ -47,7 +48,7 @@ const shown = computed(()=>sort.value==='name' ? [...results.value.items].sort((
 const extra = ref<Record<string,Record<string,string>>>({})
 const base = computed(()=>[{key:'hot',title:current.value?.hot || '热门排行'},{key:'latest',title:'最近更新'}])
 const types = computed(()=>[...base.value,...Object.entries(extra.value[current.value?.id] || {}).map(([key,title])=>({key,title}))])
-function show(next:'home'|'browse',category='hot') {
+function show(next:'home'|'browse',category='latest') {
   section.value=category
   sort.value='default'
   page.value=1
@@ -88,6 +89,10 @@ watch(refresh,async (_,__,cleanup)=>{
 },{immediate:true})
 
 let loaded=''
+let poolKey=''
+const readPage=mediaPages<ListenBook>(itemKey)
+// 精选已取过首批书单，进入分类时复用，避免重复请求。
+const previews=new Map<string,ListenList>()
 watch([initialized,tab,source,section,page,refresh,chaptersOpen],async (_,__,cleanup)=>{
   if (!initialized.value || chaptersOpen.value || tab.value==='results') return
   if (!current.value) { error.value='还没有配置听书源'; return }
@@ -101,15 +106,20 @@ watch([initialized,tab,source,section,page,refresh,chaptersOpen],async (_,__,cle
   error.value=''
   rows.value=[]
   results.value={items:[],more:false}
-  const list=(name:string,part:string)=>listenApi<ListenList>(name,'list?'+new URLSearchParams({section:part,page:String(page.value)}),signal)
+  const list=(name:string,part:string,n=1)=>listenApi<ListenList>(name,'list?'+new URLSearchParams({section:part,page:String(n)}),signal)
   try {
     if (tab.value==='home') {
+      poolKey=''
+      previews.clear()
       // 选「全部书源」时只在当前站没有可用书单时依次尝试其他站。
       const candidates=source.value ? [current.value] : [current.value,...available.value.filter(s=>s!==current.value)]
       for (const {id,name} of candidates) {
         previewSource.value=id
         await Promise.allSettled(base.value.map(async row=>{
-          const items=(await list(id,row.key)).items.map(b=>({...b,sourceKey:id,subTitle:b.teller || b.author}))
+          const first=await list(id,row.key)
+          if (signal.aborted) return
+          if (first.items.length) previews.set(id+':'+row.key,first)
+          const items=first.items.map(b=>({...b,sourceKey:id,subTitle:b.teller || b.author}))
           if (!signal.aborted && items.length) {
             rows.value=[...rows.value,{...row,sourceName:name,ranked:row.key==='hot',items}]
               .sort((a,b)=>Number(b.ranked)-Number(a.ranked))
@@ -122,8 +132,19 @@ watch([initialized,tab,source,section,page,refresh,chaptersOpen],async (_,__,cle
     } else {
       const name=current.value.id
       const filters=!extra.value[name] ? listenApi<Record<string,string>>(name,'filters',signal).catch(()=>({})) : undefined
-      const [data,categories]=await Promise.all([list(name,section.value),filters])
+      const key=name+':'+section.value
+      const reset=poolKey!==key
+      poolKey=key
+      const load=async (n:number)=>n===1 && previews.has(key) ? previews.get(key)! : list(name,section.value,n)
+      const batch=readPage(page.value,signal,load,reset,items=>{
+        if (!signal.aborted) results.value={items,more:true}
+      })
+      const [data,categories]=await Promise.all([batch,filters])
       if (signal.aborted) return
+      if (!data.items.length && page.value>1) {
+        page.value--
+        return
+      }
       results.value=data
       if (categories) {
         if (Object.keys(categories).length) extra.value[name]=categories
@@ -163,11 +184,11 @@ watch([initialized,tab,source,section,page,refresh,chaptersOpen],async (_,__,cle
           <p v-if="error" role="status" class="text-sm text-dim">
             {{ error }} <button class="btn btn-ghost btn-sm" @click="refresh++">重试</button>
           </p>
-          <MediaGrid v-if="busy || shown.length || !error" :loading="busy" :empty="shown.length?'':'这个分类没有内容'">
+          <MediaGrid v-if="busy || shown.length || !error" :loading="busy && !shown.length" :empty="shown.length?'':'这个分类没有内容'">
             <MediaCard v-for="(b,i) in shown" :key="itemKey(b)" :title="b.title" :cover="b.cover"
-              :tag="section==='hot'?String((page-1)*shown.length+i+1):undefined" :sub="b.teller || b.author" @click="open(b)" />
+              :tag="section==='hot'?String((page-1)*PAGE_SIZE+i+1):undefined" :sub="b.teller || b.author" @click="open(b)" />
           </MediaGrid>
-          <PageNav v-if="!busy && shown.length" :page="page" :pages="0" :has-next="results.more" @change="turn" />
+          <PageNav v-if="!busy && (shown.length || page>1)" :page="page" :pages="0" :has-next="results.more && !!shown.length" @change="turn" />
         </BrowsePanel>
       </template>
     </Discovery>

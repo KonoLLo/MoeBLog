@@ -21,8 +21,6 @@ import { prefs } from '@/lib/prefs'
 import { loadSiteConfig } from '@/lib/siteConfig'
 import {
   MODE_LABEL,
-  narration,
-  endListening,
   configured,
   loading,
   errText,
@@ -62,11 +60,6 @@ import {
   detachCard,
 } from './player'
 
-const props = defineProps<{ listenOnly?: boolean }>()
-function closeBook() {
-  endListening()
-}
-
 const box = useTemplateRef<HTMLElement>('box')
 const lrcBox = useTemplateRef<HTMLElement>('lrcBox')
 let scrollTimer = 0
@@ -93,7 +86,7 @@ let unmounted = false
 let io: IntersectionObserver | undefined
 let requested = false
 function kick() {
-  if (props.listenOnly || unmounted || requested || list.value.length) return
+  if (unmounted || requested || list.value.length) return
   requested = true
   io?.disconnect()
   io = undefined
@@ -101,15 +94,7 @@ function kick() {
     if (!unmounted) void start()
   })
 }
-// 从底部浮条或卡片结束收听时，首页侧栏恢复原来的歌单。
-watch(narration, (current, previous) => {
-  if (!props.listenOnly && previous && !current && !unmounted) {
-    requested = false
-    kick()
-  }
-})
 onMounted(() => {
-  if (props.listenOnly) return
   // 显式开启自动播放时不等卡片进入视口，保持原有站长设置。
   void loadSiteConfig().then(cfg => { if (cfg.music_autoplay === 'true') kick() })
   const el = box.value
@@ -134,11 +119,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section ref="box" @pointerdown="kick" @focusin="kick" class="card card-soft pb-4">
-    <div v-if="narration" class="flex items-center justify-between pr-4">
-      <h2 class="h-side">正在收听</h2>
-      <button type="button" class="btn btn-ghost btn-sm" @click="closeBook">{{ listenOnly ? '结束收听' : '返回音乐' }}</button>
-    </div>
-    <h2 v-else class="h-side">音乐</h2>
+    <h2 class="h-side">音乐</h2>
 
     <div v-if="!configured" class="px-2.5">
       <p class="px-3 text-[13px] leading-relaxed text-faint">
@@ -147,7 +128,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else class="relative px-2.5">
-      <template v-if="prefs.decor && playing && !narration">
+      <template v-if="prefs.decor && playing">
         <svg
           v-for="(n, i) in NOTES"
           :key="'note' + i"
@@ -190,7 +171,6 @@ onBeforeUnmount(() => {
             <button
               class="shrink-0 p-0.5 pr-2 text-faint transition-colors hover:text-primary active:scale-95"
               type="button"
-              v-if="!narration"
               title="歌词"
               aria-label="歌词"
               @click="toggleDrawer('lrc')"
@@ -266,11 +246,9 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="flex select-none items-center justify-between px-3">
-        <button v-if="narration" type="button" class="ico" aria-label="后退 15 秒" @click="audio.currentTime=Math.max(0,audio.currentTime-15)">−15</button>
         <button
           class="ico text-faint transition-colors hover:text-primary active:scale-95"
           type="button"
-          v-if="!narration"
           :title="'播放模式：' + MODE_LABEL[mode]"
           aria-label="播放模式"
           @click="cycleMode"
@@ -282,9 +260,8 @@ onBeforeUnmount(() => {
         <button
           class="p-2 text-dim transition-colors hover:text-primary active:scale-95"
           type="button"
-          :disabled="!!narration && !cur && !narration.hasPrev"
-          :title="narration ? '上一章' : '上一首'"
-          :aria-label="narration ? '上一章' : '上一首'"
+          title="上一首"
+          aria-label="上一首"
           @click="prev"
         >
           <SkipBack class="size-7" />
@@ -303,18 +280,15 @@ onBeforeUnmount(() => {
         <button
           class="p-2 text-dim transition-colors hover:text-primary active:scale-95"
           type="button"
-          :disabled="!!narration && cur === list.length-1 && !narration.hasNext"
-          :title="narration ? '下一章' : '下一首'"
-          :aria-label="narration ? '下一章' : '下一首'"
+          title="下一首"
+          aria-label="下一首"
           @click="next(false)"
         >
           <SkipForward class="size-7" />
         </button>
-        <button v-if="narration" type="button" class="ico" aria-label="快进 15 秒" @click="audio.currentTime+=15">+15</button>
         <button
           class="ico text-faint transition-colors hover:text-primary active:scale-95"
           type="button"
-          v-if="!narration"
           title="播放列表"
           aria-label="播放列表"
           @click="toggleDrawer('list')"
