@@ -47,6 +47,19 @@ const STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, approved, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_comments_pending ON comments(created_at DESC, id DESC, post_id) WHERE approved = 0`,
 
+  `CREATE TABLE IF NOT EXISTS friend_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    description TEXT NOT NULL,
+    logo TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_friend_links_status ON friend_links(status, id DESC)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_friend_links_active ON friend_links(url) WHERE status <> 'rejected'`,
+
   /* ---------- 视频 ---------- */
   `CREATE TABLE IF NOT EXISTS emby_servers (
     id TEXT PRIMARY KEY NOT NULL,
@@ -318,7 +331,7 @@ const NEED_COLUMNS: [string, string, string][] = [
 ]
 
 // 修改建表语句或升级规则时递增。每日复核可发现部署以外的结构变更。
-const SCHEMA_VERSION = '13'
+const SCHEMA_VERSION = '14'
 const RECHECK_SECONDS = 86400
 let initializing: Promise<void> | undefined
 

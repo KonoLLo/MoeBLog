@@ -3,6 +3,7 @@ import type { Bindings } from '../../lib/types'
 import { POST_COVER_FALLBACK, POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow } from './post'
 import { moderateComment } from '../ai/moderate'
 import { adminRoutes } from './admin'
+import { publicLinks } from './links'
 import { cachedBlog, cached, invalidatePrefix, type CacheOptions } from '../../lib/cache'
 import { SITE_DEFAULTS, getPublicSiteConfig, siteEnabled, siteInt } from '../../lib/site'
 
@@ -274,6 +275,7 @@ blog.post('/posts/:slug/comments', async (c) => {
   )
 })
 
+blog.route('/links', publicLinks)
 blog.route('/admin', adminRoutes())
 
 export default blog

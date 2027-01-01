@@ -34,6 +34,7 @@ const MENU = [
     items: [
       { id: 'posts', label: '文章管理' },
       { id: 'cmt', label: '评论管理' },
+      { id: 'links', label: '友链申请' },
       { id: 'img', label: '图片管理' },
     ],
   },
@@ -71,6 +72,7 @@ const PANELS: Record<string, Component> = {
   posts: PostsPanel,
   write: lazyPanel(() => import('@/features/admin/WritePanel.vue')),
   cmt: CommentsPanel,
+  links: lazyPanel(() => import('@/features/admin/LinkApplicationsPanel.vue')),
   lsrc: lazyPanel(() => import('@/features/admin/ListenSourcesPanel.vue')),
   vsites: lazyPanel(() => import('@/features/admin/VideoSitesPanel.vue')),
   drive: lazyPanel(() => import('@/features/admin/DrivePanel.vue')),

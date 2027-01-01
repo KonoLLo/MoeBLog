@@ -1,4 +1,5 @@
 import { readListenConfig } from '../../../shared/media/listen'
+import { linkFormError, linkStatuses } from '../../../shared/friendLinks'
 import { backupModules, type BackupModule } from '../../../shared/maintenance/backup'
 import { PUBLIC_SITE_CONFIG_KEYS } from '../../lib/site'
 import { isBackupPath } from '../../lib/backupPath'
@@ -45,6 +46,7 @@ const tables = [
   table('images', 'images', 'id name backend remote_key url size mime? thumb_url? thumb_remote_key? created_at'),
   table('images', 'albums', 'id name image_id created_at'),
   table('anime', 'anime', 'id title cover? weekday watched_ep total_ep score? status note? created_at'),
+  table('links', 'friend_links', 'id name url description logo note status created_at'),
 ]
 
 export type BackupTable = typeof tables[number]
@@ -96,6 +98,10 @@ export function validateRows(t: BackupTable, rows: unknown[][]) {
       try { readListenConfig(JSON.parse(second)) } catch { fail() }
     }
     if (t.name === 'posts' && row[7] !== 'published' && row[7] !== 'draft') fail()
+    if (t.name === 'friend_links') {
+      const [, name, url, description, logo, note, status] = row as string[]
+      if (!linkStatuses.some(s => s === status) || linkFormError({ name, url, description, logo, note })) fail()
+    }
     if (t.name === 'owner_media_progress') {
       if (!progressKinds.includes(first) || !['shelf','recent','position'].includes(second)) fail()
       let key: unknown, payload: unknown

@@ -10,6 +10,7 @@ import {
   Gamepad2,
   Tv,
   Link2,
+  UsersRound,
   Sparkles,
   Activity,
 } from 'lucide-vue-next'
@@ -59,7 +60,7 @@ const ICONS: Record<string, Component> = {
   '/play/': Gamepad2,
   '/gba/': Tv,
   '/monitor/': Activity,
-  '/links/': Link2,
+  '/links/': UsersRound,
   '/about/': Sparkles,
 }
 

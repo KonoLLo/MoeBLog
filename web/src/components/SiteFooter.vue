@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { prefs } from '@/lib/prefs'
-import { preloadRoute } from '@/router'
 import { PROJECT_REPOSITORY, SITE_DEFAULTS, assetDisplayUrl, decorationPath, hasRss, useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
@@ -50,10 +49,6 @@ const decoFooter = computed(() => assetDisplayUrl(decorationPath(cfg.value, 'dec
       <div class="footer-info flex flex-col items-center gap-2 text-center">
         <!-- 链接行：hover 是文字底下长出一枚圆角药丸，不是下划线 -->
         <nav class="ft-links">
-          <RouterLink to="/about/" class="ft-link" @mouseenter="preloadRoute('/about/')" @focus="preloadRoute('/about/')" @pointerdown="preloadRoute('/about/')">关于</RouterLink>
-          <i>/</i>
-          <RouterLink to="/links/" class="ft-link" @mouseenter="preloadRoute('/links/')" @focus="preloadRoute('/links/')" @pointerdown="preloadRoute('/links/')">友链</RouterLink>
-          <i>/</i>
           <a :href="PROJECT_REPOSITORY" target="_blank" rel="noopener noreferrer" class="ft-link">GitHub</a>
           <template v-if="hasRss(cfg)">
             <i>/</i>

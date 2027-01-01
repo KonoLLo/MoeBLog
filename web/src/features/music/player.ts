@@ -449,8 +449,15 @@ export function toggle(){
     remainingFallbacks=Math.min(2,list.value.length-1)
     if(lrcLoadedIdx!==cur.value)void loadLrc(current.value,cur.value)
     void a.play().catch(()=>{playing.value=false})
-  }else{playRequested=false;remainingFallbacks=0;a.pause();playing.value=false}
+  }else pause()
 }
+function pause() {
+  playRequested = false
+  remainingFallbacks = 0
+  audio.value.pause()
+  playing.value = false
+}
+
 export function pickSong(i: number) {
   if (i === cur.value && (narration.value || !audio.value?.paused)) toggle()
   else play(i)
@@ -531,7 +538,12 @@ player.onplaying=onPlaying
 player.onpause=()=>{playing.value=false;saveMark()}
 player.onseeked=saveMark
 window.addEventListener('pagehide',saveMark)
-if(import.meta.hot) import.meta.hot.dispose(()=>window.removeEventListener('pagehide',saveMark))
+// 网盘文件开始播放后再暂停音乐或听书，保留原来的队列和进度。
+window.addEventListener('moe:drive-playing', pause)
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  window.removeEventListener('pagehide', saveMark)
+  window.removeEventListener('moe:drive-playing', pause)
+})
 player.onended=()=>next(true)
 player.ondurationchange=syncDuration
 player.onloadedmetadata=()=>{

@@ -95,11 +95,13 @@ export function useDriveDirectory() {
     router.push({ path: '/drive/', query: p === '/' ? {} : { path: p } })
   }
 
-  function open(f: DriveFile) {
-    const full = (path.value === '/' ? '' : path.value) + '/' + f.name
-    if (f.isDir) go(full)
-    // 302 跳到直链，文件字节由网盘直接发给浏览器，不经过本站
-    else location.href = '/api/drive/link?path=' + encodeURIComponent(full)
+  function entryPath(f: DriveFile) {
+    return (path.value === '/' ? '' : path.value) + '/' + f.name
+  }
+
+  // 只生成站内地址，点击时再向网盘换取有效直链。
+  function fileLink(f: DriveFile) {
+    return '/api/drive/link?path=' + encodeURIComponent(entryPath(f))
   }
 
   watch(
@@ -109,5 +111,5 @@ export function useDriveDirectory() {
   )
   onBeforeUnmount(() => { loadScope.abort(); directoryCache.clear() })
 
-  return { path, files, provider, loading, err, crumbs, parent, sorted, dirPage, total, load, go, open }
+  return { path, files, provider, loading, err, crumbs, parent, sorted, dirPage, total, load, go, entryPath, fileLink }
 }

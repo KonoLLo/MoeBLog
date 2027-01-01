@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import PageHeading from '@/components/PageHeading.vue'
-import type { Component } from 'vue'
+import { computed, ref, watch, type Component } from 'vue'
 import {
   ArrowUp,
   ChevronRight,
@@ -16,25 +16,42 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-vue-next'
-import { useDriveDirectory, type DriveFile } from '@/features/drive/useDriveDirectory'
+import { useDriveDirectory } from '@/features/drive/useDriveDirectory'
+import DrivePlayer from '@/features/drive/DrivePlayer.vue'
+import { driveMediaKind } from '@shared/driveMedia'
 import { fmtSize } from '@/lib/format'
 
-const { path, files, provider, loading, err, crumbs, parent, sorted, dirPage, total, load, go, open } = useDriveDirectory()
+const { path, files, provider, loading, err, crumbs, parent, sorted, dirPage, total, load, go, entryPath, fileLink } = useDriveDirectory()
+const preview = ref<{ name: string; url: string; downloadUrl: string; video: boolean } | null>(null)
+watch(path, () => { preview.value = null })
 
 const KINDS: Record<string, string[]> = {
   img: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'bmp', 'ico', 'heic'],
-  vid: ['mp4', 'mkv', 'webm', 'avi', 'mov', 'flv', 'm4v', 'ts', 'rmvb', 'wmv'],
-  aud: ['mp3', 'flac', 'wav', 'm4a', 'ogg', 'aac', 'wma', 'opus'],
   arc: ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso'],
   doc: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'epub', 'mobi', 'azw3', 'csv'],
   code: ['js', 'ts', 'json', 'html', 'css', 'vue', 'py', 'go', 'java', 'sh', 'yml', 'yaml', 'toml', 'xml', 'sql'],
 }
 
-function kindOf(f: DriveFile): string {
-  if (f.isDir) return 'dir'
-  const ext = f.name.includes('.') ? f.name.split('.').pop()!.toLowerCase() : ''
+function otherKind(name: string): string {
+  const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
   for (const k in KINDS) if (KINDS[k].includes(ext)) return k
   return 'file'
+}
+
+const entries = computed(() => sorted.value.map(f => {
+  const media = f.isDir ? null : driveMediaKind(f.name)
+  const kind = f.isDir ? 'dir' : media || otherKind(f.name)
+  const url = f.isDir ? '' : fileLink(f)
+  return { ...f, kind, media, url, downloadUrl: media ? url + '&download=1' : url }
+}))
+
+function open(f: typeof entries.value[number]) {
+  if (f.isDir) return go(entryPath(f))
+  if (f.media) {
+    preview.value = { name: f.name, url: f.url, downloadUrl: f.downloadUrl, video: f.media === 'vid' }
+  } else {
+    location.href = f.url
+  }
 }
 
 const ICONS: Record<string, Component> = {
@@ -59,7 +76,7 @@ function fmtTime(s: string | null): string {
 <template>
   <section class="paper-page">
     <div class="paper-toolbar mb-4">
-      <PageHeading section="drive" note="点击文件名打开直链" />
+      <PageHeading section="drive" note="点音视频播放，点直链下载" />
       <button class="btn btn-soft" :disabled="loading" @click="load(path, dirPage, true)">
         <RefreshCw class="size-4" :class="{ 'animate-spin': loading }" />刷新
       </button>
@@ -95,23 +112,26 @@ function fmtTime(s: string | null): string {
           <span class="nm font-semibold">返回上级</span>
         </button>
 
-        <button v-for="f in sorted" :key="f.name" class="row group" @click="open(f)">
-          <span class="ic" :class="kindOf(f)">
-            <Folder v-if="f.isDir" class="size-4" />
-            <component :is="ICONS[kindOf(f)]" v-else class="size-4" />
-          </span>
-          <span class="nm" :title="f.name">{{ f.name }}</span>
-          <span class="hidden w-36 shrink-0 text-right text-[12.5px] text-faint sm:block">
-            {{ fmtTime(f.modified) }}
-          </span>
-          <span class="w-20 shrink-0 text-right text-[12.5px] text-faint">
-            {{ f.isDir ? '目录' : fmtSize(f.size) }}
-          </span>
-          <span v-if="!f.isDir" class="chip hidden shrink-0 opacity-0 transition-opacity group-hover:opacity-100 sm:inline-flex">
-            <Download class="size-3" />直链
-          </span>
-          <span v-else class="hidden w-[62px] shrink-0 sm:block"></span>
-        </button>
+        <div v-for="f in entries" :key="f.name" class="file-row">
+          <button type="button" class="row" :aria-haspopup="f.media ? 'dialog' : undefined" @click="open(f)">
+            <span class="ic" :class="f.kind">
+              <Folder v-if="f.isDir" class="size-4" />
+              <component :is="ICONS[f.kind]" v-else class="size-4" />
+            </span>
+            <span class="nm" :title="f.name">{{ f.name }}</span>
+            <span class="hidden w-36 shrink-0 text-right text-[12.5px] text-faint sm:block">
+              {{ fmtTime(f.modified) }}
+            </span>
+            <span class="shrink-0 text-right text-[12.5px] text-faint sm:w-20">
+              {{ f.isDir ? '目录' : fmtSize(f.size) }}
+            </span>
+          </button>
+          <a v-if="!f.isDir" class="direct" :href="f.downloadUrl"
+            :download="f.name" :aria-label="'下载 ' + f.name" rel="noreferrer">
+            <Download class="size-3.5" />直链
+          </a>
+          <span v-else class="hidden w-16 shrink-0 sm:block"></span>
+        </div>
       </div>
       <div v-if="total > 200 && !loading" class="flex justify-center items-center gap-3 my-4">
         <button class="btn btn-soft" :disabled="dirPage===1" @click="load(path,dirPage-1)">上一页</button>
@@ -119,18 +139,29 @@ function fmtTime(s: string | null): string {
         <button class="btn btn-soft" :disabled="dirPage*200>=total" @click="load(path,dirPage+1)">下一页</button>
       </div>
     </div>
+    <DrivePlayer v-if="preview" v-bind="preview" @close="preview = null" />
   </section>
 </template>
 
 <style scoped>
+.paper-toolbar { flex-wrap: nowrap; }
+.paper-toolbar button { flex: none; }
 .directory .crumbs { padding-block: 6px; background: color-mix(in srgb,var(--primary-soft) 52%,var(--surface)); }
 .crumbs button { min-height: 44px; max-width: 100%; overflow-wrap: anywhere; }
 .crumbs button:hover { color: var(--primary-deep); text-decoration: underline var(--primary-line) 3px; }
+.file-row { display: flex; align-items: center; padding-right: clamp(8px, 2vw, 20px); }
+.file-row .row { min-width: 0; flex: 1; padding-right: clamp(6px, 2vw, 20px); }
+.direct {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  flex: none; width: 64px; min-height: 44px; border-radius: var(--r-s);
+  color: var(--primary-deep); font-size: 14px; font-weight: 600;
+}
+.direct:hover, .direct:focus-visible { background: var(--primary-soft); }
 .row {
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 12px;
+  gap: clamp(6px, 2vw, 12px);
   padding: 11px clamp(14px, 3vw, 24px);
   text-align: left;
   transition: background 0.18s ease;

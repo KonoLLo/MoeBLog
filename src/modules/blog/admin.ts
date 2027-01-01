@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
+import { adminLinks } from './links'
 import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, segment, shapePost, type PostRow } from './post'
 import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
@@ -103,6 +104,7 @@ function readInput(body: PostInput) {
 export function adminRoutes() {
   const admin = new Hono<{ Bindings: Bindings }>()
   admin.use('*', requireAdmin())
+  admin.route('/links', adminLinks)
 
   admin.get('/posts', async (c) => {
     const status = c.req.query('status')
