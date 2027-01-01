@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
       </p>
     </div>
 
-    <div v-else class="relative px-2.5">
+    <div v-else class="relative px-2.5" :aria-busy="loading">
       <template v-if="prefs.decor && playing">
         <svg
           v-for="(n, i) in NOTES"
@@ -142,7 +142,7 @@ onBeforeUnmount(() => {
 
       <p v-if="errText" role="status" class="mb-2 px-3 text-xs leading-relaxed text-dim">{{ errText }}</p>
       <div class="mb-2 flex items-center gap-2 px-3">
-        <!-- 封面：播放时整圈转，没图时留一枚主色音符打底 -->
+        <!-- 播放时整张封面旋转 -->
         <div
           class="relative z-10 flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-primary-soft shadow-2"
           :class="{ spinning: playing }"
@@ -260,11 +260,13 @@ onBeforeUnmount(() => {
           class="flex size-12 items-center justify-center rounded-full transition-all duration-300 active:scale-95"
           :class="playing ? 'bg-primary text-on-primary' : 'bg-[var(--color-surface-muted)] text-primary'"
           type="button"
-          :title="playing ? '暂停' : '播放'"
-          :aria-label="playing ? '暂停' : '播放'"
+          :title="loading ? '正在加载歌单' : playing ? '暂停' : '播放'"
+          :aria-label="loading ? '正在加载歌单' : playing ? '暂停' : '播放'"
+          :disabled="loading"
           @click="toggle"
         >
-          <Pause v-if="playing" class="size-7" />
+          <Loader2 v-if="loading" class="size-6 motion-safe:animate-spin" aria-hidden="true" />
+          <Pause v-else-if="playing" class="size-7" />
           <Play v-else class="ml-0.5 size-7" />
         </button>
         <button
@@ -363,14 +365,6 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-      </div>
-
-      <div
-        v-if="loading"
-        class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-[14px] bg-[color-mix(in_oklch,var(--color-surface)_70%,transparent)] backdrop-blur-[2px]"
-        aria-busy="true"
-      >
-        <Loader2 class="size-8 animate-spin text-primary" />
       </div>
     </div>
   </section>

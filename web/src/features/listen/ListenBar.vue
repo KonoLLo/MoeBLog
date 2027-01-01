@@ -2,7 +2,7 @@
 import MediaCover from '@/components/MediaCover.vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Captions, Headphones, ListMusic, Loader2, Pause, Play, SkipBack, SkipForward, Square, Volume2, VolumeX, X } from 'lucide-vue-next'
+import { Captions, Headphones, ListMusic, Loader2, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
 import { CHAPTER_PAGE_SIZE } from '@/lib/mediaPages'
 import { bookRoute, listeningNow, listenMinimized } from './now'
 import ListenLyrics from './ListenLyrics.vue'
@@ -129,7 +129,7 @@ watch([menuOpen, cur], () => {
           <span class="truncate">{{ chapter.name }}</span>
         </button>
       </div>
-      <button class="stop" @click="endListening"><Square :size="14" />结束收听</button>
+      <button class="stop" @click="endListening">结束收听</button>
     </div>
     <ListenLyrics v-else-if="panel === 'lyrics'" class="queue float" />
     <p v-else-if="errText" role="status" class="notice float">{{ errText }}</p>

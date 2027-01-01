@@ -28,7 +28,7 @@ export function useBookDetail(
   const { sources, srcIndex, curSource, selectSource } = registry
   const { editionKey, q, search } = query
   const { invalidateLists } = discovery
-  const { chapters, tocIssue, tocPage, tocQuery, locateChapter } = directory
+  const { chapters, tocIssue, tocPage, tocQuery, tocDesc, locateChapter } = directory
   const { ownerProgress, progressAll, posKey } = library
   const { imageRecent, imagePositions, imagePages, html, loadingChapter } = session
 
@@ -68,6 +68,7 @@ export function useBookDetail(
     if(mediaKind==='audio'||(sources.value[idx]&&sourceMediaKind(sources.value[idx])==='audio')){toast('不支持听书源','info');return}
     if(book.value?.url!==bookUrl||srcIndex.value!==idx){imageRecent.value=null;imagePositions.clear()}
     imagePages.value=[]
+    tocDesc.value = false
     tocPage.value = 1
     tocQuery.value = ''
     const seq = ++detailSeq
@@ -189,6 +190,7 @@ export function useBookDetail(
     info.value = edition.info
     infoLoading.value = introOpen.value = false
     infoIssue.value = tocIssue.value = trailIssue.value = ''
+    tocDesc.value = false
     tocQuery.value = ''
     tocPage.value = 1
     imageRecent.value = null

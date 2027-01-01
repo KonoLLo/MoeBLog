@@ -12,7 +12,7 @@ const props = defineProps<{
   active: boolean
 }>()
 const emit = defineEmits<{ select: [index: number] }>()
-const epsDesc = defineModel<boolean>('descending', { default: false })
+const epsDesc = ref(false)
 const epsMenu = defineModel<boolean>('menu', { default: false })
 const epList = ref<HTMLElement>()
 const curEp = computed(() => props.episodes?.[props.epIndex])
@@ -21,6 +21,7 @@ const epEntries = computed(() => {
   return epsDesc.value ? list.reverse() : list
 })
 
+watch(() => props.active, active => { if (!active) epsDesc.value = false })
 watch(() => [props.epIndex, props.active, epsDesc.value], () => {
   if (props.active) void locateCurrent(false)
 }, { immediate: true })

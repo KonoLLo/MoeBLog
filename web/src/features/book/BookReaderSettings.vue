@@ -102,7 +102,7 @@ const { texts, currentSourceName, temporarySource } = props.model.reader
       <template v-else>
         <label class="rs-row">点击区域
           <select v-model="rprefs.zones" @change="savePrefs">
-            <option value="horizontal">左右翻页</option><option value="vertical">上下翻页</option><option value="toolbar">仅显隐顶栏</option>
+            <option value="horizontal">左右翻页</option><option value="vertical">上下翻页</option><option value="toolbar">仅显隐上下栏</option>
           </select>
         </label>
         <button class="rs-switch" role="switch" :aria-checked="rprefs.animate" @click="rprefs.animate = !rprefs.animate; savePrefs()">翻页淡入</button>

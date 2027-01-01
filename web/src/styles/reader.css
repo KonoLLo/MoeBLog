@@ -98,10 +98,15 @@ body.is-reader main {
   border-top: 1px solid var(--rd-bar-border, rgba(255, 255, 255, 0.08));
   box-shadow: var(--rd-bottom-shadow, 0 -14px 34px rgba(0, 0, 0, 0.22));
 }
-.rd-shell.is-chrome-hidden .rd-top {
-  transform: translateY(-105%);
+.rd-shell.is-chrome-hidden :is(.rd-top, .rd-bottom) {
   opacity: 0;
   pointer-events: none;
+}
+.rd-shell.is-chrome-hidden .rd-top {
+  transform: translateY(-105%);
+}
+.rd-shell.is-chrome-hidden .rd-bottom {
+  transform: translateY(105%);
 }
 
 .rd-top-inner {

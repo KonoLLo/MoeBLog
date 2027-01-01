@@ -104,7 +104,7 @@ function streamTouchMove(e:TouchEvent) {
       ></div>
     </div>
 
-    <footer class="rd-bottom b-bottom">
+    <footer class="rd-bottom b-bottom" :inert="!chromeVisible">
       <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
       <div class="rd-actions">
         <button class="rd-action" :disabled="!previousReadable" @click="stepChapter(-1)">
@@ -254,6 +254,7 @@ function streamTouchMove(e:TouchEvent) {
   border: 0;
 }
 .b-content {
+  min-height: 100dvh;
   padding: calc(var(--rd-top-h) + var(--b-pad-top)) max(var(--b-pad-x), var(--rd-safe-right)) calc(var(--rd-bottom-h) + var(--b-pad-bottom)) max(var(--b-pad-x), var(--rd-safe-left));
   transition: background-color 0.25s ease, color 0.25s ease;
 }
@@ -263,7 +264,6 @@ function streamTouchMove(e:TouchEvent) {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  min-height: 100dvh;
   text-align: center;
   color: var(--b-muted);
   font-size: 13.5px;

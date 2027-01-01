@@ -36,7 +36,6 @@ function showEpisodes() {
   if (settingsOpen.value) settings.value?.showEpisodes()
 }
 defineExpose({ closePanel, dismissFloating, openSources, showEpisodes })
-const epsDesc = ref(false)
 const curEp = computed(() => props.episodes?.[props.epIndex])
 const episodeProps = computed(() => ({
   episodes: props.episodes, epIndex: props.epIndex, mode: props.mode,
@@ -74,7 +73,7 @@ function choose(index: number) {
           <button v-if="webFull" class="v-exit" @click="webFull = false">退出网页全屏</button>
           <VideoSettings v-if="episodes" ref="settings" :player="player" :private-library="privateLibrary">
             <template #episodes>
-              <VideoEpisodes v-bind="episodeProps" active v-model:descending="epsDesc" @select="choose">
+              <VideoEpisodes v-bind="episodeProps" active @select="choose">
                 <slot name="after-episodes" />
               </VideoEpisodes>
             </template>
@@ -141,7 +140,7 @@ function choose(index: number) {
             </template>
           </div>
 
-          <VideoEpisodes v-show="sideTab === 'eps'" v-bind="episodeProps" v-model:descending="epsDesc"
+          <VideoEpisodes v-show="sideTab === 'eps'" v-bind="episodeProps"
             v-model:menu="epsMenu" :active="sideTab === 'eps' && (!cinema || drawerOpen) && !settingsOpen" @select="choose">
             <slot name="after-episodes" />
           </VideoEpisodes>

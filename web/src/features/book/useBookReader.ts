@@ -31,7 +31,7 @@ export function useBookReader(
 ) {
   const { stage, err, readerScope, prefetchScope, showSet, showToc, chromeVisible } = nav
   const { curSource, srcIndex } = registry
-  const { chapters, tocQuery, tocIssue, tocStart, locateChapter, shownChapters, tocDrawerList } = directory
+  const { chapters, tocQuery, tocDesc, tocIssue, tocStart, locateChapter, shownChapters, tocDrawerList } = directory
   const { ownerProgress, shelf, saved, posKey, saveProgress } = library
   const {
     curChapter, chapterTitle, html, imagePages, imageRecent, imagePositions, loadingChapter,
@@ -296,6 +296,7 @@ export function useBookReader(
   function openToc() {
     showSet.value = false
     showToc.value = true
+    tocDesc.value = false
     if (tocQuery.value) tocQuery.value = ''
     locateChapter(curChapter.value?.url)
     void nextTick(() => {
@@ -324,6 +325,7 @@ export function useBookReader(
   function backToDetail() {
     // 正文加载失败不应盖住已经可用的目录。
     err.value = ''
+    tocDesc.value = false
     if (!shownChapters.value.some(c => c.url === curChapter.value?.url)) tocQuery.value = ''
     const index = locateChapter(curChapter.value?.url)
     recordPosition()

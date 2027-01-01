@@ -26,7 +26,6 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
   // every item in a very large directory. Only visible original rows are proxied.
   const directory=computed(()=>chapterDirectory(toRaw(episodes.value)))
   const descending = ref(false)
-  try { descending.value = localStorage.getItem('comic.chapter.desc') === '1' } catch {}
   const chapterQuery = ref('')
   function setChapterQuery(value: string) {
     chapterQuery.value = value
@@ -55,7 +54,6 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
   function setChapterOrder(reverse:boolean){
     descending.value=reverse
     chapterPage.value=1
-    try { localStorage.setItem('comic.chapter.desc',reverse?'1':'0') } catch {}
   }
   function locateEpisode(ep?:Chapter|null){
     const index = ep ? episodes.value.indexOf(ep) : -1
@@ -180,6 +178,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     closeTags()
     window.scrollTo({top:0,behavior:'instant'})
     detail.value = null
+    descending.value = false
     chapterQuery.value = ''
     episodes.value = []
     err.value = ''
@@ -232,6 +231,7 @@ export function useComicDetail(nav: ComicNavigation, registry: ComicSourcesModel
     const previous = leavingDetail && historyStack.pop()
     closeTags()
     if (previous) {
+      descending.value = false
       curComic.value = previous.ctx
       detail.value = previous.info
       episodes.value = previous.chapters

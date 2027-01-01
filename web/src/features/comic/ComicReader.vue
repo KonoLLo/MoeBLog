@@ -145,7 +145,7 @@ function moveTouch(event: TouchEvent) {
       <span class="sr-only">阅读页码 </span>{{ pageLabel }}/{{ images.length }}
     </div>
 
-    <footer class="rd-bottom c-bottom">
+    <footer class="rd-bottom c-bottom" :inert="!chromeVisible">
       <div class="rd-progress" aria-hidden="true"><span :style="{ width: progressPct + '%' }"></span></div>
       <div class="rd-actions">
         <button class="rd-action" :disabled="loadingEp || epIndex <= 0" @click="stepEpisode(-1)">
@@ -347,6 +347,7 @@ function moveTouch(event: TouchEvent) {
   border: 0;
 }
 .c-content {
+  min-height: 100dvh;
   padding: calc(var(--rd-top-h) + var(--c-pad-top)) max(var(--c-pad-x), var(--rd-safe-right)) calc(var(--rd-bottom-h) + var(--c-pad-bottom)) max(var(--c-pad-x), var(--rd-safe-left));
 }
 .c-state {
@@ -355,7 +356,6 @@ function moveTouch(event: TouchEvent) {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  min-height: 100dvh;
   text-align: center;
   font-size: 14px;
   color: var(--rd-muted);

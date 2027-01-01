@@ -39,8 +39,6 @@ const issue=ref('')
 const cache=new Map<number,Promise<ListenDetail>>()
 const lifetime=new AbortController()
 onScopeDispose(()=>lifetime.abort())
-try { descending.value=localStorage.getItem('listen.toc.desc')==='1' } catch {}
-watch(descending,value=>{try{localStorage.setItem('listen.toc.desc',value?'1':'0')}catch{}})
 
 function back(){
   if (window.history.state?.back?.startsWith('/listen/')) router.back()

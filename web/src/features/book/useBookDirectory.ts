@@ -18,8 +18,6 @@ export function useBookDirectory(nav: BookNavigation) {
 
   const tocQuery = ref('')
   const tocDesc = ref(false)
-  try { tocDesc.value=localStorage.getItem('book.toc.desc')==='1' } catch {}
-  watch(tocDesc,v=>{try{localStorage.setItem('book.toc.desc',v?'1':'0')}catch{}})
   const tocPage = ref(1)
   const tocStart = ref<HTMLElement>()
   const tocDrawerList = ref<HTMLElement>()

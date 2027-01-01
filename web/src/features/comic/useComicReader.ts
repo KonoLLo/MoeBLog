@@ -261,6 +261,7 @@ export function useComicReader(nav: ComicNavigation, book: ComicDetailModel, lib
     media.cancelImages()
     readerSeq += 1
     stage.value = 'detail'
+    book.descending.value = false
     locateEpisode(curEp.value)
     const sameDirectoryPage=beforeReader.group===chapterGroup.value&&beforeReader.page===chapterPage.value
     restorePosition({...beforeReader,chapters:sameDirectoryPage?beforeReader.chapters:0})
