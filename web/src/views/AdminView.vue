@@ -10,7 +10,8 @@ import SelectMenu from '@/components/SelectMenu.vue'
 import AdminSketch from '@/features/admin/AdminSketch.vue'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
-import { SITE_DEFAULTS, useSiteConfig } from '@/lib/siteConfig'
+import { assetDisplayUrl, SITE_DEFAULTS, useSiteConfig } from '@/lib/siteConfig'
+import Avatar from '@/components/Avatar.vue'
 import SiteLogo from '@/components/SiteLogo.vue'
 import { useDraftGuard } from '@/features/admin/draft'
 import AdminNav from '@/features/admin/AdminNav.vue'
@@ -91,6 +92,8 @@ const admin = ref(false)
 const cfg = useSiteConfig()
 const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
 const owner = computed(() => cfg.value.profile_name?.trim() || '博主')
+const avatar = ref('')
+watch(() => cfg.value.avatar_url, url => { avatar.value = assetDisplayUrl(url) }, { immediate: true })
 const requestedTab = new URLSearchParams(location.search).get('tab') ?? ''
 const tab = ref(MENU.some(g => g.items.some(m => m.id === requestedTab)) ? requestedTab : 'desk')
 const editing = ref<any>(null)
@@ -285,9 +288,9 @@ onBeforeUnmount(() => {
         <AdminSketch v-if="!collapsed" kind="plant" />
       </div>
       <div class="adm-account">
-        <span v-if="!collapsed" class="adm-avatar">{{ [...owner][0] }}</span>
+        <Avatar v-if="!collapsed" class="adm-avatar" :src="avatar" @error="avatar = ''" />
         <div v-if="!collapsed" class="adm-owner"><b>{{ owner }}</b><small>管理员</small></div>
-        <RouterLink to="/" class="ico adm-home" title="返回首页" aria-label="返回首页"><Home class="size-5" /></RouterLink>
+        <RouterLink to="/" class="ico" title="返回首页" aria-label="返回首页"><Home class="size-5" /></RouterLink>
         <button class="ico" type="button" title="退出登录" aria-label="退出登录" :disabled="loggingOut" @click="logout">
           <LogOut class="size-5" />
         </button>
@@ -304,7 +307,7 @@ onBeforeUnmount(() => {
           </button>
           <div v-if="drawer" id="adm-menu" class="adm-drawer">
             <div class="adm-account">
-              <SiteLogo class="size-9 shrink-0" />
+              <Avatar class="adm-avatar" :src="avatar" @error="avatar = ''" />
               <div class="adm-owner"><b>{{ owner }}</b><small>管理员</small></div>
               <button class="ico" type="button" title="退出登录" aria-label="退出登录" :disabled="loggingOut" @click="logout">
                 <LogOut class="size-5" />

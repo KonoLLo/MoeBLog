@@ -54,9 +54,16 @@ const {
 
     <section v-if="part === 'appearance'" class="card p-5">
       <h3 class="h-sec mb-4">装饰插画</h3>
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+      <div class="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,248px),1fr))]">
         <div v-for="f in DECOS" :key="f.key" class="field !mb-0">
-          <label :for="`st-${f.key}`">{{ f.label }}</label>
+          <div class="flex min-h-11 items-center justify-between gap-2">
+            <label :for="`st-${f.key}`" class="!mb-0">{{ f.label }}</label>
+            <button class="btn btn-ghost btn-sm" type="button"
+              :aria-label="f.label + (form[f.key] === f.preset ? '清空' : '使用默认图')"
+              @click="form[f.key] = form[f.key] === f.preset ? '' : f.preset">
+              {{ form[f.key] === f.preset ? '清空' : '使用默认图' }}
+            </button>
+          </div>
           <input
             :id="`st-${f.key}`"
             v-model="form[f.key]"
@@ -64,24 +71,15 @@ const {
             :placeholder="f.placeholder"
             maxlength="500"
           />
+          <img v-if="hasAsset(form[f.key])" :src="assetDisplayUrl(form[f.key])"
+            :alt="f.label + '预览'" referrerpolicy="no-referrer"
+            class="mt-2 h-24 w-full rounded-md bg-surface-2 object-contain p-2" />
         </div>
       </div>
       <p class="mt-3 text-[12px] leading-relaxed text-faint">
-        三格留空就完全不渲染，不会给你留空框。头图立绘建议竖构图、透明底，最高显示 200px；
-        背景插画贴在视口右下角、压在内容层下面，属于背景的一部分，不可点击也不会动，
-        建议透明底 PNG、宽 280px 以内，窄于 820px 不显示；页脚剪影用透明底 PNG，最高 64px。
+        留空隐藏。建议使用透明底图片。头图立绘在头图右下角，最高 200px。页脚剪影最高 64px。
+        背景插画在页面右下角，最大宽度 280px，屏幕宽度不超过 820px 时隐藏。
       </p>
-      <div class="mt-3 flex flex-wrap gap-3">
-        <img
-          v-for="f in DECOS"
-          :key="f.key + '-pv'"
-          v-show="hasAsset(form[f.key])"
-          :src="assetDisplayUrl(form[f.key])"
-          :alt="f.label"
-          referrerpolicy="no-referrer"
-          class="h-16 rounded-md border border-line bg-surface-2 object-contain"
-        />
-      </div>
     </section>
 
     <section v-if="part === 'appearance'" class="card p-5">

@@ -56,7 +56,7 @@ async function clear() {
 
 <template>
   <SourceModal
-    :title="sourceName + ' · 配置'"
+    :title="sourceName + ' · 请求头'"
     description="公开请求头配置保存在服务端；留空表示不修改。"
     :busy="busy"
     @close="emit('close')"

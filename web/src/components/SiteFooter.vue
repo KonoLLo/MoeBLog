@@ -40,8 +40,12 @@ const decoFooter = computed(() => assetDisplayUrl(cfg.value.deco_footer_url))
       v-if="decoFooter"
       :src="decoFooter"
       alt=""
+      loading="lazy"
+      decoding="async"
+      fetchpriority="low"
       referrerpolicy="no-referrer"
       class="deco-foot"
+      :class="{ 'has-backdrop': cfg.deco_bg_url }"
     />
 
     <!-- ===== 星光分隔线 ===== -->
@@ -298,16 +302,21 @@ const decoFooter = computed(() => assetDisplayUrl(cfg.value.deco_footer_url))
 .deco-foot {
   position: absolute;
   right: 7%;
-  bottom: 6px;
+  bottom: calc(100% - 23px);
+  max-width: 34%;
   width: auto;
   max-height: 64px;
   pointer-events: none;
   opacity: 0.92;
   filter: drop-shadow(0 3px 7px rgba(20, 30, 60, 0.18));
 }
+@media (min-width: 821px) {
+  .deco-foot.has-backdrop { left: 7%; right: auto }
+}
 @media (max-width: 640px) {
   .deco-foot {
     right: 4%;
+    bottom: calc(100% - 19px);
     max-height: 44px;
     opacity: 0.7;
   }

@@ -58,13 +58,15 @@ async function submit(action: 'settings' | 'test') {
 </script>
 
 <template>
-  <section class="card min-w-0 p-4 sm:p-5">
-    <h3 class="h-sec flex items-center gap-2"><Bell class="size-4" />告警通知</h3>
+  <details class="card maint-fold" :open="saved.invalid">
+    <summary><span class="maint-title"><Bell />告警通知</span>
+      <span class="maint-state">{{ saved.invalid ? '需重新配置' : dirty ? '未保存' : [saved.telegram && 'Telegram',saved.webhook && 'Webhook'].filter(Boolean).join(' · ') || '已关闭' }}</span>
+    </summary>
     <p class="mt-2 text-sm leading-relaxed text-dim">
-      告警状态变化或恢复时发送通知。凭据留空沿用原值，也可在 Worker 设置环境变量。测试会发送到所有已保存且启用的渠道。
+      异常及恢复时发送通知。凭据留空沿用原值，测试会发送到所有已启用的渠道。
     </p>
     <p v-if="saved.invalid" class="mt-2 text-sm text-err" role="alert">原配置无法解密。请先核对密钥，确认无需保留旧配置后再重置。</p>
-    <form class="mt-4 space-y-4" autocomplete="off" @submit.prevent="submit('settings')">
+    <form class="mt-4 grid gap-4" autocomplete="off" @submit.prevent="submit('settings')">
       <fieldset class="grid min-w-0 gap-5 md:grid-cols-2" :disabled="!!busy">
         <div class="min-w-0 space-y-2">
           <label class="flex flex-wrap items-center gap-2 font-bold">
@@ -106,5 +108,5 @@ async function submit(action: 'settings' | 'test') {
         <span v-if="dirty" class="text-xs text-faint">保存后可发送测试</span>
       </div>
     </form>
-  </section>
+  </details>
 </template>

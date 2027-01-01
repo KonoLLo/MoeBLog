@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { DatabaseBackup, Loader2, RefreshCw, Settings2 } from 'lucide-vue-next'
+import { DatabaseBackup, LockKeyhole, Loader2, RefreshCw, Settings2 } from 'lucide-vue-next'
 import { api, ApiError, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { confirmDialog } from '@/lib/confirm'
@@ -133,7 +133,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="maint-stack">
     <header class="flex flex-wrap items-center justify-between gap-2">
       <h3 class="h-sec">备份与恢复</h3>
       <button class="btn btn-sm btn-ghost" :disabled="!!busy" @click="run('load')">
@@ -162,37 +162,45 @@ onBeforeUnmount(() => {
         </p>
         <p v-for="warning in job.warnings" :key="warning" class="text-warn">{{ warning }}</p>
       </section>
-      <section class="card space-y-3 p-4 text-sm">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h4 class="font-bold">R2 加密存储</h4>
+      <section class="card maint-box">
+        <div class="maint-row">
+          <div>
+            <h4 class="maint-title"><DatabaseBackup />手动备份</h4>
+            <p class="maint-note">备份站点数据及接入凭据，默认只保存图片索引。</p>
+          </div>
+          <label><input v-model="manualImages" type="checkbox" :disabled="locked" /> 包含 R2 原图和缩略图</label>
+          <button class="btn btn-sm" :disabled="!ready || locked" @click="run('start')">
+            {{ busy === 'start' ? '正在启动…' : '立即备份' }}
+          </button>
+        </div>
+        <p v-if="manualImages" class="maint-note">备份图片会增加 R2 读写和存储用量，外部图床文件不包含在内。</p>
+        <details class="maint-inline">
+          <summary>查看备份范围</summary>
+          <p class="maint-note">{{ BACKUP_MODULES.map(item => item.label).join('、') }}。请妥善保管密钥和备份访问权限。</p>
+        </details>
+      </section>
+      <details class="card maint-fold" :open="!ready">
+        <summary>
+          <span class="maint-title"><LockKeyhole />R2 加密存储</span>
+          <span class="maint-state" :class="{ 'text-warn': !ready }">{{ ready ? '已就绪' : '需配置' }}</span>
+        </summary>
+        <div class="maint-row mt-2">
+          <div>
+            <p>图床桶{{ view.bound ? '已绑定' : '未绑定' }} · 密钥{{ view.configured ? '已设置' : '未设置' }} · 后台任务{{ view.workflow ? '已绑定' : '未绑定' }}</p>
+            <p class="maint-note">请单独保管密钥，丢失后无法恢复。读写测试会写入并删除一个临时加密文件。</p>
+          </div>
           <button class="btn btn-sm btn-ghost" :disabled="locked || !ready" @click="run('test')">
             {{ busy === 'test' ? '测试中…' : '测试读写' }}
           </button>
         </div>
-        <p class="text-dim">
-          图床存储桶 {{ view.bound ? '已绑定' : '未绑定' }} · 独立密钥 {{ view.configured ? '已设置' : '未就绪' }}
-          · 后台任务 {{ view.workflow ? '已绑定' : '未绑定' }}
-        </p>
-        <p v-if="!ready" class="text-warn">请绑定 IMG_BUCKET，并将独立生成的 64 位随机十六进制字符串设置为 Worker Secret <code>BACKUP_SECRET</code>。</p>
-        <p class="text-dim">备份与图床共用 IMG_BUCKET。请单独保管密钥，丢失后无法恢复旧备份。读写测试会写入并删除一个临时加密对象。</p>
-      </section>
-      <section class="card space-y-3 p-4 text-sm">
-        <h4 class="font-bold">手动全量备份</h4>
-        <p class="text-dim">{{ BACKUP_MODULES.map(item => item.label).join('、') }}。包含站点配置中的接入凭据，请妥善管理访问权限。</p>
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <label><input v-model="manualImages" type="checkbox" :disabled="locked" /> 包含 R2 原图和缩略图</label>
-          <button class="btn btn-sm" :disabled="!ready || locked" @click="run('start')">
-            <DatabaseBackup class="size-4" />{{ busy === 'start' ? '正在启动…' : '立即备份' }}
-          </button>
-        </div>
-        <p class="text-dim">默认仅备份图片索引和相册。勾选后会增加 R2 读写和存储用量。外部图床的文件不在备份范围内。</p>
-      </section>
-      <details class="card p-4 text-sm">
-        <summary class="cursor-pointer font-bold">
-          <Settings2 class="inline size-4" /> 自动备份
-          <span class="ml-2 font-normal text-dim">{{ view.settings.enabled ? '已开启' : '已关闭' }}</span>
+        <p v-if="!ready" class="text-warn mt-2">绑定 IMG_BUCKET，并在 Worker 密钥 BACKUP_SECRET 中填写独立生成的 64 位随机十六进制字符串。</p>
+      </details>
+      <details class="card maint-fold">
+        <summary>
+          <span class="maint-title"><Settings2 />自动备份</span>
+          <span class="maint-state">{{ dirty ? '未保存' : view.settings.enabled ? '已开启 · 保留 ' + view.settings.keep + ' 份' : '已关闭' }}</span>
         </summary>
-        <form class="mt-4 space-y-3" @submit.prevent="run('settings')">
+        <form class="mt-3 grid gap-3" @submit.prevent="run('settings')">
           <p v-if="!view.workflow" class="text-warn">自动备份需要绑定 BACKUP_WORKFLOW。手动任务可由当前页面分步执行。</p>
           <fieldset :disabled="locked" class="grid gap-3 sm:grid-cols-3">
             <label class="field">频率
@@ -215,9 +223,9 @@ onBeforeUnmount(() => {
           <button class="btn btn-sm" :disabled="locked || !dirty || (form.enabled && (!view.workflow || !ready))">保存备份设置</button>
         </form>
       </details>
-      <section class="card p-4 text-sm">
-        <h4 class="font-bold">备份记录</h4>
-        <p class="my-2 text-dim">手动备份需自行删除，安全还原点保留最近 3 份。恢复图片时只补缺失文件。</p>
+      <section class="card maint-box">
+        <h4 class="maint-title">备份记录 <span class="maint-state">{{ view.entries.length }}{{ view.cursor ? '+' : '' }} 份</span></h4>
+        <p v-if="view.entries.length" class="maint-note mb-3">手动备份需自行删除，安全还原点保留最近 3 份。恢复图片时只补缺失文件。</p>
         <p v-if="!view.entries.length" class="py-3 text-dim">{{ ready ? '暂无可用备份。' : '存储和密钥就绪后即可查看备份。' }}</p>
         <ul>
           <li v-for="entry in view.entries" :key="entry.id" class="flex flex-wrap items-center justify-between gap-2 border-t border-line py-3">
@@ -225,7 +233,7 @@ onBeforeUnmount(() => {
               <strong>{{ origins[entry.origin] }}</strong> · {{ time(entry.at) }}
               <p class="mt-1 text-dim">{{ size(entry.bytes) }} · {{ entry.imageCount }} 个图片文件</p>
             </div>
-            <div class="flex gap-2">
+            <div class="maint-actions">
               <button class="btn btn-sm btn-soft" :disabled="locked || !ready" @click="run('preview', { id: entry.id })">预览与恢复</button>
               <button class="btn btn-sm btn-ghost" :disabled="locked || !ready" @click="run('preview', { id: entry.id, deleting: true })">删除</button>
             </div>

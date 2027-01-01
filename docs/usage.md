@@ -235,6 +235,8 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 ### 配好首页和关于页
 
+在「站点设置 → 主题外观 → 装饰插画」里，点「使用默认图」预览，保存后生效。头图立绘是看书的站娘，背景插画是站娘和小猫，页脚剪影是打盹的小猫。三处都可以单独换成自己的图片，清空并保存即可隐藏。背景插画只在宽度超过 820px 的屏幕上显示。
+
 1. **站点资料**中填写站点名称、昵称、个性签名和头像。站点 Logo 与 Favicon 可独立指定，留空使用默认猫耳头像。博主的个人 GitHub 填完整主页链接，邮箱可填 `mailto:me@example.com`。
 2. 在**页面布局**里给首页横幅设置主标题和副标题。主按钮文案填“开始阅读”，链接填 `/blog/`。文案和有效链接都填好后按钮才会显示。
 3. 轮播图选择自定义地址时，每行粘贴一条可访问的图片地址。也可以绑定[站内相册](#图床与相册)。保存后刷新首页，检查图片与按钮。
@@ -464,8 +466,8 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 | 位置 | 示例 |
 | --- | --- |
 | 后台填写的基址 | `https://cdn.example.com/gh/owner/repo@main/` |
-| 站内图片路径 | `/deco/hero-sky.jpg` |
-| 浏览器实际请求 | `https://cdn.example.com/gh/owner/repo@main/public/deco/hero-sky.jpg` |
+| 酒馆动画图片路径 | `/deco/astral/moon-gate.webp` |
+| 浏览器实际请求 | `https://cdn.example.com/gh/owner/repo@main/public/deco/astral/moon-gate.webp` |
 | 默认模型的站内路径 | `/deco/Whale/whale.model3.json` |
 
 1. 先单独打开拼接后的图片地址，确认返回图片。保存基址并刷新网站，在浏览器开发者工具的网络面板确认请求中只有一层 `public/`。

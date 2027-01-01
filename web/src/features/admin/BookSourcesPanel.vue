@@ -349,12 +349,12 @@ onMounted(() => {
                     >
                       <ChevronDown class="size-3.5" />
                     </button>
-                    <button type="button" class="src-btn" aria-label="编辑规则" @click="editRule(s.id)">
+                    <button type="button" class="src-btn" title="修改书源的解析规则" :aria-label="'编辑规则 ' + s.name" @click="editRule(s.id)">
                       <span><span class="hidden min-[380px]:inline">编辑</span>规则</span>
                     </button>
-                    <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 ' + s.name" @click="openConfig(s)">
+                    <button type="button" class="src-btn accent" title="配置公开请求头" :aria-label="'配置请求头 ' + s.name" @click="openConfig(s)">
                       <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
-                      <Settings2 v-else class="size-3.5" />配置
+                      <Settings2 v-else class="size-3.5" />请求头
                     </button>
                     <button type="button" class="src-btn danger" title="删除" :aria-label="'删除 ' + s.name" @click="remove(s.id)">
                       <Trash2 class="size-3.5" />删除

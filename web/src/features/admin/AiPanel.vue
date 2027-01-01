@@ -14,7 +14,7 @@ interface Usage {
   items: UsageItem[]
   totalUsed: number
   totalLimit: number
-  ai?: { keyConfigured: boolean; keyInDb: boolean; base: string; model: string; dailyLimit: string }
+  ai?: { keyConfigured: boolean; keyInDb: boolean; base: string; model: string; defaultModel?: string; dailyLimit: string }
 }
 
 const emit = defineEmits<{ unauthorized: [] }>()
@@ -32,6 +32,7 @@ const err = ref('')
 const saving = ref(false)
 const savingCfg = ref(false)
 const testing = ref(false)
+const testError = ref('')
 
 const apiKey = ref('')
 const apiBase = ref('')
@@ -82,6 +83,7 @@ async function saveCfg() {
   if (limit !== String(current.totalLimit)) values.ai_daily_limit = limit
   if (!Object.keys(values).length) return toast('配置没有变化')
   savingCfg.value = true
+  testError.value = ''
   try {
     await put('/api/blog/admin/config', { values })
     if (values.gemini_key === apiKey.value.trim()) apiKey.value = ''
@@ -95,13 +97,20 @@ async function saveCfg() {
 }
 
 async function test() {
+  if (testing.value || savingCfg.value) return
+  const saved = usage.value?.ai
+  if (apiKey.value.trim() || model.value.trim() !== (saved?.model ?? '') || apiBase.value.trim() !== (saved?.base ?? '')) {
+    testError.value = '请先保存修改，再测试新配置。'
+    return
+  }
+  testError.value = ''
   testing.value = true
   try {
     const r = await post<{ echo?: string; error?: string }>('/api/ai/test')
-    if (r.error) toast(r.error, 'err')
+    if (r.error) testError.value = r.error
     else toast('通了：' + (r.echo ?? 'OK').slice(0, 30), 'ok')
   } catch (e) {
-    toast(e instanceof Error ? e.message : '测试失败', 'err')
+    testError.value = e instanceof Error ? e.message : '测试失败'
   } finally {
     testing.value = false
   }
@@ -151,12 +160,12 @@ onMounted(load)
             {{ usage.ai?.keyConfigured ? (usage.ai.keyInDb ? '密钥已配（后台填的）' : '密钥来自环境变量') : '还没有密钥' }}
           </span>
           <div class="ml-auto flex gap-2">
-            <button class="btn btn-sm" :disabled="testing" @click="test">
+            <button class="btn btn-sm" :disabled="testing || savingCfg" @click="test">
               <Loader2 v-if="testing" class="size-4 animate-spin" />
               <PlugZap v-else class="size-4" />
               测试
             </button>
-            <button class="btn btn-sm" :disabled="savingCfg || saving" @click="saveCfg">
+            <button class="btn btn-sm" :disabled="savingCfg || saving || testing" @click="saveCfg">
               <Loader2 v-if="savingCfg" class="size-4 animate-spin" />
               <Save v-else class="size-4" />
               保存
@@ -167,11 +176,11 @@ onMounted(load)
         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div class="field !mb-0">
             <label>Gemini 密钥{{ usage.ai?.keyConfigured ? '（已配过，留空不改）' : '' }}</label>
-            <input v-model="apiKey" class="inp" type="password" autocomplete="new-password" placeholder="AIza…" />
+            <input v-model="apiKey" class="inp" type="password" autocomplete="new-password" placeholder="填写 API 密钥" />
           </div>
           <div class="field !mb-0">
             <label>模型</label>
-            <input v-model="model" class="inp" placeholder="留空用 gemini-2.0-flash" />
+            <input v-model="model" class="inp" :placeholder="usage.ai?.defaultModel ? '留空用 ' + usage.ai.defaultModel : '使用默认模型'" />
           </div>
           <div class="field !mb-0">
             <label>接口地址（走中转才填）</label>
@@ -182,9 +191,8 @@ onMounted(load)
             <input v-model="dailyLimit" class="inp" type="number" min="0" max="9999" />
           </div>
         </div>
-        <p class="mt-3 text-[12px] leading-relaxed text-faint">
-          密钥存在数据库里，只有登录后台才读得到，前台公开接口不返回它。填中转地址时末尾不用带 <code>/</code>。
-        </p>
+        <p v-if="testError" class="mt-3 text-sm text-err" role="alert">{{ testError }}</p>
+        <p class="mt-3 text-[12px] leading-relaxed text-faint">测试使用已保存的配置。密钥保存后不会回显。</p>
       </section>
 
       <div class="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-2">

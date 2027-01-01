@@ -23,7 +23,10 @@ export interface PostRow {
 export const POST_PUBLIC_COLUMNS =
   'id, slug, title, excerpt, category, tags, pinned, views, ai_summary, cover, created_at'
 
-/** 正文里的第一张图当封面。文章没单独存封面字段，列表页就靠它 */
+/** 列表只在未设封面时读取正文开头，供 shapePost 提取首图。 */
+export const POST_COVER_FALLBACK =
+  "CASE WHEN COALESCE(cover, '') = '' THEN substr(content, 1, 4000) END AS content_head"
+
 function firstImage(markdown: string | null | undefined): string | null {
   if (!markdown) return null
   const m = markdown.match(/!\[[^\]]*\]\(([^)\s]+)\)/)

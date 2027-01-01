@@ -69,14 +69,11 @@ export const HITOKOTO = [
   { key: 'hitokoto_fallback_source', label: '获取失败来源', placeholder: '留空不显示来源' },
 ]
 
-/**
- * 装饰插画槽位。站内不自带任何插画，也不生成带平台标识的图，
- * 所以这三格就是给访客页面准备的贴图位：填了才渲染，留空完全不占地方。
- */
+// 默认图由管理员按需选用，留空继续隐藏。
 export const DECOS = [
-  { key: 'deco_hero_url', label: '头图立绘', placeholder: 'https://… 或 /deco/…（贴在头图右下角）' },
-  { key: 'deco_bg_url', label: '背景插画', placeholder: 'https://… 或 /deco/…（贴在视口右下角，属背景层）' },
-  { key: 'deco_footer_url', label: '页脚剪影', placeholder: 'https://… 或 /deco/…（建议透明底 PNG）' },
+  { key: 'deco_hero_url', label: '头图立绘', preset: '/deco/hero-reader.webp', placeholder: 'https://… 或 /deco/…' },
+  { key: 'deco_bg_url', label: '背景插画', preset: '/deco/chibi-sleep.png', placeholder: 'https://… 或 /deco/…' },
+  { key: 'deco_footer_url', label: '页脚剪影', preset: '/deco/footer-kitten.webp', placeholder: 'https://… 或 /deco/…' },
 ]
 
 export const SEO_FIELDS = [

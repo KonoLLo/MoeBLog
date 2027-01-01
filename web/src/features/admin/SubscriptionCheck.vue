@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { SUBSCRIPTION_BATCH_SIZE as limit, type SourceSubscription } from '@shared/media/subscriptions'
 import { ApiError } from '@/lib/api'
 import SourceModal from './SourceModal.vue'
+import SubscriptionLine from './SubscriptionLine.vue'
 import { canApply, subscriptionApi, type CheckedItem, type SubscriptionKind } from './sourceSubscriptions'
 
 const props = defineProps<{ kind: SubscriptionKind; client:ReturnType<typeof subscriptionApi>; subscription: SourceSubscription }>()
@@ -132,15 +133,19 @@ async function apply() {
         <input v-if="!review" v-model="selected" type="checkbox" class="src-check"
           :disabled="!canApply(item) || (selected.length >= limit && !selected.includes(item.key))"
           :value="item.key" />
-        <span class="min-w-0 flex-1">
+        <span class="subscription-info">
           <span class="flex flex-wrap items-center gap-2">
             <strong>{{ item.name || '未命名源' }}</strong>
             <span class="src-pill" :class="statuses[item.status][1]">{{ statuses[item.status][0] }}</span>
           </span>
           <span v-if="identifier(item.key)" class="src-mono">{{ identifier(item.key) }}</span>
-          <span v-if="kind === 'video'" class="grid gap-1 src-modal-note">
-            <span v-if="item.localVersion">本地 · {{ item.localVersion }}</span>
-            <span v-if="item.remoteVersion">订阅 · {{ item.remoteVersion }}</span>
+          <span v-if="kind === 'video'" class="grid grid-cols-1 gap-1 src-modal-note">
+            <SubscriptionLine v-if="item.localVersion && item.localVersion === item.remoteVersion"
+              prefix="本地与订阅" :text="item.localVersion" />
+            <template v-else>
+              <SubscriptionLine v-if="item.localVersion" prefix="本地" :text="item.localVersion" />
+              <SubscriptionLine v-if="item.remoteVersion" prefix="订阅" :text="item.remoteVersion" />
+            </template>
           </span>
           <span v-else class="versions src-modal-note">
             <span>当前版本 {{ item.localVersion || (item.status === 'new' ? '未导入' : '—') }}</span>
@@ -176,10 +181,18 @@ async function apply() {
 .subscription-item {
   display: flex;
   gap: 12px;
-  align-items: center;
+  align-items: flex-start;
   padding-top: 10px;
   border-top: 1px solid var(--src-line);
   overflow-wrap: anywhere;
+}
+.subscription-item .src-check { margin: 1px 0 0 }
+.subscription-info {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
 }
 .subscription-item:has(input:enabled) { cursor: pointer }
 .versions { display: flex; flex-wrap: wrap; gap: 0 16px }

@@ -505,11 +505,19 @@ html[data-theme="dark"] .adm-src .card {
 .src-tbl-video {
   min-width: 900px;
 }
-.src-tbl-book {
-  min-width: 820px;
+.adm-src :is(.src-tbl-book,.src-tbl-comic) thead th:last-child {
+  text-align: right;
 }
-.src-tbl-comic {
-  min-width: 900px;
+.adm-src :is(.src-tbl-book,.src-tbl-comic) .src-row-actions {
+  justify-content: flex-end;
+}
+@media (min-width: 721px) {
+  .src-scroll:has(> :is(.src-tbl-book,.src-tbl-comic)) {
+    container: reader-list / inline-size;
+  }
+  .adm-src :is(.src-tbl-book,.src-tbl-comic) .src-row-actions {
+    flex-wrap: nowrap;
+  }
 }
 .src-tbl-rules {
   min-width: 700px;
@@ -584,6 +592,12 @@ html[data-theme="dark"] .adm-src .card {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+@container reader-list (max-width: 880px) {
+  .adm-src .tbl tr > :is(th,td):not(:first-child) { padding-inline: 5px }
+  .adm-src .tbl:has(.src-check-col) .src-name { flex-wrap: wrap; gap: 4px }
+  .adm-src .tbl:has(.src-check-col) .src-name strong { max-width: 16cqi }
+  .adm-src .tbl .src-secondary { white-space: nowrap }
 }
 .src-mono {
   color: var(--src-muted);
@@ -956,6 +970,9 @@ html[data-theme="dark"] .adm-src .card {
 }
 .src-modal-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* 弹窗高度受限时滚动内容，避免多行选项被压到复选框的最小触控高度。 */
+  grid-auto-rows: max-content;
   gap: 12px;
   align-content: start;
   padding: 16px 20px;
@@ -1223,6 +1240,7 @@ html[data-theme="dark"] .adm-src .card {
     .src-timeout input { height: 44px; font-size: 16px }
     .src-row-actions { gap: 5px }
     .src-row-actions button:not(.icon-only) { flex: 1; font-size: 13px; padding-inline: 8px }
+    &:is(.src-tbl-book,.src-tbl-comic) .src-row-actions button:not(.icon-only) { flex-grow: 0; flex-basis: auto }
     .src-row-actions button:has(svg:not(.animate-spin)):not(.icon-only) {
       flex: 0 0 44px; font-size: 0; gap: 0;
     }

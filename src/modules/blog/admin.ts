@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
-import { makeExcerpt, makeSlug, normalizeTags, randomSlugSuffix, segment, shapePost, type PostRow } from './post'
+import { makeExcerpt, makeSlug, normalizeTags, POST_COVER_FALLBACK, randomSlugSuffix, segment, shapePost, type PostRow } from './post'
 import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
 import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
@@ -114,9 +114,11 @@ export function adminRoutes() {
     const pendingSql = c.req.query('includePending') === '1'
       ? ', (SELECT COUNT(*) FROM comments c JOIN posts p ON p.id = c.post_id WHERE c.approved = 0) AS pendingTotal'
       : ''
+    // 工作台与文章管理共用未筛选的第一页，其他页不需要预览图。
+    const preview = page === 1 && !where ? `, ${POST_COVER_FALLBACK}` : ''
     const [list, count] = await c.env.DB.batch([
       c.env.DB.prepare(
-      `SELECT id, slug, title, excerpt, category, tags, status, pinned, views, cover, created_at, updated_at
+      `SELECT id, slug, title, excerpt, category, tags, status, pinned, views, cover, created_at, updated_at${preview}
        FROM posts ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
       ).bind(...binds, size, (page - 1) * size),
       // 单独的标量子查询可保留 SQLite 对无筛选 COUNT(*) 的快速计数。

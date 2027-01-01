@@ -2,7 +2,7 @@ import type { Bindings } from '../../lib/types'
 
 export type AiCategory = 'write' | 'generate' | 'comment'
 
-const DEFAULT_MODEL = 'gemini-2.0-flash'
+export const DEFAULT_MODEL = 'gemini-3.5-flash-lite'
 const DEFAULT_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 
 interface GenOptions {
@@ -21,9 +21,9 @@ export function invalidateAiConfig(): void {
 }
 
 /** 后台填的优先，环境变量兜底：Cloudflare 上加 secret 要进控制台，不该卡住配置 */
-async function aiCfg(env: Bindings): Promise<AiConfig> {
+async function aiCfg(env: Bindings, fresh = false): Promise<AiConfig> {
   const now = Date.now()
-  if (cfgCache && now < cfgCache.exp) return cfgCache.value
+  if (!fresh && cfgCache && now < cfgCache.exp) return cfgCache.value
 
   try {
     const { results } = await env.DB.prepare(
@@ -38,19 +38,51 @@ async function aiCfg(env: Bindings): Promise<AiConfig> {
     }
     cfgCache = { value, exp: now + CFG_TTL_MS }
     return value
-  } catch (err) {
-    if (cfgCache) return cfgCache.value
-    throw err
+  } catch {
+    if (!fresh && cfgCache) return cfgCache.value
+    throw new Error('无法读取 AI 配置，请稍后重试')
   }
 }
 
-/** 调 Gemini 生成文本。只发提示词，不发任何后台数据或凭证。 */
+// 仅用上游错误做分类，绝不把响应原文、密钥、提示词或请求地址传回客户端。
+async function failureHint(res: Response): Promise<string> {
+  if (res.status === 404) return '找不到模型，请核对模型名和接口地址'
+  if (res.status === 429) return '上游请求过多或额度已用完'
+  if (![400, 401, 403].includes(res.status)) return '上游服务暂时不可用'
+  let detail = ''
+  try {
+    const { error } = await res.json() as {
+      error?: { status?: string; message?: string; details?: { reason?: string }[] }
+    }
+    const reasons = Array.isArray(error?.details) ? error.details.map(d => d?.reason) : []
+    detail = [error?.status, error?.message, ...reasons].join(' ').toLowerCase()
+  } catch { /* 中转服务可能没有返回 JSON */ }
+  if (/api_key_(invalid|expired)|api key (not valid|is invalid|expired|was reported as leaked)|invalid api key/.test(detail))
+    return '密钥无效或已失效，请在 Google AI Studio 检查密钥'
+  if (/api_key_\w+_blocked|unrestricted (standard |api )?keys?|refer(r)?er.*blocked/.test(detail))
+    return '密钥的使用限制不允许本次调用，请检查 API 和访问来源限制'
+  if (/service_disabled|has not been used in project/.test(detail)) return '请在密钥所属项目中启用 Gemini API'
+  if (/free tier is not available|billing|payment required/.test(detail)) return '当前项目或地区不满足免费使用条件，请检查计费状态'
+  if (/user location|unsupported_country|location is not supported|region is not supported/.test(detail))
+    return 'Gemini 不支持本次请求所在地区，请核对服务可用地区'
+  if (/temperature|top[_ ]?[kp]\b/.test(detail)) return '模型不接受当前采样参数'
+  if (/max[_ ]?output[_ ]?tokens|thinking[_ ]?(level|config|budget)/.test(detail)) return '请检查模型的输出长度和思考参数'
+  if (/model.*(not found|not supported|unavailable|invalid)|invalid model/.test(detail))
+    return '模型不存在或不支持文本生成，请核对模型名和接口版本'
+  if (detail.includes('failed_precondition')) return '项目未满足调用条件，请检查 AI Studio 的项目状态和地区'
+  if (res.status === 401 || res.status === 403) return '请检查密钥与模型访问权限'
+  if (detail.includes('invalid_argument')) return '请求参数无效，请核对模型名、接口版本和参数'
+  return '上游拒绝了请求，未识别到具体原因'
+}
+
 export async function generate(env: Bindings, prompt: string, opts: GenOptions = {}): Promise<string> {
-  const cfg = await aiCfg(env)
+  const cfg = await aiCfg(env, opts.connectionTest)
   if (!cfg.key) throw new Error('还没有配置 Gemini 密钥')
 
-  const model = opts.model || cfg.model || DEFAULT_MODEL
+  const model = (opts.model || cfg.model || DEFAULT_MODEL).replace(/^models\//, '')
   const base = cfg.base.replace(/\/+$/, '') || DEFAULT_BASE
+  // Gemini 3.5 起不再推荐显式指定采样参数。连通性测试也不需要指定温度。
+  const useTemperature = !opts.connectionTest && !/^gemini-(?:3\.[5-9]|[4-9]|helium)(?:[.-]|$)/i.test(model)
   // 新模型默认会先思考，连通性测试只需要最轻量的回答。
   // 仅为官方文档明确支持的模型设置 thinkingLevel，未知或旧模型保持原配置。
   const thinkingLevel = opts.connectionTest
@@ -64,7 +96,7 @@ export async function generate(env: Bindings, prompt: string, opts: GenOptions =
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
-          temperature: opts.temperature ?? 0.7,
+          ...(useTemperature ? { temperature: opts.temperature ?? 0.7 } : {}),
           maxOutputTokens: opts.maxTokens ?? 1024,
           ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
         },
@@ -78,13 +110,7 @@ export async function generate(env: Bindings, prompt: string, opts: GenOptions =
   }
 
   if (!res.ok) {
-    // 上游失败响应可能含凭证或提示词，只返回状态码。
-    const hint = res.status === 400 ? '，请检查模型及参数'
-      : res.status === 401 || res.status === 403 ? '，请检查密钥及模型权限'
-      : res.status === 404 ? '，请检查模型及接口地址'
-      : res.status === 429 ? '，请求频率或额度受限'
-      : ''
-    throw new Error(`Gemini 返回 HTTP ${res.status}${hint}`)
+    throw new Error(`Gemini HTTP ${res.status}，${await failureHint(res)}`)
   }
 
   let data: {

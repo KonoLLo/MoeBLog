@@ -3,6 +3,7 @@ import { confirmDialog } from '@/lib/confirm'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RequestScope } from '@/lib/abort'
 import AdminSketch from './AdminSketch.vue'
+import PostCover from '@/features/blog/PostCover.vue'
 import { ChevronRight, Loader2, Pencil } from 'lucide-vue-next'
 import { api, del } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
@@ -11,6 +12,7 @@ import { toast } from '@/lib/toast'
 interface AdminPost {
   id: number
   title: string
+  cover: string | null
   category: string | null
   createdAt: number
   views: number
@@ -23,6 +25,7 @@ const art = ['landscape', 'pencil', 'books'] as const
 const emit = defineEmits<{ showAll: []; edit: [post: AdminPost]; pendingTotal: [count: number]; unauthorized: [] }>()
 
 const posts = ref<AdminPost[]>([])
+const failedCovers = ref(new Set<number>())
 const filter = ref('')
 const page = ref(1)
 const total = ref(0)
@@ -50,6 +53,7 @@ async function load() {
       includePending = false
     }
     total.value = r.total
+    failedCovers.value.clear()
     posts.value = r.posts
   } catch (e: any) {
     if (signal.aborted) return
@@ -126,7 +130,9 @@ onBeforeUnmount(() => {
     <div v-else-if="overview" class="adm-recent">
       <button v-for="(p, index) in posts.slice(0, 3)" :key="p.id" type="button"
         class="adm-story" :aria-label="'编辑 ' + p.title" @click="edit(p.id)">
-        <AdminSketch :kind="art[index]" class="adm-thumb" />
+        <PostCover v-if="p.cover && !failedCovers.has(p.id)" :src="p.cover" alt="" :first="index === 0"
+          class="adm-thumb" @error="failedCovers.add(p.id)" />
+        <AdminSketch v-else :kind="art[index]" class="adm-thumb" />
         <strong>{{ p.title }}</strong>
         <small>{{ fmtDate(p.createdAt) }} · {{ p.category || '未分类' }}</small>
         <span class="adm-state" :class="{ draft: p.status === 'draft' }">

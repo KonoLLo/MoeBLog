@@ -83,8 +83,8 @@ onMounted(() => load())
 </script>
 
 <template>
-  <div class="usage space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+  <div class="usage maint-stack">
+    <header class="maint-row">
       <div>
         <h3 class="h-sec">Cloudflare 免费额度</h3>
         <p class="note">
@@ -97,20 +97,17 @@ onMounted(() => load())
       <button type="button" class="btn btn-sm" :disabled="busy || !ready || dirty" @click="load('refresh')">
         <RefreshCw class="size-4" :class="{ 'animate-spin': busy }" />刷新用量
       </button>
-    </div>
+    </header>
     <p v-if="error" class="text-err" role="alert">{{ error }}
       <button v-if="!view" class="btn btn-ghost btn-sm" @click="load()">重试</button>
     </p>
     <template v-if="view">
-      <details class="card p-4" :open="!ready || !latest">
-        <summary class="cursor-pointer font-bold">
-          <Settings2 class="inline size-4" /> 采集与预警设置
-          <span v-if="view.settings.enabled" class="note">
-            每 {{ view.settings.interval }} 小时检查一次 · {{ view.settings.interval === 8 ? '北京时间 00:00、08:00、16:00' : '整点执行' }}
-          </span>
-          <span v-else class="note">自动检查已关闭</span>
+      <details class="card maint-fold" :open="!ready || !latest">
+        <summary>
+          <span class="maint-title"><Settings2 />采集与预警</span>
+          <span class="maint-state">{{ dirty ? '未保存' : !ready ? '需配置' : view.settings.enabled ? '每 ' + view.settings.interval + ' 小时' : '自动检查已关闭' }}</span>
         </summary>
-        <form class="mt-4 space-y-3" @submit.prevent="load('settings')">
+        <form class="mt-3 grid gap-3" @submit.prevent="load('settings')">
           <p class="note">在 Worker 中将只读令牌保存为 Secret <code>CF_ANALYTICS_TOKEN</code>（{{ view.configured ? '已设置' : '未设置' }}），授权目标账户的 Account Analytics Read。此处只填写账户 ID。</p>
           <fieldset :disabled="busy" class="grid gap-3 sm:grid-cols-2">
             <label class="sm:col-span-2">Cloudflare 账户 ID
@@ -123,7 +120,7 @@ onMounted(() => load())
             <label class="sm:col-span-2"><input v-model="settings.enabled" type="checkbox" /> 开启定时检查和预警</label>
           </fieldset>
           <p class="note">每天从北京时间 08:00 起按所选间隔整点检查。08:00 自动统计刚结束的 UTC 额度日，其他时段和手动刷新统计当前额度日。</p>
-          <details>
+          <details class="maint-inline">
             <summary class="cursor-pointer font-bold">本站资源（选填）</summary>
             <p class="note">按资源归属估算本站贡献，共享资源会计入其他项目的用量。留空的资源仅显示账户总量。</p>
             <fieldset :disabled="busy" class="mt-2 grid gap-3 sm:grid-cols-2">
@@ -134,19 +131,45 @@ onMounted(() => load())
             </fieldset>
           </details>
           <p class="note">修改账户、本站资源或账期将重置本地趋势。手动检查也会按已保存的阈值触发通知。</p>
-          <button class="btn btn-sm" :disabled="busy || !dirty">保存用量设置</button>
+          <button class="btn btn-sm justify-self-start" :disabled="busy || !dirty">保存用量设置</button>
         </form>
       </details>
       <template v-if="latest">
         <div class="flex flex-wrap items-center gap-2">
           <button v-for="(name,i) in ['账户总量','本站贡献']" :key="name" class="btn btn-sm"
             :class="{ 'btn-ghost': site !== !!i }" :aria-pressed="site === !!i" @click="site = !!i">{{ name }}</button>
-          <span class="note">{{ site ? '未配置或找不到资源时显示不可用' : '账户共享额度 · 按估算值预警' }}</span>
+          <span class="note">{{ site ? '未绑定的资源显示不可用' : '选择指标查看近 7 日趋势' }}</span>
         </div>
-        <p v-if="latest.errors.length" role="status" class="note">{{ latest.errors.join('；') }}</p>
+        <details v-if="latest.errors.length" class="maint-inline">
+          <summary>{{ latest.errors.length }} 项采集异常</summary>
+          <p v-for="(message,i) in latest.errors" :key="i" class="note">{{ message }}</p>
+        </details>
         <p v-if="!site && latest.r2Unclassified" class="note">另有 {{ latest.r2Unclassified.toLocaleString() }} 次 R2 操作无法归类，未计入 A/B 类估算。</p>
-        <section class="card p-4">
-          <h4 class="font-bold">Workers 运行情况 · 检查前 24 小时</h4>
+        <div class="usage-layout">
+          <section class="card metric-list" aria-label="用量明细">
+            <button v-for="card in cards" :key="card.key" type="button" class="metric" :data-level="card.level"
+              :aria-pressed="selected === card.key" @click="selected = card.key">
+              <strong>{{ card.name }}</strong>
+              <span class="ratio">{{ card.ratio === null ? (card.value === undefined ? '不可用' : '无额度') : card.ratio.toFixed(1) + '%' }}</span>
+              <span class="track"><span :style="{ width: Math.min(card.ratio ?? 0, 100) + '%' }" /></span>
+              <span v-if="card.value === undefined && card.last" class="note">上次 {{ format(card.key,card.last.value) }} · {{ time(card.last.at) }}</span>
+              <span v-else class="note">{{ format(card.key,card.value) }} / {{ format(card.key,card.limit) }} · {{ card.period }}</span>
+            </button>
+          </section>
+          <div class="usage-detail">
+        <section class="card maint-box">
+          <h4 class="font-bold">{{ usageMetrics[selected][0] }} · 近 7 日</h4>
+          <p class="note">按 UTC 额度日显示峰值，空白表示当天未采集。</p>
+          <div class="mt-4 grid grid-cols-7 gap-1 text-center text-xs">
+            <div v-for="d in days" :key="d.day" :data-level="d.level" class="min-w-0">
+              <span class="block break-all">{{ format(selected,d.value) }}</span>
+              <div class="bar"><span v-if="d.value !== undefined" :style="{ height: d.value * 100 / max + '%' }" /></div>
+              <span class="note">{{ d.day.slice(5) }}</span>
+            </div>
+          </div>
+        </section>
+        <section class="card maint-box">
+          <h4 class="font-bold">Workers · 近 24 小时</h4>
           <dl class="my-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div>
               <dt class="note">{{ site ? '本站' : '账户' }}调用错误</dt>
@@ -161,38 +184,17 @@ onMounted(() => load())
               <dd class="font-bold">{{ cpuMs === undefined ? (view.settings.script ? '不可用' : '请先填写脚本名') : cpuMs.toLocaleString('zh-CN', { maximumFractionDigits: 3 }) + ' ms' }}</dd>
             </div>
           </dl>
-          <p class="note">
-            <template v-if="workerErrors">按 {{ workerErrors.requests.toLocaleString('zh-CN') }} 次调用统计，错误数采用 Workers 运行时口径。</template>
-            CPU 仅统计本站指定脚本{{ view.settings.script ? ' ' + view.settings.script : '' }}。运行指标不参与配额预警。
-          </p>
+          <p v-if="workerErrors" class="note">共 {{ workerErrors.requests.toLocaleString('zh-CN') }} 次调用，运行指标不参与配额预警。</p>
         </section>
-        <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          <button v-for="card in cards" :key="card.key" class="card metric p-4 text-left" :data-level="card.level"
-            :aria-pressed="selected === card.key" @click="selected = card.key">
-            <span class="flex items-center justify-between gap-1 font-bold">
-              {{ card.name }}
-              <small class="ratio">{{ card.ratio === null ? (card.value === undefined ? '不可用' : '无额度') : card.ratio.toFixed(1) + '%' }}</small>
-            </span>
-            <span class="track"><span :style="{ width: Math.min(card.ratio ?? 0, 100) + '%' }" /></span>
-            <span v-if="card.value === undefined && card.last" class="note">上次 {{ format(card.key,card.last.value) }} · {{ time(card.last.at) }}</span>
-            <span v-else class="note">{{ format(card.key,card.value) }} / {{ format(card.key,card.limit) }} · {{ card.period }}</span>
-          </button>
-        </div>
-        <section class="card p-4">
-          <h4 class="font-bold">{{ usageMetrics[selected][0] }} · 近 7 日</h4>
-          <p class="note">选择上方指标切换趋势。按 UTC 额度日保留采集到的最高值，缺少样本时留空。</p>
-          <div class="mt-4 grid grid-cols-7 gap-1 text-center text-xs">
-            <div v-for="d in days" :key="d.day" :data-level="d.level" class="min-w-0">
-              <span class="block break-all">{{ format(selected,d.value) }}</span>
-              <div class="bar"><span v-if="d.value !== undefined" :style="{ height: d.value * 100 / max + '%' }" /></div>
-              <span class="note">{{ d.day.slice(5) }}</span>
-            </div>
           </div>
-        </section>
+        </div>
+        <details class="maint-inline">
+          <summary>额度周期与统计说明</summary>
         <p class="note">日额度北京时间 08:00 重置，存储按各资源近 24 小时峰值合计。本站 AI 使用本地限额。
           Cloudflare Analytics 可能延迟或采样，Workers 调用量与计费请求数可能不同，KV 批量操作按键计费，操作统计可能偏低。
           R2 从 {{ cycleStart(new Date(usageCutoff(latest)), view.settings.billingDay).slice(0,10) }} 起按操作类型估算，排除已识别的低频访问类与鉴权失败。10 GB 仅作容量参考，不参与预警，Standard 实际按 GB-month 计费。
         </p>
+        </details>
       </template>
       <p v-else-if="ready" class="note">保存设置后点击「刷新用量」开始采集，或等待下一次定时检查。</p>
     </template>
@@ -203,8 +205,28 @@ onMounted(() => load())
 .usage { --gauge: var(--primary); font-size: 14px }
 .note { font-size: 12px; color: var(--text-dim, var(--dim)); overflow-wrap: anywhere; line-height: 1.7 }
 .inp { margin-top: 5px }
-.metric { cursor: pointer; min-width: 0 }
-.metric[aria-pressed=true] { outline: 2px solid var(--primary) }
+.usage-layout { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 14px; align-items: start }
+.usage-detail { display: grid; min-width: 0; gap: 14px }
+.metric-list { min-width: 0; padding: 6px }
+.metric {
+  width: 100%; display: grid; align-items: center; gap: 1px 12px; text-align: left;
+  grid-template-columns: minmax(0,1fr) minmax(42px,23%) 62px;
+  min-height: 50px; padding: 7px 12px; border-radius: 10px; line-height: 1.35;
+}
+.metric strong { font-weight: 550; font-size: 13px }
+.metric .note { grid-area: 2/1/3/4 }
+.metric .track { grid-area: 1/2; margin: 0 }
+.metric .ratio { grid-area: 1/3; text-align: right; font-size: 13px; font-weight: 600 }
+.metric:hover strong { color: var(--primary); text-decoration: underline }
+.metric[aria-pressed=true] { background: var(--primary-soft) }
+@container (min-width: 801px) {
+  .usage-detail { position: sticky; top: calc(var(--adm-bar-height) + 72px) }
+}
+@container (max-width: 800px) {
+  .usage-layout { grid-template-columns: minmax(0,1fr) }
+  .metric-list { max-height: min(42dvh, 370px); overflow-y: auto }
+  .metric { gap: 2px 5px; padding: 8px; scroll-margin-block-start: 4px !important }
+}
 [data-level="1"] { --gauge: #c58416 }
 [data-level="2"] { --gauge: var(--err) }
 .ratio { color: var(--gauge); font-variant-numeric: tabular-nums }

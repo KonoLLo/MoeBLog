@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono'
 import type { Bindings } from '../../lib/types'
-import { POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow } from './post'
+import { POST_COVER_FALLBACK, POST_PUBLIC_COLUMNS, shapePost, parseTags, toMatchQuery, type PostRow } from './post'
 import { moderateComment } from '../ai/moderate'
 import { adminRoutes } from './admin'
 import { cachedBlog, cached, invalidatePrefix, type CacheOptions } from '../../lib/cache'
@@ -61,7 +61,7 @@ blog.get('/posts', async (c) => {
       const countSql = `SELECT COUNT(*) AS n FROM posts WHERE ${where}`
       // 仅缺少自定义封面的文章需要从正文提取第一张图。
       const listSql = `SELECT ${POST_PUBLIC_COLUMNS},
-           CASE WHEN COALESCE(cover, '') = '' THEN substr(content, 1, 4000) END AS content_head,
+           ${POST_COVER_FALLBACK},
            (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = posts.id AND cm.approved = 1) AS comment_count
      FROM posts WHERE ${where} ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ? OFFSET ?`
 

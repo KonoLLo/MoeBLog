@@ -1,0 +1,42 @@
+/* 维护页按可用内容宽度排版，侧栏展开时也能使用紧凑布局。 */
+.maint { --maint-pad: clamp(14px, 2cqi, 20px); font-size: 14px }
+.maint .maint-stack { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px }
+.maint .maint-box { padding: var(--maint-pad); min-width: 0 }
+.maint .maint-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; justify-content: space-between }
+.maint .maint-row > div:first-child { flex: 1 1 180px; min-width: 0 }
+.maint .maint-row > .sw { margin-left: auto }
+.maint .maint-rule { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 16px }
+.maint .maint-title { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 650; line-height: 1.5 }
+.maint .maint-title svg { color: var(--primary); width: 18px; height: 18px }
+.maint .maint-note { color: var(--dim); font-size: 13px; line-height: 1.6; margin-top: 4px; overflow-wrap: anywhere }
+.maint .maint-state { font-size: 13px; font-weight: 400; color: var(--dim); overflow-wrap: anywhere; margin-left: auto }
+.maint .maint-fold { padding: 6px var(--maint-pad); min-width: 0 }
+.maint .maint-fold[open] { padding-bottom: var(--maint-pad) }
+.maint .maint-fold > summary, .maint .maint-inline > summary {
+  display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none;
+  min-height: 44px; font-weight: 600;
+}
+.maint summary::-webkit-details-marker { display: none }
+.maint summary:hover { color: var(--primary-deep) }
+.maint .maint-fold > summary::after, .maint .maint-inline > summary::after {
+  content: ''; flex: none; width: 8px; height: 8px; margin: -3px 4px 0 2px;
+  border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: rotate(45deg); color: var(--dim);
+}
+.maint details[open] > summary::after { transform: rotate(225deg); margin-top: 4px }
+.maint .maint-inline > summary { width: fit-content; color: var(--primary); font-size: 13px; font-weight: 550 }
+.maint .maint-fields { display: grid; gap: 14px; grid-template-columns: minmax(0,1fr); max-width: 680px; padding-bottom: 6px }
+.maint :is(label, fieldset) { min-width: 0 }
+.maint :is(input,select).inp { max-width: 100% }
+.maint label:has(> input[type="checkbox"]):not(.flex,.inline-flex) { display: flex; gap: 8px; align-items: center }
+.maint .maint-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.maint .maint-stack > header h3 { font-size: 18px; font-weight: 650 }
+@container (max-width: 540px) {
+  .maint .maint-actions { width: 100% }
+  .maint .maint-actions > .btn { flex: 1 }
+  .maint .maint-state { font-size: 12px; text-align: right; max-width: 48% }
+  .maint .maint-title { font-size: 15px; gap: 6px }
+  .maint .maint-fold > summary { gap: 6px }
+  .maint .maint-fold > summary::after { margin-right: 0 }
+  .maint .maint-row > div:first-child { flex-basis: 145px }
+  .maint .maint-rule .maint-note { font-size: 12px }
+}

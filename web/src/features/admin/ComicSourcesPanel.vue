@@ -225,9 +225,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         </button>
       </template>
       <template #config="{row:s}">
-        <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 ' + s.name" @click="openConfig(s)">
+        <button type="button" class="src-btn accent" title="配置公开请求头" :aria-label="'配置请求头 ' + s.name" @click="openConfig(s)">
           <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
-          <Settings2 v-else class="size-3.5" />配置
+          <Settings2 v-else class="size-3.5" />请求头
         </button>
       </template>
       <template #note>书源脚本在浏览器的 Web Worker 里跑，拿不到 DOM。某个书源失效不影响其他书源。</template>

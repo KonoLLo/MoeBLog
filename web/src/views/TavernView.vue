@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import TavernError from '@/features/tavern/TavernError.vue'
 import TavernFrame from '@/features/tavern/TavernFrame.vue'
-import TavernLoading from '@/features/tavern/TavernLoading.vue'
 import TavernToolbar from '@/features/tavern/TavernToolbar.vue'
 import { getTavernUrl, takeTavernSource, type TavernLoadState, type TavernStatus } from '@/features/tavern/tavern'
 import { loadSiteConfig } from '@/lib/siteConfig'
@@ -125,7 +124,7 @@ onBeforeUnmount(() => {
           @state="onFrameState"
         />
         <TavernError v-else-if="configReady" kind="config" />
-        <TavernLoading v-else />
+        <p v-else class="absolute inset-0 grid place-items-center text-sm text-white" role="status">正在连接酒馆…</p>
       </div>
     </div>
   </section>

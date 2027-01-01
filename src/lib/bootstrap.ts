@@ -17,7 +17,7 @@ export function siteBootstrap(config: Record<string, string>, firstPage: boolean
   return posts + hint + '<script type="application/json" id="moe-site-config">' + json + '</script>' + cover
 }
 
-// 仅提前取首页实际显示的第一张图床图片，仓库资源的 CDN 和响应式选图仍由 HeroBanner 处理。
+// 仅提前取首页实际显示的第一张图床图片，仓库资源的 CDN 映射由 HeroBanner 处理。
 // URL 从已经转义的配置块读取，不拼进 JS。读取偏好失败或数据异常时交给正常渲染路径。
 const coverHint = `<script>(function(){
   try {

@@ -43,7 +43,7 @@ const {
       </div>
     </Teleport>
 
-    <div v-if="tabs.length > 1 && !loading && !err" class="st-toolbar">
+    <div v-if="tabs.length > 1 && !loading && !err" class="st-toolbar" :class="{ 'maintenance-tabs': scope === 'maintenance' }">
       <div :ref="settings.tabListEl" class="st-tabs" role="tablist" :aria-label="scope === 'site' ? '站点设置分组' : scope === 'maintenance' ? '系统维护分组' : '扩展服务分组'">
         <button
           v-for="(tab, i) in tabs"
@@ -71,7 +71,7 @@ const {
     </div>
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
-    <div v-else class="st-panel" :id="`st-panel-${activeTab}`"
+    <div v-else class="st-panel" :class="{ 'maint': scope === 'maintenance' }" :id="`st-panel-${activeTab}`"
       :role="tabs.length > 1 ? 'tabpanel' : undefined"
       :aria-labelledby="tabs.length > 1 ? `st-tab-${activeTab}` : undefined">
       <BasicSettings v-if="activeTab === 'basic'" :model="settings.basic" />
@@ -183,5 +183,18 @@ const {
     overscroll-behavior-x: contain;
   }
   .st-tab { flex: 1 0 auto; padding-inline: 12px; font-size: 13px; min-height: 44px; }
+}
+.maintenance-tabs .st-tabs {
+  gap: 16px; padding: 0; border: 0; border-bottom: 1px solid var(--line);
+  border-radius: 0; background: none;
+}
+.maintenance-tabs .st-tab { flex: none; padding-inline: 4px; min-height: 44px; background: transparent; box-shadow: none }
+.maintenance-tabs .st-tab:is(:hover,.is-active) { color: var(--primary-deep) }
+.maintenance-tabs .is-active::after {
+  content: ''; position: absolute; inset: auto 3px 0; height: 3px; background: var(--primary); border-radius: 3px;
+}
+@container (max-width: 500px) {
+  .maintenance-tabs .st-tabs { gap: 8px; justify-content: space-between }
+  .maintenance-tabs .st-tab { padding-inline: 2px }
 }
 </style>

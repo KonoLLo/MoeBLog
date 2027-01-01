@@ -5,7 +5,7 @@ import type { HealthItem } from '@shared/maintenance/health'
 const props = defineProps<{ items: HealthItem[] }>()
 const status = { ok: '正常', warn: '注意', error: '异常', skip: '跳过' }
 const colors = { ok: 'text-ok', warn: 'text-warn', error: 'text-err', skip: 'text-dim' }
-const issuesOnly = ref(false)
+const issuesOnly = ref(true)
 const issues = computed(() => props.items.filter(item => item.status === 'warn' || item.status === 'error'))
 const skipped = computed(() => props.items.filter(item => item.status === 'skip').length)
 </script>
@@ -20,8 +20,8 @@ const skipped = computed(() => props.items.filter(item => item.status === 'skip'
     </div>
     <ul class="max-h-[60vh] overflow-auto">
       <li v-for="item in issuesOnly && issues.length ? issues : items" :key="item.name"
-        class="grid gap-1 border-t border-line py-3 sm:grid-cols-[13rem_minmax(0,1fr)] sm:gap-4">
-        <div class="flex items-baseline gap-2">
+        class="health-row">
+        <div class="flex flex-wrap items-baseline gap-2">
           <strong>{{ item.name }}</strong>
           <span class="font-bold" :class="colors[item.status]">{{ status[item.status] }}</span>
           <span class="ml-auto text-xs text-dim tabular-nums">{{ item.ms }} ms</span>
@@ -34,3 +34,7 @@ const skipped = computed(() => props.items.filter(item => item.status === 'skip'
     </ul>
   </div>
 </template>
+<style scoped>
+.health-row { display: grid; grid-template-columns: minmax(180px, 26%) minmax(0, 1fr); gap: 16px; border-top: 1px solid var(--line); padding-block: 12px; overflow-wrap: anywhere }
+@container (max-width: 620px) { .health-row { grid-template-columns: minmax(0, 1fr); gap: 4px } }
+</style>

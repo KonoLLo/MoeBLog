@@ -46,7 +46,7 @@
 
 ## CDN 与同源资源
 
-根目录的 `public/` 是仓库 CDN 的文件清单来源。配置资源 CDN 基址后，前端将清单中的站内地址映射到基址下的 `public/原路径`，保留查询参数和锚点。例如 `/deco/hero-sky.jpg` 对应 CDN 上的 `public/deco/hero-sky.jpg`。移动这些文件会改变仓库 CDN 地址，需同时考虑旧版客户端和已保存的站点配置。
+根目录的 `public/` 是仓库 CDN 的文件清单来源。配置资源 CDN 基址后，前端将清单中的站内地址映射到基址下的 `public/原路径`，保留查询参数和锚点。例如酒馆加载动画的 `/deco/astral/moon-gate.webp` 对应 CDN 上的 `public/deco/astral/moon-gate.webp`。移动这些文件会改变仓库 CDN 地址，需同时考虑旧版客户端和已保存的站点配置。
 
 - `public/deco/` 保留首页图片、酒馆过场素材、监控图片和 Whale 模型的原路径。`public/live2d/` 提供运行库。`public/logo.png` 是站点和浏览器标签页的默认图标，旧站内地址 `/favicon.svg` 会跳转到 `/logo.png`。
 - Whale 模型依赖同目录下的贴图、表情和动作。本地 Vite 与 Wrangler 开发模式都提供模型文件。正式构建仅保留其 CDN 映射，部署要求见 [README](../README.md)。

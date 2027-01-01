@@ -1,7 +1,7 @@
 import { computed, reactive } from 'vue'
 import { whenPageLoaded } from '@/lib/postLoad'
 import { publicAssetUrl } from '@/lib/assets'
-import { useSiteConfig } from '@/lib/siteConfig'
+import { loadSiteConfig, useSiteConfig } from '@/lib/siteConfig'
 
 function resolveAstralAssets() {
   const astralUrl = (file: string) => {
@@ -73,6 +73,8 @@ function preloadImage(url: string, urgent: boolean): Promise<boolean> {
 
 /** 只准备当前屏幕需要的背景及六张共用图。 */
 export async function preloadAstralAssets(urgent = false): Promise<boolean> {
+  // 直达酒馆且 HTML 未内嵌配置时，等共用配置请求完成再选址，避免先下载一套站内图。
+  await loadSiteConfig()
   const assets = resolveAstralAssets()
   const mobile = window.matchMedia('(max-width: 760px)').matches
   const urls = [

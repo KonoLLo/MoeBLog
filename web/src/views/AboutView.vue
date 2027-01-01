@@ -20,8 +20,8 @@ const intro = computed(() => [...new Set([
   cfg.value.profile_bio?.trim(),
   cfg.value.site_description?.trim() || cfg.value.site_slogan?.trim() || SITE_DEFAULTS.siteSlogan,
 ].filter(Boolean))])
-const cover = computed(() => assetDisplayUrl(siteCoverUrls(cfg.value.cover_urls)[0])
-  || assetDisplayUrl('/deco/hero-sky-mobile.webp'))
+const cover = computed(() => assetDisplayUrl(siteCoverUrls(cfg.value.cover_urls)[0]))
+const failedCover = ref('')
 const avatar = computed(() => assetDisplayUrl(cfg.value.avatar_url))
 const socials = computed(() => {
   const c = cfg.value
@@ -61,7 +61,8 @@ onUnmounted(() => request.abort())
   <article class="about mx-auto max-w-5xl">
     <header class="card overflow-hidden">
       <div class="sky">
-        <img :src="cover" alt="" fetchpriority="high" referrerpolicy="no-referrer" />
+        <img v-if="cover && cover !== failedCover" :src="cover" alt="" fetchpriority="high"
+          referrerpolicy="no-referrer" @error="failedCover = cover" />
       </div>
       <div class="sheet">
         <div class="identity flex items-end justify-between gap-3">

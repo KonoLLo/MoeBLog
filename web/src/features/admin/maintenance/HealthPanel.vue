@@ -85,25 +85,25 @@ onBeforeUnmount(stop)
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="flex flex-wrap items-center justify-between gap-3">
+  <div class="maint-stack">
+    <header class="maint-row">
       <div>
         <h3 class="h-sec">站点健康检查</h3>
-        <p class="mt-1 text-sm text-dim">快速检查数据库、存储、静态资源、检索、定时任务与备份记录。</p>
+        <p class="mt-1 text-sm text-dim">快速检查基础服务，深度检查还会连接外部资源。</p>
       </div>
-      <div class="flex flex-wrap gap-2">
+      <div class="maint-actions">
         <button class="btn btn-sm" :disabled="!!busy" @click="run('quick')">
           <Activity class="size-4" />快速检查
         </button>
         <button class="btn btn-sm btn-soft" :disabled="!!busy" @click="run('deep')">深度检查</button>
         <button v-if="busy === 'quick' || busy === 'deep'" class="btn btn-sm btn-ghost" @click="stop">停止</button>
       </div>
-    </div>
+    </header>
     <p v-if="checking && busy" class="flex items-center gap-2 text-sm text-dim" role="status">
       <Loader2 class="size-4 animate-spin" />正在进行{{ labels[busy] }}…
     </p>
     <p v-if="error" class="text-sm text-err" role="alert">{{ error }}</p>
-    <section class="card space-y-3 p-4 text-sm">
+    <section class="card maint-box">
       <div v-if="saved === undefined">
         {{ busy === 'load' ? '正在加载设置…' : '无法读取自动检查设置。' }}
         <button v-if="!busy" class="btn btn-sm btn-ghost" @click="run('load')">重新加载</button>
@@ -111,27 +111,31 @@ onBeforeUnmount(stop)
       <div v-else class="flex flex-wrap items-center justify-between gap-3">
         <label class="inline-flex items-center gap-2">
           <input v-model="enabled" type="checkbox" :disabled="!!busy" />
-          每天自动快速检查一次（北京时间 09:00，错过后当日补查）
+          每天 09:00 自动快速检查（北京时间）
         </label>
-        <button class="btn btn-sm btn-ghost" :disabled="!!busy || saved === enabled" @click="run('save')">保存设置</button>
+        <button v-if="saved !== enabled" class="btn btn-sm" :disabled="!!busy" @click="run('save')">保存设置</button>
       </div>
-      <p class="text-dim">深度检查另查 Gemini、图床和 Emby 本地配置，测试网盘、TMDB 和每类首个启用源的公网可达性。不会调用 AI 或登录外部服务。仅快速检查项目参与状态变更通知。</p>
+      <details class="maint-inline">
+        <summary>检查范围与通知规则</summary>
+        <p class="maint-note">快速检查数据库、存储、静态资源、检索、定时任务和备份，状态变化时通知。错过定时检查会在当天补查。</p>
+        <p class="maint-note">深度检查还会核对 Gemini、图床和 Emby 配置，测试网盘、TMDB 和各类首个启用源。不会调用 AI 或登录外部服务。</p>
+      </details>
     </section>
-    <section v-if="report" class="card p-4">
+    <section v-if="report" class="card maint-box">
       <h4 class="font-bold">{{ report.automatic ? '自动' : '手动' }}{{ labels[report.mode] }}
         <span class="ml-2 text-sm font-normal text-dim">{{ new Date(report.at).toLocaleString('zh-CN') }}</span>
       </h4>
       <HealthResults :items="report.items" />
     </section>
-    <section class="card p-4">
+    <section class="card maint-box">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h4 class="font-bold">全部启用的书源、漫画源和视频源</h4>
+        <h4 class="font-bold">媒体源连通性</h4>
         <button v-if="busy === 'sources'" class="btn btn-sm btn-ghost" @click="stop">停止检查</button>
         <button v-else class="btn btn-sm btn-soft" :disabled="!!busy" @click="run('sources')">
           {{ cursor ? '继续检查' : '开始全量检查' }}
         </button>
       </div>
-      <p class="mt-2 text-sm text-dim">仅检查站点首页响应，不验证搜索或播放。每批最多 {{ healthBatchSize }} 个，每次点击最多检查 {{ maxPages * healthBatchSize }} 个。单次外部请求限时 3 秒，结果仅保留在当前页面。</p>
+      <p class="mt-2 text-sm text-dim">检查已启用的小说、漫画和视频源首页，每次最多 {{ maxPages * healthBatchSize }} 个。结果仅在本页显示，不代表能搜索或播放。</p>
       <p v-if="progress" class="mt-3 text-sm" role="status">{{ progress }}</p>
       <HealthResults :items="sourceItems" />
     </section>

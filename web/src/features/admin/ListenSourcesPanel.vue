@@ -122,8 +122,8 @@ function submit() {
         <td class="src-status"><span class="src-pill">{{s.version}}</span></td>
       </template>
       <template #config="{row:s}">
-        <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 '+s.name" @click="open(s)">
-          <Settings2 class="size-3.5" />配置
+        <button type="button" class="src-btn accent" title="修改名称和订阅地址" :aria-label="'编辑来源 '+s.name" @click="open(s)">
+          <Settings2 class="size-3.5" />编辑来源
         </button>
       </template>
       <template #note>听书源文件在 MoeSource 管理，修改或删除本页配置会保留书架和收听进度。</template>
@@ -137,7 +137,7 @@ function submit() {
         <p class="src-hint">从 MoeSource 的听书页面复制订阅地址。「导入源」跳过已有的源。要选择或更新部分源，请在「订阅管理」里添加订阅并检查更新。</p>
       </div>
     </details>
-    <SourceModal v-if="modal" :title="modal==='import'?'导入听书源':'配置 · '+modal.name" :busy="busy"
+    <SourceModal v-if="modal" :title="modal==='import'?'导入听书源':'编辑来源 · '+modal.name" :busy="busy"
       @close="modal=undefined" @submit="submit">
       <label v-if="modal!=='import'" class="field">名称<input v-model="name" class="inp" required maxlength="40" /></label>
       <label class="field">MoeSource 听书订阅地址

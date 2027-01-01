@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import type { Bindings } from '../../lib/types'
 import { requireAdmin } from '../../lib/auth'
-import { generate } from './gemini'
+import { DEFAULT_MODEL, generate } from './gemini'
 import { charge, readUsage, refund } from './usage'
 import { clipInput, generateContent } from './content'
 
@@ -73,7 +73,7 @@ ai.post('/generate', requireAdmin(), async (c) => {
 /** 后台「测试」按钮：发一条最短提示，确认密钥和模型能用。不占每日额度（没走 charge）。 */
 ai.post('/test', requireAdmin(), async (c) => {
   try {
-    const text = await generate(c.env, '只回复两个字：正常', { temperature: 0, maxTokens: 256, connectionTest: true })
+    const text = await generate(c.env, '只回复两个字：正常', { maxTokens: 256, connectionTest: true })
     return c.json({ echo: text.slice(0, 40) })
   } catch (e) {
     const msg = e instanceof Error ? e.message : '调用失败'
@@ -96,6 +96,7 @@ ai.get('/usage', requireAdmin(), async (c) => {
       keyInDb: !!m.get('gemini_key'),
       base: m.get('gemini_base') || c.env.GEMINI_BASE || '',
       model: m.get('ai_model') ?? '',
+      defaultModel: DEFAULT_MODEL,
       dailyLimit: m.get('ai_daily_limit') ?? '',
     },
   })
