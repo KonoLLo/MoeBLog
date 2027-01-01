@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { Download, Film, Music, X } from 'lucide-vue-next'
+import { ExternalLink, Film, Music, X } from 'lucide-vue-next'
 
-defineProps<{ name: string; url: string; downloadUrl: string; video: boolean }>()
+defineProps<{ name: string; url: string; video: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement>()
 const media = ref<HTMLMediaElement>()
@@ -39,7 +39,7 @@ onBeforeUnmount(() => {
       </header>
       <div v-if="failed" class="failure" role="alert">
         <p>播放失败，直链可能已失效，或浏览器不支持此格式。</p>
-        <a class="btn btn-soft" :href="downloadUrl" :download="name" rel="noreferrer"><Download :size="16" />直链下载</a>
+        <a class="btn btn-soft" :href="url" target="_blank" rel="noopener noreferrer"><ExternalLink :size="16" />打开直链</a>
       </div>
       <component :is="video ? 'video' : 'audio'" v-else ref="media" :src="url" controls playsinline
         preload="metadata" :aria-label="name" @playing="onPlaying" @error="failed = true" />

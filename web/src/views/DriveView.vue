@@ -4,7 +4,7 @@ import { computed, ref, watch, type Component } from 'vue'
 import {
   ArrowUp,
   ChevronRight,
-  Download,
+  ExternalLink,
   File,
   FileArchive,
   FileAudio,
@@ -18,37 +18,37 @@ import {
 } from 'lucide-vue-next'
 import { useDriveDirectory } from '@/features/drive/useDriveDirectory'
 import DrivePlayer from '@/features/drive/DrivePlayer.vue'
-import { driveMediaKind } from '@shared/driveMedia'
 import { fmtSize } from '@/lib/format'
 
 const { path, files, provider, loading, err, crumbs, parent, sorted, dirPage, total, load, go, entryPath, fileLink } = useDriveDirectory()
-const preview = ref<{ name: string; url: string; downloadUrl: string; video: boolean } | null>(null)
+const preview = ref<{ name: string; url: string; video: boolean } | null>(null)
 watch(path, () => { preview.value = null })
 
 const KINDS: Record<string, string[]> = {
+  vid: ['mp4', 'mkv', 'webm', 'avi', 'mov', 'flv', 'm4v', 'ts', 'rmvb', 'wmv', 'ogv', 'mpeg', 'mpg', '3gp'],
+  aud: ['mp3', 'flac', 'wav', 'm4a', 'ogg', 'aac', 'wma', 'opus', 'oga', 'weba', 'm4b', 'aiff'],
   img: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'bmp', 'ico', 'heic'],
   arc: ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'iso'],
   doc: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'epub', 'mobi', 'azw3', 'csv'],
   code: ['js', 'ts', 'json', 'html', 'css', 'vue', 'py', 'go', 'java', 'sh', 'yml', 'yaml', 'toml', 'xml', 'sql'],
 }
 
-function otherKind(name: string): string {
+function fileKind(name: string): string {
   const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : ''
   for (const k in KINDS) if (KINDS[k].includes(ext)) return k
   return 'file'
 }
 
 const entries = computed(() => sorted.value.map(f => {
-  const media = f.isDir ? null : driveMediaKind(f.name)
-  const kind = f.isDir ? 'dir' : media || otherKind(f.name)
+  const kind = f.isDir ? 'dir' : fileKind(f.name)
   const url = f.isDir ? '' : fileLink(f)
-  return { ...f, kind, media, url, downloadUrl: media ? url + '&download=1' : url }
+  return { ...f, kind, media: kind === 'aud' || kind === 'vid', url }
 }))
 
 function open(f: typeof entries.value[number]) {
   if (f.isDir) return go(entryPath(f))
   if (f.media) {
-    preview.value = { name: f.name, url: f.url, downloadUrl: f.downloadUrl, video: f.media === 'vid' }
+    preview.value = { name: f.name, url: f.url, video: f.kind === 'vid' }
   } else {
     location.href = f.url
   }
@@ -76,7 +76,7 @@ function fmtTime(s: string | null): string {
 <template>
   <section class="paper-page">
     <div class="paper-toolbar mb-4">
-      <PageHeading section="drive" note="点音视频播放，点直链下载" />
+      <PageHeading section="drive" note="点音视频播放，点直链打开原文件" />
       <button class="btn btn-soft" :disabled="loading" @click="load(path, dirPage, true)">
         <RefreshCw class="size-4" :class="{ 'animate-spin': loading }" />刷新
       </button>
@@ -126,9 +126,9 @@ function fmtTime(s: string | null): string {
               {{ f.isDir ? '目录' : fmtSize(f.size) }}
             </span>
           </button>
-          <a v-if="!f.isDir" class="direct" :href="f.downloadUrl"
-            :download="f.name" :aria-label="'下载 ' + f.name" rel="noreferrer">
-            <Download class="size-3.5" />直链
+          <a v-if="!f.isDir" class="direct" :href="f.url" target="_blank"
+            :aria-label="'打开直链 ' + f.name" rel="noopener noreferrer">
+            <ExternalLink class="size-3.5" />直链
           </a>
           <span v-else class="hidden w-16 shrink-0 sm:block"></span>
         </div>

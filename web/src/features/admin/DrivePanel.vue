@@ -134,8 +134,7 @@ onMounted(load)
         <section class="card p-5">
           <h3 class="h-sec mb-4">运行方式</h3>
           <div class="kv"><span>目录列表</span><b class="text-[13px] text-dim">读元数据</b></div>
-          <div class="kv"><span>播放及普通文件下载</span><span class="chip text-ok">网盘直连</span></div>
-          <div class="kv"><span>音视频下载</span><b class="text-[13px] text-dim">本站转发为附件</b></div>
+          <div class="kv"><span>在线播放和文件下载</span><span class="chip text-ok">网盘直连</span></div>
           <div class="kv"><span>直链缓存</span><span class="chip">不缓存（会过期）</span></div>
           <p class="mt-3 text-[12px] leading-relaxed text-faint">
             OpenList 自身必须有管理员密码，不要把它的端口直接暴露到公网。逆向接口的网盘（夸克、百度等）建议用小号。
