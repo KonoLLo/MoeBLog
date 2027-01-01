@@ -26,8 +26,8 @@ async function readFeed(address:string,signal?:AbortSignal) {
   try { data=JSON.parse(text+decoder.decode()) }
   catch { throw Error('返回的内容不是听书源清单，请检查订阅地址') }
   if (!Array.isArray(data)) throw Error('听书订阅格式无效')
-  // 服务地址只能来自管理员填写的订阅，忽略清单内的跳转地址和管理字段。
-  const items=data.map(s=>({id:s?.id,name:s?.name,hot:s?.hot,version:s?.version}))
+  // 只接受新源的特殊源标记。更新时保留管理员选择的分级和启用状态。
+  const items=data.map(s=>({id:s?.id,name:s?.name,hot:s?.hot,version:s?.version,special:s?.special===true}))
   return readListenConfig({url,items}).items
 }
 

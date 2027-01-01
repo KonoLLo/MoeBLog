@@ -22,14 +22,8 @@ import { isTavernConfigured, warmTavernOrigin } from '@/features/tavern/tavern'
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
 import { SITE_DEFAULTS, isInternalLink, useSiteConfig } from '@/lib/siteConfig'
-import SectionArt from './SectionArt.vue'
 import SiteLogo from '@/components/SiteLogo.vue'
 import PrefPanel from '@/components/PrefPanel.vue'
-
-const menuArt: Record<string, InstanceType<typeof SectionArt>['$props']['section'] | undefined> = {
-  '/blog/': 'blog', '/gallery/': 'gallery', '/monitor/': 'monitor', '/drive/': 'drive',
-  '/play/': 'games', '/gba/': 'gba', '/links/': 'links', '/about/': 'about',
-}
 
 /** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
 function preload(to: string) {
@@ -182,8 +176,7 @@ onBeforeUnmount(() => {
                   :aria-current="route.path === m.to ? 'page' : undefined"
                   :class="{ 'bg-primary-soft text-primary-deep': route.path === m.to }"
                 >
-                  <SectionArt v-if="menuArt[m.to]" :section="menuArt[m.to]!" class="w-6" />
-                  <component v-else :is="m.icon" class="size-4 shrink-0" />
+                  <component :is="m.icon" class="size-4 shrink-0" />
                   {{ m.label }}
                 </component>
               </div>
@@ -278,8 +271,7 @@ onBeforeUnmount(() => {
             @pointerdown="preload(n.to)"
             @click="mobileOpen = false"
           >
-            <SectionArt v-if="menuArt[n.to]" :section="menuArt[n.to]!" class="w-6" />
-            <component v-else :is="n.icon" class="size-4 shrink-0" />
+            <component :is="n.icon" class="size-4 shrink-0" />
             {{ n.label }}
           </component>
         </div>
@@ -298,7 +290,6 @@ onBeforeUnmount(() => {
   border-radius: 10px; color: var(--text); font-size: 15px;
   overflow-wrap: anywhere;
 }
-.more-links a .lucide { color: var(--primary); }
 .more-links a:is(:hover, :focus-visible, [aria-current]) {
   background: var(--primary-soft); color: var(--primary-deep);
 }

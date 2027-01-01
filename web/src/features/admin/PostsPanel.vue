@@ -3,7 +3,7 @@ import { confirmDialog } from '@/lib/confirm'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RequestScope } from '@/lib/abort'
 import AdminSketch from './AdminSketch.vue'
-import PostCover from '@/features/blog/PostCover.vue'
+import BlogVersion from './BlogVersion.vue'
 import { ChevronRight, Loader2, Pencil } from 'lucide-vue-next'
 import { api, del } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
@@ -128,18 +128,20 @@ onBeforeUnmount(() => {
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
     <div v-else-if="overview" class="adm-recent">
-      <button v-for="(p, index) in posts.slice(0, 3)" :key="p.id" type="button"
-        class="adm-story" :aria-label="'编辑 ' + p.title" @click="edit(p.id)">
-        <PostCover v-if="p.cover && !failedCovers.has(p.id)" :src="p.cover" alt="" :first="index === 0"
+      <div v-for="(p, index) in posts.slice(0, 5)" :key="p.id" class="adm-story relative">
+        <button type="button" class="absolute inset-0 rounded-lg" :aria-label="'编辑 ' + p.title" @click="edit(p.id)" />
+        <AdminSketch v-if="!p.cover" :kind="art[index % art.length]" class="adm-thumb" />
+        <button v-else-if="failedCovers.has(p.id)" type="button" class="adm-thumb relative text-xs text-primary"
+          :aria-label="'重试加载封面 ' + p.title" @click="failedCovers.delete(p.id)">重试</button>
+        <img v-else :src="p.cover" alt="" decoding="async" referrerpolicy="no-referrer"
           class="adm-thumb" @error="failedCovers.add(p.id)" />
-        <AdminSketch v-else :kind="art[index]" class="adm-thumb" />
         <strong>{{ p.title }}</strong>
         <small>{{ fmtDate(p.createdAt) }} · {{ p.category || '未分类' }}</small>
         <span class="adm-state" :class="{ draft: p.status === 'draft' }">
           {{ p.status === 'published' ? '已发布' : '草稿' }}
         </span>
         <Pencil class="adm-edit-icon size-4" />
-      </button>
+      </div>
       <p v-if="!posts.length" class="empty">还没有文章</p>
     </div>
     <div v-else class="card overflow-x-auto">
@@ -188,5 +190,6 @@ onBeforeUnmount(() => {
         <button class="btn btn-ghost btn-sm" :disabled="page * pageSize >= total" @click="page++">下一页</button>
       </div>
     </div>
+    <BlogVersion v-if="overview" />
   </div>
 </template>

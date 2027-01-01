@@ -191,6 +191,30 @@ html[data-theme="dark"] body.is-admin {
 .adm-link, .adm-back { color: var(--primary); gap: 4px; font-size: .9375rem; font-weight: 550; min-height: 44px }
 .adm-recent-head { justify-content: space-between; margin-bottom: 4px }
 .adm-recent-head h2 { font-weight: 650; font-size: 1.1875rem }
+/* 普通折叠项也提供开合指示，已有独立箭头的组件沿用原有样式。 */
+body.is-admin details:not(.src-fold,.meta-item,.maint-inline,.maint-fold) > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+}
+body.is-admin details > summary::-webkit-details-marker { display: none }
+body.is-admin details:not(.src-fold,.meta-item,.maint-inline,.maint-fold) > summary::after {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin: -4px 5px 0 auto;
+  border: solid var(--dim);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+body.is-admin details[open]:not(.src-fold,.meta-item,.maint-inline,.maint-fold) > summary::after {
+  transform: rotate(225deg);
+  margin-top: 4px;
+}
 .adm-story {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;

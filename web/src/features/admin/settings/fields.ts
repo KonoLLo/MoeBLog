@@ -232,4 +232,4 @@ export const TAB_KEYS: Record<TabId, readonly string[]> = {
 export const NAV_GROUP_OPTIONS = [
   { value: 'main', label: '主菜单' },
   { value: 'more', label: '更多菜单' },
-]
+] as const

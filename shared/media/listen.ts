@@ -84,6 +84,8 @@ export interface ListenChapter {
   title: string
   /** 可选的带时间戳的歌词正文，仅用于播放，不写入收听进度。 */
   lrc?: string
+  /** 由听书服务提供与章节对应的字幕，播放时才读取。 */
+  hasLyrics?: boolean
 }
 export interface ListenDetail {
   book: ListenBook

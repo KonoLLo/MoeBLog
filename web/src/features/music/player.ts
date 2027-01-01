@@ -3,7 +3,7 @@ import { loadSiteConfig, useSiteConfig, type SiteConfig } from '@/lib/siteConfig
 import { identity, mediaUrl, directMediaUrl, metingMediaUrl, type Song } from './tracks'
 import { sanitizeMetingValue } from '@shared/media/metingConfig'
 import { listeningNow, listenMinimized } from '../listen/now'
-import { parseLrc, seekSeconds, sliderRatio, type LrcLine } from './timing'
+import { parseLrc, parseChapterLyrics, seekSeconds, sliderRatio, type LrcLine } from './timing'
 
 const MODES = ['list', 'one', 'random'] as const
 type Mode = (typeof MODES)[number]
@@ -76,6 +76,7 @@ export interface Narration {
   id: string
   songs: Song[]
   chapterIds: string[]
+  lyrics(index: number, signal: AbortSignal): Promise<string>
   batch: number
   readonly saveInterval: number
   save(index: number, seconds: number, ended: boolean, immediate?: boolean): void
@@ -268,10 +269,23 @@ async function loadLrc(s: Song, index: number) {
   lrcLoadedIdx = index
   lrc.value = []
   lrcIdx.value = -1
+  const queue = narration.value
+  if (queue) {
+    const request = lyricRequest = new AbortController()
+    try {
+      const text = s.lrc || await queue.lyrics(index, request.signal)
+      if (text && lyricRequest === request && narration.value === queue && current.value === s) {
+        lrc.value = parseChapterLyrics(text)
+        markLrc(audio.value.currentTime)
+      }
+    } catch { /* 字幕不可用时仍可收听或选择本地字幕。 */ }
+    finally { if (lyricRequest === request) lyricRequest = undefined }
+    return
+  }
   if (!ok(s.lrc)) return
   // 接口偶尔直接回传歌词正文，偶尔回传一个 .lrc 地址，两种都吃
   const isUrl = /^(https?:)?\/\//.test(s.lrc) || s.lrc.startsWith('/') || /\.(lrc|txt)(\?|#|$)/i.test(s.lrc)
-  if (narration.value || !isUrl) {
+  if (!isUrl) {
     lrc.value = parseLrc(s.lrc)
     return
   }
@@ -293,8 +307,10 @@ async function loadLrc(s: Song, index: number) {
 
 export function setChapterLyrics(text: string) {
   if (!narration.value) return false
-  const lines = parseLrc(text)
+  const lines = parseChapterLyrics(text)
   if (!lines.length) return false
+  lyricRequest?.abort()
+  lyricRequest = undefined
   lrc.value = lines
   markLrc(audio.value.currentTime)
   return true

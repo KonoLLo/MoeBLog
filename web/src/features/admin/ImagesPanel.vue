@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { confirmDialog } from '@/lib/confirm'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { Check, Copy, Images, Loader2, Save, Trash2, Upload, X } from 'lucide-vue-next'
+import { Check, ChevronDown, Copy, Images, Loader2, Save, Trash2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { RequestScope } from '@/lib/abort'
@@ -537,7 +537,12 @@ onBeforeUnmount(()=>{
         <div v-else class="space-y-4">
           <div v-for="f in folders" :key="f.name" class="border-b border-line pb-3">
             <div class="mb-2 flex items-center gap-2">
-              <button class="flex items-center gap-2 text-left" :aria-expanded="activeAlbum===f.name" @click="toggleAlbum(f.name)"><img v-if="f.cover" :src="f.thumb_url || f.cover" @error="originalOnPreviewError($event,f.cover)" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" class="size-12 rounded object-cover" /><span class="text-[13.5px] font-bold">{{ f.name }}</span><span class="text-[12px] text-faint">{{ f.n }} 张 · {{activeAlbum===f.name?'收起':'展开'}}</span></button>
+              <button class="flex min-h-11 min-w-0 items-center gap-2 text-left" :aria-expanded="activeAlbum===f.name" @click="toggleAlbum(f.name)">
+                <img v-if="f.cover" :src="f.thumb_url || f.cover" @error="originalOnPreviewError($event,f.cover)" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" class="size-12 rounded object-cover" />
+                <span class="truncate text-[13.5px] font-bold">{{ f.name }}</span>
+                <span class="shrink-0 text-[12px] text-faint">{{ f.n }} 张</span>
+                <ChevronDown class="size-4 shrink-0" :class="{ 'rotate-180': activeAlbum===f.name }" aria-hidden="true" />
+              </button>
               <button class="btn btn-ghost btn-sm ml-auto text-err" @click="dropAlbum(f.name)">
                 <Trash2 class="size-3.5" />删除相册
               </button>

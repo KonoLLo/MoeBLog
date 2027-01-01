@@ -47,11 +47,11 @@ const MENU = [
     ],
   },
   {
-    group: '服务与扩展', icon: Puzzle,
+    group: '扩展服务', icon: Puzzle,
     items: [
       { id: 'ai', label: 'AI 服务' },
       { id: 'drive', label: '网盘服务' },
-      { id: 'extensions', label: '扩展服务' },
+      { id: 'extensions', label: '站点扩展' },
     ],
   },
   {

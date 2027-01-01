@@ -1,83 +1,98 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-vue-next'
-import SelectMenu from '@/components/SelectMenu.vue'
+import { computed, nextTick, ref, shallowRef } from 'vue'
+import { ArrowDown, ArrowUp, Check, ExternalLink, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-vue-next'
+import { resolveNavIcon, type NavMenuEntry } from '@/lib/nav'
 import { FOOTER_FIELDS, NAV_GROUP_OPTIONS } from './fields'
 import type { SiteModel } from './useSiteSettings'
 
 const props = defineProps<{ part: 'nav' | 'footer'; model: SiteModel['nav'] }>()
-const {
-  navItems, moveNavItem, removeNavItem, addNavItem, resetNav, form,
-} = props.model
+const { navItems, moveNavItem, removeNavItem, addNavItem, resetNav, form } = props.model
+type Group = NavMenuEntry['group']
+const selected = ref<Group>('main')
+const editing = shallowRef<NavMenuEntry>()
+const editor = ref<HTMLElement>()
+const groups = computed(() => NAV_GROUP_OPTIONS.map(g => ({
+  ...g, rows: navItems.value.filter(item => item.group === g.value),
+})))
+
+function open(item: NavMenuEntry) {
+  selected.value = item.group
+  editing.value = item
+  nextTick(() => editor.value?.querySelector<HTMLInputElement>('.nav-form input')?.focus())
+}
+function add(group: Group) {
+  if (navItems.value.length >= 30) return
+  addNavItem(group)
+  open(navItems.value[navItems.value.length - 1])
+}
+function transfer(item: NavMenuEntry) {
+  const group = item.group === 'main' ? 'more' : 'main'
+  navItems.value.splice(navItems.value.indexOf(item), 1)
+  item.group = group
+  navItems.value.push(item)
+  selected.value = group
+  editing.value = undefined
+}
 </script>
 
 <template>
-    <section v-if="part === 'nav'" class="card p-5">
-      <h3 class="h-sec mb-4">导航菜单</h3>
-      <div class="nav-editor">
-        <div v-for="(item, i) in navItems" :key="i" class="nav-row">
-          <div class="nav-group">
-            <SelectMenu v-model="item.group" block :options="NAV_GROUP_OPTIONS" />
-          </div>
-          <input
-            v-model="item.label"
-            class="inp nav-label"
-            placeholder="菜单名称"
-            maxlength="24"
-            aria-label="菜单名称"
-          />
-          <input
-            v-model="item.url"
-            class="inp nav-url"
-            placeholder="/about/ 或 https://…"
-            maxlength="300"
-            aria-label="菜单链接"
-          />
-          <label class="nav-newtab">
-            <input v-model="item.newTab" type="checkbox" class="adm-cb" />
-            新窗口
-          </label>
-          <div class="nav-ops">
-            <button
-              class="nav-op"
-              type="button"
-              title="上移"
-              :disabled="i === 0"
-              @click="moveNavItem(i, -1)"
-            >
-              <ArrowUp class="size-4" />
-            </button>
-            <button
-              class="nav-op"
-              type="button"
-              title="下移"
-              :disabled="i === navItems.length - 1"
-              @click="moveNavItem(i, 1)"
-            >
-              <ArrowDown class="size-4" />
-            </button>
-            <button class="nav-op danger" type="button" title="删除" @click="removeNavItem(i)">
-              <Trash2 class="size-4" />
-            </button>
-          </div>
+    <section v-if="part === 'nav'" ref="editor" class="card p-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <h3 class="h-sec">导航菜单 <small class="text-faint text-xs font-normal">{{ navItems.length }} / 30</small></h3>
+        <div class="flex items-center gap-2">
+          <button v-if="navItems.length<30 && !navItems.some(item=>item.url==='/listen/' || item.url==='/listen')"
+            type="button" class="btn btn-ghost btn-sm" @click="navItems.push({label:'听书',url:'/listen/',group:'main',newTab:false}); selected='main'; editing=undefined">
+            <Plus class="size-4" />添加听书
+          </button>
+          <button class="btn btn-sm btn-ghost" type="button" @click="resetNav(); editing=undefined; selected='main'">
+            <RotateCcw class="size-4" />恢复默认
+          </button>
         </div>
       </div>
-      <div class="mt-3 flex flex-wrap items-center gap-2">
-        <button class="btn btn-sm" type="button" @click="addNavItem">
-          <Plus class="size-4" />添加菜单项
-        </button>
-        <button v-if="navItems.length<30 && !navItems.some(item=>item.url==='/listen/' || item.url==='/listen')"
-          type="button" class="btn btn-ghost btn-sm" @click="navItems.push({label:'听书',url:'/listen/',group:'main',newTab:false})">
-          <Plus class="size-4" />添加听书
-        </button>
-        <button class="btn btn-sm btn-ghost" type="button" @click="resetNav">
-          <RotateCcw class="size-4" />恢复默认
-        </button>
+
+      <div class="nav-tabs" role="group" aria-label="选择菜单">
+        <button v-for="group in groups" :key="group.value" type="button" :aria-pressed="selected===group.value"
+          @click="selected=group.value; editing=undefined">{{ group.label }} · {{ group.rows.length }}</button>
       </div>
-      <p class="mt-3 text-[12px] leading-relaxed text-faint">
-        主菜单显示在导航栏，更多菜单收进「更多」下拉；最多 30 项。链接支持站内路径（如
-        /about/）、完整 http(s) 地址以及 mailto/tel，勾选「新窗口」后外链在新标签页打开。调整后点击保存，前台导航立即更新。
-        酒馆入口固定在顶部导航的 ✨ 图标，不在菜单中配置。
-      </p>
+      <div class="nav-columns">
+        <section v-for="group in groups" :key="group.value" :aria-label="group.label" class="nav-group"
+          :class="{active:selected===group.value}">
+          <div class="nav-heading">
+            <h4>{{ group.label }} <span class="text-faint font-normal">{{ group.rows.length }}</span></h4>
+            <button type="button" class="adm-link" :disabled="navItems.length>=30" :aria-label="'添加到'+group.label" @click="add(group.value)">
+              <Plus class="size-4" />添加
+            </button>
+          </div>
+          <p v-if="!group.rows.length" class="text-faint text-sm py-3">暂无菜单项</p>
+          <div v-for="(item,i) in group.rows" :key="i" class="nav-entry">
+            <button type="button" class="nav-summary" :aria-expanded="editing===item"
+              :aria-label="'编辑'+(item.label || '新菜单项')" @click="editing===item ? editing=undefined : open(item)">
+              <component :is="resolveNavIcon(item.url)" class="size-4" />
+              <strong class="truncate">{{ item.label || '新菜单项' }}</strong>
+              <span class="truncate text-faint text-xs" :title="item.url">{{ item.url || '待填写链接' }}</span>
+              <ExternalLink v-if="item.newTab" class="size-3.5" aria-label="新窗口" />
+              <Pencil class="size-4" />
+            </button>
+            <div v-if="editing===item" class="nav-form" @keydown.esc.stop="editing=undefined">
+              <label>菜单名称<input v-model="item.label" class="inp" maxlength="24" placeholder="菜单名称" /></label>
+              <label>菜单链接<input v-model="item.url" class="inp" maxlength="300" placeholder="/about/ 或 https://…" /></label>
+              <div class="nav-actions">
+                <label class="inline-flex gap-2 items-center"><input v-model="item.newTab" type="checkbox" class="adm-cb" />新窗口</label>
+                <button type="button" class="adm-link ml-auto" @click="transfer(item)">
+                  移至{{ group.value==='main' ? '更多菜单' : '主菜单' }}
+                </button>
+              </div>
+              <div class="nav-actions">
+                <button type="button" aria-label="上移" title="上移" :disabled="i===0" @click="moveNavItem(navItems.indexOf(item),-1)"><ArrowUp class="size-4" /></button>
+                <button type="button" aria-label="下移" title="下移" :disabled="i===group.rows.length-1" @click="moveNavItem(navItems.indexOf(item),1)"><ArrowDown class="size-4" /></button>
+                <button type="button" aria-label="删除" title="删除" class="text-err" @click="removeNavItem(navItems.indexOf(item)); editing=undefined"><Trash2 class="size-4" /></button>
+                <button type="button" class="btn btn-sm ml-auto" @click="editing=undefined"><Check class="size-4" />完成</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <p class="mt-3 text-xs leading-relaxed text-faint">点菜单项编辑或排序，修改后点击页面顶部的保存。酒馆入口固定在顶部导航栏。</p>
     </section>
 
     <section v-if="part === 'footer'" class="card p-5">
@@ -101,79 +116,30 @@ const {
 </template>
 
 <style scoped>
-.nav-editor {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.nav-row {
-  display: grid;
-  grid-template-columns: 124px 140px minmax(0, 1fr) auto auto;
-  gap: 8px;
-  align-items: center;
-}
-.nav-newtab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-.nav-ops {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.nav-op {
-  display: inline-grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--r-s);
-  background: var(--color-surface);
-  color: var(--color-text-muted);
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.nav-op:hover:not(:disabled) {
-  border-color: var(--primary-line);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.nav-op.danger:hover:not(:disabled) {
-  border-color: color-mix(in oklch, var(--err) 35%, transparent);
-  background: color-mix(in oklch, var(--err) 10%, transparent);
-  color: var(--err);
-}
-.nav-op:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-@media (pointer: coarse), (max-width: 959px) {
-  .nav-op { width: var(--touch-target); height: var(--touch-target) }
-}
-@container (max-width: 760px) {
-  .nav-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    padding: 12px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--r-s);
-    background: var(--color-surface-muted);
-  }
-  .nav-url {
-    grid-column: 1 / -1;
-  }
-  .nav-ops {
-    grid-column: 2;
-    justify-content: flex-end;
-  }
-}
-@container (max-width: 396px) {
-  .nav-ops { grid-column: 1 / -1 }
+.nav-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px }
+.nav-group { min-width:0 }
+.nav-heading, .nav-summary, .nav-actions { display:flex; align-items:center; gap:10px; font-size:14px }
+.nav-heading { justify-content:space-between; font-weight:650; color:var(--dim) }
+.nav-entry { border-top:1px solid var(--line) }
+.nav-summary { width:100%; min-height:44px; text-align:left; padding:0 4px }
+.nav-summary strong { max-width:45%; font-weight:550 }
+.nav-summary span { flex:1; min-width:0 }
+.nav-summary svg { flex:none }
+.nav-summary svg:last-child { color:var(--dim) }
+.nav-summary:hover, .nav-summary[aria-expanded=true] { color:var(--primary) }
+.nav-form { padding:4px 4px 12px; display:grid; gap:10px; font-size:13px }
+.nav-form .inp { margin-top:4px; width:100% }
+.nav-actions { gap:4px; flex-wrap:wrap }
+.nav-actions button, .nav-heading button { display:inline-flex; align-items:center; justify-content:center; min-height:44px; min-width:44px; border-radius:var(--r-s) }
+.nav-actions button:not(.btn):hover:enabled { background:var(--color-surface-3) }
+.nav-actions button:disabled { opacity:.4 }
+.nav-tabs { display:none }
+@container (max-width:760px) {
+  .nav-columns { display:block }
+  .nav-group:not(.active), .nav-heading h4 { display:none }
+  .nav-heading { justify-content:flex-end }
+  .nav-tabs { display:flex; border-radius:var(--r-s); padding:3px; background:var(--color-surface-3) }
+  .nav-tabs button { flex:1; font-size:14px; min-height:44px; border-radius:var(--r-s) }
+  .nav-tabs button[aria-pressed=true] { background:var(--color-surface); color:var(--primary); font-weight:650; box-shadow:0 1px 3px #0001 }
 }
 </style>

@@ -1,5 +1,5 @@
 import { computed, effectScope, onScopeDispose, shallowRef, watch } from 'vue'
-import { service, listenApi, sourceOrigin } from './service'
+import { service, listenApi, requestListen, sourceOrigin } from './service'
 import { useReadingProgress, useShelf } from '@/features/reader/readerLocal'
 import { itemKey, type Scanner } from '@/features/reader/shelfUpdates'
 import { useReadingHistory } from '@/features/reader/readingHistory'
@@ -108,9 +108,17 @@ function createLibrary() {
 
   function queue(data:ListenDetail):Narration {
     const {book,chapters,batch,batches}=data
+    const origin=sourceOrigin(book.source)
     return {
       get saveInterval() { return ownerProgress.active.value ? 30000 : 10000 },
-      source:book.source, origin:sourceOrigin(book.source), id:book.id, batch, chapterIds:chapters.map(c=>c.id),
+      source:book.source, origin, id:book.id, batch, chapterIds:chapters.map(c=>c.id),
+      async lyrics(index,signal){
+        const chapter=chapters[index]
+        if (chapter?.hasLyrics!==true) return ''
+        const path='lyrics/'+book.id+'/'+chapter.id
+        const data=await requestListen<{text:string}>(origin,book.source,path,signal)
+        return typeof data.text==='string' && data.text.length<=262144 ? data.text : ''
+      },
       hasNext:batch<batches, hasPrev:batch>1,
       songs:chapters.map(ch=>({
         name:ch.title,artist:book.title,pic:book.cover,

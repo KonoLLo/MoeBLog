@@ -63,8 +63,8 @@ const ICONS: Record<string, Component> = {
   '/about/': Sparkles,
 }
 
-function resolveNavIcon(url: string): Component {
-  return ICONS[url] ?? Link2
+export function resolveNavIcon(url: string): Component {
+  return Object.hasOwn(ICONS, url) ? ICONS[url] : Link2
 }
 
 /** 酒馆固定在顶部导航的 ✨ 图标，菜单配置里的旧酒馆项统一忽略 */

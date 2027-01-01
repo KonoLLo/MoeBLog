@@ -52,8 +52,8 @@ watch(lrcIdx, follow, { flush: 'post' })
     </div>
     <div v-else class="empty-lyrics">
       <p>本章暂无歌词</p>
-      <button type="button" class="btn btn-soft" @click="fileInput?.click()">打开本机 LRC</button>
-      <input ref="fileInput" type="file" hidden accept=".lrc" @change="readFile" />
+      <button type="button" class="btn btn-soft" @click="fileInput?.click()">打开本机 LRC / VTT</button>
+      <input ref="fileInput" type="file" hidden accept=".lrc,.vtt" @change="readFile" />
       <small>仅本章使用，切换章节后清除。</small>
     </div>
   </section>

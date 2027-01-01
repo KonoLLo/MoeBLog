@@ -183,9 +183,9 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void, scope: Se
     scrollTabIntoView(id, true)
   }
 
-  function addNavItem() {
+  function addNavItem(group: NavMenuEntry['group']) {
     if (navItems.value.length >= 30) return toast('导航菜单最多 30 项', 'err')
-    navItems.value.push({ label: '', url: '', group: 'more', newTab: false })
+    navItems.value.push({ label: '', url: '', group, newTab: false })
   }
 
   function removeNavItem(index: number) {
@@ -193,10 +193,13 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void, scope: Se
   }
 
   function moveNavItem(index: number, dir: -1 | 1) {
-    const target = index + dir
-    if (target < 0 || target >= navItems.value.length) return
-    const [item] = navItems.value.splice(index, 1)
-    navItems.value.splice(target, 0, item)
+    const items = navItems.value
+    let target = index + dir
+    while (items[target] && items[target].group !== items[index].group) target += dir
+    if (!items[target]) return
+    const item = items[index]
+    items[index] = items[target]
+    items[target] = item
   }
 
   function resetNav() {
