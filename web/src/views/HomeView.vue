@@ -137,11 +137,7 @@ function paintCover(target: EventTarget | null) {
   align-items: center;
   gap: 22px;
   padding: 20px 24px;
-  border-top: 1px solid var(--color-border);
   transition: background var(--dur-normal) var(--ease-out);
-}
-[data-finish="classic"] .entry:first-child {
-  border-top: 0;
 }
 .entry:hover .e-title { text-decoration: underline var(--pencil) 3px; text-underline-offset: 4px; }
 
@@ -245,7 +241,6 @@ function paintCover(target: EventTarget | null) {
   .entry {
     padding: 12px;
     gap: 18px;
-    border-top: 1px solid var(--line);
   }
   .e-cover {
     order: -1;

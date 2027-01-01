@@ -28,6 +28,7 @@
   --card-paper: light-dark(#fffbf1, #34312b);
   --paper-edge: light-dark(#e5dcc9, #565042);
   --paper-dot: light-dark(#966c3424, #ebd9ab20);
+  --photo-shadow: #5339192e;
 }
 [data-finish="journal"] .entry,
 [data-finish="journal"] .side :deep(.card-soft) {
@@ -39,11 +40,13 @@
 [data-finish="journal"] .entry { padding: 16px; }
 [data-finish="journal"] .e-cover {
   overflow: visible;
+  /* 手机纵向排列时按封面宽高比占位，避免相框内边距撑高卡片。 */
+  min-height: 0;
   background: light-dark(#fff, #e4e3dc);
   padding: 5px 5px 10px;
   transform: rotate(-1.5deg);
   border-radius: 2px;
-  box-shadow: 0 2px 5px #5339192e;
+  box-shadow: 0 2px 5px var(--photo-shadow);
 }
 [data-finish="journal"] .e-cover img { border-radius: 1px; transform: none; }
 [data-finish="journal"] .e-cover::after {
@@ -139,13 +142,26 @@
   [data-finish="landscape"] .e-title { padding-right: 0; }
   .cover-wash { width: 65%; height: 55%; opacity: .16; }
 }
-:global(body.no-border .home:not([data-finish="classic"]) :is(.side .card-soft, .entry)) {
+/* 关闭边框时保留卡片尺寸和手账装饰，封面铺满原来的相框。 */
+:global(body.no-border .home :is(.side .card-soft, .entry, .e-cover)) {
   border-color: transparent;
   box-shadow: none;
 }
+:global(body.no-border .home[data-finish="journal"] .e-cover) {
+  background: none;
+  padding: 0;
+}
+:global(body.no-border .home[data-finish="plain"] .stream) { border-left-color: transparent; }
+:global(body.no-border .home[data-finish="plain"] .entry + .entry::before) { content: none; }
 :global(body.tint .home:not([data-finish="classic"])) {
   --card-paper: color-mix(in srgb, var(--primary-soft) 45%, var(--surface));
 }
+:global(body.tint .home[data-finish="journal"]) {
+  --paper-edge: color-mix(in oklch, var(--primary-line) 55%, var(--card-paper));
+  --paper-dot: color-mix(in srgb, var(--primary) 14%, transparent);
+  --photo-shadow: oklch(30% .05 var(--hue) / .2);
+}
+:global(body.tint .home:where([data-finish="glow"]) .entry) { border-color: var(--line); }
 :global(body.wall-transparent .home[data-finish="plain"] :is(.entry, .side .card-soft)) {
   background-color: var(--paper-fill);
   padding-inline: 12px;
