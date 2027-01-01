@@ -1,5 +1,5 @@
 import { PAGE_SIZE } from '@/lib/mediaPages'
-import { measure, within } from '@/lib/mediaRuntime'
+import { within } from '@/lib/mediaRuntime'
 import { bookLoadFailure, bookLoadMessage } from './bookLoadStatus'
 import { computed, ref, shallowRef } from 'vue'
 import { isAbortError, throwIfAborted } from '@/lib/abort'
@@ -57,9 +57,8 @@ export function useBookCategories(nav: BookNavigation, registry: BookSources) {
     const start = (page - 1) * PAGE_SIZE
     const end = start + PAGE_SIZE
     const paged = hasExplorePagination(src, cat.url)
-    const fetchPage = (upstream: number, fresh = false) => measure('小说', src.sourceId ?? 0, '分类书目',
-      () => within(signal, 9500, active => exploreCategory(src, cat.url, upstream, { signal: active, fresh })),
-      items => items.length > 0)
+    const fetchPage = (upstream: number, fresh = false) =>
+      within(signal, 9500, active => exploreCategory(src, cat.url, upstream, { signal: active, fresh }))
     // 只有手动重试才绕开缓存，且只重取上次失败的上游页。
     const retry = retryPage.value === page ? session.next : null
     loadingCat.value = true

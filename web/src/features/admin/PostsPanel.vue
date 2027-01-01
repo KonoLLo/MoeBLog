@@ -2,7 +2,8 @@
 import { confirmDialog } from '@/lib/confirm'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RequestScope } from '@/lib/abort'
-import { Loader2 } from 'lucide-vue-next'
+import AdminSketch from './AdminSketch.vue'
+import { ChevronRight, Loader2, Pencil } from 'lucide-vue-next'
 import { api, del } from '@/lib/api'
 import { fmtDate } from '@/lib/format'
 import { toast } from '@/lib/toast'
@@ -17,7 +18,9 @@ interface AdminPost {
   pinned: boolean
 }
 
-const emit = defineEmits<{ edit: [post: AdminPost]; pendingTotal: [count: number]; unauthorized: [] }>()
+const props = defineProps<{ overview?: boolean }>()
+const art = ['landscape', 'pencil', 'books'] as const
+const emit = defineEmits<{ showAll: []; edit: [post: AdminPost]; pendingTotal: [count: number]; unauthorized: [] }>()
 
 const posts = ref<AdminPost[]>([])
 const filter = ref('')
@@ -80,6 +83,14 @@ async function edit(id: number) {
   }
 }
 
+// 工作台与文章管理共用第一页，带筛选或翻页后返回时才重新加载。
+watch(() => props.overview, (overview) => {
+  editScope.abort()
+  if (overview) {
+    if (filter.value) filter.value = ''
+    else page.value = 1
+  }
+})
 watch(filter, () => { if (page.value === 1) void load(); else page.value = 1 })
 watch(page, load)
 onMounted(load)
@@ -92,7 +103,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div>
-    <div class="adm-head adm-list-head">
+    <div v-if="overview" class="adm-recent-head">
+      <h2>最近文章</h2>
+      <button type="button" class="adm-link" @click="emit('showAll')">全部文章<ChevronRight class="size-4" /></button>
+    </div>
+    <div v-else class="adm-head adm-list-head">
       <div>
         <p>共 {{ total }} 篇</p>
       </div>
@@ -108,6 +123,19 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="err" class="card empty">{{ err }}</div>
 
+    <div v-else-if="overview" class="adm-recent">
+      <button v-for="(p, index) in posts.slice(0, 3)" :key="p.id" type="button"
+        class="adm-story" :aria-label="'编辑 ' + p.title" @click="edit(p.id)">
+        <AdminSketch :kind="art[index]" class="adm-thumb" />
+        <strong>{{ p.title }}</strong>
+        <small>{{ fmtDate(p.createdAt) }} · {{ p.category || '未分类' }}</small>
+        <span class="adm-state" :class="{ draft: p.status === 'draft' }">
+          {{ p.status === 'published' ? '已发布' : '草稿' }}
+        </span>
+        <Pencil class="adm-edit-icon size-4" />
+      </button>
+      <p v-if="!posts.length" class="empty">还没有文章</p>
+    </div>
     <div v-else class="card overflow-x-auto">
       <table class="tbl adm-list">
         <thead>

@@ -47,7 +47,7 @@ function probeSource(kind: SourceKind, row: Source, signal: AbortSignal) {
   if (kind === 'comic') {
     // 只读取开头片段中的静态站点声明，不从脚本中的普通链接推断地址。
     target = /(?:^|[\s.{,;])(?:base_?url|api_?url|domain|host)\s*[:=]\s*["'](https?:\/\/[^"'\s]+)["']/im.exec(target)?.[1] ?? ''
-    if (!target) return finding('skip', '无法识别漫画脚本中的静态站点地址', '请在漫画源管理中手动诊断。')
+    if (!target) return finding('skip', '无法识别漫画脚本中的静态站点地址', '请打开漫画页，切换到该源并试读。')
   }
   return reach(target, signal)
 }
@@ -60,7 +60,7 @@ export async function sourcePage(env: Bindings, kind: SourceKind, after: number,
   for (let i = 0; i < batch.length; i += 3) {
     signal.throwIfAborted()
     items.push(...await Promise.all(batch.slice(i, i + 3).map(row =>
-      check(`${sourceNames[kind]} #${row.id}`, '请在源管理中诊断。', async () => probeSource(kind, row, signal)),
+      check(`${sourceNames[kind]} #${row.id}`, '请检查源地址，或在前台切换到该源试用。', async () => probeSource(kind, row, signal)),
     )))
   }
   signal.throwIfAborted()

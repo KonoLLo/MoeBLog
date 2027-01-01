@@ -13,10 +13,7 @@ export interface AdminComicSource {
   preferences?: { settings?: Record<string, string | boolean | number>; search?: (string | null)[] }
 }
 
-export type SourceCapabilities = Record<'search' | 'declaredSearch' | 'category' | 'ranking' | 'rankingReady' |
-  'explore' | 'detail' | 'chapters' | 'images' | 'thumbnails' | 'unsupportedSettings' | 'newer' |
-  'account' | 'favorites' | 'comments', boolean>
-type AdminSource = LoadedSource & { capabilities?: SourceCapabilities }
+type AdminSource = LoadedSource & { capabilities?: { unsupportedSettings: boolean } }
 export interface SourcePrompt {
   kind: 'input' | 'select' | 'confirm' | 'dialog'
   title: string
@@ -27,7 +24,6 @@ export interface SourcePrompt {
 }
 
 export const errors = {
-  limit: '诊断请求次数已达上限',
   version: '最低版本不兼容，当前兼容 1.6.0',
   unsupported: '接口未适配',
   network: '网络请求失败',
@@ -82,7 +78,7 @@ export class ComicAdminSession {
   private ended = false
   onPrompt?: (prompt: SourcePrompt, answer: (value: string | number | boolean | null) => void) => void
 
-  constructor(private mode: 'options' | 'diagnose', private signal: AbortSignal) {
+  constructor(private signal: AbortSignal) {
     if (signal.aborted) this.close()
     else signal.addEventListener('abort', this.close, { once: true })
   }
@@ -122,7 +118,7 @@ export class ComicAdminSession {
       this.worker.onmessage = ({ data }) => {
         if (this.ended) return
         if (data?.runtimeChange) {
-          if (this.mode === 'options' && data.runtimeChange.key === this.configured) persistRuntime(data.runtimeChange)
+          if (data.runtimeChange.key === this.configured) persistRuntime(data.runtimeChange)
           return
         }
         if (data?.id !== id || !this.pending) return
@@ -131,7 +127,7 @@ export class ComicAdminSession {
             if (this.pending && this.seq === id)
               this.worker.postMessage({ cmd:'answer', callId:id, promptId:data.promptId, value })
           }
-          if (this.mode === 'options' && this.onPrompt) this.onPrompt(data.prompt, answer)
+          if (this.onPrompt) this.onPrompt(data.prompt, answer)
           else answer(null)
           return
         }
@@ -143,7 +139,7 @@ export class ComicAdminSession {
     })
   }
 
-  async load(source: AdminComicSource, requestLimit = 40) {
+  async load(source: AdminComicSource) {
     this.configured = source.source_key
     const input = withRuntime({
       key: this.configured, script: patchComicSourceScript(source.script),
@@ -151,7 +147,7 @@ export class ComicAdminSession {
       publicCategoryPresets: source.is_special === 0,
     })
     const out = await this.request<{ loaded: AdminSource[]; failed: { reason?: string }[] }>(
-      { cmd:'load', mode:this.mode, requestLimit, sources:[input] }, 15000)
+      { cmd:'load', mode:'options', sources:[input] }, 15000)
     const loaded = out.loaded[0]
     if (!loaded) throw issue(out.failed[0]?.reason)
     this.sourceKey = loaded.key

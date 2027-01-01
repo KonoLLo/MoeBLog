@@ -20,7 +20,8 @@ interface AdminComment {
 const emit = defineEmits<{ pendingTotal: [count: number]; unauthorized: [] }>()
 
 const list = ref<AdminComment[]>([])
-const filter = ref('')
+const props = defineProps<{ review?: boolean }>()
+const filter = ref(props.review ? 'pending' : '')
 const page = ref(1)
 const total = ref(0)
 const pageSize = 30

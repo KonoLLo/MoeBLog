@@ -100,14 +100,14 @@ onMounted(load)
     <template v-else>
       <section class="card mb-4 p-5">
         <h3 class="h-sec mb-4">添加节点</h3>
-        <div class="flex flex-wrap items-end gap-2">
+        <div class="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
           <div class="field !mb-0">
-            <label>名称</label>
-            <input v-model="name" class="inp !w-auto min-w-[150px]" maxlength="40" placeholder="如 东京小鸡" />
+            <label for="node-name">名称</label>
+            <input id="node-name" v-model="name" class="inp" maxlength="40" placeholder="如 东京小鸡" />
           </div>
-          <div class="field !mb-0 min-w-[200px] flex-1">
-            <label>备注（可空）</label>
-            <input v-model="note" class="inp" maxlength="100" />
+          <div class="field !mb-0">
+            <label for="node-note">备注（可空）</label>
+            <input id="node-note" v-model="note" class="inp" maxlength="100" />
           </div>
           <button class="btn" :disabled="adding || !name.trim()" @click="add">
             <Loader2 v-if="adding" class="size-4 animate-spin" />

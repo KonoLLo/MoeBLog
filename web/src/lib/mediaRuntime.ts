@@ -1,22 +1,3 @@
-import { rememberBookDiagnostic } from './bookDiagnostics'
-
-/** 只记录受控的阶段、数值和分类，不记录地址、关键词、原始异常或凭据。 */
-type Sample = {
-  type: '小说' | '漫画' | '视频'
-  source: number
-  stage: string
-  ms: number
-  state: string
-  at: number
-}
-const key = 'moe.media.samples.1'
-function samples(): Sample[] {
-  try {
-    return JSON.parse(sessionStorage.getItem(key) || '[]')
-  } catch {
-    return []
-  }
-}
 export function problem(error: unknown) {
   const s = String(error)
   if (/原生能力缺失/.test(s)) return '原生能力缺失'
@@ -34,43 +15,6 @@ export function problem(error: unknown) {
   if (/解析|规则|脚本|不支持|没有实现|syntax/i.test(s)) return '规则异常'
   return '加载失败'
 }
-export async function measure<T>(
-  type: Sample['type'],
-  source: number,
-  stage: string,
-  run: () => Promise<T>,
-  valid?: (data: T) => boolean,
-  incomplete?: (data:T)=>boolean,
-): Promise<T> {
-  const start = performance.now()
-  let state = '正常'
-  try {
-    const data = await run()
-    if(incomplete?.(data)) state='内容不完整'
-    else if (valid && !valid(data)) state = type==='小说' ? '规则无匹配或源站无结果' : '无结果'
-    return data
-  } catch (e) {
-    state = (e as Error)?.name === 'AbortError' ? '' : problem(e)
-    throw e
-  } finally {
-    if (state)
-      try {
-        const entry = {
-          type,
-          source,
-          stage,
-          state,
-          at: Date.now(),
-          ms: Math.round(performance.now() - start),
-        }
-        if(type==='小说')rememberBookDiagnostic(entry)
-        sessionStorage.setItem(key, JSON.stringify([entry, ...samples().slice(0, 79)]))
-      } catch {
-        /* 无痕模式 */
-      }
-  }
-}
-
 /** 设定单次等待预算。即使上游忽略取消信号，调用方也可以结束等待。 */
 export async function within<T>(parent: AbortSignal, ms: number, run: (signal: AbortSignal) => Promise<T>) {
   parent.throwIfAborted()

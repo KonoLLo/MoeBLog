@@ -171,7 +171,7 @@ onMounted(() => {
   <div class="wp">
     <div class="adm-head">
       <div>
-        <p>点开上方条目填写文章信息，可在编辑器工具栏切换预览。</p>
+        <p>展开下方条目填写文章信息，可在编辑器工具栏切换预览。</p>
       </div>
       <div class="adm-tools">
         <button class="btn btn-ghost btn-sm" @click="showAi = !showAi">
@@ -196,7 +196,7 @@ onMounted(() => {
         </summary>
         <div class="meta-body">
           <div class="flex flex-wrap items-end gap-3">
-            <div class="field !mb-0 min-w-[240px] flex-1">
+            <div class="field !mb-0 min-w-0 flex-1">
               <label>标题</label>
               <input v-model="title" class="inp" maxlength="160" placeholder="输入标题…" />
             </div>
@@ -330,6 +330,23 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.wp-editor :deep(.md-editor) {
+  --md-color: var(--text);
+  --md-bk-color: var(--surface);
+  --md-bk-color-outstand: var(--surface-2);
+  --md-border-color: var(--line);
+  --md-hover-color: var(--primary);
+}
+@media (max-width: 959px), (pointer: coarse) {
+  .wp-editor :deep(.md-editor-toolbar-item) {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .wp-editor :deep(.md-editor-toolbar-wrapper) {
+    overscroll-behavior-x: contain;
+  }
+}
 .meta-panel {
   overflow: hidden;
 }
@@ -407,8 +424,7 @@ onMounted(() => {
   .wp {
     display: flex;
     flex-direction: column;
-    /* 顶栏 57 + 工作区上下内边距 20 + 48，扣掉后整页正好一屏、不出现整条滚动 */
-    height: calc(100dvh - 125px);
+    height: calc(100dvh - var(--adm-bar-height) - max(48px, env(safe-area-inset-bottom)));
     min-height: 520px;
   }
   .wp:has(.meta-item[open]) {
@@ -439,6 +455,7 @@ onMounted(() => {
 @media (max-width: 1279px) {
   .wp-body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }
   .wp-editor {
@@ -448,6 +465,6 @@ onMounted(() => {
 }
 @media (max-width: 639px) {
   .wp .adm-tools { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
-  .wp .adm-tools button { min-height: 40px; }
+  .wp .adm-tools button { min-height: var(--touch-target); }
 }
 </style>

@@ -1,5 +1,4 @@
 import { isReadableChapter, findChapter } from './chapterChoice'
-import { measure } from '@/lib/mediaRuntime'
 import { bookLoadFailure, bookLoadMessage } from './bookLoadStatus'
 import { computed, nextTick, ref } from 'vue'
 import { toast } from '@/lib/toast'
@@ -100,14 +99,14 @@ export function useBookDetail(
     const hasInfo = !!src.ruleBookInfo
     infoLoading.value = hasInfo
     const infoTask = hasInfo
-      ? measure('小说',src.sourceId??0,'详情',()=>loadBookInfo(src, bookUrl, { signal, fresh }),bi=>!!(bi.name||bi.author||bi.intro||bi.tocUrl)).catch((e) => {
+      ? loadBookInfo(src, bookUrl, { signal, fresh }).catch((e) => {
           if (isAbortError(e) || signal.aborted) throw e
           if(seq===detailSeq)infoIssue.value=bookLoadMessage('详情',[bookLoadFailure(e)||'failed'])
           return null
         })
       : Promise.resolve(null)
     // 详情规则里带 tocUrl 时目录地址依赖详情结果；否则目录与详情并行拉，同 URL 请求会复用
-    const readDirectory=(url?:string)=>measure('小说',src.sourceId??0,'目录',()=>loadToc(src,bookUrl,url,{signal,fresh}),result=>result.chapters.some(isReadableChapter),result=>!!result.warning)
+    const readDirectory=(url?:string)=>loadToc(src,bookUrl,url,{signal,fresh})
     const tocTask = hasInfo && src.ruleBookInfo?.tocUrl
       ? infoTask.then((bi) => {
           throwIfAborted(signal)

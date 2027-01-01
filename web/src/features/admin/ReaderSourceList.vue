@@ -6,7 +6,7 @@ const props=defineProps<{
   kind:'comic'|'listen'; label:string; sources:T[]; loading:boolean; err:string
   order:ReturnType<typeof useSourceOrder<T>>
 }>()
-const emit=defineEmits<{diagnose:[rows:T[]]; toggle:[row:T]; remove:[id:number]}>()
+const emit=defineEmits<{toggle:[row:T]; remove:[id:number]}>()
 const {
   filter, query, counts, filtered, selected, allVisibleSelected,
   toggleSel, toggleAllVisible, clearSel, move, batch,
@@ -72,7 +72,6 @@ const {
           <span>已选 <b>{{ selected.size }}</b> 个</span>
           <button type="button" class="src-btn" @click="batch('enable')">启用</button>
           <button type="button" class="src-btn" @click="batch('disable')">停用</button>
-          <button type="button" class="src-btn" @click="emit('diagnose', sources.filter(s => selected.has(s.id)))">批量诊断</button>
           <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
           <span class="src-spacer"></span>
           <button type="button" class="src-btn" @click="clearSel">取消选择</button>
@@ -82,14 +81,17 @@ const {
             <thead>
               <tr>
                 <th class="src-check-col">
-                  <input
-                    type="checkbox"
-                    class="src-check"
-                    :checked="allVisibleSelected"
-                    :disabled="!filtered.length"
-                    :aria-label="'全选当前'+label"
-                    @change="toggleAllVisible"
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      class="src-check"
+                      :checked="allVisibleSelected"
+                      :indeterminate="selected.size > 0 && !allVisibleSelected"
+                      :disabled="!filtered.length"
+                      :aria-label="'全选当前'+label"
+                      @change="toggleAllVisible"
+                    />
+                  </label>
                 </th>
                 <th>名称</th>
                 <slot name="head" />
@@ -100,13 +102,15 @@ const {
             <tbody>
               <tr v-for="s in filtered" :key="s.id">
                 <td class="src-check-col">
-                  <input
-                    type="checkbox"
-                    class="src-check"
-                    :checked="selected.has(s.id)"
-                    :aria-label="'选择 ' + s.name"
-                    @change="toggleSel(s.id)"
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      class="src-check"
+                      :checked="selected.has(s.id)"
+                      :aria-label="'选择 ' + s.name"
+                      @change="toggleSel(s.id)"
+                    />
+                  </label>
                 </td>
                 <td>
                   <span class="src-name">
@@ -148,7 +152,6 @@ const {
                       <ChevronDown class="size-3.5" />
                     </button>
                     <slot name="options" :row="s" />
-                    <button type="button" class="src-btn" @click="emit('diagnose',[s])">诊断</button>
                     <slot name="config" :row="s" />
                     <button type="button" class="src-btn danger" title="删除" :aria-label="'删除 ' + s.name" @click="emit('remove',s.id)">
                       <Trash2 class="size-3.5" />删除

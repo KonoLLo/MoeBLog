@@ -7,12 +7,10 @@ import { subscriptionRoutes } from '../subscriptions'
 import { downloadIndex, message, subscriptionUrl } from '../subscriptions/download'
 import { clearVideoSites } from '../subscriptions/video'
 import { videoFeed } from '../subscriptions/videoFeed'
-import { searchSite, type SiteRow } from './sites'
-import { diagnoseVideoSources } from './diagnostics'
 import { embyRoutes } from './emby'
 import { installTmdbAdmin } from './trending'
 
-const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, last_checked_at, last_latency_ms, is_special'
+const SITE_COLUMNS = 'id, name, api_url, protocol, enabled, timeout_ms, is_special'
 
 function readSite(body: Record<string, unknown>) {
   const name = String(body.name ?? '').trim().slice(0, 40)
@@ -40,7 +38,6 @@ export function adminRoutes() {
   admin.use('*', requireAdmin())
   installTmdbAdmin(admin)
   admin.route('/emby', embyRoutes())
-  admin.post('/diagnostics', diagnoseVideoSources)
   admin.route('/subscriptions', subscriptionRoutes('video'))
 
   /**
@@ -55,8 +52,8 @@ export function adminRoutes() {
   /** 采集站列表也进了 KV，后台增删改站点后立刻清掉，保存马上生效。 */
   admin.use('/sites*', async (c, next) => {
     await next()
-    // 健康检查只改后台检测数据，导入则在确有新增时自行清缓存。
-    if (c.req.method === 'POST' && /\/sites\/(?:[^/]+\/check|import)$/.test(c.req.path)) return
+    // 导入在确有新增时自行清缓存。
+    if (c.req.method === 'POST' && c.req.path.endsWith('/sites/import')) return
     if (c.req.method !== 'GET' && c.res.status < 400) {
       await clearVideoSites(c.env)
     }
@@ -182,36 +179,6 @@ export function adminRoutes() {
     const res = await c.env.DB.prepare('DELETE FROM video_sites WHERE id = ?').bind(id).run()
     if (!res.meta.changes) return c.json({ error: '采集站不存在' }, 404)
     return c.json({ ok: true })
-  })
-
-  /** 健康检查：用固定关键词搜一次，记录延迟 */
-  admin.post('/sites/:id/check', async (c) => {
-    const id = Number(c.req.param('id'))
-    if (!Number.isInteger(id)) return c.json({ error: 'ID 无效' }, 400)
-
-    const site = await c.env.DB.prepare(`SELECT ${SITE_COLUMNS} FROM video_sites WHERE id = ?`)
-      .bind(id)
-      .first<SiteRow>()
-    if (!site) return c.json({ error: '采集站不存在' }, 404)
-
-    const started = Date.now()
-    let ok = false
-    let error = ''
-    let count = 0
-    try {
-      const items = await searchSite(site, '测试')
-      ok = true
-      count = items.length
-    } catch (e) {
-      error = (e instanceof Error ? e.message : String(e)).slice(0, 80)
-    }
-    const latency = Date.now() - started
-
-    await c.env.DB.prepare('UPDATE video_sites SET last_checked_at = ?, last_latency_ms = ? WHERE id = ?')
-      .bind(Math.floor(Date.now() / 1000), ok ? latency : null, id)
-      .run()
-
-    return c.json({ ok, count, latency, error })
   })
 
   /** 代理域名白名单。配了规则后，代理只放行这些域名。 */

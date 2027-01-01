@@ -1,0 +1,399 @@
+/* 后台独立配色，也让挂到 body 上的弹窗和选项菜单沿用同一套颜色。 */
+body.is-admin {
+  --bg: #fffefa;
+  --surface: #fff;
+  --surface-2: #f2f7f3;
+  --surface-3: #e4efe8;
+  --text: #263f3b;
+  --dim: #465e58;
+  --faint: #536b65;
+  --line: #d8e3dc;
+  --line-2: #718a81;
+  --primary: #226751;
+  --primary-deep: #174f3c;
+  --primary-soft: #dff3e9;
+  --primary-line: #a7cdbc;
+  --on-primary: #fffef6;
+  --mint-side: #f5f9f5;
+  --mint-wash: #ceeddd;
+  --mint-fill: #274d41;
+  --mint-hover: #316653;
+  --mint-down: #173e33;
+  --mint-switch: #536b65;
+  --mint-switch-hover: #405650;
+  --sketch-note: #fff0bb;
+  --sketch-grass: #acd8b6;
+  --sketch-peony: #ffc2a4;
+  --sketch-lemon: #ffcc58;
+  --sketch-lav: #e6dcfa;
+  --sketch-sky: #c0dff4;
+
+  --sketch-ink: var(--text);
+  --sketch-paper: var(--bg);
+  --switch-on: var(--primary);
+  --color-page: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-2);
+  --color-surface-strong: var(--surface-3);
+  --color-text: var(--text);
+  --color-text-muted: var(--dim);
+  --color-text-subtle: var(--faint);
+  --color-border: var(--line);
+  --color-border-strong: var(--line-2);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-deep);
+  --color-primary-soft: var(--primary-soft);
+  --glow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
+  --mint-hand: KaiTi, 'Kaiti SC', STKaiti, var(--font-ui);
+  --radius-panel: 16px;
+  --radius-control: 10px;
+  --shadow-panel: none;
+  background: var(--bg);
+  color: var(--text);
+}
+html[data-theme="dark"] body.is-admin {
+  --bg: #212b2b;
+  --surface: #273534;
+  --surface-2: #30413f;
+  --surface-3: #3b514c;
+  --text: #e9f1e8;
+  --dim: #c6d8d3;
+  --faint: #bbd0cb;
+  --line: #465955;
+  --line-2: #93aaa0;
+  --primary: #9eddbf;
+  --primary-deep: #bbefd6;
+  --primary-soft: #274e41;
+  --primary-line: #537c6d;
+  --on-primary: #15392c;
+  --mint-side: #192525;
+  --mint-wash: #285147;
+  --mint-fill: #9cdac1;
+  --mint-hover: #b2e9d4;
+  --mint-down: #83c6ad;
+  --mint-switch: #91aaa3;
+  --mint-switch-hover: #b3c6c1;
+  --sketch-note: #584929;
+  --sketch-grass: #537b60;
+  --sketch-peony: #a05d44;
+  --sketch-lemon: #db9f32;
+  --sketch-lav: #4b405e;
+  --sketch-sky: #37566b;
+}
+@media (prefers-contrast: more) {
+  html body.is-admin, html[data-theme] body.is-admin { --line: var(--line-2); --dim: var(--text); --faint: var(--text) }
+}
+
+/* 外壳与工作台 */
+.adm-login { width: min(400px, 100%); margin: auto; padding: max(24px, 8dvh) 16px 32px }
+.adm-login form { padding: clamp(20px, 5vw, 32px) }
+.adm-login .adm-title { font-size: 1.375rem }
+.adm-login .adm-back { margin-bottom: 8px }
+.adm {
+  --adm-bar-height: calc(88px + env(safe-area-inset-top, 0px));
+  --adm-pad: clamp(24px, 3vw, 40px);
+  --adm-gap: 24px;
+  display: grid;
+  grid-template-columns: clamp(232px, 19vw, 264px) minmax(0, 1fr);
+  min-height: 100dvh;
+}
+.adm.is-collapsed { grid-template-columns: 72px minmax(0, 1fr) }
+.adm-side {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px max(20px, env(safe-area-inset-bottom));
+  border-right: 1px solid var(--line);
+  background: var(--mint-side);
+}
+.adm-side > * { flex: none }
+.adm-side-head, .adm-brand, .adm-account, .adm-back, .adm-link, .adm-recent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.adm-side-head { justify-content: space-between; min-height: var(--adm-bar-height); padding-top: env(safe-area-inset-top) }
+.adm-brand { font: 1.25rem var(--font-brand); min-height: 44px; min-width: 0; padding-left: 6px }
+.adm-side .adm-spacer { flex: 1; display: flex; align-items: end; justify-content: center }
+.adm-spacer svg { width: 104px; margin: 24px 0 }
+@media (max-height: 600px) { .adm-spacer svg { display: none } }
+.adm-account { border-top: 1px solid var(--line); padding-top: 16px }
+.adm-owner { flex: 1; min-width: 0; font-size: var(--type-callout) }
+.adm-owner b { font-weight: 550; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.adm-owner small { display: block; color: var(--faint); font-size: var(--type-caption) }
+.adm-avatar {
+  display: grid; place-items: center; flex: none;
+  width: 36px; height: 36px; border-radius: 50%;
+  background: var(--sketch-note); font: 700 1.125rem var(--mint-hand);
+}
+.adm .adm-home { background: var(--primary-soft); color: var(--primary) }
+.adm .adm-home:hover { background: var(--mint-wash); color: var(--primary-deep) }
+.adm.is-collapsed .adm-side { padding-inline: 10px }
+.adm.is-collapsed .adm-side-head { justify-content: center }
+.adm.is-collapsed .adm-side .adm-account { flex-direction: column }
+.adm-work { min-width: 0; margin-inline: auto; width: min(100%, 1480px); padding-inline: var(--adm-pad) }
+.adm-top {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-nav);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: var(--adm-bar-height);
+  gap: 12px;
+  padding-top: env(safe-area-inset-top);
+  background: var(--bg);
+}
+.adm-title {
+  position: relative;
+  isolation: isolate;
+  width: fit-content;
+  font: 700 1.875rem/1.3 var(--mint-hand);
+}
+.adm-title:after {
+  content: ''; position: absolute; z-index: -1; inset: auto -3px 1px; height: .34em;
+  background: var(--mint-wash);
+  clip-path: polygon(2% 29%,78% 0,100% 10%,97% 54%,100% 80%,0 100%,4% 66%);
+}
+.adm-main { min-width: 0; padding-bottom: max(48px, env(safe-area-inset-bottom)) }
+.adm-mobile, .adm-compact-pages { display: none }
+.adm-section { margin-bottom: var(--adm-gap) }
+.adm-pages {
+  display: flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%;
+  padding: 4px; border-radius: 13px; background: var(--surface-2);
+  overflow-x: auto;
+}
+.adm-pages button {
+  display: flex; justify-content: center; align-items: center; gap: 6px;
+  min-height: 40px; padding: 6px 16px; border-radius: 10px;
+  white-space: nowrap; color: var(--dim); font-size: .9375rem; font-weight: 550;
+}
+.adm-pages button:hover { color: var(--primary-deep) }
+.adm-pages [aria-current] {
+  background: var(--surface); color: var(--primary-deep); font-weight: 650;
+  box-shadow: 0 1px 4px var(--line), 0 0 0 1px var(--line);
+}
+.adm-badge { font-size: .75rem; padding: 0 5px; border-radius: 10px; color: var(--on-status); background: var(--err) }
+.adm-welcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 24px;
+  margin-bottom: var(--adm-gap);
+  min-height: 144px;
+  background: color-mix(in srgb, var(--mint-wash) 63%, var(--bg));
+  border-radius: 18px 14px 18px 14px;
+}
+.adm-welcome > div { min-width: 0; overflow-wrap: anywhere }
+.adm-welcome > svg { width: min(43%, 272px); flex: none }
+.adm-welcome h2 { font: 700 1.625rem/1.32 var(--mint-hand); margin-top: 8px }
+.adm-link, .adm-back { color: var(--primary); gap: 4px; font-size: .9375rem; font-weight: 550; min-height: 44px }
+.adm-recent-head { justify-content: space-between; margin-bottom: 4px }
+.adm-recent-head h2 { font-weight: 650; font-size: 1.1875rem }
+.adm-story {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 4px 16px;
+  width: 100%;
+  padding: 12px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.adm-story + .adm-story { border-top: 1px solid var(--line) }
+.adm-thumb { width: 68px; height: 46px; grid-row: 1/3 }
+.adm-story strong { font-size: 1rem; font-weight: 600 }
+.adm-story small { color: var(--faint); font-size: var(--type-caption); grid-column: 2; grid-row: 2 }
+.adm-story .adm-state { grid-area: 1/3/3/4; width: 4.6em; color: var(--dim) }
+.adm-story .adm-state::before { background: var(--sketch-grass); width: 8px; height: 8px; box-shadow: inset 0 0 0 1px var(--line) }
+.adm-story .draft::before { background: var(--sketch-lemon) }
+.adm-edit-icon { grid-area: 1/4/3/5; color: var(--dim) }
+@media (hover:hover) {
+  .adm-story:hover :is(strong,.adm-edit-icon), .adm-brand:hover { color: var(--primary) }
+  .adm-link:hover, .adm-back:hover, .adm-story:hover strong {
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--primary) 50%, transparent);
+    text-underline-offset: .24em;
+  }
+}
+@media (hover:hover) and (prefers-reduced-motion:no-preference) {
+  .adm-edit-icon { transition: transform .14s ease }
+  .adm-story:hover .adm-edit-icon { transform: rotate(-9deg) scale(1.12) }
+}
+@media (max-width:959px) {
+  .adm, .adm.is-collapsed {
+    --adm-pad: 16px;
+    --adm-gap: 16px;
+    --adm-bar-height: calc(68px + env(safe-area-inset-top, 0px));
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .adm-side { display: none }
+  .adm-work {
+    padding-inline: max(var(--adm-pad), env(safe-area-inset-left)) max(var(--adm-pad), env(safe-area-inset-right));
+  }
+  .adm-top {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+    gap: 4px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: var(--adm-gap);
+  }
+  .adm-title { font-size: 1.375rem }
+  #admin-page-actions { justify-self: end }
+  #admin-page-actions :is(.adm-write,.st-save) {
+    font-size: .9375rem; gap: 5px; padding-inline: 12px; min-width: 0; white-space: nowrap;
+  }
+  .adm-mobile { display: block; justify-self: start }
+  .adm-burger {
+    display: inline-flex; min-width: 44px; min-height: 44px; gap: 6px; align-items: center;
+    font-size: .9375rem; font-weight: 600; color: var(--primary);
+  }
+  .adm-drawer {
+    position: absolute; top: calc(100% - 4px); left: 0;
+    width: min(268px, 100%); max-height: calc(100dvh - var(--adm-bar-height) - max(12px, env(safe-area-inset-bottom)));
+    overflow: auto; overscroll-behavior: contain; padding: 10px;
+    background: var(--bg); border: 1px solid var(--line); border-radius: 16px;
+    box-shadow: var(--sh-3);
+  }
+  .adm-drawer .adm-account { border: 0; padding: 4px 4px 6px 12px }
+  .adm-drawer .adm-back { border-top: 1px solid var(--line); gap: 12px; padding: 12px 12px 8px; margin-top: 4px }
+}
+@media (max-width:640px) {
+  .adm-pages { width: 100%; gap: 0 }
+  .adm-pages button { flex: 1; font-size: .875rem; min-height: 44px; padding-inline: 6px }
+  .many-tabs .adm-pages { display: none }
+  .many-tabs .adm-compact-pages { display: block }
+  .adm-welcome { min-height: 116px; padding: 12px 12px 12px 16px }
+  .adm-welcome > svg { width: 42% }
+  .adm-welcome h2 { font-size: 1.3125rem }
+  .adm-link { font-size: .875rem }
+  .adm-story { grid-template-columns: auto minmax(0,1fr) auto; column-gap: 12px }
+  .adm-story .adm-state { grid-area: 2/3; width: auto }
+  .adm-story strong { grid-column: 2/4 }
+  .adm-edit-icon { display: none }
+  .adm-thumb { width: 56px; height: 40px }
+}
+@media (max-width:359px) {
+  .adm-title { font-size: 1.25rem }
+  #admin-page-actions :is(.adm-write,.st-save) { font-size: .875rem; padding-inline: 8px; gap: 4px }
+  .adm-story { column-gap: 8px }
+  .adm-thumb { width: 44px }
+  .adm-welcome > svg { width: 38% }
+  .adm-welcome .adm-link { gap: 2px }
+  .adm-pages button { font-size: .8125rem; padding-inline: 4px }
+}
+
+/* 仅实心按钮改变填色，选项、开关与文章行分别处理交互。 */
+/* 启用和禁用时前景与底色同步切换，避免深浅色过渡时文字短暂消失。 */
+body.is-admin .btn { transition-property: transform, box-shadow, border-color }
+:is(.adm,.adm-login) .btn:not(.btn-ghost,.btn-soft,.bg-err,.adm-src .btn,:disabled), .adm-src .btn.src-primary:enabled {
+  color: var(--on-primary);
+  background: var(--mint-fill);
+  border-color: transparent;
+  border-radius: 12px 10px 12px 10px;
+  box-shadow: 0 2px 0 color-mix(in srgb,var(--text) 28%,transparent);
+}
+:is(.adm,.adm-login) .btn:not(.btn-ghost,.btn-soft,.bg-err,.adm-src .btn,:disabled):hover, .adm-src .btn.src-primary:enabled:hover {
+  background: var(--mint-hover); color: var(--on-primary);
+}
+:is(.adm,.adm-login) .btn:not(.btn-ghost,.btn-soft,.bg-err,.adm-src .btn,:disabled):active, .adm-src .btn.src-primary:enabled:active {
+  background: var(--mint-down); box-shadow: none; filter: none;
+}
+body.is-admin .btn.bg-err { background: var(--err); color: var(--on-status) }
+body.is-admin .btn:disabled { opacity: 1; color: var(--faint); background: var(--surface-2); box-shadow: none }
+body.is-admin .ico { width: 44px; height: 44px }
+body.is-admin .adm-top .adm-title:focus { outline: none }
+body.is-admin .adm-main .card, body.is-admin .adm-login .card { border-radius: var(--radius-panel); box-shadow: none }
+@media(min-width:768px) { body.is-admin .adm-list :is(td, th) { padding-block: 12px } }
+body.is-admin .adm-list tbody tr:hover { background: transparent }
+body.is-admin .adm-list-head .adm-tools { background: var(--surface-2); border-color: transparent }
+body.is-admin .adm-list-head button.chip.on { background: var(--surface); color: var(--primary); box-shadow: var(--sh-1) }
+body.is-admin :where(.field) { min-width: 0; gap: 8px }
+body.is-admin .field > label { font-size: .875rem }
+body.is-admin :is(.inp, .ta) { min-width: 0; border: 1px solid var(--line); border-radius: 11px }
+body.is-admin :is(.inp, .ta):focus, body.is-admin .sel-btn.open {
+  border-color: var(--primary); box-shadow: var(--glow);
+}
+body.is-admin :is(a,button,summary,input,select,textarea):focus-visible {
+  outline: 2px solid var(--primary); outline-offset: 2px;
+}
+body.is-admin .adm-main :is(a,button,summary,input,select,textarea) {
+  scroll-margin-block-start: calc(var(--adm-bar-height) + 76px);
+}
+body.is-admin .sw { background: transparent }
+body.is-admin .sw:not(.on)::before { background: var(--mint-switch) }
+body.is-admin .sw i { background: var(--on-primary) }
+@media (hover:hover) {
+  body.is-admin .sw:enabled:hover::before { filter: none; background: var(--mint-switch-hover) }
+  body.is-admin .sw.on:enabled:hover::before { background: var(--primary-deep) }
+}
+
+/* 保留原生 input 的表单、键盘和部分选中状态。 */
+body.is-admin input[type="checkbox"] {
+  appearance: none; flex: none; display: inline-grid; place-content: center;
+  width: 20px; height: 20px; border-radius: 6px 5px;
+  border: 1.5px solid var(--line-2); background: var(--surface);
+  color: var(--on-primary); vertical-align: middle; cursor: pointer;
+}
+body.is-admin input[type="checkbox"]:is(:checked,:indeterminate) {
+  background: var(--primary); border-color: var(--primary);
+}
+body.is-admin input[type="checkbox"]:checked::before {
+  content: ''; width: 14px; height: 14px; background: currentColor;
+  clip-path: polygon(4% 46%,15% 35%,39% 61%,86% 10%,98% 21%,40% 87%);
+}
+body.is-admin input[type="checkbox"]:indeterminate::before {
+  content: ''; width: 11px; height: 2.5px; border-radius: 2px; background: currentColor; clip-path: none;
+}
+body.is-admin input[type="checkbox"]:disabled { cursor: not-allowed; opacity: .55 }
+body.is-admin label:has(> input[type="checkbox"]) { cursor: pointer; min-height: 44px; align-content: center }
+@media (hover:hover) {
+  body.is-admin input[type="checkbox"]:enabled:hover { border-color: var(--primary); background: var(--primary-soft) }
+  body.is-admin input[type="checkbox"]:enabled:is(:checked,:indeterminate):hover { background: var(--primary-deep) }
+}
+@media (forced-colors:active) {
+  body.is-admin input[type="checkbox"] { appearance: auto }
+  body.is-admin input[type="checkbox"]::before { display: none }
+}
+body.is-admin .sel-list { border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--sh-2) }
+body.is-admin .sel-item { min-height: 44px; color: var(--text); padding: 8px 10px }
+body.is-admin .sel-item.on { background: var(--primary-soft); color: var(--primary-deep); font-weight: 600 }
+body.is-admin .sel-item:not(.on):hover { background: var(--surface-2) }
+body.is-admin :is(.sel-btn,select.inp:not([multiple])) {
+  border: 1px solid var(--line-2); background-color: var(--surface); cursor: pointer;
+}
+body.is-admin :is(.sel-btn,select.inp:not([multiple])):enabled:hover { border-color: var(--primary) }
+/* 支持自定义原生选单的浏览器显示右侧对勾，其他浏览器沿用系统选择器。 */
+@supports (appearance: base-select) {
+  body.is-admin select.inp:not([multiple]), body.is-admin select.inp:not([multiple])::picker(select) { appearance: base-select }
+  body.is-admin select.inp:not([multiple]) { align-items: center; padding-right: 12px }
+  body.is-admin select.inp::picker-icon { color: var(--primary) }
+  body.is-admin select.inp:open::picker-icon { transform: rotate(180deg) }
+  body.is-admin select.inp::picker(select) {
+    padding: 5px; margin-block: 6px; border-radius: 14px; border: 1px solid var(--line);
+    color: var(--text); background: var(--surface); box-shadow: var(--sh-2);
+  }
+  body.is-admin select.inp:not([multiple]) option { min-height: 44px; padding: 8px 10px; border-radius: 9px }
+  body.is-admin select.inp option::checkmark { order: 1; margin-left: auto }
+  body.is-admin select.inp option:enabled:hover { background: var(--surface-2) }
+  body.is-admin select.inp option:checked { background: var(--primary-soft); color: var(--primary-deep); font-weight: 600 }
+}
+@media (pointer:coarse), (max-width:959px) {
+  body.is-admin :is(.btn, .adm-pages button, .inp, .st-tab, .ico, .src-btn) { min-height: 44px }
+  body.is-admin :is(input.inp, textarea.ta, select.inp) { font-size: max(1rem, 16px) }
+  body.is-admin input[type="checkbox"] { width: 22px; height: 22px }
+}
+
+@media (max-width:640px) {
+  body.is-admin .adm-tools { min-width: 0; max-width: 100% }
+  body.is-admin .adm-list-head button.chip { padding-inline: 8px; min-height: 44px }
+  body.is-admin .adm-main .card { overflow-wrap: anywhere }
+  body.is-admin .adm-head { gap: 12px; margin-bottom: 16px }
+  body.is-admin .adm-list tbody tr { padding: 12px 16px; gap: 8px }
+  body.is-admin .adm-list tbody tr td { min-width: 0 }
+}

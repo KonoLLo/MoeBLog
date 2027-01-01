@@ -1,6 +1,5 @@
 import { chapterUrls, isReadableChapter, nextReadableChapter, chapterPrefetchKey, readable } from './chapterChoice'
 import type { PreparedBody } from './editionSource'
-import { measure } from '@/lib/mediaRuntime'
 import { canLoadBookBody } from './bookLoadStatus'
 import { confirmDialog } from '@/lib/confirm'
 import { offline, savedChapter, type SavedEntry, type SavedText } from '@/features/reader/readerLocal'
@@ -142,9 +141,9 @@ export function useBookReader(
     if(!readable(stored)&&!canLoadBookBody(!!tocIssue.value,!!src.ruleContent?.nextContentUrl,nextChapterUrls))
       throw Error('目录未完整载入，无法确认本章分页边界，请重试目录')
 
-    const text = readable(stored) ? stored : await measure('小说',src.sourceId??0,'正文',()=>prefetchScope.take(
+    const text = readable(stored) ? stored : await prefetchScope.take(
       chapterPrefetchKey(bodyKey(chapter,chapter.url),nextChapterUrls), signal, active => chapterContent(src, chapter, { signal: active, fresh, nextChapterUrls }),
-    ),readable)
+    )
     signal.throwIfAborted()
     if (!readable(text)) throw new Error('书源未返回有效正文，请重试或返回目录换源。')
 

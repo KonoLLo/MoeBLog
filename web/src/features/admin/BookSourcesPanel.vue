@@ -4,11 +4,10 @@ import DefaultSource from "./DefaultSource.vue"
 import SourceSubscriptions from './SourceSubscriptions.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
-import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ChevronDown, ChevronUp, Loader2, Plus, Search, Settings2, Trash2, Upload } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
-import { bookDiagnosticsCsv,isBookAnomaly,readBookDiagnostics,type BookDiagnostic } from '@/lib/bookDiagnostics'
 import BookRuleEditor from './BookRuleEditor.vue'
 import { useSourceOrder } from './sourceOrder'
 import SourceConfigModal from './SourceConfigModal.vue'
@@ -37,28 +36,8 @@ const emit = defineEmits<{ unauthorized: [] }>()
 const BAPI = '/api/read/admin'
 
 const sources = ref<BookSourceRow[]>([])
-const SourceDiagnostics = defineAsyncComponent(() => import('./SourceDiagnostics.vue'))
-const diagnosticTargets = ref<BookSourceRow[]>([])
 const editor=ref<BookSourceRow>()
-const exceptionsOnly=ref(false)
 function editRule(id:number){editor.value=sources.value.find(s=>s.id===id)}
-const diagnosticRows=ref<BookDiagnostic[]>([])
-const diagnosticSource=ref(0)
-const diagnosticNames=computed(()=>new Map(sources.value.map(s=>[s.id,s.name])))
-const diagnosticVisible=computed(()=>diagnosticRows.value.filter(r=>diagnosticNames.value.has(r.source)&&
-  (!diagnosticSource.value||r.source===diagnosticSource.value)&&(!exceptionsOnly.value||isBookAnomaly(r.state))))
-function refreshDiagnostics(){diagnosticRows.value=readBookDiagnostics()}
-function exportDiagnostics(){
-  refreshDiagnostics()
-  const rows=diagnosticVisible.value
-  if(!rows.length)return toast('本次会话暂无诊断记录','info')
-  const link=document.createElement('a')
-  const url=URL.createObjectURL(new Blob([bookDiagnosticsCsv(rows)],{type:'text/csv;charset=utf-8'}))
-  link.href=url
-  link.download='book-diagnostics.csv'
-  link.click()
-  setTimeout(()=>URL.revokeObjectURL(url),15000)
-}
 const loading = ref(true)
 const err = ref('')
 
@@ -92,7 +71,6 @@ async function load() {
   try {
     const r = await api<{ sources: BookSourceRow[] }>(BAPI + '/sources')
     sources.value = r.sources
-    refreshDiagnostics()
 
   } catch (e: any) {
     if (e?.status === 401) return emit('unauthorized')
@@ -231,7 +209,6 @@ onMounted(() => {
       </div>
     </div>
 
-
     <section v-if="importResult" class="card p-4 text-sm space-y-2" role="status">
       <div class="flex items-center justify-between gap-2">
         <strong>导入结果：成功 {{ importResult.added }}，跳过 {{ importResult.skipped }}</strong>
@@ -247,31 +224,7 @@ onMounted(() => {
       <p v-if="(importResult.issues?.length || 0)===100 || (importResult.warnings?.length || 0)===100" class="text-dim">最多显示 100 条跳过原因及 100 条提醒。</p>
     </section>
 
-    <SourceDiagnostics v-if="diagnosticTargets.length" kind="book" :targets="diagnosticTargets" @close="diagnosticTargets = []; refreshDiagnostics()" />
     <BookRuleEditor v-if="editor" :target="editor" @close="editor=undefined" @saved="editor=undefined;load()" @unauthorized="emit('unauthorized')" />
-
-    <details v-if="!loading && !err" class="card p-4">
-      <summary class="cursor-pointer font-semibold">本次阅读链路诊断（{{ diagnosticRows.filter(r=>diagnosticNames.has(r.source)).length }} 个阶段结果）</summary>
-      <p class="mt-2 text-sm text-dim">汇总此标签页阅读时各阶段最近记录。各阶段时间可能不同，未执行的阶段保留旧记录。仅记录编号、阶段、状态和时间。</p>
-      <div class="flex flex-wrap items-center gap-2 mt-3">
-        <select v-model.number="diagnosticSource" class="inp" aria-label="按书源筛选诊断">
-          <option :value="0">全部书源</option>
-          <option v-for="s in sources" :key="s.id" :value="s.id">{{ s.name }}</option>
-        </select>
-        <label class="flex items-center gap-1"><input v-model="exceptionsOnly" type="checkbox" class="src-check"/>仅异常记录</label>
-        <button type="button" class="btn btn-soft btn-sm" @click="refreshDiagnostics">刷新本机记录</button>
-        <button type="button" class="btn btn-ghost btn-sm" @click="exportDiagnostics">导出摘要</button>
-      </div>
-      <div v-if="diagnosticVisible.length" class="max-h-96 overflow-auto mt-3">
-        <table class="tbl">
-          <thead><tr><th>书源</th><th>阶段</th><th>结果</th><th>耗时</th><th>检查时间</th></tr></thead>
-          <tbody><tr v-for="r in diagnosticVisible" :key="r.source+':'+r.stage">
-            <td>{{ diagnosticNames.get(r.source) }}</td><td>{{ r.stage }}</td><td>{{ r.state }}</td><td>{{ r.ms }} ms</td><td>{{ new Date(r.at).toLocaleTimeString() }}</td>
-          </tr></tbody>
-        </table>
-      </div>
-      <p v-else class="mt-3 text-sm text-faint">暂无记录。可在同一标签页正常使用小说阅读，再返回这里查看结果。</p>
-    </details>
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
       <Loader2 class="size-5 animate-spin" />加载中…
@@ -317,7 +270,6 @@ onMounted(() => {
           <span>已选 <b>{{ selected.size }}</b> 个</span>
           <button type="button" class="src-btn" @click="batch('enable')">启用</button>
           <button type="button" class="src-btn" @click="batch('disable')">停用</button>
-          <button type="button" class="src-btn" @click="diagnosticTargets = sources.filter(s => selected.has(s.id))">批量诊断</button>
           <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
           <span class="src-spacer"></span>
           <button type="button" class="src-btn" @click="clearSel">取消选择</button>
@@ -327,14 +279,17 @@ onMounted(() => {
             <thead>
               <tr>
                 <th class="src-check-col">
-                  <input
-                    type="checkbox"
-                    class="src-check"
-                    :checked="allVisibleSelected"
-                    :disabled="!filtered.length"
-                    aria-label="全选当前小说书源"
-                    @change="toggleAllVisible"
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      class="src-check"
+                      :checked="allVisibleSelected"
+                      :indeterminate="selected.size > 0 && !allVisibleSelected"
+                      :disabled="!filtered.length"
+                      aria-label="全选当前小说书源"
+                      @change="toggleAllVisible"
+                    />
+                  </label>
                 </th>
                 <th>名称</th>
                 <th>大小</th>
@@ -345,13 +300,15 @@ onMounted(() => {
             <tbody>
               <tr v-for="s in filtered" :key="s.id">
                 <td class="src-check-col">
-                  <input
-                    type="checkbox"
-                    class="src-check"
-                    :checked="selected.has(s.id)"
-                    :aria-label="'选择 ' + s.name"
-                    @change="toggleSel(s.id)"
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      class="src-check"
+                      :checked="selected.has(s.id)"
+                      :aria-label="'选择 ' + s.name"
+                      @change="toggleSel(s.id)"
+                    />
+                  </label>
                 </td>
                 <td>
                   <span class="src-name">
@@ -392,7 +349,6 @@ onMounted(() => {
                     >
                       <ChevronDown class="size-3.5" />
                     </button>
-                    <button type="button" class="src-btn" @click="diagnosticTargets = [s]">诊断</button>
                     <button type="button" class="src-btn" aria-label="编辑规则" @click="editRule(s.id)">
                       <span><span class="hidden min-[380px]:inline">编辑</span>规则</span>
                     </button>

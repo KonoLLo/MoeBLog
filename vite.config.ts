@@ -126,7 +126,7 @@ export default defineConfig(() => {
             if (id.endsWith('/features/emby/client.ts') || id.endsWith('/shared/media/emby.ts')) return 'emby-client'
             // 阅读组件和图片依赖一起加载，避免首页引入书源解析逻辑、阅读页引入 Emby 追剧组件。
             if (/\/(MediaGrid|PageNav|BrowsePanel|BrowseBar|SearchBar|MediaCard|LazyImage|ReaderImage|SelectMenu)\.vue/.test(id)
-              || /\/web\/src\/(styles\/(polish|edition)\.css|lib\/(ownerProgress|mediaRuntime|bookDiagnostics|imageQueue|imageProxy)\.ts)$/.test(id)
+              || /\/web\/src\/(styles\/(polish|edition)\.css|lib\/(ownerProgress|mediaRuntime|imageQueue|imageProxy)\.ts)$/.test(id)
               || /\/(usePanelFocus|legadoAddress|legadoDataCarrier|publicBookImage|sniffImageMime)\.ts$/.test(id)) return 'media'
             const mode = id.match(/\/@codemirror\/legacy-modes\/mode\/([\w-]+)\.js$/)
             if (mode) return 'editor-' + mode[1]

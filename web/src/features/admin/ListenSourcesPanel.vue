@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import '@/styles/source-admin.css'
-import { defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { ChevronDown, Download, Loader2, Settings2, Upload } from 'lucide-vue-next'
 import { ApiError } from '@/lib/api'
 import { confirmDialog } from '@/lib/confirm'
@@ -13,17 +13,24 @@ import SourceModal from './SourceModal.vue'
 import ReaderSourceList from './ReaderSourceList.vue'
 import { useSourceOrder } from './sourceOrder'
 import { useListenSources } from './listenSources'
-import type { ListenTarget } from './listenSourceCheck'
+
+interface ListenSourceRow {
+  id: number
+  name: string
+  enabled: number
+  is_special: number
+  origin: string
+  source_key: string
+  version: string
+}
 
 const emit=defineEmits<{unauthorized:[]}>()
-const SourceDiagnostics=defineAsyncComponent(()=>import('./SourceDiagnostics.vue'))
 const {state,client,save,change,load:read,rowId,importUrl}=useListenSources()
-const sources=ref<ListenTarget[]>([])
-const diagnosticTargets=ref<ListenTarget[]>([])
+const sources=ref<ListenSourceRow[]>([])
 const loading=ref(true)
 const err=ref('')
 const address=ref('')
-const modal=ref<'import'|ListenTarget>()
+const modal=ref<'import'|ListenSourceRow>()
 const busy=ref(false)
 const name=ref('')
 
@@ -61,7 +68,7 @@ async function run(task:()=>Promise<void>) {
     else toast(e instanceof TypeError?'无法读取订阅，请检查地址和网络':e instanceof Error?e.message:'操作失败','err')
   } finally { busy.value=false }
 }
-function toggle(s:ListenTarget) {
+function toggle(s:ListenSourceRow) {
   return run(async()=>{
     await change(s.source_key,{enabled:!s.enabled})
     toast(s.enabled?'已停用':'已启用','ok')
@@ -74,7 +81,7 @@ async function remove(id:number) {
     toast('已删除','ok')
   })
 }
-function open(target:'import'|ListenTarget) {
+function open(target:'import'|ListenSourceRow) {
   modal.value=target
   address.value=target==='import'?'':target.origin+'/listen/index.json'
   name.value=target==='import'?'':target.name
@@ -99,7 +106,7 @@ function submit() {
 <template>
   <div class="adm-src">
     <ReaderSourceList kind="listen" label="听书源" :sources="sources" :loading="loading" :err="err" :order="order"
-      @toggle="toggle" @remove="remove" @diagnose="diagnosticTargets=$event">
+      @toggle="toggle" @remove="remove">
       <template #lead>支持 MoeSource 听书订阅。特殊源不参与前台搜索。</template>
       <template #actions>
         <DefaultSource kind="listen" :items="sources" :default-id="state.defaultId" :save-default="defaultId=>save({defaultId})" />
@@ -144,6 +151,6 @@ function submit() {
         </button>
       </template>
     </SourceModal>
-    <SourceDiagnostics v-if="diagnosticTargets.length" kind="listen" :targets="diagnosticTargets" @close="diagnosticTargets=[]" />
+
   </div>
 </template>

@@ -1,6 +1,6 @@
 import { featuredOrder, loadFeatured } from '@/features/reader/discoveryRows'
 import { loadSiteConfig } from '@/lib/siteConfig'
-import { measure, within } from '@/lib/mediaRuntime'
+import { within } from '@/lib/mediaRuntime'
 import { bookLoadFailure, bookLoadMessage, doNotRetryBookLoad, type BookLoadState } from './bookLoadStatus'
 import { computed, ref, watch } from 'vue'
 import { isAbortError, onAbort } from '@/lib/abort'
@@ -91,9 +91,7 @@ export function useBookDiscovery(
             })
             if (signal.aborted) return
           }
-          const declared = await measure('小说', src.sourceId ?? 0, '分类定义',
-            () => within(signal, 9500, active => parseExploreUrl(src, { signal: active, fresh })),
-            items => items.length > 0)
+          const declared = await within(signal, 9500, active => parseExploreUrl(src, { signal: active, fresh }))
           if (signal.aborted) return
           // 旧书源可以仅用发现列表规则读取其首页。存在声明时只采用声明中的有效栏目。
           const entries: ExploreCategory[] = declared.length || src.exploreUrl?.trim() ? declared : [{ name: '书源首页', url: '' }]
@@ -116,9 +114,7 @@ export function useBookDiscovery(
             if (blocked) return null
             let list: BookItem[]
             try {
-              list = await measure('小说', src.sourceId ?? 0, '发现',
-                () => within(signal, 9500, active => exploreCategory(src, category.url, 1, { signal: active, fresh })),
-                items => items.length > 0)
+              list = await within(signal, 9500, active => exploreCategory(src, category.url, 1, { signal: active, fresh }))
             } catch (error) {
               const state = bookLoadFailure(error)
               if (doNotRetryBookLoad(state)) blocked = true

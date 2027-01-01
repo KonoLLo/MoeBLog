@@ -8,7 +8,7 @@ export interface SourceRow {
   is_special?: number
 }
 
-// 前台与后台诊断使用相同的源地址和站点兼容处理。坏规则仍保留在前台列表中。
+// 统一处理源地址和站点兼容规则。坏规则仍保留在前台列表中。
 export function bookSourceFromRow(row: SourceRow, strict = false): BookSource {
   let rule: Partial<BookSource> = {}
   try {

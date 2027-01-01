@@ -1,7 +1,7 @@
 import { useSearchPages, type SearchMode } from '@/features/reader/useSearchPages'
 import { groupResults, searchAuthor } from '@/features/reader/searchGroups'
 import { comicLabels } from './comicShelfScan'
-import { measure, within } from '@/lib/mediaRuntime'
+import { within } from '@/lib/mediaRuntime'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { isAbortError, RequestScope } from '@/lib/abort'
 import { callSource, type Comic } from './comicWorker'
@@ -195,10 +195,9 @@ export function useComicSearch({ stage, err }: ComicNavigation, registry: ComicS
         id: sourceIds.get(key)!,
         name: sourceName(key),
         async load(batchNo: number) {
-          const value = await measure('漫画', sourceIds.get(key)!, '搜索',
-            () => within(signal, 15000, active => callSource<SearchOut>(
-              key, 'search', [kw, filters.get(key) ?? [], batchNo], undefined, active,
-            )), r => !!r?.comics?.length).catch(error => {
+          const value = await within(signal, 15000, active => callSource<SearchOut>(
+            key, 'search', [kw, filters.get(key) ?? [], batchNo], undefined, active,
+          )).catch(error => {
               if (seq === searchSeq && !signal.aborted && key === 'comicabc' && srcKey.value === key &&
                   /浏览器验证|403/.test(String(error))) comicBlocked.value = true
               throw error

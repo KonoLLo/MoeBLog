@@ -3,7 +3,6 @@ import '@/styles/source-admin.css'
 import SiteSettingsPanel from './SiteSettingsPanel.vue'
 import SourceSubscriptions from './SourceSubscriptions.vue'
 import TmdbSettings from './TmdbSettings.vue'
-import VideoSourceDiagnostics from './VideoSourceDiagnostics.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -16,7 +15,6 @@ const filterVisited = ref(false)
 const embyVisited = ref(false)
 const EmbyServers = defineAsyncComponent(() => import('./EmbyServers.vue'))
 
-
 interface VideoSite {
   id: number
   name: string
@@ -24,7 +22,6 @@ interface VideoSite {
   protocol: string
   enabled: number
   is_special: number
-  last_latency_ms: number | null
   timeout_ms: number
 }
 interface ProxyRule {
@@ -43,7 +40,6 @@ const sites = ref<VideoSite[]>([])
 const rules = ref<ProxyRule[]>([])
 const loading = ref(true)
 const err = ref('')
-const checking = ref(new Set<number>())
 
 const name = ref('')
 const apiUrl = ref('')
@@ -156,24 +152,6 @@ function onTimeoutChange(s: VideoSite, e: Event) {
   const sec = Math.min(10, Math.max(1, Number(el.value) || 3))
   el.value = String(sec)
   saveTimeout(s, Math.round(sec * 1000))
-}
-
-async function check(s: VideoSite) {
-  if (checking.value.has(s.id)) return
-  checking.value.add(s.id)
-  try {
-    const r = await api<{ ok: boolean; count: number; latency: number; error?: string }>(
-      VAPI + '/sites/' + s.id + '/check',
-      { method: 'POST' },
-    )
-    const current = sites.value.find(site => site.id === s.id)
-    if (current) current.last_latency_ms = r.ok ? r.latency : null
-    toast(r.ok ? `可用，${r.count} 条结果，${r.latency}ms` : `不可用：${r.error}`, r.ok ? 'ok' : 'err')
-  } catch (e) {
-    toast(e instanceof Error ? e.message : '检测失败', 'err')
-  } finally {
-    checking.value.delete(s.id)
-  }
 }
 
 async function removeSite(id: number) {
@@ -318,7 +296,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <span>已选 <b>{{ selected.size }}</b> 个</span>
           <button type="button" class="src-btn" @click="batch('enable')">启用</button>
           <button type="button" class="src-btn" @click="batch('disable')">停用</button>
-          <VideoSourceDiagnostics :sites="sites" :selected="selected" @unauthorized="emit('unauthorized')" />
+
           <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
           <span class="src-spacer"></span>
           <button type="button" class="src-btn" @click="clearSel">取消选择</button>
@@ -328,19 +306,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             <thead>
               <tr>
                 <th class="src-check-col">
-                  <input
-                    type="checkbox"
-                    class="src-check"
-                    :checked="allVisibleSelected"
-                    :disabled="!filtered.length"
-                    aria-label="全选当前采集站"
-                    @change="toggleAllVisible"
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      class="src-check"
+                      :checked="allVisibleSelected"
+                      :indeterminate="selected.size > 0 && !allVisibleSelected"
+                      :disabled="!filtered.length"
+                      aria-label="全选当前采集站"
+                      @change="toggleAllVisible"
+                    />
+                  </label>
                 </th>
                 <th>名称</th>
                 <th>接口地址</th>
                 <th>协议</th>
-                <th>响应</th>
                 <th>超时</th>
                 <th>启用</th>
                 <th>操作</th>
@@ -349,24 +329,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             <tbody>
               <tr v-for="s in filtered" :key="s.id">
                 <td class="src-check-col">
-                  <input
-                    type="checkbox"
-                    class="src-check"
-                    :checked="selected.has(s.id)"
-                    :aria-label="'选择 ' + s.name"
-                    @change="toggleSel(s.id)"
-                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      class="src-check"
+                      :checked="selected.has(s.id)"
+                      :aria-label="'选择 ' + s.name"
+                      @change="toggleSel(s.id)"
+                    />
+                  </label>
                 </td>
                 <td><span class="src-name"><strong :title="s.name + ' · ' + s.api_url">{{ s.name }}</strong> <SourceLevelControl :endpoint="VAPI + '/sites/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" /></span></td>
                 <td class="src-secondary">
                   <span class="src-mono src-ellipsis" :title="s.api_url">{{ s.api_url }}</span>
                 </td>
                 <td class="src-secondary"><span class="src-pill">{{ s.protocol === 'xml' ? 'XML' : 'JSON' }}</span></td>
-                <td class="src-status">
-                  <span class="src-pill" :class="{ ok: s.last_latency_ms != null, dot: s.last_latency_ms != null }">
-                    {{ s.last_latency_ms != null ? `${s.last_latency_ms} ms` : '未检测' }}
-                  </span>
-                </td>
                 <td>
                   <span class="src-timeout">
                     <input
@@ -415,10 +392,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                     >
                       <ChevronDown class="size-3.5" />
                     </button>
-                    <button type="button" class="src-btn accent" :disabled="checking.has(s.id)" @click="check(s)">
-                      <template v-if="checking.has(s.id)"><Loader2 class="size-4 animate-spin" /><span class="sr-only">检测中</span></template>
-                      <template v-else>检测</template>
-                    </button>
                     <button type="button" class="src-btn danger" title="删除" :aria-label="'删除 ' + s.name" @click="removeSite(s.id)">
                       <Trash2 class="size-3.5" />删除
                     </button>
@@ -426,7 +399,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 </td>
               </tr>
               <tr v-if="!filtered.length">
-                <td colspan="8" class="src-empty-cell">
+                <td colspan="7" class="src-empty-cell">
                   <div class="src-empty">{{ sites.length ? '没有匹配的采集站' : '还没有采集站' }}</div>
                 </td>
               </tr>

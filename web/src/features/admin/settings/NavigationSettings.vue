@@ -154,10 +154,13 @@ const {
   cursor: not-allowed;
 }
 
-@media (max-width: 760px) {
+@media (pointer: coarse), (max-width: 959px) {
+  .nav-op { width: var(--touch-target); height: var(--touch-target) }
+}
+@container (max-width: 760px) {
   .nav-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--color-border);
     border-radius: var(--r-s);
     background: var(--color-surface-muted);
@@ -166,8 +169,11 @@ const {
     grid-column: 1 / -1;
   }
   .nav-ops {
-    grid-column: 1 / -1;
+    grid-column: 2;
     justify-content: flex-end;
   }
+}
+@container (max-width: 396px) {
+  .nav-ops { grid-column: 1 / -1 }
 }
 </style>

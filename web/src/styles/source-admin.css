@@ -1,156 +1,25 @@
-/* =====================================================================
-   内容源工作区
-   ---------------------------------------------------------------------
-   视频 / 漫画 / 小说 / 音乐四个后台页面共用一套蓝灰工作台外观。
-   所有规则都限定在 .adm-src（以及 .adm-work.is-source 的页面底色）内，
-   不影响后台其余页面；列表与卡片默认铺满内容区，不设 max-width。
-   ===================================================================== */
-
-.adm-work.is-source,
+/* 四类源沿用后台配色。弹窗有自己的 .adm-src 容器。 */
 .adm-src {
   --src-control: 40px;
-  --src-small: 34px;
-  --src-bg: #f4f4f6;
-  --src-paper: #ffffff;
-  --src-ink: #202024;
-  --src-muted: #4f4f57;
-  --src-line: #d4d4d9;
-  --src-wash: #ededf0;
-  --src-accent: #0756ad;
-  --src-active: #e8f2ff;
-  --src-good: #186b3f;
-  --src-good-bg: #e4f3e9;
-  --src-warn: #795000;
-  --src-warn-bg: #fff1d4;
-  --src-bad: #b32631;
-  --src-bad-bg: #fce7e9;
-  --src-focus: #0756ad;
-  --src-overlay: rgba(20, 31, 46, 0.42);
-  --src-shadow-pop: 0 18px 50px rgba(18, 32, 54, 0.18);
-
-  /* 把面板内部使用的语义令牌映射到蓝灰色板，共享组件自动换肤 */
-  --bg: var(--src-bg);
-  --surface: var(--src-paper);
-  --surface-2: var(--src-wash);
-  --surface-3: #e4e4e9;
-  --line: var(--src-line);
-  --line-2: color-mix(in srgb, var(--src-muted) 26%, transparent);
-  --text: var(--src-ink);
-  --dim: var(--src-muted);
-  --faint: #626269;
-  --primary: var(--src-accent);
-  --primary-deep: #07468e;
-  --primary-soft: var(--src-active);
-  --primary-line: #c6dcf6;
-  --on-primary: var(--src-paper);
-  --on-status: var(--src-paper);
-  --accent: var(--src-accent);
-  --accent-soft: var(--src-active);
-  --ok: var(--src-good);
-  --ok-soft: var(--src-good-bg);
-  --warn: var(--src-warn);
-  --warn-soft: var(--src-warn-bg);
-  --err: var(--src-bad);
-  --color-page: var(--src-bg);
-  --color-surface: var(--src-paper);
-  --color-surface-muted: var(--src-wash);
-  --color-surface-strong: #e4e4e9;
-  --color-text: var(--src-ink);
-  --color-text-muted: var(--src-muted);
-  --color-text-subtle: #626269;
-  --color-primary: var(--src-accent);
-  --color-primary-hover: #07468e;
-  --color-primary-soft: var(--src-active);
-  --color-accent: var(--src-accent);
-  --color-border: var(--src-line);
-  --color-border-strong: #b6b6be;
-  --radius-panel: 18px;
-  --radius-input: 12px;
-  --radius-tag: 8px;
-  --r: 18px;
-  --r-s: 12px;
-  --r-xs: 8px;
-  --glow: 0 0 0 3px color-mix(in srgb, var(--src-focus) 18%, transparent);
-  --sh-card: 0 1px 2px rgba(20, 35, 60, 0.04);
-  --sh-1: 0 1px 2px rgba(20, 35, 60, 0.06);
-  --font-code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-
-  color-scheme: light;
-  color: var(--src-ink);
-}
-
-html[data-theme="dark"] .adm-work.is-source,
-html[data-theme="dark"] .adm-src {
-  --src-bg: #101014;
-  --src-paper: #1c1c20;
-  --src-ink: #f1f1f4;
-  --src-muted: #c4c4ca;
-  --src-line: #45454e;
-  --src-wash: #28282d;
-  --src-accent: #9acbff;
-  --src-active: #223952;
-  --src-good: #94ddb1;
-  --src-good-bg: #163724;
-  --src-warn: #f3cf87;
-  --src-warn-bg: #3a2d13;
-  --src-bad: #ffabb1;
-  --src-bad-bg: #482529;
-  --src-focus: #9acbff;
-  --src-overlay: rgba(5, 9, 15, 0.66);
-  --src-shadow-pop: 0 20px 54px rgba(0, 0, 0, 0.5);
-
-  --surface-3: #34343a;
-  --line-2: color-mix(in srgb, var(--src-muted) 26%, transparent);
-  --faint: #a7a7af;
-  --primary-deep: #c4deff;
-  --primary-line: #46648b;
-  --on-primary: var(--src-paper);
-  --on-status: var(--src-paper);
-  --err: var(--src-bad);
-  --color-surface-strong: #34343a;
-  --color-text-subtle: #a7a7af;
-  --color-primary-hover: #c4deff;
-  --color-border-strong: #777780;
-  --glow: 0 0 0 3px color-mix(in srgb, var(--src-focus) 24%, transparent);
-
-  color-scheme: dark;
-}
-
-@media (prefers-contrast: more) {
-  .adm-work.is-source, .adm-src {
-    --src-line: #a0a0a7;
-    --src-muted: #35353b;
-    --color-text-subtle: #4b4b53;
-    --faint: #4b4b53;
-    --color-border-strong: #66666e;
-  }
-  html[data-theme="dark"] .adm-work.is-source,
-  html[data-theme="dark"] .adm-src {
-    --src-line: #777780;
-    --src-muted: #e0e0e5;
-    --color-text-subtle: #ccccd3;
-    --faint: #ccccd3;
-    --color-border-strong: #b3b3bc;
-  }
-}
-
-.adm-work.is-source {
-  background: var(--src-bg);
-}
-.adm-work.is-source .adm-top {
-  border-bottom-color: var(--src-line);
-  background: var(--src-paper);
-  color: var(--src-muted);
-}
-.adm-work.is-source .adm-title {
-  color: var(--src-ink);
-}
-.adm-work.is-source .adm-main {
-  flex: 1;
-  padding: 24px clamp(14px, 3vw, 32px) 40px;
-}
-
-.adm-src {
+  --src-small: 36px;
+  --src-bg: var(--bg);
+  --src-paper: var(--surface);
+  --src-ink: var(--text);
+  --src-muted: var(--dim);
+  --src-line: var(--line);
+  --src-wash: var(--surface-2);
+  --src-accent: var(--primary);
+  --src-active: var(--primary-soft);
+  --src-good: var(--ok);
+  --src-good-bg: var(--ok-soft);
+  --src-warn: var(--warn);
+  --src-warn-bg: var(--warn-soft);
+  --src-bad: var(--err);
+  --src-bad-bg: color-mix(in srgb, var(--err) 12%, var(--surface));
+  --src-focus: var(--primary);
+  --src-overlay: rgba(10, 24, 21, .46);
+  --src-shadow-pop: var(--sh-3);
+  color: var(--text);
   width: 100%;
   max-width: none;
   min-width: 0;
@@ -233,20 +102,24 @@ html[data-theme="dark"] .adm-src {
 }
 .src-head-actions {
   display: flex;
+  min-width: 0;
+  max-width: 100%;
   align-items: flex-end;
   gap: 8px;
   flex-wrap: wrap;
 }
 .src-default-pick {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: min(100%, 320px);
   gap: 4px;
   color: var(--src-muted);
   font-size: 12px;
   font-weight: 600;
 }
 .src-default-pick .inp {
-  width: auto;
-  min-width: 172px;
+  width: 100%;
+  min-width: min(172px, 100%);
   height: var(--src-control);
   min-height: var(--src-control);
 }
@@ -288,7 +161,7 @@ html[data-theme="dark"] .adm-src {
   filter: none;
 }
 .adm-src .btn:disabled {
-  opacity: 0.42;
+  opacity: 0.7;
   cursor: not-allowed;
   transform: none;
 }
@@ -674,16 +547,19 @@ html[data-theme="dark"] .adm-src .card {
 .adm-src .tbl tbody tr:hover {
   background: transparent;
 }
-.adm-src .tbl tbody tr:hover td {
-  background: color-mix(in srgb, var(--src-wash) 62%, transparent);
-}
 .adm-src .tbl .src-check-col {
-  width: 38px;
-  padding-right: 0;
+  width: 52px;
+  padding: 0 0 0 8px;
+}
+.src-check-col label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
 }
 .src-check {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   accent-color: var(--src-accent);
   cursor: pointer;
   vertical-align: middle;
@@ -797,7 +673,7 @@ html[data-theme="dark"] .adm-src .card {
   color: var(--src-ink);
 }
 .src-btn:disabled {
-  opacity: 0.42;
+  opacity: 0.7;
   cursor: default;
 }
 .src-btn.accent {
@@ -1203,9 +1079,6 @@ html[data-theme="dark"] .adm-src .card {
   }
 }
 @media (max-width: 720px) {
-  .adm-work.is-source .adm-main {
-    padding: 16px 12px 30px;
-  }
   .src-head {
     align-items: flex-start;
     gap: 12px;
@@ -1328,11 +1201,12 @@ html[data-theme="dark"] .adm-src .card {
       position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
     }
     th:first-child { flex: 1; white-space: nowrap }
-    th:first-child::after { content: '全选'; margin-left: 8px }
+    th:first-child label::after { content: '全选'; margin-left: 12px }
+    th:first-child label { padding-left: 11px }
     th:nth-last-child(2) { text-align: center; width: 44px }
     td { order: 2 }
-    .src-check-col { order: 0; width: 22px }
-    .src-check { width: 20px; height: 20px; margin: 12px 0 }
+    .src-check-col { order: 0; width: 44px }
+    .src-check { margin: 0 }
     td.src-secondary { display: none }
     td:has(.src-name) { order: 0; flex: 1 1 0 }
     td:has(.sw), td.src-status { order: 0 }
@@ -1343,6 +1217,7 @@ html[data-theme="dark"] .adm-src .card {
     .src-name button.src-pill::after { content: ""; position: absolute; inset: -8px 0 }
     tbody tr:has(.src-row-actions)::after { content: ''; order: 1; flex-basis: 100%; height: 4px }
     td:has(.src-row-actions) { flex: 1 1 0 }
+    .src-row-actions .icon-only { min-width: 44px }
     .src-empty-cell { width: 100% }
     .src-timeout::before { content: '超时' }
     .src-timeout input { height: 44px; font-size: 16px }

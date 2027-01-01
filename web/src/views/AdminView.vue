@@ -1,30 +1,13 @@
 <script setup lang="ts">
 import { notifyOwnerAuthChanged } from '@/lib/guestHint'
-import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import {
-  Activity,
-  ArrowLeft,
-  KeyRound,
-  Bot,
-  BookOpen,
-  Cloud,
-  FileText,
-  Film,
-  Globe,
-  Headphones,
-  Image as ImageIcon,
-  Loader2,
-  LogOut,
-  Menu,
-  MessageSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Puzzle,
-  Wrench,
-  Server,
-  Settings,
-  X,
+  ChevronLeft, ChevronRight, MessageCircleMore, FileText, FolderOpen, Home, Loader2, LogOut, Menu, PanelLeftClose,
+  PanelLeftOpen, Pencil, Puzzle, SlidersHorizontal, X,
 } from 'lucide-vue-next'
+import '@/styles/admin-mint.css'
+import SelectMenu from '@/components/SelectMenu.vue'
+import AdminSketch from '@/features/admin/AdminSketch.vue'
 import { api, post } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { SITE_DEFAULTS, useSiteConfig } from '@/lib/siteConfig'
@@ -44,55 +27,46 @@ function lazyPanel(loader: () => Promise<{ default: Component }>) {
 }
 const SiteSettingsPanel = lazyPanel(() => import('@/features/admin/SiteSettingsPanel.vue'))
 
-interface MenuItem {
-  id: string
-  label: string
-  icon: Component
-}
-interface MenuGroup {
-  group: string
-  items: MenuItem[]
-}
-
-const MENU: MenuGroup[] = [
+const MENU = [
   {
-    group: '内容管理',
+    group: '内容管理', icon: FileText,
     items: [
-      { id: 'posts', label: '文章管理', icon: FileText },
-      { id: 'cmt', label: '评论管理', icon: MessageSquare },
-      { id: 'img', label: '图片管理', icon: ImageIcon },
+      { id: 'posts', label: '文章管理' },
+      { id: 'cmt', label: '评论管理' },
+      { id: 'img', label: '图片管理' },
     ],
   },
   {
-    group: '媒体资源',
+    group: '媒体资源', icon: FolderOpen,
     items: [
-      { id: 'bsrc', label: '小说源', icon: BookOpen },
-      { id: 'csrc', label: '漫画源', icon: Server },
-      { id: 'lsrc', label: '听书源', icon: Headphones },
-      { id: 'vsites', label: '视频源', icon: Film },
+      { id: 'bsrc', label: '小说源' },
+      { id: 'csrc', label: '漫画源' },
+      { id: 'lsrc', label: '听书源' },
+      { id: 'vsites', label: '视频源' },
     ],
   },
   {
-    group: '服务与扩展',
+    group: '服务与扩展', icon: Puzzle,
     items: [
-      { id: 'ai', label: 'AI 服务', icon: Bot },
-      { id: 'drive', label: '网盘服务', icon: Cloud },
-      { id: 'extensions', label: '扩展服务', icon: Puzzle },
+      { id: 'ai', label: 'AI 服务' },
+      { id: 'drive', label: '网盘服务' },
+      { id: 'extensions', label: '扩展服务' },
     ],
   },
   {
-    group: '系统管理',
+    group: '系统管理', icon: SlidersHorizontal,
     items: [
-      { id: 'site', label: '站点设置', icon: Settings },
-      { id: 'maintenance', label: '系统维护', icon: Wrench },
-      { id: 'monitor', label: '探针监控', icon: Activity },
-      { id: 'dnshe', label: '域名续期', icon: Globe },
-      { id: 'security', label: '修改密码', icon: KeyRound },
+      { id: 'site', label: '站点设置' },
+      { id: 'maintenance', label: '系统维护' },
+      { id: 'monitor', label: '探针监控' },
+      { id: 'dnshe', label: '域名续期' },
+      { id: 'security', label: '修改密码' },
     ],
   },
 ]
 
 const PANELS: Record<string, Component> = {
+  desk: PostsPanel,
   posts: PostsPanel,
   write: lazyPanel(() => import('@/features/admin/WritePanel.vue')),
   cmt: CommentsPanel,
@@ -116,11 +90,15 @@ const checking = ref(true)
 const admin = ref(false)
 const cfg = useSiteConfig()
 const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
-const requestedTab = new URLSearchParams(location.search).get('tab')
-const tab = ref(requestedTab === 'vsites' || requestedTab === 'lsrc' ? requestedTab : 'posts')
-watch(tab, () => window.scrollTo({ top: 0, behavior: 'instant' }))
-const pending = ref(0)
+const owner = computed(() => cfg.value.profile_name?.trim() || '博主')
+const requestedTab = new URLSearchParams(location.search).get('tab') ?? ''
+const tab = ref(MENU.some(g => g.items.some(m => m.id === requestedTab)) ? requestedTab : 'desk')
 const editing = ref<any>(null)
+const group = computed(() => MENU.find(g => g.items.some(m => m.id === tab.value)))
+const currentGroup = computed(() => tab.value === 'write' ? '内容管理' : group.value?.group ?? '工作台')
+const pageTitle = computed(() => tab.value === 'write' ? (editing.value ? '编辑文章' : '新建文章') : currentGroup.value)
+const options = computed(() => group.value?.items.map(m => ({ value: m.id, label: m.label })) ?? [])
+const pending = ref<number | null>(null)
 const drawer = ref(false)
 /** 侧栏折叠状态记在本地：后台天天开，每次都要展开很烦 */
 const collapsed = ref(localStorage.getItem('moehub-adm-side') === '1')
@@ -131,13 +109,29 @@ const logging = ref(false)
 const loggingOut = ref(false)
 const loginMsg = ref('')
 
-const SOURCE_TABS = ['vsites', 'csrc', 'bsrc', 'lsrc']
 const panel = computed(() => PANELS[tab.value])
-const isSourceTab = computed(() => SOURCE_TABS.includes(tab.value))
-const currentLabel = computed(
-  () => tab.value === 'write' ? (editing.value ? '编辑文章' : '新建文章') : MENU.flatMap((g) => g.items).find((m) => m.id === tab.value)?.label ?? '',
-)
+const menuBox = ref<HTMLElement>()
+const menuButton = ref<HTMLButtonElement>()
+const pageHeading = ref<HTMLElement>()
+const wide = window.matchMedia('(min-width: 960px)')
+const startsPending = ref(false)
 
+watch(tab, async () => {
+  window.scrollTo({ top: 0, behavior: 'instant' })
+  await nextTick()
+  pageHeading.value?.focus({ preventScroll: true })
+})
+
+function dismiss(event: Event) {
+  if (drawer.value && !menuBox.value?.contains(event.target as Node)) drawer.value = false
+}
+function closeMenu() {
+  drawer.value = false
+  menuButton.value?.focus({ preventScroll: true })
+}
+function resizeMenu() {
+  if (wide.matches) drawer.value = false
+}
 async function checkAuth() {
   checking.value = true
   try {
@@ -170,6 +164,7 @@ async function login() {
 
 async function logout() {
   if (loggingOut.value) return
+  drawer.value = false
   loggingOut.value = true
   try {
     if (!await canLeave()) return
@@ -183,17 +178,22 @@ async function logout() {
   notifyOwnerAuthChanged()
   admin.value = false
   drawer.value = false
-  // 下次登录从文章列表重新获取待审数，不沿用上一会话的编辑状态。
-  editing.value = null
-  tab.value = 'posts'
-  pending.value = 0
+  resetWorkspace()
   toast('已退出')
 }
 
-async function select(id: string, article: unknown = null) {
+function resetWorkspace() {
+  editing.value = null
+  tab.value = 'desk'
+  pending.value = null
+  startsPending.value = false
+}
+
+async function select(id: string, article: unknown = null, review = false) {
   drawer.value = false
   if (tab.value === id && (id !== 'write' || !editing.value)) return
   if (!await canLeave()) return
+  startsPending.value = review
   editing.value = article
   tab.value = id
 }
@@ -204,18 +204,28 @@ function onSaved() {
 }
 
 function onUnauthorized() {
+  drawer.value = false
   admin.value = false
+  resetWorkspace()
 }
 
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') drawer.value = false
+  if (e.key === 'Escape' && drawer.value) closeMenu()
 }
 
 onMounted(() => {
   checkAuth()
   window.addEventListener('keydown', onKey)
+  document.addEventListener('pointerdown', dismiss)
+  document.addEventListener('focusin', dismiss)
+  wide.addEventListener('change', resizeMenu)
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  document.removeEventListener('pointerdown', dismiss)
+  document.removeEventListener('focusin', dismiss)
+  wide.removeEventListener('change', resizeMenu)
+})
 </script>
 
 <template>
@@ -224,12 +234,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
   </div>
 
   <!-- 登录 -->
-  <div v-else-if="!admin" class="mx-auto max-w-[380px] py-16">
-    <form class="card p-8" @submit.prevent="login">
+  <div v-else-if="!admin" class="adm-login">
+    <RouterLink to="/" class="adm-back"><ChevronLeft class="size-5" />返回首页</RouterLink>
+    <form class="card" @submit.prevent="login">
       <div class="mb-5 flex items-center gap-3">
         <SiteLogo class="size-11" />
         <div>
-          <h1 class="text-[19px] font-extrabold">后台登录</h1>
+          <h1 class="adm-title">后台登录</h1>
           <p class="text-[12.5px] text-faint">写操作需要管理员密码</p>
         </div>
       </div>
@@ -238,7 +249,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         v-model="pwd"
         class="inp"
         type="password"
-        placeholder="输入管理员密码"
+        aria-label="管理员密码" placeholder="输入管理员密码"
         autocomplete="current-password"
       />
 
@@ -247,7 +258,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         登录
       </button>
 
-      <p class="mt-3 min-h-[1.4em] text-center text-[13px]" :class="loginMsg.includes('失败') || loginMsg.includes('不对') ? 'text-err' : 'text-faint'">
+      <p role="status" class="mt-3 min-h-[1.4em] text-center text-[13px]" :class="loginMsg.includes('失败') || loginMsg.includes('不对') ? 'text-err' : 'text-faint'">
         {{ loginMsg }}
       </p>
 
@@ -257,267 +268,100 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     </form>
   </div>
 
-  <!-- 后台：左栏全高可折叠，右侧内容直接铺满 -->
   <div v-else class="adm" :class="{ 'is-collapsed': collapsed }">
     <aside class="adm-side">
       <div class="adm-side-head">
-        <span v-if="!collapsed" class="adm-brand">
-          <SiteLogo class="size-8" /><span class="truncate">{{ siteName }}</span>
-        </span>
-        <button
-          class="ico"
-          type="button"
-          :aria-label="collapsed ? '展开菜单' : '收起菜单'"
-          :title="collapsed ? '展开菜单' : '收起菜单'"
-          @click="collapsed = !collapsed"
-        >
-          <PanelLeftOpen v-if="collapsed" class="size-4" />
-          <PanelLeftClose v-else class="size-4" />
+        <button v-if="!collapsed" type="button" class="adm-brand" aria-label="回到工作台" @click="select('desk')">
+          <SiteLogo class="size-9 shrink-0" /><span class="truncate">{{ siteName }}</span>
+        </button>
+        <button class="ico" type="button" :aria-label="collapsed ? '展开菜单' : '收起菜单'"
+          :title="collapsed ? '展开菜单' : '收起菜单'" @click="collapsed = !collapsed">
+          <PanelLeftOpen v-if="collapsed" class="size-5" />
+          <PanelLeftClose v-else class="size-5" />
         </button>
       </div>
-
-      <AdminNav :menu="MENU" :tab="tab" :pending="pending" :collapsed="collapsed" @select="select" />
-
-      <div class="adm-side-foot">
-        <RouterLink to="/" class="adm-foot-item" title="返回前台">
-          <ArrowLeft class="size-4 shrink-0" /><span v-if="!collapsed">返回前台</span>
-        </RouterLink>
-        <button class="adm-foot-item" type="button" title="退出登录" :disabled="loggingOut" @click="logout">
-          <LogOut class="size-4 shrink-0" /><span v-if="!collapsed">退出登录</span>
+      <AdminNav :menu="MENU" :current="currentGroup" :collapsed="collapsed" @select="select" />
+      <div class="adm-spacer">
+        <AdminSketch v-if="!collapsed" kind="plant" />
+      </div>
+      <div class="adm-account">
+        <span v-if="!collapsed" class="adm-avatar">{{ [...owner][0] }}</span>
+        <div v-if="!collapsed" class="adm-owner"><b>{{ owner }}</b><small>管理员</small></div>
+        <RouterLink to="/" class="ico adm-home" title="返回首页" aria-label="返回首页"><Home class="size-5" /></RouterLink>
+        <button class="ico" type="button" title="退出登录" aria-label="退出登录" :disabled="loggingOut" @click="logout">
+          <LogOut class="size-5" />
         </button>
       </div>
     </aside>
 
-    <div class="adm-work" :class="{ 'is-source': isSourceTab }">
+    <div class="adm-work">
       <header class="adm-top">
-        <button class="adm-burger" aria-label="打开菜单" @click="drawer = true">
-          <Menu class="size-5" />
-        </button>
-        <h1 class="adm-title">{{ currentLabel }}</h1>
-        <span v-if="pending && tab !== 'cmt'" class="chip hidden sm:inline-flex">待审评论 {{ pending }}</span>
-        <div id="admin-page-actions"></div>
+        <div ref="menuBox" class="adm-mobile">
+          <button ref="menuButton" type="button" class="adm-burger" aria-controls="adm-menu"
+            :aria-expanded="drawer" @click="drawer = !drawer">
+            <X v-if="drawer" class="size-5" /><Menu v-else class="size-5" />
+            {{ drawer ? '关闭' : '菜单' }}
+          </button>
+          <div v-if="drawer" id="adm-menu" class="adm-drawer">
+            <div class="adm-account">
+              <SiteLogo class="size-9 shrink-0" />
+              <div class="adm-owner"><b>{{ owner }}</b><small>管理员</small></div>
+              <button class="ico" type="button" title="退出登录" aria-label="退出登录" :disabled="loggingOut" @click="logout">
+                <LogOut class="size-5" />
+              </button>
+            </div>
+            <AdminNav :menu="MENU" :current="currentGroup" @select="select" />
+            <RouterLink to="/" class="adm-back" @click="drawer = false"><Home class="size-5" />返回首页</RouterLink>
+          </div>
+        </div>
+        <h1 ref="pageHeading" class="adm-title" tabindex="-1">{{ pageTitle }}</h1>
+        <div id="admin-page-actions">
+          <button v-if="tab === 'desk' || tab === 'posts'" type="button" class="btn adm-write" @click="select('write')">
+            <Pencil class="size-4" />写文章
+          </button>
+          <button v-else-if="tab === 'write'" type="button" class="adm-back" @click="select('posts')">
+            <ChevronLeft class="size-4" />返回
+          </button>
+        </div>
       </header>
 
       <main class="adm-main">
+        <div v-if="group" class="adm-section" :class="{ 'many-tabs': options.length > 4 }">
+          <nav class="adm-pages" :aria-label="group.group">
+            <button v-for="item in group.items" :key="item.id" type="button"
+              :aria-current="tab === item.id ? 'page' : undefined" @click="select(item.id)">
+              {{ item.label }}<span v-if="item.id === 'cmt' && pending" class="adm-badge">{{ pending }}</span>
+            </button>
+          </nav>
+          <div v-if="options.length > 4" class="adm-compact-pages">
+            <SelectMenu block :options="options" :sr-label="group.group" :model-value="tab"
+              @update:model-value="select(String($event))" />
+          </div>
+        </div>
+        <section v-if="tab === 'desk'" class="adm-welcome">
+          <div>
+            <h2>你好，{{ owner }}</h2>
+            <button type="button" class="adm-link" @click="select('cmt', null, !!pending)">
+              <MessageCircleMore class="size-4" />
+              {{ pending == null ? '评论管理' : pending ? pending + ' 条评论待审核' : '暂无待审评论' }}
+              <ChevronRight class="size-4" />
+            </button>
+          </div>
+          <AdminSketch kind="welcome" />
+        </section>
         <component
           :is="panel"
-          :key="tab === 'write' ? 'write-' + (editing?.id ?? 'new') : tab"
-          v-bind="tab === 'write' ? { editing } : panel === SiteSettingsPanel ? { scope: tab } : {}"
+          :key="panel === PostsPanel ? 'posts' : tab === 'write' ? 'write-' + (editing?.id ?? 'new') : tab"
+          v-bind="tab === 'write' ? { editing } : panel === SiteSettingsPanel ? { scope: tab }
+            : panel === PostsPanel ? { overview: tab === 'desk' } : tab === 'cmt' ? { review: startsPending } : {}"
           @saved="onSaved"
           @cancel="select('posts')"
+          @show-all="select('posts')"
           @edit="select('write', $event)"
           @pending-total="pending = $event"
           @unauthorized="onUnauthorized"
         />
       </main>
     </div>
-
-    <!-- 窄屏导航抽屉：侧栏在 1024px 以下收起，靠汉堡按钮拉出来 -->
-    <Transition name="ui-layer">
-      <div v-if="drawer" class="adm-mask" @click.self="drawer = false">
-        <div class="adm-drawer ui-layer-panel ui-layer-panel--left">
-          <div class="adm-drawer-head">
-            <b class="adm-brand">
-              <SiteLogo class="size-8" /><span class="truncate">{{ siteName }}</span>
-            </b>
-            <button class="ico" aria-label="关闭菜单" @click="drawer = false"><X class="size-4" /></button>
-          </div>
-          <AdminNav :menu="MENU" :tab="tab" :pending="pending" @select="select" />
-          <div class="adm-side-foot">
-            <RouterLink to="/" class="adm-foot-item" title="返回前台">
-              <ArrowLeft class="size-4 shrink-0" /><span>返回前台</span>
-            </RouterLink>
-            <button class="adm-foot-item" type="button" title="退出登录" :disabled="loggingOut" @click="logout">
-              <LogOut class="size-4 shrink-0" /><span>退出登录</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </Transition>
   </div>
 </template>
-
-<style scoped>
-/* 两栏铺满：左栏全高自己滚，右侧顶栏 + 内容区跟着页面滚 */
-.adm {
-  display: grid;
-  --adm-bar-height: calc(60px + env(safe-area-inset-top, 0px));
-  grid-template-columns: 232px minmax(0, 1fr);
-  min-height: 100dvh;
-}
-.adm.is-collapsed {
-  grid-template-columns: 64px minmax(0, 1fr);
-}
-
-.adm-side {
-  position: sticky;
-  top: 0;
-  display: flex;
-  flex-direction: column;
-  height: 100dvh;
-  border-right: 1px solid var(--color-border);
-  background: var(--color-surface);
-}
-.adm-side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: var(--adm-bar-height);
-  padding: env(safe-area-inset-top, 0px) 10px 0 20px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--color-border);
-}
-.adm.is-collapsed .adm-side-head {
-  justify-content: center;
-  padding-inline: 0;
-}
-.adm-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow: hidden;
-  font-family: var(--font-brand);
-  font-size: 18px;
-  white-space: nowrap;
-}
-
-.adm-side-foot {
-  display: flex;
-  flex: none;
-  gap: 4px;
-  padding: 8px;
-  padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--color-border);
-}
-.adm-foot-item {
-  display: flex;
-  align-items: center;
-  flex: 1;
-  justify-content: center;
-  gap: 7px;
-  min-height: var(--touch-target);
-  padding: 6px 4px;
-  border-radius: var(--r-s);
-  color: var(--color-text-muted);
-  font-size: 13.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.adm-foot-item:hover {
-  background: color-mix(in oklch, var(--color-primary) 10%, transparent);
-  color: var(--color-text);
-}
-.adm.is-collapsed .adm-side .adm-side-foot { flex-direction: column; }
-
-.ico {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border-radius: var(--r-s);
-  color: var(--color-text-muted);
-  transition:
-    background var(--dur-fast) var(--ease-out),
-    color var(--dur-fast) var(--ease-out);
-}
-.ico:hover {
-  background: color-mix(in oklch, var(--color-primary) 12%, transparent);
-  color: var(--color-primary);
-}
-
-.adm-work {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.adm-top {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-nav);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: var(--adm-bar-height);
-  padding: env(safe-area-inset-top, 0px) clamp(16px, 2.4vw, 28px) 0;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
-}
-#admin-page-actions {
-  display: flex;
-  margin-inline-start: auto;
-}
-.adm-title {
-  font-size: var(--type-headline);
-  font-weight: 650;
-}
-
-.adm-burger {
-  display: none;
-  place-items: center;
-  width: var(--touch-target);
-  height: var(--touch-target);
-  flex: none;
-  margin-left: -6px;
-  border-radius: var(--r-s);
-  color: var(--color-text-muted);
-}
-/* 汉堡只在侧栏收起的窄屏出现。这里不能用 lg:hidden 工具类：
-   scoped 样式是无层 CSS，优先级压过 Tailwind 的 @layer utilities，工具类赢不了 */
-@media (max-width: 1023px) {
-  .adm-burger {
-    display: grid;
-  }
-}
-.adm-burger:hover {
-  background: color-mix(in oklch, var(--color-primary) 10%, transparent);
-  color: var(--color-text);
-}
-
-.adm-main {
-  min-width: 0;
-  padding: 24px clamp(16px, 2.4vw, 28px) 48px;
-}
-
-/* 窄屏收起左栏，靠顶栏汉堡拉抽屉。
-   这里必须连 .adm.is-collapsed 一起写：它的特异性是 (0,2,0)，
-   只写 .adm 压不过去，折叠态下手机上会残留 64px 轨道；
-   而 .adm-side 是 display:none 不再占轨道，工作区就会被塞进那 64px，一个字一行 */
-@media (max-width: 1023px) {
-  .adm,
-  .adm.is-collapsed {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .adm-side {
-    display: none;
-  }
-}
-
-.adm-mask {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-dialog);
-  background: oklch(0% 0 0 / 0.5);
-}
-.adm-drawer {
-  display: flex;
-  flex-direction: column;
-  width: min(280px, 84vw);
-  height: 100%;
-  border-right: 1px solid var(--color-border);
-  background: var(--color-surface);
-}
-.adm-drawer-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: var(--adm-bar-height);
-  flex-shrink: 0;
-  padding: env(safe-area-inset-top, 0px) 10px 0 20px;
-  border-bottom: 1px solid var(--color-border);
-}
-</style>

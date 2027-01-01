@@ -367,11 +367,6 @@ onBeforeUnmount(()=>{
       <div>
         <p>文件存在外部后端，这里只管元数据</p>
       </div>
-      <div class="adm-tools">
-        <span v-if="cfg" class="chip" :class="cfg.configured ? 'text-ok' : 'text-warn'">
-          {{ cfg.configured ? '默认：' + cfg.backend : '未配置后端' }}
-        </span>
-      </div>
     </div>
 
     <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
@@ -606,7 +601,7 @@ onBeforeUnmount(()=>{
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
-.group:hover .ops {
+.group:hover .ops, .group:focus-within .ops {
   opacity: 1;
 }
 @media (hover: none) {

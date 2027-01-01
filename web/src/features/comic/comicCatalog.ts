@@ -1,7 +1,7 @@
 import { callSource, type Comic, type LoadedSource } from './comicWorker'
 import { exploreTarget } from './comicExploreTarget'
 import { runSources } from '@/lib/mediaTasks'
-import { measure, within } from '@/lib/mediaRuntime'
+import { within } from '@/lib/mediaRuntime'
 import { raceAbort, throwIfAborted } from '@/lib/abort'
 import { featuredOrder } from '@/features/reader/discoveryRows'
 import { categoryRequest, type CategoryItem } from './category'
@@ -147,10 +147,10 @@ export interface SectionRow {
 }
 
 async function previewRow(
-  src: LoadedSource, sourceId: number, item: CategoryItem, signal: AbortSignal, fresh: boolean, events: CatalogEvents,
+  src: LoadedSource, item: CategoryItem, signal: AbortSignal, fresh: boolean, events: CatalogEvents,
 ) {
   const batch = events.feeds.has(item) ? listBatch(src, item, 1, events.feeds.get(item))
-    : await measure('漫画', sourceId, '分区', () => within(signal, 12000, async active => {
+    : await within(signal, 12000, async active => {
       let filters: string[] | undefined
       if (!item.kind) {
         // 与点进分类时使用相同的默认选项和页面缓存键，避免重复执行动态筛选和首页请求。
@@ -161,7 +161,7 @@ async function previewRow(
         if (events.blocked.has(src.key)) return { items: [], more: false }
       }
       return readBatch(src, item, 1, active, filters, fresh)
-    }))
+    })
   const unique = new Map<string, ListedComic>()
   for (const comic of batch.items) {
     if (!unique.has(String(comic.id))) unique.set(String(comic.id), comic)
@@ -173,7 +173,6 @@ async function previewRow(
 interface DiscoveryOptions {
   sources: () => LoadedSource[]
   remaining?: Promise<void>
-  sourceIds: Map<string, number>
   signal: AbortSignal
   fresh: boolean
   publishCatalogs: (catalogs: Catalog[]) => void
@@ -182,7 +181,7 @@ interface DiscoveryOptions {
 
 // 目录随各源返回，所有源共用两个精选位置和最多六次尝试。
 export async function discoverComics(options: DiscoveryOptions) {
-  const { sources, remaining, sourceIds, signal, fresh, publishCatalogs, publishRows } = options
+  const { sources, remaining, signal, fresh, publishCatalogs, publishRows } = options
   const catalogs = new Map<string, Catalog>()
   const candidates = new Map<string, Catalog>()
   const feeds: CatalogEvents['feeds'] = new WeakMap()
@@ -218,7 +217,7 @@ export async function discoverComics(options: DiscoveryOptions) {
       requested.add(key)
       const attempt = requested.size
       const rowKey = JSON.stringify([src.key, attempt])
-      const task = previewRow(src, sourceIds.get(src.key) ?? 0, item, signal, fresh, events).then(result => {
+      const task = previewRow(src, item, signal, fresh, events).then(result => {
         if (!result || signal.aborted) return
         const signature = JSON.stringify([src.key, result.items.map(x => x.id)])
         if (seen.has(signature)) return

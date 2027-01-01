@@ -48,7 +48,7 @@ onMounted(async ()=>{
   try {
     const source = await readAdminSource(props.id,signal)
     if (signal.aborted) return
-    session = new ComicAdminSession('options',signal)
+    session = new ComicAdminSession(signal)
     session.onPrompt = (spec, respond) => {
       prompt.value = spec
       answer = respond

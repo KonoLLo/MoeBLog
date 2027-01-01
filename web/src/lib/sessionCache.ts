@@ -83,7 +83,7 @@ export function cached<T>(
   shouldCache?: (value: T) => boolean,
 ): Promise<T> {
   if (signal?.aborted) return Promise.reject(abortError())
-  // Keep isolated diagnostics out of reader caches and retain the exact signal.
+  // Keep isolated rule previews out of reader caches and retain the exact signal.
   if (signal && requestLane(signal)) return loader(signal)
   const hit = cacheGet<T>(key)
   if (hit !== undefined) return Promise.resolve(hit)

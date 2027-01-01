@@ -1,4 +1,4 @@
-// 后台一次只运行一个源的显式操作。普通阅读、诊断和初始化不弹出脚本对话框。
+// 后台一次只运行一个源的显式操作。普通阅读和初始化不弹出脚本对话框。
 const sensitive = /pass(?:word)?|api[ _-]?key|cookie|secret|token|credential|authorization|bearer|session|private[ _-]?key|account|用户名|账号|口令|密码|密钥|令牌|凭据/i
 const label = value => String(value ?? '').slice(0, 180)
 const optionTypes = new Set(['switch', 'select', 'input', 'callback'])

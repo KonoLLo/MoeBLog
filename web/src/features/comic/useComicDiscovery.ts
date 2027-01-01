@@ -87,7 +87,7 @@ export function useComicDiscovery(nav: ComicNavigation, registry: ComicSourcesMo
     const result = await discoverComics({
       sources: () => key ? sources.value.filter(src => src.key === key) : sources.value,
       remaining: key ? undefined : waitForSources(),
-      sourceIds, signal, fresh,
+      signal, fresh,
       publishCatalogs(entries) {
         if (!owner.aborted) showCatalogs(entries)
       },

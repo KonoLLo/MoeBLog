@@ -1,6 +1,6 @@
 import { useSearchPages, type SearchMode } from '@/features/reader/useSearchPages'
 import { groupResults, searchAuthor } from '@/features/reader/searchGroups'
-import { measure, within } from '@/lib/mediaRuntime'
+import { within } from '@/lib/mediaRuntime'
 import { computed, ref, watch } from 'vue'
 import { isAbortError } from '@/lib/abort'
 import { search as searchBooks, type BookItem } from './source'
@@ -87,9 +87,7 @@ export function useBookSearch(nav: BookNavigation, registry: BookSources, catalo
           id: src.sourceId!,
           name: sourceName(idx) || '书源 ' + (idx + 1),
           async load(batchNo: number) {
-            const books = await measure('小说', src.sourceId!, '搜索',
-              () => within(signal, 15000, active => searchBooks(src, kw, batchNo, { signal: active })),
-              items => items.length > 0)
+            const books = await within(signal, 15000, active => searchBooks(src, kw, batchNo, { signal: active }))
             const items = books.filter(b => b.name).map(b => ({ ...b, srcIndex: idx }))
             return { items, more: !!items.length && hasSearchPagination(src) }
           },

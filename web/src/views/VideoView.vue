@@ -13,7 +13,7 @@ import {
   SlidersHorizontal,
   Play,
 } from 'lucide-vue-next'
-import { measure, within } from '@/lib/mediaRuntime'
+import { within } from '@/lib/mediaRuntime'
 import { sameEdition, editionLabel } from '@/features/video/videoEdition'
 import { canApplyProbe, coolingDown, orderedEpisodes, matchEpisode, probeStream, qualityKey, rank, rememberQuality, type LinePreference } from '@/features/video/videoQuality'
 import { runSources } from '@/lib/mediaTasks'
@@ -477,9 +477,9 @@ async function collectLines(signal: AbortSignal, relink?: VideoShelfItem) {
       const t0 = performance.now()
       try {
         type Line = {name:string;episodes:{name:string;url:string}[]}
-        const r = await measure('视频', s.siteId, '详情', () => within(signal, 12000, active =>
+        const r = await within(signal, 12000, active =>
           api<{ detail:VideoDetail & {sources:Line[];proxy:string} }>(
-            '/api/video/detail?compact=1&site='+s.siteId+'&id='+encodeURIComponent(s.vodId), {signal:active})))
+            '/api/video/detail?compact=1&site='+s.siteId+'&id='+encodeURIComponent(s.vodId), {signal:active}))
         if (signal.aborted || !r.detail?.sources?.length) return
         const { sources:lines, proxy, ...meta } = r.detail
         const poster = videoPoster(meta.pic)

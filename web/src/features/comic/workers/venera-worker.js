@@ -9,24 +9,7 @@ import { digestBytes, hmacBytes } from '/vendor/venera-digest-4.2.0.js'
 // 合法书源的网络请求仍然通过注入的 fetch / createNetwork 走本站代理。
 const rawFetch = self.fetch.bind(self)
 // Public proxy/sign requests must never carry the browser's site session.
-let remainingRequests = Infinity
-let diagnosticFailure
-const nativeFetch = async (input, init = {}) => {
-  if (diagnosticFailure) throw diagnosticFailure
-  if (remainingRequests <= 0) {
-    diagnosticFailure = Error('诊断请求已达上限')
-    throw diagnosticFailure
-  }
-  remainingRequests--
-  const res = await rawFetch(input, { ...init, credentials: 'omit' })
-  // 诊断用独立 Worker。被限流或拒绝后即便脚本吞掉异常也不再发起请求。
-  if (remainingRequests !== Infinity && [401, 403, 429].includes(res.status)) {
-    void res.body?.cancel().catch(() => {})
-    diagnosticFailure = Error('HTTP ' + res.status)
-    throw diagnosticFailure
-  }
-  return res
-}
+const nativeFetch = (input, init = {}) => rawFetch(input, { ...init, credentials: 'omit' })
 const respond = self.postMessage.bind(self)
 // 仅宿主模块可创建固定地址的计算线程，漫画源仍看不到 Worker 构造函数。
 const ComputeWorker = self.Worker
@@ -607,7 +590,7 @@ async function fetchKey(url, referer, sourceKey) {
   if (!p) {
     p = (async () => {
       let lastError = null
-      const attempts = remainingRequests === Infinity ? 3 : 1
+      const attempts = 3
       for (let attempt = 0; attempt < attempts; attempt++) {
         let r
         const signController = new AbortController()
@@ -839,7 +822,7 @@ function createNetwork(sourceKey) {
     }
 
     // GET 请求遇到限流 / 临时网关错误时退避重试；重试带 no-cache 绕过边缘缓存。
-    const maxAttempts = isPost || remainingRequests !== Infinity ? 1 : 3
+    const maxAttempts = isPost ? 1 : 3
     let lastError = null
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -1503,35 +1486,8 @@ function supportsSearch(inst) {
     typeof search?.load === 'function' || typeof search?.loadNext === 'function' || typeof search?.loadWithNext === 'function'
 }
 
-function sourceCapabilities(inst) {
-  const legacy = method => typeof inst[method] === 'function' && inst[method] !== ComicSource.prototype[method]
-  const boards = rankingBoards(inst)
-  const modern = typeof inst.comic?.loadInfo === 'function'
-  const search = inst.search
-  const unsupportedSettings = Object.values(inst.settings ?? {}).some(item =>
-    !['switch','select','input','callback'].includes(item?.type))
-  return {
-    search: supportsSearch(inst),
-    account: !!inst.account || legacy('login'),
-    favorites: !!inst.favorites || legacy('getFavorites'),
-    comments: typeof inst.comic?.loadComments === 'function' || typeof inst.comic?.loadChapterComments === 'function' || legacy('loadComments'),
-    category: !!inst.category?.parts?.length,
-    ranking: boards.length > 0 && inst.category?.enableRankingPage !== false,
-    rankingReady: boards.some(readyBoard),
-    explore: Array.isArray(inst.explore) && inst.explore.length > 0,
-    detail: modern || legacy('loadComicDetails'),
-    chapters: modern || legacy('loadEpisodes') || legacy('loadComicDetails'),
-    images: typeof inst.comic?.loadEp === 'function' || legacy('loadImages'),
-    thumbnails: typeof inst.comic?.loadThumbnails === 'function',
-    unsupportedSettings,
-    declaredSearch: search !== ComicSource.prototype.search,
-    newer: inst.key === 'jm' && inst.version === '1.9.5' && inst.minAppVersion === '1.16.0',
-  }
-}
-
 function failureKind(error) {
   const message = String(error?.message ?? error)
-  if (message === '诊断请求已达上限') return 'limit'
   if (/\b429\b|限流|请求受限/.test(message)) return 'limited'
   if (/\b40[13]\b|需要登录|浏览器验证|拒绝访问/.test(message)) return 'denied'
   if (/\b5\d\d\b|源站服务异常/.test(message)) return 'upstream'
@@ -2067,16 +2023,10 @@ function postResult(...args) {
 async function handleMessage(msg, callSignal) {
   const reply = (...args) => {
     if (callSignal?.aborted) return
-    if (diagnosticFailure && msg.cmd === 'call') {
-      postResult({ id: msg.id, ok: false, reason: failureKind(diagnosticFailure), error: '书源操作失败' })
-    } else postResult(...args)
+    postResult(...args)
   }
   try {
     if (msg.cmd === 'load') {
-      diagnosticFailure = undefined
-      remainingRequests = msg.mode === 'diagnose'
-        ? (Number.isInteger(msg.requestLimit) ? Math.max(0, Math.min(msg.requestLimit, 40)) : 40)
-        : Infinity
       const generation = ++sourceLoadGeneration
       const clearSources = () => {
         sources.clear()
@@ -2120,7 +2070,7 @@ async function handleMessage(msg, callSignal) {
                 value:['boolean','number','string'].includes(typeof value) && (typeof value !== 'string' || value.length<=32) ? value : undefined,
               } })
               store.persist = (field, value) => {
-                if (typeof field !== 'string' || field.length > 64 || generation !== sourceLoadGeneration || meta.mode === 'diagnose' || callSignal?.aborted) return
+                if (typeof field !== 'string' || field.length > 64 || generation !== sourceLoadGeneration || callSignal?.aborted) return
                 if (sources.get(key) === inst) publish(field, value)
                 else if (updates.has(field) || updates.size < 64) updates.set(field, value)
               }
@@ -2129,10 +2079,7 @@ async function handleMessage(msg, callSignal) {
             let settings = []
             // 旧源可能有同名 getter，读取设置失败不能让搜索和阅读入口消失。
             try { settings = sourceSettings(inst, s.settings, store) } catch {}
-            if (msg.mode !== 'diagnose' || msg.requestLimit !== 0) {
-              await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
-              if (diagnosticFailure) throw diagnosticFailure
-            }
+            await net.runWithContext('', callSignal, async () => { if (inst.init) await inst.init() })
             checkGeneration()
             if (inst.key !== key) throw new Error('漫画源初始化时修改了标识')
             validateSourceVersion(inst)
@@ -2141,10 +2088,13 @@ async function handleMessage(msg, callSignal) {
             const result = { ...(publicSearchOptions ? {publicSearchOptions} : {}), configuredKey: s.key, key, name: inst.name || s.name, version: inst.version || '', settings, ...(sourceTagSuggestions(inst) ? { tagSuggestions: true } : {}) }
             // 旧脚本的动态 getter 可能依赖初始化上下文，无法判定时保留原调用路径。
             try { result.canSearch = supportsSearch(inst) } catch {}
-            if (msg.mode) {
+            if (msg.mode === 'options') {
               try {
-                result.capabilities = sourceCapabilities(inst)
-                result.capabilities.unsupportedSettings ||= settings.length < Object.keys(inst.settings || {}).length
+                const entries = Object.values(inst.settings ?? {})
+                result.capabilities = {
+                  unsupportedSettings: settings.length < entries.length ||
+                    entries.some(item => !['switch','select','input','callback'].includes(item?.type)),
+                }
               } catch { result.capabilities = null }
             }
             sources.set(key, inst)
