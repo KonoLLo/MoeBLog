@@ -23,9 +23,9 @@ export function useComicPage() {
   const reader = useComicReader(nav, book, library, media)
   const switching = useComicSwitch({ nav, registry, query, library, book, reader, media })
 
-  async function openSaved(index: number, resume = false, picture?:Picture) {
+  async function openSaved(index: number, picture?:Picture) {
     const item = library.shelf.items.value[index]
-    if (item) await openEntry(item, resume, picture)
+    if (item) await openEntry(item, false, picture)
   }
 
   let entrySeq = 0

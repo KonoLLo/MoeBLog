@@ -82,6 +82,8 @@ export interface ListenChapter {
   id: string
   number: number
   title: string
+  /** 可选的带时间戳的歌词正文，仅用于播放，不写入收听进度。 */
+  lrc?: string
 }
 export interface ListenDetail {
   book: ListenBook

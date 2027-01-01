@@ -16,7 +16,7 @@ import SearchBar from '@/components/SearchBar.vue'
 import CatalogSearch from './CatalogSearch.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 const props=defineProps<{kind?:string,catalog?:boolean,snapshotSourceId?:number,snapshotKind?:SnapshotKind,error?:string,loading:boolean,canBrowse:boolean,options:any[],sections:any[],shelf:ShelfItem[],tools:LibraryTools & {history: HistoryModel},suggestions?:readonly {value:string;label:string;detail:string}[],searchComponent?:Component}>()
-const emit=defineEmits(['home','restored','library','retry','browse','search','pick','saved','resume','more','picture','history'])
+const emit=defineEmits(['home','restored','library','retry','browse','search','pick','saved','more','picture','history'])
 const query=defineModel<string>('query',{required:true})
 const source=defineModel<string|number>('source',{required:true})
 const library=ref(false)
@@ -109,9 +109,8 @@ async function restoreBackup(event:Event){
     toast('已合并收藏和进度，重复项保留本机记录','ok')
   } catch(e){toast(e instanceof Error && !(e instanceof SyntaxError)?e.message:'无法读取备份文件','err')}
 }
-function openSaved(index:number,resume:boolean,picture?:Picture) {
-  if (picture) emit('picture',index,false,picture)
-  else if(resume) emit('resume',index)
+function openSaved(index:number,picture?:Picture) {
+  if (picture) emit('picture',index,picture)
   else emit('saved',index)
 }
 function pick(b:any){emit('pick',b.sourceKey,b.id,b.title)}

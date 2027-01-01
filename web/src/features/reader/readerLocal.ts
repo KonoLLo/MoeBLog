@@ -4,6 +4,7 @@ import { mediaBookmark } from '@shared/media/mediaShelf'
 import type { Bookmark } from '@/lib/shelfTypes'
 import { chapterId, itemKey } from './shelfUpdates'
 import { toast } from '@/lib/toast'
+import { confirmDialog } from '@/lib/confirm'
 
 // 登录状态确认前不读取访客记录。云端记录只在内存中使用。
 export function useReadingProgress<T extends { at: number }>(
@@ -137,10 +138,15 @@ export function useShelf(kind: 'book' | 'comic' | 'listen', owner?: OwnerPositio
   function edit(keys:Set<string>, change:(item:Bookmark)=>Bookmark|null) {
     return write(rows=>rows.map(row=>keys.has(itemKey(row))?change(row):row).filter((x):x is Bookmark=>!!x))
   }
-  function toggle(item: Bookmark) {
+  async function toggle(item: Bookmark) {
     const id=itemKey(item)
     const existing=items.value.find(row=>itemKey(row)===id)
-    if (existing?.pictures?.length && !confirm('取消收藏也会移除此作品的图片索引，确定继续？')) return
+    if (existing?.pictures?.length) {
+      const ownerMode = isOwner.value
+      const confirmed = await confirmDialog({ title:'从书架移除《'+existing.title+'》？',
+        text:'相关图片索引会一并移除，阅读进度会保留。', okText:'移除', danger:true })
+      if (!confirmed || ownerMode !== isOwner.value) return
+    }
     return write(rows=> {
       const others=rows.filter(row=>itemKey(row)!==id)
       return existing ? others : [{...item,addedAt:Date.now()},...others]

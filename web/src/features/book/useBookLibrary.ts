@@ -70,7 +70,7 @@ export function useBookLibrary(registry: BookSources, discovery: BookDiscovery) 
 
   const displayShelf=computed(()=>shelf.items.value.map(item=>{
     const progress=shelfProgress(item)
-    return {...item,cover:shencouCover(item.id) || item.cover,resume:!!(progress?.chapter || progress?.chapterUrl),
+    return {...item,cover:shencouCover(item.id) || item.cover,
       readAt:progress?.at,readTitle:progress?.chapter,
       readKey:progress?.chapterUrl ? bookPositionKey(item.source,progress.chapterUrl) : undefined}
   }))

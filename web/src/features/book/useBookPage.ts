@@ -35,9 +35,9 @@ export function useBookPage() {
   const { openBook, book, recentChapter, backHome, findOtherEdition } = detail
   const { resumeBook, readingSeqReset, layout } = reader
 
-  async function openSaved(i:number,resume=false){
+  async function openSaved(i:number){
     const entry=shelf.items.value[i]
-    if (entry) await openEntry(entry, resume)
+    if (entry) await openEntry(entry, false)
   }
   async function openEntry(entry: Pick<HistoryRow, 'source'|'id'|'title'>, resume:boolean) {
     const idx=sources.value.findIndex(s=>String(s.sourceId)===entry.source)

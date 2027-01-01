@@ -170,7 +170,7 @@ watch([initialized,tab,source,section,page,refresh,chaptersOpen],async (_,__,cle
       @library="fillCovers" @restored="shelf.reload();loadRecent();fillCovers()" @retry="refresh++"
       @search="search" @pick="(source,id)=>open({source,id})"
       @history="(row,resume)=>open(row,resume,'listened')"
-      @saved="open(displayShelf[$event],false,'shelf')" @resume="open(displayShelf[$event],true,'shelf')">
+      @saved="open(displayShelf[$event],false,'shelf')">
       <template #catalog>
         <BrowsePanel :title="current?.name || '浏览全部听书'" catalog :count="shown.length+' 本'"
           :category="types.find(row=>row.key===section)?.title" :category-key="section"

@@ -2,7 +2,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { loadSiteConfig, useSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { identity, mediaUrl, directMediaUrl, metingMediaUrl, type Song } from './tracks'
 import { sanitizeMetingValue } from '@shared/media/metingConfig'
-import { listeningNow } from '../listen/now'
+import { listeningNow, listenMinimized } from '../listen/now'
 import { parseLrc, seekSeconds, sliderRatio, type LrcLine } from './timing'
 
 const MODES = ['list', 'one', 'random'] as const
@@ -105,6 +105,7 @@ export function listenTo(queue: Narration, index: number, seconds = 0) {
 }
 
 export function endListening() {
+  listenMinimized.value = false
   if (narration.value) stop()
 }
 
@@ -270,7 +271,7 @@ async function loadLrc(s: Song, index: number) {
   if (!ok(s.lrc)) return
   // 接口偶尔直接回传歌词正文，偶尔回传一个 .lrc 地址，两种都吃
   const isUrl = /^(https?:)?\/\//.test(s.lrc) || s.lrc.startsWith('/') || /\.(lrc|txt)(\?|#|$)/i.test(s.lrc)
-  if (!isUrl) {
+  if (narration.value || !isUrl) {
     lrc.value = parseLrc(s.lrc)
     return
   }
@@ -288,6 +289,15 @@ async function loadLrc(s: Song, index: number) {
   } finally {
     if (lyricRequest === request) lyricRequest = undefined
   }
+}
+
+export function setChapterLyrics(text: string) {
+  if (!narration.value) return false
+  const lines = parseLrc(text)
+  if (!lines.length) return false
+  lrc.value = lines
+  markLrc(audio.value.currentTime)
+  return true
 }
 
 function markLrc(t: number) {

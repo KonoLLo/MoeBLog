@@ -78,7 +78,7 @@ function createLibrary() {
   const displayShelf = computed(()=>shelf.items.value.map(item=>{
     const mark = recent.value[itemKey(item)]
     return {...item,readKey:mark && chapterKey(item,mark.chapter.number),
-      readAt:mark?.at,readTitle:mark?.chapter.title,resume:!!mark}
+      readAt:mark?.at,readTitle:mark?.chapter.title}
   }))
   function fillCovers() {
     void shelf.restoreCovers(async (entry,signal)=>(await detail(entry,1,signal)).book.cover)
@@ -113,7 +113,8 @@ function createLibrary() {
       source:book.source, origin:sourceOrigin(book.source), id:book.id, batch, chapterIds:chapters.map(c=>c.id),
       hasNext:batch<batches, hasPrev:batch>1,
       songs:chapters.map(ch=>({
-        name:ch.title,artist:book.title,pic:book.cover,lrc:'',
+        name:ch.title,artist:book.title,pic:book.cover,
+        lrc:typeof ch.lrc==='string' && ch.lrc.length<=262144 ? ch.lrc : '',
         url:'/api/listen/'+book.source+'/play/'+book.id+'/'+ch.id,
       })),
       save(index,time,ended,immediate){

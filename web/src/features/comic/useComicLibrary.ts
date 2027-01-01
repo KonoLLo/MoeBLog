@@ -52,7 +52,7 @@ export function useComicLibrary(registry: ComicSourcesModel, catalog: ComicDisco
   })
   const displayShelf = computed(()=>shelf.items.value.map(item=>{
     const progress=byWork.value.get(itemKey(item))
-    return {...item,readKey:progress?.epKey,readAt:progress?.at,readTitle:progress?.ep,resume:!!progress}
+    return {...item,readKey:progress?.epKey,readAt:progress?.at,readTitle:progress?.ep}
   }))
   function saveProgress(comicId: string, data: Partial<ProgressItem>) {
     const key=JSON.stringify([data.sourceKey,comicId])

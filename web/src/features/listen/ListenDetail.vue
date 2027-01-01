@@ -11,7 +11,7 @@ import PageNav from '@/components/PageNav.vue'
 import LazyImage from '@/components/LazyImage.vue'
 import { playing, toggle } from '@/features/music/player'
 import { detail, bookmark, type ListenLibrary } from './library'
-import { listeningNow } from './now'
+import { listeningNow, listenMinimized } from './now'
 
 const props=defineProps<{origin:string; library:ListenLibrary; resume:boolean}>()
 const emit=defineEmits<{started:[]}>()
@@ -72,6 +72,7 @@ async function play(chapter?:ListenChapter,fromStart=false) {
     if (lifetime.signal.aborted) return
     const target=chapter || (fromStart?info.chapters[0]:info.chapters.find(c=>c.id===resume?.chapter.id))
     if (!target) throw Error('未找到上次收听的章节，请从目录选择')
+    listenMinimized.value=false
     if (!fromStart && sameBook.value && listeningNow.value?.chapter===target.id) {
       if (!playing.value) toggle()
       return

@@ -57,7 +57,7 @@ function changeFilter(index: number, value: string | number) {
     @history="model.openEntry"
     @browse="openBrowseCat()" @search="submitSearch"
     @pick="(key,id)=>openComic(key,id)"
-    @saved="openSaved" @resume="openSaved($event, true)" @more="onMore"
+    @saved="openSaved" @more="onMore"
   >
     <template #cover="{item}">
       <ReaderImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb

@@ -14,7 +14,7 @@ export type ShelfScan = {
   finished?: boolean
   updatedAt?: number
 }
-export type ShelfItem = Bookmark & { resume?: boolean; readKey?: string; readTitle?: string; readAt?: number }
+export type ShelfItem = Bookmark & { readKey?: string; readTitle?: string; readAt?: number }
 export type Scanner = (entry: Bookmark, signal: AbortSignal) => Promise<ShelfScan>
 export type LibraryTools = { shelf: ReturnType<typeof useShelf>; scan: Scanner }
 export const itemKey = (entry: Pick<Bookmark, 'source' | 'id'>) => JSON.stringify([entry.source,entry.id])
@@ -23,7 +23,7 @@ const CACHE_MS = 5 * 60_000
 type ShelfRow = ShelfItem & { index: number }
 const timestamp = (at?: number) => at != null && Number.isFinite(at) && at > 0 ? at : 0
 
-// 只排序展示行。打开作品、续读和图片索引仍用原书架的下标。
+// 只排序展示行。打开作品和图片索引仍用原书架的下标。
 export function compareShelfRows(a: ShelfRow, b: ShelfRow) {
   return Number(!!b.pinned) - Number(!!a.pinned)
     || timestamp(b.readAt) - timestamp(a.readAt)

@@ -4,7 +4,7 @@ import { answerConfirm, confirmState } from '@/lib/confirm'
 
 const okBtn = ref<HTMLButtonElement>()
 
-// 打开即把焦点放到确认钮，回车就是确认、Esc 取消
+// Enter 由获得焦点的按钮处理，切到「取消」后不会误确认。
 watch(
   () => confirmState.value?.open,
   (open) => {
@@ -17,9 +17,6 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     e.preventDefault()
     answerConfirm(false)
-  } else if (e.key === 'Enter') {
-    e.preventDefault()
-    answerConfirm(true)
   }
 }
 </script>

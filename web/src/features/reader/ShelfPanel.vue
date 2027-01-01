@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { CloudUpload, Play, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, FolderInput, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
+import { CloudUpload, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, FolderInput, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
 import { compareShelfRows, useShelfUpdates, type LibraryTools, type ShelfItem } from './shelfUpdates'
 import type { Bookmark, Picture } from '@/lib/shelfTypes'
 import LazyImage from '@/components/LazyImage.vue'
+import { confirmDialog } from '@/lib/confirm'
 
 const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean;listening?:boolean;labels:string[];localEntries?:number}>()
-const emit=defineEmits<{open:[index:number,resume:boolean,picture?:Picture];backup:[];restore:[];merge:[]}>()
+const emit=defineEmits<{open:[index:number,picture?:Picture];backup:[];restore:[];merge:[]}>()
 const cloud = props.tools.shelf.isOwner
 const more=ref<HTMLDetailsElement>()
 function trackMore(event:Event) {
@@ -75,10 +76,18 @@ function move(clear=false) {
     target.value=''
   }
 }
-function remove(){
-  const message=props.listening?' 部作品？收听进度会保留。':' 部作品及其图片索引？阅读进度会保留。'
-  if (confirm('移除选中的 '+selected.value.size+message) &&
-    props.tools.shelf.edit(selected.value,()=>null)) selected.value.clear()
+async function remove(){
+  const keys = new Set(selected.value)
+  if (!keys.size || busy.value) return
+  const owner = cloud.value
+  const pictures = props.comic && rows.value.some(row => keys.has(row.key) && row.pictures?.length)
+  const confirmed = await confirmDialog({
+    title: '从书架移除 ' + keys.size + ' 部作品？',
+    text: (pictures ? '相关图片索引会一并移除。' : '') + (props.listening ? '收听进度会保留。' : '阅读进度会保留。'),
+    okText: '移除', danger: true,
+  })
+  if (!confirmed || owner !== cloud.value || !editing.value || busy.value) return
+  if (props.tools.shelf.edit(keys,()=>null)) selected.value.clear()
 }
 function reset(){query.value=group.value=''}
 function keys(){return new Set(filtered.value.map(x=>x.key))}
@@ -152,13 +161,12 @@ function drop(key:string,picture:Picture) {
             <span><Check :size="17" :stroke-width="3" aria-hidden="true"/></span>
           </label>
           <div class="open" :inert="editing">
-            <button class="art" type="button" :aria-label="(row.resume?(listening?'继续收听':'继续阅读'):'查看作品')+'《'+row.title+'》'"
-              @click="emit('open',row.index,!!row.resume)">
+            <button class="art" type="button" :aria-label="'查看作品《'+row.title+'》'"
+              @click="emit('open',row.index)">
               <slot v-if="row.cover&&!broken.has(row.cover)" name="cover" :item="row">
                 <LazyImage :src="row.cover" alt="" class="h-full w-full object-cover" @error="broken.add(row.cover)"/>
               </slot>
               <BookOpen v-else :size="27"/>
-              <span v-if="row.resume && !editing" class="resume-hint" aria-hidden="true"><Play :size="17" fill="currentColor"/></span>
               <span class="badges">
                 <span v-if="checking.has(row.key)" class="badge" role="status" title="检查中">
                   <RefreshCw :size="14" class="animate-spin"/><span class="sr-only">检查中</span>
@@ -182,7 +190,7 @@ function drop(key:string,picture:Picture) {
               <span class="entry-title">
                 <Pin v-if="row.pinned" :size="14" role="img" aria-label="已置顶"/>
                 <Clock v-if="row.later" :size="14" role="img" aria-label="稍后阅读"/>
-                <button type="button" :title="row.title" :aria-label="'查看详情《'+row.title+'》'" @click="emit('open',row.index,false)">{{row.title}}</button>
+                <button type="button" :title="row.title" :aria-label="'查看详情《'+row.title+'》'" @click="emit('open',row.index)">{{row.title}}</button>
               </span>
               <small v-if="row.author" :title="row.author">{{row.author}}</small>
               <small v-if="row.sub || (covers && row.readTitle)" :title="row.sub">{{[row.sub, covers && row.readTitle].filter(Boolean).join(' · ')}}</small>
@@ -213,7 +221,7 @@ function drop(key:string,picture:Picture) {
         <details v-if="!editing&&comic&&row.pictures?.length">
           <summary>图片收藏 · {{row.pictures.length}}</summary>
           <div class="tools" v-for="p of row.pictures" :key="p.chapter+'/'+p.page">
-            <button @click="emit('open',row.index,false,p)">{{p.label}} · 第 {{p.page+1}} 张</button>
+            <button @click="emit('open',row.index,p)">{{p.label}} · 第 {{p.page+1}} 张</button>
             <button @click="drop(row.key,p)" aria-label="移除图片索引">移除</button>
           </div>
         </details>
@@ -332,11 +340,8 @@ article{border-top:1px solid var(--rule);padding-top:16px;min-width:0;overflow-w
 .entries:not(.covers) .info{justify-content:center;gap:6px}
 .info .chapter{color:var(--ed-blue)}
 .art{padding:0;border:0}
-.resume-hint{position:absolute;bottom:8px;right:8px;display:grid;place-items:center;width:30px;height:30px;padding-left:2px;border-radius:50%;background:#10172365;border:1px solid #ffffff80;color:white;backdrop-filter:blur(6px);pointer-events:none}
-.covers .resume-hint{width:36px;height:36px;bottom:10px;right:10px}
 @media(hover:hover){
   .entry-title button:hover{color:var(--ed-blue)}
-  .art:hover .resume-hint{background:#101723aa}
 }
 @media(hover:hover) and (prefers-reduced-motion:no-preference){
   .art :deep(img){transition:transform .24s ease-out}

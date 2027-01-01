@@ -48,7 +48,7 @@ const { openBook, openSaved, backHome } = props.model
     @history="model.openEntry"
     @browse="openBrowse" @search="search(1)"
     @pick="openBook"
-    @saved="openSaved" @resume="openSaved($event,true)" @more="onMore"
+    @saved="openSaved" @more="onMore"
   >
     <template #catalog>
       <p v-if="!activeCategory && loadingSections" class="empty" role="status">正在加载分类…</p>
