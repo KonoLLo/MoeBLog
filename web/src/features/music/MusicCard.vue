@@ -1,11 +1,11 @@
 <script setup lang="ts">
+import MediaCover from '@/components/MediaCover.vue'
 import { onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import {
   Captions,
   CaptionsOff,
   ListMusic,
   Loader2,
-  Music,
   Pause,
   Play,
   Repeat,
@@ -27,7 +27,6 @@ import {
   songName,
   songArtist,
   cover,
-  coverShown,
   cur,
   playing,
   NOTES,
@@ -148,16 +147,7 @@ onBeforeUnmount(() => {
           class="relative z-10 flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-primary-soft shadow-2"
           :class="{ spinning: playing }"
         >
-          <Music v-if="!coverShown" class="absolute size-6 text-primary opacity-40" aria-hidden="true" />
-          <img
-            v-if="cover"
-            :src="cover"
-            alt=""
-            referrerpolicy="no-referrer"
-            class="relative z-10 h-full w-full object-cover"
-            :class="coverShown ? 'opacity-100' : 'opacity-0'"
-            @load="coverShown = true"
-          />
+          <MediaCover kind="music" direct eager :src="cover" class="relative z-10" />
         </div>
 
         <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -358,15 +348,7 @@ onBeforeUnmount(() => {
                   <span
                     class="relative size-8 shrink-0 overflow-hidden rounded-[8px] bg-[var(--color-surface-strong)]"
                   >
-                    <img
-                      v-if="s.pic"
-                      :src="s.pic"
-                      :alt="s.name"
-                      loading="lazy"
-                      referrerpolicy="no-referrer"
-                      class="h-full w-full object-cover"
-                    />
-                    <Music v-else class="absolute inset-0 m-auto size-4 text-primary opacity-40" />
+                    <MediaCover kind="music" direct :src="s.pic" :alt="s.name" />
                   </span>
                   <span class="min-w-0 flex-1">
                     <span
@@ -396,7 +378,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* 封面旋转：Web Animations 太绕，直接 CSS 挂播放态 */
-.spinning img {
+.spinning .cover-frame {
   animation: disc 10s linear infinite;
 }
 @keyframes disc {

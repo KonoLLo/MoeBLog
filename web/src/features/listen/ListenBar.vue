@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MediaCover from '@/components/MediaCover.vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Captions, Headphones, ListMusic, Loader2, Pause, Play, SkipBack, SkipForward, Square, Volume2, VolumeX, X } from 'lucide-vue-next'
@@ -6,7 +7,7 @@ import { CHAPTER_PAGE_SIZE } from '@/lib/mediaPages'
 import { bookRoute, listeningNow, listenMinimized } from './now'
 import ListenLyrics from './ListenLyrics.vue'
 import {
-  cover, coverShown, cur, curText, durText, endListening, errText, list, loading,
+  cover, cur, curText, durText, endListening, errText, list, loading,
   muted, narration, next, pickSong, playing, prev, progress, setProgress, setVol,
   songArtist, songName, toggle, vol, volPct,
 } from '@/features/music/player'
@@ -71,9 +72,7 @@ watch([menuOpen, cur], () => {
   <aside v-else-if="listeningNow && narration" ref="bar" class="listen-bar float" aria-label="听书播放器">
     <RouterLink class="book" :to="bookRoute" :title="songArtist + ' · ' + songName" @click="panel = ''">
       <span class="art">
-        <Headphones v-if="!coverShown" :size="18" />
-        <img v-if="cover" :src="cover" alt="" referrerpolicy="no-referrer" :class="{ invisible: !coverShown }"
-          @load="coverShown = true" @error="coverShown = false" />
+        <MediaCover kind="listen" direct eager :src="cover" />
       </span>
       <span class="min-w-0">
         <strong class="block truncate text-sm">{{ songArtist }}</strong>

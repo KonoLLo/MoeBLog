@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MediaCover from '@/components/MediaCover.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Pause, Play, TrendingUp } from 'lucide-vue-next'
 import type { SpotlightItem } from './videoSpotlight'
@@ -64,9 +65,9 @@ onBeforeUnmount(() => {
     @touchstart.passive="touch={ x:$event.touches[0].clientX, y:$event.touches[0].clientY }"
     @touchcancel="touch=undefined" @touchend="slide">
     <template v-if="item">
-      <img v-if="!failed.has(item.art)" :key="item.key" class="scene" :class="{ fallback: !item.href }"
-        :src="item.art" alt="" referrerpolicy="no-referrer" :fetchpriority="index === 0 ? 'high' : 'auto'"
-        @error="failed.add(($event.target as HTMLImageElement).getAttribute('src') || '')" />
+      <MediaCover kind="video" direct eager class="scene" :class="{ fallback: !item.href }"
+        :src="item.art && !failed.has(item.art) ? item.art : ''" :fetchpriority="index === 0 ? 'high' : 'auto'"
+        @error="failed.add($event)" />
       <button type="button" class="scene-hit" :aria-label="'查找《' + item.name + '》的片源'" @click="emit('select',item)" />
       <div class="copy" :aria-live="cycling ? 'off' : 'polite'">
         <div class="source"><TrendingUp :size="15" />{{ item.source }}</div>
@@ -103,7 +104,7 @@ onBeforeUnmount(() => {
 .scene,.spotlight::before {
   position:absolute; inset:0; height:100%; width:100%; object-fit:cover; z-index:-2;
 }
-.scene.fallback { object-position: 50% 26%; }
+.scene.fallback :deep(img), .scene :deep(img[src*="/covers/video.webp"]) { object-position: 50% 26%; }
 .spotlight::before {
   content:""; z-index:-1; background:linear-gradient(0deg,rgba(5,11,24,.82),rgba(5,11,24,.24) 43%,transparent 83%),
     linear-gradient(85deg,rgba(7,16,29,.63),transparent 82%);

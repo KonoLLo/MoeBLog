@@ -185,7 +185,7 @@ watch([initialized,tab,source,section,page,refresh,chaptersOpen],async (_,__,cle
             {{ error }} <button class="btn btn-ghost btn-sm" @click="refresh++">重试</button>
           </p>
           <MediaGrid v-if="busy || shown.length || !error" :loading="busy && !shown.length" :empty="shown.length?'':'这个分类没有内容'">
-            <MediaCard v-for="(b,i) in shown" :key="itemKey(b)" :title="b.title" :cover="b.cover"
+            <MediaCard kind="listen" v-for="(b,i) in shown" :key="itemKey(b)" :title="b.title" :cover="b.cover"
               :tag="section==='hot'?String((page-1)*PAGE_SIZE+i+1):undefined" :sub="b.teller || b.author" @click="open(b)" />
           </MediaGrid>
           <PageNav v-if="!busy && (shown.length || page>1)" :page="page" :pages="0" :has-next="results.more && !!shown.length" @change="turn" />

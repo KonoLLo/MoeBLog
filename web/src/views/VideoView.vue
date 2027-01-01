@@ -932,7 +932,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <!-- 新番放送：只留今日单行 -->
       <MediaRow v-if="anime.length" :title="animeTitle" more @more="visit('schedule')">
-        <MediaCard
+        <MediaCard kind="video"
           v-for="it in anime"
           :key="it.id"
           :title="it.title"
@@ -944,7 +944,7 @@ onBeforeUnmount(() => {
 
       <!-- 豆瓣榜单：点击拿片名去采集站搜 -->
       <MediaRow v-for="sec in douban" :key="sec.title" :title="sec.title">
-        <MediaCard
+        <MediaCard kind="video"
           v-for="it in sec.items"
           :key="it.id"
           :title="it.title"
@@ -1005,7 +1005,7 @@ onBeforeUnmount(() => {
         :error="!results.length ? searchError : ''"
         :empty="!results.length && !searchError ? (options.sites.length > 1 ? '没有符合筛选条件的影片' : failures.length ? '暂未找到影片，可重试失败源' : '没搜到，换个片名试试') : ''"
       >
-        <MediaCard
+        <MediaCard kind="video"
           v-for="v in results.slice((resultPage-1)*PAGE_SIZE,resultPage*PAGE_SIZE)"
           :key="JSON.stringify([v.name,v.year,v.sources[0].siteId,v.sources[0].vodId])"
           :title="v.name"
@@ -1064,7 +1064,7 @@ onBeforeUnmount(() => {
       </template>
 
       <MediaGrid :loading="browseLoading" :error="browseErr" :empty="browseEmpty">
-        <MediaCard
+        <MediaCard kind="video"
           v-for="it in filteredBrowseItems"
           :key="it.siteId + '-' + it.vodId"
           :title="it.name"

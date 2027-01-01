@@ -171,6 +171,7 @@ const displayed=computed(()=>{
  </div>
  <div v-else-if="catalog" class="d-catalog"><slot name="catalog" /></div>
  <FeaturedBooks v-else-if="displayed.length" :key="source" :displayed="displayed" :more="!!sections.length" :loading="loading"
+    :kind="backupKind==='book' ? 'novel' : backupKind"
     @more="emit('more',$event)" @pick="pick">
     <template v-if="$slots.cover" #cover="{item}"><slot name="cover" :item="item" /></template>
  </FeaturedBooks>

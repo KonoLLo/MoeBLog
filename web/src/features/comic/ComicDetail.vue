@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MediaCover from '@/components/MediaCover.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import ReaderImage from '@/features/reader/ReaderImage.vue'
 import ComicPreview from './ComicPreview.vue'
@@ -42,7 +43,7 @@ const { backHome, switching } = props.model
 
     <section v-else-if="detail" class="card c-info">
       <ReaderImage
-        v-if="detail.cover"
+        v-if="detail.cover" cover
         :src="detail.cover"
         :worker="!!curComic && !!thumbWorker[curComic.sourceKey]"
         thumb
@@ -52,6 +53,7 @@ const { backHome, switching } = props.model
         wrap-class="c-info-cover-box"
         img-class="c-info-cover"
       />
+      <div v-else class="c-info-cover-box"><MediaCover kind="comic" /></div>
       <div class="c-info-body min-w-0 flex-1">
         <div class="c-summary">
         <h1>{{ detail.title }}</h1>
@@ -121,10 +123,10 @@ const { backHome, switching } = props.model
         <button class="chip" @click="closeTags">关闭筛选</button>
       </div>
       <MediaGrid :empty="tagResults.list.length ? '' : '这个书源没有找到其他相关作品'">
-        <MediaCard v-for="item in tagResults.list" :key="item.id" :title="item.title || item.id"
+        <MediaCard kind="comic" v-for="item in tagResults.list" :key="item.id" :title="item.title || item.id"
           :sub="item.subTitle" :cover="item.cover" @click="curComic && openComic(curComic.sourceKey,item.id)">
           <template v-if="thumbWorker[curComic.sourceKey] && item.cover" #cover>
-            <ReaderImage :src="item.cover" worker thumb :source-key="curComic.sourceKey" :comic-id="item.id"
+            <ReaderImage :src="item.cover" worker thumb cover :source-key="curComic.sourceKey" :comic-id="item.id"
               ep-id="" wrap-class="h-full" img-class="h-full w-full object-cover" />
           </template>
         </MediaCard>

@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ChevronRight,BookOpen } from 'lucide-vue-next'
-import LazyImage from '@/components/LazyImage.vue'
-defineProps<{displayed:{row:any;rail:boolean;items:any[]}[];more:boolean;loading:boolean}>()
+import { ChevronRight } from 'lucide-vue-next'
+import MediaCover, { type CoverKind } from '@/components/MediaCover.vue'
+defineProps<{kind:CoverKind;displayed:{row:any;rail:boolean;items:any[]}[];more:boolean;loading:boolean}>()
 const emit=defineEmits(['more','pick'])
-const broken=ref(new Set<string>())
 </script>
 <template>
  <div class="bookcase" :class="{split: displayed.length === 2}">
@@ -16,10 +14,10 @@ const broken=ref(new Set<string>())
    <div class="volumes">
     <button v-for="(b,i) in items" :key="b.id" @click="emit('pick',b)">
      <span class="jacket">
-      <slot v-if="b.cover && (more || !loading) && !broken.has(b.cover)" name="cover" :item="b">
-        <LazyImage :src="b.cover" alt="" class="h-full w-full object-cover" @error="broken.add(b.cover)"/>
+      <slot v-if="b.cover && (more || !loading)" name="cover" :item="b">
+        <MediaCover :src="b.cover" :kind="kind" />
       </slot>
-      <span v-else class="paper"><BookOpen :size="20"/><b>{{b.title}}</b></span>
+      <MediaCover v-else :kind="kind" />
      </span>
      <em v-if="row.ranked">{{String(Number(i)+1).padStart(2,'0')}}</em>
      <span class="caption"><b>{{b.title}}</b><small>{{b.subTitle||b.author}}</small></span>
@@ -41,7 +39,6 @@ const broken=ref(new Set<string>())
 .volumes button{text-align:left;position:relative;display:flex;flex-direction:column;gap:13px}
 .jacket{width:100%;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:var(--tint);box-shadow:0 5px 13px #16293714,0 1px 3px #16293714;transition:transform .2s}
 .jacket img{width:100%;height:100%;object-fit:cover;object-position:center}
-.paper{display:flex;height:100%;align-items:center;justify-content:center;text-align:center;flex-direction:column;gap:16px;padding:12%;background:linear-gradient(150deg,#e6eee9,#bfd5cd);color:#365748}
 .volumes b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:17px;line-height:1.5;overflow-wrap:anywhere}
 .caption small{margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .caption{max-width:100%}
@@ -51,7 +48,6 @@ em{font-style:normal;font-weight:750;font-size:18px;font-variant-numeric:tabular
 .rail .volumes{display:flex;flex-direction:column;gap:14px}
 .rail .volumes button{display:grid;grid-template-columns:clamp(48px,5.1vw,76px) 1fr;align-items:center}
 .rail .jacket{grid-area:1/1;border-radius:6px}
-.rail .paper b{display:none}
 @media(hover:hover){.volumes button:hover .jacket{transform:translateY(-3px)}}
 @media(max-width:900px){
  .bookcase.split,.bookcase{grid-template-columns:100%;gap:26px;margin-top:0}
@@ -63,7 +59,6 @@ em{font-style:normal;font-weight:750;font-size:18px;font-variant-numeric:tabular
  .rail .volumes button{grid-template-columns:52px 1fr;gap:12px}
  .rail b{font-size:16px}
  .jacket{border-radius:7px}
- .paper{padding:5px}
 }
 @media(min-width:1100px){
  .bookcase.split:has(.rail.paired){grid-template-columns:1.56fr 1fr;gap:3%}

@@ -35,7 +35,7 @@ const emptyWeek = computed(() => props.week.every(day => !day.items.length))
     <template v-else>
       <p class="sr-only" role="status">{{ current.label }}放送 {{ current.items.length }} 部番剧</p>
       <MediaGrid>
-        <MediaCard v-for="item in current.items" :key="item.id" :title="item.title" :cover="item.cover"
+        <MediaCard kind="video" v-for="item in current.items" :key="item.id" :title="item.title" :cover="item.cover"
           :score="item.score" @click="emit('open',item)" />
       </MediaGrid>
     </template>

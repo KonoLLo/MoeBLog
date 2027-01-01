@@ -4,7 +4,7 @@ import ChapterDirectory from '@/features/reader/ChapterDirectory.vue'
 import { Loader2 } from 'lucide-vue-next'
 import PageNav from '@/components/PageNav.vue'
 import DetailActions from '@/features/reader/DetailActions.vue'
-import LazyImage from '@/components/LazyImage.vue'
+import MediaCover from '@/components/MediaCover.vue'
 import { bookShelfMetadata } from './bookShelfScan'
 import type { BookPage } from './useBookPage'
 
@@ -13,7 +13,7 @@ const { err } = props.model.nav
 const { sources, srcIndex, curSource, sourceName } = props.model.registry
 const { shelf, sourceKey } = props.model.library
 const {
-  book, info, infoLoading, infoIssue, coverBroken, bookCover, fromStage, introOpen, kindTags,
+  book, info, infoLoading, infoIssue, bookCover, fromStage, introOpen, kindTags,
   retryToc, chapterKind, imageAllowed, recentChapter, otherBooks, trailIssue,
 } = props.model.detail
 const {
@@ -40,15 +40,9 @@ function toggleShelf() {
     <section class="card p-6">
       <div class="book-overview flex gap-5">
         <div
-          v-if="bookCover && !coverBroken"
           class="h-[136px] w-[96px] shrink-0 overflow-hidden rounded-[var(--r-s)] border border-line bg-surface-2"
         >
-          <LazyImage
-            :src="bookCover"
-            alt=""
-            class="h-full w-full object-cover"
-            @error="coverBroken = true"
-          />
+          <MediaCover kind="novel" :src="bookCover" />
         </div>
         <div class="min-w-0 flex-1">
           <h1 class="text-[20px] font-extrabold">{{ info?.name || book?.name }}</h1>

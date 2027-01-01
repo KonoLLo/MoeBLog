@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { CloudUpload, Bell, BookOpen, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, FolderInput, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
+import { CloudUpload, Bell, Check, CheckCheck, CircleAlert, Clock, Download, Ellipsis, Flag, FolderInput, LayoutGrid, List, ListChecks, Pin, PinOff, RefreshCw, Trash2, Upload } from 'lucide-vue-next'
+import MediaCover from '@/components/MediaCover.vue'
 import { compareShelfRows, useShelfUpdates, type LibraryTools, type ShelfItem } from './shelfUpdates'
 import type { Bookmark, Picture } from '@/lib/shelfTypes'
-import LazyImage from '@/components/LazyImage.vue'
 import { confirmDialog } from '@/lib/confirm'
 
 const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean;listening?:boolean;labels:string[];localEntries?:number}>()
@@ -164,9 +164,9 @@ function drop(key:string,picture:Picture) {
             <button class="art" type="button" :aria-label="'查看作品《'+row.title+'》'"
               @click="emit('open',row.index)">
               <slot v-if="row.cover&&!broken.has(row.cover)" name="cover" :item="row">
-                <LazyImage :src="row.cover" alt="" class="h-full w-full object-cover" @error="broken.add(row.cover)"/>
+                <MediaCover :src="row.cover" :kind="comic ? 'comic' : listening ? 'listen' : 'novel'" @error="broken.add($event)"/>
               </slot>
-              <BookOpen v-else :size="27"/>
+              <MediaCover v-else :kind="comic ? 'comic' : listening ? 'listen' : 'novel'" />
               <span class="badges">
                 <span v-if="checking.has(row.key)" class="badge" role="status" title="检查中">
                   <RefreshCw :size="14" class="animate-spin"/><span class="sr-only">检查中</span>

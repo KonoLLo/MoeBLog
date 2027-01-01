@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MediaCover from '@/components/MediaCover.vue'
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ImageOff } from 'lucide-vue-next'
 import { post } from '@/lib/api'
@@ -26,6 +27,7 @@ const props = withDefaults(
     epId?: string | null
     /** 封面走 onThumbnailLoad，正文走 onImageLoad */
     thumb?: boolean
+    cover?: boolean
     paged?: boolean
     ahead?: boolean
     /** 条漫由阅读器统一调度。0 回收，1 预取，4 可见。 */
@@ -469,7 +471,8 @@ function onLoad(event: Event) {
       class="mx-auto w-full"
       :style="{ aspectRatio: aspect, maxWidth: props.maxWidth + 'px' }"
     ></div>
-    <div v-if="!loaded && !broken" class="skel absolute inset-0 !rounded-none"></div>
+    <MediaCover v-if="props.cover && !loaded" kind="comic" class="absolute inset-0" />
+    <div v-else-if="!loaded && !broken" class="skel absolute inset-0 !rounded-none"></div>
 
     <img
       v-if="!broken && real"
@@ -485,7 +488,7 @@ function onLoad(event: Event) {
     />
 
     <button
-      v-else-if="broken"
+      v-else-if="broken && !props.cover"
       type="button"
       :class="{ 'absolute inset-0': (props.pageCache || props.publicOnly) && !props.paged }"
       class="flex min-h-[120px] w-full flex-col items-center justify-center gap-1.5 px-2 py-6 text-[13px] text-faint transition-colors hover:text-dim"

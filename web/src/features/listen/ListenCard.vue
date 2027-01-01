@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Headphones } from 'lucide-vue-next'
+import MediaCover from '@/components/MediaCover.vue'
 import { bookRoute } from './now'
 import {
-  cover, coverShown, curText, durText, errText, loading, playing, progress, songArtist, songName,
+  cover, curText, durText, errText, loading, playing, progress, songArtist, songName,
 } from '@/features/music/player'
 </script>
 
@@ -16,8 +16,7 @@ import {
     </div>
     <RouterLink :to="bookRoute" class="mx-4 flex scroll-mb-[var(--listen-clearance)] items-center gap-3 hover:text-primary" :title="songArtist + ' · ' + songName">
       <span class="relative grid h-[72px] w-12 shrink-0 place-items-center overflow-hidden rounded-[var(--r-xs)] bg-primary-soft text-primary">
-        <Headphones :size="20" />
-        <img v-if="cover && coverShown" :src="cover" alt="" referrerpolicy="no-referrer" class="absolute inset-0 size-full object-cover" />
+        <MediaCover kind="listen" direct :src="cover" class="absolute inset-0" />
       </span>
       <span class="min-w-0 flex-1">
         <strong class="block truncate text-[15px]">{{ songArtist }}</strong>

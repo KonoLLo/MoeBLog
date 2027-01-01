@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Film, Layers, Play, Star } from 'lucide-vue-next'
+import { Bookmark, BookmarkCheck, ChevronLeft, ChevronRight, Layers, Play, Star } from 'lucide-vue-next'
 import BrowseBar from '@/components/BrowseBar.vue'
-import LazyImage from '@/components/LazyImage.vue'
+import MediaCover from '@/components/MediaCover.vue'
 import MediaCard from '@/components/MediaCard.vue'
 import MediaRow from '@/components/MediaRow.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
@@ -23,7 +23,6 @@ const props = withDefaults(defineProps<{
 }>(), { canSave: true })
 const emit = defineEmits<{ play: [i: number]; save: []; source: []; open: [item: GroupedVideo]; back: [] }>()
 
-const broken = ref(false)
 const expanded = ref(false)
 const page = ref(0)
 const cover = computed(() => videoPoster(props.detail.pic))
@@ -37,7 +36,6 @@ const longIntro = computed(() => intro.value.length > 160)
 const last = computed(() => props.resume ? matchEpisode(props.detail.episodes, props.resume.episode) : -1)
 const windowed = computed(() => episodeWindow(props.detail.episodes, page.value))
 const longNames = computed(() => windowed.value.rows.some(e => e.label.length > 4))
-watch(cover, () => { broken.value = false })
 watch(() => props.detail, () => { expanded.value = false })
 watch([() => props.detail, last], () => {
   page.value = Math.floor(Math.max(last.value, 0) / episodePageSize)
@@ -52,8 +50,7 @@ watch([() => props.detail, last], () => {
 
     <article class="card feature">
       <div class="poster">
-        <LazyImage v-if="cover && !broken" :src="cover" alt="" :priority="0" @error="broken = true" />
-        <Film v-else aria-hidden="true" class="size-10" />
+        <MediaCover kind="video" :src="cover" :priority="0" />
       </div>
       <header class="identity">
         <h1>{{ detail.name }}</h1>
@@ -126,7 +123,7 @@ watch([() => props.detail, last], () => {
     </section>
 
     <MediaRow v-if="related.length" title="相关推荐">
-      <MediaCard v-for="it in related" :key="JSON.stringify([it.name, it.year])"
+      <MediaCard kind="video" v-for="it in related" :key="JSON.stringify([it.name, it.year])"
         :title="it.name" :cover="videoPoster(it.pic)" :sub="[it.year, it.category].filter(Boolean).join(' · ')"
         @click="emit('open', it)" />
     </MediaRow>

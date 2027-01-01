@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { BookmarkPlus, ChevronRight, Film } from 'lucide-vue-next'
+import { BookmarkPlus, ChevronRight } from 'lucide-vue-next'
 import { videoShelfStatuses } from '@shared/media/videoShelf'
-import LazyImage from '@/components/LazyImage.vue'
+import MediaCover from '@/components/MediaCover.vue'
 import type { useVideoShelf, VideoShelfItem } from './useVideoShelf'
 import { mixVideoRows } from './mixVideoRows'
 import { selectedSeason, type PublicSeries } from './seasonGroups'
@@ -45,8 +45,7 @@ function subtitle(item: PublicSeries | EmbyShelfRow) {
         @click="'emby' in item ? emby.openSeries(item.emby) : emit('open',updateSeason(item))">
         <span class="update-poster">
           <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" thumbnail eager />
-          <LazyImage v-else-if="'pic' in item && item.pic" :src="item.pic" :priority="4" alt="" />
-          <Film v-else :size="18" />
+          <MediaCover v-else kind="video" :src="'pic' in item ? item.pic : ''" :priority="4" />
         </span>
         <span class="summary"><b>{{ item.name }}</b><small>{{ subtitle(item) }}</small></span>
         <span v-if="'emby' in item" class="count">{{ videoShelfStatuses[item.status] }}</span>

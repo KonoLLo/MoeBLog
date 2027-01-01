@@ -2,11 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { Star } from 'lucide-vue-next'
 import LazyImage from '@/components/LazyImage.vue'
+import MediaCover, { type CoverKind } from './MediaCover.vue'
 
 const props = withDefaults(
   defineProps<{
     title: string
     cover?: string | null
+    kind?: CoverKind
     fallbackCovers?: string[]
     score?: number | string | null
     tag?: string
@@ -34,8 +36,9 @@ const displayCover = computed(() => props.cover && !failed.value.includes(props.
   <button class="mcard group text-left" :class="{ square }" @click="$emit('click')">
     <div class="mcover">
       <slot name="cover" :cover="cover" :title="title">
+        <MediaCover v-if="kind" :kind="kind" :src="displayCover" :alt="title" @error="failed.push($event)" />
         <LazyImage
-          v-if="displayCover"
+          v-else-if="displayCover"
           :key="displayCover"
           :src="displayCover"
           :alt="title"

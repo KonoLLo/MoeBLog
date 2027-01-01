@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import MediaCover from '@/components/MediaCover.vue'
 import { computed, onDeactivated, ref, watch } from 'vue'
-import { Check, History, Pencil, RefreshCw, Trash2, Tv } from 'lucide-vue-next'
-import LazyImage from '@/components/LazyImage.vue'
+import { Check, History, Pencil, RefreshCw, Trash2 } from 'lucide-vue-next'
 import PageNav from '@/components/PageNav.vue'
 import { fmtDuration } from '@/lib/format'
 import { videoShelfStatuses as statuses, type VideoShelfItem, type VideoShelfStatus } from '@shared/media/videoShelf'
@@ -123,8 +123,7 @@ function save(item: VideoShelfItem) {
                 @click="'emby' in item ? emby.openSeries(item.emby) : emit('open', item)">
                 <span class="poster">
                   <EmbyPoster v-if="'emby' in item && emby.client.value" :item="item.emby" :client="emby.client.value" thumbnail />
-                  <LazyImage v-else-if="'pic' in item && item.pic && !broken.has(item.pic)" :src="item.pic" alt="" @error="broken.add(item.pic)" />
-                  <Tv v-else :size="23" />
+                  <MediaCover v-else kind="video" :src="'pic' in item && item.pic && !broken.has(item.pic) ? item.pic : ''" @error="broken.add($event)" />
                 </span>
                 <span class="heading">
                   <b :class="options && resume ? 'truncate' : 'line-clamp-2'" :title="item.name">{{ group.name }}</b>

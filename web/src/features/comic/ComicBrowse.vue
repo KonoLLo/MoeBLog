@@ -60,7 +60,7 @@ function changeFilter(index: number, value: string | number) {
     @saved="openSaved" @more="onMore"
   >
     <template #cover="{item}">
-      <ReaderImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb
+      <ReaderImage :src="item.cover" :worker="!!thumbWorker[item.sourceKey??item.source]" thumb cover
         :source-key="item.sourceKey??item.source" :comic-id="item.id" ep-id="" wrap-class="h-full w-full" img-class="h-full w-full object-cover"/>
     </template>
     <template #catalog>
@@ -115,7 +115,7 @@ function changeFilter(index: number, value: string | number) {
           <button class="btn btn-ghost btn-sm" @click="retryCategory">重试</button>
         </div>
         <MediaGrid v-if="!catError || catItems.length" :loading="loadingCat && !catItems.length" :empty="browseEmpty">
-          <MediaCard
+          <MediaCard kind="comic"
             v-for="(c, i) in browseShown"
             :key="c.sourceKey + '-' + c.id"
             :title="c.title || c.id"
@@ -128,7 +128,7 @@ function changeFilter(index: number, value: string | number) {
               <ReaderImage
                 :src="c.cover"
                 worker
-                thumb
+                thumb cover
                 :source-key="c.sourceKey"
                 :comic-id="c.id"
                 ep-id=""
@@ -216,7 +216,7 @@ function changeFilter(index: number, value: string | number) {
           :source="v => v.sourceKey" :source-name="sourceName"
           @pick="v => openComic(v.sourceKey, v.id)"
         >
-          <MediaCard
+          <MediaCard kind="comic"
             :title="c.title || c.id"
             :cover="c.cover"
             :sub="c.subTitle"
@@ -227,7 +227,7 @@ function changeFilter(index: number, value: string | number) {
               <ReaderImage
                 :src="c.cover"
                 worker
-                thumb
+                thumb cover
                 :source-key="c.sourceKey"
                 :comic-id="c.id"
                 ep-id=""

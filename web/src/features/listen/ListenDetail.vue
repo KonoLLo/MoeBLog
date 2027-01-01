@@ -8,7 +8,7 @@ import { mediaId, sourceId, type ListenDetail, type ListenSource, type ListenCha
 import DetailActions from '@/features/reader/DetailActions.vue'
 import ChapterDirectory from '@/features/reader/ChapterDirectory.vue'
 import PageNav from '@/components/PageNav.vue'
-import LazyImage from '@/components/LazyImage.vue'
+import MediaCover from '@/components/MediaCover.vue'
 import { playing, toggle } from '@/features/music/player'
 import { detail, bookmark, type ListenLibrary } from './library'
 import { listeningNow, listenMinimized } from './now'
@@ -17,7 +17,6 @@ const props=defineProps<{origin:string; library:ListenLibrary; resume:boolean}>(
 const emit=defineEmits<{started:[]}>()
 const {shelf,recent,startBook}=props.library
 const introOpen=ref(false)
-const coverBroken=ref(false)
 const route=useRoute()
 const router=useRouter()
 const book=computed(()=>({source:route.query.source as ListenSource,id:String(route.query.id||'')}))
@@ -168,9 +167,9 @@ watch(()=>listeningNow.value,now=>{
     <template v-else>
       <section class="card p-6">
         <div class="book-overview flex gap-5">
-          <div v-if="data.book.cover && !coverBroken"
+          <div
             class="h-[136px] w-[96px] shrink-0 overflow-hidden rounded-[var(--r-s)] border border-line bg-surface-2">
-            <LazyImage :src="data.book.cover" alt="" class="size-full object-cover" @error="coverBroken=true"/>
+            <MediaCover kind="listen" :src="data.book.cover" />
           </div>
           <div class="min-w-0 flex-1">
             <h1 class="text-[20px] font-extrabold">{{ data.book.title }}</h1>

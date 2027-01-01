@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Play, Trash2 } from 'lucide-vue-next'
-import LazyImage from '@/components/LazyImage.vue'
+import { Trash2 } from 'lucide-vue-next'
+import MediaCover from '@/components/MediaCover.vue'
 import type { EmbyItem } from '../emby/catalog'
 import type { EmbyClient } from '../emby/client'
 import EmbyPoster from '../emby/EmbyPoster.vue'
@@ -27,8 +27,7 @@ const emit = defineEmits<{ select: [key: string]; remove: [key?: string] }>()
         <button type="button" class="watch" :disabled="busy" @click="emit('select',item.key)">
           <span class="art">
             <EmbyPoster v-if="client && item.emby" :client="client" :item="item.emby" />
-            <LazyImage v-else-if="item.cover" :src="item.cover" alt="" />
-            <Play v-else :size="22" />
+            <MediaCover v-else kind="video" :src="item.cover" />
             <i :style="{width:item.progress+'%'}"></i>
           </span>
           <span class="text"><b>{{ item.title }}</b><small>{{ item.sub }}</small><small>{{ item.site }} · {{ item.progress }}%</small></span>

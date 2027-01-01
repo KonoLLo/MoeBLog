@@ -17,7 +17,6 @@ const autoplay = ref(false)
 export const songName = ref('音乐')
 export const songArtist = ref('未播放')
 export const cover = ref('')
-export const coverShown = ref(false)
 export const cur = ref(0)
 const dur = ref(0)
 export const playing = ref(false)
@@ -166,7 +165,7 @@ function stop(){
   playRequested=false;remainingFallbacks=0
   audio.value.pause();audio.value.removeAttribute('src');audio.value.load()
   list.value=[];cur.value=0;dur.value=0;elapsed.value=0
-  cover.value='';coverShown.value=false;drawer.value='';lrc.value=[];lrcIdx.value=-1;lrcLoadedIdx=-1
+  cover.value='';drawer.value='';lrc.value=[];lrcIdx.value=-1;lrcLoadedIdx=-1
   errText.value='';configured.value=true;songName.value='音乐';songArtist.value='未播放'
   if(typeof navigator!=='undefined'&&'mediaSession' in navigator)navigator.mediaSession.metadata=null
 }
@@ -341,9 +340,7 @@ function show(idx: number, autoplay: boolean, loadMedia = true) {
   elapsed.value = 0
   songName.value = s.name
   songArtist.value = s.artist
-  const nextCover=directMediaUrl(s.pic)
-  if(nextCover!==cover.value){cover.value=nextCover;coverShown.value=false}
-  else if(!nextCover)coverShown.value=false
+  cover.value = directMediaUrl(s.pic)
   errText.value = ''
   dur.value = knownDuration(s.duration)||priorDuration
   if (loadMedia) {

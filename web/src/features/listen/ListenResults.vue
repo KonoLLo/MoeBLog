@@ -134,7 +134,7 @@ watch(q,()=>{void search(1,'new')},{immediate:true})
           :source="v => v.srcIndex" :source-name="sourceName"
           @pick="v => openBook(v)"
         >
-          <MediaCard
+          <MediaCard kind="listen"
 
             :title="b.title"
             :cover="b.cover"

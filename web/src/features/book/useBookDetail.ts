@@ -38,7 +38,6 @@ export function useBookDetail(
   const infoIssue=ref('')
   const trailIssue = ref('')
 
-  const coverBroken = ref(false)
   const bookCover = computed(() => shencouCover(book.value?.url || '') || info.value?.cover)
 
   /** 详情是从分区页/结果页进来的，返回时回原列表 */
@@ -86,7 +85,6 @@ export function useBookDetail(
     info.value = null
     infoIssue.value=''
     tocIssue.value=''
-    coverBroken.value = false
     chapters.value = []
     directory.trail.reset()
     trailIssue.value = ''
@@ -189,7 +187,7 @@ export function useBookDetail(
     selectSource(edition.item.srcIndex)
     book.value = { url:edition.item.url, name:edition.info?.name || edition.item.name, mediaKind:edition.item.mediaKind }
     info.value = edition.info
-    infoLoading.value = coverBroken.value = introOpen.value = false
+    infoLoading.value = introOpen.value = false
     infoIssue.value = tocIssue.value = trailIssue.value = ''
     tocQuery.value = ''
     tocPage.value = 1
@@ -248,7 +246,7 @@ export function useBookDetail(
   }
 
   return {
-    book, info, infoLoading, infoIssue, coverBroken, bookCover, fromStage, introOpen, kindTags,
+    book, info, infoLoading, infoIssue, bookCover, fromStage, introOpen, kindTags,
     retryToc, openBook, chapterKind, imageAllowed, isImageBook, recentChapter, otherBooks,
     installEdition, trailIssue, findOtherEdition, backHome, backFromBook,
   }

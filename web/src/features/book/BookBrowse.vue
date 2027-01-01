@@ -91,7 +91,7 @@ const { openBook, openSaved, backHome } = props.model
           :loading="loadingCat && !browseShown.length"
           :empty="!browseShown.length ? '这个分类没有内容' : ''"
         >
-          <MediaCard
+          <MediaCard kind="novel"
             v-for="(b, i) in browseShown"
               v-cover-card="b"
             :key="JSON.stringify([b.srcIndex, b.url])"
@@ -166,7 +166,7 @@ const { openBook, openSaved, backHome } = props.model
           :source="v => v.srcIndex" :source-name="sourceName"
           @pick="v => openBook(v.srcIndex, v.url, v.name, false, v.mediaKind)"
         >
-          <MediaCard
+          <MediaCard kind="novel"
             v-cover-card="b"
             :title="b.name"
             :cover="b.cover"
