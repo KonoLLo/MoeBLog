@@ -97,12 +97,11 @@
   --type-callout: 0.9375rem;
   --type-caption: 0.8125rem;
 
-  /* ---- 字体：标题与正文都用系统无衬线，装饰圆体只给品牌位 ---- */
-  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, sans-serif;
+  /* 前后台正文、表单与按钮共用文楷，固定栏目名使用独立字形。 */
+  --font-ui: "LXGW WenKai Screen", "Kaiti SC", "STKaiti", "KaiTi", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --font-code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
-  --font-brand: "ZCOOL KuaiLe", var(--font-ui);
-  /* 旧名保留，避免历史引用失效 */
-  --font-display: var(--font-brand);
+  --font-brand: var(--font-ui);
+  --font-display: "MoeBlog Titles", var(--font-ui);
 
   /* ---- 动效：hover 160ms / 面板 240ms / 页面切换 220ms / 图片预览 260ms ---- */
   --dur-fast: 120ms;

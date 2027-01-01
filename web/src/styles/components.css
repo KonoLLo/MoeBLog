@@ -72,9 +72,10 @@
     box-shadow: var(--sh-2);
   }
 
-  /* 「高级材质」关掉时导航和悬浮面板退回实心白。
+  /* 卡片和材质偏好只作用于前台，后台使用独立的面板配色。
+     「高级材质」关掉时导航和悬浮面板退回实心底色。
      对齐 Ethereal 的 navbar_blur——那个开关管的就是这一族，不只是卡片 */
-  body:not(.glass) .float {
+  :where(html.front) body:not(.glass) .float {
     background: var(--color-surface);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -84,33 +85,33 @@
      和「全屏壁纸」的区别就在这一段：卡片自己变半透明磨砂，底下那张壁纸透上来。
      透明度由面板滑块给（--card-alpha，0.3~1，对齐 Ethereal 的 cardOpacity）。
      磨砂只在「高级材质」也开着时生效，否则这个开关关掉就没意义。
-     ⚠ 必须排在上面 body:not(.glass) .float 之后：两条特异度相同，靠顺序决胜 */
-  body.wall-transparent .card {
+     ⚠ 必须排在上面 :where(html.front) body:not(.glass) .float 之后：两条特异度相同，靠顺序决胜 */
+  :where(html.front) body.wall-transparent .card {
     background: color-mix(in oklch, var(--color-surface) var(--card-alpha, 60%), transparent);
   }
-  body.wall-transparent .float {
+  :where(html.front) body.wall-transparent .float {
     background: color-mix(in oklch, var(--color-surface) var(--card-alpha, 60%), transparent);
   }
-  body.wall-transparent.glass .card,
-  body.wall-transparent.glass .float {
+  :where(html.front) body.wall-transparent.glass .card,
+  :where(html.front) body.wall-transparent.glass .float {
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
   }
 
   /* 外观面板里的三项卡片样式开关，类挂在 body 上 */
-  body.no-border .card {
+  :where(html.front) body.no-border .card {
     border-color: transparent;
     box-shadow: none;
   }
-  body.tint .card {
+  :where(html.front) body.tint .card {
     background: color-mix(in oklch, var(--color-primary-soft) 45%, var(--color-surface));
   }
-  body.glass:not(.wall-transparent) .float {
+  :where(html.front) body.glass:not(.wall-transparent) .float {
     background: color-mix(in oklch, var(--color-surface) 92%, transparent);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
   }
-  body.glass:not(.wall-transparent) .card {
+  :where(html.front) body.glass:not(.wall-transparent) .card {
     background: color-mix(in oklch, var(--color-surface) 96%, transparent);
   }
 
@@ -243,8 +244,8 @@
     .cb-copy { min-height: var(--touch-target); }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-    body.glass .float, body.wall-transparent .float,
-    body.glass .card, body.wall-transparent .card {
+    :where(html.front) body.glass .float, :where(html.front) body.wall-transparent .float,
+    :where(html.front) body.glass .card, :where(html.front) body.wall-transparent .card {
       background: var(--color-surface);
       backdrop-filter: none;
       -webkit-backdrop-filter: none;

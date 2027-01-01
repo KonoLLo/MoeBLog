@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '@/components/PageHeading.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   Activity,
@@ -241,19 +242,15 @@ function artworkError(event: Event) {
 }
 </script>
 <template>
-  <div class="monitor-moe">
-    <section class="monitor-panel monitor-hero">
-      <div class="hero-main">
-        <span class="hero-eyebrow">✦ KLeinBlog · 节点观测</span>
-        <h1 class="hero-title"><span aria-hidden="true">✦</span> 服务器看板</h1>
-        <p class="hero-note">探针默认每分钟上报，可设置 60–120 秒；页面可见时 45 秒自动刷新，七天趋势每 15 分钟刷新。</p>
-      </div>
+  <div class="monitor-moe paper-page">
+    <section class="paper-toolbar monitor-hero">
+      <PageHeading section="monitor" note="探针每 60–120 秒上报，近七天趋势每 15 分钟刷新" />
       <div class="hero-actions">
         <span class="monitor-pill live-summary">
           <i aria-hidden="true" :class="{ quiet: !nodes.some(online) }"></i>
           <strong>{{ nodes.filter(online).length }} / {{ nodes.length }}</strong> 在线
         </span>
-        <span class="monitor-pill timer-pill"><Activity class="size-3.5" />45s 自动同步</span>
+        <span class="monitor-pill timer-pill"><Activity class="size-3.5" />每 45 秒刷新</span>
         <button class="btn btn-ghost btn-sm monitor-refresh" @click="manualRefresh">
           <RefreshCw class="size-4" :class="{ 'animate-spin': loading }" />刷新状态
         </button>
@@ -275,8 +272,7 @@ function artworkError(event: Event) {
 
     <div v-else-if="!nodes.length" class="monitor-panel empty">
       <Server class="size-8 text-primary" aria-hidden="true" />
-      还没有节点
-      <span class="text-[12.5px]">在后台「监控」里添加一台，复制安装命令到服务器上跑一遍即可。</span>
+      暂无可展示的节点
     </div>
 
     <div v-else class="monitor-grid">
@@ -286,8 +282,6 @@ function artworkError(event: Event) {
         class="monitor-panel node"
         :class="{
           on: active?.id === n.id,
-          'node-hk': n.name.toLowerCase() === 'rainyun-hk',
-          'node-us': n.name.toLowerCase() === 'rainyun-us',
         }"
         role="button"
         tabindex="0"
@@ -301,8 +295,8 @@ function artworkError(event: Event) {
           <div class="node-fade" aria-hidden="true"></div>
           <div class="banner-top">
             <div class="banner-tags">
-              <span class="node-ribbon">✦ NODE-{{ n.id }}</span>
-              <span v-if="active?.id === n.id" class="observing-badge">观测中</span>
+              <span class="node-ribbon">节点 #{{ n.id }}</span>
+              <span v-if="active?.id === n.id" class="observing-badge">查看中</span>
             </div>
             <span class="node-status" :class="online(n) ? 'st-on' : 'st-off'">
               <i aria-hidden="true"></i>{{ online(n) ? '在线' : '离线' }}
@@ -371,11 +365,9 @@ function artworkError(event: Event) {
           <div v-if="n.ts" class="telemetry-dock">
             <span class="rate-pill rate-down"><ArrowDown class="size-3.5" />{{ fmtSize(n.net_in ?? 0) }}/s</span>
             <span class="rate-pill rate-up"><ArrowUp class="size-3.5" />{{ fmtSize(n.net_out ?? 0) }}/s</span>
-            <span class="telemetry-hint">{{ active?.id === n.id ? '当前观测节点' : '点击查看趋势 ↗' }}</span>
+            <span class="telemetry-hint">{{ active?.id === n.id ? '已选中' : '点击查看趋势 ↗' }}</span>
           </div>
         </div>
-        <span class="hud-corner hud-left" aria-hidden="true"></span>
-        <span class="hud-corner hud-right" aria-hidden="true"></span>
       </article>
     </div>
 
@@ -385,8 +377,7 @@ function artworkError(event: Event) {
         <div class="trend-identity">
           <span class="trend-symbol" aria-hidden="true"><Activity class="size-6" /></span>
           <div class="min-w-0">
-            <p class="hero-eyebrow">✦ 节点趋势 · 真实采样</p>
-            <h2 class="trend-title">{{ active.name }} · 观测波形</h2>
+            <h2 class="trend-title">{{ active.name }} · 运行趋势</h2>
           </div>
         </div>
         <div class="range-controls">
@@ -442,50 +433,22 @@ function artworkError(event: Event) {
   --moe-soft: color-mix(in oklch, var(--surface-2) 66%, var(--primary-soft));
   --moe-pill: color-mix(in oklch, var(--surface) 55%, var(--primary-soft));
   --moe-line: color-mix(in oklch, var(--line) 72%, var(--primary-line));
-  --moe-shadow: 0 10px 32px -19px color-mix(in oklch, var(--primary) 45%, transparent), 0 2px 0 var(--moe-line);
-  --moe-radius: 25px;
+  --moe-shadow: var(--sh-card);
+  --moe-radius: var(--radius-panel);
   display: grid;
   gap: 20px;
   min-width: 0;
   font-variant-numeric: tabular-nums;
   isolation: isolate;
-  background-image: radial-gradient(color-mix(in oklch, var(--primary) 12%, transparent) 1px, transparent 1px);
-  background-size: 22px 22px;
   border-radius: var(--moe-radius);
 }
 .monitor-panel {
   min-width: 0;
-  border: 1.5px solid var(--moe-line);
+  border: 1px solid var(--line);
   border-radius: var(--moe-radius);
   background: var(--moe-surface);
   box-shadow: var(--moe-shadow);
 }
-.monitor-hero {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  padding: clamp(16px, 3vw, 26px);
-  background-image: radial-gradient(ellipse at 94% 0%, var(--primary-soft), transparent 61%);
-}
-.hero-main { flex: 1 1 260px; min-width: 0; }
-.hero-eyebrow {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: .09em;
-  color: var(--primary-deep);
-}
-.hero-title {
-  margin-top: 4px;
-  font-size: var(--type-large-title);
-  line-height: 1.2;
-  font-weight: 900;
-  letter-spacing: -.035em;
-  color: var(--text);
-}
-.hero-title > span { color: var(--primary); font-size: .8em; }
-.hero-note { margin-top: 8px; font-size: 13px; line-height: 1.65; color: var(--dim); }
 .hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .monitor-pill, .node-status, .rate-pill, .load-pill, .mood-bubble {
   display: inline-flex;
@@ -494,7 +457,7 @@ function artworkError(event: Event) {
   min-width: 0;
   padding: 6px 10px;
   border: 1px solid var(--moe-line);
-  border-radius: 999px;
+  border-radius: 9px;
   background: var(--moe-pill);
   color: var(--dim);
   font-size: 12px;
@@ -505,14 +468,14 @@ function artworkError(event: Event) {
 .live-summary i, .node-status i, .avatar-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .live-summary i { background: var(--ok); }
 .live-summary i.quiet { background: var(--faint); }
-.monitor-refresh { border: 1px solid var(--moe-line); border-radius: var(--radius-control); min-height: 36px; }
+.monitor-refresh { border: 1px solid var(--moe-line); border-radius: var(--radius-control); min-height: 44px; }
 .monitor-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 @media (min-width: 1024px) { .monitor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .node-skeleton { overflow: hidden; }
 
 .node {
-  --node-start: #38bdf8;
-  --node-end: #34d399;
+  --node-start: var(--primary);
+  --node-end: color-mix(in oklch,var(--primary) 42%,var(--primary-line));
   position: relative;
   overflow: hidden;
   cursor: pointer;
@@ -521,18 +484,10 @@ function artworkError(event: Event) {
   flex-direction: column;
   transition: transform .24s var(--ease-out), box-shadow .24s var(--ease-out), border-color .2s ease;
 }
-.node:nth-child(even):not(.node-hk), .node.node-us {
-  --node-start: #818cf8;
-  --node-end: #38bdf8;
-}
-.node.node-hk {
-  --node-start: #38bdf8;
-  --node-end: #34d399;
-}
 .node:hover { transform: translateY(-3px); border-color: var(--primary-line); }
 .node.on {
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 18%, transparent), var(--moe-shadow);
+  box-shadow: 0 2px 0 var(--primary-line);
 }
 .node:focus-visible, .monitor-toggle:focus-visible, .monitor-refresh:focus-visible {
   outline: 2px solid var(--primary);
@@ -641,11 +596,7 @@ function artworkError(event: Event) {
 .meter-label small { font-size: 11px; color: var(--dim); font-weight: 500; }
 .meter-heading strong { font-size: 15px; font-weight: 850; flex: none; }
 .bar, .swap-bar { min-width: 0; height: 10px; border-radius: 4px; overflow: hidden; background: color-mix(in oklch, var(--dim) 13%, var(--surface)); }
-.bar {
-  -webkit-mask-image: repeating-linear-gradient(90deg,#000 0 calc(6.25% - 2px),transparent calc(6.25% - 2px) 6.25%);
-  mask-image: repeating-linear-gradient(90deg,#000 0 calc(6.25% - 2px),transparent calc(6.25% - 2px) 6.25%);
-}
-.bar i, .swap-bar i { display: block; height: 100%; background: linear-gradient(90deg,var(--node-start),var(--node-end)); transition: width .35s var(--ease-out); }
+.bar i, .swap-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg,var(--node-start),var(--node-end)); transition: width .35s var(--ease-out); }
 .compact-metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; border-top: 1px solid var(--moe-line); padding-top: 9px; }
 .swap-meter { display: flex; align-items: center; gap: 6px; flex: 1 1 110px; color: var(--dim); font-size: 11px; font-weight: 700; }
 .swap-bar { height: 6px; border-radius: 99px; flex: 1; min-width: 28px; }
@@ -660,9 +611,6 @@ function artworkError(event: Event) {
 .rate-up { color: var(--primary-deep); background: var(--primary-soft); }
 .telemetry-hint { margin-left: auto; color: var(--dim); font-size: 11.5px; }
 .node.on .telemetry-hint { color: var(--primary-deep); font-weight: 750; }
-.hud-corner { position: absolute; bottom: 7px; width: 15px; height: 15px; border-bottom: 2px solid var(--node-start); opacity: .65; pointer-events: none; }
-.hud-left { left: 7px; border-left: 2px solid var(--node-start); border-bottom-left-radius: 6px; }
-.hud-right { right: 7px; border-right: 2px solid var(--node-start); border-bottom-right-radius: 6px; }
 
 .trend-panel { padding: clamp(14px, 2.7vw, 24px); }
 .trend-header, .trend-options { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 14px; }
@@ -674,14 +622,14 @@ function artworkError(event: Event) {
 .metric-controls { grid-template-columns: repeat(5,minmax(0,1fr)); }
 .monitor-toggle {
   min-width: 0;
-  min-height: 36px;
+  min-height: 44px;
   border: 1px solid var(--moe-line);
-  border-radius: 11px;
-  padding: 5px clamp(7px,1.2vw,13px);
-  background: var(--moe-pill);
+  border-radius: 9px;
+  padding: 5px clamp(4px,1vw,12px);
+  background: transparent;
   color: var(--dim);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
 }
 .monitor-toggle.on { border-color: var(--primary); color: var(--primary-deep); background: var(--primary-soft); }
@@ -693,11 +641,11 @@ function artworkError(event: Event) {
   padding: 12px;
   border: 1px solid var(--moe-line);
   border-radius: 16px;
-  background-color: var(--moe-soft);
+  background-color: var(--surface);
   background-image: linear-gradient(var(--moe-line) 1px, transparent 1px), linear-gradient(90deg,var(--moe-line) 1px, transparent 1px);
   background-size: 100% 25%, 12.5% 100%;
 }
-.trend-plot :deep(polyline) { stroke: var(--primary); stroke-width: 2.5; }
+.trend-plot :deep(polyline) { stroke: var(--primary); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .trend-plot :deep(polygon) { fill: color-mix(in oklch,var(--primary) 15%, transparent); }
 .trend-caption { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; color: var(--dim); }
 .chart-key { width: 15px; height: 3px; border-radius: 99px; background: var(--primary); flex: none; }

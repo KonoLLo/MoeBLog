@@ -121,7 +121,6 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 .hk-text {
-  font-family: var(--font-hand);
   font-weight: 500;
   flex: 1;
   min-width: 0;

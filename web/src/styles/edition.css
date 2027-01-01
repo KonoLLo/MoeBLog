@@ -6,7 +6,7 @@ html.edition main{font-family:var(--font-ui)}
 .edition .d-nav{gap:25px}
 .edition .d-nav h1{font-size:var(--type-title);line-height:1.25;font-weight:700;letter-spacing:-.015em}
 .edition .d-nav button{gap:5px;min-height:var(--touch-target);min-width:var(--touch-target);justify-content:center;position:relative;color:var(--soft-type);font-weight:550;white-space:nowrap}
-.edition .d-nav button span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
+.edition .d-nav button small{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dim)}
 .edition .d-nav .active,.edition .d-nav button:hover{color:var(--ed-blue)}
 .edition .d-nav .active{font-weight:bold}
 .edition .d-head .searchbar{width:min(46%,490px)}
@@ -34,10 +34,10 @@ html.edition .d-head .searchbar .inp{height:var(--touch-target);min-height:var(-
 }
 @media(max-width:365px){.edition .d-nav{gap:12px}}
 
-.edition .d-nav button span{letter-spacing:0;color:var(--soft-type);padding-inline:5px;background:var(--tint);border-radius:5px}
+.edition .d-nav button small{letter-spacing:0;color:var(--soft-type);padding-inline:5px;background:var(--tint);border-radius:5px}
 @media(max-width:760px){
  .edition .d-nav button{font-size:13px}
- .edition .d-nav button span{font-size:11px}
+ .edition .d-nav button small{font-size:11px}
  .edition .d-nav{gap:16px}
 }
 @media(max-width:360px){.edition .d-nav{gap:5px}.edition .d-nav button{gap:3px}}

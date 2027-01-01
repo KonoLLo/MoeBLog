@@ -22,8 +22,14 @@ import { isTavernConfigured, warmTavernOrigin } from '@/features/tavern/tavern'
 import { prefs } from '@/lib/prefs'
 import { ui } from '@/lib/ui'
 import { SITE_DEFAULTS, isInternalLink, useSiteConfig } from '@/lib/siteConfig'
+import SectionArt from './SectionArt.vue'
 import SiteLogo from '@/components/SiteLogo.vue'
 import PrefPanel from '@/components/PrefPanel.vue'
+
+const menuArt: Record<string, InstanceType<typeof SectionArt>['$props']['section'] | undefined> = {
+  '/blog/': 'blog', '/gallery/': 'gallery', '/monitor/': 'monitor', '/drive/': 'drive',
+  '/play/': 'games', '/gba/': 'gba', '/links/': 'links', '/about/': 'about',
+}
 
 /** 鼠标搭上/手指按到导航就取那个页面的 chunk；酒馆顺带先连上 iframe 源站 */
 function preload(to: string) {
@@ -161,9 +167,9 @@ onBeforeUnmount(() => {
           <Transition name="ui-menu">
             <div
               v-if="moreOpen"
-              class="absolute left-1/2 top-[calc(100%+10px)] w-[300px] -translate-x-1/2 float p-2"
+              class="absolute left-1/2 top-[calc(100%+10px)] w-[300px] -translate-x-1/2 more-paper float p-2"
             >
-              <div class="grid grid-cols-2 gap-1">
+              <div class="more-links grid grid-cols-2 gap-1">
                 <component
                   :is="isInternalLink(m.to) ? RouterLink : 'a'"
                   v-for="m in navMore"
@@ -176,7 +182,8 @@ onBeforeUnmount(() => {
                   :aria-current="route.path === m.to ? 'page' : undefined"
                   :class="{ 'bg-primary-soft text-primary-deep': route.path === m.to }"
                 >
-                  <component :is="m.icon" class="size-4 shrink-0" />
+                  <SectionArt v-if="menuArt[m.to]" :section="menuArt[m.to]!" class="w-6" />
+                  <component v-else :is="m.icon" class="size-4 shrink-0" />
                   {{ m.label }}
                 </component>
               </div>
@@ -247,7 +254,7 @@ onBeforeUnmount(() => {
     <Transition name="ui-menu">
       <div
         v-if="mobileOpen"
-        class="mt-2 float p-3 pointer-events-auto min-[1152px]:hidden max-h-[calc(100dvh-var(--nav-height)-var(--nav-top)-24px)] overflow-y-auto overscroll-contain"
+        class="mt-2 more-paper float p-3 pointer-events-auto min-[1152px]:hidden max-h-[calc(100dvh-var(--nav-height)-var(--nav-top)-24px)] overflow-y-auto overscroll-contain"
       >
         <form class="flex items-center gap-2 min-h-11 rounded-[var(--r-s)] border border-line bg-surface-2 px-3.5" @submit.prevent="submitSearch">
           <Search class="size-4 shrink-0 text-faint" />
@@ -259,7 +266,7 @@ onBeforeUnmount(() => {
           />
         </form>
 
-        <div class="mt-3 grid grid-cols-2 gap-1.5">
+        <div class="more-links mt-3 grid grid-cols-2 gap-1.5">
           <component
             :is="isInternalLink(n.to) ? RouterLink : 'a'"
             v-for="n in [...navMain, ...navMore]"
@@ -271,7 +278,8 @@ onBeforeUnmount(() => {
             @pointerdown="preload(n.to)"
             @click="mobileOpen = false"
           >
-            <component :is="n.icon" class="size-4 shrink-0" />
+            <SectionArt v-if="menuArt[n.to]" :section="menuArt[n.to]!" class="w-6" />
+            <component v-else :is="n.icon" class="size-4 shrink-0" />
             {{ n.label }}
           </component>
         </div>
@@ -281,6 +289,21 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.site-nav .more-paper {
+  border: 1px solid var(--line); border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: 0 3px 0 var(--line), 0 10px 24px #17282014;
+}
+.more-links a {
+  border-radius: 10px; color: var(--text); font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.more-links a .lucide { color: var(--primary); }
+.more-links a:is(:hover, :focus-visible, [aria-current]) {
+  background: var(--primary-soft); color: var(--primary-deep);
+}
+.more-links [aria-current] { font-weight: 700; }
+
 .site-nav {
   max-width: var(--content-width);
   margin-inline: auto;
@@ -294,7 +317,6 @@ onBeforeUnmount(() => {
 .site-brand {
   min-height: var(--touch-target);
 }
-.site-brand .font-brand, .navitem { font-family: var(--font-hand); }
 .navitem {
   display: inline-flex;
   align-items: center;

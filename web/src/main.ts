@@ -12,7 +12,6 @@ router.afterEach((to, _from, failure) => {
   if (failure) return
   const front = to.meta.chrome !== false
   document.documentElement.classList.toggle('front', front)
-  if (front) void siteReady.then(loadDisplayFont)
   const enabled = mediaRoutes.has(String(to.name))
   document.documentElement.classList.toggle('polish', enabled)
   document.documentElement.classList.toggle('edition', enabled)
@@ -20,7 +19,10 @@ router.afterEach((to, _from, failure) => {
 
 // 挂载前先落主题和色相，避免首屏闪一下默认配色
 applyPrefs()
-const siteReady = loadSiteConfig().then((cfg) => applySiteDefaults(cfg.default_hue, cfg.default_dark))
+void loadSiteConfig().then((cfg) => {
+  applySiteDefaults(cfg.default_hue, cfg.default_dark)
+  loadDisplayFont()
+})
 
 // 浏览器顶栏与页面使用相同的主题色，切换路由或外观时同步更新。
 watchEffect(() => {

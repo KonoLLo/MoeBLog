@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '@/components/PageHeading.vue'
 import { preloadRoute } from '@/router'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -97,27 +98,23 @@ onBeforeUnmount(() => metaScope.abort())
 </script>
 
 <template>
-  <div class="blog">
-    <!-- 1. 页面标题与说明 -->
-    <header class="head">
-      <div>
-        <h1>{{ heading }}</h1>
-        <p class="sub">
-          {{ hasFilter ? '已按条件筛选' : '按分类或标签筛选，点标题进入全文' }}
-          <span class="num">· 共 {{ total }} 篇</span>
-        </p>
-      </div>
-      <button v-if="hasFilter" class="chip" title="清除全部筛选" @click="clearFilter">
-        <X class="size-3" />清除筛选
-      </button>
-    </header>
+  <div class="blog paper-page">
+    <div class="paper-header mb-4">
+      <!-- 1. 页面标题与说明 -->
+      <header class="head">
+        <PageHeading section="blog" :title="hasFilter ? heading : ''" :note="(hasFilter ? '筛选结果 · ' : '') + '共 ' + total + ' 篇'" />
+        <button v-if="hasFilter" class="btn btn-soft" title="清除全部筛选" @click="clearFilter">
+          <X class="size-3" />清除筛选
+        </button>
+      </header>
 
-    <!-- 2. 搜索 -->
-    <form class="search" @submit.prevent="search">
-      <Search class="size-4 icon" />
-      <input v-model="q" class="inp !pl-9" placeholder="搜索文章标题或正文…" maxlength="60" />
-      <button class="btn" type="submit">搜索</button>
-    </form>
+      <!-- 2. 搜索 -->
+      <form class="search paper-search" @submit.prevent="search">
+        <Search class="size-4 icon" />
+        <input v-model="q" class="inp !pl-9" aria-label="搜索文章" placeholder="搜索文章标题或正文…" maxlength="60" />
+        <button class="btn" type="submit">搜索</button>
+      </form>
+    </div>
 
     <!-- 3. 分类与标签筛选 + 4. 布局切换 -->
     <section class="filters card">
@@ -154,10 +151,10 @@ onBeforeUnmount(() => metaScope.abort())
 
       <div class="f-row tools">
         <span class="f-label">布局</span>
-        <button class="lay" :class="{ on: prefs.layout === 'list' }" title="列表" @click="prefs.layout = 'list'">
+        <button class="lay" :class="{ on: prefs.layout === 'list' }" :aria-pressed="prefs.layout === 'list'" title="列表" @click="prefs.layout = 'list'">
           <Rows3 class="size-4" />列表
         </button>
-        <button class="lay" :class="{ on: prefs.layout === 'grid' }" title="网格" @click="prefs.layout = 'grid'">
+        <button class="lay" :class="{ on: prefs.layout === 'grid' }" :aria-pressed="prefs.layout === 'grid'" title="网格" @click="prefs.layout = 'grid'">
           <LayoutGrid class="size-4" />网格
         </button>
       </div>
@@ -246,28 +243,15 @@ onBeforeUnmount(() => metaScope.abort())
 
 .head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 14px;
+  min-width: 0;
+  flex: 1;
 }
-.head h1 {
-  font-size: var(--type-large-title);
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
-}
-.sub {
-  margin-top: 4px;
-  font-size: var(--type-callout);
-  color: var(--color-text-muted);
-}
-
-.search {
-  position: relative;
-  display: flex;
-  gap: 8px;
-  margin-bottom: 14px;
+.head .btn { flex: none; }
+@media (max-width: 820px) {
+  .search { margin-top: 14px; }
 }
 .search .icon {
   position: absolute;
@@ -280,7 +264,7 @@ onBeforeUnmount(() => metaScope.abort())
 /* ---- 筛选：选中浅主色底，未选中透明，靠低对比分隔线分组 ---- */
 .filters {
   margin-bottom: 18px;
-  padding: 6px 16px;
+  padding: 6px 18px;
 }
 .f-row {
   display: flex;
@@ -290,7 +274,7 @@ onBeforeUnmount(() => metaScope.abort())
   padding-block: 8px;
 }
 .f-row + .f-row {
-  border-top: 1px solid var(--color-border);
+  border-top: 1px dashed var(--line);
 }
 .f-label {
   width: 40px;
@@ -304,9 +288,9 @@ onBeforeUnmount(() => metaScope.abort())
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 36px;
+  min-height: 40px;
   padding-inline: 10px;
-  border-radius: var(--radius-tag);
+  border-radius: 9px;
   background: transparent;
   font-size: 13px;
   font-weight: 600;
@@ -335,8 +319,11 @@ onBeforeUnmount(() => metaScope.abort())
 }
 
 /* ---- 列表布局 ---- */
-.list {
-  overflow: hidden;
+.list { overflow: hidden; }
+@media (min-width: 821px) {
+  .blog .list { display: grid; gap: 14px; border: 0; box-shadow: none; background: transparent; overflow: visible; }
+  .list .row { border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-panel); box-shadow: var(--sh-card); }
+  .list .row:hover { border-color: var(--primary-line); }
 }
 .row {
   display: block;
@@ -347,8 +334,14 @@ onBeforeUnmount(() => metaScope.abort())
 .row:first-child {
   border-top: 0;
 }
-.row:hover {
-  background: var(--color-surface-muted);
+.row:hover .r-title, .cell:hover .c-title {
+  text-decoration: underline var(--primary-line) 3px;
+  text-underline-offset: 4px;
+}
+.row { overflow-wrap: anywhere; }
+.pin { padding: 2px 7px; border-radius: 5px; background: var(--primary-soft); }
+@media (pointer: coarse) {
+  .f-item, .lay { min-height: 44px; }
 }
 .r-top {
   display: flex;
@@ -422,6 +415,8 @@ onBeforeUnmount(() => metaScope.abort())
 }
 .c-cover {
   display: block;
+  margin: 10px 10px 0;
+  border-radius: 10px;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background: var(--color-surface-strong);
@@ -486,8 +481,9 @@ onBeforeUnmount(() => metaScope.abort())
   .row {
     padding: 16px;
   }
-  .f-label {
-    width: 100%;
-  }
+  .filters { padding: 4px 10px; }
+  .f-row { gap: 2px; padding-block: 5px; }
+  .f-label { width: 34px; }
+  .f-item, .lay { padding-inline: 8px; }
 }
 </style>

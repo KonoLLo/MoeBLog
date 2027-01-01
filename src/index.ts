@@ -117,6 +117,7 @@ app.use('*', async (c, next) => {
     path === '/api/site-config' ||
     path.startsWith('/api/blog/admin/') ||
     path.startsWith('/assets/') ||
+    path.startsWith('/fonts/') ||
     path === '/favicon.svg' ||
     path === '/logo.png'
   ) {

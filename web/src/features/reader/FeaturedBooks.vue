@@ -41,7 +41,7 @@ const broken=ref(new Set<string>())
 .volumes button{text-align:left;position:relative;display:flex;flex-direction:column;gap:13px}
 .jacket{width:100%;aspect-ratio:2/3;border-radius:10px;overflow:hidden;background:var(--tint);box-shadow:0 5px 13px #16293714,0 1px 3px #16293714;transition:transform .2s}
 .jacket img{width:100%;height:100%;object-fit:cover;object-position:center}
-.paper{display:flex;height:100%;align-items:center;justify-content:center;text-align:center;flex-direction:column;gap:16px;padding:12%;background:linear-gradient(150deg,#e6eee9,#bfd5cd);color:#365748;font-family:serif}
+.paper{display:flex;height:100%;align-items:center;justify-content:center;text-align:center;flex-direction:column;gap:16px;padding:12%;background:linear-gradient(150deg,#e6eee9,#bfd5cd);color:#365748}
 .volumes b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:17px;line-height:1.5;overflow-wrap:anywhere}
 .caption small{margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .caption{max-width:100%}

@@ -25,9 +25,9 @@ export const vSegmentSlide: ObjectDirective<HTMLElement> = {
     reveal(bar, to)
     current.set(bar, to)
     if (!to || !from || !bar.contains(from) || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const start = from.getBoundingClientRect()
-    const end = to.getBoundingClientRect()
-    if (!start.width || !end.width || Math.abs(start.top - end.top) > 4) return
+    const start = from.querySelector('.segment-label')?.getBoundingClientRect()
+    const end = to.querySelector('.segment-label')?.getBoundingClientRect()
+    if (!start?.width || !end?.width || Math.abs(start.top - end.top) > 4) return
     to.style.setProperty('--segment-x', (start.left - end.left) + 'px')
     to.style.setProperty('--segment-scale', String(start.width / end.width))
   },

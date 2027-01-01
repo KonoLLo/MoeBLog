@@ -56,6 +56,7 @@ export function renderMaintenanceHtml(cfg: MaintenanceConfig): string {
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>${title} · ${siteName}</title>
+<link rel="stylesheet" href="/fonts/wenkai-1.7.0/lxgwwenkaigbscreen.css">
 <style>
   *{box-sizing:border-box}
   :root{--hue:${hue};--page:oklch(97.5% .012 var(--hue));--paper:#fffefa;--ink:oklch(33% .032 var(--hue));--accent:oklch(44% .095 var(--hue));--wash:oklch(93% .033 var(--hue))}
@@ -63,13 +64,13 @@ export function renderMaintenanceHtml(cfg: MaintenanceConfig): string {
     :root{--page:oklch(23% .018 var(--hue));--paper:oklch(28% .021 var(--hue));--ink:#f2f7f4;--accent:oklch(82% .098 var(--hue));--wash:oklch(36% .044 var(--hue))}
   }
   body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:24px;
-    font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--page)}
+    font-family:"LXGW WenKai Screen","PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:var(--ink);background:var(--page)}
   .box{width:min(560px,100%);padding:42px 32px;text-align:center;border-radius:18px;overflow-wrap:anywhere;
     background:var(--paper);border:1px solid var(--wash);box-shadow:0 3px 0 var(--wash)}
   .icon{display:inline-grid;place-items:center;width:56px;height:56px;margin-bottom:18px;border-radius:18px;
     color:var(--accent);background:var(--wash)}
   .site{margin:0 0 6px;font-size:13px;font-weight:700;letter-spacing:.08em;color:var(--accent)}
-  h1{margin:0 0 12px;font:700 clamp(24px,4vw,32px)/1.3 "Kaiti SC","KaiTi",serif;
+  h1{margin:0 0 12px;font-size:clamp(24px,4vw,32px);line-height:1.3;
     display:inline-block;background:linear-gradient(-2deg,transparent 8%,var(--wash) 9% 25%,transparent 26%)}
   .msg{margin:0;white-space:pre-line;font-size:15px;line-height:1.8}
   @media (max-width:480px){.box{padding:32px 20px;border-radius:20px}}

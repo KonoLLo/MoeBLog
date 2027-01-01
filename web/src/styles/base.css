@@ -2,7 +2,6 @@
    Base
    ---------------------------------------------------------------------
    全局 reset、字体平滑、页面基础背景、滚动条、焦点状态。
-   标题不再全局绑定装饰圆体：h1–h3 用系统无衬线，圆体只留给品牌位（.font-brand）。
    ===================================================================== */
 
 @layer base {
@@ -27,12 +26,13 @@
     text-rendering: optimizeLegibility;
   }
 
-  /* Wallpaper remains an explicit appearance option; no full-page fixed texture. */
+  button, input, select, optgroup, option, textarea, [role="button"],
   h1,
   h2,
   h3 {
     font-family: var(--font-ui);
   }
+  input::file-selector-button { font-family: var(--font-ui); }
 
   ::selection {
     background: color-mix(in oklch, var(--primary) 24%, transparent);

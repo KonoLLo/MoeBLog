@@ -22,7 +22,7 @@ const tabs = [
     <nav v-segment-slide class="media-segments" aria-label="视频栏目">
       <button v-for="tab in tabs" :key="tab.key" type="button"
         :aria-current="stage===tab.key ? 'page' : undefined" @click="emit('tab',tab.key)">
-        <component :is="tab.icon" :size="16" />{{ tab.label }}
+        <component :is="tab.icon" :size="16" /><span class="segment-label">{{ tab.label }}</span>
         <small v-if="tab.key==='shelf' && count" :class="{ fresh:updates }"
           :aria-label="updates ? updates+' 部有更新' : count+' 部收藏'">{{ updates || count }}</small>
       </button>

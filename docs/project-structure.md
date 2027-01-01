@@ -49,7 +49,9 @@
 根目录的 `public/` 是仓库 CDN 的文件清单来源。配置资源 CDN 基址后，前端将清单中的站内地址映射到基址下的 `public/原路径`，保留查询参数和锚点。例如酒馆加载动画的 `/deco/astral/moon-gate.webp` 对应 CDN 上的 `public/deco/astral/moon-gate.webp`。移动这些文件会改变仓库 CDN 地址，需同时考虑旧版客户端和已保存的站点配置。
 
 - `public/deco/` 保留首页图片、酒馆过场素材、监控图片和 Whale 模型的原路径。`public/live2d/` 提供运行库。`public/logo.png` 是站点和浏览器标签页的默认图标，旧站内地址 `/favicon.svg` 会跳转到 `/logo.png`。
-- 前台标题与导航使用 [霞鹜文楷屏幕阅读版](https://github.com/lxgw/LxgwWenKai-Screen)，分包来自 `lxgw-wenkai-screen-webfont@1.7.0`。[`public/fonts/wenkai-1.7.0/`](../public/fonts/wenkai-1.7.0/) 包含样式表、按需加载的 WOFF2 文件及原包的 `OFL.txt` 和 `LICENSE`。配置 CDN 后需要允许字体跨域加载，加载失败时自动改用站内文件。更新字体时请换用新版本目录，并同步修改 `web/src/lib/displayFont.ts` 和 `web/_headers` 中的版本号。
+- 前后台正文、导航、按钮和表单统一使用 [霞鹜文楷屏幕阅读版](https://github.com/lxgw/LxgwWenKai-Screen)，分包来自 `lxgw-wenkai-screen-webfont@1.7.0`。[`public/fonts/wenkai-1.7.0/`](../public/fonts/wenkai-1.7.0/) 包含样式表、按需加载的 WOFF2 文件及原包的 `OFL.txt` 和 `LICENSE`。代码区保留等宽字体，阅读器保留用户的字体设置。
+- 栏目与后台大标题使用 [站酷快乐体](https://github.com/googlefonts/zcool-kuaile) 的精简字库。用 FontTools 从 `@fontsource/zcool-kuaile@5.3.1` 的简体中文 WOFF2 提取固定标题用字与可打印 ASCII，改名为 MoeBlog Titles，放在 [`public/fonts/moe-titles-v1/`](../public/fonts/moe-titles-v1/) 并附上 OFL 许可。新增标题时，未收录的字会回退到文楷。
+- 配置 CDN 后需要允许字体跨域加载，加载失败时自动改用站内文件。更新字体时请换用新版本目录，并同步修改 `web/src/lib/displayFont.ts` 和 `web/_headers` 中的版本号，同时更新维护页和模拟器的独立样式表链接。
 - Whale 模型依赖同目录下的贴图、表情和动作。本地 Vite 与 Wrangler 开发模式都提供模型文件。正式构建仅保留其 CDN 映射，部署要求见 [README](../README.md)。
 - [scripts/vite-assets.mjs](../scripts/vite-assets.mjs) 将下表的文件按原 URL 发布。开发服务器直接读取源文件，正式构建原样写入 `dist/`。这些文件、Vite 生成的 `/assets/` 和 API 地址均不参与仓库 CDN 改写。
 

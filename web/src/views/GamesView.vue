@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import PageHeading from '@/components/PageHeading.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search, X } from 'lucide-vue-next'
 import MediaCard from '@/components/MediaCard.vue'
 
@@ -16,6 +17,13 @@ const games = ref<Game[]>([])
 const q = ref('')
 const loading = ref(true)
 const active = ref<Game | null>(null)
+const player = ref<HTMLDialogElement>()
+
+async function start(game: Game) {
+  active.value = game
+  await nextTick()
+  player.value?.showModal()
+}
 
 const filtered = computed(() => {
   const kw = q.value.trim().toLowerCase()
@@ -41,21 +49,13 @@ onBeforeUnmount(() => bootCtrl.abort())
 </script>
 
 <template>
-  <div class="space-y-5">
-    <section class="card head p-6">
-      <div class="flex flex-wrap items-center gap-3">
-        <div class="min-w-0 flex-1">
-          <h1 class="text-[length:var(--type-large-title)] font-bold leading-tight tracking-tight">小游戏</h1>
-          <p class="mt-1 text-[13.5px] text-dim">
-            单文件网页游戏，点开就能玩，不需要后端，不消耗任何请求额度。
-          </p>
-        </div>
-        <span class="chip">{{ filtered.length }} 款</span>
-      </div>
-
-      <div class="relative mt-4">
+  <div class="paper-page space-y-5">
+    <section class="paper-header">
+      <PageHeading section="games" :note="filtered.length + ' 款游戏'" />
+      <div class="paper-search mt-4">
         <Search class="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-faint" />
-        <input v-model="q" class="inp !pl-10" placeholder="搜索游戏…" />
+        <input v-model="q" class="inp !pl-10" aria-label="搜索游戏" placeholder="搜索游戏…" />
+        <button v-if="q" type="button" class="ico" aria-label="清空搜索" @click="q = ''"><X class="size-4" /></button>
       </div>
     </section>
 
@@ -73,41 +73,61 @@ onBeforeUnmount(() => bootCtrl.abort())
       <MediaCard
         v-for="g in filtered"
         :key="g.file"
+        class="game-tile"
         :title="g.name"
         :cover="g.cover"
         :tag="g.tag"
         :sub="g.desc"
         square
         action="开始"
-        @click="active = g"
+        @click="start(g)"
       />
     </div>
 
-    <!-- 游戏浮层 -->
-    <Transition name="pop">
-      <div v-if="active" class="fixed inset-0 z-[90] flex flex-col bg-black/85 backdrop-blur-sm">
-        <div class="flex items-center gap-3 border-b border-white/10 px-5 py-3">
-          <b class="flex-1 truncate text-[15px] text-white">{{ active.name }}</b>
-          <button class="btn btn-sm" @click="active = null"><X class="size-4" />关闭</button>
+    <!-- 原生对话框位于导航栏上方，关闭时销毁游戏并归还焦点。 -->
+    <dialog ref="player" class="game-screen" :aria-label="active?.name" @close="active = null">
+      <template v-if="active">
+        <div class="game-bar">
+          <b class="flex-1 truncate">{{ active.name }}</b>
+          <button class="btn btn-soft" @click="player?.close()"><X class="size-4" />关闭</button>
         </div>
         <iframe
           :src="'/play/games/' + encodeURIComponent(active.file)"
-          class="flex-1 border-0 bg-black"
+          :title="active.name"
+          class="min-h-0 w-full flex-1 border-0 bg-black"
           allowfullscreen
         ></iframe>
-      </div>
-    </Transition>
+      </template>
+    </dialog>
   </div>
 </template>
 
 <style scoped>
-/* 游戏页比普通博客页稍微活泼一点：只在标题区加两团很淡的光，不加动效 */
-.head {
-  position: relative;
-  overflow: hidden;
-  background:
-    radial-gradient(60% 120% at 100% 0%, color-mix(in oklch, var(--accent) 22%, transparent), transparent 60%),
-    radial-gradient(50% 110% at 0% 100%, color-mix(in oklch, var(--primary) 18%, transparent), transparent 60%),
-    var(--surface);
+:global(html:has(.game-screen[open])) { overflow: hidden; }
+.game-screen[open] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: var(--surface);
+  color: var(--text);
 }
+.game-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: calc(env(safe-area-inset-top, 0px) + 8px) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+}
+.paper-page .game-tile { min-width: 0; padding: 9px 9px 13px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--sh-card); }
+.game-tile:hover { border-color: var(--primary-line); color: var(--primary); }
+.game-tile :deep(.mcover) { width: 100%; border-radius: 10px; box-shadow: none; }
+.game-tile :deep(.mname) { font-size: 16px; font-weight: 700; }
+.game-tile :deep(.tag) { color: var(--primary-deep); background: var(--primary-soft); border-radius: 6px; }
+.game-tile :deep(.nopic) { background: linear-gradient(145deg,var(--primary-soft),var(--surface-2)); }
+.game-tile :deep(.mcover + div) { max-width: 100%; }
 </style>

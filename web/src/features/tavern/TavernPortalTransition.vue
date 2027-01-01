@@ -409,7 +409,7 @@ onBeforeUnmount(() => {
 .portal-copy strong {
   display: block;
   color: #f7e7c4;
-  font-family: Georgia, 'Noto Serif SC', serif;
+  font-family: var(--font-ui);
   font-size: clamp(18px, 3.2vmin, 32px);
   font-weight: 500;
   letter-spacing: 0.28em;
@@ -420,7 +420,7 @@ onBeforeUnmount(() => {
   display: block;
   margin-top: 10px;
   color: #fff3e2;
-  font-family: 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-ui);
   font-size: clamp(15px, 2.4vmin, 22px);
   letter-spacing: 0.32em;
 }

@@ -2,7 +2,7 @@
    保留 --hue 及原有语义变量，后台继续单独配色。 */
 html.front {
   --bg: oklch(97.5% .012 var(--hue));
-  --surface: oklch(99.6% .004 95);
+  --surface: #f8f8f6;
   --surface-2: oklch(95.8% .014 var(--hue));
   --surface-3: oklch(92% .019 var(--hue));
   --line: oklch(89% .021 var(--hue));
@@ -14,7 +14,6 @@ html.front {
   --primary-deep: oklch(38% .08 var(--hue));
   --primary-soft: oklch(93% .033 var(--hue));
   --primary-line: oklch(82% .058 var(--hue));
-  --font-hand: "LXGW WenKai Screen", "Kaiti SC", "STKaiti", "KaiTi", var(--font-ui);
   --pencil: color-mix(in srgb, var(--primary-line) 75%, transparent);
   --sh-card: 0 2px 0 color-mix(in srgb, var(--text) 5%, transparent);
   --sh-card-h: 0 3px 8px color-mix(in srgb, var(--text) 9%, transparent);
@@ -41,30 +40,23 @@ html.front[data-theme="dark"] {
   --sh-card-h: 0 4px 12px rgb(0 0 0 / .25);
 }
 
-/* 手写字限于标题、品牌与导航，保留正文、数据、代码及阅读器的原字体。 */
-html.front .site-nav .float a,
-html.front .media-segments button,
-html.front :is(.h-sec, .h-side, .entry-title, .c-title, .e-title, .r-title, .ed-heading h2, .bookcase .caption b),
-html.front body:not(.is-reader) main :is(h1,h2,h3):not(:where(.prose *, .markdown-body *, .v-cinema-title, .shaka-video-container *)) {
-  font-family: var(--font-hand);
-}
-
 html.front .site-nav .site-nav-bar {
   box-shadow: 0 3px 0 color-mix(in srgb, var(--text) 7%, transparent);
 }
 html.front .site-nav .ico:hover { color: var(--primary); }
 
-html.front :is(.d-nav, .video-heading) > h1 {
+html.front :is(.d-nav, .video-heading) > h1,
+html.front .page-title {
+  font-family: var(--font-display);
   font-size: 30px;
   line-height: 1.25;
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: .015em;
   white-space: nowrap;
 }
 html.front :is(.d-nav, .video-heading) > h1,
-html.front :is(.blog > .head, .tool-heading, .emby-heading) h1,
-html.front .ed-heading h2 > span,
-html.front .media-segments button:is([aria-current], .active)::before {
+html.front :is(.tool-heading, .emby-heading) h1,
+html.front .ed-heading h2 > span {
   background: linear-gradient(-2deg, transparent 8%, var(--pencil) 9% 25%, transparent 26%);
 }
 /* 同行时让小字号选项与栏目标题的字脚齐平，保留整块触控区域。 */
@@ -92,17 +84,22 @@ html.front .media-segments button:is([aria-current], .active) {
   color: var(--primary-deep);
   font-weight: 700;
 }
-html.front .media-segments button:is([aria-current], .active)::before {
+html.front .media-segments .segment-label { position: relative; }
+/* 笔触只跟随文字，长短选项的起伏幅度相同，图标和计数不参与。 */
+html.front .media-segments button:is([aria-current], .active) .segment-label::before {
   content: "";
   z-index: -1;
   position: absolute;
   pointer-events: none;
-  inset-inline: 5px;
-  top: calc(50% + var(--label-offset) - .8em);
-  height: 1.6em;
+  inset-inline: -1px;
+  top: calc(50% + .39em);
+  height: .55em;
+  background: var(--primary-line);
+  border-radius: 35% 22% 30% 25%;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 10' preserveAspectRatio='none'%3E%3Cpath d='M-16 5C-10 8.5 -7 8.5 0 5S10 1.5 16 5S25 8.5 32 5S42 1.5 48 5' fill='none' stroke='black' stroke-width='4.2'/%3E%3C/svg%3E") left center / 1.72em 100% repeat-x;
 }
 @media (prefers-reduced-motion: no-preference) {
-  html.front .media-segments button:is([aria-current], .active)::before {
+  html.front .media-segments button:is([aria-current], .active) .segment-label::before {
     transform-origin: left center;
     animation: segment-stroke .26s var(--ease-out);
   }
@@ -129,7 +126,7 @@ html.front .media-segments {
   html.front .d-nav .media-segments button { padding-inline: 4px; font-size: 14px; }
 }
 @media (max-width:760px) {
-  html.front :is(.d-nav, .video-heading) > h1 { font-size: 27px; }
+  html.front :is(.d-nav, .video-heading) > h1, html.front .page-title { font-size: 27px; }
   html.front .media-segments {
     width: fit-content;
     max-width: 100%;
@@ -148,8 +145,7 @@ html.front .media-segments {
     font-size: 13px;
     padding-inline: 0;
   }
-  html.front .media-segments button:is([aria-current], .active)::before { inset-inline: 0; }
-  html.front .media-segments button :is(span, small) { padding-inline: 2px; }
+  html.front .media-segments button small { padding-inline: 2px; }
   html.front .media-segments button svg { width: 15px; height: 15px; }
 }
 @media (max-width: 374px) {
@@ -183,10 +179,6 @@ html.front .ed-heading button { color: var(--primary); }
 html.front .bookcase .caption b { font-weight: 600; }
 html.front .ed-heading h2 { letter-spacing: .015em; }
 html.front .ft { color: var(--dim); }
-html.front .post .crumb { color: var(--primary-deep); }
-html.front :is(.mname, .listen-bar .book strong, .portal-copy__cn, .tavern-bar__title h1) {
-  font-family: var(--font-hand);
-}
 html.front .navitem:focus-visible,
 html.front .site-nav .ico:focus-visible { outline-offset: -2px; }
 html.front .bookcase .paper { background: linear-gradient(150deg, var(--surface-2), var(--primary-soft)); color: var(--text); }

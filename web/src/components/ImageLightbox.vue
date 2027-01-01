@@ -60,7 +60,7 @@ onBeforeUnmount(() => {
   <!-- 大图预览：顶栏、中间图、底栏三段分开，图片永远不会被按钮和信息压住 -->
   <Teleport to="body">
     <Transition name="ui-layer">
-      <div v-if="preview" ref="dialog" role="dialog" aria-modal="true" :aria-label="preview.name" class="fixed inset-0 z-[80] flex flex-col bg-black/88 backdrop-blur-sm">
+      <div v-if="preview" ref="dialog" role="dialog" aria-modal="true" :aria-label="preview.name" class="lightbox fixed inset-0 z-[80] flex flex-col bg-black/88 backdrop-blur-sm">
         <div class="flex shrink-0 items-center gap-3 px-4 py-3 text-white sm:px-6">
           <b class="min-w-0 flex-1 truncate text-[14.5px]">{{ preview.name }}</b>
           <span class="num shrink-0 text-[12.5px] text-white/60">{{ idx + 1 }} / {{ images.length }}</span>
@@ -108,11 +108,22 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.lightbox {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.lightbox > div:last-child > span:first-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .lb-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
   padding-inline: 12px;
   border-radius: var(--radius-control);
   border: 1px solid rgba(255, 255, 255, 0.22);

@@ -88,7 +88,7 @@ onBeforeUnmount(close)
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-input);
-  box-shadow: var(--sh-1);
+  box-shadow: var(--sh-card);
 }
 .toc-trigger svg { flex-shrink: 0; }
 .toc-progress {
@@ -107,7 +107,11 @@ section.toc-card .toc-content {
   max-height: calc(100dvh - var(--post-top) - 20px);
 }
 .toc-content header { flex: none; margin-bottom: 14px; }
-.toc-content h2 { font-size: 17px; font-weight: 700; }
+.toc-content h2 {
+  font-size: 18px;
+  font-weight: 700;
+  background: linear-gradient(-2deg, transparent 8%, var(--pencil) 9% 25%, transparent 26%);
+}
 .toc {
   position: relative;
   min-height: 0;

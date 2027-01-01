@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '@/components/PageHeading.vue'
 import { originalOnPreviewError } from '@/features/gallery/imageThumbnail'
 
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -102,18 +103,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-5">
-    <section class="card p-6">
-      <h1 class="text-[length:var(--type-large-title)] font-bold leading-tight tracking-tight">相册</h1>
-      <p class="mt-1 text-[13.5px] text-dim">图片存在图床后端，这里按文件夹展示。</p>
-
-      <div class="mt-4 flex flex-wrap gap-1.5">
-        <button class="chip" :class="{ on: cur === '' }" @click="load('')">全部</button>
+  <div class="paper-page space-y-5">
+    <section class="paper-header">
+      <PageHeading section="gallery" />
+      <div class="folder-list" role="group" aria-label="相册分类">
+        <button class="chip" :aria-pressed="cur === ''" :class="{ on: cur === '' }" @click="load('')">全部</button>
         <button
           v-for="f in folders"
           :key="f.name"
           class="chip"
-          :class="{ on: cur === f.name }"
+          :aria-pressed="cur === f.name" :class="{ on: cur === f.name }"
           @click="load(f.name)"
         >
           <Folder class="size-3" />{{ f.name }} · {{ f.n }}
@@ -126,8 +125,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="err && !hasMore" class="card empty">{{ err }}</div>
     <div v-else-if="!images.length" class="card empty">
-      这个文件夹还没有图片
-      <span class="text-[12.5px]">在后台「图床」页把图片归进相册后，这里就会有内容。</span>
+      <Folder class="size-8 text-primary" />这个相册还没有照片
     </div>
 
     <!-- 瀑布流：列数随宽度变，图片保持原始比例 -->
@@ -135,7 +133,7 @@ onBeforeUnmount(() => {
       <button
         v-for="(img, i) in visible"
         :key="img.id"
-        class="group relative block overflow-hidden rounded-[var(--radius-image)] bg-surface-2 transition-transform duration-300 hover:-translate-y-1"
+        class="photo group" :aria-label="'查看 ' + img.name"
         @click="idx = i"
       >
         <img
@@ -145,7 +143,7 @@ onBeforeUnmount(() => {
           loading="lazy"
           decoding="async"
           referrerpolicy="no-referrer"
-          class="w-full transition-transform duration-500 ease-out group-hover:scale-105"
+          class="w-full rounded-[9px]"
         />
       </button>
     </div>
@@ -159,6 +157,12 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.folder-list { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 16px; }
+.folder-list .chip { min-height: 40px; border-radius: 10px; padding-inline: 14px; background: var(--surface); border: 1px solid var(--line); white-space: normal; overflow-wrap: anywhere; }
+.folder-list .chip.on, .folder-list .chip:hover { background: var(--primary-soft); color: var(--primary-deep); border-color: var(--primary-line); }
+.photo { display: block; width: 100%; padding: 7px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--sh-card); transition: border-color .15s, box-shadow .15s; }
+.photo:hover { border-color: var(--primary-line); box-shadow: var(--sh-card-h); }
+@media(pointer:coarse) { .folder-list .chip { min-height: 44px; } }
 .masonry {
   column-width: 230px;
   column-gap: 16px;

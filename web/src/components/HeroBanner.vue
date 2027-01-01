@@ -628,7 +628,6 @@ onBeforeUnmount(() => {
   gap: 7px;
 }
 .is-landscape .hero-copy :is(h1, p) {
-  font-family: var(--font-hand);
   color: inherit;
   text-shadow: 0 1px 5px var(--bg);
 }

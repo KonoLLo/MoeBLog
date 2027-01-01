@@ -1,0 +1,65 @@
+/* 文章、工具和友链沿用同一组纸张、输入框和操作控件。 */
+.paper-page {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.paper-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.paper-page .card { box-shadow: var(--sh-card); }
+.paper-page .paper-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--sh-card);
+}
+.paper-search .inp {
+  min-width: 0;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+  font-size: 16px;
+}
+.paper-page .paper-search:focus-within { border-color: var(--primary); }
+.paper-page .btn { min-height: var(--touch-target); }
+.paper-page .btn:not(.btn-soft, .btn-ghost) { box-shadow: 0 2px 0 var(--primary-line); }
+.paper-page .btn-soft, .paper-page .monitor-refresh {
+  color: var(--primary-deep);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-line);
+}
+.paper-page .btn-soft:hover, .paper-page .monitor-refresh:hover { border-color: var(--primary); }
+.paper-page .empty { min-height: 190px; gap: 12px; color: var(--dim); font-size: 15px; }
+.paper-page .empty > svg {
+  color: var(--primary);
+  background: var(--primary-soft);
+  width: 54px;
+  height: 54px;
+  padding: 13px;
+  border-radius: 17px;
+}
+@media (min-width: 821px) {
+  .paper-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .paper-header .paper-search { width: min(52%, 490px); margin-top: 0; }
+  .paper-header .folder-list { margin-top: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .paper-page :is(.card, .lcard, .node, .node-art):hover { transform: none; }
+}

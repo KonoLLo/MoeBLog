@@ -583,7 +583,7 @@ onBeforeUnmount(() => {
 .astral-loading__heading h2 {
   margin: 0;
   color: #fff5e8;
-  font-family: Georgia, 'Noto Serif SC', serif;
+  font-family: var(--font-ui);
   font-size: clamp(32px, 5vw, 58px);
   font-weight: 500;
   letter-spacing: 0.22em;
@@ -641,7 +641,7 @@ onBeforeUnmount(() => {
 .astral-loading__status h3 {
   margin: 0;
   color: #fff0dc;
-  font-family: 'Noto Serif SC', Georgia, serif;
+  font-family: var(--font-ui);
   font-size: clamp(17px, 2vw, 22px);
   font-weight: 500;
   letter-spacing: 0.12em;

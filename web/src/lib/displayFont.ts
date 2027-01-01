@@ -2,6 +2,7 @@ import { publicAssetUrl } from './assets'
 
 // 字体清单使用相对路径和 unicode-range。浏览器只会请求页面用到的字形分包。
 const local = '/fonts/wenkai-1.7.0/lxgwwenkaigbscreen.css'
+const titles = '/fonts/moe-titles-v1/moe-titles.woff2'
 let sheet: HTMLLinkElement | undefined
 
 export function loadDisplayFont() {
@@ -24,4 +25,9 @@ export function loadDisplayFont() {
     document.fonts.addEventListener('loadingerror', onFontError)
   }
   document.head.append(link)
+
+  // 仅在有栏目大标题时下载这份精简字库。CDN 失效就尝试站内文件。
+  const url = publicAssetUrl(titles)
+  const sources = [...new Set([url, titles])].map(path => 'url(' + JSON.stringify(path) + ') format("woff2")')
+  document.fonts.add(new FontFace('MoeBlog Titles', sources.join(', '), { display: 'swap' }))
 }

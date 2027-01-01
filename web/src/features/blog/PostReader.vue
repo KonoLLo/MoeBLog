@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SectionArt from '@/components/SectionArt.vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { CalendarDays, ChevronDown, ChevronRight, Clock3, Eye, MessageSquare, Sparkles } from 'lucide-vue-next'
 import { fmtDate } from '@/lib/format'
@@ -68,7 +69,7 @@ onBeforeUnmount(() => timers.forEach(timer => clearTimeout(timer)))
         <div class="reading-column">
           <header>
             <nav class="crumb" aria-label="文章分类">
-              <RouterLink to="/blog/">文章</RouterLink>
+              <RouterLink to="/blog/" class="section-link"><SectionArt section="blog" class="w-7" />文章</RouterLink>
               <ChevronRight class="size-3.5 shrink-0" />
               <RouterLink v-if="article.category" class="truncate" :to="{ path: '/blog/', query: { category: article.category } }">
                 {{ article.category }}
@@ -150,6 +151,8 @@ onBeforeUnmount(() => timers.forEach(timer => clearTimeout(timer)))
   color: var(--color-text-subtle);
 }
 .crumb { min-width: 0; white-space: nowrap; }
+.section-link { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; font-size: 15px; }
+.crumb a { color: var(--primary-deep); }
 .crumb a:hover, .meta a:hover, .tags a:hover { color: var(--color-primary); }
 
 h1 {
@@ -162,13 +165,15 @@ h1 {
 }
 .excerpt {
   margin-top: 12px;
+  padding-left: 12px;
+  border-left: 3px solid var(--primary-line);
   font-size: 15px;
   line-height: 1.75;
   color: var(--color-text-muted);
 }
 .meta { flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; }
 .meta > * { white-space: nowrap; gap: 5px; }
-.meta svg { width: 14px; height: 14px; }
+.meta svg { color: var(--primary); width: 14px; height: 14px; }
 .cover {
   width: 100%;
   aspect-ratio: 2 / 1;
@@ -213,9 +218,12 @@ h1 {
   gap: 8px;
   margin-top: 32px;
   padding-top: 20px;
-  border-top: 1px solid var(--color-border);
+  border-top: 1px dashed var(--line);
 }
 .tags .chip { max-width: 100%; height: auto; min-height: 30px; white-space: normal; }
+@media (pointer: coarse) {
+  .tags .chip, .crumb a { min-height: 44px; align-content: center; }
+}
 @media (max-width: 1180px) {
   .has-outline { --post-anchor: calc(var(--post-top) + 58px); }
   .has-outline .prose { margin-top: 24px; }
