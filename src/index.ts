@@ -23,6 +23,7 @@ import ai from './modules/ai'
 import img from './modules/img'
 import comic from './modules/comic'
 import read from './modules/read'
+import listen from './modules/listen'
 import { handleStream } from './modules/video/proxy'
 import { handleFetch } from './modules/proxy/fetch'
 import extra from './modules/extra'
@@ -249,6 +250,7 @@ app.route('/api/ai', ai)
 app.route('/api/img', img)
 app.route('/api/comic', comic)
 app.route('/api/read', read)
+app.route('/api/listen', listen)
 app.route('/api/extra', extra)
 app.route('/api/monitor', monitor)
 app.route('/api/dnshe/admin', dnshe)
@@ -272,6 +274,7 @@ const SPA_ROUTES = new Set([
   'comic',
   'tavern',
   'read',
+  'listen',
   'gallery',
   'monitor',
   'play',

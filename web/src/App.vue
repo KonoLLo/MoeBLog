@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watchEffect } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
 import NavBar from '@/components/NavBar.vue'
 import HeroBanner from '@/components/HeroBanner.vue'
@@ -14,6 +14,7 @@ import SakuraPetals from '@/components/SakuraPetals.vue'
 import DecoBackdrop from '@/components/DecoBackdrop.vue'
 import TavernPortalTransition from '@/features/tavern/TavernPortalTransition.vue'
 import { prefs } from '@/lib/prefs'
+import { listeningNow } from '@/features/listen/now'
 import { immersive } from '@/lib/immersive'
 
 /**
@@ -28,6 +29,7 @@ import { immersive } from '@/lib/immersive'
 type Shell = 'public' | 'reader' | 'admin' | 'workspace' | 'workspace-immersive'
 
 const route = useRoute()
+const ListenBar = defineAsyncComponent(()=>import('@/features/listen/ListenBar.vue'))
 
 /** 首屏路由解析前先按地址栏给出头图形态，避免 slim→full 切换把整页内容顶下去 */
 const pendingHydrationPath = window.location.pathname.replace(/\/+$/, '') || '/'
@@ -122,6 +124,7 @@ function finishPageLeave(_el: Element, done: () => void) {
   <SiteFooter v-if="shell === 'public'" />
 
   <TavernPortalTransition />
+  <ListenBar v-if="shell==='public' && listeningNow" />
   <BackTop />
   <SearchOverlay />
   <ToastHost />

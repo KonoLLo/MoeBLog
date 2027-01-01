@@ -65,6 +65,12 @@ const routes: RouteRecordRaw[] = [
     meta: { hero: 'none', title: '酒馆', shell: 'workspace' },
   },
   {
+    path: '/listen/',
+    name: 'listen',
+    component: () => import('@/views/ListenView.vue'),
+    meta: { hero: 'slim', title: '听书' },
+  },
+  {
     path: '/read/',
     name: 'read',
     component: () => import('@/views/BookView.vue'),
@@ -125,6 +131,7 @@ export const router = createRouter({
   routes,
   scrollBehavior(to, from, saved) {
     if (saved) return saved
+    if (to.name === 'listen' && to.query.id !== from.query.id) return { top: 0 }
     // 只改查询参数（翻页、搜索）时保持位置，避免列表跳一下
     if (to.path === from.path) return false
     return { top: 0 }

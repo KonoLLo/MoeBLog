@@ -1,7 +1,8 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { loadSiteConfig, useSiteConfig, type SiteConfig } from '@/lib/siteConfig'
 import { identity, mediaUrl, directMediaUrl, metingMediaUrl, type Song } from './tracks'
 import { sanitizeMetingValue } from '@shared/media/metingConfig'
+import { listeningNow } from '../listen/now'
 import { parseLrc, seekSeconds, sliderRatio, type LrcLine } from './timing'
 
 const MODES = ['list', 'one', 'random'] as const
@@ -68,6 +69,63 @@ export const lrcIdx = ref(-1)
 export const drawer = ref<'' | 'lrc' | 'list'>('')
 
 export const audio = ref(new Audio())
+// 听书和音乐共用一个 Audio。章节地址由本站根据来源和编号生成，不接受外部歌单指定本站地址。
+export interface Narration {
+  source: string
+  origin: string
+  id: string
+  songs: Song[]
+  chapterIds: string[]
+  batch: number
+  save(index: number, seconds: number, ended: boolean): void
+  adjacent(delta: number, signal: AbortSignal): Promise<Narration | undefined>
+  skipSave?: boolean
+  hasNext: boolean
+  hasPrev: boolean
+}
+export const narration = shallowRef<Narration>()
+let seekOnLoad = 0
+let lastMark = 0
+let changing: AbortController | undefined
+
+function saveMark() {
+  if (!narration.value || narration.value.skipSave || !loadedSong || !player.currentSrc || player.readyState < 1 || seekOnLoad) return
+  lastMark = Date.now()
+  narration.value.save(cur.value, player.currentTime, player.ended)
+}
+
+export function listenTo(queue: Narration, index: number, seconds = 0) {
+  if (!queue.songs[index]) return
+  stop()
+  narration.value = queue
+  started = true
+  list.value = queue.songs
+  play(index, true, seconds)
+}
+
+export function endListening() {
+  if (narration.value) stop()
+}
+
+async function moveChapter(delta: number) {
+  const queue = narration.value
+  if (!queue || changing) return
+  const index = cur.value + delta
+  if (queue.songs[index]) return play(index)
+  if (delta > 0 ? !queue.hasNext : !queue.hasPrev) return
+  const request = changing = new AbortController()
+  loading.value = true
+  try {
+    const other = await queue.adjacent(delta,request.signal)
+    if (request.signal.aborted || !other) return
+    listenTo(other, delta > 0 ? 0 : other.songs.length - 1)
+  } catch {
+    if (!request.signal.aborted) errText.value='目录加载失败，请重试或手动选择章节'
+  } finally {
+    if (changing === request) { changing = undefined; loading.value = false }
+  }
+}
+
 const current = computed(() => list.value[cur.value])
 let loadedSong:Song|undefined
 let playRequested = false
@@ -78,7 +136,7 @@ let lyricRequest:AbortController|undefined
 // 音频跨路由播放。若在后台关闭了播放器，已卸载的侧栏无法再提供停止控件。
 const siteConfig = useSiteConfig()
 watch(() => siteConfig.value.music_api, endpoint => {
-  if (!endpoint) stop()
+  if (!endpoint && !narration.value) stop()
 })
 
 // 侧栏跟随首页挂载，音频和队列由模块持有。离页时仅清理视图状态，
@@ -92,6 +150,13 @@ export function detachCard() {
 }
 
 function stop(){
+  saveMark()
+  changing?.abort()
+  changing = undefined
+  narration.value = undefined
+  listeningNow.value = undefined
+  seekOnLoad = 0
+  lastMark = 0
   homeRequest?.abort();homeRequest=undefined
   lyricRequest?.abort();lyricRequest=undefined
   started=false;loadedSong=undefined;loading.value=false;playing.value=false
@@ -243,7 +308,7 @@ function show(idx: number, autoplay: boolean, loadMedia = true) {
   const s = list.value[idx]
   if (!s) return
   const prior= current.value
-  const priorDuration=prior&&identity(prior)===identity(s)?dur.value:0
+  const priorDuration=!narration.value&&prior&&identity(prior)===identity(s)?dur.value:0
   loadedSong = undefined
   cur.value = idx
   elapsed.value = 0
@@ -256,10 +321,12 @@ function show(idx: number, autoplay: boolean, loadMedia = true) {
   dur.value = knownDuration(s.duration)||priorDuration
   if (loadMedia) {
     if (audio.value) {
-      const url = metingMediaUrl(s.url)
+      const url = narration.value
+        ? (/^\/api\/listen\/[a-z][a-z0-9_-]{0,39}\/play\/[\w-]{1,180}\/[\w-]{1,180}$/i.test(s.url) ? metingMediaUrl(narration.value.origin+s.url) : '')
+        : metingMediaUrl(s.url)
       if(!url){
         audio.value.pause();audio.value.removeAttribute('src');audio.value.load()
-        errText.value='Meting 音频地址不受支持或需要授权'
+        errText.value=narration.value?'章节播放地址无效':'Meting 音频地址不受支持或需要授权'
         return
       }
       // Public media uses ordinary native HTMLAudio playback, not a JS byte fetch.
@@ -281,6 +348,10 @@ function show(idx: number, autoplay: boolean, loadMedia = true) {
 function onAudioError() {
   playing.value = false
   if (!list.value.length || !loadedSong || !audio.value.error) return
+  if (narration.value) {
+    errText.value = '本章暂时无法播放，请重试或选择其他章节'
+    return
+  }
   // Preloading is not permission to start playback. During playback, retain
   // the original player's bounded next-track behavior for unavailable songs.
   if (playRequested && remainingFallbacks > 0 && audio.value.error.code !== 1) {
@@ -305,6 +376,10 @@ function onPlaying() {
   const song = current.value
   if (!song||loadedSong!==song)return
   playing.value=true
+  if (narration.value) {
+    narration.value.skipSave = false
+    saveMark()
+  }
   remainingFallbacks = Math.min(2, list.value.length - 1)
   errText.value=''
   if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') {
@@ -312,19 +387,27 @@ function onPlaying() {
   }
 }
 
-function play(idx:number,autoplay=true){
+function play(idx:number,autoplay=true,seconds=0){
   if(idx<0||idx>=list.value.length)return
+  if (narration.value) {
+    saveMark()
+    seekOnLoad = seconds
+    const {source,id,batch,chapterIds} = narration.value
+    listeningNow.value = {source,id,batch,chapter:chapterIds[idx]}
+  }
   playRequested=autoplay
   remainingFallbacks=autoplay ? Math.min(2,list.value.length-1) : 0
   show(idx,autoplay)
 }
 export function next(fromEnd:boolean){
+  if(narration.value) { void moveChapter(1); return }
   if(!list.value.length)return
   if(mode.value==='one'&&fromEnd){audio.value.currentTime=0;void audio.value.play().catch(()=>{});return}
   const i=mode.value==='random'?Math.floor(Math.random()*list.value.length):(cur.value+1)%list.value.length
   play(i)
 }
 export function prev() {
+  if(narration.value) { void moveChapter(-1); return }
   if (!list.value.length) return
   const i =
     mode.value === 'random'
@@ -336,7 +419,7 @@ export function prev() {
 export function toggle(){
   const a=audio.value
   if(!current.value||!a)return
-  if(!a.getAttribute('src')||a.error){play(cur.value);return}
+  if(!a.getAttribute('src')||a.error){play(cur.value,true,seekOnLoad || elapsed.value);return}
   if(a.paused){
     playRequested=true
     remainingFallbacks=Math.min(2,list.value.length-1)
@@ -345,7 +428,7 @@ export function toggle(){
   }else{playRequested=false;remainingFallbacks=0;a.pause();playing.value=false}
 }
 export function pickSong(i: number) {
-  if (i === cur.value && !audio.value?.paused) toggle()
+  if (i === cur.value && (narration.value || !audio.value?.paused)) toggle()
   else play(i)
 }
 
@@ -412,6 +495,7 @@ function onTimeUpdate(){
   const a=audio.value
   if(!loadedSong||loadedSong!==current.value||!Number.isFinite(a.currentTime))return
   elapsed.value=a.currentTime
+  if(narration.value && Date.now()-lastMark>=10000) saveMark()
   if(Number.isFinite(a.duration)&&a.duration>0)dur.value=a.duration
   if(lrc.value.length)markLrc(a.currentTime)
 }
@@ -420,9 +504,19 @@ if (import.meta.hot) import.meta.hot.dispose(stop)
 player.preload='metadata'
 player.ontimeupdate=onTimeUpdate
 player.onplaying=onPlaying
-player.onpause=()=>{playing.value=false}
+player.onpause=()=>{playing.value=false;saveMark()}
+player.onseeked=saveMark
+window.addEventListener('pagehide',saveMark)
+if(import.meta.hot) import.meta.hot.dispose(()=>window.removeEventListener('pagehide',saveMark))
 player.onended=()=>next(true)
-player.onloadedmetadata=player.ondurationchange=syncDuration
+player.ondurationchange=syncDuration
+player.onloadedmetadata=()=>{
+  syncDuration()
+  if (!narration.value || !seekOnLoad) return
+  const time = seekOnLoad
+  seekOnLoad = 0
+  if (!dur.value || time < dur.value) player.currentTime = time
+}
 player.onerror=onAudioError
 watch(muted, (value) => {
   player.muted = value

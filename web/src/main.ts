@@ -6,7 +6,7 @@ import { loadSiteConfig } from './lib/siteConfig'
 import { attachOverlayScroll } from './lib/overlayScroll'
 import './styles/main.css'
 
-const mediaRoutes = new Set(['read','comic','video'])
+const mediaRoutes = new Set(['read','comic','listen','video'])
 router.afterEach((to, _from, failure) => {
   if (failure) return
   const enabled = mediaRoutes.has(String(to.name))

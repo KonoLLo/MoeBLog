@@ -65,6 +65,10 @@ const {
         <button class="btn btn-sm" type="button" @click="addNavItem">
           <Plus class="size-4" />添加菜单项
         </button>
+        <button v-if="navItems.length<30 && !navItems.some(item=>item.url==='/listen/' || item.url==='/listen')"
+          type="button" class="btn btn-ghost btn-sm" @click="navItems.push({label:'听书',url:'/listen/',group:'main',newTab:false})">
+          <Plus class="size-4" />添加听书
+        </button>
         <button class="btn btn-sm btn-ghost" type="button" @click="resetNav">
           <RotateCcw class="size-4" />恢复默认
         </button>

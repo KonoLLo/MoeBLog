@@ -11,6 +11,7 @@ import {
   FileText,
   Film,
   Globe,
+  Headphones,
   Image as ImageIcon,
   Loader2,
   LogOut,
@@ -67,6 +68,7 @@ const MENU: MenuGroup[] = [
     items: [
       { id: 'bsrc', label: '小说源', icon: BookOpen },
       { id: 'csrc', label: '漫画源', icon: Server },
+      { id: 'lsrc', label: '听书源', icon: Headphones },
       { id: 'vsites', label: '视频源', icon: Film },
     ],
   },
@@ -94,6 +96,7 @@ const PANELS: Record<string, Component> = {
   posts: PostsPanel,
   write: lazyPanel(() => import('@/features/admin/WritePanel.vue')),
   cmt: CommentsPanel,
+  lsrc: lazyPanel(() => import('@/features/admin/ListenSourcesPanel.vue')),
   vsites: lazyPanel(() => import('@/features/admin/VideoSitesPanel.vue')),
   drive: lazyPanel(() => import('@/features/admin/DrivePanel.vue')),
   img: lazyPanel(() => import('@/features/admin/ImagesPanel.vue')),
@@ -113,7 +116,8 @@ const checking = ref(true)
 const admin = ref(false)
 const cfg = useSiteConfig()
 const siteName = computed(() => cfg.value.site_name || SITE_DEFAULTS.siteName)
-const tab = ref(new URLSearchParams(location.search).get('tab') === 'vsites' ? 'vsites' : 'posts')
+const requestedTab = new URLSearchParams(location.search).get('tab')
+const tab = ref(requestedTab === 'vsites' || requestedTab === 'lsrc' ? requestedTab : 'posts')
 watch(tab, () => window.scrollTo({ top: 0, behavior: 'instant' }))
 const pending = ref(0)
 const editing = ref<any>(null)
@@ -127,7 +131,7 @@ const logging = ref(false)
 const loggingOut = ref(false)
 const loginMsg = ref('')
 
-const SOURCE_TABS = ['vsites', 'csrc', 'bsrc']
+const SOURCE_TABS = ['vsites', 'csrc', 'bsrc', 'lsrc']
 const panel = computed(() => PANELS[tab.value])
 const isSourceTab = computed(() => SOURCE_TABS.includes(tab.value))
 const currentLabel = computed(

@@ -93,7 +93,14 @@ export function attachOverlayScroll(scroller: HTMLElement): () => void {
   }
 
   /** 内容变高（图片加载完、列表追加）时滑块尺寸要重算，否则比例是旧的 */
-  const ro = new ResizeObserver(() => render())
+  // 把滑块写入放到下一帧，避免 WebKit 在同一轮尺寸通知中重复布局。
+  let resizeFrame = 0
+  const ro = new ResizeObserver(() => {
+    if (!resizeFrame) resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0
+      render()
+    })
+  })
   ro.observe(scroller)
   for (const c of Array.from(scroller.children)) ro.observe(c)
 
@@ -110,6 +117,7 @@ export function attachOverlayScroll(scroller: HTMLElement): () => void {
   return () => {
     clearTimeout(hideTimer)
     ro.disconnect()
+    cancelAnimationFrame(resizeFrame)
     scroller.removeEventListener('scroll', onScroll)
     window.removeEventListener('resize', onScroll)
     el.remove()
