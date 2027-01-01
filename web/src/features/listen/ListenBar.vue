@@ -3,7 +3,7 @@ import { computed, ref, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Headphones, ListMusic, Loader2, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X } from 'lucide-vue-next'
 import { CHAPTER_PAGE_SIZE } from '@/lib/mediaPages'
-import { listeningNow } from './now'
+import { bookRoute, listeningNow } from './now'
 import {
   cover, coverShown, cur, curText, durText, endListening, errText, list, loading,
   muted, narration, next, pickSong, playing, prev, progress, setProgress, setVol,
@@ -16,10 +16,6 @@ const menuButton = useTemplateRef<HTMLButtonElement>('menuButton')
 const menuOpen = ref(false)
 const selection = useTemplateRef<HTMLElement>('selection')
 const ready = computed(() => durText.value !== '--:--')
-const bookRoute = computed(() => {
-  const now = listeningNow.value
-  return { name: 'listen', query: { source: now?.source, id: now?.id, batch: now?.batch } }
-})
 
 // 浮层只展示当前章节附近的队列，完整目录沿用详情页，不额外请求书源。
 const start = computed(() => Math.max(0, Math.min(cur.value - CHAPTER_PAGE_SIZE / 2, list.value.length - CHAPTER_PAGE_SIZE)))

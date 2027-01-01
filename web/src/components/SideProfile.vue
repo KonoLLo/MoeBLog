@@ -28,6 +28,7 @@ import { prefs } from '@/lib/prefs'
 import { assetDisplayUrl, useSiteConfig } from '@/lib/siteConfig'
 
 const cfg = useSiteConfig()
+const ListenCard = defineAsyncComponent(() => import('@/features/listen/ListenCard.vue'))
 const MusicCard = defineAsyncComponent(() => import('@/features/music/MusicCard.vue'))
 
 /**
@@ -217,7 +218,8 @@ onBeforeUnmount(() => {
 
 
     <Hitokoto />
-    <MusicCard v-if="cfg.music_api && !listeningNow" />
+    <ListenCard v-if="listeningNow" />
+    <MusicCard v-else-if="cfg.music_api" />
     <section v-else class="card card-soft pb-4">
       <h2 class="h-side">音乐</h2>
       <p class="px-5 text-[13px] text-faint">暂无音乐。在后台「扩展服务 → 音乐播放器」配置歌单。</p>
