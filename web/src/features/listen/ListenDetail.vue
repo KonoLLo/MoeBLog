@@ -95,7 +95,9 @@ watch(retry,async()=>{
     if (lifetime.signal.aborted) return
     data.value=info
     const offset=info.chapters.findIndex(ch=>ch.id===selected.value)
-    locate(offset<0?1:(info.batch-1)*(info.batchSize || 0)+offset+1)
+    // 倒序时第 1 章在末页。只有匹配到收听记录时才按章节定位。
+    if (offset<0) page.value=1
+    else locate((info.batch-1)*(info.batchSize || 0)+offset+1)
     if (props.resume) {
       emit('started')
       await play()
@@ -124,7 +126,7 @@ watch([data,page,query,descending,reload],async([info,n,term,desc],_,cleanup)=>{
       const groups=await Promise.all(Array.from({length:b-a+1},(_,i)=>load(a+i)))
       if (canceled) return
       const offset=first-1-(a-1)*(info.batchSize || 0)
-      list=groups.flatMap(g=>g.chapters).slice(offset,offset+size)
+      list=groups.flatMap(g=>g.chapters).slice(offset,offset+(end-first+1))
       found.value=info.count
       if (desc) list.reverse()
     } else {
