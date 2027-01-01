@@ -1,8 +1,9 @@
-import { createApp, watchEffect, type Directive } from 'vue'
+import { createApp, watch, watchEffect, type Directive } from 'vue'
 import App from './App.vue'
 import { router } from './router'
 import { applyPrefs, applySiteDefaults, prefs } from './lib/prefs'
-import { loadSiteConfig } from './lib/siteConfig'
+import { loadSiteConfig, useSiteConfig } from './lib/siteConfig'
+import { siteFont } from '@shared/appearance'
 import { attachOverlayScroll } from './lib/overlayScroll'
 import { loadDisplayFont } from './lib/displayFont'
 import './styles/main.css'
@@ -21,7 +22,11 @@ router.afterEach((to, _from, failure) => {
 applyPrefs()
 void loadSiteConfig().then((cfg) => {
   applySiteDefaults(cfg.default_hue, cfg.default_dark)
-  loadDisplayFont()
+  const config = useSiteConfig()
+  watch(() => siteFont(config.value.site_font), font => {
+    document.documentElement.dataset.siteFont = font
+    if (font === 'wenkai') loadDisplayFont()
+  }, { immediate: true })
 })
 
 // 浏览器顶栏与页面使用相同的主题色，切换路由或外观时同步更新。

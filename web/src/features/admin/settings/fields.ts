@@ -90,6 +90,8 @@ export const FOOTER_FIELDS = [
 ]
 
 const APPEARANCE_FIELDS = [
+  { key: 'home_card_style', label: '首页卡片风格' },
+  { key: 'site_font', label: '全站字体' },
   { key: 'default_hue', label: '默认主题色相', placeholder: '345（0–360，留空用 345）', maxlength: 4 },
 ]
 

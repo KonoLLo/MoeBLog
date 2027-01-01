@@ -4,10 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>模拟器</title>
-<link rel="stylesheet" href="/fonts/wenkai-1.7.0/lxgwwenkaigbscreen.css">
 <style>
 html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
-#game{width:100%;height:100%;color:#aebec0;font:16px/1.6 "LXGW WenKai Screen",system-ui,sans-serif}
+#game{width:100%;height:100%;color:#aebec0;font:16px/1.6 system-ui,sans-serif}
 #msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px}
 </style>
 </head>
@@ -29,7 +28,18 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   window.addEventListener('message', (e) => {
     const d = e.data
     if (e.origin !== location.origin || e.source !== parent || parent === window || !d) return
-    if (d.type === 'gba-ping') { parent.postMessage({ type: 'gba-ready' }, location.origin); return }
+    if (d.type === 'gba-ping') {
+      if (d.font === 'wenkai' && !document.getElementById('game-font')) {
+        const link = document.createElement('link')
+        link.id = 'game-font'
+        link.rel = 'stylesheet'
+        link.href = '/fonts/wenkai-1.7.0/lxgwwenkaigbscreen.css'
+        document.head.append(link)
+        document.getElementById('game').style.fontFamily = '"LXGW WenKai Screen",system-ui,sans-serif'
+      }
+      parent.postMessage({ type: 'gba-ready' }, location.origin)
+      return
+    }
     if (started || d.type !== 'rom' || !(d.file instanceof File)) return
     const ext = (d.file.name.split('.').pop() || '').toLowerCase()
     if (!Object.hasOwn(CORE, ext)) return

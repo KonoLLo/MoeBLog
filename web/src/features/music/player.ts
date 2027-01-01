@@ -172,7 +172,7 @@ function stop(){
 let started = false
 let lrcLoadedIdx = -1
 const elapsed = ref(0)
-export const progress = computed(() => (dur.value > 0 ? elapsed.value / dur.value : 0))
+export const progress = computed(() => dur.value > 0 ? Math.max(0, Math.min(1, elapsed.value / dur.value)) : 0)
 export const volPct = computed(() => (muted.value ? 0 : vol.value * 100))
 export const curText = computed(() => fmt(elapsed.value))
 export const durText = computed(() => dur.value>0?fmt(dur.value):'--:--')

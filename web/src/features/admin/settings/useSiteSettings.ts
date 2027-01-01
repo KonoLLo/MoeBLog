@@ -8,6 +8,7 @@ import {
 import { DEFAULT_NAV_MENU, parseNavEntries, type NavMenuEntry } from '@/lib/nav'
 import { SCOPE_TABS, type SettingsScope, type TabId, STATUSES, ALL, METING_FIELDS, TAB_KEYS } from './fields'
 import { validateSettings } from './validation'
+import { homeCardStyle, siteFont } from '@shared/appearance'
 
 export function useSiteSettings(emit: (event: 'unauthorized') => void, scope: SettingsScope) {
   const tabs = SCOPE_TABS[scope]
@@ -236,6 +237,8 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void, scope: Se
         coverUrls = cover.urls || []
       }
       for (const f of ALL) form[f.key] = cfg[f.key] ?? ''
+      form.home_card_style = homeCardStyle(cfg.home_card_style)
+      form.site_font = siteFont(cfg.site_font)
       for (const key of Object.keys(DECORATIONS) as (keyof typeof DECORATIONS)[]) {
         form[key] = decorationPath(cfg, key)
       }

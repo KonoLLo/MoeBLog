@@ -121,6 +121,11 @@
   --z-toast: 150;
 }
 
+html[data-site-font="system"] {
+  --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --font-display: var(--font-ui);
+}
+
 html[data-theme="dark"] {
   color-scheme: dark;
   --bg: #101014;

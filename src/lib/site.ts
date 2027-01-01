@@ -33,7 +33,7 @@ export const PUBLIC_SITE_CONFIG_KEYS = [
   'ad_filter_code',
   'deco_hero_url','deco_footer_url','deco_bg_url','cover_urls','cover_album',
   'footer_copyright','footer_icp','footer_since',
-  'default_hue','default_dark',
+  'default_hue','default_dark','home_card_style','site_font',
   'posts_per_page','rss_enabled','rss_limit','comments_enabled','comment_max_length','comment_author_max_length',
   'nav_menu',
   'tavern_url',

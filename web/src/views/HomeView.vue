@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { preloadRoute } from '@/router'
 import { computed } from 'vue'
+import { homeCardStyle } from '@shared/appearance'
+import { useSiteConfig } from '@/lib/siteConfig'
+import HomeCardArt from '@/features/blog/HomeCardArt.vue'
 import { useRoute } from 'vue-router'
 import { Calendar, Eye, Hash, MessageSquare, Pin } from 'lucide-vue-next'
 import { usePostList } from '@/features/blog/usePostList'
@@ -11,15 +14,27 @@ import Pager from '@/components/Pager.vue'
 import SideProfile from '@/components/SideProfile.vue'
 
 const route = useRoute()
+const config = useSiteConfig()
+const finish = computed(() => homeCardStyle(config.value.home_card_style))
 const page = computed(() => blogPage(route.query.page))
 const { posts, pages, loading, err } = usePostList(() =>
   route.name === 'home' ? '/api/blog/posts?page=' + page.value : '',
 )
 const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } : {} })
+// 只绘制已加载的封面，不重复请求原图，也不读取跨域像素。
+function paintCover(target: EventTarget | null) {
+  if (finish.value !== 'glow' || !(target instanceof Element)) return
+  const entry = target.closest('.entry')
+  const image = entry?.querySelector('.e-cover img')
+  const canvas = entry?.querySelector('canvas')
+  if (canvas && image instanceof HTMLImageElement && image.complete && image.naturalWidth) {
+    canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height)
+  }
+}
 </script>
 
 <template>
-  <div class="home">
+  <div class="home" :data-finish="finish">
     <!-- 左：个人侧栏（资料 + 一言 + 音乐） -->
     <aside class="side">
       <SideProfile />
@@ -44,6 +59,9 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
             @pointerdown="preloadRoute('/blog/post')"
             class="entry card"
           >
+            <HomeCardArt v-if="finish === 'journal' || finish === 'landscape'" :theme="finish" />
+            <canvas v-if="finish === 'glow' && p.cover" @vue:mounted="paintCover($event.el)"
+              class="cover-wash" width="144" height="90" aria-hidden="true" />
             <div class="e-text">
               <div class="e-top">
                 <span v-if="p.pinned" class="pin"><Pin class="size-3" />置顶</span>
@@ -64,7 +82,8 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
 
             <!-- 无封面时让文字用满整行 -->
             <span v-if="p.cover" class="e-cover">
-              <PostCover :src="p.cover" :alt="p.title" :first="index === 0" />
+              <PostCover :src="p.cover" :alt="p.title" :first="index === 0"
+                @load="paintCover($event.target)" />
             </span>
           </RouterLink>
         </template>
@@ -111,7 +130,7 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
   }
 }
 
-/* 桌面文章独立成卡，手机继续共用一个容器。 */
+/* 原版在手机上共用一个容器。 */
 .stream { overflow: hidden; }
 .entry {
   display: flex;
@@ -121,7 +140,7 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
   border-top: 1px solid var(--color-border);
   transition: background var(--dur-normal) var(--ease-out);
 }
-.entry:first-child {
+[data-finish="classic"] .entry:first-child {
   border-top: 0;
 }
 .entry:hover .e-title { text-decoration: underline var(--pencil) 3px; text-underline-offset: 4px; }
@@ -209,7 +228,7 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
   object-fit: cover;
   transition: transform var(--dur-slow, 500ms) var(--ease-out);
 }
-.entry:hover .e-cover img {
+:where(.home:not([data-finish="journal"])) .entry:hover .e-cover img {
   transform: scale(1.04);
 }
 
@@ -243,14 +262,14 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
   }
 }
 @media (max-width: 820px) {
-  .stream .entry.card {
+  [data-finish="classic"] .stream .entry.card {
     background: none;
     border-width: 0;
     border-radius: 0;
     box-shadow: none;
     backdrop-filter: none;
   }
-  .stream .entry + .entry.card { border-top-width: 1px; }
+  [data-finish="classic"] .stream .entry + .entry.card { border-top-width: 1px; }
 }
 @media (max-width: 640px) {
   .entry {
@@ -266,3 +285,5 @@ const pageTo = (p: number) => ({ path: '/', query: p > 1 ? { page: String(p) } :
   }
 }
 </style>
+
+<style scoped src="../features/blog/homeCards.css"></style>

@@ -304,6 +304,7 @@ body.is-admin .btn { transition-property: transform, box-shadow, border-color }
 }
 body.is-admin .btn.bg-err { background: var(--err); color: var(--on-status) }
 body.is-admin .btn:disabled { opacity: 1; color: var(--faint); background: var(--surface-2); box-shadow: none }
+#admin-page-actions .st-save { box-shadow: none; transition-property: transform, border-color }
 body.is-admin .ico { width: 44px; height: 44px }
 body.is-admin .adm-top .adm-title:focus { outline: none }
 body.is-admin .adm-main .card, body.is-admin .adm-login .card { border-radius: var(--radius-panel); box-shadow: none }

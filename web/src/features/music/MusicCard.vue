@@ -235,8 +235,8 @@ onBeforeUnmount(() => {
           @keydown="onProgKey"
         >
           <div
-            class="absolute left-0 top-0 h-full origin-left rounded-full bg-primary transition-transform duration-100"
-            :style="{ transform: 'scaleX(' + progress + ')' }"
+            class="absolute left-0 top-0 h-full rounded-full bg-primary motion-safe:transition-[width] duration-100"
+            :style="{ width: progress * 100 + '%' }"
           ></div>
           <div
             class="absolute top-1/2 size-3 rounded-full bg-primary opacity-0 shadow-1 ring-2 ring-white transition-opacity duration-200 group-hover:opacity-100"

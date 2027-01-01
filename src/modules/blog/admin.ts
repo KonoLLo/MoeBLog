@@ -5,6 +5,7 @@ import { makeExcerpt, makeSlug, normalizeTags, POST_COVER_FALLBACK, randomSlugSu
 import { autoGenerate } from '../ai/content'
 import { invalidateAiConfig } from '../ai/gemini'
 import { blogRevisionUpdate, clearCaches, invalidate, invalidatePrefix } from '../../lib/cache'
+import { homeCardStyle, siteFont } from '../../../shared/appearance'
 import { PUBLIC_SITE_CONFIG_KEYS, RETIRED_SITE_CONFIG_KEYS, readSiteConfig, sanitizeLive2dModelValue, sanitizeCoverAlbumName } from '../../lib/site'
 import { isMetingConfigKey, sanitizeMetingValue } from '../../../shared/media/metingConfig'
 
@@ -338,6 +339,10 @@ export function adminRoutes() {
     if (bad) return c.json({ error: '键名不合法：' + bad[0] }, 400)
     const blocked = entries.find(([k]) => BLOCKED_CONFIG_KEYS.has(k))
     if (blocked) return c.json({ error: '不允许通过此接口修改配置项：' + blocked[0] }, 400)
+    if (entries.some(([key, value]) => key === 'home_card_style' && value !== homeCardStyle(value)))
+      return c.json({ error: '请选择有效的首页卡片风格' }, 400)
+    if (entries.some(([key, value]) => key === 'site_font' && value !== siteFont(value)))
+      return c.json({ error: '请选择有效的站点字体' }, 400)
     if (entries.some(([key, value]) => isMetingConfigKey(key) && sanitizeMetingValue(key, value) === null))
       return c.json({ error: 'Meting 配置无效，仅支持已授权公开 HTTPS 地址及标准参数' }, 400)
 

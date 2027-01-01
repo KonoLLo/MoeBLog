@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { assetDisplayUrl } from '@/lib/siteConfig'
+import AppearanceChoices from './AppearanceChoices.vue'
 import { DECOS } from './fields'
 import type { SiteModel } from './useSiteSettings'
 
@@ -59,6 +60,7 @@ const {
       </div>
     </section>
 
+    <AppearanceChoices v-if="part === 'appearance'" :form="form" />
     <section v-if="part === 'appearance'" class="card p-5">
       <h3 class="h-sec mb-4">装饰插画</h3>
       <div class="grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,248px),1fr))]">

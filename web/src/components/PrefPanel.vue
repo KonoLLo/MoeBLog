@@ -173,16 +173,16 @@ onBeforeUnmount(() => {
               <i></i>卡片透明度
               <span class="val">{{ Math.round(prefs.cardAlpha * 100) }}%</span>
             </div>
-            <input v-model.number="prefs.cardAlpha" type="range" min="0.3" max="1" step="0.05" class="hue-range alpha-range" />
+            <input v-model.number="prefs.cardAlpha" aria-label="卡片透明度" type="range" min="0.3" max="1" step="0.05" class="hue-range alpha-range" />
             <p class="mt-2 text-[11.5px] leading-relaxed text-faint">
-              配合「外观 → 高级材质」才有磨砂，只拖这根则是纯色半透。
+              数值越低越透明，100% 为不透明。开启「高级材质」可叠加磨砂效果。
             </p>
           </div>
 
           <div class="sec !mb-0">
             <div class="sec-h"><i></i>壁纸设置</div>
             <div class="space-y-1">
-              <label class="sw-row">
+              <label v-if="prefs.wallpaper === 'banner'" class="sw-row">
                 <span>波浪</span>
                 <button type="button" role="switch" class="sw" :class="{ on: prefs.wave }" :aria-checked="prefs.wave" aria-label="波浪" @click="prefs.wave = !prefs.wave"><i></i></button>
               </label>

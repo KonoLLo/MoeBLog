@@ -72,6 +72,8 @@ export interface SiteConfig {
   footer_since?: string
   default_hue?: string
   default_dark?: string
+  home_card_style?: string
+  site_font?: string
   posts_per_page?: string
   rss_enabled?: string
   rss_limit?: string

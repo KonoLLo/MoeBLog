@@ -1,0 +1,152 @@
+/* 只作用于首页文章和侧栏。原版继续使用全局卡片规则。 */
+.home:not([data-finish="classic"]) {
+  --card-paper: var(--surface);
+  --card-sun: light-dark(#ffd083, #cd944d);
+  --card-spot: light-dark(#579982, #89cfae);
+  --card-wash: light-dark(#d8eee3, #24413d);
+}
+.entry:nth-child(even) {
+  --card-spot: light-dark(#608cbc, #98baff);
+  --card-wash: light-dark(#deeafe, #303b58);
+}
+.home:not([data-finish="classic"]) .entry {
+  position: relative;
+  isolation: isolate;
+}
+.home:not([data-finish="classic"]) .e-text { position: relative; z-index: 1; overflow-wrap: anywhere; }
+.home:not([data-finish="classic"]) .e-meta span { min-width: 0; }
+.home:not([data-finish="classic"]) .e-top { flex-wrap: wrap; }
+.home:not([data-finish="classic"]) .e-cover { position: relative; }
+.home:not([data-finish="classic"]) :is(.entry, .side) {
+  --paper-fill: color-mix(in srgb, var(--card-paper) var(--panel-alpha, 100%), transparent);
+  --wash-fill: color-mix(in srgb, var(--card-wash) var(--panel-alpha, 100%), transparent);
+}
+[data-finish="landscape"] .side :deep(.card-soft) { background-color: var(--paper-fill); }
+
+/* 手账便签 */
+.home[data-finish="journal"] {
+  --card-paper: light-dark(#fffbf1, #34312b);
+  --paper-edge: light-dark(#e5dcc9, #565042);
+  --paper-dot: light-dark(#966c3424, #ebd9ab20);
+}
+[data-finish="journal"] .entry,
+[data-finish="journal"] .side :deep(.card-soft) {
+  background: radial-gradient(var(--paper-dot) .8px, transparent .95px) 1px 1px / 12px 12px var(--paper-fill);
+  border-color: var(--paper-edge);
+  border-radius: 11px;
+  box-shadow: 1px 3px 0 var(--paper-edge);
+}
+[data-finish="journal"] .entry { padding: 16px; }
+[data-finish="journal"] .e-cover {
+  overflow: visible;
+  background: light-dark(#fff, #e4e3dc);
+  padding: 5px 5px 10px;
+  transform: rotate(-1.5deg);
+  border-radius: 2px;
+  box-shadow: 0 2px 5px #5339192e;
+}
+[data-finish="journal"] .e-cover img { border-radius: 1px; transform: none; }
+[data-finish="journal"] .e-cover::after {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 30%;
+  width: 40%;
+  height: 16px;
+  transform: rotate(-4deg);
+  background: repeating-linear-gradient(50deg, #ffffff33 0 3px, transparent 3px 7px), var(--card-spot);
+  opacity: .68;
+  pointer-events: none;
+}
+[data-finish="journal"] .e-text { padding-right: min(10%, 90px); }
+
+/* 山水留白 */
+[data-finish="landscape"] .entry {
+  background: radial-gradient(ellipse at right bottom, var(--wash-fill), var(--paper-fill) 60%);
+  overflow: hidden;
+}
+[data-finish="landscape"] .e-desc { max-width: 80%; }
+[data-finish="landscape"] .e-meta { padding-right: 30%; }
+[data-finish="landscape"] .e-title { padding-right: 8%; }
+
+/* 封面晕染 */
+[data-finish="glow"] .entry {
+  overflow: hidden;
+  background: linear-gradient(110deg, var(--wash-fill), var(--paper-fill) 48%, var(--wash-fill));
+  border-color: color-mix(in srgb, var(--card-spot) 34%, var(--surface));
+}
+.cover-wash {
+  position: absolute;
+  pointer-events: none;
+  right: -4%;
+  bottom: -8%;
+  width: 48%;
+  height: 116%;
+  object-fit: cover;
+  opacity: .27;
+  filter: blur(3px);
+  mask-image: radial-gradient(ellipse 84% 96% at 98% 78%, black 18%, transparent 96%);
+}
+[data-finish="glow"] .e-text { padding-right: 8%; }
+[data-finish="glow"] .side :deep(.card-soft) {
+  background: linear-gradient(150deg, var(--wash-fill), var(--paper-fill) 78%);
+}
+
+/* 无框书页 */
+.home[data-finish="plain"] .entry,
+[data-finish="plain"] .side :deep(.card-soft) {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+[data-finish="plain"] .entry { padding-inline: 0; }
+[data-finish="plain"] .entry + .entry::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0 auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--line) 7% 93%, transparent);
+}
+[data-finish="plain"] .e-cover { box-shadow: var(--sh-card-h); }
+[data-finish="plain"] .e-title {
+  width: fit-content;
+  text-decoration: underline var(--card-wash) .24em;
+  text-underline-offset: -.12em;
+  text-decoration-skip-ink: none;
+}
+@media (min-width: 821px) {
+  [data-finish="plain"] .stream:has(.entry) { border-left: 1px solid var(--line); padding-left: 24px; }
+}
+@media (max-width: 820px) {
+  .home:not([data-finish="classic"]) .stream:has(.entry) {
+    display: grid;
+    gap: 14px;
+    background: none;
+    border: 0;
+    box-shadow: none;
+    overflow: visible;
+    backdrop-filter: none;
+  }
+  .home[data-finish="plain"] .entry { border: 0; }
+  [data-finish="journal"] .entry { gap: 16px; padding-block: 19px 14px; }
+  [data-finish="journal"] .e-cover { transform: rotate(-1deg); }
+}
+@media (max-width: 640px) {
+  [data-finish="journal"] .e-text, [data-finish="glow"] .e-text { padding-right: 0; }
+  [data-finish="journal"] .e-meta { padding-right: 13%; }
+  [data-finish="landscape"] .e-desc { max-width: 100%; }
+  [data-finish="landscape"] .e-title { padding-right: 0; }
+  .cover-wash { width: 65%; height: 55%; opacity: .16; }
+}
+:global(body.no-border .home:not([data-finish="classic"]) :is(.side .card-soft, .entry)) {
+  border-color: transparent;
+  box-shadow: none;
+}
+:global(body.tint .home:not([data-finish="classic"])) {
+  --card-paper: color-mix(in srgb, var(--primary-soft) 45%, var(--surface));
+}
+:global(body.wall-transparent .home[data-finish="plain"] :is(.entry, .side .card-soft)) {
+  background-color: var(--paper-fill);
+  padding-inline: 12px;
+}

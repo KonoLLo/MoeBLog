@@ -3,6 +3,8 @@ import SectionArt from '@/components/SectionArt.vue'
 import PageHeading from '@/components/PageHeading.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Loader2, Maximize2, Upload } from 'lucide-vue-next'
+import { loadSiteConfig } from '@/lib/siteConfig'
+import { siteFont } from '@shared/appearance'
 
 const frame = ref<HTMLIFrameElement>()
 const ready = ref(false)
@@ -24,8 +26,9 @@ function onMessage(e: MessageEvent) {
   }
 }
 
-function pingFrame() {
-  frame.value?.contentWindow?.postMessage({ type: 'gba-ping' }, window.location.origin)
+async function pingFrame() {
+  const config = await loadSiteConfig()
+  frame.value?.contentWindow?.postMessage({ type: 'gba-ping', font: siteFont(config.site_font) }, window.location.origin)
 }
 
 function waitForFrame() {

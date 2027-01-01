@@ -250,7 +250,7 @@ onBeforeUnmount(() => {
 
     <!-- 固定 SVG 视口，仅移动内部曲线，避免移动端在整层回卷时闪烁。
          三条曲线的周期为 1440、960、720，横移 2880 后恰好衔接。 -->
-    <svg v-if="prefs.wave" ref="waveEl" class="wave" viewBox="0 0 1440 200" preserveAspectRatio="none" aria-hidden="true">
+    <svg v-if="!fullscreen && prefs.wave" ref="waveEl" class="wave" viewBox="0 0 1440 200" preserveAspectRatio="none" aria-hidden="true">
       <defs>
         <linearGradient id="wave-g1" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" style="stop-color: var(--bg); stop-opacity: 0.24" />

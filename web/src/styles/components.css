@@ -81,16 +81,16 @@
     -webkit-backdrop-filter: none;
   }
 
-  /* ---- 全屏透明 ----
-     和「全屏壁纸」的区别就在这一段：卡片自己变半透明磨砂，底下那张壁纸透上来。
-     透明度由面板滑块给（--card-alpha，0.3~1，对齐 Ethereal 的 cardOpacity）。
-     磨砂只在「高级材质」也开着时生效，否则这个开关关掉就没意义。
-     ⚠ 必须排在上面 :where(html.front) body:not(.glass) .float 之后：两条特异度相同，靠顺序决胜 */
-  :where(html.front) body.wall-transparent .card {
-    background: color-mix(in oklch, var(--color-surface) var(--card-alpha, 60%), transparent);
+  /* 全屏透明是用户主动选择的模式。只改变底色，不降低文字和封面的不透明度。 */
+  :where(html.front) body.wall-transparent {
+    --panel-alpha: var(--card-alpha, 60%);
   }
+  :where(html.front) body.wall-transparent .card {
+    background: color-mix(in srgb, var(--color-surface) var(--panel-alpha), transparent);
+  }
+  /* 导航和设置浮层叠在文字上方，保留可读的底色。 */
   :where(html.front) body.wall-transparent .float {
-    background: color-mix(in oklch, var(--color-surface) var(--card-alpha, 60%), transparent);
+    background: color-mix(in srgb, var(--color-surface) max(92%, var(--panel-alpha)), transparent);
   }
   :where(html.front) body.wall-transparent.glass .card,
   :where(html.front) body.wall-transparent.glass .float {
@@ -104,7 +104,8 @@
     box-shadow: none;
   }
   :where(html.front) body.tint .card {
-    background: color-mix(in oklch, var(--color-primary-soft) 45%, var(--color-surface));
+    --tinted-card: color-mix(in oklch, var(--color-primary-soft) 45%, var(--color-surface));
+    background: color-mix(in srgb, var(--tinted-card) var(--panel-alpha, 100%), transparent);
   }
   :where(html.front) body.glass:not(.wall-transparent) .float {
     background: color-mix(in oklch, var(--color-surface) 92%, transparent);
@@ -244,8 +245,8 @@
     .cb-copy { min-height: var(--touch-target); }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-    :where(html.front) body.glass .float, :where(html.front) body.wall-transparent .float,
-    :where(html.front) body.glass .card, :where(html.front) body.wall-transparent .card {
+    :where(html.front) body.glass:not(.wall-transparent) :is(.float, .card),
+    :where(html.front) body.wall-transparent .float {
       background: var(--color-surface);
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
