@@ -77,7 +77,8 @@ export interface Narration {
   songs: Song[]
   chapterIds: string[]
   batch: number
-  save(index: number, seconds: number, ended: boolean): void
+  readonly saveInterval: number
+  save(index: number, seconds: number, ended: boolean, immediate?: boolean): void
   adjacent(delta: number, signal: AbortSignal): Promise<Narration | undefined>
   skipSave?: boolean
   hasNext: boolean
@@ -88,10 +89,10 @@ let seekOnLoad = 0
 let lastMark = 0
 let changing: AbortController | undefined
 
-function saveMark() {
+function saveMark(event?: Event) {
   if (!narration.value || narration.value.skipSave || !loadedSong || !player.currentSrc || player.readyState < 1 || seekOnLoad) return
   lastMark = Date.now()
-  narration.value.save(cur.value, player.currentTime, player.ended)
+  narration.value.save(cur.value, player.currentTime, player.ended, player.paused || event?.type==='pagehide')
 }
 
 export function listenTo(queue: Narration, index: number, seconds = 0) {
@@ -495,7 +496,7 @@ function onTimeUpdate(){
   const a=audio.value
   if(!loadedSong||loadedSong!==current.value||!Number.isFinite(a.currentTime))return
   elapsed.value=a.currentTime
-  if(narration.value && Date.now()-lastMark>=10000) saveMark()
+  if(narration.value && Date.now()-lastMark>=narration.value.saveInterval) saveMark()
   if(Number.isFinite(a.duration)&&a.duration>0)dur.value=a.duration
   if(lrc.value.length)markLrc(a.currentTime)
 }

@@ -1,6 +1,7 @@
+import { listenProgress, sourceId, mediaId } from '@shared/media/listen'
 import type { Bookmark, Snapshot } from '@/lib/shelfTypes'
 import { itemKey } from './shelfUpdates'
-type Kind = 'book' | 'comic'
+type Kind = 'book' | 'comic' | 'listen'
 type Store = Pick<Storage,'getItem'|'setItem'|'removeItem'>
 const keys = (kind:Kind) => ['moe.shelf.'+kind,'moe.shelf.'+kind+'.pos','moehub_'+kind+'_progress']
 const dictionary = (value:unknown) => !!value && typeof value==='object' && !Array.isArray(value)
@@ -49,7 +50,7 @@ function metadata(item:Bookmark,kind:Kind) {
   if (text(item.author)) result.author=item.author
   if (Number.isFinite(item.addedAt)) result.addedAt=item.addedAt
   if (item.pinned===true) result.pinned=true
-  if (kind==='book' && item.finished===true) result.finished=true
+  if (kind!=='comic' && item.finished===true) result.finished=true
   if (kind==='comic') {
     if (item.later===true) result.later=true
     if (Array.isArray(item.tags)) result.tags=item.tags.filter(text).slice(0,48)
@@ -70,6 +71,7 @@ export function importBackup(kind:Kind, raw:string, store:Store) {
   const seen = new Set(current.items.map(itemKey))
   for (const b of data.items) {
     if (!text(b?.source) || !text(b.id) || !text(b.title)) throw Error('收藏格式有误')
+    if (kind==='listen' && (!sourceId.test(b.source) || !mediaId.test(b.id))) throw Error('听书收藏格式有误')
     const key = itemKey(b)
     if (seen.has(key)) continue
     seen.add(key)
@@ -80,7 +82,7 @@ export function importBackup(kind:Kind, raw:string, store:Store) {
     if (!key.startsWith('[') || typeof pos!=='number' || !Number.isFinite(pos) || pos<0) throw Error('位置格式有误')
   }
   for (const [key,item] of Object.entries<any>(data.history)) {
-    const valid = kind==='book' ? text(item?.bookUrl) && typeof item.chapter==='string' && Number.isInteger(item.srcIndex)
+    const valid = kind==='listen' ? listenProgress(key,item) : kind==='book' ? text(item?.bookUrl) && typeof item.chapter==='string' && Number.isInteger(item.srcIndex)
       : text(item?.sourceKey) && text(item.comicId) && typeof item.ep==='string'
     if (!valid || !Number.isFinite(item.at) || typeof item.title!=='string' || ['__proto__','constructor','prototype'].includes(key))
       throw Error('阅读记录格式有误')

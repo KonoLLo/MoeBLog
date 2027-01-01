@@ -1,6 +1,6 @@
 import { hashText } from '@/lib/sessionCache'
 
-export type CheckKind = 'book' | 'comic'
+export type CheckKind = 'book' | 'comic' | 'listen'
 export interface CheckTarget { id: number; name: string; enabled: number; is_special: number }
 export interface CheckRow {
   key: string

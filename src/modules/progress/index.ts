@@ -1,3 +1,4 @@
+import { listenProgress } from '../../../shared/media/listen'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { requireAdmin } from '../../lib/auth'
@@ -8,9 +9,9 @@ import { videoBookmark, videoShelfKey, type VideoShelfItem } from '../../../shar
 import { parsePublicHttpUrl } from '../../lib/net'
 import type { Bindings } from '../../lib/types'
 
-type Kind = 'book' | 'comic' | 'video'
+type Kind = 'book' | 'comic' | 'listen' | 'video'
 type Row = { slot: 'recent' | 'position' | 'shelf'; key: string; value: unknown }
-const kinds = new Set(['book', 'comic', 'video'])
+const kinds = new Set(['book', 'comic', 'listen', 'video'])
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const text = (v: unknown, max: number, empty = false): v is string =>
   typeof v === 'string' && (empty || v.length > 0) && v.length <= max
@@ -34,7 +35,7 @@ function validRow(kind: Kind, row: unknown): Row | null {
     if (!item || key !== JSON.stringify([item.source,item.id])) return null
     return { slot, key, value: item }
   }
-  if (slot === 'position' && kind !== 'video') {
+  if (slot === 'position' && (kind === 'book' || kind === 'comic')) {
     if (kind === 'book') {
       const paragraph = parts.length === 3 && parts[2] === 'paragraph'
       if ((!paragraph && parts.length !== 2) || !number(value, paragraph ? 1_000_000 : 1)) return null
@@ -55,6 +56,10 @@ function validRow(kind: Kind, row: unknown): Row | null {
     if (!text(sourceKey, 200) || !text(comicId, 2048) || !text(title, 500) ||
         !text(ep, 500, true) || !text(epKey, 4096) || key !== JSON.stringify([sourceKey, comicId])) return null
     return { slot, key, value: { sourceKey, comicId, title, ep, epKey } }
+  }
+  if (kind === 'listen') {
+    const progress = listenProgress(key, value)
+    return progress ? { slot, key, value: progress } : null
   }
   const { site_name, video_id, title, episode, position_sec, duration_sec } = value
   if (!text(site_name, 200) || !text(video_id, 2048) || !text(title, 500, true) ||

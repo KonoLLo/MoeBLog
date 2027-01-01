@@ -1,0 +1,11 @@
+.intro-toggle { display: none; }
+@media (max-width: 639px) {
+  .book-detail > section { padding: 16px; margin-block: 12px 0; }
+  .book-detail > :deep(.detail-actions) { margin-bottom: 0; }
+  .book-overview { gap: 12px; overflow-wrap: anywhere; }
+  .book-overview > div:first-child:not(:only-child) { width: 26%; height: auto; aspect-ratio: 3 / 4; align-self: flex-start; }
+  .book-overview h1 { font-size: 18px; line-height: 1.4; }
+  .book-actions .btn { flex: 1; min-height: 46px; justify-content: center; }
+  .intro-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .intro-toggle { display: block; font-weight: 600; color: var(--primary-deep); min-height: 40px; }
+}

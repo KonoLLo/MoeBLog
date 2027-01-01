@@ -5,7 +5,7 @@ import type { HistoryRow, ReadingHistory } from './readingHistory'
 
 const props = defineProps<{ history: ReadingHistory; loading: boolean }>()
 const emit = defineEmits<{ open: [entry: HistoryRow, resume: boolean] }>()
-const { rows, query, count, clear, hide, more, showMore } = props.history
+const { verb, rows, query, count, clear, hide, more, showMore } = props.history
 const visits = computed(() => {
   const now = new Date()
   const yesterday = new Date(now)
@@ -23,15 +23,15 @@ const visits = computed(() => {
 </script>
 
 <template>
-  <section class="reading-history" aria-label="阅读历史">
+  <section class="reading-history" :aria-label="verb+'历史'">
     <header>
-      <h2><History :size="18" />阅读历史 <small>{{ count }}</small></h2>
+      <h2><History :size="18" />{{ verb }}历史 <small>{{ count }}</small></h2>
       <button v-if="count && !query.trim()" class="clear" type="button" @click="clear">
         <Trash2 :size="15" />清空本机列表
       </button>
     </header>
     <p v-if="!visits.length" class="empty" role="status">
-      {{ count ? '没有匹配的阅读记录' : '还没有阅读记录。打开章节后，未加入书架的作品也会出现在这里。' }}
+      {{ count ? `没有匹配的${verb}记录` : `还没有${verb}记录。打开章节后，未加入书架的作品也会出现在这里。` }}
     </p>
     <ul v-else>
       <li v-for="{row, day, time, date} in visits" :key="row.key">
@@ -41,11 +41,11 @@ const visits = computed(() => {
           <b :title="row.title">{{ row.title }}</b>
           <small>{{ [row.sourceName, row.chapter, row.position].filter(Boolean).join(' · ') }}</small>
         </button>
-        <button v-if="row.available" type="button" class="resume" :aria-label="'继续阅读《' + row.title + '》'"
-          @click="emit('open', row, true)"><Play :size="14" fill="currentColor" />续读</button>
+        <button v-if="row.available" type="button" class="resume" :aria-label="'继续'+verb+'《' + row.title + '》'"
+          @click="emit('open', row, true)"><Play :size="14" fill="currentColor" />{{ verb==='收听'?'续听':'续读' }}</button>
         <small v-else>{{ loading ? '加载中' : '源不可用' }}</small>
         <button class="hide" type="button" :aria-label="'从本机历史隐藏《' + row.title + '》'"
-          title="隐藏此记录，保留阅读进度" @click="hide([row])"><X :size="17" /></button>
+          :title="'隐藏此记录，保留'+verb+'进度'" @click="hide([row])"><X :size="17" /></button>
       </li>
     </ul>
     <button v-if="more" type="button" class="btn btn-soft load-more" @click="showMore">显示更多</button>

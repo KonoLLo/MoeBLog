@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { put } from '@/lib/api'
 import { toast } from '@/lib/toast'
-const props = defineProps<{ endpoint: string; name: string; special: boolean }>()
+const props = defineProps<{ endpoint: string | ((special:boolean)=>Promise<void>); name: string; special: boolean }>()
 const emit = defineEmits<{ changed: [special: boolean] }>()
 const busy = ref(false)
 async function toggle() {
@@ -10,7 +10,8 @@ async function toggle() {
   busy.value = true
   const next = !props.special
   try {
-    await put(props.endpoint, { special: next })
+    if (typeof props.endpoint === 'string') await put(props.endpoint, { special: next })
+    else await props.endpoint(next)
     emit('changed', next)
     toast(next ? '已设为特殊源，前台搜索将跳过' : '已恢复普通源', 'ok')
   } catch (e) {

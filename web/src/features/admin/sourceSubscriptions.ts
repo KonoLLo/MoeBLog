@@ -2,7 +2,7 @@ import { api, del, post, put } from '@/lib/api'
 import { SUBSCRIPTION_BATCH_SIZE, type SourceSubscription, type SubscriptionBackup,
   type SubscriptionItem, type SubscriptionResult } from '@shared/media/subscriptions'
 
-export type SubscriptionKind = 'book' | 'comic' | 'video'
+export type SubscriptionKind = 'book' | 'comic' | 'video' | 'listen'
 export type SubscriptionDraft = Omit<SourceSubscription, 'id'> & { id?: number }
 export type CheckedItem = Omit<SubscriptionItem, 'status'> & {
   status: SubscriptionItem['status'] | SubscriptionResult['status']

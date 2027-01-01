@@ -11,7 +11,10 @@ type BatchAction = 'enable' | 'disable' | 'delete'
  */
 export function useSourceOrder<T extends { id: number; name: string; enabled: number | boolean }>(
   rows: Ref<T[]>,
-  base: string,
+  base: string | {
+    order: (rows:T[])=>Promise<void>
+    batch: (ids:number[],action:BatchAction)=>Promise<void>
+  },
   label: string,
   reload: () => Promise<void>,
   searchFields: (row: T) => string[],
@@ -66,7 +69,8 @@ export function useSourceOrder<T extends { id: number; name: string; enabled: nu
     ;[next[i], next[j]] = [next[j], next[i]]
     rows.value = next
     try {
-      await put(base + '/order', { ids: next.map((x) => x.id) })
+      if (typeof base !== 'string') await base.order(next)
+      else await put(base + '/order', { ids: next.map((x) => x.id) })
     } catch (e) {
       toast(e instanceof Error ? e.message : '排序失败', 'err')
       await reload()
@@ -87,7 +91,8 @@ export function useSourceOrder<T extends { id: number; name: string; enabled: nu
     )
       return
     try {
-      await post(base + '/batch', { ids, action })
+      if (typeof base !== 'string') await base.batch(ids,action)
+      else await post(base + '/batch', { ids, action })
       toast(
         action === 'delete' ? `已删除 ${ids.length} 个` : `已${action === 'enable' ? '启用' : '停用'} ${ids.length} 个`,
         'ok',

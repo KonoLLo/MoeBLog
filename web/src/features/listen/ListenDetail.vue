@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef, watch, onScopeDispose } from 'vue'
+import { searchChapters } from '@/features/reader/chapterSearch'
+import { CHAPTER_PAGE_SIZE as size } from '@/lib/mediaPages'
 import { useRoute, useRouter } from 'vue-router'
-import { Headphones } from 'lucide-vue-next'
+import { itemKey } from '@/features/reader/shelfUpdates'
 import { mediaId, sourceId, type ListenDetail, type ListenSource, type ListenChapter } from '@shared/media/listen'
 import DetailActions from '@/features/reader/DetailActions.vue'
 import ChapterDirectory from '@/features/reader/ChapterDirectory.vue'
@@ -9,126 +11,202 @@ import PageNav from '@/components/PageNav.vue'
 import LazyImage from '@/components/LazyImage.vue'
 import MusicCard from '@/features/music/MusicCard.vue'
 import { playing, toggle } from '@/features/music/player'
-import { detail, shelf, history, key, toggleShelf, position, startBook } from './library'
+import { detail, bookmark, type ListenLibrary } from './library'
 import { listeningNow } from './now'
 
-defineProps<{origin:string}>()
+const props=defineProps<{origin:string; library:ListenLibrary; resume:boolean}>()
+const emit=defineEmits<{started:[]}>()
+const {shelf,recent,startBook}=props.library
+const introOpen=ref(false)
+const coverBroken=ref(false)
 const route=useRoute()
 const router=useRouter()
 const book=computed(()=>({source:route.query.source as ListenSource,id:String(route.query.id||'')}))
 const batch=computed(()=>Number(route.query.batch || 1))
-const sameBook=computed(()=>listeningNow.value && key(listeningNow.value)===key(book.value))
+const sameBook=computed(()=>listeningNow.value && itemKey(listeningNow.value)===itemKey(book.value))
 const data=shallowRef<ListenDetail>()
 const retry=ref(0)
 const problem=ref('')
 const query=ref('')
 const descending=ref(false)
 const page=ref(1)
-const saved=computed(()=>shelf.value.some(row=>key(row)===key(book.value)))
-const last=computed(()=>history.value.find(row=>key(row.book)===key(book.value)))
-const filtered=computed(()=>{
-  const q=query.value.trim().toLowerCase()
-  const items=data.value?.chapters.filter(c=>!q || c.title.toLowerCase().includes(q) || String(c.number)===q) || []
-  return descending.value ? items.reverse() : items
-})
-const size=60
-const pages=computed(()=>Math.ceil(filtered.value.length/size))
-const visible=computed(()=>filtered.value.slice((page.value-1)*size,page.value*size))
+const saved=computed(()=>shelf.contains(book.value.source,book.value.id))
+const last=computed(()=>recent.value[itemKey(book.value)])
 const selected=computed(()=>sameBook.value?listeningNow.value?.chapter:last.value?.chapter.id)
-const resume=computed(()=>data.value?.chapters.find(ch=>ch.id===last.value?.chapter.id))
+const visible=shallowRef<ListenChapter[]>([])
+const found=ref(0)
+const pages=computed(()=>Math.ceil(found.value/size))
+const loading=ref(false)
+const issue=ref('')
+const cache=new Map<number,Promise<ListenDetail>>()
+const lifetime=new AbortController()
+onScopeDispose(()=>lifetime.abort())
+try { descending.value=localStorage.getItem('listen.toc.desc')==='1' } catch {}
+watch(descending,value=>{try{localStorage.setItem('listen.toc.desc',value?'1':'0')}catch{}})
+
 function back(){
   if (window.history.state?.back?.startsWith('/listen/')) router.back()
   else void router.replace({name:'listen'})
 }
-function switchBatch(n:number){
-  void router.replace({query:{...route.query,batch:n}})
+function load(n:number) {
+  if (!cache.has(n)) {
+    const request=detail(book.value,n,lifetime.signal)
+    cache.set(n,request)
+    request.catch(()=>cache.delete(n))
+  }
+  return cache.get(n)!
 }
-function play(chapter:ListenChapter){
+function batchAt(number:number) {
+  const length=data.value?.batchSize
+  return length ? Math.ceil(number/length) : 1
+}
+function locate(number:number) {
+  const total=data.value?.count || 1
+  if (number<1 || number>total) return
+  page.value=Math.floor((descending.value?total-number:number-1)/size)+1
+}
+async function play(chapter?:ListenChapter,fromStart=false) {
   if (!data.value) return
-  if (sameBook.value && listeningNow.value?.chapter===chapter.id) return toggle()
-  startBook(data.value,chapter,last.value && resume.value===chapter && !last.value.ended?last.value.seconds:0)
-  const panel=document.querySelector('.listen-overview')
-  if(panel && panel.getBoundingClientRect().top<0)panel.scrollIntoView({block:'start'})
+  const resume=last.value
+  try {
+    const info=await load(fromStart?1:chapter?batchAt(chapter.number):resume?.batch || 1)
+    if (lifetime.signal.aborted) return
+    const target=chapter || (fromStart?info.chapters[0]:info.chapters.find(c=>c.id===resume?.chapter.id))
+    if (!target) throw Error('未找到上次收听的章节，请从目录选择')
+    if (!fromStart && sameBook.value && listeningNow.value?.chapter===target.id) {
+      if (!playing.value) toggle()
+      return
+    }
+    startBook(info,target,!fromStart && resume?.chapter.id===target.id && !resume.ended ? resume.seconds : 0)
+    document.querySelector('.book-detail')?.scrollIntoView({block:'start'})
+  } catch(e) { if(!lifetime.signal.aborted) issue.value=e instanceof Error?e.message:'章节加载失败' }
 }
-function goPage(n:number){
+function goPage(n:number) {
   page.value=n
   document.querySelector('.chapter-directory')?.scrollIntoView({block:'start'})
 }
-watch([query,descending],()=>{page.value=1})
-watch([book,batch,retry],async (_,__,cleanup)=>{
-  const ctrl=new AbortController()
-  cleanup(()=>ctrl.abort())
-  data.value=undefined
+watch([query,descending],()=>{page.value=1},{flush:'sync'})
+watch(retry,async()=>{
   problem.value=''
-  query.value=''
-  page.value=1
   if (typeof book.value.source!=='string' || !sourceId.test(book.value.source) || !mediaId.test(book.value.id)){
     problem.value='无效的听书链接'
     return
   }
   try {
-    const info=await detail(book.value,batch.value,ctrl.signal)
-    if(ctrl.signal.aborted)return
+    const info=await load(batch.value)
+    if (lifetime.signal.aborted) return
     data.value=info
-    const at=filtered.value.findIndex(row=>row.id===selected.value)
-    if(at>0) page.value=1+Math.floor(at/size)
-  }catch(e){
-    if(!ctrl.signal.aborted) problem.value=e instanceof Error?e.message:'目录加载失败'
+    const offset=info.chapters.findIndex(ch=>ch.id===selected.value)
+    locate(offset<0?1:(info.batch-1)*(info.batchSize || 0)+offset+1)
+    if (props.resume) {
+      emit('started')
+      await play()
+    }
+  } catch(e) {
+    if(!lifetime.signal.aborted) problem.value=e instanceof Error?e.message:'目录加载失败'
   }
 },{immediate:true})
+
+// 分段目录在界面上合为一本书，翻页只加载该页所跨的段，按章号搜索直接定位。
+const reload=ref(0)
+watch([data,page,query,descending,reload],async([info,n,term,desc],_,cleanup)=>{
+  if (!info) return
+  let canceled=false
+  cleanup(()=>{canceled=true})
+  const start=(n-1)*size
+  const q=term.trim()
+  issue.value=''
+  loading.value=true
+  try {
+    let list:ListenChapter[]
+    if (!q) {
+      const first=desc?Math.max(1,info.count-start-size+1):start+1
+      const end=desc?info.count-start:Math.min(info.count,start+size)
+      const a=batchAt(first), b=batchAt(end)
+      const groups=await Promise.all(Array.from({length:b-a+1},(_,i)=>load(a+i)))
+      if (canceled) return
+      const offset=first-1-(a-1)*(info.batchSize || 0)
+      list=groups.flatMap(g=>g.chapters).slice(offset,offset+size)
+      found.value=info.count
+      if (desc) list.reverse()
+    } else {
+      const number=q.normalize('NFKC').replace(/\s+/g,'').match(/^(?:第)?(\d+)(?:章|话|回|节|集)?$/)
+      if (info.batches>1) await new Promise(resolve=>setTimeout(resolve,300))
+      if (canceled) return
+      const target=number && Number(number[1])>0 && Number(number[1])<=info.count ? batchAt(Number(number[1])) : 0
+      // 大部头按标题查询时只搜索已加载的段，避免输入一次就抓取几百个目录。
+      const batches=target?[target]:info.batches<=4?Array.from({length:info.batches},(_,i)=>i+1):[...cache.keys()].sort((a,b)=>a-b)
+      const groups=await Promise.all(batches.map(load))
+      if (canceled) return
+      if (!target && batches.length<info.batches) issue.value='按章名搜索已加载的目录，输入章号可以直接定位。'
+      const chapters=groups.flatMap(g=>g.chapters)
+      const matches=searchChapters(chapters.map(ch=>({...ch,name:ch.title})),q)
+      if (!matches.length && number) matches.push(...chapters.filter(ch=>ch.number===Number(number[1])).map(ch=>({...ch,name:ch.title})))
+      found.value=matches.length
+      if (desc) matches.reverse()
+      list=matches.slice(start,start+size)
+    }
+    visible.value=list
+  } catch {
+    if (!canceled) { issue.value='目录加载失败'; visible.value=[] }
+  } finally { if (!canceled) loading.value=false }
+},{immediate:true})
+watch(()=>listeningNow.value,now=>{
+  if (!now || !sameBook.value || !data.value) return
+  const info=data.value
+  if (info.batches>1 && batchAt(last.value?.chapter.number || 1)!==now.batch) {
+    query.value=''
+    locate((now.batch-1)*(info.batchSize || 0)+1)
+  }
+})
 </script>
 
 <template>
-  <div class="book-detail space-y-5 pb-16">
-    <DetailActions :origin="origin" unit="书架" :saved="saved" :ready="!!data" @back="back" @toggle="data && toggleShelf(data.book)" />
+  <div class="book-detail space-y-5">
+    <DetailActions :origin="origin" unit="书架" :saved="saved" :ready="!!data" @back="back" @toggle="data && shelf.toggle(bookmark(data.book))" />
     <p v-if="problem" role="alert" class="empty">{{ problem }} <button class="btn btn-soft btn-sm" @click="retry++">重试</button></p>
     <p v-else-if="!data" class="empty" role="status">正在读取目录…</p>
     <template v-else>
-      <div class="listen-overview" :class="{active:sameBook}">
-        <section class="card min-w-0 p-4 sm:p-6">
-          <div class="flex gap-4">
-            <div class="jacket">
-              <LazyImage v-if="data.book.cover" :src="data.book.cover" alt="" class="size-full object-cover"/>
-              <Headphones v-else :size="28"/>
-            </div>
-            <div class="min-w-0 space-y-2">
-              <h1 class="text-xl font-bold break-words">{{ data.book.title }}</h1>
-              <p class="text-sm text-dim">{{ [data.book.author, data.book.teller && '演播 · '+data.book.teller].filter(Boolean).join('　') }}</p>
-              <p class="text-xs text-faint">{{ data.book.sourceName || data.book.source }} · 共 {{ data.count }} 章</p>
-              <button v-if="!sameBook && data.chapters.length" class="btn btn-soft btn-sm" @click="play(resume || data.chapters[0])">
-                <Headphones :size="16"/>{{ resume && last ? '继续收听 · '+position(last) : '开始收听' }}
-              </button>
-            </div>
+      <section class="card p-6">
+        <div class="book-overview flex gap-5">
+          <div v-if="data.book.cover && !coverBroken"
+            class="h-[136px] w-[96px] shrink-0 overflow-hidden rounded-[var(--r-s)] border border-line bg-surface-2">
+            <LazyImage :src="data.book.cover" alt="" class="size-full object-cover" @error="coverBroken=true"/>
           </div>
-          <p v-if="data.intro" class="mt-4 line-clamp-4 text-sm leading-7 text-dim">{{ data.intro }}</p>
-        </section>
-        <MusicCard v-if="sameBook" listen-only />
-      </div>
-      <div v-if="data.batches>1 && data.batchSize" class="flex flex-wrap items-center gap-2">
-        <label class="text-sm text-dim" for="listen-batch">章节范围</label>
-        <select id="listen-batch" class="inp !w-auto" :value="batch" @change="switchBatch(Number(($event.target as HTMLSelectElement).value))">
-          <option v-for="n in data.batches" :key="n" :value="n">{{ (n-1)*data.batchSize+1 }} – {{ Math.min(n*data.batchSize,data.count) }} 章</option>
-        </select>
-        <button v-if="sameBook && listeningNow && listeningNow.batch!==batch" class="btn btn-soft btn-sm" @click="switchBatch(listeningNow.batch)">正在收听的章节</button>
-      </div>
-      <ChapterDirectory v-model:query="query" v-model:descending="descending" :shown-chapter-count="filtered.length">
-        <div v-if="visible.length" class="toc-list">
-          <button v-for="ch in visible" :key="ch.id" :class="{on:ch.id===selected}" :aria-current="ch.id===selected?'true':undefined"
-            :title="ch.title" @click="play(ch)">
-            <span v-if="sameBook && ch.id===selected">{{ playing?'播放中':'已暂停' }} · </span>{{ ch.title }}
-          </button>
+          <div class="min-w-0 flex-1">
+            <h1 class="text-[20px] font-extrabold">{{ data.book.title }}</h1>
+            <p class="mt-1 text-[13px] text-faint">
+              <span class="block">{{ [data.book.author, data.book.teller && '演播 · '+data.book.teller].filter(Boolean).join('　') }}</span>
+              {{ data.book.sourceName || data.book.source }} · 共 {{ data.count }} 章
+            </p>
+          </div>
         </div>
-        <p v-else class="empty">{{ query?'当前章节范围没有匹配项':'暂无可播放章节' }}</p>
-        <PageNav v-if="pages>1" :page="page" :pages="pages" jumpable @change="goPage"/>
-      </ChapterDirectory>
+        <div v-if="data.chapters.length" class="book-actions mt-4 flex gap-2">
+          <button v-if="last" class="btn" @click="play()">继续收听</button>
+          <button class="btn" :class="{'btn-soft':last}" @click="play(undefined,true)">{{last?'从头收听':'开始收听'}}</button>
+        </div>
+        <div v-if="data.intro" class="mt-4 text-[13px] leading-relaxed text-dim">
+          <p :class="{ 'intro-preview': !introOpen && data.intro.length > 80 }" class="whitespace-pre-line">{{data.intro}}</p>
+          <button v-if="data.intro.length>80" class="intro-toggle" :aria-expanded="introOpen" @click="introOpen=!introOpen">{{introOpen?'收起简介':'展开简介'}}</button>
+        </div>
+      </section>
+      <MusicCard v-if="sameBook" listen-only />
+      <section class="card p-6 scroll-mt-24">
+        <ChapterDirectory v-model:query="query" v-model:descending="descending" :shown-chapter-count="found">
+          <p v-if="issue" class="my-3 text-sm text-dim" role="status">
+            {{issue}} <button v-if="issue==='目录加载失败'" class="btn btn-soft btn-sm" @click="reload++">重试目录</button>
+          </p>
+          <div v-if="loading" class="skel h-40"></div>
+          <div v-else-if="visible.length" class="toc-list">
+            <button v-for="ch in visible" :key="ch.id" :aria-current="ch.id===selected?'true':undefined"
+              :title="ch.title" @click="play(ch)">{{ ch.title }}</button>
+          </div>
+          <p v-else-if="!issue" class="empty !py-8">没有匹配的章节</p>
+          <PageNav v-if="pages>1" :page="page" :pages="pages" jumpable @change="goPage"/>
+        </ChapterDirectory>
+      </section>
     </template>
   </div>
 </template>
 
-<style scoped>
-.listen-overview { scroll-margin-top:90px; display:grid; grid-template-columns:minmax(0,1fr); gap:16px; align-items:start }
-@media(min-width:900px){ .listen-overview.active { grid-template-columns:minmax(0,1fr) 340px } }
-.jacket { width:clamp(76px,18vw,106px); flex:none; aspect-ratio:2/3; align-self:start; display:grid; place-items:center; overflow:hidden; border-radius:var(--r-s); background:var(--surface-2); color:var(--dim) }
-.toc-list .on { background:var(--primary-soft); color:var(--primary-deep) }
-.chapter-directory { scroll-margin-top:100px }
-</style>
+<style scoped src="../reader/bookDetail.css"></style>

@@ -1,3 +1,4 @@
+import type { SourceSubscription } from './subscriptions'
 import { isPublicHost } from '../validation/publicHost'
 
 export type ListenSource = string
@@ -8,15 +9,25 @@ export interface ListenOption {
   name: string
   hot: string
   version: string
+  origin?: string
+  special?: boolean
 }
-export interface ListenEntry extends ListenOption { enabled: boolean }
-export interface ListenConfig { url: string; items: ListenEntry[] }
-export interface ListenService { origin: string; items: ListenOption[] }
+export interface ListenEntry extends ListenOption {
+  enabled: boolean
+  previous?: { item: ListenOption; updatedAt: number }
+}
+export interface ListenConfig {
+  url: string
+  items: ListenEntry[]
+  subscriptions?: SourceSubscription[]
+  defaultId?: string
+}
+export interface ListenService { origin: string; items: ListenOption[]; defaultId?: string }
 
 export function feedUrl(value: string) {
   let url: URL
   try { url = new URL(value) } catch { throw Error('请填写 MoeSource 听书订阅地址') }
-  if (url.protocol !== 'https:' || !isPublicHost(url.hostname) || url.username || url.password ||
+  if (url.href.length > 300 || url.protocol !== 'https:' || !isPublicHost(url.hostname) || url.username || url.password ||
       url.port || url.pathname !== '/listen/index.json' || url.search || url.hash)
     throw Error('请使用以 /listen/index.json 结尾的公开 HTTPS 订阅地址')
   return url.href
@@ -26,16 +37,36 @@ export function readListenConfig(value: unknown): ListenConfig {
   const data = value as ListenConfig
   if (!data || typeof data.url !== 'string' || !Array.isArray(data.items) || data.items.length > 100)
     throw Error('听书订阅无效，最多支持 100 个源')
-  if (!data.url && !data.items.length) return {url:'', items:[]}
+  const url = data.url ? feedUrl(data.url) : ''
+  const subscriptions = data.subscriptions ?? (url ? [{id:1,name:'MoeSource',url}] : [])
+  if (!Array.isArray(subscriptions) || subscriptions.length > 100) throw Error('听书订阅数量无效')
+  const ids = new Set<number>()
+  const feeds = subscriptions.map(s=>{
+    if (!s || !Number.isSafeInteger(s.id) || s.id < 1 || ids.has(s.id) ||
+        typeof s.name !== 'string' || !s.name.trim() || s.name.length > 100) throw Error('订阅信息无效')
+    ids.add(s.id)
+    return {id:s.id,name:s.name.trim(),url:feedUrl(s.url)}
+  })
+  function option(item:ListenOption) {
+    if (!item || typeof item.id !== 'string' || !sourceId.test(item.id) ||
+        ![item.name,item.hot,item.version].every(v=>typeof v === 'string' && v.trim() && v.length <= 40 && !/[\x00-\x1f]/.test(v)))
+      throw Error('听书源信息不完整')
+    const link = item.origin ? feedUrl(item.origin+'/listen/index.json') : url
+    if (!link) throw Error('缺少听书源服务地址')
+    return {id:item.id,name:item.name.trim(),hot:item.hot.trim(),version:item.version.trim(),origin:new URL(link).origin}
+  }
   const seen = new Set<string>()
   const items = data.items.map(item => {
-    if (!item || typeof item.id !== 'string' || !sourceId.test(item.id) || seen.has(item.id) ||
-        ![item.name,item.hot,item.version].every(v=>typeof v === 'string' && v.trim() && v.length <= 40 && !/[\x00-\x1f]/.test(v)))
-      throw Error('听书源信息不完整或有重复标识')
-    seen.add(item.id)
-    return {id:item.id, name:item.name.trim(), hot:item.hot.trim(), version:item.version.trim(), enabled:item.enabled !== false}
+    const info = option(item)
+    if (seen.has(info.id)) throw Error('听书源标识重复')
+    seen.add(info.id)
+    const old = item.previous
+    const previous = old && old.item?.id === info.id && Number.isSafeInteger(old.updatedAt)
+      ? {item:option(old.item),updatedAt:old.updatedAt} : undefined
+    return {...info, enabled:item.enabled !== false, special:item.special === true, previous}
   })
-  return {url:feedUrl(data.url),items}
+  const defaultId = items.find(row=>row.id===data.defaultId && row.enabled)?.id
+  return {url:feeds[0]?.url || '',items,subscriptions:feeds,defaultId}
 }
 
 export interface ListenBook {
@@ -62,3 +93,25 @@ export interface ListenDetail {
   batches: number
 }
 export interface ListenList { items: ListenBook[]; more: boolean }
+
+// 跨设备只同步作品、章节和播放位置，播放地址和源配置不进入进度。
+export interface ListenProgress {
+  source: string
+  id: string
+  title: string
+  chapter: ListenChapter
+  batch: number
+  seconds: number
+  ended: boolean
+}
+export function listenProgress(key: string, input: unknown): ListenProgress | undefined {
+  if (!input || typeof input !== 'object') return
+  const {source, id, title, chapter, batch, seconds, ended} = input as ListenProgress
+  if (typeof source !== 'string' || !sourceId.test(source) || typeof id !== 'string' || !mediaId.test(id) ||
+      key !== JSON.stringify([source,id]) || typeof title !== 'string' || !title || title.length > 500 ||
+      typeof chapter?.id !== 'string' || !mediaId.test(chapter.id) || typeof chapter.title !== 'string' ||
+      !chapter.title || chapter.title.length > 500 || !Number.isSafeInteger(chapter.number) || chapter.number < 1 ||
+      !Number.isSafeInteger(batch) || batch < 1 || batch > 500 || !Number.isSafeInteger(seconds) ||
+      seconds < 0 || seconds > 10_000_000 || typeof ended !== 'boolean') return
+  return {source, id, title, chapter:{id:chapter.id, title:chapter.title, number:chapter.number}, batch, seconds, ended}
+}

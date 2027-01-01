@@ -1,4 +1,4 @@
-import { computed, onUnmounted, shallowRef, ref } from 'vue'
+import { computed, onScopeDispose, shallowRef, ref } from 'vue'
 import { toast } from './toast'
 import type { Bookmark } from './shelfTypes'
 import type { VideoIdentity } from '../features/video/videoHistory'
@@ -13,7 +13,7 @@ async function boundedRequest<T>(run:(signal:AbortSignal)=>Promise<T>, timeout=8
   try { return await run(controller.signal) } finally { clearTimeout(timer) }
 }
 
-type ProgressKind = 'book' | 'comic' | 'video'
+type ProgressKind = 'book' | 'comic' | 'listen' | 'video'
 type Change = { slot: 'recent' | 'position' | 'shelf'; key: string; value: unknown }
 type Stored = Change & { at: number }
 type Snapshot = { generation: number; rows: Stored[] }
@@ -291,8 +291,8 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   const onOnline=()=>{void refresh()}
   const onPageShow=(event:PageTransitionEvent)=>{if(event.persisted)void refresh()}
   const onPageHide=()=>{void flush()}
-  const onAuthStorage=(event:StorageEvent)=>{
-    if(event.key!==AUTH_CHANGED)return
+  const onAuthStorage=(event:Event)=>{
+    if(event.type==='storage' && (event as StorageEvent).key!==AUTH_CHANGED)return
     // Do not expose a stale owner snapshot after logout in a second tab.
     authRevision++
     deferred.clear()
@@ -305,14 +305,16 @@ export function useOwnerProgress<T extends object>(kind: ProgressKind) {
   window.addEventListener('online',onOnline)
   window.addEventListener('pageshow',onPageShow)
   window.addEventListener('storage',onAuthStorage)
+  window.addEventListener(AUTH_CHANGED,onAuthStorage)
   const poll=setInterval(()=>{if(!document.hidden&&active.value)void refresh()},60_000)
-  onUnmounted(()=>{
+  onScopeDispose(()=>{
     document.removeEventListener('visibilitychange',onVisibility)
     window.removeEventListener('pagehide',onPageHide)
     window.removeEventListener('online',onOnline)
     window.removeEventListener('pageshow',onPageShow)
     clearTimeout(readRetry)
     window.removeEventListener('storage',onAuthStorage)
+    window.removeEventListener(AUTH_CHANGED,onAuthStorage)
     clearInterval(poll)
     void flush()
     disposed=true

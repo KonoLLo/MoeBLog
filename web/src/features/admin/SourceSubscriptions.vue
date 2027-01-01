@@ -9,11 +9,11 @@ import { subscriptionApi, type SubscriptionDraft, type SubscriptionKind } from '
 import SourceModal from './SourceModal.vue'
 import SubscriptionCheck from './SubscriptionCheck.vue'
 
-const props = defineProps<{ kind: SubscriptionKind }>()
+const props = defineProps<{ kind: SubscriptionKind; client?:ReturnType<typeof subscriptionApi> }>()
 const emit = defineEmits<{ changed: []; unauthorized: [] }>()
-const client = subscriptionApi(props.kind)
-const label = { book: '小说源', comic: '漫画源', video: '视频源' }[props.kind]
-const format = { book: '「阅读」书源 JSON', comic: 'Venera 配置 JSON', video: 'TVBox 苹果 CMS 配置 JSON' }[props.kind]
+const client = props.client ?? subscriptionApi(props.kind)
+const label = { book: '小说源', comic: '漫画源', listen:'听书源', video: '视频源' }[props.kind]
+const format = { book: '「阅读」书源 JSON', comic: 'Venera 配置 JSON', listen:'MoeSource 听书订阅', video: 'TVBox 苹果 CMS 配置 JSON' }[props.kind]
 type View =
   | { page: 'list' }
   | { page: 'edit'; draft: SubscriptionDraft }
@@ -38,7 +38,7 @@ onBeforeUnmount(close)
 
 function report(e: unknown) {
   if (e instanceof ApiError && e.status === 401) return emit('unauthorized')
-  error.value = e instanceof ApiError ? e.message : '请求失败，请检查网络后重试'
+  error.value = e instanceof ApiError || (props.kind==='listen' && e instanceof Error) ? e.message : '请求失败，请检查网络后重试'
 }
 
 async function open() {
@@ -104,7 +104,7 @@ async function submit() {
   <button type="button" class="btn subscription-trigger" aria-haspopup="dialog" @click="open">
     <Rss class="size-4" aria-hidden="true" />订阅管理
   </button>
-  <SubscriptionCheck v-if="view?.page === 'check'" :kind="kind" :subscription="view.subscription"
+  <SubscriptionCheck v-if="view?.page === 'check'" :kind="kind" :client="client" :subscription="view.subscription"
     @changed="changed" @back="back" @close="close" @unauthorized="emit('unauthorized')" />
   <SourceModal v-else-if="view" :key="view.page" :title="label + '订阅管理'" :busy="saving"
     @close="close" @submit="submit">
@@ -143,9 +143,10 @@ async function submit() {
       </label>
       <label class="field">{{ format }} 地址
         <input v-model="view.draft.url" class="inp" type="url" required maxlength="2048" :disabled="saving"
-          placeholder="https://example.com/index.json" autocomplete="off" spellcheck="false" />
+          :placeholder="kind==='listen'?'https://example.com/listen/index.json':'https://example.com/index.json'" autocomplete="off" spellcheck="false" />
       </label>
-      <p class="src-modal-note">请填写可信的公开 HTTP 或 HTTPS 地址，不要包含登录信息。保存后需手动检查更新。</p>
+      <p v-if="kind==='listen'" class="src-modal-note">填写 MoeSource 听书页复制的 HTTPS 地址。保存后点击「检查更新」，勾选要导入的源。</p>
+      <p v-else class="src-modal-note">请填写可信的公开 HTTP 或 HTTPS 地址，不要包含登录信息。保存后需手动检查更新。</p>
       <p v-if="kind === 'video'" class="src-modal-note">支持 api_site 映射、数组及 sites 中的 type 1 接口。仅解析苹果 CMS JSON，跳过 XML 接口。关联固定标识后可以跟踪换址，没有标识时只按接口地址匹配。</p>
       <p v-if="kind === 'video' && view.draft.id" class="src-modal-note">更换订阅地址将解除原有站点关联，已导入的采集站和回退备份都会保留。</p>
     </template>
@@ -155,6 +156,7 @@ async function submit() {
     <p v-else-if="view.page === 'rollback'" class="wrap-anywhere">
       将「{{ view.backup.name }}」回退到上次更新前的版本？
       <template v-if="kind === 'video'">只恢复名称、接口地址和协议，保留启用状态、源等级、排序和超时设置。</template>
+      <template v-else-if="kind==='listen'">恢复上次导入的名称、服务地址和版本信息。源文件由 MoeSource 管理。</template>
       <template v-else>当前{{ kind === 'book' ? '规则' : '脚本' }}会被覆盖，独立配置会保留。</template>
     </p>
     <template #footer>

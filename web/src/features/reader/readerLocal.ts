@@ -1,4 +1,4 @@
-import { computed, ref, onBeforeUnmount, onMounted, onScopeDispose, watch } from 'vue'
+import { computed, ref, onScopeDispose, watch } from 'vue'
 import { useOwnerProgress, type OwnerPositions } from '@/lib/ownerProgress'
 import { mediaBookmark } from '@shared/media/mediaShelf'
 import type { Bookmark } from '@/lib/shelfTypes'
@@ -7,7 +7,7 @@ import { toast } from '@/lib/toast'
 
 // 登录状态确认前不读取访客记录。云端记录只在内存中使用。
 export function useReadingProgress<T extends { at: number }>(
-  kind: 'book' | 'comic',
+  kind: 'book' | 'comic' | 'listen',
   update: (records: Record<string, T>) => void,
 ) {
   const ownerProgress = useOwnerProgress<T>(kind)
@@ -38,12 +38,12 @@ export function useReadingProgress<T extends { at: number }>(
     if (event.key === key || event.key === null) loadRecent()
   }
   watch([ownerProgress.mode, ownerProgress.recent], loadRecent)
-  onMounted(() => window.addEventListener('storage', syncProgress))
-  onBeforeUnmount(() => window.removeEventListener('storage', syncProgress))
+  window.addEventListener('storage', syncProgress)
+  onScopeDispose(() => window.removeEventListener('storage', syncProgress))
   return { ownerProgress, readProgress, writeGuestProgress, loadRecent }
 }
 
-export function useShelf(kind: 'book' | 'comic', owner?: OwnerPositions) {
+export function useShelf(kind: 'book' | 'comic' | 'listen', owner?: OwnerPositions) {
   const key = 'moe.shelf.' + kind
   const items = ref<Bookmark[]>([])
   const localPositions = ref<Record<string, number>>({})

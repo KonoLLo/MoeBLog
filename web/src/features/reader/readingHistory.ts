@@ -38,7 +38,8 @@ export function positionLabel(kind: 'book' | 'comic', value?: number) {
 // 再次阅读后时间戳改变，作品自然重新出现。
 function stamp(row: HistoryRow) { return chapterId(JSON.stringify([row.key, row.at])) }
 
-export function useReadingHistory(kind: 'book' | 'comic', mode: Ref<HistoryMode>, entries: () => HistoryEntry[]) {
+export function useReadingHistory(kind: 'book' | 'comic' | 'listen', mode: Ref<HistoryMode>, entries: () => HistoryEntry[]) {
+  const verb = kind === 'listen' ? '收听' : '阅读'
   const active = ref(false)
   const query = ref('')
   const pageSize = 30
@@ -85,14 +86,14 @@ export function useReadingHistory(kind: 'book' | 'comic', mode: Ref<HistoryMode>
     const key = storageKey.value
     const rows = visible.value
     if (!rows.length || !await confirmDialog({
-      title: '清空本机阅读历史？',
-      text: '从本机列表隐藏这 ' + rows.length + ' 条记录。书架和阅读进度会保留，再次阅读后会重新显示。',
+      title: `清空本机${verb}历史？`,
+      text: '从本机列表隐藏这 ' + rows.length + ` 条记录。书架和${verb}进度会保留，再次${verb}后会重新显示。`,
       okText: '清空列表',
     })) return
     if (key === storageKey.value) hide(rows)
   }
   return {
-    active, query, rows, more, clear, hide, count: computed(() => visible.value.length),
+    verb, active, query, rows, more, clear, hide, count: computed(() => visible.value.length),
     showMore: () => { shown.value += pageSize },
   }
 }

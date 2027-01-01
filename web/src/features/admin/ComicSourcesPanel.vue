@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import '@/styles/source-admin.css'
+import ReaderSourceList from './ReaderSourceList.vue'
 import DefaultSource from "./DefaultSource.vue"
 import SourceSubscriptions from './SourceSubscriptions.vue'
 import SourceLevelControl from "./SourceLevelControl.vue"
 import { confirmDialog } from '@/lib/confirm'
 import { defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ChevronDown, ChevronUp, Download, Loader2, Search, Settings2, Trash2, Upload, X } from 'lucide-vue-next'
+import { ChevronDown, Download, Loader2, Settings2, Upload, X } from 'lucide-vue-next'
 import { api, del, post, put } from '@/lib/api'
 import { toast } from '@/lib/toast'
 import { useSourceOrder } from './sourceOrder'
@@ -90,10 +91,7 @@ async function load() {
   }
 }
 
-const {
-  filter, query, counts, filtered, selected, allVisibleSelected,
-  toggleSel, toggleAllVisible, clearSel, move, batch,
-} = useSourceOrder(
+const order = useSourceOrder(
   sources,
   CAPI + '/sources',
   '漫画源',
@@ -206,174 +204,38 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 <template>
   <div class="adm-src">
-    <div class="src-head">
-      <div class="src-head-copy">
-        <p class="src-lead">支持 Venera 格式的免登录漫画源。特殊源不参与前台搜索。</p>
-        <div class="src-stats" aria-label="漫画源统计">
-          <span class="src-stat"><b>{{ counts.all }}</b> 个书源</span>
-          <span class="src-stat"><i class="src-dot ok"></i><b>{{ counts.enabled }}</b> 个已启用</span>
-          <span class="src-stat"><i class="src-dot muted"></i><b>{{ counts.disabled }}</b> 个已停用</span>
-        </div>
-      </div>
-      <div class="src-head-actions">
+    <ReaderSourceList kind="comic" label="漫画书源" :sources="sources" :loading="loading" :err="err" :order="order"
+      @toggle="toggle" @remove="remove" @diagnose="diagnosticTargets=$event">
+      <template #lead>支持 Venera 格式的免登录漫画源。特殊源不参与前台搜索。</template>
+      <template #actions>
         <DefaultSource kind="comic" :items="sources" />
         <SourceSubscriptions kind="comic" @changed="load" @unauthorized="emit('unauthorized')" />
         <button type="button" class="btn src-primary" @click="openImport"><Upload class="size-4" />导入源</button>
-      </div>
-    </div>
-
-    <div v-if="loading" class="card flex items-center justify-center gap-2 py-16 text-faint">
-      <Loader2 class="size-5 animate-spin" />加载中…
-    </div>
-    <div v-else-if="err" class="card empty">{{ err }}</div>
-
-    <template v-else>
-      <section class="card src-card" aria-labelledby="comic-list-title">
-        <div class="src-card-head">
-          <div class="src-card-title">
-            <h2 id="comic-list-title">书源列表</h2>
-            <span class="src-card-meta">{{ sources.length }} 个书源</span>
-          </div>
-        </div>
-        <div class="src-toolbar">
-          <div class="src-toolbar-left">
-            <div class="src-seg" role="group" aria-label="按启用状态筛选">
-              <button type="button" :aria-pressed="filter === 'all'" @click="filter = 'all'">
-                全部<span class="n">{{ counts.all }}</span>
-              </button>
-              <button type="button" :aria-pressed="filter === 'enabled'" @click="filter = 'enabled'">
-                已启用<span class="n">{{ counts.enabled }}</span>
-              </button>
-              <button type="button" :aria-pressed="filter === 'disabled'" @click="filter = 'disabled'">
-                已停用<span class="n">{{ counts.disabled }}</span>
-              </button>
-            </div>
-            <label class="src-search">
-              <Search aria-hidden="true" />
-              <input
-                v-model="query"
-                class="inp"
-                type="search"
-                placeholder="搜索名称或标识"
-                aria-label="搜索漫画书源"
-                autocomplete="off"
-                spellcheck="false"
-              />
-            </label>
-          </div>
-        </div>
-        <div v-if="selected.size" class="src-bulk" aria-live="polite">
-          <span>已选 <b>{{ selected.size }}</b> 个</span>
-          <button type="button" class="src-btn" @click="batch('enable')">启用</button>
-          <button type="button" class="src-btn" @click="batch('disable')">停用</button>
-          <button type="button" class="src-btn" @click="diagnosticTargets = sources.filter(s => selected.has(s.id))">批量诊断</button>
-          <button type="button" class="src-btn danger" @click="batch('delete')">删除</button>
-          <span class="src-spacer"></span>
-          <button type="button" class="src-btn" @click="clearSel">取消选择</button>
-        </div>
-        <div class="src-scroll" tabindex="0" role="region" aria-label="漫画书源列表">
-          <table class="tbl src-tbl-comic">
-            <thead>
-              <tr>
-                <th class="src-check-col">
-                  <input
-                    type="checkbox"
-                    class="src-check"
-                    :checked="allVisibleSelected"
-                    :disabled="!filtered.length"
-                    aria-label="全选当前漫画书源"
-                    @change="toggleAllVisible"
-                  />
-                </th>
-                <th>名称</th>
-                <th>大小</th>
-                <th>图片策略</th>
-                <th>启用</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="s in filtered" :key="s.id">
-                <td class="src-check-col">
-                  <input
-                    type="checkbox"
-                    class="src-check"
-                    :checked="selected.has(s.id)"
-                    :aria-label="'选择 ' + s.name"
-                    @change="toggleSel(s.id)"
-                  />
-                </td>
-                <td>
-                  <span class="src-name">
-                    <strong :title="s.name + ' · ' + s.source_key">{{ s.name }}</strong> <SourceLevelControl :endpoint="CAPI + '/sources/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" />
-                  </span>
-                </td>
-                <td class="src-secondary"><span class="src-muted src-num">{{ (s.script_size / 1024).toFixed(1) }} KB</span></td>
-                <td class="src-status">
-                  <span class="src-pill" :class="s.image_mode === 'direct' ? 'ok' : 'warn'">
-                    {{ s.image_mode === 'direct' ? '直连' : '代理' }}
-                  </span>
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    class="sw"
-                    :class="{ on: s.enabled }"
-                    role="switch"
-                    :aria-checked="!!s.enabled"
-                    :aria-label="'启用 ' + s.name"
-                    @click="toggle(s)"
-                  ><i></i></button>
-                </td>
-                <td>
-                  <div class="src-row-actions">
-                    <button
-                      type="button"
-                      class="src-btn icon-only"
-                      :disabled="s === sources[0]"
-                      title="上移"
-                      :aria-label="'上移 ' + s.name"
-                      @click="move(s, -1)"
-                    >
-                      <ChevronUp class="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      class="src-btn icon-only"
-                      :disabled="s === sources[sources.length - 1]"
-                      title="下移"
-                      :aria-label="'下移 ' + s.name"
-                      @click="move(s, 1)"
-                    >
-                      <ChevronDown class="size-3.5" />
-                    </button>
-                    <button type="button" class="src-btn accent" aria-label="书源选项" @click="optionsTarget = s">
-                      <span><span class="hidden min-[380px]:inline">书源</span>选项</span>
-                    </button>
-                    <button type="button" class="src-btn" @click="diagnosticTargets = [s]">诊断</button>
-                    <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 ' + s.name" @click="openConfig(s)">
-                      <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
-                      <Settings2 v-else class="size-3.5" />配置
-                    </button>
-                    <button type="button" class="src-btn danger" title="删除" :aria-label="'删除 ' + s.name" @click="remove(s.id)">
-                      <Trash2 class="size-3.5" />删除
-                    </button>
-                  </div>
-                </td>
-              </tr>
-              <tr v-if="!filtered.length">
-                <td colspan="6" class="src-empty-cell">
-                  <div class="src-empty">{{ sources.length ? '没有匹配的书源' : '还没有书源' }}</div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="src-note">
-          书源脚本在浏览器的 Web Worker 里跑，拿不到 DOM。某个书源失效不影响其他书源。
-        </p>
-      </section>
-
+      </template>
+      <template #head><th>大小</th><th>图片策略</th></template>
+      <template #level="{row:s}"><SourceLevelControl :endpoint="CAPI + '/sources/' + s.id + '/special'" :name="s.name" :special="!!s.is_special" @changed="s.is_special = $event ? 1 : 0" /></template>
+      <template #info="{row:s}">
+        <td class="src-secondary"><span class="src-muted src-num">{{ (s.script_size / 1024).toFixed(1) }} KB</span></td>
+        <td class="src-status">
+          <span class="src-pill" :class="s.image_mode === 'direct' ? 'ok' : 'warn'">
+            {{ s.image_mode === 'direct' ? '直连' : '代理' }}
+          </span>
+        </td>
+      </template>
+      <template #options="{row:s}">
+        <button type="button" class="src-btn accent" aria-label="书源选项" @click="optionsTarget = s">
+          <span><span class="hidden min-[380px]:inline">书源</span>选项</span>
+        </button>
+      </template>
+      <template #config="{row:s}">
+        <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 ' + s.name" @click="openConfig(s)">
+          <Loader2 v-if="configLoadingId === s.id" class="size-3.5 animate-spin" />
+          <Settings2 v-else class="size-3.5" />配置
+        </button>
+      </template>
+      <template #note>书源脚本在浏览器的 Web Worker 里跑，拿不到 DOM。某个书源失效不影响其他书源。</template>
+    </ReaderSourceList>
+    <template v-if="!loading && !err">
       <details class="card src-card src-fold">
         <summary>
           <span class="src-fold-title">

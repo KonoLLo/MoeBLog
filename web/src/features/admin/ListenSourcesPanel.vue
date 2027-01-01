@@ -1,142 +1,149 @@
 <script setup lang="ts">
 import '@/styles/source-admin.css'
-import { computed, onMounted, ref } from 'vue'
-import { ArrowDown, ArrowUp, Headphones, RefreshCw, Trash2 } from 'lucide-vue-next'
-import { api, ApiError, put } from '@/lib/api'
+import { defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { ChevronDown, Download, Loader2, Settings2, Upload } from 'lucide-vue-next'
+import { ApiError } from '@/lib/api'
 import { confirmDialog } from '@/lib/confirm'
 import { toast } from '@/lib/toast'
-import { feedUrl, readListenConfig, type ListenConfig } from '@shared/media/listen'
-import { trackDraft } from './draft'
+import { feedUrl } from '@shared/media/listen'
+import DefaultSource from './DefaultSource.vue'
+import SourceSubscriptions from './SourceSubscriptions.vue'
+import SourceLevelControl from './SourceLevelControl.vue'
+import SourceModal from './SourceModal.vue'
+import ReaderSourceList from './ReaderSourceList.vue'
+import { useSourceOrder } from './sourceOrder'
+import { useListenSources } from './listenSources'
+import type { ListenTarget } from './listenSourceCheck'
 
 const emit=defineEmits<{unauthorized:[]}>()
-const endpoint='/api/listen/admin/sources'
-const config=ref<ListenConfig>({url:'',items:[]})
+const SourceDiagnostics=defineAsyncComponent(()=>import('./SourceDiagnostics.vue'))
+const {state,client,save,change,load:read,rowId,importUrl}=useListenSources()
+const sources=ref<ListenTarget[]>([])
+const diagnosticTargets=ref<ListenTarget[]>([])
+const loading=ref(true)
+const err=ref('')
 const address=ref('')
-const saved=ref('')
+const modal=ref<'import'|ListenTarget>()
 const busy=ref(false)
-const error=ref('')
-const note=ref('')
-const enabled=computed(()=>config.value.items.filter(item=>item.enabled))
-const changed=computed(()=>!!saved.value && JSON.stringify(config.value)!==saved.value)
-const edited=computed(()=>address.value.trim()!==config.value.url)
-trackDraft(()=>changed.value || edited.value)
+const name=ref('')
 
-function reset(next:ListenConfig){
-  config.value=next
-  saved.value=JSON.stringify(next)
-  address.value=next.url
-  note.value=''
+watch(state,config=>{
+  sources.value=config.items.map(s=>({
+    id:rowId(s.id),name:s.name,source_key:s.id,enabled:Number(s.enabled),
+    is_special:Number(!!s.special),origin:s.origin!,version:s.version,
+  }))
+},{flush:'sync'})
+async function load() {
+  loading.value=true
+  err.value=''
+  try { await read() }
+  catch(e) {
+    if (e instanceof ApiError && e.status===401) emit('unauthorized')
+    else err.value=e instanceof Error?e.message:'加载失败'
+  } finally {loading.value=false}
 }
-async function run(task:()=>Promise<void>){
-  if(busy.value)return
-  busy.value=true
-  error.value=''
-  try{await task()}
-  catch(e){
-    if(e instanceof ApiError && e.status===401)emit('unauthorized')
-    else error.value=e instanceof TypeError?'无法读取订阅，请检查地址和网络':e instanceof Error?e.message:'操作失败'
-  }finally{busy.value=false}
-}
-function load(){return run(async()=>reset(await api<ListenConfig>(endpoint)))}
 onMounted(load)
 
-function refresh(){
+const order=useSourceOrder(sources,{
+  order:rows=>save({items:rows.map(row=>state.value.items.find(s=>s.id===row.source_key)!)}),
+  batch:(ids,action)=>save({items:state.value.items.flatMap(s=>{
+    if (!ids.includes(rowId(s.id))) return [s]
+    return action==='delete'?[]:[{...s,enabled:action==='enable'}]
+  })}),
+},'听书源',load,s=>[s.source_key,s.version])
+
+async function run(task:()=>Promise<void>) {
+  if (busy.value) return
+  busy.value=true
+  try { await task() }
+  catch(e) {
+    if (e instanceof ApiError && e.status===401) emit('unauthorized')
+    else toast(e instanceof TypeError?'无法读取订阅，请检查地址和网络':e instanceof Error?e.message:'操作失败','err')
+  } finally { busy.value=false }
+}
+function toggle(s:ListenTarget) {
   return run(async()=>{
-    const url=feedUrl(address.value.trim())
-    const res=await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
-      cache:'no-store',signal:AbortSignal.timeout(15000)})
-    if(!res.ok || !res.body)throw Error('未找到听书订阅，请检查 MoeSource 地址')
-    const reader=res.body.getReader()
-    let text=''
-    const decoder=new TextDecoder()
-    while(true){
-      const {done,value}=await reader.read()
-      if(done)break
-      text+=decoder.decode(value,{stream:true})
-      if(text.length>128000){await reader.cancel();throw Error('订阅内容过大')}
-    }
-    let items:unknown
-    try { items=JSON.parse(text+decoder.decode()) }
-    catch { throw Error('返回的内容不是听书源清单，请检查订阅地址') }
-    const next=readListenConfig({url,items})
-    const old=config.value.items
-    const order=new Map(old.map((item,index)=>[item.id,index]))
-    for(const item of next.items){
-      const position=order.get(item.id)
-      if(position!==undefined)item.enabled=old[position].enabled
-    }
-    next.items.sort((a,b)=>(order.get(a.id)??old.length)-(order.get(b.id)??old.length))
-    const removed=old.filter(row=>!next.items.some(item=>item.id===row.id))
-    config.value=next
-    address.value=url
-    note.value='已读取 '+next.items.length+' 个源。'+(removed.length?'保存后将移除 '+removed.map(r=>r.name).join('、')+'。':'')+
-      (changed.value?'确认清单后点击「保存更改」。':'当前已是最新。')
+    await change(s.source_key,{enabled:!s.enabled})
+    toast(s.enabled?'已停用':'已启用','ok')
   })
 }
-function move(index:number,offset:number){
-  const items=config.value.items
-  items.splice(index+offset,0,...items.splice(index,1))
+async function remove(id:number) {
+  if (!await confirmDialog({title:'删除听书源',text:'确定删除这个听书源？',okText:'删除',danger:true})) return
+  await run(async()=>{
+    await save({items:state.value.items.filter(s=>rowId(s.id)!==id)})
+    toast('已删除','ok')
+  })
 }
-async function remove(){
-  if(!await confirmDialog({title:'移除听书订阅？',text:'保存后前台将不再显示这些源，本机书架与历史保留。',okText:'移除',danger:true}))return
-  config.value={url:'',items:[]}
-  address.value=''
-  note.value='点击「保存更改」后生效。'
+function open(target:'import'|ListenTarget) {
+  modal.value=target
+  address.value=target==='import'?'':target.origin+'/listen/index.json'
+  name.value=target==='import'?'':target.name
 }
-function save(){
+function submit() {
   return run(async()=>{
-    if(edited.value)throw Error('请先更新订阅，确认新地址的源清单')
-    reset(await put<ListenConfig>(endpoint,config.value))
-    toast('听书源已保存')
+    const target=modal.value
+    if (!target) return
+    if (target==='import') {
+      const {added,skipped}=await importUrl(address.value)
+      toast('导入 '+added+' 个，跳过 '+skipped+' 个','ok')
+    } else {
+      const origin=new URL(feedUrl(address.value.trim())).origin
+      await change(target.source_key,{name:name.value.trim(),origin})
+      toast('已保存','ok')
+    }
+    modal.value=undefined
   })
 }
 </script>
 
 <template>
-  <div class="adm-src space-y-4">
-    <div class="src-head">
-      <div class="src-head-copy">
-        <p class="src-lead">从 MoeSource 的「听书」页面复制订阅地址。排在最前的已启用源会作为默认来源。</p>
-        <div class="src-stats"><span class="src-stat"><b>{{ config.items.length }}</b> 个听书源</span>
-          <span class="src-stat"><i class="src-dot ok"></i><b>{{ enabled.length }}</b> 个已启用</span></div>
+  <div class="adm-src">
+    <ReaderSourceList kind="listen" label="听书源" :sources="sources" :loading="loading" :err="err" :order="order"
+      @toggle="toggle" @remove="remove" @diagnose="diagnosticTargets=$event">
+      <template #lead>支持 MoeSource 听书订阅。特殊源不参与前台搜索。</template>
+      <template #actions>
+        <DefaultSource kind="listen" :items="sources" :default-id="state.defaultId" :save-default="defaultId=>save({defaultId})" />
+        <SourceSubscriptions kind="listen" :client="client" @unauthorized="emit('unauthorized')" />
+        <button type="button" class="btn src-primary" @click="open('import')"><Upload class="size-4" />导入源</button>
+      </template>
+      <template #head><th>标识</th><th>版本</th></template>
+      <template #level="{row:s}">
+        <SourceLevelControl :endpoint="special=>change(s.source_key,{special})" :name="s.name" :special="!!s.is_special" />
+      </template>
+      <template #info="{row:s}">
+        <td class="src-secondary"><span class="src-muted src-num">{{s.source_key}}</span></td>
+        <td class="src-status"><span class="src-pill">{{s.version}}</span></td>
+      </template>
+      <template #config="{row:s}">
+        <button type="button" class="src-btn accent" title="配置" :aria-label="'配置 '+s.name" @click="open(s)">
+          <Settings2 class="size-3.5" />配置
+        </button>
+      </template>
+      <template #note>听书源文件在 MoeSource 管理，修改或删除本页配置会保留书架和收听进度。</template>
+    </ReaderSourceList>
+    <details v-if="!loading && !err" class="card src-card src-fold">
+      <summary>
+        <span class="src-fold-title"><Upload class="size-4" />导入说明</span>
+        <span class="src-fold-right"><span class="src-card-meta">MoeSource 听书订阅</span><ChevronDown class="size-4 src-fold-chev" /></span>
+      </summary>
+      <div class="src-fold-body">
+        <p class="src-hint">从 MoeSource 的听书页面复制订阅地址。「导入源」跳过已有的源。要选择或更新部分源，请在「订阅管理」里添加订阅并检查更新。</p>
       </div>
-      <div class="src-head-actions">
-        <a href="/listen/" class="btn btn-ghost" target="_blank" rel="noopener"><Headphones :size="16"/>前台听书</a>
-        <button class="btn btn-ghost" :disabled="busy || (!changed && !edited)" @click="load">撤销</button>
-        <button class="btn src-primary" :disabled="busy || !changed || edited" @click="save">保存更改</button>
-      </div>
-    </div>
-    <p v-if="error" role="alert" class="text-sm text-err">{{ error }} <button v-if="!saved" class="btn btn-soft btn-sm" @click="load">重试</button></p>
-    <fieldset :disabled="busy || !saved" class="space-y-4 min-w-0">
-      <form class="card p-4 space-y-3" @submit.prevent="refresh">
-        <label for="listen-feed" class="font-bold">听书订阅地址</label>
-        <div class="flex gap-2 flex-wrap">
-          <input id="listen-feed" v-model="address" required type="url" class="inp min-w-0 flex-1 basis-64" autocomplete="off"
-            placeholder="https://example.com/listen/index.json" @input="note=''"/>
-          <button class="btn btn-soft" :disabled="!address.trim()"><RefreshCw :size="16"/>更新订阅</button>
-          <button v-if="config.url" type="button" class="btn btn-ghost text-err" @click="remove"><Trash2 :size="16"/>移除订阅</button>
-        </div>
-        <p class="text-sm text-dim" role="status">{{ busy?'正在处理…':note || '支持以 /listen/index.json 结尾的订阅。更新时保留已有源的顺序和启用状态。' }}</p>
-      </form>
-      <div v-if="config.items.length" class="card px-4">
-        <div v-for="(row,i) in config.items" :key="row.id" class="source-row flex flex-wrap items-center gap-2 py-3">
-          <div class="flex-1 min-w-0">
-            <b class="break-words">{{ row.name }}</b>
-            <span v-if="enabled[0]?.id===row.id" class="ml-2 text-xs text-primary">默认</span>
-            <p class="text-xs text-faint break-all">{{ row.id }} · {{ row.version }}</p>
-          </div>
-          <div class="flex items-center">
-            <button class="ico" :aria-label="'上移 '+row.name" :disabled="i===0" @click="move(i,-1)"><ArrowUp :size="16"/></button>
-            <button class="ico" :aria-label="'下移 '+row.name" :disabled="i===config.items.length-1" @click="move(i,1)"><ArrowDown :size="16"/></button>
-          </div>
-          <label class="inline-flex gap-2 items-center text-sm cursor-pointer"><input type="checkbox" v-model="row.enabled" :aria-label="'启用 '+row.name"/>{{ row.enabled?'已启用':'已停用' }}</label>
-        </div>
-      </div>
-    </fieldset>
+    </details>
+    <SourceModal v-if="modal" :title="modal==='import'?'导入听书源':'配置 · '+modal.name" :busy="busy"
+      @close="modal=undefined" @submit="submit">
+      <label v-if="modal!=='import'" class="field">名称<input v-model="name" class="inp" required maxlength="40" /></label>
+      <label class="field">MoeSource 听书订阅地址
+        <input v-model="address" type="url" required class="inp" placeholder="https://example.com/listen/index.json" autocomplete="off" />
+      </label>
+      <template #footer>
+        <button type="button" class="btn" :disabled="busy" @click="modal=undefined">取消</button>
+        <button type="submit" class="btn src-primary" :disabled="busy || !address.trim()">
+          <Loader2 v-if="busy" class="size-4 animate-spin" /><Download v-else-if="modal==='import'" class="size-4" />
+          {{modal==='import'?'导入订阅':'保存'}}
+        </button>
+      </template>
+    </SourceModal>
+    <SourceDiagnostics v-if="diagnosticTargets.length" kind="listen" :targets="diagnosticTargets" @close="diagnosticTargets=[]" />
   </div>
 </template>
-
-<style scoped>
-.source-row + .source-row { border-top:1px solid var(--line) }
-button:disabled { opacity:.45 }
-</style>

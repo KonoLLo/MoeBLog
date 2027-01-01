@@ -5,7 +5,7 @@ import { compareShelfRows, useShelfUpdates, type LibraryTools, type ShelfItem } 
 import type { Bookmark, Picture } from '@/lib/shelfTypes'
 import LazyImage from '@/components/LazyImage.vue'
 
-const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean;labels:string[];localEntries?:number}>()
+const props=defineProps<{tools:LibraryTools;items:ShelfItem[];comic:boolean;listening?:boolean;labels:string[];localEntries?:number}>()
 const emit=defineEmits<{open:[index:number,resume:boolean,picture?:Picture];backup:[];restore:[];merge:[]}>()
 const cloud = props.tools.shelf.isOwner
 const more=ref<HTMLDetailsElement>()
@@ -76,7 +76,8 @@ function move(clear=false) {
   }
 }
 function remove(){
-  if (confirm('移除选中的 '+selected.value.size+' 部作品及其图片索引？阅读进度会保留。') &&
+  const message=props.listening?' 部作品？收听进度会保留。':' 部作品及其图片索引？阅读进度会保留。'
+  if (confirm('移除选中的 '+selected.value.size+message) &&
     props.tools.shelf.edit(selected.value,()=>null)) selected.value.clear()
 }
 function reset(){query.value=group.value=''}
@@ -137,7 +138,7 @@ function drop(key:string,picture:Picture) {
         </button>
         <button v-if="busy" @click="cancel"><RefreshCw :size="17" class="animate-spin"/>取消检查</button>
         <button v-else :disabled="!selected.size" @click="check(selected,true)"><RefreshCw :size="17"/>刷新</button>
-        <button :disabled="!selected.size||busy" @click="mark(selected)"><CheckCheck :size="17"/>标为已读</button>
+        <button :disabled="!selected.size||busy" @click="mark(selected)"><CheckCheck :size="17"/>标为{{listening?'已听':'已读'}}</button>
         <button class="remove" :disabled="!selected.size||busy" @click="remove"><Trash2 :size="17"/>移除</button>
       </div>
       <button class="done" @click="editing=false"><Check :size="17"/>完成</button>
@@ -151,7 +152,7 @@ function drop(key:string,picture:Picture) {
             <span><Check :size="17" :stroke-width="3" aria-hidden="true"/></span>
           </label>
           <div class="open" :inert="editing">
-            <button class="art" type="button" :aria-label="(row.resume?'继续阅读':'查看作品')+'《'+row.title+'》'"
+            <button class="art" type="button" :aria-label="(row.resume?(listening?'继续收听':'继续阅读'):'查看作品')+'《'+row.title+'》'"
               @click="emit('open',row.index,!!row.resume)">
               <slot v-if="row.cover&&!broken.has(row.cover)" name="cover" :item="row">
                 <LazyImage :src="row.cover" alt="" class="h-full w-full object-cover" @error="broken.add(row.cover)"/>
@@ -166,10 +167,10 @@ function drop(key:string,picture:Picture) {
                   <CircleAlert :size="16"/>
                 </span>
                 <span v-else-if="row.unread" class="badge unread" role="img"
-                  :aria-label="row.unread+(comic?' 话未读':' 章未读')" :title="row.unread+(comic?' 话未读':' 章未读')">
+                  :aria-label="row.unread+(comic?' 话未读':listening?' 章未听':' 章未读')" :title="row.unread+(comic?' 话未读':listening?' 章未听':' 章未读')">
                   <Bell :size="14" fill="currentColor"/>{{row.unread>99?'99+':row.unread}}
                 </span>
-                <span v-else-if="row.snapshot&&!row.finished" class="badge" role="img" aria-label="已读" title="已读">
+                <span v-else-if="row.snapshot&&!row.finished" class="badge" role="img" :aria-label="listening?'已听':'已读'" :title="listening?'已听':'已读'">
                   <CheckCheck :size="16"/>
                 </span>
                 <span v-if="row.finished" class="badge finished" role="img" aria-label="已完结" title="已完结">
@@ -196,11 +197,11 @@ function drop(key:string,picture:Picture) {
                 <p v-if="row.issue">{{row.issue}}</p>
                 <template v-if="row.snapshot">
                   <p>{{row.issue?'上次':'最新'}} · {{row.snapshot.latest}}</p>
-                  <p>{{row.unread?row.unread+(comic?' 话未读':' 章未读'):'已读'}}</p>
+                  <p>{{row.unread?row.unread+(comic?' 话未读':listening?' 章未听':' 章未读'):listening?'已听':'已读'}}</p>
                 </template>
               </div>
               <button :disabled="busy" @click="broken.clear();check(new Set([row.key]),true)"><RefreshCw :size="16"/>{{row.issue?'重试':'刷新'}}</button>
-              <button v-if="row.unread&&!row.issue" :disabled="busy" @click="mark(new Set([row.key]))"><CheckCheck :size="16"/>标为已读</button>
+              <button v-if="row.unread&&!row.issue" :disabled="busy" @click="mark(new Set([row.key]))"><CheckCheck :size="16"/>标为{{listening?'已听':'已读'}}</button>
               <button v-if="comic" @click="change(new Set([row.key]),{later:!row.later})"><Clock :size="16"/>{{row.later?'取消稍后':'稍后阅读'}}</button>
               <button v-else @click="change(new Set([row.key]),{finished:!row.finished})"><Flag :size="16"/>{{row.finished?'恢复追更':'标为完结'}}</button>
               <button @click="change(new Set([row.key]),{pinned:!row.pinned})">

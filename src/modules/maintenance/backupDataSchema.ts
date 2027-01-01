@@ -1,3 +1,4 @@
+import { readListenConfig } from '../../../shared/media/listen'
 import { backupModules, type BackupModule } from '../../../shared/maintenance/backup'
 import { PUBLIC_SITE_CONFIG_KEYS } from '../../lib/site'
 import { isBackupPath } from '../../lib/backupPath'
@@ -14,7 +15,7 @@ const configKeys = new Set<string>([
   'img_backend', 'img_webdav_url', 'img_webdav_user', 'img_webdav_pass', 'img_public_base', 'img_tg_token', 'img_tg_chat',
 ])
 const configWhere = 'key IN (' + [...configKeys].map(k => "'" + k + "'").join(',') + ')'
-const sourceWhere = "key IN ('book_default','comic_default','_video_tmdb') OR (key GLOB 'comic_options:[1-9]*' AND substr(key,15) NOT GLOB '*[^0-9]*')"
+const sourceWhere = "key IN ('book_default','comic_default','_listen_sources','_video_tmdb') OR (key GLOB 'comic_options:[1-9]*' AND substr(key,15) NOT GLOB '*[^0-9]*')"
 
 function table(module: BackupModule, name: string, spec: string, where = '', target = name) {
   const words = spec.split(' ')
@@ -64,8 +65,8 @@ export function backupTables(modules: BackupModule[]) {
 }
 
 const flags = new Set(['pinned','approved','enabled','is_special','is_default'])
-// 听书下线前保存的进度仍需随备份往返。这里只约束归档，不改变前台可写入的类型。
-export const progressKinds = ['book','comic','video','audio']
+// audio 仅用于保留旧版记录。新听书记录独立存入 listen。
+export const progressKinds = ['book','comic','video','audio','listen']
 const numbers = new Set([
   'id','post_id','image_id','source_id','subscription_id','views','ai_generated_at','created_at','updated_at',
   'sort_order','timeout_ms','size','weekday','watched_ep','total_ep',
@@ -90,7 +91,10 @@ export function validateRows(t: BackupTable, rows: unknown[][]) {
     })
     const [first, second, third, fourth] = row as string[]
     if (t.name === 'site_config' && !configKeys.has(first)) fail()
-    if (t.name === 'source_config' && !/^(book_default|comic_default|_video_tmdb|comic_options:[1-9]\d*)$/.test(first)) fail()
+    if (t.name === 'source_config' && !/^(book_default|comic_default|_listen_sources|_video_tmdb|comic_options:[1-9]\d*)$/.test(first)) fail()
+    if (t.name === 'source_config' && first === '_listen_sources') {
+      try { readListenConfig(JSON.parse(second)) } catch { fail() }
+    }
     if (t.name === 'posts' && row[7] !== 'published' && row[7] !== 'draft') fail()
     if (t.name === 'owner_media_progress') {
       if (!progressKinds.includes(first) || !['shelf','recent','position'].includes(second)) fail()

@@ -15,6 +15,8 @@ export function invalidateGuestHint() {
 export function notifyOwnerAuthChanged() {
   clearEmbyShelfCache()
   invalidateGuestHint()
+  // storage 事件只通知其他标签，当前页仍可能有跨路由的播放队列。
+  window.dispatchEvent(new Event(AUTH_CHANGED))
   try { localStorage.setItem(AUTH_CHANGED, String(Date.now())) } catch {}
 }
 

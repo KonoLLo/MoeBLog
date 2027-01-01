@@ -1,12 +1,14 @@
+import { mediaId, sourceId } from './listen'
 // Only the portable fields cross devices. Directory scans and errors belong
 // to the device that checked the source. Never serialize a source definition.
-export function mediaBookmark(kind: 'book' | 'comic', input: unknown) {
+export function mediaBookmark(kind: 'book' | 'comic' | 'listen', input: unknown) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const row = input as Record<string, unknown>
   const { source, id, title, sub, author, group, cover, addedAt } = row
   if (typeof source !== 'string' || !source || source.length > 2048 ||
       typeof id !== 'string' || !id || id.length > 2048 || typeof title !== 'string' || !title ||
       JSON.stringify([source, id]).length > 4096) return null
+  if (kind === 'listen' && (!sourceId.test(source) || !mediaId.test(id))) return null
   const pictures: { chapter: string; label: string; page: number }[] = []
   if (kind === 'comic' && Array.isArray(row.pictures)) {
     for (const p of row.pictures) {

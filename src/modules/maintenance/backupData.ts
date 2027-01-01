@@ -197,7 +197,11 @@ export async function commitRestore(env: Bindings, job: string, modules: BackupM
   for (const t of [...tables].reverse()) {
     if (t.name === 'source_config') {
       statements.push(db.prepare(`DELETE FROM site_config WHERE (${t.where})
-        AND (key<>'_video_tmdb' OR NOT EXISTS (SELECT 1 FROM ${staged} WHERE job=? AND keep_tmdb=1))`).bind(job))
+        AND (key<>'_video_tmdb' OR NOT EXISTS (SELECT 1 FROM ${staged} WHERE job=? AND keep_tmdb=1))
+        AND (key<>'_listen_sources' OR EXISTS (
+          SELECT 1 FROM ${staged} p,json_each(p.data) r
+          WHERE p.job=? AND p.part='source_config' AND json_extract(r.value,'$[0]')='_listen_sources'
+        ))`).bind(job,job))
     } else {
       statements.push(db.prepare(`DELETE FROM ${t.target}${t.where ? ' WHERE ' + t.where : ''}`))
     }

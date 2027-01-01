@@ -6,14 +6,23 @@ export const service = shallowRef<ListenService>({origin:'',items:[]})
 
 export async function loadService(signal:AbortSignal) {
   const data = await api<ListenService>('/api/listen/sources',{signal})
-  if (data.items.length) feedUrl(data.origin+'/listen/index.json')
+  for (const item of data.items) feedUrl((item.origin || data.origin)+'/listen/index.json')
   if (!signal.aborted) service.value = data
   return data.items
 }
 
-export async function listenApi<T>(id:string, path:string, signal?:AbortSignal) {
+export function sourceOrigin(id:string) {
   const {origin,items} = service.value
-  if (!items.some(row=>row.id===id)) throw Error('该听书源已停用或移除')
+  const item=items.find(row=>row.id===id)
+  if (!item) throw Error('该听书源已停用或移除')
+  return item.origin || origin
+}
+
+export function listenApi<T>(id:string, path:string, signal?:AbortSignal) {
+  return requestListen<T>(sourceOrigin(id),id,path,signal)
+}
+
+export async function requestListen<T>(origin:string,id:string,path:string,signal?:AbortSignal) {
   const timeout = AbortSignal.timeout(20000)
   const res = await fetch(origin+'/api/listen/'+id+'/'+path, {
     signal:signal ? AbortSignal.any([signal,timeout]) : timeout,

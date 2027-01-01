@@ -48,7 +48,7 @@ function submitShelfSearch(){
   // 书架随输入实时筛选，提交时收起手机键盘。
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
 }
-const backupKind = computed(()=>props.kind==='小说'?'book':'comic')
+const backupKind = computed(()=>props.kind==='小说'?'book':props.kind==='听书'?'listen':'comic')
 const fileInput = ref<HTMLInputElement>()
 const owner = props.tools.shelf.owner
 const cloud = computed(() => !!owner?.active.value)
@@ -65,7 +65,7 @@ function checkLocal() {
 watch([library,cloud,()=>props.shelf],checkLocal)
 async function mergeLocal() {
   if (!cloud.value || !await confirmDialog({title:'合并本机收藏？',
-    text:'把本机书架中缺少的作品、分组和图片索引加入管理员云书架。本机收藏和访客进度会保留，已有云端记录不会被覆盖。',okText:'合并收藏'})) return
+    text:'把本机书架中缺少的作品、分组'+(backupKind.value==='comic'?'和图片索引':'')+'加入管理员云书架。本机收藏和访客进度会保留，已有云端记录不会被覆盖。',okText:'合并收藏'})) return
   try {
     await owner?.refresh()
     const entries=readBackup(backupKind.value,localStorage).items
@@ -136,7 +136,7 @@ const displayed=computed(()=>{
  <div class="d-head browse-hero card">
    <DiscoveryTabs :kind="kind" :library="library" :catalog="catalog" :history="history" :can-browse="canBrowse"
      :count="shelf.length" @home="showHome(false)" @browse="browse" @shelf="showHome(true)" @history="showHome(false,true)" />
-   <SearchBar v-if="history" v-model="historyQuery" placeholder="搜索阅读历史" @submit="submitShelfSearch" />
+   <SearchBar v-if="history" v-model="historyQuery" :placeholder="'搜索'+tools.history.verb+'历史'" @submit="submitShelfSearch" />
    <SearchBar v-else-if="library" v-model="shelfQuery" placeholder="搜索书架" @submit="submitShelfSearch">
      <SelectMenu :model-value="shelfGroup" :options="groupOptions" sr-label="书架分组" @update:model-value="shelfGroup=String($event)"/>
    </SearchBar>
@@ -156,14 +156,14 @@ const displayed=computed(()=>{
     </div>
     <ReadingHistory v-if="owner?.mode.value !== 'checking'" :history="tools.history" :loading="loading"
       @open="(row,resume)=>emit('history',row,resume)" />
-    <p v-else-if="!owner?.syncError.value" role="status" class="empty">加载阅读历史…</p>
+    <p v-else-if="!owner?.syncError.value" role="status" class="empty">加载{{tools.history.verb}}历史…</p>
  </div>
  <div v-else-if="library" class="d-library">
     <div v-if="owner?.syncError.value" class="tools text-sm text-err" role="status">
       {{owner.syncError.value}} <button class="btn btn-soft btn-sm" @click="owner.refresh()">重试</button>
     </div>
     <ShelfPanel v-if="owner?.mode.value !== 'checking' || shelf.length" :local-entries="localEntries" @merge="mergeLocal" v-model:query="shelfQuery" v-model:group="shelfGroup" :labels="groupNames"
-      :tools="tools" :items="shelf" :comic="backupKind==='comic'" @open="openSaved"
+      :tools="tools" :items="shelf" :comic="backupKind==='comic'" :listening="backupKind==='listen'" @open="openSaved"
       @backup="downloadBackup" @restore="fileInput?.click()">
       <template v-if="$slots.cover" #cover="{item}"><slot name="cover" :item="item"/></template>
     </ShelfPanel>

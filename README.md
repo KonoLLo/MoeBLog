@@ -33,7 +33,7 @@ MoeBLog 将 Vue 3 与 Tailwind CSS 前端、Hono API 和静态资源部署到**�
 | 布置首页 | [设置站点资料与外观](docs/usage.md#设置站点)，用相册做轮播，按需开启音乐、每日一言和 Live2D |
 | 收藏图片 | [图片管理](docs/usage.md#图床与相册)支持 WebDAV、Telegram 和 R2，可将多张图片批量加入相册 |
 | 看书和视频 | [导入媒体源](docs/usage.md#小说漫画与视频)，支持「阅读」书源、Venera 漫画源和苹果 CMS 视频接口。管理员可跨设备同步进度 |
-| 听书 | 在「媒体资源 → 听书源」[接入 MoeSource 订阅](docs/usage.md#听书)，支持选章、自动连播和本机续听 |
+| 听书 | 在「媒体资源 → 听书源」[接入 MoeSource 订阅](docs/usage.md#听书)，支持选章和自动连播，管理员跨设备续听，访客进度保存在本机 |
 | 私人影库 | 在后台[绑定 Emby](docs/usage.md#emby-私人影库)，登录后可按季选集、切换版本，在视频页查看追剧和续播记录。视频流直连自己的服务器 |
 | 接入外部服务 | [配置 AI 与网盘](docs/usage.md#ai-与网盘)，使用写作助手、文章摘要或浏览 OpenList 目录 |
 | 维护站点 | [系统维护](docs/usage.md#维护与监控)支持图床 R2 加密备份、按模块恢复、Cloudflare 用量预警和健康检查。另有维护模式、缓存清理、服务器探针和 DNSHE 域名续期 |

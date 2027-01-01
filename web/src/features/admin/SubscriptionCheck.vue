@@ -5,9 +5,9 @@ import { ApiError } from '@/lib/api'
 import SourceModal from './SourceModal.vue'
 import { canApply, subscriptionApi, type CheckedItem, type SubscriptionKind } from './sourceSubscriptions'
 
-const props = defineProps<{ kind: SubscriptionKind; subscription: SourceSubscription }>()
+const props = defineProps<{ kind: SubscriptionKind; client:ReturnType<typeof subscriptionApi>; subscription: SourceSubscription }>()
 const emit = defineEmits<{ changed: []; back: []; close: []; unauthorized: [] }>()
-const client = subscriptionApi(props.kind)
+const client = props.client
 const controller = new AbortController()
 const items = ref<CheckedItem[]>([])
 const selected = ref<string[]>([])
@@ -28,7 +28,7 @@ const statuses = {
 function identifier(key: string) {
   if (key.startsWith('invalid:')) return ''
   if (props.kind === 'video') return key.startsWith('key:') ? key.slice(4) : ''
-  if (props.kind === 'comic') return key
+  if (props.kind === 'comic' || props.kind === 'listen') return key
   try { return new URL(key).host } catch { return '' }
 }
 
@@ -50,7 +50,7 @@ watch(query, () => { shown.value = pageSize })
 function report(e: unknown) {
   if (controller.signal.aborted) return
   if (e instanceof ApiError && e.status === 401) return emit('unauthorized')
-  error.value = e instanceof ApiError ? e.message : '请求失败，请重新检查订阅'
+  error.value = e instanceof ApiError || (props.kind==='listen' && e instanceof Error) ? e.message : '请求失败，请重新检查订阅'
 }
 
 async function check() {
@@ -110,6 +110,7 @@ async function apply() {
         <template v-if="kind === 'video' && additions">新源默认启用，设为普通源。</template>
         <template v-if="updates">
           <template v-if="kind === 'video'">更新只替换名称、接口地址和协议，保留启用状态、源等级、排序和超时设置。</template>
+          <template v-else-if="kind==='listen'">更新名称、服务地址和版本信息，保留启用状态、源等级和排序。</template>
           <template v-else>更新只替换{{ kind === 'book' ? '规则' : '脚本' }}，保留独立配置。</template>
           每个源只保留上一次更新前的版本，可在订阅管理中回退。
         </template>
