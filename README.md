@@ -8,6 +8,8 @@
 
 一个运行在 Cloudflare Workers 上的个人博客与媒体站
 
+配套项目 **[MoeSource](https://github.com/KonoLLo/MoeSource)** 提供小说、漫画、听书和视频源订阅，也支持音乐播放和番剧日历。
+
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-f48120?logo=cloudflare&logoColor=white)](wrangler.toml)
 ![Vue 3](https://img.shields.io/badge/Vue-3-42b883?logo=vuedotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
