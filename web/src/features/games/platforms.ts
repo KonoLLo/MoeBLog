@@ -13,7 +13,6 @@ function platform(id: string, label: string, name: string, description: string, 
     cover: `consoles/${id}.webp`,
     bios: id === 'nds' || id === 'arcade',
     threaded: id === 'psp',
-    pad: id !== 'psp' && id !== 'nds',
   }
 }
 
@@ -27,6 +26,15 @@ export const platforms = [
   platform('arcade', '街机', 'FinalBurn Neo', '投币开局，摇杆搓招', 'zip 7z'),
 ]
 export type Platform = typeof platforms[number]
+// 保留平台别名，让 EmulatorJS 继续读取同一平台下已保存的控制和核心设置。
+export function gameCore(system: Platform, file: string) {
+  if (system.id === 'arcade') {
+    // 这两套旧版街机包的文件与 FBNeo 不匹配。
+    if (/^1941\.zip$/i.test(file)) return 'mame'
+    if (/^dino\.zip$/i.test(file)) return 'fbalpha2012_cps1'
+  }
+  return system.core
+}
 export const extension = (file: string) => file.split('.').pop()!.toLowerCase()
 export const accepts = (system: Platform, ext: string) => system.formats.includes(ext) || ext === 'zip' || ext === '7z'
 export const romPath = (name: string) => '/roms/' + name.split('/').map(encodeURIComponent).join('/')
@@ -80,7 +88,7 @@ export function readLibrary() {
     const cover = coverFor(path.slice(0, path.lastIndexOf('.'))) || coverFor(shared) || (base !== shared ? coverFor(base) : undefined)
     const desc = descriptions[path] || descriptions[shared] || descriptions[base] || (edition ? '' : system.name + ' · ' + extension(file).toUpperCase())
     // 两种街机包共用一个入口，旧 MAME 目录仍使用原核心。
-    const core = /^mame\//i.test(path) ? 'mame' : system.core
+    const core = /^mame\//i.test(path) ? 'mame' : gameCore(system, file)
     return [{ path, system, core, file, title, edition, cover, desc }]
   }).sort((a,b) => collator.compare(a.title,b.title) || collator.compare(a.file,b.file))
 }

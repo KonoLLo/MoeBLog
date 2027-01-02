@@ -1,0 +1,113 @@
+body {
+  --case:#242b37; --edge:#111620; --label:#edf2ff; --accent:#8aded1;
+  box-sizing:border-box; display:flex; flex-direction:column;
+  background:linear-gradient(120deg,#fff1,transparent 38%),var(--case);
+  color:var(--label); font:14px system-ui,sans-serif;
+  padding:env(safe-area-inset-top) max(8px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(8px,env(safe-area-inset-left));
+  user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; overscroll-behavior:none;
+}
+body.nes { --case:#f1e5c9; --edge:#79232f; --label:#682130; --accent:#b02136 }
+body.snes { --case:#d4d6df; --edge:#595875; --label:#383758; --accent:#554e94 }
+body.gba { --case:#544899; --edge:#292357; --accent:#c4ffec }
+body.nds { --case:#dfeaec; --edge:#7f919e; --label:#364b59; --accent:#246678 }
+body.psp { --case:#1c1d23; --edge:#020405; --accent:#9fdaff }
+body.arcade { --case:#242139; --edge:#110e22; --accent:#ffcc54 }
+#bar { display:flex; align-items:center; gap:12px; flex:none; height:46px }
+#bar strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 }
+#bar small { color:var(--accent); font:700 11px monospace; text-transform:uppercase }
+#bar button { cursor:pointer; min-width:52px; height:44px; background:none; color:inherit; font:inherit; border:0; padding:0; touch-action:manipulation }
+#bar button:hover { color:var(--accent) }
+body #game { position:relative; flex:1; min-height:0; height:auto; background:black; border-radius:10px; box-shadow:0 0 0 3px var(--edge); overflow:hidden }
+#keys { text-align:center; font-size:12px; padding:10px 0; letter-spacing:.04em }
+#nameplate, #pad { display:none }
+:fullscreen #keys { display:none }
+:fullscreen #bar { position:absolute; z-index:100; left:max(8px,env(safe-area-inset-left)); top:env(safe-area-inset-top); color:white; background:#10141bab; border-radius:12px }
+:fullscreen #bar :is(strong,small,#leave) { display:none }
+:fullscreen body { padding-block:max(4px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-bottom)) }
+@media (pointer:coarse) {
+  #keys { display:none }
+  #pad {
+    --u:min(39vw,18dvh,176px); --key:calc(var(--u)*.33);
+    display:flex; justify-content:space-between; align-items:center; flex:none;
+    width:min(100%,540px); margin:0 auto; position:relative; box-sizing:border-box;
+    height:clamp(196px,36dvh,335px); padding:34px 3% 46px;
+  }
+  .nds #pad { height:clamp(188px,30dvh,292px) }
+  .psp #pad { height:clamp(244px,41dvh,360px); padding-bottom:82px }
+  #pad, #pad * { touch-action:none; -webkit-tap-highlight-color:transparent }
+  #pad button {
+    border:0; background:linear-gradient(#fff2,transparent),#282a36; color:white;
+    font:bold 17px system-ui,sans-serif; box-shadow:inset 0 2px 2px #fff5,0 4px 0 #141521,0 6px 6px #0004;
+    border-radius:50%; width:var(--key); height:var(--key); padding:0;
+  }
+  #pad button.pressed { translate:0 3px; filter:brightness(.82); box-shadow:0 1px 0 #141521 }
+  .cross,.right,.stick { width:var(--u); height:var(--u); display:grid; place-items:center; border-radius:50%; background:#0001; box-shadow:inset 0 2px 4px #0003,0 2px 0 #fff3 }
+  .cross i {
+    width:90%; height:90%; background:radial-gradient(circle,#161923 12%,#3e414e 14%,#20212a 75%);
+    clip-path:polygon(33% 0,67% 0,67% 33%,100% 33%,100% 67%,67% 67%,67% 100%,33% 100%,33% 67%,0 67%,0 33%,33% 33%);
+    translate:calc(2px * var(--x,0)) calc(2px * var(--y,0));
+  }
+  .right { grid-template:repeat(3,1fr)/repeat(3,1fr) }
+  [data-key="9"] { grid-area:1/2 }
+  [data-key="1"] { grid-area:2/1 }
+  [data-key="0"] { grid-area:3/2 }
+  [data-key="8"] { grid-area:2/3 }
+  #pad :is([data-key="10"],[data-key="11"]):not(.arcade *) {
+    position:absolute; top:5px; border-radius:14px 14px 7px 7px; width:calc(var(--u)*.68); height:34px;
+  }
+  [data-key="10"] { left:3% }
+  [data-key="11"] { right:3% }
+  .bottom { position:absolute; inset:auto 0 9px; display:flex; justify-content:center; gap:16px }
+  #pad .bottom button { border-radius:22px; width:78px; height:35px; font-size:11px; letter-spacing:1px }
+  .stick { display:none }
+  .psp .stick { display:grid; position:absolute; bottom:8px; width:74px; height:74px }
+  .stick i { width:64%; height:64%; border-radius:50%; background:repeating-radial-gradient(#353743 0 2px,#232530 3px 4px); box-shadow:0 4px 6px #0009 }
+  .psp .bottom { justify-content:flex-end; right:4% }
+  .psp #pad .right button { font-size:21px }
+  .snes #pad [data-key="0"] { background:#ffcf46; color:#563d04 }
+  .snes #pad [data-key="1"] { background:#138460 }
+  .snes #pad [data-key="8"] { background:#d72a3c }
+  .snes #pad [data-key="9"] { background:#255ebf }
+  .gba .right,.nes .right,.arcade .right { display:flex; flex-wrap:wrap; gap:8%; align-content:center; justify-content:center; background:none; box-shadow:none }
+  .gba #pad .right button:not([data-key="11"]),.nes #pad .right button { width:43%; height:43%; background:#dcdce8; color:#464963 }
+  .gba #pad [data-key="8"] { margin-top:-26% }
+  .nes #pad .right button { background:#b7283d; color:white }
+  .nes #pad .right button:nth-child(-n+2) { height:29%; border-radius:18px; font-size:14px; background:#833044 }
+  .arcade .cross i { clip-path:none; width:54%; height:54%; border-radius:50%; background:radial-gradient(circle at 32% 24%,#ffcebb,#ee3741 26%,#970f2b 68%); box-shadow:0 8px 0 #12131e,0 12px 12px #0008; translate:calc(33% * var(--x,0)) calc(33% * var(--y,0)) }
+  .arcade .right { width:calc(var(--u)*1.19); gap:5% }
+  .arcade #pad .right button { background:#ec4355 }
+  .arcade #pad .right button:nth-child(-n+3) { background:#ffce54; color:#36230d }
+}
+@media (pointer:coarse) and (orientation:portrait) {
+  body.handheld:not(.nds,.arcade) #game {
+    max-height:calc((100vw - 16px) * var(--ratio,.75)); margin-block:auto;
+    box-shadow:0 0 0 4px #12131d,0 0 0 7px var(--edge),0 9px 0 #fff3;
+  }
+  .gba { --ratio:.6667 }
+  .psp { --ratio:.5625 }
+  body.handheld:not(.nds,.arcade) #nameplate {
+    display:flex; align-items:center; justify-content:center; gap:12px; height:clamp(32px,6dvh,58px);
+    font:italic 900 13px system-ui; letter-spacing:2px; color:var(--label);
+  }
+  #nameplate::before,#nameplate::after {
+    content:''; width:14%; height:6px; border-block:2px solid var(--edge); opacity:.6;
+  }
+  .gba #pad,.snes #pad,.psp #pad { padding-top:47px }
+}
+@media (pointer:coarse) and (orientation:landscape) {
+  body.handheld { --wing:min(22vw,43dvh,184px); position:relative; padding-inline:calc(var(--wing) + max(8px,env(safe-area-inset-left))) calc(var(--wing) + max(8px,env(safe-area-inset-right))); padding-bottom:max(6px,env(safe-area-inset-bottom)) }
+  body.handheld #pad {
+    --u:calc(var(--wing)*.91); position:absolute; inset:env(safe-area-inset-top) max(6px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px,env(safe-area-inset-left));
+    width:auto; height:auto; padding:0; pointer-events:none;
+  }
+  #pad :is(button,.cross,.stick) { pointer-events:auto }
+  #pad .bottom { justify-content:space-between; inset:auto 0 10px }
+  #pad [data-key="10"] { left:0 }
+  #pad [data-key="11"] { right:0 }
+  .arcade #pad { --u:calc(var(--wing)*.82) }
+  .psp .left { margin-top:-12dvh }
+  .psp .stick { bottom:2%; width:min(19dvh,76px); height:min(19dvh,76px) }
+  .psp #pad .bottom { justify-content:flex-end; gap:6px }
+  .psp #pad .bottom button { width:calc(var(--wing)*.45); font-size:10px }
+  :fullscreen #bar { left:calc(var(--wing) + max(12px,env(safe-area-inset-left))) }
+}

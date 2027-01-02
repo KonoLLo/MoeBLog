@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Cpu, Loader2, Maximize2, Minimize2, Upload, X } from 'lucide-vue-next'
+import { ArrowLeft, Cpu, Loader2, Upload, X } from 'lucide-vue-next'
 import PageHeading from '@/components/PageHeading.vue'
-import HandheldPad from '@/features/games/HandheldPad.vue'
+import { gameActive } from '@/lib/immersive'
 import { downloadResource } from '@/features/games/moeRom'
 import RomLibrary from '@/features/games/RomLibrary.vue'
-import { accepts, extension, platforms, romPath, type Game, type Platform } from '@/features/games/platforms'
+import { accepts, extension, gameCore, platforms, romPath, type Game, type Platform } from '@/features/games/platforms'
 import { publicAssetUrls } from '@/lib/assets'
 import { useSiteConfig } from '@/lib/siteConfig'
 import { siteFont } from '@shared/appearance'
@@ -17,12 +17,9 @@ const config = useSiteConfig()
 const system = computed(() => platforms.find(p => p.id === route.query.system))
 const accept = computed(() => [...new Set([...(system.value?.formats || []),'zip','7z'])].map(ext => '.' + ext).join(','))
 const frame = ref<HTMLIFrameElement>()
-const machine = ref<HTMLElement>()
 const romName = ref('')
 const bios = ref<File>()
-const expanded = ref(false)
 const ready = ref(false)
-const running = ref(false)
 const error = ref('')
 const loading = ref(false)
 const progress = ref<number>()
@@ -30,7 +27,7 @@ let request: AbortController | undefined
 let timer: number | undefined
 let channel: BroadcastChannel | undefined
 let libraryY = 0
-type Payload = { type:'rom'; file:File; core:string; pad:boolean; bios?: File }
+type Payload = { type:'rom'; file:File; core:string; title:string; bios?: File }
 let pending: Payload | undefined
 
 function select(p?: Platform) {
@@ -45,7 +42,7 @@ function reset() {
   channel = undefined
   clearTimeout(timer)
   romName.value = error.value = ''
-  expanded.value = loading.value = ready.value = running.value = false
+  gameActive.value = loading.value = ready.value = false
 }
 watch(system, () => {
   reset()
@@ -59,7 +56,7 @@ function back() {
 }
 function onMessage(e: MessageEvent) {
   if (e.origin !== location.origin || e.source !== frame.value?.contentWindow) return
-  if (e.data?.type === 'gba-started') running.value = true
+  if (e.data?.type === 'gba-exit') back()
 }
 function sendFile() {
   const frameWindow = frame.value?.contentWindow
@@ -153,6 +150,7 @@ async function play(game: Game | File) {
     if (remote) progress.value = 0
     const selectedBios = bios.value
     if (!p.threaded) {
+      gameActive.value = true
       romName.value = game instanceof File ? game.name : game.title
       await nextTick()
       if (ctrl.signal.aborted) return
@@ -170,8 +168,8 @@ async function play(game: Game | File) {
       player,
     ])
     if (ctrl.signal.aborted) return
-    const core = game instanceof File ? p.core : game.core
-    const payload: Payload = { type:'rom', file, core, pad:p.pad, bios:firmware }
+    const core = game instanceof File ? gameCore(p, game.name) : game.core
+    const payload: Payload = { type:'rom', file, core, title:game instanceof File ? game.name : game.title, bios:firmware }
     if (p.threaded) {
       channel?.postMessage(payload)
       return
@@ -192,18 +190,6 @@ async function play(game: Game | File) {
     }
   }
 }
-function padInput(buttons: number[]) {
-  frame.value?.contentWindow?.postMessage({ type: 'gba-pad', buttons }, location.origin)
-}
-async function fullscreen() {
-  if (document.fullscreenElement) await document.exitFullscreen()
-  else if (expanded.value) expanded.value = false
-  else {
-    try { await machine.value?.requestFullscreen() }
-    catch { expanded.value = true }
-  }
-  frame.value?.focus()
-}
 onMounted(() => window.addEventListener('message', onMessage))
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
@@ -212,20 +198,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="emu paper-page" :class="{ playing:romName, chooser:!system }">
-    <header class="paper-toolbar mb-4">
+  <section class="emu paper-page" :class="{ chooser:!system }">
+    <header v-if="!romName" class="paper-toolbar mb-4">
       <PageHeading v-if="!system" section="gba" note="选择一台游戏机，进入游戏库" />
       <div v-else class="heading">
-        <button class="ico" :aria-label="romName ? '返回游戏库' : '返回模拟器'" @click="back"><ArrowLeft :size="21" /></button>
-        <h1 class="h-sec truncate">{{ romName || system.label + ' 游戏库' }}</h1>
+        <button class="ico" aria-label="返回模拟器" @click="back"><ArrowLeft :size="21" /></button>
+        <h1 class="h-sec truncate">{{ system.label + ' 游戏库' }}</h1>
       </div>
       <div v-if="system" class="emu-tools">
-        <button v-if="loading" class="btn btn-soft" @click="romName ? back() : reset()"><X class="size-4" />取消加载</button>
-        <template v-else-if="romName && !error">
-          <button class="btn btn-soft" @click="fullscreen"><Maximize2 class="size-4" />全屏</button>
-          <button class="btn btn-soft" @click="back"><X class="size-4" />退出游戏</button>
-        </template>
-        <template v-else-if="!romName">
+        <button v-if="loading" class="btn btn-soft" @click="reset()"><X class="size-4" />取消加载</button>
+        <template v-else>
           <button v-if="bios" class="btn btn-soft" @click="bios = undefined"><X :size="16" />移除 BIOS</button>
           <label v-else-if="system.bios" class="btn btn-soft cursor-pointer"><Cpu :size="16" />选择 BIOS<input type="file" class="sr-only" @change="pick($event,true)" /></label>
           <label class="btn cursor-pointer"><Upload class="size-4" />选择游戏文件
@@ -244,95 +226,32 @@ onBeforeUnmount(() => {
         <p v-if="system.id === 'arcade'">按 2 投币，按 1 开始。请保留原文件名。部分旧版游戏包可能不兼容，Neo Geo 可手动选择配套的 neogeo.zip。</p>
       </div>
     </div>
-    <template v-if="romName && system">
-      <div ref="machine" class="machine" :class="{ expanded, handheld:system.pad }">
-        <button class="exit-full" aria-label="退出全屏" @click="fullscreen"><Minimize2 :size="20" /></button>
-        <div class="stage">
-          <div v-if="error" class="veil" role="alert">{{ error }}<button class="btn" @click="back">返回游戏库</button></div>
-          <div v-else-if="loading" class="veil">
-            <span>正在加载游戏<template v-if="progress !== undefined"> · {{ progress }}%</template></span>
-            <progress aria-label="游戏加载进度" :value="progress" max="100" />
-          </div>
-          <template v-else>
-            <iframe ref="frame" src="/gba-frame.html" @load="sendFile" title="模拟器" class="block h-full w-full border-0"></iframe>
-            <div v-if="!ready" class="veil"><Loader2 class="size-5 animate-spin" />加载模拟器…</div>
-          </template>
-        </div>
-        <HandheldPad v-if="system.pad" :core="system.core" :ready="running" @input="padInput" />
+    <div v-if="romName && system" class="stage">
+      <div v-if="error" class="veil" role="alert">{{ error }}<button class="btn" @click="back">返回游戏库</button></div>
+      <div v-else-if="loading" class="veil">
+        <span>正在加载游戏<template v-if="progress !== undefined"> · {{ progress }}%</template></span>
+        <button class="btn" @click="back">取消加载</button>
+        <progress aria-label="游戏加载进度" :value="progress" max="100" />
       </div>
-      <div class="instructions">
-        <p class="keyboard">移动 WASD　动作 J K L U I O　开始 1　{{ system.id === 'arcade' ? '投币' : '选择' }} 2</p>
-        <p v-if="system.core === 'nes'" class="keyboard">红白机用 J、K 控制 B、A，L 同时按下两键。U、I、O 对应连发。</p>
-        <p v-if="system.pad" class="touch-help">按住方向键可滑动换向，支持同时按下多个键。</p>
-        <p>退出游戏前请先存档。</p>
-      </div>
-    </template>
+      <template v-else>
+        <iframe allowfullscreen ref="frame" src="/gba-frame.html" @load="sendFile" title="模拟器" class="block h-full w-full border-0"></iframe>
+        <div v-if="!ready" class="veil"><Loader2 class="size-5 animate-spin" />加载模拟器…</div>
+      </template>
+    </div>
   </section>
 </template>
 
 <style scoped>
 .emu.chooser { max-width:1120px; margin-inline:auto }
-.emu.playing { max-width:clamp(min(100%,480px),calc((100dvh - 210px) * 1.5),960px); margin-inline:auto }
 .heading,.emu-tools { display:flex; align-items:center; gap:8px; min-width:0 }
 .heading { flex:1; max-width:100% }
 .emu-tools { flex-wrap:wrap }
-.machine { position: relative; scroll-margin-top: 88px; }
-.exit-full { display:none; }
-.touch-help { display:none; }
-.machine:is(:fullscreen,.expanded) {
-  position: fixed; inset: 0; z-index: 1100; display:flex; flex-direction:column;
-  justify-content:center; align-items:center; background:#111720;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-}
-.machine:is(:fullscreen,.expanded) .stage { flex: 1; min-height:0; width: 100%; border:0; border-radius:0; }
-.machine:is(:fullscreen,.expanded) .exit-full {
-  display:grid; place-items:center; position:absolute; top:max(env(safe-area-inset-top),8px); right:max(env(safe-area-inset-right),8px);
-  z-index:2; width:44px; height:44px; background:#111720aa; color:white; border-radius:12px;
-}
-:global(body:has(.machine.expanded)) { overflow:hidden; }
-@media (pointer: coarse) {
-  .touch-help { display:block; }
-  .keyboard { display:none; }
-  .machine.handheld {
-    --shell: #ddf3e9; --rim: #97c9bc; --ink: #263f46; --print: #406660;
-    --recess: #335b541c; --glint: #fff9;
-    padding: 12px 12px 15px;
-    background: linear-gradient(135deg,var(--glint),transparent 55%),var(--shell);
-    border-radius: 25px 25px 42px 42px;
-    box-shadow: inset 0 0 0 2px var(--ink), inset 0 5px 0 var(--glint), inset 0 -6px 0 var(--rim), 0 5px 10px #1935311a;
-    -webkit-touch-callout:none; -webkit-user-select:none; user-select:none;
-  }
-  :global(html[data-theme="dark"] .machine.handheld) {
-    --shell: #294447; --rim: #162e34; --print: #c6e4da;
-    --recess: #051c2459; --glint: #ffffff18;
-  }
-  .machine.handheld .stage {
-    border: 9px solid #263b41; aspect-ratio: 4/3; border-radius: 15px;
-    box-shadow: 0 0 0 2px #13292e, 0 4px 0 var(--glint);
-  }
-  .machine.handheld:is(:fullscreen,.expanded) {
-    border-radius:0; box-shadow:none; padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
-      max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
-  }
-}
-@media (pointer:coarse) and (orientation:landscape) {
-  .machine.handheld:is(:fullscreen,.expanded) {
-    --wing:clamp(128px,20vw,168px);
-    padding-left:calc(var(--wing) + max(10px,env(safe-area-inset-left)));
-    padding-right:calc(var(--wing) + max(10px,env(safe-area-inset-right)));
-  }
-}
 .emu-tools label:focus-within { outline: 2px solid var(--primary); outline-offset: 3px; }
 .instructions { margin-top: 18px; padding: 14px 18px; border-left: 4px solid var(--primary-line); background: var(--surface); border-radius: 4px 14px 14px 4px; font-size: 14px; line-height: 1.8; color: var(--dim); }
 @media(max-width: 540px) { .emu-tools { width: 100%; } .emu-tools label { flex:1; } }
 .stage {
-  position: relative;
-  aspect-ratio: 3 / 2;
-  overflow: hidden;
-  border-radius: var(--r-l);
-  border: 5px solid var(--surface);
-  box-shadow: 0 0 0 1px var(--line), 0 3px 0 var(--line);
-  background: #0d0f14;
+  position:fixed; inset:0; height:100dvh; z-index:1100;
+  background:#0d0f14; overflow:hidden;
 }
 .veil {
   flex-direction: column;

@@ -31,6 +31,8 @@ const originFiles = {
   'workers/licenses/Apache-2.0.txt': 'docs/licenses/quick-transfer/Apache-2.0.txt',
   'workers/licenses/quick-transfer-dictionary.txt': 'docs/licenses/quick-transfer/quick-transfer-dictionary.txt',
   'gba-frame.html': 'web/src/features/games/gba-frame.html',
+  'console-pad.js': 'web/src/features/games/console-pad.js',
+  'console-pad.css': 'web/src/features/games/console-pad.css',
   'play/games.json': 'web/src/features/games/games.json',
   'workers/book-source-sandbox.html': 'web/src/features/book/source/book-source-sandbox.html',
   'workers/venera-compute.js': 'web/src/features/comic/workers/venera-compute.js',
@@ -41,6 +43,7 @@ const originFiles = {
 }
 
 const contentTypes = {
+  '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.json': 'application/json; charset=utf-8',

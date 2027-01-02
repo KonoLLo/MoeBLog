@@ -1,6 +1,6 @@
 import { loadSiteConfig, useSiteConfig } from '@/lib/siteConfig'
 import { normalizeAssetCdnBase } from '@/lib/publicAssetCdn'
-import { accepts, extension, platforms, type Game } from './platforms'
+import { accepts, extension, gameCore, platforms, type Game } from './platforms'
 
 const repo = 'KonoLLo/MoeROM'
 const origin = 'https://raw.githubusercontent.com/' + repo + '/main/'
@@ -98,9 +98,7 @@ function parseCatalog(bytes: ArrayBuffer): Game[] {
     }
     const { title, edition, desc, cover, path, chunks, size, aliases } = entry
     const bios = system.id === 'arcade' && edition.startsWith('Neo Geo') ? catalog.bios : undefined
-    // 这两套旧版街机包与默认的 FBNeo 所需文件不一致。
-    const core = path === 'arcade/1941.zip' ? 'mame'
-      : path === 'arcade/dino.zip' ? 'fbalpha2012_cps1' : system.core
+    const core = gameCore(system, file)
     return { system, core, file, path, title, edition, desc, cover, remote:{ size, chunks, bios, aliases } }
   })
 }

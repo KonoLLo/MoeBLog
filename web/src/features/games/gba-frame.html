@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>模拟器</title>
 <style>
 html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
@@ -16,9 +16,27 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   #game canvas { touch-action:none }
 }
 </style>
+<link rel="stylesheet" href="/console-pad.css">
 </head>
 <body>
+<header id="bar">
+  <button id="leave" aria-label="退出游戏，返回游戏库" title="退出前请先存档">‹ 返回</button>
+  <strong id="title">模拟器</strong>
+  <small id="core"></small>
+  <button id="expand">全屏</button>
+</header>
 <div id="game"><div id="msg">尚未载入游戏</div></div>
+<div id="nameplate" aria-hidden="true"></div>
+<div id="pad" aria-label="虚拟手柄">
+  <div class="left">
+    <div class="cross" aria-label="方向键"><i></i></div>
+    <div class="stick" aria-label="模拟摇杆"><i></i></div>
+  </div>
+  <div class="right"></div>
+  <div class="bottom"></div>
+</div>
+<footer id="keys"></footer>
+<script src="/console-pad.js"></script>
 <script>
   // 多线程核心必须在单独的顶层页面运行，不能依赖未隔离的博客父页面。
   const standalone = parent === window
@@ -74,11 +92,6 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   window.addEventListener('message', (e) => {
     const d = e.data
     if (e.origin !== location.origin || e.source !== parent || parent === window || !d) return
-    if (d.type === 'gba-pad' && Array.isArray(d.buttons)) {
-      pad = d.buttons.filter(id => [0,1,2,3,4,5,6,7,8,9,10,11,100,108].includes(id))
-      updatePad()
-      return
-    }
     if (d.type === 'gba-ping') {
       if (d.font === 'wenkai' && !document.getElementById('game-font')) {
         const link = document.createElement('link')
@@ -117,7 +130,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
         window.EJS_biosUrl = biosUrl + '#/' + d.bios.name.replace(/[^a-z0-9._-]/gi, '_')
       }
     }
-    if (d.pad) document.body.classList.add('handheld')
+    setupConsole(d, buttons => { pad = buttons; updatePad() })
     romUrl = URL.createObjectURL(d.file)
     document.title = d.file.name + ' · 模拟器'
     start(romUrl, d.file.name, d.core)
@@ -134,7 +147,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
     window.EJS_pathtodata = DATA_PATH
     window.EJS_startOnLoaded = true
     window.EJS_color = '#3b82f6'
-    if (touch.matches && !standalone) window.EJS_Buttons = { fullscreen: { visible: false } }
+    window.EJS_Buttons = { fullscreen: { visible: false } }
     const classic = core === 'nes'
     // 保留手柄映射及已有的用户设置。快速存档和读档让出数字 1、2。
     window.EJS_defaultControls = {
@@ -163,7 +176,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
         })
         window.addEventListener('keyup', event => { if (hotkeys.delete(event.key.toLowerCase())) updatePad() })
       }
-      if (!standalone) parent.postMessage({ type: 'gba-started' }, location.origin)
+      document.getElementById('core').textContent = emu.getCore()
     }
 
     const s = document.createElement('script')
@@ -181,7 +194,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
     msg.innerHTML = '<div><span>正在加载游戏…</span><progress aria-label="游戏加载进度" max="100"></progress><button>取消加载</button></div>'
     const cancel = () => channel.postMessage('cancel')
     window.addEventListener('pagehide', cancel)
-    msg.querySelector('button').onclick = () => { cancel(); window.close() }
+    document.getElementById('leave').onclick = msg.querySelector('button').onclick = () => { cancel(); window.close() }
     channel.onmessage = ({ data }) => {
       if (data?.type === 'progress') {
         msg.querySelector('span').textContent = '正在加载游戏 · ' + data.percent + '%'
@@ -189,6 +202,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
         return
       }
       window.removeEventListener('pagehide', cancel)
+      document.getElementById('leave').onclick = leaveGame
       if (data?.type === 'error') document.getElementById('msg').textContent = data.message
       else receive(data)
       channel.close()

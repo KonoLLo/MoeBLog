@@ -15,7 +15,7 @@ import DecoBackdrop from '@/components/DecoBackdrop.vue'
 import TavernPortalTransition from '@/features/tavern/TavernPortalTransition.vue'
 import { prefs } from '@/lib/prefs'
 import { listeningNow } from '@/features/listen/now'
-import { immersive } from '@/lib/immersive'
+import { gameActive, immersive } from '@/lib/immersive'
 
 /**
  * 全局外壳分四种（设计案 4.1）：
@@ -57,6 +57,7 @@ const pendingShell: Shell = window.location.pathname.startsWith('/tavern')
 const shell = computed<Shell>(() => {
   if (route.name === undefined) return pendingShell
   if (route.meta.chrome === false) return 'admin'
+  if (route.name === 'gba' && gameActive.value) return 'workspace-immersive'
   if (route.meta.shell === 'workspace') return immersive.value ? 'workspace-immersive' : 'workspace'
   return immersive.value ? 'reader' : 'public'
 })
