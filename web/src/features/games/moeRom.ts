@@ -26,7 +26,7 @@ export function remoteCovers(path: string) {
   return [cdn + path, origin + path]
 }
 
-async function request(path: string, signal: AbortSignal, timeout: number) {
+async function request(path: string, signal: AbortSignal, timeout: number, size?: number, report?: (bytes:number) => void) {
   const ctrl = new AbortController()
   const stop = () => ctrl.abort()
   signal.throwIfAborted()
@@ -35,6 +35,24 @@ async function request(path: string, signal: AbortSignal, timeout: number) {
   try {
     const res = await fetch(origin + path, { signal:ctrl.signal, credentials:'omit' })
     if (!res.ok) throw new Error('HTTP ' + res.status)
+    if (size && report && res.body) {
+      const reader = res.body.getReader()
+      const buffer = new Uint8Array(size)
+      let offset = 0
+      while (true) {
+        const { value, done } = await reader.read()
+        if (done) break
+        if (offset + value.length > size) {
+          await reader.cancel()
+          throw new Error('分片长度不符')
+        }
+        buffer.set(value, offset)
+        offset += value.length
+        report(offset)
+      }
+      if (offset !== size) throw new Error('分片长度不符')
+      return buffer.buffer
+    }
     return await res.arrayBuffer()
   } finally {
     clearTimeout(timer)
@@ -62,11 +80,11 @@ export async function fetchLibrary(signal: AbortSignal): Promise<Game[]> {
   })
 }
 
-async function fetchChunk(hash: string, size: number, signal: AbortSignal) {
+async function fetchChunk(hash: string, size: number, signal: AbortSignal, report?: (bytes:number) => void) {
   const path = 'data/' + hash.slice(0,2) + '/' + hash + '.bin'
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const bytes = await request(path, signal, 120000)
+      const bytes = await request(path, signal, 120000, size, report)
       if (bytes.byteLength !== size) throw new Error('分片长度不符')
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
       if (Array.from(digest, n => n.toString(16).padStart(2,'0')).join('') !== hash) throw new Error('分片校验失败')
@@ -84,18 +102,27 @@ export async function downloadResource(resource: Resource, name: string, signal:
   const { chunks, size } = resource
   const pieces: Blob[] = []
   let next = 0
-  let done = 0
+  let received = 0
+  let lastPercent = 0
   async function worker() {
     while (next < chunks.length) {
       signal.throwIfAborted()
       const index = next++
       const length = Math.min(chunkSize, size - index * chunkSize)
-      pieces[index] = await fetchChunk(chunks[index], length, signal)
-      done += length
-      progress?.(Math.floor(done / size * 100))
+      let loaded = 0
+      function report(bytes: number) {
+        if (bytes <= loaded) return
+        received += bytes - loaded
+        loaded = bytes
+        const percent = Math.min(99, Math.floor(received / size * 100))
+        if (percent > lastPercent) progress?.(lastPercent = percent)
+      }
+      pieces[index] = await fetchChunk(chunks[index], length, signal, progress ? report : undefined)
+      report(length)
     }
   }
   // 限制并发，使用 Blob 按原顺序拼接，避免再分配整张光盘大小的 ArrayBuffer。
   await Promise.all([worker(),worker()])
+  progress?.(100)
   return new File(pieces, name)
 }

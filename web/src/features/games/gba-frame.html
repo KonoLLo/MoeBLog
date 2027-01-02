@@ -8,6 +8,8 @@
 html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
 #game{width:100%;height:100%;color:#aebec0;font:16px/1.6 system-ui,sans-serif}
 #msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px}
+#msg progress{display:block;width:min(70vw,320px);margin:12px auto;height:10px;accent-color:#97dcca}
+#msg button{background:transparent;color:inherit;border:0;font:inherit;cursor:pointer;padding:10px}
 @media (pointer:coarse) {
   .handheld .ejs_virtualGamepad_parent { display:none!important }
   #game,canvas { touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none }
@@ -175,12 +177,18 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
 
   if (standalone && /^#[a-f0-9-]{36}$/i.test(location.hash) && window.BroadcastChannel) {
     const channel = new BroadcastChannel('moe-emu-' + location.hash.slice(1))
-    document.getElementById('msg').textContent = '正在接收游戏…'
+    const msg = document.getElementById('msg')
+    msg.innerHTML = '<div><span>正在加载游戏…</span><progress aria-label="游戏加载进度" max="100"></progress><button>取消加载</button></div>'
+    const cancel = () => channel.postMessage('cancel')
+    window.addEventListener('pagehide', cancel)
+    msg.querySelector('button').onclick = () => { cancel(); window.close() }
     channel.onmessage = ({ data }) => {
       if (data?.type === 'progress') {
-        document.getElementById('msg').textContent = '正在加载游戏 ' + data.percent + '%'
+        msg.querySelector('span').textContent = '正在加载游戏 · ' + data.percent + '%'
+        msg.querySelector('progress').value = data.percent
         return
       }
+      window.removeEventListener('pagehide', cancel)
       if (data?.type === 'error') document.getElementById('msg').textContent = data.message
       else receive(data)
       channel.close()

@@ -25,7 +25,7 @@ const ready = ref(false)
 const running = ref(false)
 const error = ref('')
 const loading = ref(false)
-const progress = ref(0)
+const progress = ref<number>()
 let request: AbortController | undefined
 let timer: number | undefined
 let channel: BroadcastChannel | undefined
@@ -37,7 +37,9 @@ function select(p?: Platform) {
   void router.push({name:'gba', query:p ? { system:p.id } : {}})
 }
 function reset() {
+  channel?.postMessage({ type:'error', message:'已取消加载，请关闭本页。' })
   request?.abort()
+  request = undefined
   pending = undefined
   channel?.close()
   channel = undefined
@@ -66,6 +68,7 @@ function sendFile() {
   ready.value = true
   frameWindow.postMessage({ type:'gba-ping', font:siteFont(config.value.site_font) }, location.origin)
   frameWindow.postMessage(pending, location.origin)
+  frame.value?.focus({preventScroll:true})
   pending = undefined
 }
 
@@ -127,6 +130,7 @@ function openPlayer(signal: AbortSignal) {
     timer = window.setTimeout(() => reject(new Error('独立游戏页加载超时，请重试。')), 20000)
     signal.addEventListener('abort', () => reject(new Error('已取消')), {once:true})
     port.onmessage = e => {
+      if (e.data === 'cancel') { reset(); return }
       if (e.data !== 'ready') return
       clearTimeout(timer)
       resolve()
@@ -142,11 +146,18 @@ async function play(game: Game | File) {
   request = ctrl
   libraryY = window.scrollY
   loading.value = true
-  progress.value = 0
+  progress.value = undefined
   try {
     const player = p.threaded ? openPlayer(ctrl.signal) : undefined
     const remote = game instanceof File ? undefined : game.remote
+    if (remote) progress.value = 0
     const selectedBios = bios.value
+    if (!p.threaded) {
+      romName.value = game instanceof File ? game.name : game.title
+      await nextTick()
+      if (ctrl.signal.aborted) return
+      window.scrollTo(0, 0)
+    }
     const [file, firmware] = await Promise.all([
       game instanceof File ? game : remote
         ? downloadResource(remote, game.file, ctrl.signal, percent => {
@@ -166,11 +177,7 @@ async function play(game: Game | File) {
       return
     }
     pending = payload
-    romName.value = game instanceof File ? file.name : game.title
     timer = window.setTimeout(() => { if (!ready.value) error.value = '模拟器未能加载，请返回游戏库重试。' }, 15000)
-    await nextTick()
-    window.scrollTo(0, 0)
-    frame.value?.focus({preventScroll:true})
   } catch (e) {
     if (ctrl.signal.aborted) return
     error.value = e instanceof Error ? e.message : '游戏加载失败'
@@ -184,10 +191,6 @@ async function play(game: Game | File) {
       loading.value = false
     }
   }
-}
-function cancel() {
-  channel?.postMessage({ type:'error', message:'已取消加载，请关闭本页。' })
-  reset()
 }
 function padInput(buttons: number[]) {
   frame.value?.contentWindow?.postMessage({ type: 'gba-pad', buttons }, location.origin)
@@ -204,7 +207,7 @@ async function fullscreen() {
 onMounted(() => window.addEventListener('message', onMessage))
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
-  cancel()
+  reset()
 })
 </script>
 
@@ -217,12 +220,12 @@ onBeforeUnmount(() => {
         <h1 class="h-sec truncate">{{ romName || system.label + ' 游戏库' }}</h1>
       </div>
       <div v-if="system" class="emu-tools">
-        <template v-if="romName">
+        <button v-if="loading" class="btn btn-soft" @click="romName ? back() : reset()"><X class="size-4" />取消加载</button>
+        <template v-else-if="romName && !error">
           <button class="btn btn-soft" @click="fullscreen"><Maximize2 class="size-4" />全屏</button>
           <button class="btn btn-soft" @click="back"><X class="size-4" />退出游戏</button>
         </template>
-        <button v-else-if="loading" class="btn btn-soft" @click="cancel"><Loader2 class="size-4 animate-spin" />{{ progress }}% · 取消加载</button>
-        <template v-else>
+        <template v-else-if="!romName">
           <button v-if="bios" class="btn btn-soft" @click="bios = undefined"><X :size="16" />移除 BIOS</button>
           <label v-else-if="system.bios" class="btn btn-soft cursor-pointer"><Cpu :size="16" />选择 BIOS<input type="file" class="sr-only" @change="pick($event,true)" /></label>
           <label class="btn cursor-pointer"><Upload class="size-4" />选择游戏文件
@@ -231,7 +234,7 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </header>
-    <p v-if="error" class="mb-3 text-sm text-red-600" role="alert">{{ error }}</p>
+    <p v-if="error && !romName" class="mb-3 text-sm text-red-600" role="alert">{{ error }}</p>
     <div v-show="!romName">
       <RomLibrary :system="system" @select="select" @play="play" />
       <div v-if="system" class="instructions">
@@ -245,8 +248,15 @@ onBeforeUnmount(() => {
       <div ref="machine" class="machine" :class="{ expanded, handheld:system.pad }">
         <button class="exit-full" aria-label="退出全屏" @click="fullscreen"><Minimize2 :size="20" /></button>
         <div class="stage">
-          <iframe ref="frame" src="/gba-frame.html" @load="sendFile" title="模拟器" class="block h-full w-full border-0"></iframe>
-          <div v-if="!ready" class="veil"><Loader2 class="size-5 animate-spin" />加载模拟器…</div>
+          <div v-if="error" class="veil" role="alert">{{ error }}<button class="btn" @click="back">返回游戏库</button></div>
+          <div v-else-if="loading" class="veil">
+            <span>正在加载游戏<template v-if="progress !== undefined"> · {{ progress }}%</template></span>
+            <progress aria-label="游戏加载进度" :value="progress" max="100" />
+          </div>
+          <template v-else>
+            <iframe ref="frame" src="/gba-frame.html" @load="sendFile" title="模拟器" class="block h-full w-full border-0"></iframe>
+            <div v-if="!ready" class="veil"><Loader2 class="size-5 animate-spin" />加载模拟器…</div>
+          </template>
         </div>
         <HandheldPad v-if="system.pad" :core="system.core" :ready="running" @input="padInput" />
       </div>
@@ -325,6 +335,7 @@ onBeforeUnmount(() => {
   background: #0d0f14;
 }
 .veil {
+  flex-direction: column;
   position: absolute;
   inset: 0;
   display: flex;
@@ -337,5 +348,6 @@ onBeforeUnmount(() => {
   font-size: 14px;
   text-align: center;
 }
+.veil progress { width:min(75%,320px); height:10px; accent-color:var(--primary); }
 
 </style>
