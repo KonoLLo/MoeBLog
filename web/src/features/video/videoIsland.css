@@ -87,9 +87,11 @@
 }
 .v-work .v-prev { order: -1; }
 .v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu) {
-  bottom: calc(var(--island-bottom) + 54px);
-  max-height: calc(100% - var(--island-bottom) - 62px) !important;
-  right: var(--island-side) !important;
+  bottom: var(--menu-bottom, 62px) !important;
+  max-height: calc(100% - var(--menu-bottom, 62px) - 6px) !important;
+  right: clamp(6px, var(--gear-right, 12px), 100% - 346px) !important;
+  max-width: min(100% - 12px, 340px);
+  min-width: min(190px, 100% - 12px);
   left: auto !important;
 }
 .v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu,.shaka-context-menu) {
@@ -105,7 +107,24 @@
   padding: 7px 10px;
   border-radius: 8px;
 }
-.v-work .shaka-controls-container .shaka-context-menu { max-width: 50%; min-width: min(50%, 196px); }
+.v-work .shaka-controls-container .shaka-context-menu {
+  min-width: min(100% - 12px, 196px);
+  max-width: calc(100% - 12px);
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff59 transparent;
+}
+.v-work .shaka-controls-container .shaka-context-menu.v-two-columns:not(.shaka-hidden) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(392px, 100% - 12px);
+}
+.v-work .shaka-controls-container .shaka-context-menu.v-two-columns button { padding: 4px 6px; min-height: 34px; }
+.v-work .v-cinema-actions button[aria-expanded=true] { color: var(--cinema-accent); background: #ffffff18; }
+.v-work.has-player-panel .video-touch-lock { display: none; }
+.v-work.has-player-panel .shaka-tooltip::after,
+.v-work .shaka-controls-container:has(.shaka-context-menu:not(.shaka-hidden)) .shaka-tooltip::after { display: none; }
+/* Shaka 会收起自身的一级入口，自定义项也要给倍速、画质等子菜单让位。 */
+.v-work .shaka-controls-container .shaka-overflow-menu:has(> .shaka-sub-menu:not(.shaka-hidden)) > button { display: none; }
 /* 与浮岛的断点成对调整，菜单只接收放不下的操作。单集视频无需选集。 */
 .v-work .shaka-overflow-menu :is(.moe_eps,.moe_sub),
 .v-work.cinema .shaka-overflow-menu :is(.moe_source,.moe_version) { display: none; }
@@ -119,10 +138,6 @@
   .v-work .shaka-controls-button-panel .shaka-mute-volume-container .shaka-volume-bar-container { display:none; }
   .v-work .shaka-controls-button-panel button.shaka-current-time { font-size: 12px; }
   .v-work .shaka-bottom-controls .shaka-seek-bar-container { margin: 0 6px; }
-  .v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu) {
-    bottom: 4px;
-    max-height: calc(100% - 8px) !important;
-  }
 }
 @container video-box (max-width: 470px) {
   .v-work:not(.cinema) .player:not(:fullscreen,.v-web-full) .shaka-video-container { --island-bottom: 6px; --island-side: 6px; }
@@ -130,6 +145,30 @@
   .v-work .v-cinema-slot .v-cinema-actions { display: none; }
   .v-work .shaka-video-container:has(.v-cinema-eps) .shaka-overflow-menu .moe_eps,
   .v-work.cinema .shaka-overflow-menu button:is(.moe_source,.moe_version) { display: flex; }
+  /* 竖屏内联视频很矮，入口平铺，详细值在子菜单中查看。 */
+  .v-work .shaka-controls-container .shaka-overflow-menu {
+    width: min(340px, 100% - 12px);
+  }
+  .v-work .shaka-controls-container .shaka-overflow-menu:not(.shaka-hidden):not(:has(> .shaka-sub-menu:not(.shaka-hidden))) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr));
+    padding: 1px 4px;
+  }
+  .v-work .shaka-controls-container .shaka-overflow-menu > button {
+    font-size: 13px;
+    padding: 4px;
+    gap: 4px;
+    min-width: 0;
+  }
+  .v-work .shaka-overflow-menu > button .shaka-ui-icon { padding: 0; width: 18px; height: 18px; }
+  .v-work .shaka-overflow-menu > button :is(.shaka-overflow-button-label,.shaka-overflow-button-label-inline,.shaka-simple-overflow-button-label-inline) {
+    width: auto;
+    padding: 0;
+    min-width: 0;
+  }
+  .v-work .shaka-overflow-menu > button .shaka-current-selection-span,
+  .v-work .shaka-overflow-menu > button .shaka-overflow-button-label-inline::after { display: none; }
+  .v-work .shaka-overflow-menu > button span { overflow: hidden; text-overflow: ellipsis; }
 }
 @media (pointer: coarse) {
   .v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu) button { min-height: 44px; }

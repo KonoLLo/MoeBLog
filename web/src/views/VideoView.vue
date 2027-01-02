@@ -1121,7 +1121,7 @@ onBeforeUnmount(() => {
       </div>
     </template>
     <template #player>
-      <div ref="playerBox" class="v-player-box aspect-video w-full" :inert="settingsOpen"></div>
+      <div ref="playerBox" class="v-player-box aspect-video w-full"></div>
       <button v-if="detail && (!curEp || failure) && !settingsOpen" class="v-settings-trigger" type="button"
         aria-label="播放设置与诊断" aria-haspopup="dialog" @click="workspace?.openFallback()">
         <SlidersHorizontal class="size-5" />

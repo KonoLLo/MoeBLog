@@ -2,6 +2,26 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { extname, join, relative, sep } from 'node:path'
 import { send } from 'vite'
+import { execFileSync } from 'node:child_process'
+
+function defaultCdn(root) {
+  const custom = process.env.MOE_PUBLIC_CDN?.trim()
+  if (custom) {
+    const url = new URL(custom)
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+      throw new Error('MOE_PUBLIC_CDN 请填写 HTTPS 仓库根地址')
+    return url.href.replace(/\/+$/, '') + '/'
+  }
+  let repo = process.env.GITHUB_REPOSITORY
+  if (!repo) {
+    try {
+      const remote = execFileSync('git', ['remote','get-url','origin'], { cwd: root, encoding: 'utf8', stdio: ['ignore','pipe','ignore'] })
+      repo = remote.trim().match(/github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/i)?.[1]
+    } catch { /* 下载源码包时可能没有 Git 信息 */ }
+  }
+  if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) repo = 'KonoLLo/MoeBlog'
+  return 'https://cdn.jsdelivr.net/gh/' + repo + '@main/'
+}
 
 // 键是站内 URL（去掉开头的 /），值是仓库中的源文件。只发布列出的文件。
 const originFiles = {
@@ -53,11 +73,17 @@ export function listStaticAssets(root) {
 /** @returns {import('vite').Plugin} */
 export function staticAssets(root) {
   const { cdn, origin } = listStaticAssets(root)
+  const bundled = process.env.MOE_INCLUDE_PUBLIC === '1' || process.env.WRANGLER_COMMAND === 'dev'
+  let base = ''
   return {
     name: 'moe-static-assets',
-    config() {
+    config(_, env) {
+      if (!bundled && env.command === 'build') base = defaultCdn(root)
       return {
-        define: { __REPO_PUBLIC_ASSETS__: JSON.stringify(cdn.map(name => 'public/' + name)) },
+        define: {
+          __REPO_PUBLIC_ASSETS__: JSON.stringify(cdn.map(name => 'public/' + name)),
+          __PUBLIC_CDN__: JSON.stringify(base),
+        },
         build: { copyPublicDir: false },
       }
     },
@@ -73,6 +99,10 @@ export function staticAssets(root) {
         }
         const source = origin.get(name)
         if (!source) return next()
+        if (name === 'gba-frame.html') {
+          res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+          res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless')
+        }
         try {
           const bytes = await readFile(join(root, source))
           send(req, res, bytes, contentTypes[extname(name).toLowerCase()] || 'text/plain; charset=utf-8', {})
@@ -88,10 +118,17 @@ export function staticAssets(root) {
         this.emitFile({ type: 'asset', fileName, source: readFileSync(file) })
       }
       for (const [name, source] of origin) emit(name, source)
-      for (const name of cdn) {
-        // 大模型只在本地预览时随包提供，正式构建仍通过仓库 CDN 加载。
-        if (name.startsWith('deco/Whale/') && process.env.WRANGLER_COMMAND !== 'dev') continue
-        emit(name, 'public/' + name)
+      if (bundled) {
+        for (const name of cdn) emit(name, 'public/' + name)
+      } else {
+        // 保留旧的绝对路径（如站点图标和字体），由静态资源层直接跳转。
+        const paths = new Set(cdn.map(name => name.replace(/\/.*$/, '/*'))
+          .filter(path => /^[\w.-]+(?:\/\*)?$/.test(path) && !/^(api|assets|admin|play|workers|vendor|proxy)\//.test(path)))
+        const redirects = Array.from(paths, path => {
+          const target = path.replace(/\*$/, ':splat')
+          return '/' + encodeURI(path) + ' ' + base + 'public/' + encodeURI(target) + ' 302'
+        })
+        this.emitFile({ type: 'asset', fileName: '_redirects', source: redirects.join('\n') + '\n' })
       }
     },
   }

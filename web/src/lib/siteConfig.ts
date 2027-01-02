@@ -86,7 +86,7 @@ export interface SiteConfig {
   image_proxy?: string
   /** 可选 Bangumi 接口基址；留空直连官方 api.bgm.tv */
   bangumi_api?: string
-  /** 可选仓库 public/ 静态资源 CDN 基址；留空走站内路径 */
+  /** 可选仓库 public/ 静态资源 CDN 基址，留空使用构建时的默认地址 */
   asset_cdn_base?: string
   hero_title?: string
   hero_subtitle?: string

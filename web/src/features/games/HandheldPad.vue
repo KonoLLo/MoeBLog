@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
-const props = defineProps<{ name: string; ready: boolean }>()
+const props = defineProps<{ core: string; ready: boolean }>()
 const emit = defineEmits<{ input: [buttons: number[]] }>()
 const pad = ref<HTMLElement>()
 const held = ref<number[]>([])
 const pointers = new Map<number, number[]>()
-const system = computed(() => /\.(?:nes|gbc?)$/i.test(props.name) ? 'classic' : /\.(?:sfc|smc)$/i.test(props.name) ? 'snes' : 'gba')
+const system = computed(() => props.core === 'nes' ? 'classic' : props.core === 'gba' ? 'gba' : 'snes')
 // 编号沿用模拟器的手柄输入，100、108 是 B、A 连发。
 const actions = computed(() => [
   ...(system.value === 'classic' ? [[100, 'B+'], [108, 'A+']] :

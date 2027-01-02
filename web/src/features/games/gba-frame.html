@@ -9,7 +9,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
 #game{width:100%;height:100%;color:#aebec0;font:16px/1.6 system-ui,sans-serif}
 #msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px}
 @media (pointer:coarse) {
-  .ejs_virtualGamepad_parent { display:none!important }
+  .handheld .ejs_virtualGamepad_parent { display:none!important }
   #game,canvas { touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none }
   #game canvas { touch-action:none }
 }
@@ -18,12 +18,10 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
 <body>
 <div id="game"><div id="msg">尚未载入游戏</div></div>
 <script>
-  // 这个页面单独开启了跨源隔离（见 _headers），主站不受影响。
-  // 模拟核心从 EmulatorJS 的 CDN 加载，需要联网。
-  const CORE = { gba: 'gba', gb: 'gb', gbc: 'gbc', nes: 'nes', sfc: 'snes', smc: 'snes', zip: 'gba', bin: 'gba' }
-
-  const DATA_PATH = 'https://cdn.emulatorjs.org/4.2.3/data/'
+  // 多线程核心必须在单独的顶层页面运行，不能依赖未隔离的博客父页面。
+  const standalone = parent === window
   let romUrl = null
+  let biosUrl = null
   let started = false
   const touch = matchMedia('(pointer: coarse)')
   let pad = []
@@ -67,6 +65,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   }, true)
   function releaseRom() {
     if (romUrl) URL.revokeObjectURL(romUrl)
+    if (biosUrl) URL.revokeObjectURL(biosUrl)
     romUrl = null
   }
   window.addEventListener('pagehide', (e) => { if (!e.persisted) releaseRom() })
@@ -90,15 +89,36 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
       parent.postMessage({ type: 'gba-ready' }, location.origin)
       return
     }
-    if (started || d.type !== 'rom' || !(d.file instanceof File)) return
-    const ext = (d.file.name.split('.').pop() || '').toLowerCase()
-    if (!Object.hasOwn(CORE, ext)) return
-    started = true
-    romUrl = URL.createObjectURL(d.file)
-    start(romUrl, d.file.name, CORE[ext])
+    receive(d)
   })
 
+  function receive(d) {
+    if (started || d?.type !== 'rom' || !(d.file instanceof File) ||
+        !['nes', 'snes', 'gba', 'psp', 'nds', 'arcade', 'mame'].includes(d.core)) return
+    started = true
+    const threads = d.core === 'psp'
+    if (threads && (!crossOriginIsolated || typeof SharedArrayBuffer !== 'function')) {
+      document.getElementById('msg').textContent = '当前浏览器无法开启多线程，请使用新版浏览器，并检查站点的 HTTPS 和跨源隔离设置。'
+      return
+    }
+    if (threads && !document.createElement('canvas').getContext('webgl2')) {
+      document.getElementById('msg').textContent = '这个平台需要 WebGL 2，请开启浏览器硬件加速后重试。'
+      return
+    }
+    window.EJS_threads = threads
+    window.EJS_language = 'zh-CN'
+    if (d.bios instanceof File) {
+      biosUrl = URL.createObjectURL(d.bios)
+      window.EJS_biosUrl = biosUrl + '#/' + d.bios.name.replace(/[^a-z0-9._-]/gi, '_')
+    }
+    if (d.pad) document.body.classList.add('handheld')
+    romUrl = URL.createObjectURL(d.file)
+    document.title = d.file.name + ' · 模拟器'
+    start(romUrl, d.file.name, d.core)
+  }
+
   function start(url, name, core) {
+    const DATA_PATH = 'https://cdn.emulatorjs.org/4.2.3/data/'
     document.getElementById('game').innerHTML = '加载中…'
 
     window.EJS_player = '#game'
@@ -108,8 +128,8 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
     window.EJS_pathtodata = DATA_PATH
     window.EJS_startOnLoaded = true
     window.EJS_color = '#3b82f6'
-    if (touch.matches) window.EJS_Buttons = { fullscreen: { visible: false } }
-    const classic = ['nes', 'gb', 'gbc'].includes(core)
+    if (touch.matches && !standalone) window.EJS_Buttons = { fullscreen: { visible: false } }
+    const classic = core === 'nes'
     // 保留手柄映射及已有的用户设置。快速存档和读档让出数字 1、2。
     window.EJS_defaultControls = {
       0: {
@@ -137,7 +157,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
         })
         window.addEventListener('keyup', event => { if (hotkeys.delete(event.key.toLowerCase())) updatePad() })
       }
-      parent.postMessage({ type: 'gba-started' }, location.origin)
+      if (!standalone) parent.postMessage({ type: 'gba-started' }, location.origin)
     }
 
     const s = document.createElement('script')
@@ -149,8 +169,16 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
     document.body.appendChild(s)
   }
 
-  // 告诉父页面已经就绪
-  if (parent !== window) parent.postMessage({ type: 'gba-ready' }, location.origin)
+  if (standalone && /^#[a-f0-9-]{36}$/i.test(location.hash) && window.BroadcastChannel) {
+    const channel = new BroadcastChannel('moe-emu-' + location.hash.slice(1))
+    document.getElementById('msg').textContent = '正在接收游戏…'
+    channel.onmessage = ({ data }) => {
+      if (data?.type === 'error') document.getElementById('msg').textContent = data.message
+      else receive(data)
+      channel.close()
+    }
+    channel.postMessage('ready')
+  }
 </script>
 </body>
 </html>

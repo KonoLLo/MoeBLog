@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import PageHeading from '@/components/PageHeading.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Search, X } from 'lucide-vue-next'
+import { Maximize2, Minimize2, Search, X } from 'lucide-vue-next'
 import MediaCard from '@/components/MediaCard.vue'
+import { publicAssetUrl, publicAssetUrls } from '@/lib/assets'
 
 interface Game {
   name: string
   cover?: string
+  manifest?: string
   tag?: string
   /** 简短说明，games.json 里没写就不显示 */
   desc?: string
@@ -18,6 +20,27 @@ const q = ref('')
 const loading = ref(true)
 const active = ref<Game | null>(null)
 const player = ref<HTMLDialogElement>()
+const stage = ref<HTMLElement>()
+const expanded = ref(false)
+// 由外层按钮控制全屏，防止移动版游戏启动时自行占满屏幕、遮住退出按钮。
+const framePermissions = computed(() => active.value?.manifest ? "fullscreen 'none'" : 'fullscreen')
+
+async function toggleFullscreen() {
+  if (document.fullscreenElement) {
+    await document.exitFullscreen()
+  } else if (expanded.value) {
+    expanded.value = false
+  } else {
+    try { await stage.value?.requestFullscreen() }
+    catch { expanded.value = true }
+  }
+  stage.value?.querySelector('iframe')?.focus()
+}
+
+function closeGame() {
+  active.value = null
+  expanded.value = false
+}
 
 async function start(game: Game) {
   active.value = game
@@ -75,7 +98,7 @@ onBeforeUnmount(() => bootCtrl.abort())
         :key="g.file"
         class="game-tile"
         :title="g.name"
-        :cover="g.cover"
+        :cover="g.cover && publicAssetUrl(g.cover)"
         :tag="g.tag"
         :sub="g.desc"
         square
@@ -85,18 +108,29 @@ onBeforeUnmount(() => bootCtrl.abort())
     </div>
 
     <!-- 原生对话框位于导航栏上方，关闭时销毁游戏并归还焦点。 -->
-    <dialog ref="player" class="game-screen" :aria-label="active?.name" @close="active = null">
+    <dialog
+      ref="player"
+      class="game-screen"
+      :aria-label="active?.name"
+      @close="closeGame"
+      @cancel="active?.manifest && $event.preventDefault()"
+    >
       <template v-if="active">
         <div class="game-bar">
           <b class="flex-1 truncate">{{ active.name }}</b>
+          <button class="btn btn-soft" @click="toggleFullscreen"><Maximize2 class="size-4" />全屏</button>
           <button class="btn btn-soft" @click="player?.close()"><X class="size-4" />关闭</button>
         </div>
-        <iframe
-          :src="'/play/games/' + encodeURIComponent(active.file)"
-          :title="active.name"
-          class="min-h-0 w-full flex-1 border-0 bg-black"
-          allowfullscreen
-        ></iframe>
+        <div ref="stage" class="game-stage" :class="{ expanded }">
+          <iframe
+            :src="'/play/games/' + encodeURIComponent(active.file)"
+            :data-manifests="active.manifest && JSON.stringify(publicAssetUrls(active.manifest))"
+            :title="active.name"
+            class="block size-full border-0"
+            :allow="framePermissions"
+          ></iframe>
+          <button class="exit-full" aria-label="退出全屏" @click="toggleFullscreen"><Minimize2 :size="18" /></button>
+        </div>
       </template>
     </dialog>
   </div>
@@ -122,6 +156,16 @@ onBeforeUnmount(() => bootCtrl.abort())
   align-items: center;
   gap: 12px;
   padding: calc(env(safe-area-inset-top, 0px) + 8px) max(16px, env(safe-area-inset-right)) 8px max(16px, env(safe-area-inset-left));
+}
+.game-stage { position: relative; flex: 1; min-height: 0; background: #151413; }
+.game-stage.expanded { position: absolute; inset: 0; }
+.exit-full { display: none; }
+.game-stage:is(:fullscreen, .expanded) .exit-full {
+  display: grid; place-items: center; position: absolute; top: env(safe-area-inset-top, 0px);
+  left: 23%; width: 44px; height: 44px; background: #1118; border-radius: 0 0 12px 12px; color: white;
+}
+@media (pointer: coarse) {
+  .game-stage:is(:fullscreen, .expanded) .exit-full { left: 11%; }
 }
 .paper-page .game-tile { min-width: 0; padding: 9px 9px 13px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--sh-card); }
 .game-tile:hover { border-color: var(--primary-line); color: var(--primary); }

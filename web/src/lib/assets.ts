@@ -2,12 +2,14 @@ import { mapRepoPublicAssetUrl, normalizeAssetCdnBase } from '@/lib/publicAssetC
 
 declare const __REPO_PUBLIC_ASSETS__: readonly string[]
 declare const __BUILD_REV__: string
+declare const __PUBLIC_CDN__: string
 
 const repoPublicAssets = new Set<string>(
   typeof __REPO_PUBLIC_ASSETS__ === 'undefined' ? [] : __REPO_PUBLIC_ASSETS__,
 )
 
-let runtimeCdnBase = ''
+const defaultBase = typeof __PUBLIC_CDN__ === 'string' ? __PUBLIC_CDN__ : ''
+let runtimeCdnBase = defaultBase
 let cdnHintLinks: HTMLLinkElement[] = []
 
 function syncCdnHints(base: string): void {
@@ -35,15 +37,19 @@ function syncCdnHints(base: string): void {
   add('preconnect', true)
 }
 
-/** 由站点配置（后台「资源 CDN 基址」）在运行时设置；留空或非法时回退站内路径 */
+/** 后台的「资源 CDN 基址」留空或非法时使用构建默认值 */
 export function setAssetCdnBase(raw?: string | null): void {
-  runtimeCdnBase = normalizeAssetCdnBase(raw)
+  runtimeCdnBase = normalizeAssetCdnBase(raw) || defaultBase
   syncCdnHints(runtimeCdnBase)
 }
 
 /** 只把仓库 public/ 里存在的文件改写到 CDN，其余（dist /assets、Worker 等）原样返回 */
 export function publicAssetUrl(path: string): string {
   return mapRepoPublicAssetUrl(path, runtimeCdnBase, repoPublicAssets)
+}
+
+export function publicAssetUrls(path: string): string[] {
+  return [...new Set([publicAssetUrl(path), mapRepoPublicAssetUrl(path, defaultBase, repoPublicAssets)])]
 }
 
 /** 复用构建时的文件清单，列出指定 public 子目录下的相对路径。 */

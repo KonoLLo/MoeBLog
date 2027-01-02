@@ -172,9 +172,9 @@ export const INTEGRATION_FIELDS = [
   {
     key: 'asset_cdn_base',
     label: '资源 CDN 基址',
-    placeholder: 'https://cdn.example.com/gh/owner/repo@main/（留空走站内资源）',
+    placeholder: 'https://cdn.example.com/gh/owner/repo@main/',
     maxlength: 500,
-    hint: '可选。用于 public/ 下的 Live2D 运行时与模型、装饰插画、酒馆过场素材等，按仓库路径拼接 public/...；留空走站内路径，保存后刷新页面生效。',
+    hint: '可选。填写仓库根地址，自动追加 public/ 路径，加载字体、插画、模型和游戏等资源。留空使用构建时的默认地址，保存后刷新生效。',
   },
 ]
 

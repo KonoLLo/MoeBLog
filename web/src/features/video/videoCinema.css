@@ -62,6 +62,7 @@ body:has(.v-work.cinema) .back-top { display: none; }
   --cinema-hit: none;
 }
 .v-work.cinema .v-main:has(.video-touch-locked) .v-cinema-top,
+.v-work.cinema .v-main:has(:is(.shaka-context-menu,.shaka-overflow-menu,.shaka-settings-menu):not(.shaka-hidden)) .v-cinema-top,
 .v-work.cinema.is-clean :is(.v-cinema-top,.shaka-controls-container,.video-touch-lock) { visibility: hidden; }
 .v-work.cinema .v-main:has(.video-touch-locked) .v-cinema-outside { display: none; }
 .v-cinema-title {
@@ -114,7 +115,7 @@ body:has(.v-work.cinema) .back-top { display: none; }
   z-index: 2;
   background: transparent;
 }
-.v-work.cinema .v-cinema-outside { inset-block: calc(var(--cinema-top) + 44px) var(--cinema-bottom); }
+.v-work.cinema .v-cinema-outside { inset-block: calc(var(--cinema-top) + 44px) var(--menu-bottom, var(--cinema-bottom)); }
 
 /* 浮层仅占影片一角。固定后移入网格，视频保持原始宽高比。 */
 .v-work.cinema .v-side:not(.open) { display: none; }
@@ -139,10 +140,10 @@ body:has(.v-work.cinema) .back-top { display: none; }
 .v-work.cinema .v-side {
   position: absolute;
   z-index: 6;
-  right: var(--cinema-right);
-  bottom: var(--cinema-bottom);
-  width: var(--cinema-width);
-  max-height: calc(100% - var(--cinema-top) - var(--cinema-bottom) - 48px);
+  right: clamp(var(--cinema-right), var(--drawer-right, var(--cinema-right)), 100% - var(--cinema-width) - 8px);
+  bottom: var(--menu-bottom, var(--cinema-bottom));
+  width: min(var(--cinema-width), 100% - var(--cinema-right) - 8px);
+  max-height: calc(100% - var(--cinema-top) - var(--menu-bottom, var(--cinema-bottom)) - 48px);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -204,21 +205,14 @@ body:has(.v-work.cinema) .back-top { display: none; }
   .v-work.cinema .v-cinema-actions button { padding-inline: 6px; }
 }
 @media (max-width: 760px) and (orientation: portrait) {
-  .v-work.cinema .v-grid { grid-template-rows: minmax(0, 1fr) auto; }
   .v-work.cinema .v-side {
-    position: relative;
-    inset: auto;
-    width: 100%;
     max-height: 48dvh;
-    padding-bottom: env(safe-area-inset-bottom);
-    border-radius: 18px 18px 0 0;
   }
   .v-work.cinema .v-eps { max-height: 30dvh; }
-  .v-work.cinema .v-cinema-outside { display: none; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   .v-work.cinema { --cinema-width: min(300px, 53vw); --cinema-bottom: max(72px, calc(64px + env(safe-area-inset-bottom))); }
-  .v-work.cinema .v-side { max-height: calc(100% - var(--cinema-bottom) - var(--cinema-top) - 44px); }
+  .v-work.cinema .v-side { max-height: calc(100% - var(--menu-bottom, var(--cinema-bottom)) - var(--cinema-top) - 44px); }
   .v-work.cinema .v-panel { padding-inline: 12px; }
   .v-work.cinema .v-panel-bar { padding-top: 0; margin-bottom: 5px; }
   .v-work.cinema .v-subbar { margin-bottom: 6px; }

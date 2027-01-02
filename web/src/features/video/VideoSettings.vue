@@ -17,20 +17,29 @@ const {
   stats, metrics, video, mode, direct = ref(''), episodeKey, localChange, embeddedActive, copyLink = async () => '', playerBox, failure,
 } = props.player
 const sections = ['播放', '字幕', '选集', '换源', '更多'] as const
-type Section = typeof sections[number] | '诊断' | '外播'
+type Section = typeof sections[number] | '外播'
 const section = ref<Section>('播放')
 const heading = computed(() => ({
   '播放': '播放偏好', '字幕': '字幕', '选集': '选集', '换源': props.privateLibrary ? '版本与音轨' : '换源',
-  '更多': '更多功能', '诊断': '播放诊断', '外播': '外部播放与复制链接',
+  '更多': '更多功能', '外播': '外部播放与复制链接',
 })[section.value])
 // 未就绪或加载失败时才通过独立设置按钮进入，保留完整导航。
 const fallback = ref(false)
 const panel = ref<HTMLElement>()
-const pinnedStats = ref(false)
+const pinned = ref<'播放统计信息' | '播放诊断' | null>(null)
+const anchor = ref('gear')
 const tracks = computed(() => props.controls?.subtitles.value || [])
 const activeTrack = computed(() => tracks.value.find(t => t.active)?.id ?? -1)
 const info = computed(() => Object.entries(metrics.value ?? {}).filter(([, value]) => !!value))
-function open(name: Section) {
+function open(name: Section, trigger?: Event) {
+  if (trigger) {
+    props.controls?.closeMenus()
+    if (settingsOpen.value && section.value === name) {
+      settingsOpen.value = false
+      return
+    }
+  }
+  anchor.value = trigger ? name === '字幕' ? 'sub' : name === '选集' ? 'eps' : 'src' : 'gear'
   section.value = name
   settingsOpen.value = true
 }
@@ -39,11 +48,13 @@ function action(name: PlayerAction) {
     case 'moe_sub': return open('字幕')
     case 'moe_play': return open('播放')
     case 'moe_more': return open('更多')
-    case 'moe_diagnose': return open('诊断')
-    case 'moe_stats':
-      pinnedStats.value = !pinnedStats.value
+    case 'moe_diagnose':
+    case 'moe_stats': {
+      const title = name === 'moe_stats' ? '播放统计信息' : '播放诊断'
+      pinned.value = pinned.value === title ? null : title
       settingsOpen.value = false
       return
+    }
     case 'moe_external': if (!props.privateLibrary) open('外播'); return
     case 'moe_copy':
       if (!props.privateLibrary) void copyLink('direct').then(message => toast(message, 'info'))
@@ -58,18 +69,25 @@ function saveFrame() {
   } catch { /* 跨域直连视频可能禁止读取画面 */ }
   toast('当前视频无法保存画面', 'info')
 }
-defineExpose({ open, action, openFallback() { fallback.value = true; open('播放') } })
-watchEffect(() => { showDiagnostics.value = pinnedStats.value || (settingsOpen.value && section.value === '诊断') })
+defineExpose({ open, action, section, openFallback() { fallback.value = true; open('播放') } })
+watchEffect(() => { showDiagnostics.value = !!pinned.value })
 onBeforeUnmount(() => { showDiagnostics.value = false })
 watch(section, () => { panel.value?.querySelectorAll('.vs-body').forEach(el => { el.scrollTop = 0 }) }, { flush: 'post' })
 watch(settingsOpen, async open => {
+  const restore = panel.value?.contains(document.activeElement)
   if (!open) {
     section.value = '播放'
     fallback.value = false
   }
   await nextTick()
   if (open) panel.value?.focus({ preventScroll: true })
-  else playerBox.value?.parentElement?.querySelector<HTMLElement>('.shaka-overflow-menu-button, .v-settings-trigger')?.focus({ preventScroll: true })
+  else if (restore && !props.controls?.menuOpen()) {
+    const target = { sub: '.v-subtitle', eps: '.v-cinema-eps', src: '.v-cinema-src' }[anchor.value] || '.shaka-overflow-menu-button'
+    const parent = playerBox.value?.parentElement
+    const trigger = parent?.querySelector<HTMLElement>(target)
+    const button = trigger?.offsetWidth ? trigger : parent?.querySelector<HTMLElement>('.v-settings-trigger, .shaka-overflow-menu-button')
+    button?.focus({ preventScroll: true })
+  }
 })
 
 function toggleWebFull() {
@@ -77,31 +95,24 @@ function toggleWebFull() {
   settingsOpen.value = false
 }
 
-function moveFocus(event: KeyboardEvent) {
-  const controls = Array.from(panel.value?.querySelectorAll<HTMLElement>('button:enabled, input:enabled, select:enabled, a[href]') || [])
-    .filter(el => el.getClientRects().length)
-  const i = controls.indexOf(document.activeElement as HTMLElement)
-  if (event.shiftKey && i <= 0) {
-    event.preventDefault()
-    controls.at(-1)?.focus()
-  } else if (!event.shiftKey && i === controls.length - 1) {
-    event.preventDefault()
-    controls[0]?.focus()
-  }
-}
 </script>
 
 <template>
-  <aside v-if="pinnedStats && video" class="vs-stats" aria-label="播放统计信息">
-    <button type="button" aria-label="关闭播放统计" @click="pinnedStats = false"><X :size="16" /></button>
-    <strong>播放统计信息</strong>
-    <p>{{ stats }}</p>
+  <aside v-if="pinned && (video || pinned === '播放诊断')" class="vs-stats" :aria-label="pinned">
+    <button type="button" :aria-label="'关闭' + pinned" @click="pinned = null"><X :size="16" /></button>
+    <strong>{{ pinned }}</strong>
+    <template v-if="pinned === '播放诊断'">
+      <p>Shaka Player · {{ failure ? '播放失败' : mode === 'direct' ? '直连播放' : mode === 'proxy' ? '经代理播放' : '等待播放' }}</p>
+      <p v-if="failure">{{ failure }}</p>
+    </template>
+    <p v-if="stats">{{ stats }}</p>
     <dl><div v-for="[key, value] in info" :key="key"><dt>{{ key }}</dt><dd>{{ value }}</dd></div></dl>
   </aside>
   <!-- 与 Shaka 容器同级，切换线路或关闭设置不会卸载本地字幕。 -->
-  <div v-show="settingsOpen" class="vs-backdrop" @click.self="settingsOpen = false">
-    <section ref="panel" role="dialog" aria-modal="true" :aria-label="heading" tabindex="-1" class="vs-panel"
-      @keydown.stop @keydown.esc.prevent="settingsOpen = false" @keydown.tab="moveFocus">
+  <div v-show="settingsOpen" class="vs-backdrop" :class="{ 'vs-fallback': fallback }" @click.self="settingsOpen = false">
+    <section ref="panel" role="dialog" :aria-label="heading" tabindex="-1" class="vs-panel"
+      :style="{ '--anchor-right': 'var(--' + anchor + '-right, 8px)' }"
+      @keydown.stop @keydown.esc.prevent="settingsOpen = false">
       <header class="vs-head">
         <template v-if="fallback">
           <button v-for="name in sections" :key="name" type="button" :aria-pressed="section === name" @click="section = name">
@@ -109,7 +120,7 @@ function moveFocus(event: KeyboardEvent) {
           </button>
         </template>
         <template v-else>
-          <button v-if="section === '诊断' || section === '外播'" type="button" aria-label="返回更多功能" @click="open('更多')"><ChevronLeft :size="18" /></button>
+          <button v-if="section === '外播'" type="button" aria-label="返回更多功能" @click="open('更多')"><ChevronLeft :size="18" /></button>
           <strong>{{ heading }}</strong>
         </template>
         <button class="vs-close" type="button" aria-label="关闭播放设置" @click="settingsOpen = false"><X class="size-4" /></button>
@@ -132,8 +143,8 @@ function moveFocus(event: KeyboardEvent) {
         <p class="vs-note">适用于 Shaka 加载的 HLS 和 DASH 分片。</p>
         <button v-if="!privateLibrary && direct" class="vs-action" @click="section = '外播'"><ExternalLink :size="16" />外部播放与复制链接<ChevronRight :size="16" /></button>
         <button class="vs-action" :disabled="!video" @click="saveFrame"><Camera :size="16" />保存当前画面</button>
-        <button class="vs-action" :disabled="!video" @click="action('moe_stats')"><ChartNoAxesColumn :size="16" />{{ pinnedStats ? '隐藏' : '显示' }}播放统计信息</button>
-        <button class="vs-action" @click="section = '诊断'"><Activity :size="16" />播放诊断<ChevronRight :size="16" /></button>
+        <button class="vs-action" :disabled="!video" @click="action('moe_stats')"><ChartNoAxesColumn :size="16" />{{ pinned === '播放统计信息' ? '隐藏' : '显示' }}播放统计信息</button>
+        <button class="vs-action" @click="action('moe_diagnose')"><Activity :size="16" />{{ pinned === '播放诊断' ? '隐藏' : '显示' }}播放诊断</button>
       </div>
       <div v-show="section === '字幕' || section === '外播'" class="vs-body">
         <label v-if="section === '字幕' && tracks.length" class="vs-row">内置字幕
@@ -145,13 +156,6 @@ function moveFocus(event: KeyboardEvent) {
         <button v-if="privateLibrary && section === '字幕'" class="vs-action" @click="section = '换源'">Emby 服务端字幕<ChevronRight :size="16" /></button>
         <VideoExtras :video="video" :direct="privateLibrary ? '' : direct" :episode-key="episodeKey" :embedded-active="embeddedActive"
           :copy-link="copyLink" :external-only="section === '外播'" @local-change="localChange" />
-      </div>
-      <div v-show="section === '诊断'" class="vs-body">
-        <div class="vs-row"><b>Shaka Player</b>{{ mode === 'direct' ? '直连播放' : mode === 'proxy' ? '经代理播放' : failure ? '播放失败' : '等待播放' }}</div>
-        <p v-if="stats || failure" class="vs-note">{{ failure || stats }}</p>
-        <dl>
-          <div v-for="[key, value] in info" :key="key" class="vs-row"><dt>{{ key }}</dt><dd>{{ value }}</dd></div>
-        </dl>
       </div>
       <div v-if="settingsOpen && section === '选集'" class="vs-body vs-tools">
         <slot name="episodes" />
@@ -166,19 +170,18 @@ function moveFocus(event: KeyboardEvent) {
 <style>
 .vs-backdrop {
   position: absolute;
-  inset: 0;
+  inset: 6px 0 var(--menu-bottom, 6px);
   z-index: 10;
-  display: flex;
-  justify-content: flex-end;
-  align-items: flex-end;
-  padding: 8px;
-  background: rgb(0 0 0 / 18%);
 }
+.vs-backdrop.vs-fallback { bottom: 6px; }
 .vs-panel {
+  position: absolute;
+  bottom: 0;
+  right: clamp(6px, var(--anchor-right), 100% - 346px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  width: min(340px, 100%);
+  width: min(340px, 100% - 12px);
   max-height: 100%;
   container-type: inline-size;
   border-radius: 14px;
@@ -259,18 +262,18 @@ function moveFocus(event: KeyboardEvent) {
 .vs-stats dt { flex:none; color:#bacbdb; }
 .vs-stats dd { overflow-wrap:anywhere; text-align:right; }
 .cinema .player:not(:fullscreen,.v-web-full) .vs-stats { top: calc(var(--cinema-top) + 48px); max-height: calc(100% - 130px); }
-.v-work.is-clean .vs-stats,
+.v-work:is(.is-clean,.has-player-panel) .vs-stats,
 .player:has(.video-touch-locked, .shaka-overflow-menu:not(.shaka-hidden), .shaka-settings-menu:not(.shaka-hidden), .shaka-context-menu:not(.shaka-hidden)) .vs-stats { display:none; }
 :fullscreen .vs-web { display: none; }
 @media (max-width: 640px) {
   .player:not(:fullscreen,.v-web-full) .vs-stats { left: 8px; top: 4px; }
   .v-work:not(.cinema) .player:not(:fullscreen,.v-web-full) .vs-stats {
-    width: calc(100% - 16px); max-height: calc(50% - 34px);
+    width: min(310px, 100% - 16px); max-height: calc(100% - var(--menu-bottom, 56px) - 8px);
     padding: 6px 10px; line-height: 1.35;
   }
   .vs-stats button { padding: 10px; }
-  .vs-backdrop { padding: 0; }
   .vs-panel { border-radius: 10px; }
+  .vs-body { padding: 4px 10px 8px; }
   .vs-row { min-height: 46px; }
   .vs-panel input[type=number] { font-size: 16px; }
   .vs-panel :is(.vs-head button,.vs-body button.vs-action,.vs-body input[type=number],.vs-body select) { min-height: 44px; }

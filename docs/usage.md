@@ -497,14 +497,14 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 1. 先单独打开拼接后的图片地址，确认返回图片。保存基址并刷新网站，在浏览器开发者工具的网络面板确认请求中只有一层 `public/`。
 2. 使用内置 Whale 模型时，保留完整的 `public/deco/Whale/` 目录，注意大小写。模型 JSON、贴图、表情和动作都需可访问。启用 Live2D 后在桌面前台检查，手机默认收起，管理后台不展示。
-3. **正式构建不包含 Whale 模型本体**。没有仓库 CDN 时，可填自己托管的完整模型地址，或关闭 Live2D。本地开发能看到默认模型，不能据此判断线上模型已经可用。
-4. 使用固定版本的 CDN 时，发布新资源后同步更新版本。要停用仓库 CDN，清空基址并保存，同时确认模型仍有可用地址。
+3. **正式构建默认不打包 `public/` 下的文件**。后台留空时使用构建默认地址。默认根据 GitHub 仓库名生成 jsDelivr 的 `@main` 地址，无法识别仓库时使用 KonoLLo/MoeBlog。新资源需要先发布到对应仓库，CDN 缓存更新可能有延迟。
+4. 使用私有仓库、大文件或自建 CDN 时，可以在构建环境里填 `MOE_PUBLIC_CDN`，值为上表示例中的 HTTPS 仓库根地址。请确认 CDN 允许跨域读取，使用固定版本时记得更新版本号。如果希望全部由本站提供，构建时设置 `MOE_INCLUDE_PUBLIC=1` 并清空后台基址，部署前检查文件大小限制。本地开发默认读取本机文件。
 
 只有清单中的仓库资源参与映射。构建生成的 `/assets/`、书源沙箱、漫画 Worker、游戏页面和探针脚本沿用站内地址。详见[CDN 与同源资源](project-structure.md#cdn-与同源资源)。
 
 ### 小游戏与模拟器
 
-`/play/` 读取游戏清单。默认清单为空。如有自己制作或获授权的单文件 HTML 游戏，把文件放入 `web/src/features/games/standalone/`，并在 [games.json](../web/src/features/games/games.json) 登记文件名。例如放入 `puzzle.html` 后，可使用下面的清单。
+`/play/` 读取游戏清单。《余尽海岸》在打开时才会加载引擎和游戏内容。如有自己制作或获授权的单文件 HTML 游戏，把文件放入 `web/src/features/games/standalone/`，并在 [games.json](../web/src/features/games/games.json) 的 `games` 数组中追加一项。下面是只放一款拼图游戏的示例。
 
 ```json
 {
@@ -516,7 +516,24 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 重新构建部署后，确认 `/play/games.json` 返回新的清单，再从游戏页面打开。
 
-**模拟器** 从 `/gba/` 进入。把允许公开分发的游戏放到仓库根目录下的 `public/roms/`，可以按子目录整理。增删文件后重新构建并部署，游戏库会自动更新。文件名就是游戏名，不用编辑清单。点击游戏才会加载该文件。只想自己玩的游戏可用「选择游戏文件」在本机打开，无需上传。
+**模拟器** 从 `/gba/` 进入。先选平台，再点游戏卡片。游戏库每页三行，点击卡片才会下载游戏。退出后回到原来的页码。也可以选择本地游戏和所需的 BIOS 文件，无需上传。
+
+**给游戏库添加游戏**
+
+1. 把允许公开分发的文件按平台放到 `public/roms/`，例如 `fc/示例.nes`、`gba/冒险.gba` 或 `psp/赛车.iso`。原来直接放在根目录的 NES 游戏仍可识别。街机压缩包请保留原始文件名，放到 `arcade/` 或 `mame/`，根目录的 ZIP 默认按 GBA 处理。
+2. 同一目录放一张同名封面，例如 `fc/示例.webp`。支持 WebP、PNG、JPG、JPEG 和 AVIF，建议横向 4:3。
+3. 在 [roms.json](../web/src/features/games/roms.json) 中添加 `"fc/示例.nes": "在森林里收集宝物，找到回家的路。"`。不填时显示平台和文件格式。
+4. 发布资源并重新构建部署。若游戏超过 CDN 的文件限制，可直接选本地文件。
+
+模拟器选单第一行为 FC、SFC、GBA，第二行为 PSP、NDS、街机。平台封面放在 `public/covers/consoles/`。
+
+| 平台 | `public/roms/` 下的目录名 |
+| --- | --- |
+| FC、SFC | `fc`、`sfc` |
+| GBA、PSP、NDS | `gba`、`psp`、`nds` |
+| 街机 | `arcade`（FinalBurn Neo）、`mame`（MAME 2003 Plus）共用一个入口 |
+
+可选文件格式见 [平台列表](../web/src/features/games/platforms.ts)。模拟器从 EmulatorJS CDN 按需加载。PSP 需要 HTTPS、多线程支持和独立窗口，请允许本站打开新窗口。
 
 键盘用 WASD 移动，1 开始、2 选择，4 快速存档、5 快速读档。红白机的 J、K、L 分别为 B、A、双键同按，U、I、O 为对应连发。手机可在画面下方同时按方向和动作键，B+ 和 A+ 是连发键。之前保存过键位的浏览器可在模拟器的按键设置里重置为默认值。切换游戏前请先存档。
 

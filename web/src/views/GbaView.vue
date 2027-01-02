@@ -1,137 +1,175 @@
 <script setup lang="ts">
-import SectionArt from '@/components/SectionArt.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, Cpu, Loader2, Maximize2, Minimize2, Upload, X } from 'lucide-vue-next'
 import PageHeading from '@/components/PageHeading.vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Gamepad2, Loader2, Maximize2, Minimize2, Play, Search, Upload, X } from 'lucide-vue-next'
 import HandheldPad from '@/features/games/HandheldPad.vue'
-import { listPublicAssets, publicAssetUrl } from '@/lib/assets'
-import { loadSiteConfig } from '@/lib/siteConfig'
+import RomLibrary from '@/features/games/RomLibrary.vue'
+import { accepts, extension, platforms, romPath, type Game, type Platform } from '@/features/games/platforms'
+import { publicAssetUrls } from '@/lib/assets'
+import { useSiteConfig } from '@/lib/siteConfig'
 import { siteFont } from '@shared/appearance'
 
+const route = useRoute()
+const router = useRouter()
+const config = useSiteConfig()
+const system = computed(() => platforms.find(p => p.id === route.query.system))
+const accept = computed(() => [...new Set([...(system.value?.formats || []),'zip','7z'])].map(ext => '.' + ext).join(','))
 const frame = ref<HTMLIFrameElement>()
-const ready = ref(false)
-const failed = ref(false)
-const romName = ref('')
-const accept = '.gba,.gb,.gbc,.nes,.sfc,.smc,.zip,.bin'
-const extensions = new Set(accept.split(','))
-const library = listPublicAssets('roms')
-  .filter(path => extensions.has(path.slice(path.lastIndexOf('.')).toLowerCase()))
-  .map(path => {
-    const file = path.split('/').pop()!
-    const dot = file.lastIndexOf('.')
-    return { path, file, title: file.slice(0, dot), format: file.slice(dot + 1).toUpperCase() }
-  })
-  .sort((a, b) => a.title.localeCompare(b.title, 'zh-CN', { numeric: true }))
-type Game = typeof library[number]
-const query = ref('')
-const matches = computed(() => {
-  const keyword = query.value.toLowerCase().trim()
-  return library.filter(game => game.path.toLowerCase().includes(keyword))
-})
-const loading = ref('')
-const activePath = ref('')
-const error = ref('')
 const machine = ref<HTMLElement>()
+const romName = ref('')
+const bios = ref<File>()
 const expanded = ref(false)
+const ready = ref(false)
 const running = ref(false)
+const error = ref('')
+const loading = ref(false)
 let request: AbortController | undefined
 let timer: number | undefined
-let pendingRom: File | undefined
-const frameVersion = ref(0)
+let channel: BroadcastChannel | undefined
+let libraryY = 0
+type Payload = { type:'rom'; file:File; core:string; pad:boolean; bios?: File }
+let pending: Payload | undefined
 
-/** gba-frame.html 起来后会 postMessage 一条 gba-ready；它一直没来就说明页面没加载出来 */
+function select(p?: Platform) {
+  void router.push({name:'gba', query:p ? { system:p.id } : {}})
+}
+function reset() {
+  request?.abort()
+  pending = undefined
+  channel?.close()
+  channel = undefined
+  clearTimeout(timer)
+  romName.value = error.value = ''
+  expanded.value = loading.value = ready.value = running.value = false
+}
+watch(system, () => {
+  reset()
+  bios.value = undefined
+  window.scrollTo(0, 0)
+})
+function back() {
+  if (!romName.value) return select()
+  reset()
+  void nextTick(() => window.scrollTo(0, libraryY))
+}
 function onMessage(e: MessageEvent) {
-  if (e.origin !== window.location.origin || e.source !== frame.value?.contentWindow) return
-  if (e.data?.type === 'gba-started') {
-    running.value = true
-    return
-  }
-  if (e.data?.type !== 'gba-ready') return
+  if (e.origin !== location.origin || e.source !== frame.value?.contentWindow) return
+  if (e.data?.type === 'gba-started') running.value = true
+}
+function sendFile() {
+  const frameWindow = frame.value?.contentWindow
+  if (!frameWindow || !pending) return
+  clearTimeout(timer)
   ready.value = true
-  failed.value = false
-  clearTimeout(timer)
-  if (pendingRom) {
-    frame.value?.contentWindow?.postMessage({ type: 'rom', file: pendingRom }, window.location.origin)
-    pendingRom = undefined
-  }
+  frameWindow.postMessage({ type:'gba-ping', font:siteFont(config.value.site_font) }, location.origin)
+  frameWindow.postMessage(pending, location.origin)
+  pending = undefined
 }
 
-async function pingFrame() {
-  const config = await loadSiteConfig()
-  frame.value?.contentWindow?.postMessage({ type: 'gba-ping', font: siteFont(config.site_font) }, window.location.origin)
-}
-
-function waitForFrame() {
-  clearTimeout(timer)
-  timer = window.setTimeout(() => { if (!ready.value) failed.value = true }, 15000)
-}
-
-function pickRom(e: Event) {
+function pick(e: Event, isBios = false) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
-  if (!extensions.has(file.name.slice(file.name.lastIndexOf('.')).toLowerCase())) {
-    error.value = '暂不支持这种游戏文件，请重新选择。'
+  if (!file || !system.value) return
+  if (isBios) { bios.value = file; return }
+  if (!accepts(system.value, extension(file.name))) {
+    error.value = '请选择与当前平台匹配的游戏文件。'
     return
   }
-  start(file)
+  void play(file)
 }
 
-function start(file: File, path = '') {
-  request?.abort()
-  loading.value = error.value = ''
-  activePath.value = path
-  romName.value = file.name
-  running.value = false
-  // 仓库文件与本地文件共用同一入口，切换时释放旧核心和 Blob URL。
-  pendingRom = file
-  ready.value = false
-  failed.value = false
-  frameVersion.value++
-  waitForFrame()
-  void nextTick(() => machine.value?.scrollIntoView({ block: 'nearest' }))
-}
-
-async function loadGame(game: Game) {
-  if (loading.value === game.path) return
-  request?.abort()
-  const ctrl = new AbortController()
-  request = ctrl
-  loading.value = game.path
-  error.value = ''
-  const path = '/roms/' + game.path.split('/').map(encodeURIComponent).join('/')
-  // 仓库 CDN 未同步、不允许跨域或返回错误页面时，改用同站静态文件。
-  for (const url of new Set([publicAssetUrl(path), path])) {
+async function download(game: Game, signal: AbortSignal) {
+  for (const url of publicAssetUrls(romPath(game.path))) {
+    if (signal.aborted) break
     const attempt = new AbortController()
-    const timeout = window.setTimeout(() => attempt.abort(), url === path ? 30000 : 8000)
-    const cancel = () => attempt.abort()
-    ctrl.signal.addEventListener('abort', cancel)
+    const abort = () => attempt.abort()
+    signal.addEventListener('abort', abort)
+    // 只限制等待响应头的时间，光盘镜像下载可能较久。
+    const timeout = window.setTimeout(abort, 20000)
     try {
-      const response = await fetch(url, { signal: attempt.signal, credentials: 'omit' })
-      if (!response.ok || /text\/html/i.test(response.headers.get('content-type') || '')) continue
-      const blob = await response.blob()
-      if (!blob.size) continue
-      if (game.format === 'NES' && await blob.slice(0, 4).text() !== 'NES\x1a') continue
-      if (!ctrl.signal.aborted) start(new File([blob], game.file), game.path)
-      return
+      const res = await fetch(url, { signal:attempt.signal, credentials:'omit' })
+      clearTimeout(timeout)
+      if (!res.ok || /text\/html/i.test(res.headers.get('content-type') || '')) continue
+      const blob = await res.blob()
+      if (!blob.size || (extension(game.file) === 'nes' && await blob.slice(0,4).text() !== 'NES\x1a')) continue
+      return new File([blob], game.file)
     } catch {
-      if (ctrl.signal.aborted) return
+      if (signal.aborted) break
     } finally {
       clearTimeout(timeout)
-      ctrl.signal.removeEventListener('abort', cancel)
+      signal.removeEventListener('abort', abort)
     }
   }
-  if (!ctrl.signal.aborted) {
-    loading.value = ''
-    error.value = '《' + game.title + '》加载失败，请重新点选或选择本地文件。'
-  }
+  throw new Error('游戏文件加载失败，请检查资源 CDN，或选择本地文件。')
 }
 
+// 多线程核心在隔离页里运行。点击时立即打开窗口，等它就绪后再传文件，避免上传 ROM。
+function openPlayer(signal: AbortSignal) {
+  if (!window.isSecureContext || !window.BroadcastChannel || !crypto.randomUUID)
+    throw new Error('请使用新版浏览器通过 HTTPS 打开此平台。')
+  const id = crypto.randomUUID()
+  const port = new BroadcastChannel('moe-emu-' + id)
+  channel = port
+  const popup = window.open('/gba-frame.html#' + id, '_blank')
+  if (!popup) throw new Error('请允许本站打开游戏窗口，再试一次。')
+  return new Promise<void>((resolve, reject) => {
+    timer = window.setTimeout(() => reject(new Error('独立游戏页加载超时，请重试。')), 20000)
+    signal.addEventListener('abort', () => reject(new Error('已取消')), {once:true})
+    port.onmessage = e => {
+      if (e.data !== 'ready') return
+      clearTimeout(timer)
+      resolve()
+    }
+  })
+}
+
+async function play(game: Game | File) {
+  const p = system.value
+  if (!p || loading.value) return
+  error.value = ''
+  const ctrl = new AbortController()
+  request = ctrl
+  libraryY = window.scrollY
+  loading.value = true
+  try {
+    const player = p.threaded ? openPlayer(ctrl.signal) : undefined
+    const [file] = await Promise.all([game instanceof File ? game : download(game, ctrl.signal), player])
+    if (ctrl.signal.aborted) return
+    const core = game instanceof File ? p.core : game.core
+    const payload: Payload = { type:'rom', file, core, pad:p.pad, bios:bios.value }
+    if (p.threaded) {
+      channel?.postMessage(payload)
+      return
+    }
+    pending = payload
+    romName.value = file.name
+    timer = window.setTimeout(() => { if (!ready.value) error.value = '模拟器未能加载，请返回游戏库重试。' }, 15000)
+    await nextTick()
+    window.scrollTo(0, 0)
+    frame.value?.focus({preventScroll:true})
+  } catch (e) {
+    if (ctrl.signal.aborted) return
+    error.value = e instanceof Error ? e.message : '游戏加载失败'
+    channel?.postMessage({type:'error', message:error.value})
+    clearTimeout(timer)
+    ctrl.abort()
+  } finally {
+    if (request === ctrl) {
+      channel?.close()
+      channel = undefined
+      loading.value = false
+    }
+  }
+}
+function cancel() {
+  channel?.postMessage({ type:'error', message:'已取消加载，请关闭本页。' })
+  reset()
+}
 function padInput(buttons: number[]) {
   frame.value?.contentWindow?.postMessage({ type: 'gba-pad', buttons }, location.origin)
 }
-
 async function fullscreen() {
   if (document.fullscreenElement) await document.exitFullscreen()
   else if (expanded.value) expanded.value = false
@@ -141,107 +179,71 @@ async function fullscreen() {
   }
   frame.value?.focus()
 }
-
-onMounted(() => {
-  window.addEventListener('message', onMessage)
-  if (!library.length) waitForFrame()
-})
-
+onMounted(() => window.addEventListener('message', onMessage))
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage)
-  clearTimeout(timer)
-  request?.abort()
-  pendingRom = undefined
+  cancel()
 })
 </script>
 
 <template>
-  <section class="emu paper-page">
+  <section class="emu paper-page" :class="{ playing:romName, chooser:!system }">
     <header class="paper-toolbar mb-4">
-      <PageHeading section="gba" :note="library.length ? '共 ' + library.length + ' 款游戏' : '游戏文件只在本机读取'" />
-      <div class="emu-tools">
-        <label class="btn cursor-pointer">
-          <Upload class="size-4" />选择游戏文件
-          <input
-            id="rom-file"
-            type="file"
-            :accept="accept"
-            class="sr-only"
-            @change="pickRom"
-          />
-        </label>
-        <button v-if="romName" class="btn btn-soft" @click="fullscreen"><Maximize2 class="size-4" />全屏</button>
+      <PageHeading v-if="!system" section="gba" note="选择一台游戏机，进入游戏库" />
+      <div v-else class="heading">
+        <button class="ico" :aria-label="romName ? '返回游戏库' : '返回模拟器'" @click="back"><ArrowLeft :size="21" /></button>
+        <h1 class="h-sec truncate">{{ romName || system.label + ' 游戏库' }}</h1>
+      </div>
+      <div v-if="system" class="emu-tools">
+        <template v-if="romName">
+          <button class="btn btn-soft" @click="fullscreen"><Maximize2 class="size-4" />全屏</button>
+          <button class="btn btn-soft" @click="back"><X class="size-4" />退出游戏</button>
+        </template>
+        <button v-else-if="loading" class="btn btn-soft" @click="cancel"><Loader2 class="size-4 animate-spin" />取消加载</button>
+        <template v-else>
+          <button v-if="bios" class="btn btn-soft" @click="bios = undefined"><X :size="16" />移除 BIOS</button>
+          <label v-else-if="system.bios" class="btn btn-soft cursor-pointer"><Cpu :size="16" />选择 BIOS<input type="file" class="sr-only" @change="pick($event,true)" /></label>
+          <label class="btn cursor-pointer"><Upload class="size-4" />选择游戏文件
+            <input id="rom-file" type="file" :accept="accept" class="sr-only" @change="pick($event)" />
+          </label>
+        </template>
       </div>
     </header>
-
-    <div v-if="romName || !library.length" ref="machine" class="machine" :class="{ expanded, playing: romName }">
-      <button class="exit-full" aria-label="退出全屏" @click="fullscreen"><Minimize2 :size="20" /></button>
-      <div class="stage">
-        <iframe :key="frameVersion" ref="frame" src="/gba-frame.html" @load="pingFrame" title="模拟器" class="block h-full w-full border-0"></iframe>
-        <div v-if="failed" class="veil">模拟器页面没有加载出来，检查网络后刷新重试</div>
-        <div v-else-if="!ready" class="veil"><Loader2 class="size-5 animate-spin" />加载模拟器…</div>
-        <label v-else-if="!romName" for="rom-file" class="veil empty-screen">
-          <SectionArt section="gba" />
-          选择本机游戏文件开始
-        </label>
+    <p v-if="error" class="mb-3 text-sm text-red-600" role="alert">{{ error }}</p>
+    <div v-show="!romName">
+      <RomLibrary :system="system" @select="select" @play="play" />
+      <div v-if="system" class="instructions">
+        <p>{{ system.name }} · {{ accept.replaceAll(',', ' / ') }}</p>
+        <p v-if="system.bios">{{ bios ? '已选择 ' + bios.name : '部分游戏需要匹配的 BIOS，可从本机选择。' }}</p>
+        <p v-if="system.threaded">在独立窗口启动，需要支持多线程的浏览器。大文件建议从本机选择。</p>
+        <p v-if="system.id === 'arcade'">请保留街机压缩包的原始文件名。按 2 投币，按 1 开始。</p>
       </div>
-      <HandheldPad v-if="romName" :key="frameVersion" :name="romName" :ready="running" @input="padInput" />
     </div>
-
-    <p v-if="romName" class="mt-3 text-sm text-dim" role="status">当前游戏 · {{ romName }}</p>
-    <p v-if="error" role="alert" class="mt-3 text-sm">{{ error }}</p>
-    <section v-if="library.length" class="library" aria-label="游戏库">
-      <div class="paper-header mb-3">
-        <h2 class="h-sec flex items-center gap-2"><Gamepad2 :size="20" />游戏库</h2>
-        <div class="paper-search mt-3">
-          <Search class="pointer-events-none absolute left-4 size-4 text-dim" />
-          <input v-model="query" class="inp !pl-10" aria-label="搜索游戏" placeholder="搜索游戏…" />
-          <button v-if="query" class="ico" aria-label="清空搜索" @click="query = ''"><X :size="16" /></button>
+    <template v-if="romName && system">
+      <div ref="machine" class="machine" :class="{ expanded, handheld:system.pad }">
+        <button class="exit-full" aria-label="退出全屏" @click="fullscreen"><Minimize2 :size="20" /></button>
+        <div class="stage">
+          <iframe ref="frame" src="/gba-frame.html" @load="sendFile" title="模拟器" class="block h-full w-full border-0"></iframe>
+          <div v-if="!ready" class="veil"><Loader2 class="size-5 animate-spin" />加载模拟器…</div>
         </div>
+        <HandheldPad v-if="system.pad" :core="system.core" :ready="running" @input="padInput" />
       </div>
-      <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-        <button v-for="game in matches" :key="game.path" class="rom" :title="game.path"
-          :aria-current="activePath === game.path" :aria-busy="loading === game.path" @click="loadGame(game)">
-          <Loader2 v-if="loading === game.path" class="size-4 animate-spin" />
-          <Play v-else :size="15" />
-          <span>{{ game.title }}</span>
-          <small>{{ game.format }}</small>
-        </button>
+      <div class="instructions">
+        <p class="keyboard">移动 WASD　动作 J K L U I O　开始 1　{{ system.id === 'arcade' ? '投币' : '选择' }} 2</p>
+        <p v-if="system.core === 'nes'" class="keyboard">红白机用 J、K 控制 B、A，L 同时按下两键。U、I、O 对应连发。</p>
+        <p v-if="system.pad" class="touch-help">按住方向键可滑动换向，支持同时按下多个键。</p>
+        <p>退出游戏前请先存档。</p>
       </div>
-      <p v-if="!matches.length" class="empty">没有匹配的游戏</p>
-    </section>
-
-    <div class="instructions">
-      <p>支持掌机、家用机、街机等平台。首次启动需要联网加载模拟器。</p>
-      <p class="keyboard">移动 WASD　动作 J K L U I O　开始 1　选择 2</p>
-      <p class="keyboard">红白机用 J、K 控制 B、A，L 同时按下两键。U、I、O 对应连发。</p>
-      <p class="touch-help">按住方向键可滑动换向，B+、A+ 为连发键。</p>
-      <p>切换游戏前请先存档。</p>
-    </div>
+    </template>
   </section>
 </template>
 
 <style scoped>
-/* 画面是 3:2，宽度要同时受视口高度约束，不然一屏放不下 */
-.emu {
-  max-width: clamp(min(100%, 480px), calc((100dvh - 210px) * 1.5), 960px);
-  margin-inline: auto;
-}
-
-.emu-tools { display:flex; gap:8px; flex-wrap:wrap; }
-.library { margin-top: 20px; }
-.rom {
-  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 54px; padding: 9px 12px;
-  text-align: left; background: var(--surface); border: 1px solid var(--line);
-  border-radius: 12px; box-shadow: var(--sh-card); font-size: 15px; font-weight: 600;
-}
-.rom span { line-height: 1.4; }
-.rom svg { color: var(--primary); flex: none; }
-.rom small { margin-left: auto; color: var(--dim); font: 11px ui-monospace,monospace; }
-.rom[aria-current=true], .rom:focus-visible { background: var(--primary-soft); border-color: var(--primary); }
-.rom[aria-current=true] svg { fill: currentColor; }
-@media (hover:hover) { .rom:hover { border-color: var(--primary); color: var(--primary-deep); } }
-@media (max-width: 480px) { .rom small { display: none; } }
+.emu.chooser { max-width:1120px; margin-inline:auto }
+.emu.playing { max-width:clamp(min(100%,480px),calc((100dvh - 210px) * 1.5),960px); margin-inline:auto }
+.heading,.emu-tools { display:flex; align-items:center; gap:8px; min-width:0 }
+.heading { flex:1 }
+.emu-tools { flex-wrap:wrap }
 .machine { position: relative; scroll-margin-top: 88px; }
 .exit-full { display:none; }
 .touch-help { display:none; }
@@ -259,7 +261,7 @@ onBeforeUnmount(() => {
 @media (pointer: coarse) {
   .touch-help { display:block; }
   .keyboard { display:none; }
-  .machine.playing {
+  .machine.handheld {
     --shell: #ddf3e9; --rim: #97c9bc; --ink: #263f46; --print: #406660;
     --recess: #335b541c; --glint: #fff9;
     padding: 12px 12px 15px;
@@ -268,21 +270,21 @@ onBeforeUnmount(() => {
     box-shadow: inset 0 0 0 2px var(--ink), inset 0 5px 0 var(--glint), inset 0 -6px 0 var(--rim), 0 5px 10px #1935311a;
     -webkit-touch-callout:none; -webkit-user-select:none; user-select:none;
   }
-  :global(html[data-theme="dark"] .machine.playing) {
+  :global(html[data-theme="dark"] .machine.handheld) {
     --shell: #294447; --rim: #162e34; --print: #c6e4da;
     --recess: #051c2459; --glint: #ffffff18;
   }
-  .machine.playing .stage {
+  .machine.handheld .stage {
     border: 9px solid #263b41; aspect-ratio: 4/3; border-radius: 15px;
     box-shadow: 0 0 0 2px #13292e, 0 4px 0 var(--glint);
   }
-  .machine.playing:is(:fullscreen,.expanded) {
+  .machine.handheld:is(:fullscreen,.expanded) {
     border-radius:0; box-shadow:none; padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
       max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
   }
 }
 @media (pointer:coarse) and (orientation:landscape) {
-  .machine.playing:is(:fullscreen,.expanded) {
+  .machine.handheld:is(:fullscreen,.expanded) {
     --wing:clamp(128px,20vw,168px);
     padding-left:calc(var(--wing) + max(10px,env(safe-area-inset-left)));
     padding-right:calc(var(--wing) + max(10px,env(safe-area-inset-right)));
@@ -300,7 +302,6 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 1px var(--line), 0 3px 0 var(--line);
   background: #0d0f14;
 }
-
 .veil {
   position: absolute;
   inset: 0;
@@ -314,12 +315,5 @@ onBeforeUnmount(() => {
   font-size: 14px;
   text-align: center;
 }
-.empty-screen {
-  cursor: pointer;
-  flex-direction: column;
-  background: radial-gradient(var(--line) 1px, transparent 1px) center / 16px 16px, var(--surface-2);
-  font-size: 16px;
-}
-.empty-screen svg { width: clamp(72px, 12vw, 130px); }
-.empty-screen:hover { color: var(--primary-deep); }
+
 </style>

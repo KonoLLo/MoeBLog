@@ -1,4 +1,4 @@
-/gba-frame.html
+/gba-frame*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: credentialless
   Cache-Control: public, max-age=0, must-revalidate
@@ -59,6 +59,9 @@
 
 /play/games.json
   Cache-Control: public, max-age=300, stale-while-revalidate=3600
+
+/games/minidayz/v1/*
+  Cache-Control: public, max-age=31536000, immutable
 
 /monitor/agent.sh
   Cache-Control: public, max-age=300, stale-while-revalidate=3600

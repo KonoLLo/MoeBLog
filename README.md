@@ -100,7 +100,8 @@ npm run dev
 </details>
 
 - [项目结构与资源路径](docs/project-structure.md)说明如何定位业务代码、调整静态资源和检查构建。
-- [CDN 与 Live2D](docs/usage.md#cdn-与-live2d)说明仓库根地址的填法。内置 Whale 模型不进入正式构建，线上使用时需准备 CDN 或独立模型地址。
+- [CDN 与 Live2D](docs/usage.md#cdn-与-live2d)介绍资源地址设置。正式构建默认从仓库 CDN 读取 `public/` 资源，不把这些文件复制到部署包。
+- [小游戏与模拟器](docs/usage.md#小游戏与模拟器)介绍如何添加游戏、封面和简介，也可以直接打开本机的游戏文件。
 - [详细使用教程](docs/usage.md)包含后台菜单、发文示例、可选服务、升级和故障排查。
 
 ## 💜 致谢与许可

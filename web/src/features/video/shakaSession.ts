@@ -27,7 +27,7 @@ class PlayerMenuItem extends shaka.ui.Element {
     const button = document.createElement('button')
     button.type = 'button'
     button.className = action
-    if (action !== 'moe_stats' && action !== 'moe_copy') button.setAttribute('aria-haspopup', 'dialog')
+    if (!['moe_stats', 'moe_diagnose', 'moe_copy'].includes(action)) button.setAttribute('aria-haspopup', 'dialog')
     new shaka.ui.Icon(button, menuItems[action][1])
     const label = document.createElement('span')
     label.textContent = menuItems[action][0]
@@ -57,6 +57,7 @@ export interface CinemaControls {
   show: () => void
   hide: () => void
   menuOpen: () => boolean
+  closeMenus: () => void
 }
 class CinemaSlot extends shaka.ui.Element {
   constructor(parent: HTMLElement, controls: shaka.ui.Controls) {
@@ -73,11 +74,11 @@ class CinemaSlot extends shaka.ui.Element {
       this.eventManager?.listen(player, 'loaded', refresh)
       refresh()
     }
-    // 触屏转向和浮层移动会产生一次延迟的 pointerleave。只补偿本次操作中
-    // 已排队的隐藏事件，之后仍由 Shaka 处理三秒淡出、暂停和点击收起。
+    // 自定义弹层在 Shaka 外部。弹层展开期间和触屏转向的短暂窗口内保留控件。
     let visibleSince = -Infinity
     this.eventManager?.listen(controls, 'hidingui', () => {
-      if (performance.now() - visibleSince > 300) return
+      if (performance.now() - visibleSince > 300 && !controls.anyContextMenusAreOpen() &&
+          !mount.closest('.v-work')?.matches('.has-player-panel')) return
       visibleSince = -Infinity
       queueMicrotask(() => { if (mount.isConnected) controls.showUI() })
     })
@@ -96,6 +97,7 @@ class CinemaSlot extends shaka.ui.Element {
         show() { visibleSince = performance.now(); controls.showUI() },
         hide() { visibleSince = -Infinity; controls.hideUI() },
         menuOpen: () => controls.anySettingsMenusAreOpen() || controls.anyContextMenusAreOpen(),
+        closeMenus() { controls.hideSettingsMenus(); controls.hideContextMenus() },
       },
     }))
   }
@@ -154,6 +156,7 @@ export function createShakaSession(opts: ShakaOptions) {
     contextMenuElements: ['moe_play', 'moe_more', 'loop', 'picture_in_picture', 'copy_video_frame', 'save_video_frame',
       ...(opts.privateLibrary ? [] : ['moe_copy', 'moe_external']), 'moe_stats', 'moe_diagnose'],
     customContextMenu: !mobile,
+    menuOpenUntilUserClosesIt: true,
     trackLabelFormat: quality, textTrackLabelFormat: quality,
     playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
     playbackRateSliderMax: 2, playbackRateSliderStep: 0.25,

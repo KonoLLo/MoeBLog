@@ -23,6 +23,63 @@ export function useVideoCinema(sideTab: Ref<Tab>, epsMenu: Ref<boolean>, setting
   const center = computed(() => slot.value?.center)
   let scrollTop = 0
 
+  // 控件栏在宽屏上有最大宽度，转屏和折叠按钮也会改变锚点。
+  watch(toolbar, (mount, _, cleanup) => {
+    const bar = mount?.closest<HTMLElement>('.shaka-bottom-controls')
+    const player = bar?.closest<HTMLElement>('.player')
+    const grid = player?.closest<HTMLElement>('.v-grid')
+    if (!bar || !player || !grid || !mount) return
+    const measure = () => {
+      const bounds = player.getBoundingClientRect()
+      const rect = bar.getBoundingClientRect()
+      if (!rect.height) return
+      grid.style.setProperty('--menu-bottom', Math.round(bounds.bottom - rect.top + 6) + 'px')
+      const gear = bar.querySelector('.shaka-overflow-menu-button')?.getBoundingClientRect()
+      if (player.querySelector('.shaka-context-menu:not(.shaka-hidden)')) slot.value?.closeMenus()
+      for (const [name, selector] of Object.entries({
+        gear: '.shaka-overflow-menu-button', eps: '.v-cinema-eps', src: '.v-cinema-src', sub: '.v-subtitle',
+      })) {
+        const button = bar.querySelector(selector)?.getBoundingClientRect()
+        const right = button?.width ? button.right : gear?.right ?? rect.right
+        grid.style.setProperty('--' + name + '-right', Math.max(6, Math.round(bounds.right - right - 6)) + 'px')
+      }
+    }
+    const observer = new ResizeObserver(measure)
+    for (const el of [player, bar, mount]) observer.observe(el)
+    cleanup(() => {
+      observer.disconnect()
+      for (const key of ['menu-bottom','gear-right','eps-right','src-right','sub-right']) grid.style.removeProperty('--' + key)
+    })
+  }, { flush: 'post' })
+
+  function onContextMenu(event: MouseEvent) {
+    const host = main.value?.querySelector('.shaka-controls-container')
+    const menu = host?.querySelector<HTMLElement>('.shaka-context-menu:not(.shaka-hidden)')
+    if (!menu || !host || !(event.target instanceof Node) || !host.contains(event.target)) return
+    dismissFloating()
+    settingsOpen.value = false
+    wake()
+    // Shaka 的默认高度只计算了鼠标一侧。先测量完整菜单，再移进可见画面。
+    const rect = host.getBoundingClientRect()
+    const top = Math.max(0, -rect.top) + 6
+    const bar = host.querySelector('.shaka-bottom-controls')?.getBoundingClientRect()
+    const bottom = Math.min(bar?.top ?? rect.bottom, window.innerHeight) - rect.top - 6
+    const space = Math.max(0, Math.floor(bottom - top))
+    menu.style.maxHeight = space + 'px'
+    menu.classList.remove('v-two-columns')
+    if (menu.scrollHeight > menu.clientHeight && rect.width >= 328) menu.classList.add('v-two-columns')
+    const x = event.clientX - rect.left
+    const y = event.clientY - rect.top
+    const w = menu.offsetWidth
+    const h = menu.offsetHeight
+    const left = x + w + 6 > rect.width && x >= rect.width / 2 ? x - w : x
+    const above = y + h > bottom && y - top > bottom - y
+    menu.style.right = menu.style.bottom = 'auto'
+    menu.style.left = Math.max(6, Math.min(left, rect.width - w - 6)) + 'px'
+    menu.style.top = Math.max(top, Math.min(above ? y - h : y, bottom - h)) + 'px'
+    menu.scrollTop = 0
+  }
+
   function attachControls(event: Event) {
     slot.value = (event as CustomEvent<CinemaControls | null>).detail
     if (!slot.value) clean.value = false
@@ -58,13 +115,19 @@ export function useVideoCinema(sideTab: Ref<Tab>, epsMenu: Ref<boolean>, setting
     if (!pinned.value) closePanel()
   }
   function toggleTab(tab: Tab) {
+    settingsOpen.value = false
     if (drawerOpen.value && sideTab.value === tab) return closePanel()
     sideTab.value = tab
     drawerOpen.value = true
     wake()
   }
   function onPlayerClick(event: MouseEvent) {
-    if (!drawerOpen.value || !(event.target instanceof Element)) return
+    if (!(event.target instanceof Element)) return
+    if (event.target.closest('.shaka-bottom-controls') && !event.target.closest('.v-cinema-actions')) {
+      settingsOpen.value = false
+      if (slot.value?.menuOpen() && !event.target.closest('.shaka-overflow-menu-button')) slot.value.closeMenus()
+    }
+    if (!drawerOpen.value) return
     if (event.target.closest('.video-touch-lock')) closePanel()
     else if (event.target.closest('.shaka-overflow-menu-button, .shaka-fullscreen-button, .v-settings-trigger')) dismissFloating()
   }
@@ -112,8 +175,7 @@ export function useVideoCinema(sideTab: Ref<Tab>, epsMenu: Ref<boolean>, setting
   }
   watch([settingsOpen, webFull], ([settings, full], [wasOpen]) => {
     if (settings || full) dismissFloating()
-    // 对话框关闭时，等播放器解除 inert，再恢复 Shaka 控件和键盘操作。
-    if (wasOpen && !settings) void nextTick(() => {
+    if (settings !== wasOpen) void nextTick(() => {
       if (slot.value?.mount.isConnected) slot.value.show()
     })
   })
@@ -128,6 +190,6 @@ export function useVideoCinema(sideTab: Ref<Tab>, epsMenu: Ref<boolean>, setting
   })
   return {
     cinema, entry, main, side, drawerOpen, canPin, pinned, toolbar, center, slot, clean,
-    attachControls, enter, leave, closePanel, dismissFloating, toggleTab, openSources, togglePin, hideControls, wake, onPlayerClick,
+    attachControls, enter, leave, closePanel, dismissFloating, toggleTab, openSources, togglePin, hideControls, wake, onPlayerClick, onContextMenu,
   }
 }
