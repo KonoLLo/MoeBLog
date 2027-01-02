@@ -61,7 +61,7 @@ function turn(n: number) {
 }
 function covers(game: Game) {
   if (game.remote && game.cover) return repositoryUrls(game.cover)
-  return publicAssetUrls(game.cover ? romPath(game.cover) : game.system.cover)
+  return game.cover ? publicAssetUrls(romPath(game.cover)) : repositoryUrls(game.system.cover)
 }
 function coverError(event: Event, urls: string[]) {
   const el = event.target as HTMLImageElement
@@ -84,7 +84,7 @@ function coverError(event: Event, urls: string[]) {
       <button v-for="p in platforms" :key="p.id" class="tile console" @click="emit('select', p)">
         <span class="art">
           <Gamepad2 :size="38" aria-hidden="true" />
-          <img :src="publicAssetUrls(p.cover)[0]" alt="" @error="coverError($event, publicAssetUrls(p.cover))" />
+          <img :src="repositoryUrls(p.cover)[0]" alt="" @error="coverError($event, repositoryUrls(p.cover))" />
         </span>
         <span class="console-title">
           <b>{{ p.label }}</b>

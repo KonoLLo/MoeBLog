@@ -1,5 +1,1 @@
-# 保持 CDN 与本地校验的 v1 引擎、清单字节一致
-public/games/minidayz/v1/*.bin binary
-public/games/minidayz/v1/godot.js text eol=lf
-public/games/minidayz/v1/manifest.json text eol=lf
 public/roms/**/*.zip binary -delta

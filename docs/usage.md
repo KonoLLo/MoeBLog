@@ -508,21 +508,19 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 ### 小游戏与模拟器
 
-`/play/` 读取游戏清单。《余烬海岸版》在打开时才会加载引擎和游戏内容。如有自己制作或获授权的单文件 HTML 游戏，把文件放入 `web/src/features/games/standalone/`，并在 [games.json](../web/src/features/games/games.json) 的 `games` 数组中追加一项。下面是只放一款拼图游戏的示例。
+小游戏从 [MoeROM](https://github.com/KonoLLo/MoeROM) 的 `games/index.json` 读取，目录不可用时回退到博客内置清单。游戏文件在点击后加载。星舰弹球、云屿拾光和余烬海岸版继续使用原博客地址保存进度，迁移不需要清空浏览器数据。更换博客域名、浏览器或设备不会自动转移本地进度。
+
+添加自己制作或获授权的单文件小游戏时，在 MoeROM 放入 `games/puzzle/index.html` 和 `games/puzzle/cover.webp`，再向清单的 games 数组追加以下条目。缓存刷新后即可显示，不需要重新部署博客。
 
 ```json
-{
-  "games": [
-    { "name": "拼图", "file": "puzzle.html", "desc": "把碎片拼成完整的图案" }
-  ]
-}
+{ "id": "puzzle", "name": "拼图", "tag": "益智", "desc": "把碎片拼成完整的图案", "cover": "games/puzzle/cover.webp" }
 ```
 
-重新构建部署后，确认 `/play/games.json` 返回新的清单，再从游戏页面打开。
+新条目在隔离环境中运行，不能直接使用博客域的本地存储。更新内置三款游戏时，同步更新博客 `web/src/features/games/games.json` 的 SHA-384 校验值及 GamesView.vue 中的固定资源版本，重新构建并验证存档。
 
 **模拟器** 从 `/gba/` 进入。先选平台，再点游戏卡片。游戏库每页三行，点击卡片才会下载游戏。退出后回到原来的页码。也可以选择本地游戏和所需的 BIOS 文件，无需上传。
 
-在 **扩展服务 → CDN 加速 → MoeROM 游戏仓库 CDN 基址** 填写 `https://cdn.jsdmirror.cn/gh/KonoLLo/MoeROM@main/`，保存并刷新后，游戏目录、封面、ROM 和 BIOS 分片都会优先从该地址读取。无需添加 `public/`，不影响博客资源 CDN。留空或加速失败时使用下面的默认线路。
+在 **扩展服务 → CDN 加速 → MoeROM 游戏仓库 CDN 基址** 填写 `https://cdn.jsdmirror.cn/gh/KonoLLo/MoeROM@main/`，保存并刷新后，小游戏、主机封面、游戏目录、ROM 和 BIOS 分片都会优先从该地址读取。无需添加 `public/`，不影响博客资源 CDN。留空或加速失败时使用下面的默认线路。
 
 游戏目录由 [MoeROM](https://github.com/KonoLLo/MoeROM) 提供，按平台保留一个优先简体的版本。目录优先读取 CDN，其次尝试 GitHub，均不可用时使用博客自带的目录快照。快照只包含游戏信息，可能比最新目录稍旧。封面按需加载，游戏从 GitHub 分片下载，在浏览器内校验并拼接，不经博客 Worker 或 R2。直连失败时会尝试 GitHub API。备用接口有请求次数限制，遇到限流可稍后重试或选择本地文件。大文件仍需要足够的设备内存，尤其是 PSP。未保留的版本可通过本地文件打开，原存档请使用对应版本。
 
@@ -535,7 +533,7 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 FC、SFC、GBA 可以直接放 ZIP，每个压缩包只放一个游戏。比如 `fc/示例(简)[汉化组](JP)[ACT](2Mb).zip`，游戏库会把游戏名和版本信息分开显示。多个版本可以共用 `fc/示例.png` 和 `roms.json` 中的 `"fc/示例"` 简介，完整文件名对应的封面和简介优先。同一游戏有不同译名时，在 [romAliases.json](../web/src/features/games/romAliases.json) 里填写 `"fc/别名": "fc/示例"`。只想指定某个版本时，左边用带平台目录的完整 ZIP 文件名。共用封面和简介不会合并游戏入口或存档。默认 jsDelivr 地址下载失败时，浏览器会尝试直连同一 GitHub 仓库。
 
-模拟器选单第一行为 FC、SFC、GBA，第二行为 PSP、NDS、街机。平台封面放在 `public/covers/consoles/`。
+模拟器选单第一行为 FC、SFC、GBA，第二行为 PSP、NDS、街机。平台封面放在 MoeROM 的 `consoles/`。模拟器核心沿用 EmulatorJS 4.2.3 官方 CDN。
 
 | 平台 | `public/roms/` 下的目录名 |
 | --- | --- |

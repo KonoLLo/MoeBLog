@@ -5,6 +5,7 @@ export interface SpotlightItem {
   key: string
   name: string
   art: string
+  poster?: string
   source: string
   meta: string
   overview?: string
@@ -12,7 +13,7 @@ export interface SpotlightItem {
   anime?: AnimeItem
 }
 
-type Section = { title: string; items: { id: string; title: string; poster: string; rate: string; year: string }[] }
+type Section = { type: string; title: string; items: { id: string; title: string; poster: string; rate: string; year: string }[] }
 
 export function spotlightItems(trending: VideoTrendingItem[], douban: Section[], anime: AnimeItem[], animeTitle = '新番放送') {
   const picks: SpotlightItem[] = trending.slice(0, 6).map(it => ({
@@ -22,7 +23,7 @@ export function spotlightItems(trending: VideoTrendingItem[], douban: Section[],
   }))
   if (picks.length) return picks
 
-  // 缺少 TMDB 配置时直接复用首屏已有的条目和图片地址。
+  // 未配置 TMDB 时按豆瓣 ID 取横图，保留原海报兜底。
   const fallback: SpotlightItem[] = []
   for (let i = 0; i < 6; i++) {
     for (const group of douban) {
@@ -30,7 +31,8 @@ export function spotlightItems(trending: VideoTrendingItem[], douban: Section[],
       if (!it?.title || !it.poster) continue
       fallback.push({
         key: 'douban-' + it.id, name: it.title, source: '豆瓣 · ' + group.title,
-        art: '/api/video/douban/img?url=' + encodeURIComponent(it.poster),
+        art: '/api/video/douban/img?type=' + group.type + '&still=' + encodeURIComponent(it.id),
+        poster: '/api/video/douban/img?url=' + encodeURIComponent(it.poster),
         meta: [it.year, Number(it.rate) > 0 && '★ ' + it.rate].filter(Boolean).join('  ·  '),
       })
     }

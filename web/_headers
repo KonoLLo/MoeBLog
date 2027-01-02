@@ -60,8 +60,5 @@
 /play/games.json
   Cache-Control: public, max-age=300, stale-while-revalidate=3600
 
-/games/minidayz/v1/*
-  Cache-Control: public, max-age=31536000, immutable
-
 /monitor/agent.sh
   Cache-Control: public, max-age=300, stale-while-revalidate=3600

@@ -49,3 +49,27 @@ export async function doubanTags(
     year: '',
   }))
 }
+
+// 榜单的 cover 是竖版海报，轮播单独按同一条目的 ID 查询剧照。
+export async function doubanStill(type: 'movie' | 'tv', id: string) {
+  const res = await fetch(`https://m.douban.com/rexxar/api/v2/${type}/${id}/photos?count=24`, {
+    headers: { 'User-Agent': UA, Referer: 'https://m.douban.com/' },
+    signal: AbortSignal.timeout(4000),
+    redirect: 'manual',
+  })
+  if (!res.ok) throw Error('剧照暂不可用')
+  type Photo = { owner_uri?: string; image?: { is_animated?: boolean; large?: { width: number; height: number; url: string } } }
+  const { photos } = await res.json<{ photos: Photo[] }>()
+  let best = ''
+  let diff = Infinity
+  for (const photo of photos) {
+    const pic = photo.image?.large
+    if (!pic || photo.image?.is_animated || photo.owner_uri !== `douban://douban.com/${type}/${id}`) continue
+    if (!/^https:\/\/img\d*\.doubanio\.com\/view\/photo\/l\/public\/p\d+\.(?:jpg|webp|png)$/.test(pic.url)) continue
+    const ratio = pic.width / pic.height
+    if (pic.width < 720 || ratio < 1.5 || ratio > 2.55 || Math.abs(ratio - 2) >= diff) continue
+    diff = Math.abs(ratio - 2)
+    best = pic.url
+  }
+  return best
+}

@@ -32,9 +32,6 @@ const originFiles = {
   'workers/licenses/quick-transfer-dictionary.txt': 'docs/licenses/quick-transfer/quick-transfer-dictionary.txt',
   'gba-frame.html': 'web/src/features/games/gba-frame.html',
   'play/games.json': 'web/src/features/games/games.json',
-  'play/games/pinball.css': 'web/src/features/games/standalone/pinball.css',
-  'play/games/pinball.js': 'web/src/features/games/standalone/pinball.js',
-  'play/games/pinball.webp': 'web/src/features/games/standalone/pinball.webp',
   'workers/book-source-sandbox.html': 'web/src/features/book/source/book-source-sandbox.html',
   'workers/venera-compute.js': 'web/src/features/comic/workers/venera-compute.js',
   'workers/venera-options.js': 'web/src/features/comic/workers/venera-options.js',
@@ -44,8 +41,6 @@ const originFiles = {
 }
 
 const contentTypes = {
-  '.css': 'text/css; charset=utf-8',
-  '.webp': 'image/webp',
   '.js': 'text/javascript; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
@@ -60,13 +55,9 @@ export function listStaticAssets(root) {
     .sort()
 
   const origin = new Map(Object.entries(originFiles))
-  const games = 'web/src/features/games/standalone'
-  if (existsSync(join(root, games))) {
-    for (const entry of readdirSync(join(root, games), { withFileTypes: true })) {
-      if (entry.isFile() && /\.html$/i.test(entry.name)) {
-        origin.set('play/games/' + entry.name, games + '/' + entry.name)
-      }
-    }
+  // 旧入口继续使用博客域名和原来的路径，保留现有存档。
+  for (const id of ['minidayz', 'pinball-3d', 'cloudhaven']) {
+    origin.set('play/games/' + id + '.html', 'web/src/features/games/game-frame.html')
   }
   for (const [name, source] of origin) {
     if (cdn.includes(name)) throw new Error('同源文件与 CDN 路径冲突: ' + name)

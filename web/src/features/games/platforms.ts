@@ -10,7 +10,7 @@ registerRomAssets(files)
 function platform(id: string, label: string, name: string, description: string, formats: string, core = id) {
   return {
     id, label, name, description, core, formats: formats.split(' '),
-    cover: `/covers/consoles/${id}.webp`,
+    cover: `consoles/${id}.webp`,
     bios: id === 'nds' || id === 'arcade',
     threaded: id === 'psp',
     pad: id !== 'psp' && id !== 'nds',

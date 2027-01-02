@@ -50,7 +50,7 @@ export function useVideoFeeds(mountSignal: AbortSignal) {
   const todaySchedule = computed(() => week.value[today.value - 1])
   const anime = computed(() => todaySchedule.value.items)
   const animeTitle = computed(() => '新番放送 · ' + todaySchedule.value.label)
-  const douban = ref<{ title: string; items: DoubanItem[] }[]>([])
+  const douban = ref<{ type: string; title: string; items: DoubanItem[] }[]>([])
   const trending = ref<VideoTrendingItem[]>([])
   const pendingTrending = ref(false)
   // 周榜未返回时只占位海报，避免先下载一张竖图再替换。下方栏目独立渲染。
@@ -80,7 +80,7 @@ export function useVideoFeeds(mountSignal: AbortSignal) {
         `/api/video/douban?type=${s.type}&tag=${encodeURIComponent(s.tag)}&limit=18`,
         { signal },
       )
-      if (!signal.aborted && list.length) douban.value.push({ title: s.title, items: list })
+      if (!signal.aborted && list.length) douban.value.push({ type: s.type, title: s.title, items: list })
     }))
   }
 

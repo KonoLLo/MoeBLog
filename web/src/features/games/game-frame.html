@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>正在加载游戏</title>
+<style>
+body { margin:0; background:#101426; color:white; display:grid; place-items:center; height:100dvh; font:15px system-ui }
+button { padding:12px 18px; border:0; border-radius:12px; cursor:pointer }
+</style>
+<body>
+<div role="status"><p>正在读取游戏…</p><button hidden onclick="location.reload()">重新加载</button></div>
+<script type="module">
+// 只有博客内置清单中的校验值可以授权在原存档域中运行的代码。
+const id = location.pathname.split('/').pop().replace(/\.html$/, '').replace(/^pinball-3d$/, 'pinball')
+const bases = JSON.parse(window.frameElement?.dataset.bases || 'null') || [
+  'https://cdn.jsdelivr.net/gh/KonoLLo/MoeROM@main/games/' + id + '/',
+  'https://raw.githubusercontent.com/KonoLLo/MoeROM/main/games/' + id + '/'
+]
+async function download(name, integrity) {
+  if (!/^sha384-[a-zA-Z0-9+/]{64}$/.test(integrity)) throw Error('缺少校验值')
+  for (const base of bases) {
+    try {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 9000)
+      try {
+        const res = await fetch(new URL(name + '?v=' + encodeURIComponent(integrity.slice(7, 19)), base), { credentials:'omit', integrity, signal:ctrl.signal })
+        if (res.ok) return await res.arrayBuffer()
+      } finally { clearTimeout(timer) }
+    } catch { /* 仅尝试通过同一校验的备用文件 */ }
+  }
+  throw Error('游戏文件读取或校验失败')
+}
+try {
+  const {games} = await (await fetch('/play/games.json', { cache:'no-cache' })).json()
+  const item = games.find(game => game.id === id)
+  const data = new Map(await Promise.all(Object.entries(item.integrity).map(async ([name, hash]) =>
+    [name, await download(name, hash)])))
+  const text = name => new TextDecoder().decode(data.get(name))
+  const blob = (content, type) => URL.createObjectURL(new Blob([content], {type}))
+  let html = text('index.html')
+  if (id === 'pinball') {
+    const picture = blob(data.get('pinball.webp'), 'image/webp')
+    const js = text('pinball.js').replace('pinball.webp', picture)
+    html = html.replace('pinball.css', blob(data.get('pinball.css'), 'text/css'))
+      .replace('pinball.js', blob(js, 'text/javascript'))
+  }
+  document.open()
+  document.write(html)
+  document.close()
+} catch {
+  document.querySelector('p').textContent = '游戏加载失败，请检查网络后重试'
+  document.querySelector('button').hidden = false
+}
+</script>
+</body>
+</html>

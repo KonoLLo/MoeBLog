@@ -174,14 +174,14 @@ export const INTEGRATION_FIELDS = [
     label: '资源 CDN 基址',
     placeholder: 'https://cdn.example.com/gh/owner/repo@main/',
     maxlength: 500,
-    hint: '可选。填写仓库根地址，自动追加 public/ 路径，加载字体、插画、模型和游戏等资源。留空使用构建时的默认地址，保存后刷新生效。',
+    hint: '可选。填写仓库根地址，自动追加 public/ 路径，加载字体、插画和模型等资源。留空使用构建时的默认地址，保存后刷新生效。',
   },
   {
     key: 'rom_cdn_base',
     label: 'MoeROM 游戏仓库 CDN 基址',
     placeholder: 'https://cdn.jsdmirror.cn/gh/KonoLLo/MoeROM@main/',
     maxlength: 500,
-    hint: '可选。填写 MoeROM 仓库根地址，直接加速游戏目录、封面、ROM 和 BIOS 分片，无需追加 public/。留空使用默认线路，保存后刷新生效。',
+    hint: '可选。填写 MoeROM 仓库根地址，直接加速小游戏、游戏目录、封面、ROM 和 BIOS 分片，无需追加 public/。留空使用默认线路，保存后刷新生效。',
   },
 ]
 

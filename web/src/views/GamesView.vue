@@ -3,16 +3,48 @@ import PageHeading from '@/components/PageHeading.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Maximize2, Minimize2, Search, X } from 'lucide-vue-next'
 import MediaCard from '@/components/MediaCard.vue'
-import { publicAssetUrl, publicAssetUrls } from '@/lib/assets'
+import { repositoryUrls } from '@/features/games/moeRom'
+import { loadSiteConfig } from '@/lib/siteConfig'
+import snapshot from '@/features/games/games.json'
 
 interface Game {
   name: string
-  cover?: string
+  id: string
+  cover: string
   manifest?: string
   tag?: string
   /** 简短说明，games.json 里没写就不显示 */
   desc?: string
-  file: string
+}
+
+const trusted = (id: string) => snapshot.games.find(g => g.id === id)
+// 受信任的游戏入口使用与校验清单一致的版本，避开镜像中旧的 main 缓存。
+function gameUrls(path: string) {
+  return repositoryUrls(path).map(url => url
+    .replace('/gh/KonoLLo/MoeROM@main/', '/gh/KonoLLo/MoeROM@8c3823f/')
+    .replace('https://raw.githubusercontent.com/KonoLLo/MoeROM/main/', 'https://raw.githubusercontent.com/KonoLLo/MoeROM/8c3823fc6ffd5dc40260e95ef6c57cfa839df737/'))
+}
+const isolated = ref('')
+const failure = ref(false)
+let launch: AbortController | undefined
+
+async function fromRepository<T>(path: string, signal: AbortSignal, read: (response: Response) => Promise<T>) {
+  for (const url of repositoryUrls(path)) {
+    const ctrl = new AbortController()
+    const stop = () => ctrl.abort()
+    signal.throwIfAborted()
+    signal.addEventListener('abort', stop, { once:true })
+    const timer = setTimeout(stop, 5000)
+    try {
+      const res = await fetch(url, { signal:ctrl.signal, credentials:'omit' })
+      if (res.ok) return await read(res)
+    } catch { signal.throwIfAborted() }
+    finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', stop)
+    }
+  }
+  throw Error('游戏仓库暂不可用')
 }
 
 const games = ref<Game[]>([])
@@ -38,6 +70,9 @@ async function toggleFullscreen() {
 }
 
 function closeGame() {
+  launch?.abort()
+  isolated.value = ''
+  failure.value = false
   active.value = null
   expanded.value = false
 }
@@ -46,6 +81,16 @@ async function start(game: Game) {
   active.value = game
   await nextTick()
   player.value?.showModal()
+  if (trusted(game.id)) return
+  const { signal } = launch = new AbortController()
+  try {
+    const html = await fromRepository('games/' + game.id + '/index.html', signal, async response => {
+      const text = await response.text()
+      if (!/<html[\s>]/i.test(text)) throw Error('无效的游戏文件')
+      return text
+    })
+    if (!signal.aborted) isolated.value = html
+  } catch { if (!signal.aborted) failure.value = true }
 }
 
 const filtered = computed(() => {
@@ -57,18 +102,22 @@ const bootCtrl = new AbortController()
 
 onMounted(async () => {
   try {
-    const res = await fetch('/play/games.json', { signal: bootCtrl.signal })
-    const d = await res.json()
-    if (bootCtrl.signal.aborted) return
-    games.value = Array.isArray(d) ? d : d.games || []
+    await loadSiteConfig()
+    games.value = await fromRepository('games/index.json', bootCtrl.signal, async res => {
+      const { games: list } = await res.json()
+      if (!Array.isArray(list) || !list.length || list.some(g => !g || typeof g.id !== 'string' ||
+        !/^[a-z0-9-]{1,64}$/.test(g.id) || typeof g.name !== 'string')) throw Error('无效的游戏清单')
+      return list.map(g => trusted(g.id) ?? {
+        id:g.id, name:g.name, tag:String(g.tag || ''), desc:String(g.desc || ''), cover:'games/' + g.id + '/cover.webp',
+      })
+    })
   } catch {
-    if (bootCtrl.signal.aborted) return
-    games.value = []
+    if (!bootCtrl.signal.aborted) games.value = snapshot.games
   } finally {
     if (!bootCtrl.signal.aborted) loading.value = false
   }
 })
-onBeforeUnmount(() => bootCtrl.abort())
+onBeforeUnmount(() => { bootCtrl.abort(); launch?.abort() })
 </script>
 
 <template>
@@ -95,11 +144,11 @@ onBeforeUnmount(() => bootCtrl.abort())
     <div v-else class="stagger game-grid">
       <MediaCard
         v-for="g in filtered"
-        :key="g.file"
+        :key="g.id"
         class="game-tile"
         :title="g.name"
-        :cover="g.cover && publicAssetUrl(g.cover)"
-        :fallback-covers="g.cover ? publicAssetUrls(g.cover) : []"
+        :cover="repositoryUrls(g.cover)[0]"
+        :fallback-covers="repositoryUrls(g.cover)"
         :tag="g.tag"
         :sub="g.desc"
         action="开始"
@@ -121,14 +170,19 @@ onBeforeUnmount(() => bootCtrl.abort())
           <button class="btn btn-soft" @click="toggleFullscreen"><Maximize2 class="size-4" />全屏</button>
           <button class="btn btn-soft" @click="player?.close()"><X class="size-4" />关闭</button>
         </div>
-        <div ref="stage" class="game-stage" :class="{ expanded, pinball: active.file === 'pinball-3d.html' }">
+        <div ref="stage" class="game-stage" :class="{ expanded, pinball: active.id === 'pinball' }">
           <iframe
-            :src="'/play/games/' + encodeURIComponent(active.file)"
-            :data-manifests="active.manifest && JSON.stringify(publicAssetUrls(active.manifest))"
+            v-if="trusted(active.id)"
+            :data-bases="JSON.stringify(gameUrls('games/' + active.id + '/'))"
+            :src="'/play/games/' + (active.id === 'pinball' ? 'pinball-3d' : active.id) + '.html'"
+            :data-manifests="active.manifest && JSON.stringify(gameUrls(active.manifest))"
             :title="active.name"
             class="block size-full border-0"
             :allow="framePermissions"
           ></iframe>
+          <iframe v-else-if="isolated" sandbox="allow-scripts" referrerpolicy="no-referrer"
+            :srcdoc="isolated" :title="active.name" class="block size-full border-0"></iframe>
+          <div v-else class="grid h-full place-items-center text-white">{{ failure ? '游戏加载失败，请关闭后重试' : '正在加载游戏…' }}</div>
           <button class="exit-full" aria-label="退出全屏" @click="toggleFullscreen"><Minimize2 :size="18" /></button>
         </div>
       </template>

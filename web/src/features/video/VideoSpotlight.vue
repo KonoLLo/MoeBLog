@@ -10,6 +10,11 @@ const area = ref<HTMLElement>()
 const index = ref(0)
 const item = computed(() => props.items[index.value] || props.items[0])
 const failed = ref(new Set<string>())
+const art = computed(() => {
+  const slide = item.value
+  return [slide?.art, slide?.poster].find(url => url && !failed.value.has(url)) || ''
+})
+const portrait = computed(() => !item.value?.href && (!art.value || !!item.value.anime || art.value === item.value.poster))
 const hover = ref(false)
 const focus = ref(false)
 const visible = ref(false)
@@ -65,8 +70,9 @@ onBeforeUnmount(() => {
     @touchstart.passive="touch={ x:$event.touches[0].clientX, y:$event.touches[0].clientY }"
     @touchcancel="touch=undefined" @touchend="slide">
     <template v-if="item">
-      <MediaCover kind="video" direct eager class="scene" :class="{ fallback: !item.href }"
-        :src="item.art && !failed.has(item.art) ? item.art : ''" :fetchpriority="index === 0 ? 'high' : 'auto'"
+      <img v-if="portrait && art" :src="art" alt="" class="scene haze" referrerpolicy="no-referrer" />
+      <MediaCover kind="video" direct eager class="scene" :class="{ portrait }"
+        :src="art" :fetchpriority="index === 0 ? 'high' : 'auto'"
         @error="failed.add($event)" />
       <button type="button" class="scene-hit" :aria-label="'查找《' + item.name + '》的片源'" @click="emit('select',item)" />
       <div class="copy" :aria-live="cycling ? 'off' : 'polite'">
@@ -104,7 +110,13 @@ onBeforeUnmount(() => {
 .scene,.spotlight::before {
   position:absolute; inset:0; height:100%; width:100%; object-fit:cover; z-index:-2;
 }
-.scene.fallback :deep(img), .scene :deep(img[src*="/covers/video.webp"]) { object-position: 50% 26%; }
+.scene.haze { filter: blur(22px); transform: scale(1.12); opacity:.72; }
+.scene.portrait :deep(img) { object-fit:contain; object-position: 94% center; }
+.spotlight:has(.portrait) .copy { width:65%; }
+@media (max-width:540px) {
+  .scene.portrait :deep(img) { object-position:right center; }
+  .spotlight:has(.portrait) .copy { width:60%; }
+}
 .spotlight::before {
   content:""; z-index:-1; background:linear-gradient(0deg,rgba(5,11,24,.82),rgba(5,11,24,.24) 43%,transparent 83%),
     linear-gradient(85deg,rgba(7,16,29,.63),transparent 82%);

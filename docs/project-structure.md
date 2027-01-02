@@ -53,7 +53,7 @@
 - 前后台正文、导航、按钮和表单默认使用 [霞鹜文楷屏幕阅读版](https://github.com/lxgw/LxgwWenKai-Screen)，分包来自 `lxgw-wenkai-screen-webfont@1.7.0`。[`public/fonts/wenkai-1.7.0/`](../public/fonts/wenkai-1.7.0/) 包含样式表、按需加载的 WOFF2 文件及原包的 `OFL.txt` 和 `LICENSE`。代码区保留等宽字体，阅读器保留用户的字体设置。
 - 栏目与后台大标题使用 [站酷快乐体](https://github.com/googlefonts/zcool-kuaile) 的精简字库。用 FontTools 从 `@fontsource/zcool-kuaile@5.3.1` 的简体中文 WOFF2 提取固定标题用字与可打印 ASCII，改名为 MoeBlog Titles，放在 [`public/fonts/moe-titles-v1/`](../public/fonts/moe-titles-v1/) 并附上 OFL 许可。新增标题时，未收录的字会回退到文楷。
 - CDN 需要允许字体跨域加载。更新字体时请换用新版本目录，并同步修改 `web/src/lib/displayFont.ts` 和 `web/_headers` 中的版本号，同时更新维护页和模拟器的独立样式表链接。
-- `public/roms/` 放游戏和封面，平台对应关系和简介见 `web/src/features/games/platforms.ts`、`roms.json`。`public/games/minidayz/v1/` 放《余烬海岸版》的引擎和分卷。更新引擎或清单时需要同步更新独立页面内的 SHA-384 校验值。
+- `public/roms/` 放游戏和封面，平台对应关系和简介见 `web/src/features/games/platforms.ts`、`roms.json`。MoeROM 的 `games/minidayz/v1/` 放《余烬海岸版》的引擎和分卷。更新引擎或清单时需要同步更新独立页面内的 SHA-384 校验值。
 - Whale 模型依赖同目录下的贴图、表情和动作。本地 Vite 与 Wrangler 开发模式都提供模型文件。正式构建仅保留其 CDN 映射，部署要求见 [README](../README.md)。
 - [scripts/vite-assets.mjs](../scripts/vite-assets.mjs) 将下表的文件按原 URL 发布。开发服务器直接读取源文件，正式构建原样写入 `dist/`。这些文件、Vite 生成的 `/assets/` 和 API 地址均不参与仓库 CDN 改写。
 
@@ -62,7 +62,7 @@
 | `web/src/features/book/source/book-source-sandbox.html` | `/workers/book-source-sandbox.html` |
 | `web/src/features/comic/workers/`、`web/src/features/comic/vendor/` | `/workers/venera-*.js`、`/vendor/*.js` |
 | `web/src/features/games/gba-frame.html`、`web/src/features/games/games.json` | `/gba-frame.html`、`/play/games.json` |
-| `web/src/features/games/standalone/*.html` | `/play/games/*.html`，在 `games.json` 中填写文件名 |
+| `web/src/features/games/game-frame.html` | `/play/games/*.html`，校验并启动 MoeROM 的三款内置游戏，保持原存档来源 |
 | `scripts/monitor/agent.sh` | `/monitor/agent.sh` |
 | `docs/licenses/opencc-js-NOTICE.txt`、`docs/licenses/quick-transfer/` | `/opencc-js-NOTICE.txt`、`/workers/licenses/` |
 | `web/_headers` | `dist/_headers`，供 Cloudflare 应用响应头规则 |

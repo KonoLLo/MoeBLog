@@ -4,23 +4,35 @@
       "name": "MiniDayZ-余烬海岸版",
       "tag": "生存",
       "desc": "P 版 1.3.0 · 建议横屏",
-      "cover": "/covers/ember-coast.webp",
-      "manifest": "/games/minidayz/v1/manifest.json",
-      "file": "minidayz.html"
+      "cover": "games/minidayz/cover.webp",
+      "manifest": "games/minidayz/v1/manifest.json",
+      "id": "minidayz",
+      "integrity": {
+        "index.html": "sha384-XQvSL36JIcAgzZ9eIT28iobD1gJjZzdJ5qQBETc0nmUD7pcrgNl4yBNWBVVgFvHg"
+      }
     },
     {
       "name": "星舰弹球",
       "tag": "街机",
       "desc": "竖屏弹球 · 击破星核与侧靶，开启三倍超频",
-      "cover": "/covers/pinball-3d.webp",
-      "file": "pinball-3d.html"
+      "cover": "games/pinball/cover.webp",
+      "id": "pinball",
+      "integrity": {
+        "index.html": "sha384-fGzR8nhjYnF40tnidkJ1njfbRG3oLb3z4WtZseKkhfHkA7uxPKb7bcewLG/R/XBi",
+        "pinball.js": "sha384-pE+LWYvCR0NcGudHp6C7hTx1JizGgG4IMFDzQE6+loKluJ/JznSruuhuPJ/gHB1Z",
+        "pinball.css": "sha384-s9GuXjY3DOWFH/oSDUYz/eGowtk+J2Zc7IHFgrKmXscdLl+JDhQowFcwtXoCmqaG",
+        "pinball.webp": "sha384-ZE4JDZbp3QSFiaPWgrsZqV8UHjAoAZ41sk6J2E7AgaTn7zH7bFtCrhKx1iRbeZVl"
+      }
     },
     {
       "name": "云屿拾光",
       "tag": "休闲",
       "desc": "拼接六边形地块，在云端建造浮岛",
-      "cover": "/covers/cloudhaven.webp",
-      "file": "cloudhaven.html"
+      "cover": "games/cloudhaven/cover.webp",
+      "id": "cloudhaven",
+      "integrity": {
+        "index.html": "sha384-XRYehVGI1Ie2Tuq6d7o5IdfmE39tOj4E7qev9rse6goSBC8CRKomYRqJWo9csnT0"
+      }
     }
   ]
 }

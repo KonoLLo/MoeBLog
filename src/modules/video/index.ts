@@ -6,7 +6,7 @@ import { makeStreamKey } from './proxy'
 import { adminRoutes } from './admin'
 import { cacheJson, cached } from '../../lib/cache'
 import { parsePublicHttpUrl } from '../../lib/net'
-import { doubanTags } from './douban'
+import { doubanStill, doubanTags } from './douban'
 import { videoTrending } from './trending'
 import { tmdbStatus } from './tmdb'
 
@@ -113,7 +113,16 @@ video.get('/douban', async (c) => {
  * 返回头带长期缓存，同一张图只有第一次消耗请求额度。
  */
 video.get('/douban/img', async (c) => {
-  const url = c.req.query('url') ?? ''
+  let url = c.req.query('url') ?? ''
+  const id = c.req.query('still')
+  if (id) {
+    const type = c.req.query('type')
+    if (!/^\d{1,12}$/.test(id) || (type !== 'movie' && type !== 'tv')) return c.notFound()
+    try {
+      url = await cacheJson(c.executionCtx, 'douban-still:' + type + ':' + id, 86400, () => doubanStill(type, id))
+    } catch { return c.notFound() }
+    if (!url) return c.notFound()
+  }
   // 只转发豆瓣图床，防止变成开放代理
   if (!/^https:\/\/img\d*\.doubanio\.com\//.test(url)) return c.json({ error: '地址不合法' }, 400)
 
@@ -131,7 +140,7 @@ video.get('/douban/img', async (c) => {
     return new Response(res.body, {
       headers: {
         'Content-Type': res.headers.get('Content-Type') ?? 'image/jpeg',
-        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Cache-Control': id ? 'public, max-age=86400' : 'public, max-age=31536000, immutable',
       },
     })
   } catch (e) {
