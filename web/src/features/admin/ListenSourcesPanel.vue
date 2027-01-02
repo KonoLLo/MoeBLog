@@ -102,6 +102,7 @@ function submit() {
         const source=(await readFeed(url.href)).find(item=>item.id===target.source_key)
         if (!source) throw Error('该订阅不包含当前听书源')
         fields.route=source.route
+        fields.preferProxy=source.preferProxy
         fields.grant=source.grant
       }
       await change(target.source_key,fields)

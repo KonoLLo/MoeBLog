@@ -113,7 +113,7 @@ function createLibrary() {
     return {
       get saveInterval() { return ownerProgress.active.value ? 30000 : 10000 },
       source:book.source, origin, id:book.id, batch, chapterIds:chapters.map(c=>c.id),
-      route:option?.route, ticket:option?.ticket,
+      route:option?.route, ticket:option?.ticket, preferProxy:option?.preferProxy,
       async lyrics(index,signal){
         const chapter=chapters[index]
         if (chapter?.hasLyrics!==true) return ''

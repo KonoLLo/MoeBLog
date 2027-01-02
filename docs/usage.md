@@ -345,7 +345,7 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 已有订阅默认保持原线路。需要换线时，先更新 MoeSource，在听书页选择「智能分流」或「全部代理」，填入自己 Worker 的 `ACCESS_TOKEN`，生成并复制订阅地址。到 **订阅管理** 编辑原订阅，保存后检查更新并应用到所选源。请勿公开带授权的订阅链接。
 
-智能分流在播放失败或等待 10 秒后自动换一次线路并续播。代理成功时，当前浏览器会记住该源的选择 24 小时。音频由 MoeSource 转发，书单和目录仍需能访问 MoeSource。
+智能分流参考 MoeSource 检测结果选择起始线路，在播放失败或等待 10 秒后自动换一次线路并续播。代理成功时，当前浏览器会记住该源的选择 24 小时。音频由 MoeSource 转发，书单和目录仍需能访问 MoeSource。
 
 ### 小说
 
@@ -522,7 +522,7 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 **模拟器** 从 `/gba/` 进入。先选平台，再点游戏卡片。游戏库每页三行，点击卡片才会下载游戏。退出后回到原来的页码。也可以选择本地游戏和所需的 BIOS 文件，无需上传。
 
-游戏目录由 [MoeROM](https://github.com/KonoLLo/MoeROM) 提供，按平台保留一个优先简体的版本。封面按需加载，游戏从 GitHub 分片下载，在浏览器内校验并拼接，不经博客 Worker 或 R2。大文件仍需要足够的设备内存，尤其是 PSP。未保留的版本可通过本地文件打开，原存档请使用对应版本。
+游戏目录由 [MoeROM](https://github.com/KonoLLo/MoeROM) 提供，按平台保留一个优先简体的版本。目录优先读取 CDN，其次尝试 GitHub，均不可用时使用博客自带的目录快照。快照只包含游戏信息，可能比最新目录稍旧。封面按需加载，游戏从 GitHub 分片下载，在浏览器内校验并拼接，不经博客 Worker 或 R2。直连失败时会尝试 GitHub API。备用接口有请求次数限制，遇到限流可稍后重试或选择本地文件。大文件仍需要足够的设备内存，尤其是 PSP。未保留的版本可通过本地文件打开，原存档请使用对应版本。
 
 **给游戏库添加自有游戏**
 

@@ -12,6 +12,7 @@ export interface ListenOption {
   origin?: string
   special?: boolean
   route?: 'smart' | 'proxy'
+  preferProxy?: boolean
   ticket?: string
 }
 interface StoredOption extends ListenOption { grant?:string }
@@ -35,12 +36,14 @@ export function feedUrl(value: string) {
     throw Error('请使用 MoeSource 的 HTTPS 听书订阅地址')
   if (url.search) {
     const params=url.searchParams
+    if (params.has('scope') && !['normal','special'].includes(params.get('scope') || '')) throw Error('听书范围无效')
+    if (params.size===1 && params.has('scope')) return url.href
     const modes=['direct','smart','proxy']
     if (!modes.includes(params.get('mode') || '') || !/^[a-f0-9]{64}$/.test(params.get('sig') || ''))
       throw Error('请重新复制完整的听书线路订阅地址')
     for (const [key,value] of params) {
-      if (params.getAll(key).length!==1 || (key!=='mode' && key!=='sig' &&
-          (!modes.includes(key) || !value.split(',').every(id=>sourceId.test(id))))) throw Error('订阅线路无效')
+      if (params.getAll(key).length!==1 || (!['mode','sig','scope'].includes(key) &&
+          (![...modes,'prefer'].includes(key) || !value.split(',').every(id=>sourceId.test(id))))) throw Error('订阅线路无效')
     }
   }
   return url.href
@@ -69,7 +72,7 @@ export function readListenConfig(value: unknown): ListenConfig {
     if (item.route!==undefined && (!['proxy','smart'].includes(item.route) || !/^[a-f0-9]{64}$/.test(item.grant || '')))
       throw Error('听书线路授权无效，请重新生成订阅')
     return {id:item.id,name:item.name.trim(),hot:item.hot.trim(),version:item.version.trim(),origin:new URL(link).origin,
-      ...(item.route && {route:item.route,grant:item.grant})}
+      ...(item.route && {route:item.route,grant:item.grant,preferProxy:item.route==='smart' && item.preferProxy===true})}
   }
   const seen = new Set<string>()
   const items = data.items.map(item => {

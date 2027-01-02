@@ -71,6 +71,7 @@ export const audio = ref(new Audio())
 // 听书和音乐共用一个 Audio。章节地址由本站根据来源和编号生成，不接受外部歌单指定本站地址。
 export interface Narration {
   route?: 'proxy' | 'smart'
+  preferProxy?: boolean
   ticket?: string
   source: string
   origin: string
@@ -346,8 +347,11 @@ function chapterUrl(queue:Narration,url:string) {
   const relay=url+'?relay='+queue.ticket
   if (queue.route==='proxy') return relay
   const key='moe:listen:relay:'+queue.origin+'/'+queue.source
-  let proxy=false
-  try { proxy=Number(localStorage.getItem(key))>Date.now() } catch { /* 禁用存储时先直连 */ }
+  let proxy=!!queue.preferProxy
+  try {
+    const until=Number(localStorage.getItem(key))
+    if (Math.abs(until)>Date.now()) proxy=until>0
+  } catch { /* 无存储时采用订阅建议 */ }
   attempt={key,direct:url,relay,proxy,retried:false}
   return proxy?relay:url
 }
@@ -450,8 +454,7 @@ function onPlaying() {
   clearTimeout(routeTimer)
   if (attempt) {
     try {
-      if (!attempt.proxy) localStorage.removeItem(attempt.key)
-      else if (attempt.retried) localStorage.setItem(attempt.key,String(Date.now()+86400000))
+      if (attempt.retried) localStorage.setItem(attempt.key,String((attempt.proxy?1:-1)*(Date.now()+86400000)))
     } catch { /* 本地偏好不可写时保持播放 */ }
   }
   if (narration.value) {

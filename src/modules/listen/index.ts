@@ -19,13 +19,13 @@ listen.get('/sources', async c => {
   // 订阅授权只存后台，访客仅拿到当日可用的单源播放凭证。
   const expires = Math.floor(Date.now()/1000)+86400
   const encoder = new TextEncoder()
-  const items = await Promise.all(config.items.filter(item=>item.enabled).map(async ({id,name,hot,version,origin,special,route,grant})=>{
+  const items = await Promise.all(config.items.filter(item=>item.enabled).map(async ({id,name,hot,version,origin,special,route,grant,preferProxy})=>{
     const info = {id,name,hot,version,origin,special}
     if (!route || !grant) return info
     const key = await crypto.subtle.importKey('raw',encoder.encode(grant),{name:'HMAC',hash:'SHA-256'},false,['sign'])
     const bytes = await crypto.subtle.sign('HMAC',key,encoder.encode('listen/play/'+id+'/'+expires))
     const mac = Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')
-    return {...info,route,ticket:expires+'.'+mac}
+    return {...info,route,preferProxy,ticket:expires+'.'+mac}
   }))
   c.header('Cache-Control','private, no-store')
   return c.json({origin:items[0]?.origin || '',items,defaultId:config.defaultId})

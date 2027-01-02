@@ -3,6 +3,9 @@ import { accepts, extension, platforms, type Game } from './platforms'
 const repo = 'KonoLLo/MoeROM'
 const origin = 'https://raw.githubusercontent.com/' + repo + '/main/'
 const cdn = 'https://cdn.jsdelivr.net/gh/' + repo + '@main/'
+const api = 'https://api.github.com/repos/' + repo + '/contents/'
+const snapshot = new URL('./moeRom.snapshot.json', import.meta.url).href
+let preferApiUntil = 0
 const chunkSize = 16 * 1024 * 1024
 
 type Resource = { chunks: string[]; size: number }
@@ -26,15 +29,23 @@ export function remoteCovers(path: string) {
   return [cdn + path, origin + path]
 }
 
-async function request(path: string, signal: AbortSignal, timeout: number, size?: number, report?: (bytes:number) => void) {
+async function request(url: string, signal: AbortSignal, timeout: number, size?: number, report?: (bytes:number) => void) {
   const ctrl = new AbortController()
   const stop = () => ctrl.abort()
   signal.throwIfAborted()
   signal.addEventListener('abort', stop, { once:true })
-  const timer = setTimeout(stop, timeout)
+  let timer = setTimeout(stop, size ? 8000 : timeout)
   try {
-    const res = await fetch(origin + path, { signal:ctrl.signal, credentials:'omit' })
-    if (!res.ok) throw new Error('HTTP ' + res.status)
+    const res = await fetch(url, { signal:ctrl.signal, credentials:'omit',
+      headers:url.startsWith(api) ? {Accept:'application/vnd.github.raw+json'} : undefined })
+    if (!res.ok) {
+      await res.body?.cancel()
+      throw new Error('HTTP ' + res.status)
+    }
+    if (size) {
+      clearTimeout(timer)
+      timer = setTimeout(stop, timeout)
+    }
     if (size && report && res.body) {
       const reader = res.body.getReader()
       const buffer = new Uint8Array(size)
@@ -61,9 +72,19 @@ async function request(path: string, signal: AbortSignal, timeout: number, size?
 }
 
 export async function fetchLibrary(signal: AbortSignal): Promise<Game[]> {
-  const bytes = await request('catalog.json', signal, 20000)
+  for (const url of [cdn+'catalog.json', origin+'catalog.json', snapshot]) {
+    try {
+      return parseCatalog(await request(url, signal, url===snapshot ? 15000 : 3000))
+    } catch {
+      signal.throwIfAborted()
+    }
+  }
+  throw new Error('暂时无法读取游戏目录')
+}
+
+function parseCatalog(bytes: ArrayBuffer): Game[] {
   const catalog: {version:number; games:Entry[]; bios?:Resource} = JSON.parse(new TextDecoder().decode(bytes))
-  if (catalog.version !== 1 || !Array.isArray(catalog.games)) throw new Error('目录格式不支持')
+  if (catalog.version !== 1 || !Array.isArray(catalog.games) || !catalog.games.length) throw new Error('目录格式不支持')
   return catalog.games.map(entry => {
     const [platform, file, extra] = entry.path.split('/')
     const system = platforms.find(p => p.id === platform)
@@ -82,12 +103,16 @@ export async function fetchLibrary(signal: AbortSignal): Promise<Game[]> {
 
 async function fetchChunk(hash: string, size: number, signal: AbortSignal, report?: (bytes:number) => void) {
   const path = 'data/' + hash.slice(0,2) + '/' + hash + '.bin'
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const raw = origin + path
+  const backup = api + path + '?ref=main'
+  // API 有请求频率限制，正常网络始终优先 Raw。只在当前会话短暂记住可用线路。
+  for (const url of Date.now()<preferApiUntil ? [backup,raw,backup] : [raw,backup,raw]) {
     try {
-      const bytes = await request(path, signal, 120000, size, report)
+      const bytes = await request(url, signal, 120000, size, report)
       if (bytes.byteLength !== size) throw new Error('分片长度不符')
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
       if (Array.from(digest, n => n.toString(16).padStart(2,'0')).join('') !== hash) throw new Error('分片校验失败')
+      preferApiUntil = url===backup ? Date.now()+300000 : 0
       return new Blob([bytes])
     } catch {
       signal.throwIfAborted()
