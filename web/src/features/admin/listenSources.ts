@@ -7,11 +7,12 @@ import { canApply, type subscriptionApi } from './sourceSubscriptions'
 const endpoint = '/api/listen/admin/sources'
 type State = ListenConfig & { revision?:string }
 
-async function readFeed(address:string,signal?:AbortSignal) {
+export async function readFeed(address:string,signal?:AbortSignal) {
   const url=feedUrl(address.trim())
   const timeout=AbortSignal.timeout(15000)
   const res=await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
     cache:'no-store',signal:signal ? AbortSignal.any([signal,timeout]) : timeout})
+  if (res.status===403) throw Error('线路授权失效，请在 MoeSource 重新生成订阅地址')
   if (!res.ok || !res.body) throw Error('未找到听书订阅，请检查 MoeSource 地址')
   const reader=res.body.getReader()
   let text=''
@@ -27,7 +28,8 @@ async function readFeed(address:string,signal?:AbortSignal) {
   catch { throw Error('返回的内容不是听书源清单，请检查订阅地址') }
   if (!Array.isArray(data)) throw Error('听书订阅格式无效')
   // 只接受新源的特殊源标记。更新时保留管理员选择的分级和启用状态。
-  const items=data.map(s=>({id:s?.id,name:s?.name,hot:s?.hot,version:s?.version,special:s?.special===true}))
+  const items=data.map(s=>({id:s?.id,name:s?.name,hot:s?.hot,version:s?.version,special:s?.special===true,route:s?.route,grant:s?.grant}))
+  if (new URL(url).search && !items.some(item=>item.route)) throw Error('未获取到线路配置，请先更新 MoeSource 服务')
   return readListenConfig({url,items}).items
 }
 
@@ -100,6 +102,7 @@ export function useListenSources() {
       return {items:items.map(remote=>{
         const local=before.items.find(item=>item.id===remote.id)
         const same=local && local.version===remote.version && local.origin===remote.origin &&
+          local.route===remote.route && local.grant===remote.grant &&
           local.name===remote.name && local.hot===remote.hot
         return {key:remote.id,name:remote.name,token:remote.id,sourceId:local && rowId(local.id),
           status:!local?'new':same?'same':'changed',localVersion:local?.version || '',remoteVersion:remote.version}

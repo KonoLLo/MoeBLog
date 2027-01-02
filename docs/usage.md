@@ -343,6 +343,10 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 博客只接收源清单。浏览器直接向 MoeSource 请求书单、目录和播放地址。听书和首页音乐共用播放器，不需要额外配置音乐接口。
 
+已有订阅默认保持原线路。需要换线时，先更新 MoeSource，在听书页选择「智能分流」或「全部代理」，填入自己 Worker 的 `ACCESS_TOKEN`，生成并复制订阅地址。到 **订阅管理** 编辑原订阅，保存后检查更新并应用到所选源。请勿公开带授权的订阅链接。
+
+智能分流在播放失败或等待 10 秒后自动换一次线路并续播。代理成功时，当前浏览器会记住该源的选择 24 小时。音频由 MoeSource 转发，书单和目录仍需能访问 MoeSource。
+
 ### 小说
 
 1. 打开 **媒体资源 → 小说源 → 导入源**。上传「阅读」格式的 JSON 文件，或粘贴单个书源对象或书源数组。
@@ -504,7 +508,7 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 ### 小游戏与模拟器
 
-`/play/` 读取游戏清单。《余尽海岸》在打开时才会加载引擎和游戏内容。如有自己制作或获授权的单文件 HTML 游戏，把文件放入 `web/src/features/games/standalone/`，并在 [games.json](../web/src/features/games/games.json) 的 `games` 数组中追加一项。下面是只放一款拼图游戏的示例。
+`/play/` 读取游戏清单。《余烬海岸版》在打开时才会加载引擎和游戏内容。如有自己制作或获授权的单文件 HTML 游戏，把文件放入 `web/src/features/games/standalone/`，并在 [games.json](../web/src/features/games/games.json) 的 `games` 数组中追加一项。下面是只放一款拼图游戏的示例。
 
 ```json
 {

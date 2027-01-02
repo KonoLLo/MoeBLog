@@ -70,6 +70,8 @@ export const drawer = ref<'' | 'lrc' | 'list'>('')
 export const audio = ref(new Audio())
 // 听书和音乐共用一个 Audio。章节地址由本站根据来源和编号生成，不接受外部歌单指定本站地址。
 export interface Narration {
+  route?: 'proxy' | 'smart'
+  ticket?: string
   source: string
   origin: string
   id: string
@@ -152,6 +154,7 @@ export function detachCard() {
 }
 
 function stop(){
+  clearRoute()
   saveMark()
   changing?.abort()
   changing = undefined
@@ -330,10 +333,49 @@ function markLrc(t: number) {
   lrcIdx.value = hit
 }
 
+type RouteAttempt = { key:string; direct:string; relay:string; proxy:boolean; retried:boolean }
+let attempt: RouteAttempt | undefined
+let routeTimer: number | undefined
+function clearRoute() {
+  clearTimeout(routeTimer)
+  attempt=undefined
+}
+function chapterUrl(queue:Narration,url:string) {
+  if (!url || !queue.route) return url
+  if (!queue.ticket || !/^\d{10}\.[a-f0-9]{64}$/.test(queue.ticket)) return queue.route==='smart'?url:''
+  const relay=url+'?relay='+queue.ticket
+  if (queue.route==='proxy') return relay
+  const key='moe:listen:relay:'+queue.origin+'/'+queue.source
+  let proxy=false
+  try { proxy=Number(localStorage.getItem(key))>Date.now() } catch { /* 禁用存储时先直连 */ }
+  attempt={key,direct:url,relay,proxy,retried:false}
+  return proxy?relay:url
+}
+function waitForRoute() {
+  clearTimeout(routeTimer)
+  if (!attempt || attempt.retried || !playRequested) return
+  routeTimer=window.setTimeout(()=>{
+    if (!player.paused && player.readyState<3) retryRoute()
+  },10000)
+}
+function retryRoute() {
+  const route=attempt
+  if (!route || route.retried || !playRequested || !narration.value || !loadedSong) return false
+  clearTimeout(routeTimer)
+  route.retried=true
+  route.proxy=!route.proxy
+  seekOnLoad=seekOnLoad || player.currentTime || elapsed.value
+  player.src=route.proxy?route.relay:route.direct
+  player.load()
+  void player.play().catch(()=>{playing.value=false})
+  return true
+}
+
 function show(idx: number, autoplay: boolean, loadMedia = true) {
   const s = list.value[idx]
   if (!s) return
   const prior= current.value
+  clearRoute()
   const priorDuration=!narration.value&&prior&&identity(prior)===identity(s)?dur.value:0
   loadedSong = undefined
   cur.value = idx
@@ -345,9 +387,10 @@ function show(idx: number, autoplay: boolean, loadMedia = true) {
   dur.value = knownDuration(s.duration)||priorDuration
   if (loadMedia) {
     if (audio.value) {
-      const url = narration.value
+      const base = narration.value
         ? (/^\/api\/listen\/[a-z][a-z0-9_-]{0,39}\/play\/[\w-]{1,180}\/[\w-]{1,180}$/i.test(s.url) ? metingMediaUrl(narration.value.origin+s.url) : '')
         : metingMediaUrl(s.url)
+      const url = narration.value ? chapterUrl(narration.value,base) : base
       if(!url){
         audio.value.pause();audio.value.removeAttribute('src');audio.value.load()
         errText.value=narration.value?'章节播放地址无效':'Meting 音频地址不受支持或需要授权'
@@ -359,7 +402,10 @@ function show(idx: number, autoplay: boolean, loadMedia = true) {
       audio.value.src = url
       /** 显式 load：iOS 上换 src 后不 load 偶尔会停在上一首的状态 */
       audio.value.load()
-      if (autoplay) audio.value.play().catch(() => (playing.value = false))
+      if (autoplay) {
+        waitForRoute()
+        audio.value.play().catch(() => (playing.value = false))
+      }
     }
     void loadLrc(s, idx)
   } else {
@@ -373,6 +419,7 @@ function onAudioError() {
   playing.value = false
   if (!list.value.length || !loadedSong || !audio.value.error) return
   if (narration.value) {
+    if (audio.value.error.code!==1 && retryRoute()) return
     errText.value = '本章暂时无法播放，请重试或选择其他章节'
     return
   }
@@ -400,6 +447,13 @@ function onPlaying() {
   const song = current.value
   if (!song||loadedSong!==song)return
   playing.value=true
+  clearTimeout(routeTimer)
+  if (attempt) {
+    try {
+      if (!attempt.proxy) localStorage.removeItem(attempt.key)
+      else if (attempt.retried) localStorage.setItem(attempt.key,String(Date.now()+86400000))
+    } catch { /* 本地偏好不可写时保持播放 */ }
+  }
   if (narration.value) {
     narration.value.skipSave = false
     saveMark()
@@ -452,6 +506,7 @@ export function toggle(){
   }else pause()
 }
 function pause() {
+  clearTimeout(routeTimer)
   playRequested = false
   remainingFallbacks = 0
   audio.value.pause()
@@ -535,6 +590,8 @@ if (import.meta.hot) import.meta.hot.dispose(stop)
 player.preload='metadata'
 player.ontimeupdate=onTimeUpdate
 player.onplaying=onPlaying
+player.onwaiting=waitForRoute
+player.onplay=waitForRoute
 player.onpause=()=>{playing.value=false;saveMark()}
 player.onseeked=saveMark
 window.addEventListener('pagehide',saveMark)

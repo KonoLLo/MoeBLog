@@ -109,9 +109,11 @@ function createLibrary() {
   function queue(data:ListenDetail):Narration {
     const {book,chapters,batch,batches}=data
     const origin=sourceOrigin(book.source)
+    const option=service.value.items.find(item=>item.id===book.source)
     return {
       get saveInterval() { return ownerProgress.active.value ? 30000 : 10000 },
       source:book.source, origin, id:book.id, batch, chapterIds:chapters.map(c=>c.id),
+      route:option?.route, ticket:option?.ticket,
       async lyrics(index,signal){
         const chapter=chapters[index]
         if (chapter?.hasLyrics!==true) return ''

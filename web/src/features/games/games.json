@@ -1,10 +1,10 @@
 {
   "games": [
     {
-      "name": "MiniDayZ · 余尽海岸",
+      "name": "MiniDayZ-余烬海岸版",
       "tag": "生存",
       "desc": "P 版 1.3.0 · 建议横屏",
-      "cover": "/games/minidayz/v1/cover.webp",
+      "cover": "/covers/ember-coast.webp",
       "manifest": "/games/minidayz/v1/manifest.json",
       "file": "minidayz.html"
     }

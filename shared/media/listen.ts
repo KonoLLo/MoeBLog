@@ -11,10 +11,13 @@ export interface ListenOption {
   version: string
   origin?: string
   special?: boolean
+  route?: 'smart' | 'proxy'
+  ticket?: string
 }
-export interface ListenEntry extends ListenOption {
+interface StoredOption extends ListenOption { grant?:string }
+export interface ListenEntry extends StoredOption {
   enabled: boolean
-  previous?: { item: ListenOption; updatedAt: number }
+  previous?: { item: StoredOption; updatedAt: number }
 }
 export interface ListenConfig {
   url: string
@@ -27,9 +30,19 @@ export interface ListenService { origin: string; items: ListenOption[]; defaultI
 export function feedUrl(value: string) {
   let url: URL
   try { url = new URL(value) } catch { throw Error('请填写 MoeSource 听书订阅地址') }
-  if (url.href.length > 300 || url.protocol !== 'https:' || !isPublicHost(url.hostname) || url.username || url.password ||
-      url.port || url.pathname !== '/listen/index.json' || url.search || url.hash)
-    throw Error('请使用以 /listen/index.json 结尾的公开 HTTPS 订阅地址')
+  if (url.href.length > 2000 || url.protocol !== 'https:' || !isPublicHost(url.hostname) || url.username || url.password ||
+      url.port || url.pathname !== '/listen/index.json' || url.hash)
+    throw Error('请使用 MoeSource 的 HTTPS 听书订阅地址')
+  if (url.search) {
+    const params=url.searchParams
+    const modes=['direct','smart','proxy']
+    if (!modes.includes(params.get('mode') || '') || !/^[a-f0-9]{64}$/.test(params.get('sig') || ''))
+      throw Error('请重新复制完整的听书线路订阅地址')
+    for (const [key,value] of params) {
+      if (params.getAll(key).length!==1 || (key!=='mode' && key!=='sig' &&
+          (!modes.includes(key) || !value.split(',').every(id=>sourceId.test(id))))) throw Error('订阅线路无效')
+    }
+  }
   return url.href
 }
 
@@ -47,13 +60,16 @@ export function readListenConfig(value: unknown): ListenConfig {
     ids.add(s.id)
     return {id:s.id,name:s.name.trim(),url:feedUrl(s.url)}
   })
-  function option(item:ListenOption) {
+  function option(item:StoredOption) {
     if (!item || typeof item.id !== 'string' || !sourceId.test(item.id) ||
         ![item.name,item.hot,item.version].every(v=>typeof v === 'string' && v.trim() && v.length <= 40 && !/[\x00-\x1f]/.test(v)))
       throw Error('听书源信息不完整')
     const link = item.origin ? feedUrl(item.origin+'/listen/index.json') : url
     if (!link) throw Error('缺少听书源服务地址')
-    return {id:item.id,name:item.name.trim(),hot:item.hot.trim(),version:item.version.trim(),origin:new URL(link).origin}
+    if (item.route!==undefined && (!['proxy','smart'].includes(item.route) || !/^[a-f0-9]{64}$/.test(item.grant || '')))
+      throw Error('听书线路授权无效，请重新生成订阅')
+    return {id:item.id,name:item.name.trim(),hot:item.hot.trim(),version:item.version.trim(),origin:new URL(link).origin,
+      ...(item.route && {route:item.route,grant:item.grant})}
   }
   const seen = new Set<string>()
   const items = data.items.map(item => {

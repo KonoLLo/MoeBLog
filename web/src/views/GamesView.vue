@@ -82,8 +82,8 @@ onBeforeUnmount(() => bootCtrl.abort())
       </div>
     </section>
 
-    <div v-if="loading" class="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
-      <div v-for="i in 6" :key="i" class="skel aspect-square"></div>
+    <div v-if="loading" class="game-grid">
+      <div class="skel aspect-video"></div>
     </div>
 
     <div v-else-if="!filtered.length" class="card empty">
@@ -92,16 +92,16 @@ onBeforeUnmount(() => bootCtrl.abort())
       <button v-else class="btn btn-soft btn-sm" @click="q = ''">清空搜索</button>
     </div>
 
-    <div v-else class="stagger grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-6">
+    <div v-else class="stagger game-grid">
       <MediaCard
         v-for="g in filtered"
         :key="g.file"
         class="game-tile"
         :title="g.name"
         :cover="g.cover && publicAssetUrl(g.cover)"
+        :fallback-covers="g.cover ? publicAssetUrls(g.cover) : []"
         :tag="g.tag"
         :sub="g.desc"
-        square
         action="开始"
         @click="start(g)"
       />
@@ -169,8 +169,10 @@ onBeforeUnmount(() => bootCtrl.abort())
 }
 .paper-page .game-tile { min-width: 0; padding: 9px 9px 13px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--sh-card); }
 .game-tile:hover { border-color: var(--primary-line); color: var(--primary); }
-.game-tile :deep(.mcover) { width: 100%; border-radius: 10px; box-shadow: none; }
-.game-tile :deep(.mname) { font-size: 16px; font-weight: 700; }
+.game-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr)); gap:20px; }
+.game-tile :deep(.mcover) { width: 100%; aspect-ratio:16/9; border-radius: 10px; box-shadow: none; }
+.game-tile :deep(.mname) { min-height:0; height:auto; font-size: 18px; font-weight: 700; }
+.game-tile :deep(.mname + div) { font-size:13px; }
 .game-tile :deep(.tag) { color: var(--primary-deep); background: var(--primary-soft); border-radius: 6px; }
 .game-tile :deep(.nopic) { background: linear-gradient(145deg,var(--primary-soft),var(--surface-2)); }
 .game-tile :deep(.mcover + div) { max-width: 100%; }

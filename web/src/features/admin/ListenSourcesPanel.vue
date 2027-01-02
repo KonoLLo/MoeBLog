@@ -5,14 +5,14 @@ import { ChevronDown, Download, Loader2, Settings2, Upload } from 'lucide-vue-ne
 import { ApiError } from '@/lib/api'
 import { confirmDialog } from '@/lib/confirm'
 import { toast } from '@/lib/toast'
-import { feedUrl } from '@shared/media/listen'
+import { feedUrl, type ListenEntry } from '@shared/media/listen'
 import DefaultSource from './DefaultSource.vue'
 import SourceSubscriptions from './SourceSubscriptions.vue'
 import SourceLevelControl from './SourceLevelControl.vue'
 import SourceModal from './SourceModal.vue'
 import ReaderSourceList from './ReaderSourceList.vue'
 import { useSourceOrder } from './sourceOrder'
-import { useListenSources } from './listenSources'
+import { readFeed, useListenSources } from './listenSources'
 
 interface ListenSourceRow {
   id: number
@@ -22,6 +22,7 @@ interface ListenSourceRow {
   origin: string
   source_key: string
   version: string
+  line: string
 }
 
 const emit=defineEmits<{unauthorized:[]}>()
@@ -38,6 +39,7 @@ watch(state,config=>{
   sources.value=config.items.map(s=>({
     id:rowId(s.id),name:s.name,source_key:s.id,enabled:Number(s.enabled),
     is_special:Number(!!s.special),origin:s.origin!,version:s.version,
+    line:s.id==='yueting'?'固定转发':s.route==='smart'?'智能分流':s.route==='proxy'?'代理':'直连',
   }))
 },{flush:'sync'})
 async function load() {
@@ -94,8 +96,15 @@ function submit() {
       const {added,skipped}=await importUrl(address.value)
       toast('导入 '+added+' 个，跳过 '+skipped+' 个','ok')
     } else {
-      const origin=new URL(feedUrl(address.value.trim())).origin
-      await change(target.source_key,{name:name.value.trim(),origin})
+      const url=new URL(feedUrl(address.value.trim()))
+      const fields:Partial<ListenEntry>={name:name.value.trim(),origin:url.origin}
+      if (url.search || target.origin!==url.origin) {
+        const source=(await readFeed(url.href)).find(item=>item.id===target.source_key)
+        if (!source) throw Error('该订阅不包含当前听书源')
+        fields.route=source.route
+        fields.grant=source.grant
+      }
+      await change(target.source_key,fields)
       toast('已保存','ok')
     }
     modal.value=undefined
@@ -113,13 +122,13 @@ function submit() {
         <SourceSubscriptions kind="listen" :client="client" @unauthorized="emit('unauthorized')" />
         <button type="button" class="btn src-primary" @click="open('import')"><Upload class="size-4" />导入源</button>
       </template>
-      <template #head><th>标识</th><th>版本</th></template>
+      <template #head><th>标识</th><th>版本与线路</th></template>
       <template #level="{row:s}">
         <SourceLevelControl :endpoint="special=>change(s.source_key,{special})" :name="s.name" :special="!!s.is_special" />
       </template>
       <template #info="{row:s}">
         <td class="src-secondary"><span class="src-muted src-num">{{s.source_key}}</span></td>
-        <td class="src-status"><span class="src-pill">{{s.version}}</span></td>
+        <td class="src-status"><span class="src-pill">{{s.version}}</span> {{s.line}}</td>
       </template>
       <template #config="{row:s}">
         <button type="button" class="src-btn accent" title="修改名称和订阅地址" :aria-label="'编辑来源 '+s.name" @click="open(s)">
