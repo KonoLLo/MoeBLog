@@ -48,7 +48,8 @@ function setupConsole({ core, title, file }, input) {
     button.tabIndex = -1
     button.textContent = label
     button.setAttribute('aria-label', label.replace('+', ' 连发'))
-    deck.querySelector('.' + group).append(button)
+    const container = group === 'shoulder' ? deck : deck.querySelector('.' + group)
+    container.append(button)
     buttons.set(id, button)
   }
   if (arcade) {
@@ -59,8 +60,8 @@ function setupConsole({ core, title, file }, input) {
     key('right', 0, 'B')
     key('right', 8, 'A')
   } else {
-    key('left', 10, 'L')
-    key('right', 11, 'R')
+    key('shoulder', 10, 'L')
+    key('shoulder', 11, 'R')
     if (mode !== 'gba') {
       key('right', 9, psp ? '△' : 'X')
       key('right', 1, psp ? '□' : 'Y')

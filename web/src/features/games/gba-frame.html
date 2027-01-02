@@ -25,9 +25,14 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   <small id="core"></small>
   <button id="expand">全屏</button>
 </header>
-<div id="game"><div id="msg">尚未载入游戏</div></div>
-<div id="nameplate" aria-hidden="true"></div>
+<main id="machine">
+  <div id="display">
+    <div id="game"><div id="msg">尚未载入游戏</div></div>
+    <div id="nameplate" aria-hidden="true"></div>
+  </div>
 <div id="pad" aria-label="虚拟手柄">
+  <span class="lamp" aria-hidden="true">POWER</span>
+  <span class="grille" aria-hidden="true"></span>
   <div class="left">
     <div class="cross" aria-label="方向键"><i></i></div>
     <div class="stick" aria-label="模拟摇杆"><i></i></div>
@@ -35,6 +40,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   <div class="right"></div>
   <div class="bottom"></div>
 </div>
+</main>
 <footer id="keys"></footer>
 <script src="/console-pad.js"></script>
 <script>
