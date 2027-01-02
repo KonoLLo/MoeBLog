@@ -1,0 +1,139 @@
+/* 保留 Shaka 的进度条、缩略图与无障碍键盘事件，按实际播放器宽度排列。 */
+.v-work .v-player-box {
+  container: video-box / inline-size;
+  --island-bottom: 8px;
+  --island-side: 12px;
+}
+.v-work .v-player-box .shaka-video-container {
+  --shaka-track-h: 4px;
+  --shaka-thumb-size: 12px;
+  --shaka-bg-menu: rgb(20 24 34 / 97%);
+  --shaka-font-size: 14px;
+  --shaka-font-family: var(--font-ui);
+}
+/* Shaka 只给控件本身留高，额外让出浮岛下方的间距。 */
+.v-work .shaka-controls-container:is([shown],[casting]) ~ .shaka-text-container {
+  margin-bottom: calc(var(--island-bottom) + 4px);
+}
+.v-work .shaka-video-container:has(.shaka-controls-container:is([shown],[casting])) video::-webkit-media-text-track-container {
+  transform: translateY(calc(-56px - var(--island-bottom)));
+}
+.v-work .player:is(:fullscreen,.v-web-full) .v-player-box,
+.v-work.cinema .v-player-box {
+  --island-bottom: max(8px, env(safe-area-inset-bottom));
+  --island-side: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
+}
+.v-work .v-player-box .shaka-bottom-controls {
+  box-sizing: border-box;
+  width: min(1120px, calc(100% - 2 * var(--island-side)));
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  margin: 0 0 var(--island-bottom);
+  padding: 2px 6px;
+  border-radius: 15px;
+  background: rgb(15 20 32 / 87%);
+  color: white;
+  box-shadow: 0 3px 14px #0002, inset 0 0 0 1px #ffffff15;
+  opacity: 0;
+  transition: opacity .2s;
+}
+.v-work .shaka-controls-container:is([shown],[casting]) .shaka-bottom-controls { opacity: 1; }
+.v-work .shaka-controls-container:not([shown],[casting]) .shaka-bottom-controls { pointer-events: none; }
+.v-work .shaka-bottom-controls .shaka-controls-button-panel { display: contents; }
+.v-work .shaka-controls-button-panel > :is(.v-cinema-slot,.shaka-fullscreen-button,.shaka-overflow-menu-button) { order: 2; }
+.v-work .shaka-controls-button-panel > .v-cinema-slot {
+  display: flex;
+  height: auto;
+  width: auto;
+  margin: 0 0 0 auto;
+  padding: 0;
+}
+.v-work .shaka-controls-button-panel :is(.shaka-mute-button,.shaka-fullscreen-button,.shaka-overflow-menu-button),
+.v-work .v-cinema-actions button.v-subtitle {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  border-radius: 10px;
+}
+.v-work .shaka-controls-button-panel button.shaka-current-time {
+  font: 500 13px/1.25 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+  padding-inline: 2px;
+  white-space: nowrap;
+}
+.v-work .shaka-bottom-controls .shaka-seek-bar-container {
+  order: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  top: 0;
+  border: 0;
+  height: 4px;
+  margin: 0 12px;
+}
+.v-work .shaka-bottom-controls .shaka-seek-bar-container .shaka-seek-bar {
+  height: 44px;
+  padding: 0;
+  top: -20px;
+}
+.v-work .shaka-controls-container .shaka-scrim-container { height: 100px; background: linear-gradient(transparent, #060b183d); }
+.v-work .shaka-big-buttons-container .shaka-play-button { width: clamp(50px, 9cqw, 72px); background: #091323aa; }
+.v-work .shaka-big-buttons-container button.v-skip {
+  width: clamp(44px, 6cqw, 54px);
+  background: #09132385;
+  color: white;
+}
+.v-work .v-prev { order: -1; }
+.v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu) {
+  bottom: calc(var(--island-bottom) + 54px);
+  max-height: calc(100% - var(--island-bottom) - 62px) !important;
+  right: var(--island-side) !important;
+  left: auto !important;
+}
+.v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu,.shaka-context-menu) {
+  box-sizing: border-box;
+  font-family: var(--font-ui);
+  color-scheme: dark;
+  overscroll-behavior: contain;
+  z-index: 5;
+  box-shadow: 0 6px 26px #0004;
+}
+.v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu,.shaka-context-menu) button {
+  min-height: 38px;
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+.v-work .shaka-controls-container .shaka-context-menu { max-width: 50%; min-width: min(50%, 196px); }
+/* 与浮岛的断点成对调整，菜单只接收放不下的操作。单集视频无需选集。 */
+.v-work .shaka-overflow-menu :is(.moe_eps,.moe_sub),
+.v-work.cinema .shaka-overflow-menu :is(.moe_source,.moe_version) { display: none; }
+@container video-box (max-width: 690px) {
+  .v-work .v-cinema-slot .v-cinema-eps span { display: none; }
+  .v-work .v-cinema-slot .v-cinema-eps { min-width: 44px; padding: 0; }
+}
+@container video-box (max-width: 590px) {
+  .v-work .v-cinema-slot .v-subtitle { display: none; }
+  .v-work .shaka-overflow-menu button.moe_sub { display: flex; }
+  .v-work .shaka-controls-button-panel .shaka-mute-volume-container .shaka-volume-bar-container { display:none; }
+  .v-work .shaka-controls-button-panel button.shaka-current-time { font-size: 12px; }
+  .v-work .shaka-bottom-controls .shaka-seek-bar-container { margin: 0 6px; }
+  .v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu) {
+    bottom: 4px;
+    max-height: calc(100% - 8px) !important;
+  }
+}
+@container video-box (max-width: 470px) {
+  .v-work:not(.cinema) .player:not(:fullscreen,.v-web-full) .shaka-video-container { --island-bottom: 6px; --island-side: 6px; }
+  .v-work .v-player-box .shaka-bottom-controls { padding: 0 2px; min-height: 44px; border-radius: 12px; }
+  .v-work .v-cinema-slot .v-cinema-actions { display: none; }
+  .v-work .shaka-video-container:has(.v-cinema-eps) .shaka-overflow-menu .moe_eps,
+  .v-work.cinema .shaka-overflow-menu button:is(.moe_source,.moe_version) { display: flex; }
+}
+@media (pointer: coarse) {
+  .v-work .shaka-controls-container :is(.shaka-overflow-menu,.shaka-settings-menu) button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v-work .v-player-box .shaka-bottom-controls { transition: none; }
+}

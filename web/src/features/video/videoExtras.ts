@@ -34,7 +34,7 @@ export function parseSubtitles(source: string): SubtitleCue[] {
   return cues
 }
 
-export function attachSubtitles(video: HTMLVideoElement, cues: SubtitleCue[], offset: number) {
+export function attachSubtitles(video: HTMLVideoElement, cues: SubtitleCue[], offset: number, onError: () => void) {
   const node = video.ownerDocument.createElement('track')
   node.kind = 'subtitles'
   node.label = '本地字幕'
@@ -42,16 +42,23 @@ export function attachSubtitles(video: HTMLVideoElement, cues: SubtitleCue[], of
   // 与 Shaka NativeTextDisplayer 一样提供空的本地 VTT，兼容 WebKit 的轨道切换。
   node.src = 'data:text/vtt,WEBVTT%0A%0A'
   node.dataset.localSubtitle = 'true'
+  // Chrome 加载空 VTT 时会清掉提前添加的字幕。等轨道就绪后再写入时间轴。
+  const fill = () => {
+    if (node.parentNode !== video || node.track.cues?.length) return
+    try {
+      for (const { start, end, text } of cues) {
+        if (end + offset > 0) node.track.addCue(new VTTCue(Math.max(0, start + offset), end + offset, text))
+      }
+    } catch { onError() }
+  }
+  node.addEventListener('load', fill, { once: true })
+  node.addEventListener('error', fill, { once: true })
   video.appendChild(node)
   try {
-    node.track.mode = 'hidden'
-    for (const { start, end, text } of cues) {
-      if (end + offset > 0) node.track.addCue(new VTTCue(Math.max(0, start + offset), end + offset, text))
-    }
     node.track.mode = 'showing'
-  } catch (e) {
+  } catch (error) {
     node.remove()
-    throw e
+    throw error
   }
   // src= 模式离开画中画时，Shaka 会把首条启用的原生轨道切回 hidden，
   // 本地字幕未由其 UI 绘制，因此仅恢复我们自己仍处于 hidden 的轨道。
@@ -60,6 +67,8 @@ export function attachSubtitles(video: HTMLVideoElement, cues: SubtitleCue[], of
   }
   video.addEventListener('leavepictureinpicture', restoreLocal)
   return () => {
+    node.removeEventListener('load', fill)
+    node.removeEventListener('error', fill)
     video.removeEventListener('leavepictureinpicture', restoreLocal)
     node.track.mode = 'disabled'
     node.remove()

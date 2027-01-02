@@ -238,10 +238,9 @@ onMounted(() => { void play({}) })
       <span class="chip">{{ epLabels[epIndex]?.name }}<template v-if="current.SeriesName && current.Name"> · {{ current.Name }}</template></span>
     </template>
     <template #player>
-      <div ref="box" class="v-player-box aspect-video w-full" :inert="settingsOpen || phase !== 'ready'"
-        @open-video-settings="settingsOpen = true" />
+      <div ref="box" class="v-player-box aspect-video w-full" :inert="settingsOpen || phase !== 'ready'" />
       <button v-if="phase !== 'ready' && !settingsOpen" type="button" class="v-settings-trigger"
-        aria-label="播放设置与诊断" aria-haspopup="dialog" @click="settingsOpen = true">
+        aria-label="播放设置与诊断" aria-haspopup="dialog" @click="workspace?.openFallback()">
         <SlidersHorizontal class="size-5" />
       </button>
       <div v-if="phase === 'loading'" class="v-feedback" role="status">

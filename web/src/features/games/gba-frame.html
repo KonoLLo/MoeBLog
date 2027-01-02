@@ -8,6 +8,11 @@
 html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
 #game{width:100%;height:100%;color:#aebec0;font:16px/1.6 system-ui,sans-serif}
 #msg{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px}
+@media (pointer:coarse) {
+  .ejs_virtualGamepad_parent { display:none!important }
+  #game,canvas { touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none }
+  #game canvas { touch-action:none }
+}
 </style>
 </head>
 <body>
@@ -20,6 +25,46 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   const DATA_PATH = 'https://cdn.emulatorjs.org/4.2.3/data/'
   let romUrl = null
   let started = false
+  const touch = matchMedia('(pointer: coarse)')
+  let pad = []
+  const hotkeys = new Set()
+  let pressed = new Set()
+  let pulse = true
+  let repeat
+  // 只在连发键按住时计时。按来源合并状态，松开一个手指不会释放另一指按住的按键。
+  function updatePad() {
+    const emu = window.EJS_emulator
+    if (!emu?.started) return
+    const next = new Set(pad.filter(id => id < 100))
+    if (hotkeys.has('l')) { next.add(0); next.add(8) }
+    const turboB = pad.includes(100) || hotkeys.has('u') || hotkeys.has('o')
+    const turboA = pad.includes(108) || hotkeys.has('i') || hotkeys.has('o')
+    if (turboB || turboA) {
+      if (!repeat) repeat = setInterval(() => { pulse = !pulse; updatePad() }, 65)
+      if (pulse && turboB) next.add(0)
+      if (pulse && turboA) next.add(8)
+    } else {
+      clearInterval(repeat)
+      repeat = undefined
+      pulse = true
+    }
+    for (const id of pressed) if (!next.has(id)) emu.gameManager.simulateInput(0, id, 0)
+    for (const id of next) if (!pressed.has(id)) emu.gameManager.simulateInput(0, id, 1)
+    pressed = next
+  }
+  function releaseButtons() {
+    pad = []
+    hotkeys.clear()
+    updatePad()
+  }
+  window.addEventListener('blur', releaseButtons)
+  document.addEventListener('visibilitychange', releaseButtons)
+  if (touch.matches) document.addEventListener('contextmenu', e => {
+    if (e.target.closest('canvas')) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }, true)
   function releaseRom() {
     if (romUrl) URL.revokeObjectURL(romUrl)
     romUrl = null
@@ -28,6 +73,11 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
   window.addEventListener('message', (e) => {
     const d = e.data
     if (e.origin !== location.origin || e.source !== parent || parent === window || !d) return
+    if (d.type === 'gba-pad' && Array.isArray(d.buttons)) {
+      pad = d.buttons.filter(id => [0,1,2,3,4,5,6,7,8,9,10,11,100,108].includes(id))
+      updatePad()
+      return
+    }
     if (d.type === 'gba-ping') {
       if (d.font === 'wenkai' && !document.getElementById('game-font')) {
         const link = document.createElement('link')
@@ -58,6 +108,37 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
     window.EJS_pathtodata = DATA_PATH
     window.EJS_startOnLoaded = true
     window.EJS_color = '#3b82f6'
+    if (touch.matches) window.EJS_Buttons = { fullscreen: { visible: false } }
+    const classic = ['nes', 'gb', 'gbc'].includes(core)
+    // 保留手柄映射及已有的用户设置。快速存档和读档让出数字 1、2。
+    window.EJS_defaultControls = {
+      0: {
+        0: { value: 'j', value2: 'BUTTON_2' }, 8: { value: 'k', value2: 'BUTTON_1' },
+        2: { value: '2', value2: 'SELECT' }, 3: { value: '1', value2: 'START' },
+        4: { value: 'w', value2: 'DPAD_UP' }, 5: { value: 's', value2: 'DPAD_DOWN' },
+        6: { value: 'a', value2: 'DPAD_LEFT' }, 7: { value: 'd', value2: 'DPAD_RIGHT' },
+        1: { value: 'u', value2: 'BUTTON_4' }, 9: { value: 'i', value2: 'BUTTON_3' },
+        10: { value: classic ? 'q' : 'l', value2: 'LEFT_TOP_SHOULDER' },
+        11: { value: classic ? 'e' : 'o', value2: 'RIGHT_TOP_SHOULDER' },
+        24: { value: '4' }, 25: { value: '5' }, 26: { value: '3' },
+      },
+      1: {}, 2: {}, 3: {},
+    }
+    window.EJS_onGameStart = () => {
+      const emu = window.EJS_emulator
+      if (classic) {
+        emu.elements.parent.addEventListener('keydown', event => {
+          const key = event.key.toLowerCase()
+          if (!['l','u','i','o'].includes(key) || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+              emu.paused || emu.isPopupOpen() || emu.settingsMenuOpen) return
+          if (Object.values(emu.controls).some(player => Object.values(player).some(c => c.value === event.keyCode))) return
+          hotkeys.add(key)
+          updatePad()
+        })
+        window.addEventListener('keyup', event => { if (hotkeys.delete(event.key.toLowerCase())) updatePad() })
+      }
+      parent.postMessage({ type: 'gba-started' }, location.origin)
+    }
 
     const s = document.createElement('script')
     s.src = DATA_PATH + 'loader.js'

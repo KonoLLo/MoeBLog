@@ -46,6 +46,12 @@ export function publicAssetUrl(path: string): string {
   return mapRepoPublicAssetUrl(path, runtimeCdnBase, repoPublicAssets)
 }
 
+/** 复用构建时的文件清单，列出指定 public 子目录下的相对路径。 */
+export function listPublicAssets(folder: string): string[] {
+  const prefix = 'public/' + folder + '/'
+  return Array.from(repoPublicAssets).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length))
+}
+
 const buildRev = typeof __BUILD_REV__ === 'string' ? __BUILD_REV__ : ''
 
 /** 给同源且文件名不带内容 hash 的资源追加构建版本，配合长缓存并让部署后立即命中断版本 */

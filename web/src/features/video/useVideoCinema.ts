@@ -16,13 +16,11 @@ export function useVideoCinema(sideTab: Ref<Tab>, epsMenu: Ref<boolean>, setting
   const side = ref<HTMLElement>()
   const slot = shallowRef<CinemaControls | null>(null)
   const wide = window.matchMedia('(min-width: 960px) and (min-height: 500px)')
-  const compact = window.matchMedia('(max-width: 600px)')
   const canPin = ref(wide.matches)
-  const narrow = ref(compact.matches)
   const preferPin = ref(readVideoSetting(pinKey) === 'true')
   const pinned = computed(() => drawerOpen.value && canPin.value && preferPin.value)
-  // 小屏和加载失败时把入口留在顶部，避免挤掉 Shaka 的进度、音量和全屏控件。
-  const toolbar = computed(() => narrow.value ? null : slot.value?.mount)
+  const toolbar = computed(() => slot.value?.mount)
+  const center = computed(() => slot.value?.center)
   let scrollTop = 0
 
   function attachControls(event: Event) {
@@ -40,7 +38,6 @@ export function useVideoCinema(sideTab: Ref<Tab>, epsMenu: Ref<boolean>, setting
   }
   function resized() {
     canPin.value = wide.matches
-    narrow.value = compact.matches
     if (cinema.value) wake()
   }
   function togglePin() {
@@ -123,16 +120,14 @@ export function useVideoCinema(sideTab: Ref<Tab>, epsMenu: Ref<boolean>, setting
   onMounted(() => {
     document.addEventListener('keydown', escape)
     wide.addEventListener('change', resized)
-    compact.addEventListener('change', resized)
   })
   onBeforeUnmount(() => {
     document.removeEventListener('keydown', escape)
     wide.removeEventListener('change', resized)
-    compact.removeEventListener('change', resized)
     if (cinema.value) immersive.value = false
   })
   return {
-    cinema, entry, main, side, drawerOpen, canPin, pinned, toolbar, clean,
+    cinema, entry, main, side, drawerOpen, canPin, pinned, toolbar, center, slot, clean,
     attachControls, enter, leave, closePanel, dismissFloating, toggleTab, openSources, togglePin, hideControls, wake, onPlayerClick,
   }
 }

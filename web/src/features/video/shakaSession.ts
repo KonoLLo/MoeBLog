@@ -1,38 +1,59 @@
 
 import shaka from 'shaka-player/dist/shaka-player.ui-es2021.js'
 import 'shaka-player/dist/controls.css'
-import { watch } from 'vue'
+import { shallowRef, watch, type ShallowRef } from 'vue'
 import { immersive } from '@/lib/immersive'
 import { filterHlsResponse } from './hlsAdFilter'
 import { mediaType, rangeLabel, videoFormat, type TrackInfo } from './videoPlayback'
 
-// 用 Shaka 的菜单工厂注册一次。切集、修改手势距离重建控件时避免重复挂载。
-class PlaybackSettings extends shaka.ui.Element {
-  constructor(parent: HTMLElement, controls: shaka.ui.Controls) {
+const menuItems = {
+  moe_eps: ['选集', 'M120-760h720v80H120zm0 240h400v80H120zm0 240h400v80H120zm480-280 280 180-280 180z'],
+  moe_sub: ['字幕', 'M80-800h800v640H80zm80 80v480h640v-480zm80 200h120v80H240zm200 0h280v80H440zM240-360h280v80H240zm360 0h120v80H600z'],
+  moe_source: ['换源', 'M120-720h550l-80-80 56-56 176 176-176 176-56-56 80-80H120zm720 480H290l80 80-56 56-176-176 176-176 56 56-80 80h550z'],
+  moe_version: ['版本与音轨', 'M40-640l440-220 440 220-440 220zM40-440l90-45 350 175 350-175 90 45-440 220zM40-260l90-45 350 175 350-175 90 45L480-40z'],
+  moe_play: ['播放偏好', 'M120-640v-80h120v-80h80v240h-80v-80H120Zm280 0v-80h440v80H400ZM120-280v-80h440v80H120Zm520 80v-240h80v80h120v80H720v80h-80Z'],
+  moe_more: ['更多功能', 'M120-540h120v120H120zm300 0h120v120H420zm300 0h120v120H720z'],
+  moe_stats: ['播放统计信息', 'M120-120v-320h160v320zm280 0v-720h160v720zm280 0v-520h160v520z'],
+  moe_diagnose: ['播放诊断', 'M40-520h200l100-240 180 420 80-180h320v80H650L520-140 340-560l-50 120H40z'],
+  moe_copy: ['复制播放地址', 'M120-840h500v80H200v540h-80zm160 160h560v600H280zm80 80v440h400v-440z'],
+  moe_external: ['外部播放器', 'M520-840h320v320h-80v-182L430-372l-58-58 330-330H520zM120-760h280v80H200v480h480v-200h80v280H120z'],
+} as const
+export type PlayerAction = keyof typeof menuItems
+
+// 两个菜单共享入口，点击后由工作区打开同一份设置。Shaka 负责注册和销毁监听。
+class PlayerMenuItem extends shaka.ui.Element {
+  constructor(parent: HTMLElement, controls: shaka.ui.Controls, action: PlayerAction) {
     super(parent, controls)
     const button = document.createElement('button')
     button.type = 'button'
-    button.setAttribute('aria-haspopup', 'dialog')
-    new shaka.ui.Icon(button, 'M120-640v-80h120v-80h80v240h-80v-80H120Zm280 0v-80h440v80H400ZM120-280v-80h440v80H120Zm520 80v-240h80v80h120v80H720v80h-80Z')
+    button.className = action
+    if (action !== 'moe_stats' && action !== 'moe_copy') button.setAttribute('aria-haspopup', 'dialog')
+    new shaka.ui.Icon(button, menuItems[action][1])
     const label = document.createElement('span')
-    label.textContent = '播放设置与诊断'
+    label.textContent = menuItems[action][0]
     button.append(label)
     parent.append(button)
     this.eventManager?.listen(button, 'click', () => {
       controls.hideSettingsMenus()
       const host = controls.getVideoContainer()
       host.querySelector('.shaka-overflow-menu-button')?.setAttribute('aria-expanded', 'false')
-      host.dispatchEvent(new CustomEvent('open-video-settings', { bubbles: true }))
+      host.dispatchEvent(new CustomEvent<PlayerAction>('video-action', { bubbles: true, detail: action }))
     })
   }
 }
-shaka.ui.OverflowMenu.registerElement('moe_settings', {
-  create: (parent, controls) => new PlaybackSettings(parent, controls),
-}, false)
+for (const action of Object.keys(menuItems) as PlayerAction[]) {
+  shaka.ui.OverflowMenu.registerElement(action, {
+    create: (parent, controls) => new PlayerMenuItem(parent, controls, action),
+  }, true)
+}
 
 // Shaka 重建控制栏时只更新按钮的挂载位置。播放器本身始终留在原来的容器中。
 export interface CinemaControls {
   mount: HTMLElement
+  center: HTMLElement | null
+  saveFrame: () => boolean
+  subtitles: ShallowRef<shaka.extern.TextTrack[]>
+  selectSubtitle: (id: number) => void
   show: () => void
   hide: () => void
   menuOpen: () => boolean
@@ -43,6 +64,15 @@ class CinemaSlot extends shaka.ui.Element {
     const mount = document.createElement('div')
     mount.className = 'v-cinema-slot'
     parent.append(mount)
+    const player = controls.getPlayer()
+    const subtitles = shallowRef<shaka.extern.TextTrack[]>([])
+    const refresh = () => { subtitles.value = player?.getTextTracks().filter(t => t.label !== '本地字幕') ?? [] }
+    if (player) {
+      this.eventManager?.listen(player, 'trackschanged', refresh)
+      this.eventManager?.listen(player, 'textchanged', refresh)
+      this.eventManager?.listen(player, 'loaded', refresh)
+      refresh()
+    }
     // 触屏转向和浮层移动会产生一次延迟的 pointerleave。只补偿本次操作中
     // 已排队的隐藏事件，之后仍由 Shaka 处理三秒淡出、暂停和点击收起。
     let visibleSince = -Infinity
@@ -55,6 +85,14 @@ class CinemaSlot extends shaka.ui.Element {
       bubbles: true,
       detail: {
         mount,
+        center: controls.getVideoContainer().querySelector('.shaka-big-buttons-container'),
+        subtitles,
+        selectSubtitle(id) { player?.selectTextTrack(subtitles.value.find(t => t.id === id) ?? null) },
+        saveFrame() {
+          if (!controls.canTakeScreenshot()) return false
+          controls.takeScreenshot()
+          return true
+        },
         show() { visibleSince = performance.now(); controls.showUI() },
         hide() { visibleSince = -Infinity; controls.hideUI() },
         menuOpen: () => controls.anySettingsMenusAreOpen() || controls.anyContextMenusAreOpen(),
@@ -106,11 +144,16 @@ export function createShakaSession(opts: ShakaOptions) {
     fullScreenElement: opts.box.parentElement || host,
     enableFullscreenOnRotation: rotateFullScreen && !immersive.value,
     controlPanelElements: [
-      ...(mobile ? ['mute'] : ['play_pause', 'mute_volume']), 'time_and_duration', 'spacer',
-      'moe_cinema', ...('remote' in video ? ['remote'] : []), 'overflow_menu', 'fullscreen',
+      mobile ? 'mute' : 'mute_volume', 'time_and_duration', 'moe_cinema', 'overflow_menu', 'fullscreen',
     ],
-    bigButtons: mobile ? ['play_pause_buffering'] : [],
-    overflowMenuButtons: ['moe_settings', 'quality', 'language', 'captions-settings', 'playback_rate', 'picture_in_picture', 'save_video_frame', 'chapter'],
+    bigButtons: ['play_pause_buffering'],
+    showBufferingSpinner: false,
+    overflowMenuButtons: ['quality', 'playback_rate', 'language', 'moe_sub', 'captions-style',
+      'moe_eps', opts.privateLibrary ? 'moe_version' : 'moe_source', 'moe_play',
+      'picture_in_picture', ...('remote' in video ? ['remote'] : []), 'chapter', 'moe_more'],
+    contextMenuElements: ['moe_play', 'moe_more', 'loop', 'picture_in_picture', 'copy_video_frame', 'save_video_frame',
+      ...(opts.privateLibrary ? [] : ['moe_copy', 'moe_external']), 'moe_stats', 'moe_diagnose'],
+    customContextMenu: !mobile,
     trackLabelFormat: quality, textTrackLabelFormat: quality,
     playbackRates: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
     playbackRateSliderMax: 2, playbackRateSliderStep: 0.25,

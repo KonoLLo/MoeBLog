@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowLeft, ChevronDown, ChevronUp, EyeOff, ListVideo, Pin, PinOff, SkipForward, Tv, X } from 'lucide-vue-next'
+import { ArrowLeft, ChevronDown, ChevronUp, EyeOff, ListVideo, Pin, PinOff, SkipBack, SkipForward, Subtitles, Tv, X } from 'lucide-vue-next'
+import type { PlayerAction } from './shakaSession'
 import { useVideoCinema } from './useVideoCinema'
 import VideoEpisodes from './VideoEpisodes.vue'
 import VideoSettings from './VideoSettings.vue'
@@ -27,16 +28,28 @@ const introLong = computed(() => (props.content?.length || 0) > 180)
 const epsMenu = ref(false)
 const controls = useVideoCinema(sideTab, epsMenu, settingsOpen, webFull)
 const {
-  cinema, drawerOpen, canPin, pinned, toolbar, clean,
+  cinema, drawerOpen, canPin, pinned, toolbar, center, slot, clean,
   attachControls, enter, leave, closePanel, dismissFloating, toggleTab, openSources, togglePin, hideControls, wake, onPlayerClick,
 } = controls
 const settings = ref<InstanceType<typeof VideoSettings>>()
+const sourceTab = computed(() => props.privateLibrary ? '版本' : '换源')
+const curEp = computed(() => props.episodes?.[props.epIndex])
+const hasAdjacent = computed(() => !!curEp.value && (props.epIndex > 0 || !!props.episodes?.[props.epIndex + 1]))
+function menuAction(event: Event) {
+  const action = (event as CustomEvent<PlayerAction>).detail
+  if (action === 'moe_eps') openTab('eps')
+  else if (action === 'moe_source' || action === 'moe_version') openTab('src')
+  else settings.value?.action(action)
+}
+function openTab(tab: 'eps' | 'src') {
+  if (cinema.value && !webFull.value && !document.fullscreenElement) toggleTab(tab)
+  else settings.value?.open(tab === 'eps' ? '选集' : '换源')
+}
 function showEpisodes() {
   sideTab.value = 'eps'
-  if (settingsOpen.value) settings.value?.showEpisodes()
+  if (settingsOpen.value) settings.value?.open('选集')
 }
-defineExpose({ closePanel, dismissFloating, openSources, showEpisodes })
-const curEp = computed(() => props.episodes?.[props.epIndex])
+defineExpose({ closePanel, dismissFloating, openSources, showEpisodes, openFallback: () => settings.value?.openFallback() })
 const episodeProps = computed(() => ({
   episodes: props.episodes, epIndex: props.epIndex, mode: props.mode,
   modeLabel: props.modeLabel, hasMore: props.hasMore,
@@ -54,7 +67,7 @@ function choose(index: number) {
 </script>
 
 <template>
-  <div class="v-work" :class="{ cinema, 'is-pinned': pinned, 'is-clean': clean }" @cinema-controls="attachControls">
+  <div class="v-work" :class="{ cinema, 'is-pinned': pinned, 'is-clean': clean }" @cinema-controls="attachControls" @video-action="menuAction">
     <div v-if="!cinema" class="v-topbar">
       <button class="btn btn-ghost btn-sm" @click="emit('back')"><ArrowLeft class="size-4" />返回</button>
       <h1 class="v-title">{{ title }}</h1>
@@ -71,7 +84,24 @@ function choose(index: number) {
         <div class="player" :class="{ 'v-web-full': webFull }">
           <slot name="player" />
           <button v-if="webFull" class="v-exit" @click="webFull = false">退出网页全屏</button>
-          <VideoSettings v-if="episodes" ref="settings" :player="player" :private-library="privateLibrary">
+          <Teleport v-if="center && hasAdjacent" :to="center">
+            <button class="v-skip v-prev shaka-no-propagation" type="button" title="上一集" aria-label="上一集"
+              :disabled="epIndex <= 0" @click.stop="choose(epIndex - 1)" @dblclick.stop><SkipBack :size="21" fill="currentColor" /></button>
+            <button class="v-skip shaka-no-propagation" type="button" title="下一集" aria-label="下一集"
+              :disabled="!episodes?.[epIndex + 1]" @click.stop="choose(epIndex + 1)" @dblclick.stop><SkipForward :size="21" fill="currentColor" /></button>
+          </Teleport>
+          <Teleport v-if="toolbar" :to="toolbar">
+            <div class="v-cinema-actions shaka-no-propagation" @click.stop @dblclick.stop>
+              <button v-if="(episodes?.length || 0) > 1 || hasMore" type="button" class="v-cinema-eps" aria-label="选集" title="选集"
+                :aria-expanded="drawerOpen && sideTab === 'eps'" @click="openTab('eps')"><ListVideo :size="19" /><span>选集</span></button>
+              <button v-if="cinema" type="button" class="v-cinema-src" :aria-expanded="drawerOpen && sideTab === 'src'"
+                @click="openTab('src')">{{ sourceTab }}</button>
+              <button type="button" class="v-subtitle" aria-label="字幕" title="字幕" @click="settings?.open('字幕')">
+                <Subtitles :size="21" />
+              </button>
+            </div>
+          </Teleport>
+          <VideoSettings v-if="episodes" ref="settings" :player="player" :private-library="privateLibrary" :controls="slot">
             <template #episodes>
               <VideoEpisodes v-bind="episodeProps" active @select="choose">
                 <slot name="after-episodes" />
@@ -89,16 +119,12 @@ function choose(index: number) {
             <span v-if="curEp">{{ curEp.name }}<template v-if="curEp.title && curEp.title !== curEp.name"> · {{ curEp.title }}</template></span>
           </h1>
           <span v-if="sourceLabel" class="v-cinema-signal">{{ sourceLabel }}</span>
-          <Teleport :to="toolbar || 'body'" :disabled="!toolbar">
-            <div class="v-cinema-actions" @click.stop @dblclick.stop>
-              <button v-if="toolbar && epIndex >= 0 && episodes?.[epIndex + 1]" class="v-cinema-next" type="button"
-                aria-label="下一集" title="下一集" @click="choose(epIndex + 1)"><SkipForward :size="18" /></button>
-              <button type="button" class="v-cinema-eps" :aria-expanded="drawerOpen && sideTab === 'eps'"
-                aria-controls="v-playlist" @click="toggleTab('eps')"><ListVideo :size="18" />选集</button>
-              <button type="button" class="v-cinema-src" :aria-expanded="drawerOpen && sideTab === 'src'"
-                aria-controls="v-playlist" @click="toggleTab('src')">换源</button>
-            </div>
-          </Teleport>
+          <div v-if="!toolbar" class="v-cinema-actions">
+            <button type="button" class="v-cinema-eps" :aria-expanded="drawerOpen && sideTab === 'eps'"
+              aria-controls="v-playlist" @click="toggleTab('eps')"><ListVideo :size="18" />选集</button>
+            <button type="button" class="v-cinema-src" :aria-expanded="drawerOpen && sideTab === 'src'"
+              aria-controls="v-playlist" @click="toggleTab('src')">{{ sourceTab }}</button>
+          </div>
           <button class="v-cinema-hide" type="button" aria-label="隐藏控件" title="隐藏控件" @click="hideControls">
             <EyeOff :size="18" />
           </button>
@@ -117,18 +143,18 @@ function choose(index: number) {
         </section>
       </div>
 
-      <aside id="v-playlist" :ref="controls.side" class="v-side" :class="{ open: drawerOpen }" :inert="cinema && !drawerOpen" aria-label="选集与换源">
+      <aside id="v-playlist" :ref="controls.side" class="v-side" :class="{ open: drawerOpen }" :inert="cinema && !drawerOpen" :aria-label="'选集与' + sourceTab">
         <!-- 选集和换源合成一张卡：等宽页签 + 子行操作 + 按钮网格 -->
         <section class="card v-panel">
           <div class="v-panel-bar">
-            <div class="v-tabs" role="tablist" aria-label="选集与换源">
+            <div class="v-tabs" role="tablist" :aria-label="'选集与' + sourceTab">
               <button type="button" role="tab" :aria-selected="sideTab === 'eps'"
                 :class="{ on: sideTab === 'eps' }" @click="sideTab = 'eps'">
                 选集 <span class="v-tab-count">{{ episodes?.length || 0 }}</span>
               </button>
               <button type="button" role="tab" :aria-selected="sideTab === 'src'"
                 :class="{ on: sideTab === 'src' }" @click="sideTab = 'src'">
-                换源 <span class="v-tab-count">{{ sourceCount }}</span>
+                {{ sourceTab }} <span class="v-tab-count">{{ sourceCount }}</span>
               </button>
             </div>
             <template v-if="cinema">
@@ -156,6 +182,7 @@ function choose(index: number) {
 
 <style src="./video.css"></style>
 <style src="./videoCinema.css"></style>
+<style src="./videoIsland.css"></style>
 <style>
 body:has(.v-web-full) { overflow: hidden; }
 /* 苹果触屏设备沿用内联播放，避免出现两套控件。 */

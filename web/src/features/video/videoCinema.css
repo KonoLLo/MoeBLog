@@ -1,7 +1,6 @@
 /* 影院沿用已挂载的 Shaka 播放器，只有工作区的尺寸和控制栏内容发生变化。 */
 body:has(.v-work.cinema) { overflow: hidden; }
 body:has(.v-work.cinema) .back-top { display: none; }
-.v-work .shaka-controls-button-panel > .v-cinema-slot { display: none; }
 .v-work {
   --cinema-accent: #87e4d3;
   --cinema-panel: #171d28;
@@ -88,16 +87,8 @@ body:has(.v-work.cinema) .back-top { display: none; }
   height: 6px;
   content: '';
 }
-.v-work.cinema .player:not(:fullscreen) .shaka-controls-button-panel > .v-cinema-slot {
-  display: flex;
-  align-items: center;
-  flex: none;
-  width: auto;
-  margin: 0;
-  padding: 0;
-}
-.v-work.cinema .v-cinema-actions { display: flex; align-items: center; gap: 2px; }
-.v-work.cinema :is(.v-cinema-top,.v-cinema-actions) button {
+.v-work .v-cinema-actions { display: flex; align-items: center; gap: 2px; }
+.v-work :is(.v-cinema-top,.v-cinema-actions) button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -114,7 +105,7 @@ body:has(.v-work.cinema) .back-top { display: none; }
   background: transparent;
   text-shadow: 0 1px 4px #0009;
 }
-.v-work.cinema :is(.v-cinema-top,.v-cinema-actions) button:hover { background: #d9efff1f; }
+.v-work :is(.v-cinema-top,.v-cinema-actions) button:hover { background: #d9efff1f; }
 .v-work.cinema .v-cinema-actions button[aria-expanded=true],
 .v-work.cinema .v-cinema-pin[aria-pressed=true] { color: var(--cinema-accent); }
 .v-work.cinema .v-cinema-wake, .v-work.cinema .v-cinema-outside {
@@ -209,7 +200,7 @@ body:has(.v-work.cinema) .back-top { display: none; }
   .v-work.cinema .v-panel-bar .v-ico, .v-work.cinema .ep { min-height: 42px; }
 }
 @media (max-width: 600px) {
-  .v-cinema-signal, .v-cinema-actions .v-cinema-eps svg { display: none; }
+  .v-cinema-signal, .v-cinema-top .v-cinema-eps svg { display: none; }
   .v-work.cinema .v-cinema-actions button { padding-inline: 6px; }
 }
 @media (max-width: 760px) and (orientation: portrait) {

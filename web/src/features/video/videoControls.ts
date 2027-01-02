@@ -58,7 +58,7 @@ export function useVideoControls(detail: Ref<VideoDetail | null>) {
   })
 
   function bind(video: HTMLVideoElement, host: HTMLElement, notify: (message: string) => void) {
-    // Shaka 自行识别长按和双击，手势结束时会恢复原倍速。
+    // Shaka 处理长按和常规双击，手势结束时会恢复原倍速。
     // 缓冲时的 0 倍、长按的 3 倍和加载前的重置均不写入偏好。
     const holding = () => host.querySelector('.shaka-speed-up-indicator')
     const applyRate = () => {
@@ -74,7 +74,38 @@ export function useVideoControls(detail: Ref<VideoDetail | null>) {
 
     // 与 Shaka 控件同级挂载，锁定时隐藏整个交互层，解锁按钮仍可触及。
     let lock: HTMLButtonElement | undefined
+    const gestures = new AbortController()
     if (host.classList.contains('shaka-mobile')) {
+      // Shaka 会吞掉唤醒控件的第一次轻触。仅补这一种双击，其他点击交还给播放器。
+      let hidden = false
+      let touch = false
+      let wakeSide = 0
+      let wakeTime = 0
+      const capture = { capture: true, passive: true, signal: gestures.signal }
+      host.addEventListener('pointerdown', event => {
+        touch = event.pointerType === 'touch' && event.isPrimary
+        hidden = !host.querySelector('.shaka-controls-container:is([shown],[casting])')
+      }, capture)
+      host.addEventListener('click', event => {
+        const target = event.target
+        let side = 0
+        if (touch && target instanceof Element) {
+          if (target.closest('.shaka-hidden-rewind-container')) side = -1
+          if (target.closest('.shaka-hidden-fast-forward-container')) side = 1
+        }
+        const previous = wakeSide
+        wakeSide = 0
+        touch = false
+        if (!side || !Number.isFinite(video.duration) || !video.duration) return
+        if (hidden) {
+          wakeSide = side
+          wakeTime = event.timeStamp
+        } else if (previous === side && event.timeStamp - wakeTime < 500) {
+          event.stopPropagation()
+          video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + side * seekStep.value))
+          notify((side > 0 ? '快进 ' : '快退 ') + seekStep.value + ' 秒')
+        }
+      }, capture)
       const button = host.ownerDocument.createElement('button')
       button.type = 'button'
       button.className = 'video-touch-lock'
@@ -93,6 +124,7 @@ export function useVideoControls(detail: Ref<VideoDetail | null>) {
 
     return () => {
       stop()
+      gestures.abort()
       video.removeEventListener('loadedmetadata', applyRate)
       video.removeEventListener('ratechange', rememberRate)
       lock?.remove()

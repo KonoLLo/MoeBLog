@@ -8,6 +8,7 @@ const props = defineProps<{
   direct: string
   episodeKey: string
   embeddedActive: boolean
+  externalOnly: boolean
   copyLink: (kind: 'direct' | 'proxy') => Promise<string>
 }>()
 const emit = defineEmits<{ localChange: [active: boolean] }>()
@@ -56,12 +57,13 @@ async function chooseSubtitle() {
 // 重建播放器时保留同集的原始时间轴，旧视频只移除我们创建的轨道。
 watch([() => props.video, local, offset], ([video, subtitle, delay], _, cleanup) => {
   if (!video || !subtitle) return
-  try {
-    cleanup(attachSubtitles(video, subtitle.cues, delay))
-  } catch {
+  const failed = () => {
     clearLocal()
     error.value = '浏览器无法显示本地字幕'
   }
+  try {
+    cleanup(attachSubtitles(video, subtitle.cues, delay, failed))
+  } catch { failed() }
 }, { flush: 'post' })
 
 function updateOffset(event: Event) {
@@ -81,23 +83,25 @@ async function copy(kind: 'direct' | 'proxy') {
 </script>
 
 <template>
-  <div class="vs-row">
-    <span>本地字幕</span>
-    <input ref="picker" hidden type="file" accept=".srt,.vtt" @change="chooseSubtitle">
-    <button type="button" :disabled="!video" @click="picker?.click()">{{ local ? '换字幕' : '选择 SRT / VTT' }}</button>
-  </div>
-  <template v-if="local">
+  <template v-if="!externalOnly">
     <div class="vs-row">
-      <span class="truncate" :title="local.name">{{ local.name }}</span>
-      <button type="button" @click="clearLocal">关闭字幕</button>
+      <span>本地字幕</span>
+      <input ref="picker" hidden type="file" accept=".srt,.vtt" @change="chooseSubtitle">
+      <button type="button" :disabled="!video" @click="picker?.click()">{{ local ? '换字幕' : '选择 SRT / VTT' }}</button>
     </div>
-    <label class="vs-row">字幕偏移（秒）
-      <input type="number" min="-600" max="600" step="0.1" :value="offset" @change="updateOffset">
-    </label>
+    <template v-if="local">
+      <div class="vs-row">
+        <span class="truncate" :title="local.name">{{ local.name }}</span>
+        <button type="button" @click="clearLocal">关闭字幕</button>
+      </div>
+      <label class="vs-row">字幕偏移（秒）
+        <input type="number" min="-600" max="600" step="0.1" :value="offset" @change="updateOffset">
+      </label>
+    </template>
+    <p class="vs-note">{{ !video ? '播放后可加载字幕。' : '只在本机读取，切集后清除。' }}{{ local ? '正值延后，负值提前。' : embeddedActive ? '选择文件会关闭内置字幕。' : '' }}</p>
+    <p v-if="error" role="alert">{{ error }}</p>
   </template>
-  <p class="vs-note">{{ !video ? '播放后可加载字幕。' : '只在本机读取，切集后清除。' }}{{ local ? '正值延后，负值提前。' : embeddedActive ? '选择文件会关闭内置字幕。' : '' }}</p>
-  <p v-if="error" role="alert">{{ error }}</p>
-  <template v-if="direct">
+  <template v-else-if="direct">
     <div v-if="external.players.length" class="vs-links">
       <a v-for="player in external.players" :key="player.name" :href="player.href" rel="noreferrer">{{ player.name }}</a>
     </div>
