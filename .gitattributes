@@ -2,3 +2,4 @@
 public/games/minidayz/v1/*.bin binary
 public/games/minidayz/v1/godot.js text eol=lf
 public/games/minidayz/v1/manifest.json text eol=lf
+public/roms/**/*.zip binary -delta
