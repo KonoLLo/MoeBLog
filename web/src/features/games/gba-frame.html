@@ -94,7 +94,7 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
 
   function receive(d) {
     if (started || d?.type !== 'rom' || !(d.file instanceof File) ||
-        !['nes', 'snes', 'gba', 'psp', 'nds', 'arcade', 'mame'].includes(d.core)) return
+        !['nes', 'snes', 'gba', 'psp', 'nds', 'arcade', 'mame', 'fbalpha2012_cps1'].includes(d.core)) return
     started = true
     const threads = d.core === 'psp'
     if (threads && (!crossOriginIsolated || typeof SharedArrayBuffer !== 'function')) {
@@ -109,7 +109,11 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
     window.EJS_language = 'zh-CN'
     if (d.bios instanceof File) {
       biosUrl = URL.createObjectURL(d.bios)
-      window.EJS_biosUrl = biosUrl + '#/' + d.bios.name.replace(/[^a-z0-9._-]/gi, '_')
+      if (d.core === 'arcade' && /^neogeo\.zip$/i.test(d.bios.name)) {
+        window.EJS_externalFiles = { '/neogeo.zip': biosUrl }
+      } else {
+        window.EJS_biosUrl = biosUrl + '#/' + d.bios.name.replace(/[^a-z0-9._-]/gi, '_')
+      }
     }
     if (d.pad) document.body.classList.add('handheld')
     romUrl = URL.createObjectURL(d.file)
@@ -173,6 +177,10 @@ html,body{margin:0;height:100%;background:#0d0f14;overflow:hidden}
     const channel = new BroadcastChannel('moe-emu-' + location.hash.slice(1))
     document.getElementById('msg').textContent = '正在接收游戏…'
     channel.onmessage = ({ data }) => {
+      if (data?.type === 'progress') {
+        document.getElementById('msg').textContent = '正在加载游戏 ' + data.percent + '%'
+        return
+      }
       if (data?.type === 'error') document.getElementById('msg').textContent = data.message
       else receive(data)
       channel.close()

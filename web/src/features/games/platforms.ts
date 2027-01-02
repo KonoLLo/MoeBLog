@@ -1,5 +1,7 @@
 import { registerRomAssets } from '@/lib/assets'
+import type { Remote } from './moeRom'
 import details from './roms.json'
+import romAliases from './romAliases.json'
 
 declare const __ROM_FILES__: readonly string[]
 const files = __ROM_FILES__
@@ -30,6 +32,7 @@ export const accepts = (system: Platform, ext: string) => system.formats.include
 export const romPath = (name: string) => '/roms/' + name.split('/').map(encodeURIComponent).join('/')
 
 const descriptions: Record<string, string> = details
+const sharedTitles: Record<string, string> = romAliases
 const aliases: Record<string, string> = { nes:'fc', snes:'sfc', mame:'arcade', fbneo:'arcade', 街机:'arcade' }
 function identify(path: string) {
   const ext = extension(path)
@@ -56,7 +59,7 @@ function editionInfo(stem: string) {
   const tags = stem.slice(title.length).split(/[（()）【】\[\]]/).map(tag => tag.trim())
     .filter(tag => tag && !/^(?:[\d.]+\s*Mb|ETC)$/i.test(tag))
     .map(tag => Object.hasOwn(editionLabels, tag) ? editionLabels[tag] : tag)
-  return { title, edition:tags.join(' · ') }
+  return { title, edition:[...new Set(tags)].join(' · ') }
 }
 
 export function readLibrary() {
@@ -71,12 +74,14 @@ export function readLibrary() {
     const stem = file.slice(0, file.lastIndexOf('.'))
     const { title, edition } = extension(file) === 'zip' && ['fc','sfc','gba'].includes(system.id)
       ? editionInfo(stem) : { title:stem, edition:'' }
-    const shared = path.slice(0, -file.length) + title
-    const cover = coverFor(path.slice(0, path.lastIndexOf('.'))) || coverFor(shared)
-    const desc = descriptions[path] || descriptions[shared] || (edition ? '' : system.name + ' · ' + extension(file).toUpperCase())
+    // 特定版本可单独指定作品，其次按平台和译名共用封面与简介。
+    const base = path.slice(0, -file.length) + title
+    const shared = sharedTitles[path] || sharedTitles[base] || base
+    const cover = coverFor(path.slice(0, path.lastIndexOf('.'))) || coverFor(shared) || (base !== shared ? coverFor(base) : undefined)
+    const desc = descriptions[path] || descriptions[shared] || descriptions[base] || (edition ? '' : system.name + ' · ' + extension(file).toUpperCase())
     // 两种街机包共用一个入口，旧 MAME 目录仍使用原核心。
     const core = /^mame\//i.test(path) ? 'mame' : system.core
     return [{ path, system, core, file, title, edition, cover, desc }]
   }).sort((a,b) => collator.compare(a.title,b.title) || collator.compare(a.file,b.file))
 }
-export type Game = ReturnType<typeof readLibrary>[number]
+export type Game = ReturnType<typeof readLibrary>[number] & { remote?: Remote }

@@ -518,14 +518,16 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 **模拟器** 从 `/gba/` 进入。先选平台，再点游戏卡片。游戏库每页三行，点击卡片才会下载游戏。退出后回到原来的页码。也可以选择本地游戏和所需的 BIOS 文件，无需上传。
 
-**给游戏库添加游戏**
+游戏目录由 [MoeROM](https://github.com/KonoLLo/MoeROM) 提供，按平台保留一个优先简体的版本。封面按需加载，游戏从 GitHub 分片下载，在浏览器内校验并拼接，不经博客 Worker 或 R2。大文件仍需要足够的设备内存，尤其是 PSP。未保留的版本可通过本地文件打开，原存档请使用对应版本。
+
+**给游戏库添加自有游戏**
 
 1. 把允许公开分发的文件按平台放到 `public/roms/`，例如 `fc/示例.nes`、`gba/冒险.gba` 或 `psp/赛车.iso`。原来直接放在根目录的 NES 游戏仍可识别。街机压缩包请保留原始文件名，放到 `arcade/` 或 `mame/`，根目录的 ZIP 默认按 GBA 处理。
 2. 同一目录放一张同名封面，例如 `fc/示例.webp`。支持 WebP、PNG、JPG、JPEG 和 AVIF，建议横向 4:3。没有封面时显示对应的游戏机插画。
 3. 在 [roms.json](../web/src/features/games/roms.json) 中添加 `"fc/示例.nes": "在森林里收集宝物，找到回家的路。"`。不填时显示平台和文件格式。
 4. 发布资源并重新构建部署。若游戏超过 CDN 的文件限制，可直接选本地文件。
 
-FC、SFC、GBA 可以直接放 ZIP，每个压缩包只放一个游戏。比如 `fc/示例(简)[汉化组](JP)[ACT](2Mb).zip`，游戏库会把游戏名和版本信息分开显示。多个版本可以共用 `fc/示例.png` 和 `roms.json` 中的 `"fc/示例"` 简介，完整文件名对应的封面和简介优先。默认 jsDelivr 地址下载失败时，浏览器会尝试直连同一 GitHub 仓库。
+FC、SFC、GBA 可以直接放 ZIP，每个压缩包只放一个游戏。比如 `fc/示例(简)[汉化组](JP)[ACT](2Mb).zip`，游戏库会把游戏名和版本信息分开显示。多个版本可以共用 `fc/示例.png` 和 `roms.json` 中的 `"fc/示例"` 简介，完整文件名对应的封面和简介优先。同一游戏有不同译名时，在 [romAliases.json](../web/src/features/games/romAliases.json) 里填写 `"fc/别名": "fc/示例"`。只想指定某个版本时，左边用带平台目录的完整 ZIP 文件名。共用封面和简介不会合并游戏入口或存档。默认 jsDelivr 地址下载失败时，浏览器会尝试直连同一 GitHub 仓库。
 
 模拟器选单第一行为 FC、SFC、GBA，第二行为 PSP、NDS、街机。平台封面放在 `public/covers/consoles/`。
 

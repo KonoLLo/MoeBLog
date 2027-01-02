@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Cpu, Loader2, Maximize2, Minimize2, Upload, X } from 'lucide-vue-next'
 import PageHeading from '@/components/PageHeading.vue'
 import HandheldPad from '@/features/games/HandheldPad.vue'
+import { downloadResource } from '@/features/games/moeRom'
 import RomLibrary from '@/features/games/RomLibrary.vue'
 import { accepts, extension, platforms, romPath, type Game, type Platform } from '@/features/games/platforms'
 import { publicAssetUrls } from '@/lib/assets'
@@ -24,6 +25,7 @@ const ready = ref(false)
 const running = ref(false)
 const error = ref('')
 const loading = ref(false)
+const progress = ref(0)
 let request: AbortController | undefined
 let timer: number | undefined
 let channel: BroadcastChannel | undefined
@@ -140,12 +142,25 @@ async function play(game: Game | File) {
   request = ctrl
   libraryY = window.scrollY
   loading.value = true
+  progress.value = 0
   try {
     const player = p.threaded ? openPlayer(ctrl.signal) : undefined
-    const [file] = await Promise.all([game instanceof File ? game : download(game, ctrl.signal), player])
+    const remote = game instanceof File ? undefined : game.remote
+    const selectedBios = bios.value
+    const [file, firmware] = await Promise.all([
+      game instanceof File ? game : remote
+        ? downloadResource(remote, game.file, ctrl.signal, percent => {
+            if (ctrl.signal.aborted) return
+            progress.value = percent
+            channel?.postMessage({type:'progress', percent})
+          })
+        : download(game, ctrl.signal),
+      selectedBios || (remote?.bios ? downloadResource(remote.bios, 'neogeo.zip', ctrl.signal) : undefined),
+      player,
+    ])
     if (ctrl.signal.aborted) return
     const core = game instanceof File ? p.core : game.core
-    const payload: Payload = { type:'rom', file, core, pad:p.pad, bios:bios.value }
+    const payload: Payload = { type:'rom', file, core, pad:p.pad, bios:firmware }
     if (p.threaded) {
       channel?.postMessage(payload)
       return
@@ -206,7 +221,7 @@ onBeforeUnmount(() => {
           <button class="btn btn-soft" @click="fullscreen"><Maximize2 class="size-4" />全屏</button>
           <button class="btn btn-soft" @click="back"><X class="size-4" />退出游戏</button>
         </template>
-        <button v-else-if="loading" class="btn btn-soft" @click="cancel"><Loader2 class="size-4 animate-spin" />取消加载</button>
+        <button v-else-if="loading" class="btn btn-soft" @click="cancel"><Loader2 class="size-4 animate-spin" />{{ progress }}% · 取消加载</button>
         <template v-else>
           <button v-if="bios" class="btn btn-soft" @click="bios = undefined"><X :size="16" />移除 BIOS</button>
           <label v-else-if="system.bios" class="btn btn-soft cursor-pointer"><Cpu :size="16" />选择 BIOS<input type="file" class="sr-only" @change="pick($event,true)" /></label>
@@ -223,7 +238,7 @@ onBeforeUnmount(() => {
         <p>{{ system.name }} · {{ accept.replaceAll(',', ' / ') }}</p>
         <p v-if="system.bios">{{ bios ? '已选择 ' + bios.name : '部分游戏需要匹配的 BIOS，可从本机选择。' }}</p>
         <p v-if="system.threaded">在独立窗口启动，需要支持多线程的浏览器。大文件建议从本机选择。</p>
-        <p v-if="system.id === 'arcade'">请保留街机压缩包的原始文件名。按 2 投币，按 1 开始。</p>
+        <p v-if="system.id === 'arcade'">按 2 投币，按 1 开始。请保留原文件名。部分旧版游戏包可能不兼容，Neo Geo 可手动选择配套的 neogeo.zip。</p>
       </div>
     </div>
     <template v-if="romName && system">

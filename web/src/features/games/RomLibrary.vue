@@ -1,19 +1,42 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ChevronRight, Gamepad2, Search, X } from 'lucide-vue-next'
 import PageNav from '@/components/PageNav.vue'
 import { publicAssetUrls } from '@/lib/assets'
+import { fetchLibrary, remoteCovers } from './moeRom'
 import { platforms, readLibrary, romPath, type Platform, type Game } from './platforms'
 
 const props = defineProps<{ system?: Platform }>()
 const emit = defineEmits<{ select: [platform: Platform]; play: [game: Game] }>()
-const library = readLibrary()
-const counts = new Map<Platform,number>()
-for (const game of library) counts.set(game.system, (counts.get(game.system) || 0) + 1)
+const local = readLibrary()
+const library = shallowRef<Game[]>(local)
+const fetching = ref(false)
+const unavailable = ref(false)
+const controller = new AbortController()
+async function loadGames() {
+  fetching.value = true
+  unavailable.value = false
+  try {
+    const games = await fetchLibrary(controller.signal)
+    const paths = new Set(local.map(game => game.path))
+    library.value = local.concat(games.filter(g => !paths.has(g.path)))
+  } catch {
+    unavailable.value = true
+  } finally {
+    fetching.value = false
+  }
+}
+onMounted(loadGames)
+onBeforeUnmount(() => controller.abort())
+const counts = computed(() => {
+  const result = new Map<Platform,number>()
+  for (const game of library.value) result.set(game.system, (result.get(game.system) || 0) + 1)
+  return result
+})
 const query = ref('')
 const filter = computed(() => query.value.trim().toLowerCase())
-const matches = computed(() => library.filter(game => game.system === props.system &&
-  [game.file,game.edition,game.desc].join(' ').toLowerCase().includes(filter.value)))
+const matches = computed(() => library.value.filter(game => game.system === props.system &&
+  [game.title,game.file,game.edition,game.desc,...(game.remote?.aliases || [])].join(' ').toLowerCase().includes(filter.value)))
 const container = ref<HTMLElement>()
 const columns = ref(2)
 const page = ref(1)
@@ -36,9 +59,13 @@ function turn(n: number) {
   page.value = n
   container.value?.scrollIntoView({ block:'start' })
 }
-function coverError(event: Event, path: string) {
+function covers(game: Game) {
+  if (game.remote && game.cover) return remoteCovers(game.cover)
+  return publicAssetUrls(game.cover ? romPath(game.cover) : game.system.cover)
+}
+function coverError(event: Event, urls: string[]) {
   const el = event.target as HTMLImageElement
-  const fallback = publicAssetUrls(path)[1]
+  const fallback = urls[1]
   if (fallback && !el.dataset.retried) {
     el.dataset.retried = '1'
     el.src = fallback
@@ -48,11 +75,16 @@ function coverError(event: Event, path: string) {
 
 <template>
   <section ref="container" class="library" :aria-label="system ? '游戏库' : '选择模拟器'">
+    <p v-if="fetching" role="status" class="mb-3 text-sm">正在读取游戏库…</p>
+    <p v-else-if="unavailable" class="mb-3 text-sm" role="alert">
+      暂时无法读取 MoeROM，仍可选择本地文件。
+      <button class="btn btn-soft" @click="loadGames">重试</button>
+    </p>
     <div v-if="!system" class="platforms">
       <button v-for="p in platforms" :key="p.id" class="tile console" @click="emit('select', p)">
         <span class="art">
           <Gamepad2 :size="38" aria-hidden="true" />
-          <img :src="publicAssetUrls(p.cover)[0]" alt="" @error="coverError($event, p.cover)" />
+          <img :src="publicAssetUrls(p.cover)[0]" alt="" @error="coverError($event, publicAssetUrls(p.cover))" />
         </span>
         <span class="console-title">
           <b>{{ p.label }}</b>
@@ -75,8 +107,8 @@ function coverError(event: Event, path: string) {
         <button v-for="game in visible" :key="game.path" class="tile game" :title="game.file" @click="emit('play', game)">
           <span class="art">
             <Gamepad2 :size="38" aria-hidden="true" />
-            <img :src="publicAssetUrls(game.cover ? romPath(game.cover) : game.system.cover)[0]" alt="" loading="lazy"
-              @error="coverError($event, game.cover ? romPath(game.cover) : game.system.cover)" />
+            <img :src="covers(game)[0]" alt="" loading="lazy"
+              @error="coverError($event, covers(game))" />
           </span>
           <b class="truncate">{{ game.title }}</b>
           <small v-if="game.edition" class="line-clamp-2">{{ game.edition }}</small>
@@ -85,7 +117,7 @@ function coverError(event: Event, path: string) {
       </div>
       <PageNav v-if="pages > 1" :page="page" :pages="pages" jumpable @change="turn" />
     </template>
-    <div v-if="system && !matches.length" class="card empty">
+    <div v-if="system && !fetching && !unavailable && !matches.length" class="card empty">
       <template v-if="!query">
         <Gamepad2 class="mb-2 text-dim" :size="32" />
         游戏库暂无游戏
@@ -119,6 +151,7 @@ function coverError(event: Event, path: string) {
 .game { display:flex; flex-direction:column; padding:9px 9px 13px }
 .art { display:grid; place-items:center; position:relative; aspect-ratio:4/3; width:100%; background:var(--primary-soft); color:var(--primary-deep); border-radius:10px; overflow:hidden }
 .art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.game .art img { object-fit:contain; background:#151820 }
 .art img[hidden] { display:none }
 .game b,.game small { width:100%; padding-inline:3px }
 .game b { margin-top:9px }
