@@ -81,7 +81,9 @@ export function staticAssets(root) {
       if (!bundled && env.command === 'build') base = defaultCdn(root)
       return {
         define: {
-          __REPO_PUBLIC_ASSETS__: JSON.stringify(cdn.map(name => 'public/' + name)),
+          // 数千个游戏文件名只随模拟器页面加载，首页无需下载整份清单。
+          __REPO_PUBLIC_ASSETS__: JSON.stringify(cdn.filter(name => !name.startsWith('roms/')).map(name => 'public/' + name)),
+          __ROM_FILES__: JSON.stringify(cdn.filter(name => name.startsWith('roms/')).map(name => name.slice(5))),
           __PUBLIC_CDN__: JSON.stringify(base),
         },
         build: { copyPublicDir: false },

@@ -81,7 +81,13 @@ function pick(e: Event, isBios = false) {
 }
 
 async function download(game: Game, signal: AbortSignal) {
-  for (const url of publicAssetUrls(romPath(game.path))) {
+  const urls = publicAssetUrls(romPath(game.path))
+  // 默认 CDN 可能拒绝较大的压缩包，最后尝试同一公开仓库的原文件。
+  const repo = urls.find(url => url.startsWith('https://cdn.jsdelivr.net/gh/'))
+  const raw = repo?.replace(/^https:\/\/cdn\.jsdelivr\.net\/gh\/([\w.-]+\/[\w.-]+)@main\/public\/roms\//,
+    'https://raw.githubusercontent.com/$1/main/public/roms/')
+  if (raw && !urls.includes(raw)) urls.push(raw)
+  for (const url of urls) {
     if (signal.aborted) break
     const attempt = new AbortController()
     const abort = () => attempt.abort()
@@ -94,6 +100,7 @@ async function download(game: Game, signal: AbortSignal) {
       if (!res.ok || /text\/html/i.test(res.headers.get('content-type') || '')) continue
       const blob = await res.blob()
       if (!blob.size || (extension(game.file) === 'nes' && await blob.slice(0,4).text() !== 'NES\x1a')) continue
+      if (extension(game.file) === 'zip' && await blob.slice(0,4).text() !== 'PK\x03\x04') continue
       return new File([blob], game.file)
     } catch {
       if (signal.aborted) break
@@ -144,7 +151,7 @@ async function play(game: Game | File) {
       return
     }
     pending = payload
-    romName.value = file.name
+    romName.value = game instanceof File ? file.name : game.title
     timer = window.setTimeout(() => { if (!ready.value) error.value = '模拟器未能加载，请返回游戏库重试。' }, 15000)
     await nextTick()
     window.scrollTo(0, 0)
@@ -242,7 +249,7 @@ onBeforeUnmount(() => {
 .emu.chooser { max-width:1120px; margin-inline:auto }
 .emu.playing { max-width:clamp(min(100%,480px),calc((100dvh - 210px) * 1.5),960px); margin-inline:auto }
 .heading,.emu-tools { display:flex; align-items:center; gap:8px; min-width:0 }
-.heading { flex:1 }
+.heading { flex:1; max-width:100% }
 .emu-tools { flex-wrap:wrap }
 .machine { position: relative; scroll-margin-top: 88px; }
 .exit-full { display:none; }

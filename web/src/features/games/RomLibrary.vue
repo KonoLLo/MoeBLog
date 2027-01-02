@@ -13,7 +13,7 @@ for (const game of library) counts.set(game.system, (counts.get(game.system) || 
 const query = ref('')
 const filter = computed(() => query.value.trim().toLowerCase())
 const matches = computed(() => library.filter(game => game.system === props.system &&
-  (game.title + ' ' + game.desc).toLowerCase().includes(filter.value)))
+  [game.file,game.edition,game.desc].join(' ').toLowerCase().includes(filter.value)))
 const container = ref<HTMLElement>()
 const columns = ref(2)
 const page = ref(1)
@@ -72,14 +72,15 @@ function coverError(event: Event, path: string) {
         </div>
       </div>
       <div class="games" :style="{ gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))' }">
-        <button v-for="game in visible" :key="game.path" class="tile game" @click="emit('play', game)">
+        <button v-for="game in visible" :key="game.path" class="tile game" :title="game.file" @click="emit('play', game)">
           <span class="art">
             <Gamepad2 :size="38" aria-hidden="true" />
-            <img v-if="game.cover" :src="publicAssetUrls(romPath(game.cover))[0]" alt="" loading="lazy"
-              @error="coverError($event, romPath(game.cover))" />
+            <img :src="publicAssetUrls(game.cover ? romPath(game.cover) : game.system.cover)[0]" alt="" loading="lazy"
+              @error="coverError($event, game.cover ? romPath(game.cover) : game.system.cover)" />
           </span>
           <b class="truncate">{{ game.title }}</b>
-          <small class="line-clamp-2">{{ game.desc }}</small>
+          <small v-if="game.edition" class="line-clamp-2">{{ game.edition }}</small>
+          <small v-if="game.desc" class="line-clamp-2">{{ game.desc }}</small>
         </button>
       </div>
       <PageNav v-if="pages > 1" :page="page" :pages="pages" jumpable @change="turn" />

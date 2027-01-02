@@ -52,10 +52,9 @@ export function publicAssetUrls(path: string): string[] {
   return [...new Set([publicAssetUrl(path), mapRepoPublicAssetUrl(path, defaultBase, repoPublicAssets)])]
 }
 
-/** 复用构建时的文件清单，列出指定 public 子目录下的相对路径。 */
-export function listPublicAssets(folder: string): string[] {
-  const prefix = 'public/' + folder + '/'
-  return Array.from(repoPublicAssets).filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length))
+/** 延迟注册随页面加载的静态资源清单，继续使用同一套 CDN 映射。 */
+export function registerRomAssets(files: readonly string[]) {
+  for (const file of files) repoPublicAssets.add('public/roms/' + file)
 }
 
 const buildRev = typeof __BUILD_REV__ === 'string' ? __BUILD_REV__ : ''
