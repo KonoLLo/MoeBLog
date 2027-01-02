@@ -1,4 +1,6 @@
-import { titleKey } from './videoEdition.ts'
+import { searchKey } from '../../../../shared/media/videoTitle.ts'
+export { searchKey }
+
 /** 采集站返回的原始条目，一个站一条 */
 export interface RawVideoItem {
   siteId: number
@@ -20,12 +22,6 @@ export interface GroupedVideo {
   year: string | null
   category: string | null
   sources: { siteId: number; siteName: string; vodId: string }[]
-}
-
-// 只用于检索。自动换源仍由 sameEdition 校验年份、演员、语言和集数。
-export function searchKey(name: string) {
-  const compact = name.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N}]/gu, '')
-  return titleKey(compact) || compact.toLowerCase() || name.trim()
 }
 
 export function searchAlternative(q: string) {

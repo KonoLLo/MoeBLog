@@ -1,3 +1,6 @@
+import { titleKey } from '../../../../shared/media/videoTitle.ts'
+export { titleKey }
+
 type Edition = {
   siteId: number
   vodId: string
@@ -6,13 +9,6 @@ type Edition = {
   actors?: string | null
   language?: string | null
   episodes: { length: number }
-}
-
-// 保留语言、季数和版本，只移除清晰度等展示标签。
-export function titleKey(value: string) {
-  return value.normalize('NFKC').toLowerCase()
-    .replace(/[\s\-_·・:：,，.。!！?？'"“”‘’()（）【】[\]「」《》]/g, '')
-    .replace(/高清版?|蓝光|超清|全集|完结|更新至\d+集/g, '')
 }
 
 function yearOf(d: Edition) {

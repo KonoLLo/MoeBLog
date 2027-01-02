@@ -1,3 +1,4 @@
+import { matchesVideoTitle } from '@shared/media/videoTitle'
 import { groupResults, searchAlternative, searchKey, type RawVideoItem, type GroupedVideo } from './videoResults'
 export type { GroupedVideo } from './videoResults'
 import { api } from '@/lib/api'
@@ -139,7 +140,7 @@ export async function aggregateSearch(
       throwIfAborted(signal)
       if (!pending.has(row.siteId)) return
       const items = row.ok ? row.items.filter(item => item.siteId === row.siteId && item.vodId
-        && item.name && item.name !== '未命名' && (!supplement || searchKey(item.name) === want)) : []
+        && item.name && item.name !== '未命名' && matchesVideoTitle(item.name, want, supplement)) : []
       pending.delete(row.siteId)
       acc.push(...items)
       if (items.length) issues.delete(row.siteId)

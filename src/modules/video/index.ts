@@ -1,3 +1,4 @@
+import { matchesVideoTitle, searchKey } from '../../../shared/media/videoTitle'
 import { Hono } from 'hono'
 import { stream } from 'hono/streaming'
 import type { Bindings } from '../../lib/types'
@@ -172,11 +173,13 @@ video.get('/search', async (c) => {
   const wanted = new Set(ids)
   const sites = (results ?? []).filter(s => wanted.has(s.id) && !s.is_special)
   // 只缓存正常返回的单站结果（含确实无匹配）。失败在缓存外转为固定状态，避免泄露上游信息。
+  const want = searchKey(q)
   const tasks = sites.map(async site => {
     const info = { siteId: site.id, site: site.name }
     try {
-      const items = await cacheJson(c.executionCtx, `video-search:${SEARCH_VERSION}:${await siteVersion([site])}:${q}`,
+      const rows = await cacheJson(c.executionCtx, `video-search:${SEARCH_VERSION}:${await siteVersion([site])}:${q}`,
         300, () => searchSite(site, q))
+      const items = rows.filter(item => matchesVideoTitle(item.name, want))
       return { ...info, items, ok: true, count: items.length, reason: items.length ? undefined : 'empty' }
     } catch (e) {
       const timeout = e instanceof Error && e.name === 'TimeoutError'
