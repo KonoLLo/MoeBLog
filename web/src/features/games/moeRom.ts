@@ -1,3 +1,5 @@
+import { loadSiteConfig } from '@/lib/siteConfig'
+import { normalizeAssetCdnBase } from '@/lib/publicAssetCdn'
 import { accepts, extension, platforms, type Game } from './platforms'
 
 const repo = 'KonoLLo/MoeROM'
@@ -5,6 +7,7 @@ const origin = 'https://raw.githubusercontent.com/' + repo + '/main/'
 const cdn = 'https://cdn.jsdelivr.net/gh/' + repo + '@main/'
 const api = 'https://api.github.com/repos/' + repo + '/contents/'
 const snapshot = new URL('./moeRom.snapshot.json', import.meta.url).href
+let customCdn = ''
 let preferApiUntil = 0
 const chunkSize = 16 * 1024 * 1024
 
@@ -25,8 +28,8 @@ function valid(r: Resource) {
     r.chunks.every(h => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h))
 }
 
-export function remoteCovers(path: string) {
-  return [cdn + path, origin + path]
+export function repositoryUrls(path: string) {
+  return [...new Set([customCdn, cdn, origin].filter(Boolean))].map(base => base + path)
 }
 
 async function request(url: string, signal: AbortSignal, timeout: number, size?: number, report?: (bytes:number) => void) {
@@ -72,7 +75,8 @@ async function request(url: string, signal: AbortSignal, timeout: number, size?:
 }
 
 export async function fetchLibrary(signal: AbortSignal): Promise<Game[]> {
-  for (const url of [cdn+'catalog.json', origin+'catalog.json', snapshot]) {
+  customCdn = normalizeAssetCdnBase((await loadSiteConfig()).rom_cdn_base)
+  for (const url of [...repositoryUrls('catalog.json'), snapshot]) {
     try {
       return parseCatalog(await request(url, signal, url===snapshot ? 15000 : 3000))
     } catch {
@@ -105,8 +109,10 @@ async function fetchChunk(hash: string, size: number, signal: AbortSignal, repor
   const path = 'data/' + hash.slice(0,2) + '/' + hash + '.bin'
   const raw = origin + path
   const backup = api + path + '?ref=main'
-  // API 有请求频率限制，正常网络始终优先 Raw。只在当前会话短暂记住可用线路。
-  for (const url of Date.now()<preferApiUntil ? [backup,raw,backup] : [raw,backup,raw]) {
+  // 自定义仓库优先，失败时保留 GitHub 备用线路。
+  const urls = Date.now() < preferApiUntil ? [backup, raw, backup] : [raw, backup, raw]
+  if (customCdn && customCdn !== origin) urls.unshift(customCdn + path)
+  for (const url of urls) {
     try {
       const bytes = await request(url, signal, 120000, size, report)
       if (bytes.byteLength !== size) throw new Error('分片长度不符')

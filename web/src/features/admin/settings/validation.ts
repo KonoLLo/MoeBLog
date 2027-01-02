@@ -15,11 +15,14 @@ function validateTavern(form: Record<string, string>): string {
   return ''
 }
 
-function validateOptionalHttp(form: Record<string, string>, key: 'image_proxy' | 'bangumi_api' | 'asset_cdn_base', label: string): string {
+function validateOptionalHttp(form: Record<string, string>, key: 'image_proxy' | 'bangumi_api' | 'asset_cdn_base' | 'rom_cdn_base', label: string): string {
   const raw = (form[key] || '').trim()
   if (!raw) return ''
   try {
     const u = new URL(raw)
+    if (key === 'rom_cdn_base' && (!/^https?:\/\//i.test(raw) || u.username || u.password || /[?#]/.test(raw))) {
+      return '请填写不含账号、密码、查询参数或锚点的 MoeROM 仓库根地址'
+    }
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return `${label}只支持 http(s) 链接`
   } catch {
     return `${label}格式不正确`
@@ -58,6 +61,7 @@ export function validateSettings(
   for (const [key, label, tab] of [
     ['image_proxy', '番剧封面代理', 'bangumi'],
     ['bangumi_api', 'Bangumi 接口地址', 'bangumi'],
+    ['rom_cdn_base', 'MoeROM 游戏仓库 CDN 基址', 'cdn'],
     ['asset_cdn_base', '资源 CDN 基址', 'cdn'],
   ] as const) {
     if (!(key in changed)) continue

@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { ChevronRight, Gamepad2, Search, X } from 'lucide-vue-next'
 import PageNav from '@/components/PageNav.vue'
 import { publicAssetUrls } from '@/lib/assets'
-import { fetchLibrary, remoteCovers } from './moeRom'
+import { fetchLibrary, repositoryUrls } from './moeRom'
 import { platforms, readLibrary, romPath, type Platform, type Game } from './platforms'
 
 const props = defineProps<{ system?: Platform }>()
@@ -60,14 +60,14 @@ function turn(n: number) {
   container.value?.scrollIntoView({ block:'start' })
 }
 function covers(game: Game) {
-  if (game.remote && game.cover) return remoteCovers(game.cover)
+  if (game.remote && game.cover) return repositoryUrls(game.cover)
   return publicAssetUrls(game.cover ? romPath(game.cover) : game.system.cover)
 }
 function coverError(event: Event, urls: string[]) {
   const el = event.target as HTMLImageElement
-  const fallback = urls[1]
-  if (fallback && !el.dataset.retried) {
-    el.dataset.retried = '1'
+  const index = urls.indexOf(el.getAttribute('src') || '')
+  const fallback = index >= 0 ? urls[index + 1] : undefined
+  if (fallback) {
     el.src = fallback
   } else el.hidden = true
 }

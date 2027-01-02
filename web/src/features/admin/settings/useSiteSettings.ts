@@ -106,7 +106,7 @@ export function useSiteSettings(emit: (event: 'unauthorized') => void, scope: Se
         .filter((i) => i.label && i.url),
     )
     values.tavern_url = (form.tavern_url || '').trim()
-    for (const key of ['image_proxy', 'bangumi_api', 'asset_cdn_base']) {
+    for (const key of ['image_proxy', 'bangumi_api', 'asset_cdn_base', 'rom_cdn_base']) {
       values[key] = (form[key] || '').trim()
     }
     if (legacyConfigAvailable.value) {

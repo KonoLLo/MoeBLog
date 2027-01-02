@@ -121,7 +121,7 @@ onBeforeUnmount(() => bootCtrl.abort())
           <button class="btn btn-soft" @click="toggleFullscreen"><Maximize2 class="size-4" />全屏</button>
           <button class="btn btn-soft" @click="player?.close()"><X class="size-4" />关闭</button>
         </div>
-        <div ref="stage" class="game-stage" :class="{ expanded }">
+        <div ref="stage" class="game-stage" :class="{ expanded, pinball: active.file === 'pinball-3d.html' }">
           <iframe
             :src="'/play/games/' + encodeURIComponent(active.file)"
             :data-manifests="active.manifest && JSON.stringify(publicAssetUrls(active.manifest))"
@@ -166,6 +166,14 @@ onBeforeUnmount(() => bootCtrl.abort())
 }
 @media (pointer: coarse) {
   .game-stage:is(:fullscreen, .expanded) .exit-full { left: 11%; }
+}
+.game-stage.pinball:is(:fullscreen, .expanded) {
+  background: #080e24;
+  padding-top: calc(44px + env(safe-area-inset-top, 0px));
+}
+.game-stage.pinball:is(:fullscreen, .expanded) .exit-full {
+  left: auto;
+  right: max(8px, env(safe-area-inset-right));
 }
 .paper-page .game-tile { min-width: 0; padding: 9px 9px 13px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); box-shadow: var(--sh-card); }
 .game-tile:hover { border-color: var(--primary-line); color: var(--primary); }

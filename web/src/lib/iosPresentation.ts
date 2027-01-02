@@ -3,33 +3,21 @@ export function isAppleTouch(device = navigator) {
     (device.platform === 'MacIntel' && device.maxTouchPoints > 1)
 }
 
-// 键盘只覆盖聊天窗口。保持进入时的高度，旋转或分屏改变宽度时重新取值。
-function tavernBounds(previous: {width:number; height:number} | undefined, width:number, height:number) {
-  if (previous && Math.abs(previous.width - width) <= 1 && height < previous.height) return previous
-  return {width, height}
-}
-
 export function fitTavern(page: HTMLElement) {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
   const original = meta?.content
   const viewport = window.visualViewport
-  const limited = original && !/maximum-scale\s*=/i.test(original) ? original + ',maximum-scale=1' : original
+  const limited = isAppleTouch() && original && !/maximum-scale\s*=/i.test(original) ? original + ',maximum-scale=1' : original
   if (meta && limited && limited !== original) meta.content = limited
 
   const root = document.documentElement
   root.classList.add('tavern-viewport-lock')
-  let bounds: ReturnType<typeof tavernBounds> | undefined
   function resize() {
     if (viewport && Math.abs(viewport.scale - 1) > 0.02) return
-    // 使用布局视口定尺寸。visualViewport 只用于抵消系统聚焦时的平移。
-    const width = window.innerWidth
-    const height = window.innerHeight
-    if (!width || !height) return
-    const next = tavernBounds(bounds, width, height)
-    if (!bounds || bounds.height !== next.height) {
-      page.style.setProperty('--tavern-height', next.height + 'px')
-    }
-    bounds = next
+    // 输入法可能只缩小可见视口，也可能同步缩小布局视口。
+    const height = Math.floor(viewport?.height || window.innerHeight)
+    if (height <= 0) return
+    page.style.setProperty('--tavern-height', height + 'px')
     const top = Math.max(0, Math.round(viewport?.offsetTop ?? 0))
     page.style.setProperty('--tavern-top', top + 'px')
     page.classList.add('overlay-keyboard')

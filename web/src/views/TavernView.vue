@@ -76,7 +76,7 @@ function onKeydown(event: KeyboardEvent) {
 
 let restoreViewport: (() => void) | undefined
 onMounted(() => {
-  if (pageRef.value && isAppleTouch()) restoreViewport = fitTavern(pageRef.value)
+  if (pageRef.value && (isAppleTouch() || navigator.maxTouchPoints > 0)) restoreViewport = fitTavern(pageRef.value)
   document.addEventListener('fullscreenchange', syncFullscreen)
   document.addEventListener('keydown', onKeydown)
   loadSiteConfig().then(() => {
@@ -320,7 +320,7 @@ html[data-theme='dark'] .tavern-stage {
 .tavern-page.overlay-keyboard {
   position: fixed;
   inset: var(--tavern-top) 0 auto;
-  height: var(--tavern-height);
+  height: var(--tavern-height) !important;
   padding-block: 20px 16px;
 }
 .tavern-page.overlay-keyboard:is(.tavern-page--immersive, :fullscreen) {

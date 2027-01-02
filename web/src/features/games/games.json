@@ -7,6 +7,20 @@
       "cover": "/covers/ember-coast.webp",
       "manifest": "/games/minidayz/v1/manifest.json",
       "file": "minidayz.html"
+    },
+    {
+      "name": "星舰弹球",
+      "tag": "街机",
+      "desc": "竖屏弹球 · 击破星核与侧靶，开启三倍超频",
+      "cover": "/covers/pinball-3d.webp",
+      "file": "pinball-3d.html"
+    },
+    {
+      "name": "云屿拾光",
+      "tag": "休闲",
+      "desc": "拼接六边形地块，在云端建造浮岛",
+      "cover": "/covers/cloudhaven.webp",
+      "file": "cloudhaven.html"
     }
   ]
 }

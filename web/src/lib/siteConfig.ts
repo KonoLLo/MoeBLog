@@ -88,6 +88,7 @@ export interface SiteConfig {
   bangumi_api?: string
   /** 可选仓库 public/ 静态资源 CDN 基址，留空使用构建时的默认地址 */
   asset_cdn_base?: string
+  rom_cdn_base?: string
   hero_title?: string
   hero_subtitle?: string
   hero_primary_text?: string

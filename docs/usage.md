@@ -522,6 +522,8 @@ npx wrangler secret put ADMIN_PASSWORD --config .wrangler.production.toml
 
 **模拟器** 从 `/gba/` 进入。先选平台，再点游戏卡片。游戏库每页三行，点击卡片才会下载游戏。退出后回到原来的页码。也可以选择本地游戏和所需的 BIOS 文件，无需上传。
 
+在 **扩展服务 → CDN 加速 → MoeROM 游戏仓库 CDN 基址** 填写 `https://cdn.jsdmirror.cn/gh/KonoLLo/MoeROM@main/`，保存并刷新后，游戏目录、封面、ROM 和 BIOS 分片都会优先从该地址读取。无需添加 `public/`，不影响博客资源 CDN。留空或加速失败时使用下面的默认线路。
+
 游戏目录由 [MoeROM](https://github.com/KonoLLo/MoeROM) 提供，按平台保留一个优先简体的版本。目录优先读取 CDN，其次尝试 GitHub，均不可用时使用博客自带的目录快照。快照只包含游戏信息，可能比最新目录稍旧。封面按需加载，游戏从 GitHub 分片下载，在浏览器内校验并拼接，不经博客 Worker 或 R2。直连失败时会尝试 GitHub API。备用接口有请求次数限制，遇到限流可稍后重试或选择本地文件。大文件仍需要足够的设备内存，尤其是 PSP。未保留的版本可通过本地文件打开，原存档请使用对应版本。
 
 **给游戏库添加自有游戏**
